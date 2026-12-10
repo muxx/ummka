@@ -1,4 +1,5 @@
 import type { PostsApi } from "../../vendor/mattermost/index.js";
+import { historyPageSize } from "./channel-history-page.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { historyPostReactions } from "./post-reaction-rows.ts";
 
@@ -40,7 +41,7 @@ export async function readThreadPage(
     rootId,
     collapsedThreads,
     direction,
-    perPage = 60,
+    perPage = historyPageSize,
   } = request;
   const fromPost = request.cursor?.id;
   const fromCreateAt = request.cursor?.createAt ?? request.fromCreateAt;

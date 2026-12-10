@@ -122,7 +122,10 @@ fn rejects_partial_personal_receipts_without_broadening_the_scope() {
 #[test]
 fn only_the_recipient_refreshes_followed_threads_after_replies_and_follow_changes() {
     for (name, expected) in [
-        ("thread_updated", FollowedThreadChange::Updated),
+        (
+            "thread_updated",
+            FollowedThreadChange::Updated { address: None },
+        ),
         (
             "thread_follow_changed",
             FollowedThreadChange::Following {
@@ -137,4 +140,37 @@ fn only_the_recipient_refreshes_followed_threads_after_replies_and_follow_change
         event.broadcast.remove("user_id");
         assert_eq!(event.followed_thread_change(USER), Ok(None));
     }
+}
+
+#[test]
+fn signed_thread_update_carries_only_the_matching_root_address() {
+    let parse = |value: Value| {
+        frame(
+            "thread_updated",
+            json!({"thread":value.to_string()}),
+            TEAM,
+            "",
+        )
+        .followed_thread_change(USER)
+    };
+    assert_eq!(
+        parse(json!({"id":POST,"post":{"id":POST,"channel_id":CHANNEL,"root_id":""}})),
+        Ok(Some(FollowedThreadChange::Updated {
+            address: Some(ThreadAddress {
+                thread_id: POST.into(),
+                channel_id: CHANNEL.into()
+            })
+        }))
+    );
+    for post in [
+        json!({"id":OTHER,"channel_id":CHANNEL}),
+        json!({"id":POST,"channel_id":"bad"}),
+        json!({"id":POST,"channel_id":CHANNEL,"root_id":OTHER}),
+    ] {
+        assert_eq!(parse(json!({"id":POST,"post":post})), Err(invalid()));
+    }
+    assert_eq!(
+        parse(json!({"id":POST,"post":null})),
+        Ok(Some(FollowedThreadChange::Updated { address: None }))
+    );
 }

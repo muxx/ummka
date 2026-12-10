@@ -77,6 +77,7 @@ test("a fresh visit to a deleted root exposes no draft or saved bodies", async (
 test("an empty forward refresh reads the signed tail even when its old reply cursor disappeared", async () => {
   const account = {
     lifetime: new AbortController().signal,
+    completeThreadHistory: vi.fn(async () => {}),
     readSavedProfiles: vi.fn(),
     readThreadPage: vi
       .fn()
@@ -104,6 +105,10 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
     direction: "down",
     cursor: { id: reply.id, createAt: reply.createAt },
   });
+  expect(account.completeThreadHistory).toHaveBeenCalledWith(
+    expect.objectContaining({ rootId: root.id }),
+    false,
+  );
   expect(page).toMatchObject({ kind: "page", stored: { root, replies: [] } });
 });
 
@@ -167,6 +172,7 @@ test.each([
     });
     const account = {
       lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
       readSavedProfiles: vi.fn(async () => {
         if (stage === "profiles") await held;
         return { profiles: {}, usernames: {} };
@@ -376,6 +382,7 @@ test("reconciliation removes only genuine omissions when the reader scrolls outs
   const absent = rows[150].id;
   const account = {
     lifetime: new AbortController().signal,
+    completeThreadHistory: vi.fn(async () => {}),
     readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
     readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(async () => {
       await held;
@@ -513,6 +520,7 @@ test.each([false, true])(
     const stored = rows.filter((r) => !removed || r.id !== midpoint);
     const account = {
       lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
       readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
       readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
         async () => ({
@@ -674,6 +682,7 @@ test.each(["SQLite", "during author load", "interior reply"] as const)(
     });
     const account = {
       lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
       readSavedProfiles: vi.fn(async () => {
         if (stage !== "SQLite") await held;
         return { profiles: {}, usernames: {} };

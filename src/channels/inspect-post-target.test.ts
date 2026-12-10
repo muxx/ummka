@@ -81,6 +81,7 @@ test("a post or an attached file resolves to the same exact reply in its own tea
     expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
       postId,
       signal,
+      channelId,
     );
     if (input.kind === "file") {
       expect(account.readFileAnchor).toHaveBeenCalledExactlyOnceWith(

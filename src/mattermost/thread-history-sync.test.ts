@@ -1,0 +1,432 @@
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type {
+  LocalPost,
+  LocalThreadWindow,
+  ThreadWindowQuery,
+} from "./local-history.ts";
+import { accountThreadHistorySync } from "./thread-history-sync.ts";
+import type { ThreadPageRequest } from "./thread-page.ts";
+
+const address = {
+  teamId: "team",
+  channelId: "channel",
+  rootId: "root",
+  collapsedThreads: true,
+};
+function cursor(n: number) {
+  return { id: String(n), createAt: n };
+}
+function row(n: number) {
+  return cursor(n) as LocalPost;
+}
+
+test("continues a first window of 60 until all 131 replies are stored, without scrolling", async () => {
+  let oldest = 72;
+  const read = async ({
+    position,
+  }: ThreadWindowQuery): Promise<LocalThreadWindow> => ({
+    kind: "ready",
+    root: row(0),
+    replies: [row(position.kind === "latest" ? 131 : oldest)],
+    up:
+      oldest === 1
+        ? { kind: "end" }
+        : { kind: "remote", cursor: cursor(oldest) },
+    down: { kind: "end" },
+  });
+  const fetch = vi.fn(async (q: ThreadPageRequest) => {
+    if (q.direction === "up") {
+      expect(q.cursor).toEqual(cursor(oldest));
+      oldest = Math.max(1, oldest - 60);
+      return {
+        kind: "page" as const,
+        next: oldest === 1 ? null : cursor(oldest),
+      };
+    }
+    expect(q.cursor).toEqual(cursor(131));
+    return { kind: "page" as const, next: null };
+  });
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+  );
+  const started = sync.ensure(address, false);
+  expect(sync.ensure(address, false)).toBe(started);
+  await started;
+  expect(oldest).toBe(1);
+  expect(fetch.mock.calls.map(([q]) => q.cursor?.createAt)).toEqual([72, 12]);
+  await sync.ensure(address);
+  expect(fetch.mock.calls.at(-1)?.[0].direction).toBe("down");
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+test("resuming a visit seeks the saved tail when the older edge is already complete", async () => {
+  let tail = 100;
+  let started!: () => void;
+  const hit = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let first = true;
+  const calls: number[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(tail)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async (q, signal) => {
+      calls.push(q.cursor?.createAt ?? 0);
+      if (first) {
+        first = false;
+        started();
+        await new Promise<void>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        );
+      }
+      tail = 101;
+      return { kind: "page", next: null };
+    },
+  );
+  const firstVisit = worker.ensure(address, true, false, true);
+  await hit;
+  const [interrupted] = worker.cancel(() => true);
+  await expect(firstVisit).rejects.toMatchObject({ name: "AbortError" });
+  await worker.ensure(interrupted, true, false, true);
+  expect(calls).toEqual([100, 100]);
+  expect(tail).toBe(101);
+});
+
+test("a growing tail yields to older history and resumes its signed forward cursor", async () => {
+  let oldest = 10;
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async ({ position }) => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(position.kind === "latest" ? 100 : oldest)],
+      up:
+        oldest === 1
+          ? { kind: "end" }
+          : { kind: "remote", cursor: cursor(oldest) },
+      down: { kind: "end" },
+    }),
+    async (q) => {
+      const n = q.cursor?.createAt ?? 0;
+      calls.push(q.direction + "-" + n);
+      if (q.direction === "up") {
+        oldest = 1;
+        return { kind: "page", next: null };
+      }
+      return { kind: "page", next: n < 104 ? cursor(n + 1) : null };
+    },
+  );
+  await worker.ensure(address);
+  expect(calls).toEqual([
+    "down-100",
+    "up-10",
+    "down-101",
+    "down-102",
+    "down-103",
+    "down-104",
+  ]);
+});
+
+test("ends work on lost access and rejects a repeated continuation", async () => {
+  let denied = false;
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    async () =>
+      denied ? { kind: "unavailable", reason: "root" } : { kind: "missing" },
+    async () => ({ kind: "page", next: null }),
+  );
+  await expect(sync.ensure(address)).rejects.toThrow("did not advance");
+  denied = true;
+  await expect(sync.ensure(address)).resolves.toBeUndefined();
+});
+
+test.each([403, 404])(
+  "a signed %i ends verification without delaying other followed threads",
+  async (status) => {
+    const page = vi
+      .fn()
+      .mockRejectedValueOnce(new ResponseError(new Response(null, { status })))
+      .mockResolvedValue({ kind: "page", next: null, updated: 73 });
+    const worker = accountThreadHistorySync(
+      new AbortController().signal,
+      async () => ({ kind: "missing" }),
+      page,
+    );
+    const first = worker.ensure(address, false, true);
+    const next = worker.ensure({ ...address, rootId: "another" }, false, true);
+    await expect(first).resolves.toBeUndefined();
+    await expect(next).resolves.toBeUndefined();
+    expect(page).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("retiring the account cancels a page before another page can start", async () => {
+  const owner = new AbortController();
+  let notifyStarted = () => {};
+  const started = new Promise<void>((resolve) => {
+    notifyStarted = resolve;
+  });
+  const fetchPage = vi.fn(
+    async (_query: ThreadPageRequest, signal: AbortSignal) => {
+      notifyStarted();
+      await new Promise<void>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+      return { kind: "page" as const, next: null };
+    },
+  );
+  const sync = accountThreadHistorySync(
+    owner.signal,
+    async () => ({ kind: "missing" }),
+    fetchPage,
+  );
+  const done = sync.ensure(address);
+  await started;
+  owner.abort();
+  await expect(done).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchPage).toHaveBeenCalledTimes(1);
+});
+
+test("unfollowing cancels background work but keeps a fill requested by a visit", async () => {
+  const account = new AbortController();
+  const sync = accountThreadHistorySync(
+    account.signal,
+    async () => ({ kind: "unavailable", reason: "root" }),
+    vi.fn(),
+  );
+  const visited = sync.ensure(address, false);
+  expect(sync.ensure(address, false, false, true)).toBe(visited);
+  const background = sync.ensure({ ...address, rootId: "other" }, false);
+  const cancelled = expect(background).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  sync.cancel((_address, fromVisit) => !fromVisit);
+  await Promise.all([cancelled, expect(visited).resolves.toBeUndefined()]);
+  account.abort();
+});
+
+test("a thread-page rate limit pauses other queued fills for Retry-After", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const cancel = vi.fn();
+    const limited = new ResponseError(
+      new Response(new ReadableStream({ cancel }), {
+        status: 429,
+        headers: { "retry-after": "120" },
+      }),
+    );
+    const page = vi
+      .fn()
+      .mockRejectedValueOnce(limited)
+      .mockResolvedValue({ kind: "inaccessible" });
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({ kind: "missing" }),
+      page,
+    );
+    const first = worker.ensure(address);
+    const other = worker.ensure({ ...address, rootId: "other" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(page).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([first, other]);
+    expect(page).toHaveBeenCalledTimes(3);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a rate-limited followed verification retries the saved page cursor", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const page = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "page", next: cursor(60) })
+      .mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, {
+            status: 429,
+            headers: { "retry-after": "120" },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce({ kind: "page", next: null });
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({ kind: "missing" }),
+      page,
+    );
+    const completion = worker.ensure(address, false, true);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(page).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await completion;
+    expect(page.mock.calls.map(([q]) => q.cursor?.id)).toEqual([
+      undefined,
+      cursor(60).id,
+      cursor(60).id,
+    ]);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["stored end", "older page"] as const)(
+  "a full verification joining a held %s starts at the signed head",
+  async (stage) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn(async (): Promise<LocalThreadWindow> => {
+      if (stage === "stored end") await held;
+      return {
+        kind: "ready",
+        root: row(0),
+        replies: [row(61)],
+        up:
+          stage === "stored end"
+            ? { kind: "end" }
+            : { kind: "remote", cursor: cursor(61) },
+        down: { kind: "end" },
+      };
+    });
+    const fetch = vi.fn(async (q: ThreadPageRequest) => {
+      if (q.cursor?.id === "61") await held;
+      return { kind: "page" as const, next: q.cursor ? null : cursor(120) };
+    });
+    const sync = accountThreadHistorySync(
+      new AbortController().signal,
+      read,
+      fetch,
+    );
+    const started = sync.ensure(address, false);
+    if (stage === "older page")
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(sync.ensure(address, false, true)).toBe(started);
+    release();
+    await started;
+    expect(fetch.mock.calls.map(([q]) => q.cursor?.id)).toEqual(
+      stage === "stored end" ? [undefined, "120"] : ["61", undefined, "120"],
+    );
+  },
+);
+
+test("an open unfollowed thread survives transient failure and retries its committed cursor", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    let edge = 61;
+    const fetch = vi.fn(async (q: ThreadPageRequest) => {
+      if (fetch.mock.calls.length === 1)
+        throw new ResponseError(new Response(null, { status: 503 }));
+      expect(q.cursor?.id).toBe("61");
+      edge = 0;
+      return { kind: "page" as const, next: null };
+    });
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({
+        kind: "ready",
+        root: row(0),
+        replies: [row(edge)],
+        up: edge ? { kind: "remote", cursor: cursor(edge) } : { kind: "end" },
+        down: { kind: "end" },
+      }),
+      fetch,
+    );
+    const completion = worker.ensure(address, false, false, true);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await completion;
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("cold verification shares the background slot across different roots", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (q: ThreadPageRequest) => {
+    if (q.rootId === address.rootId && !q.cursor) await held;
+    return {
+      kind: "page" as const,
+      next: q.cursor ? null : cursor(60),
+      updated: q.cursor ? 999 : q.rootId === address.rootId ? 101 : 202,
+    };
+  });
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({ kind: "missing" }),
+    fetch,
+  );
+  const a = worker.ensure(address, false, true);
+  const b = worker.ensure({ ...address, rootId: "second" }, false, true);
+  expect(fetch).toHaveBeenCalledOnce();
+  release();
+  await Promise.all([a, b]);
+  expect(fetch.mock.calls.map(([q]) => q.rootId)).toEqual([
+    address.rootId,
+    "second",
+    address.rootId,
+    "second",
+  ]);
+});
+
+test("a second tail refresh during the SQLite read can revisit the same signed cursor", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (_query: ThreadPageRequest) => ({
+    kind: "page" as const,
+    next: null,
+  }));
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => {
+      await held;
+      return {
+        kind: "ready",
+        root: row(0),
+        replies: [row(100)],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    },
+    fetch,
+  );
+  const first = worker.ensure(address);
+  expect(worker.ensure(address)).toBe(first);
+  release();
+  await first;
+  expect(fetch.mock.calls.map(([q]) => [q.direction, q.cursor])).toEqual([
+    ["down", cursor(100)],
+    ["down", cursor(100)],
+  ]);
+});

@@ -313,7 +313,8 @@ export function openWorkingDraftsFixture(
             },
           ],
         });
-      if (path === `${teamRoute}/threads`) return respond({ threads: [] });
+      if (path === `${teamRoute}/threads` || path === `${otherRoute}/threads`)
+        return respond({ total: 0, threads: [] });
       if (
         path === "users/me/preferences" ||
         path === `${teamRoute}/unread` ||
@@ -329,14 +330,16 @@ export function openWorkingDraftsFixture(
         path === `channels/${group}/posts` ||
         path === `posts/${root}/thread`
       ) {
-        const rows =
-          path === `channels/${channel}/posts` ||
-          path === `posts/${root}/thread`
+        const thread = path === `posts/${root}/thread`;
+        const rows = thread
+          ? posts.filter((post) => post.id === root || post.root_id === root)
+          : path === `channels/${channel}/posts`
             ? posts
             : [];
         return respond({
           posts: Object.fromEntries(rows.map((row) => [row.id, row])),
           order: rows.map(({ id }) => id).reverse(),
+          ...(thread && { has_next: false }),
           next_post_id: "",
           prev_post_id: "",
           first_inaccessible_post_time: 0,

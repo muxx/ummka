@@ -795,6 +795,75 @@ fn click_to_reply_uses_the_previous_default_and_preserves_a_confirmed_offline_va
 }
 
 #[test]
+fn sync_upgrade_preserves_v89_click_preference_through_rollback_and_reopening()
+-> Result<(), HistoryError> {
+    let dir = tempdir().unwrap();
+    let v89 = &MIGRATIONS[..89];
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, v89)?;
+    let owner = previous.restore(&account())?;
+    let mut snapshot = preferences();
+    snapshot.display = Some(DisplayPreferences {
+        collapse_previews: None,
+        link_previews: None,
+        show_post_presence: Some(false),
+        click_to_reply: Some(false),
+        use_military_time: false,
+        one_click_reactions_enabled: true,
+    });
+    previous.write(&owner, |tx| snapshot.publish(tx))?;
+    drop(previous);
+
+    let mut broken = MIGRATIONS[..90]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken[89].statements = &[
+        include_str!("../migrations/0090_history_sync_work.sql"),
+        "SELECT * FROM missing_sync_checkpoint",
+    ];
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken),
+        Err(HistoryError::Storage)
+    ));
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, v89)?;
+    previous.read(&owner, |tx| {
+        let partial: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('history_sync_work','history_sync_checkpoint')", [], |row| row.get(0))?;
+        assert_eq!(partial, 0);
+        Ok(())
+    })?;
+    drop(previous);
+    let mut current = open(dir.path());
+    assert_eq!(
+        current.read_workspace_settings()?.preferences.as_ref(),
+        Some(&snapshot)
+    );
+    current.write(|tx| {
+        tx.execute("INSERT INTO history_sync_work(channel_id,post_id,operation,revision) VALUES(?1,?2,'edited',7)", [ME, OTHER])?;
+        tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids) VALUES(?1,1,123,'[]')", [ME])?;
+        Ok(())
+    })?;
+    drop(current);
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, v89),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let mut current = open(dir.path());
+    assert_eq!(
+        current.read_workspace_settings()?.preferences.as_ref(),
+        Some(&snapshot)
+    );
+    current.read(|tx| {
+        let receipt: (i64, i64) = tx.query_row("SELECT revision,updated FROM history_sync_work JOIN history_sync_checkpoint USING(channel_id) WHERE channel_id=?1 AND post_id=?2", [ME,OTHER], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        assert_eq!(receipt, (7,123));
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
 fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each_account() {
     let root = tempdir().unwrap();
     let v46 = &MIGRATIONS[..46];

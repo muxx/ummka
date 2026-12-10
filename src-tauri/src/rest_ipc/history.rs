@@ -271,11 +271,12 @@ pub(crate) async fn begin_cached_post_observation<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     post_id: String,
+    focused_channel: Option<String>,
 ) -> Result<ResourceId, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            view.begin_cached_post_observation(post_id)
+            view.begin_post_observation(post_id, focused_channel)
         })
         .await?;
     Ok(session
@@ -666,6 +667,19 @@ pub(crate) async fn has_cached_original<R: Runtime>(
     session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             view.has_cached_original(&file_id)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_sync<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: crate::history::sync::Operation,
+) -> Result<crate::history::sync::State, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            operation.apply(history)
         })
         .await
 }

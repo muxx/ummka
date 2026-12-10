@@ -660,7 +660,10 @@ async function openSystemLink(
       "RustStdoutStderr:I",
       "AndroidRuntime:E",
     );
-    checkWebviewFailure(output);
+    checkWebviewFailure(
+      output,
+      `Waiting for Android ACTION_VIEW acknowledgement ${id}.`,
+    );
     assert.doesNotMatch(output, /FATAL EXCEPTION/u);
     if (
       (!requireShown ||

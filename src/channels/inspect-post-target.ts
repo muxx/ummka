@@ -83,7 +83,7 @@ export async function inspectPostTarget(
       return { ...step, channel: destination.channel };
     if (step.kind !== "readPost") return step;
     retentionHeader = "first-inaccessible-post-time";
-    const anchor = await account.readPostAnchor(postId, signal);
+    const anchor = await account.readPostAnchor(postId, signal, step.channelId);
     signal?.throwIfAborted();
     if (anchor.channelId !== step.channelId)
       throw new TypeError(

@@ -222,6 +222,7 @@ test("the scoped read confirms both participants, destination, and membership be
   expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     postId,
     signal,
+    dm,
   );
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });

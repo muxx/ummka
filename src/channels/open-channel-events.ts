@@ -1,6 +1,7 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelHistoryNotice } from "../mattermost/account-channel-events.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
+import { readEventReceipt } from "../mattermost/channel-event-receipts.ts";
 import type {
   LiveHistoryAccess,
   LocalChannelWindow,
@@ -181,16 +182,31 @@ export async function applyOpenChannelEvents(
   const reconcileChannel =
     notice.kind === "reconcile" &&
     (!scope.threadOnly || thread?.getSnapshot().unavailable === "deleted");
-  const publishedInChannel =
-    !scope.threadOnly &&
-    addresses.some(
-      (row) =>
-        row.kind === "created" &&
-        changes.get(row.postId)?.kind !== "deleted" &&
-        (!collapsedThreads || !row.rootId),
-    );
-  if (reconcileChannel || publishedInChannel) {
-    if (!(await readLatest())) return "forbidden";
+  const published = scope.threadOnly
+    ? []
+    : addresses.filter(
+        (row) =>
+          row.kind === "created" &&
+          changes.get(row.postId)?.kind !== "deleted" &&
+          (!collapsedThreads || !row.rootId),
+      );
+  if (reconcileChannel || published.length) {
+    try {
+      const committed = published.length
+        ? await readEventReceipt(published, signal, collapsedThreads)
+        : undefined;
+      if (committed?.channelDenied) return "forbidden";
+      if (committed?.head?.collapsed === collapsedThreads) {
+        if (committed.head.cutoff)
+          scope.onHistoryAccess?.({
+            kind: "cutoff",
+            time: committed.head.cutoff,
+          });
+      } else if (!(await readLatest())) return "forbidden";
+    } catch (error) {
+      if (await isUnavailable(error, signal)) return "forbidden";
+      throw error;
+    }
   }
   if (notice.kind === "reconcile") {
     if (!scope.threadOnly && notice.recoverUnreadChannel === channelId)

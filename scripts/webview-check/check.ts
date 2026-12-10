@@ -8,6 +8,7 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { findStandardEmoji } from "../../src/mattermost/standard-emoji.ts";
+import { checkAccountHistory } from "./account-history.tsx";
 import { resumeAndroidOriginalViewer } from "./android-original-viewer.ts";
 import { checkAppearance } from "./appearance.ts";
 import { checkAttachmentWidth } from "./attachment-width.tsx";
@@ -144,7 +145,12 @@ async function checkResources() {
   }
   const inboxWindow = () =>
     checkThreadInboxWindow(`https://127.0.0.1:${ports[0]}/inbox-window`);
+  const unopenedHistory = () =>
+    fixtureStep("unopened-account-history", () =>
+      checkAccountHistory(`https://127.0.0.1:${ports[0]}/account-history`),
+    );
   if (scenario === "thread-inbox") {
+    await unopenedHistory();
     await inboxWindow();
     location.replace("/ipc-result.html?thread-inbox");
     return;
@@ -250,6 +256,7 @@ async function checkResources() {
   if (await finishExchangesAfterReload()) {
     if (findStandardEmoji("thumbsup")?.glyph !== "👍")
       throw Error("standard-emoji-directory");
+    if (navigator.userAgent.includes("Android")) await unopenedHistory();
     await androidFixtureStep("channels-frame", checkChannelsFrame);
     await androidFixtureStep("channel-timeline", () =>
       withVisibleTestWindow(checkChannelTimeline),

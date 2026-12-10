@@ -600,6 +600,7 @@ export function fixture({
     applyChannelPostEvents: vi.fn<Account["applyChannelPostEvents"]>(),
     readSavedPost: vi.fn().mockResolvedValue(root),
     readThreadPage,
+    completeThreadHistory: vi.fn(async () => {}),
     readThreadWindow: vi.fn(
       threadHistoryFixture(readThreadPage, changes.subscribe),
     ),

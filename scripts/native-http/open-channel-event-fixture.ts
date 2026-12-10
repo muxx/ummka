@@ -107,6 +107,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     reads = 0,
     submitAttempts = 0,
     initialReads = 0;
+  let otherChangeReads = 0;
   let channel = liveChannel;
   let socket: Duplex | undefined;
   let queue = "e".repeat(26);
@@ -166,8 +167,10 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let releaseEmoji: (() => void) | undefined;
   let releaseMissingEmoji: (() => void) | undefined;
   let channelDenied = false;
+  let refuseUnreadHead = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
-  let pendingRootDeletion = false;
+  let pendingRootDeletion: Promise<void> | undefined;
+  let releaseRootRefusal: (() => void) | undefined;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
   let installationBase = base;
@@ -226,10 +229,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     removedAt.set(post.id, post.create_at);
     rows.delete(post.id);
   }
-  async function until(check: () => boolean, detail: string) {
+  async function until(check: () => boolean, detail: string | (() => string)) {
     const until = Date.now() + 5000;
     while (!check()) {
-      assert(Date.now() < until, detail);
+      if (Date.now() >= until)
+        assert.fail(typeof detail === "function" ? detail() : detail);
       await new Promise((resolve) => setTimeout(resolve, 8));
     }
   }
@@ -409,6 +413,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         reads = 0;
         submitAttempts = 0;
         initialReads = 0;
+        otherChangeReads = 0;
         lastMode = undefined;
         seq = 0;
         queue = "e".repeat(26);
@@ -420,8 +425,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         cancelled = false;
         separateLatest = false;
         channelDenied = false;
+        refuseUnreadHead = false;
         threadReads = [];
-        pendingRootDeletion = false;
+        releaseRootRefusal?.();
+        releaseRootRefusal = undefined;
+        pendingRootDeletion = undefined;
         emojiReady = false;
         socketConnects = [];
         backgroundEditReads = 0;
@@ -607,7 +615,14 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         socket.write(Buffer.concat(burst));
       } else if (op === "typing-backlog-release") {
         assert.deepEqual(typingActions, ["", typingRoot, typingRoot]);
-        assert.equal(typingReads, typingReadsBeforeBacklog);
+        // The Android workspace acknowledges SQLite before the held display
+        // read finishes. Its reader can reach the membership event immediately.
+        if (detail === "journaled")
+          await until(
+            () => Boolean(releaseTypingStats),
+            "Journaled post blocked the membership event",
+          );
+        else assert.equal(typingReads, typingReadsBeforeBacklog);
         assert(respond, "History must remain held during the burst");
         respond();
         respond = undefined;
@@ -914,13 +929,18 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           }),
         );
       } else if (op === "ready") {
-        const until = Date.now() + 4000;
-        while (!socket || reads === 0 || lastMode !== collapsed) {
-          assert(
-            Date.now() < until,
-            "event window did not subscribe and read the empty channel",
+        await until(
+          () => Boolean(socket) && reads > 0 && lastMode === collapsed,
+          "The event window did not subscribe and read the channel",
+        );
+        // The account first checks its saved history over REST and checks again
+        // for changes on the new WebSocket queue. Measure only steady-state events.
+        if (scenario === "crt" || scenario === "flat") {
+          await until(
+            () => otherChangeReads >= 2,
+            () =>
+              `The initial and fresh-queue channel sweeps did not finish (other-room deltas=${otherChangeReads}, heads=${reads}, mode=${scenario})`,
           );
-          await new Promise((r) => setTimeout(r, 8));
         }
         initialReads = reads;
         if (scenario === "emoji") emojiReady = true;
@@ -954,6 +974,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         assert(!socket);
         const post = rows.get(one);
         assert(post);
+        exactReads = 0;
         post.message = `First event message (${op})`;
         post.update_at++;
         post.edit_at = post.update_at;
@@ -961,7 +982,8 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "resumed-edit") {
         await until(
           () => socketConnects.at(-1) === seq && exactReads === 1,
-          "A resumed connection did not reapply the edit by exact ID",
+          () =>
+            `A resumed connection did not reapply the edit by exact ID (connections ${socketConnects.join(", ")}, expected sequence ${seq}, exact reads ${exactReads})`,
         );
       } else if (op === "android-home") {
         assert(foregroundAndroid && socket);
@@ -1000,9 +1022,16 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => Boolean(socket),
           "Android did not resume its signed observer",
         );
-        assert.deepEqual(socketConnects, [0, checkpoint]);
+        assert.equal(socketConnects.length, 2);
+        const from = socketConnects[1];
+        // The SQLite journal owns an acknowledged post even when Home cancels
+        // its signed read. Older acknowledgements still require socket replay.
+        assert(
+          from > 0 && from <= checkpoint + 1,
+          `Skipped the next post on Android resume from ${from} (held frame ${checkpoint})`,
+        );
         console.log(
-          `Signed Android Home cancelled the held read and resumed at sequence ${checkpoint}`,
+          `Signed Android Home cancelled the held read and resumed at sequence ${from}, after holding frame ${checkpoint}`,
         );
       } else if (op === "background-baseline") {
         assert.deepEqual(socketConnects, [0]);
@@ -1105,6 +1134,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         rows.set(post.id, post);
         if (op === "unread-own") {
           holdUnreadOwn = true;
+          refuseUnreadHead = Boolean(foregroundAndroid);
           emit("posted", post);
           await until(
             () => Boolean(releaseUnreadOwn),
@@ -1164,10 +1194,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         rows.delete(id);
         emit("post_deleted", post);
       } else if (op === "navigate-begin") {
-        const post = row(
-          "x".repeat(26),
-          "There is a delayed post in Live room",
-        );
+        const post = {
+          ...row("x".repeat(26), "There is a delayed post in Live room"),
+          create_at: 133,
+          update_at: 133,
+        };
         rows.set(post.id, post);
         awaiting = true;
         emit("posted", post);
@@ -1175,11 +1206,12 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => Boolean(respond),
           "The original channel read never started",
         );
-      } else if (op === "navigate-cancelled") {
-        await until(
-          () => cancelled,
-          "Switching channel left the old request open",
+      } else if (op === "navigate-release") {
+        assert(
+          respond && !cancelled,
+          "Leaving the view cancelled the joined channel’s background read",
         );
+        respond();
         respond = undefined;
       } else if (op === "reply") {
         const post = row(reply, "Live event reply", one);
@@ -1194,18 +1226,22 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "delete-root") {
         const post = rows.get(one);
         assert(post && !pendingRootDeletion);
-        // Focus is tested on the signed deletion path. An overlapping exact
-        // HTTP 404 would instead retire the editor as unavailable.
-        pendingRootDeletion = true;
+        // A new channel or thread page must already omit the deleted bodies.
+        // Release a concurrent exact refusal only after the editor has seen
+        // the signed deletion, so the two transitions are tested in order.
+        pendingRootDeletion = new Promise((resolve) => {
+          releaseRootRefusal = resolve;
+        });
+        remove(post);
+        for (const child of rows.values()) {
+          if (child.root_id === one) remove(child);
+        }
         emit("post_deleted", post);
       } else if (op === "root-deletion-observed") {
-        const post = rows.get(one);
-        assert(post && pendingRootDeletion);
-        pendingRootDeletion = false;
-        remove(post);
-        for (const reply of rows.values()) {
-          if (reply.root_id === one) remove(reply);
-        }
+        assert(pendingRootDeletion);
+        releaseRootRefusal?.();
+        releaseRootRefusal = undefined;
+        pendingRootDeletion = undefined;
       } else if (op === "delete-reply" || op === "delete-second") {
         const id = op === "delete-reply" ? reply : two;
         const post = rows.get(id);
@@ -1216,7 +1252,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         channelDenied = true;
         emit("posted", row("k".repeat(26), "Now outside the old membership"));
       } else if (op === "complete") {
-        assert.equal(pendingRootDeletion, false);
+        assert.equal(pendingRootDeletion, undefined);
         assert.equal(
           submitAttempts,
           0,
@@ -1366,6 +1402,19 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         return send([]);
       }
       const teamRoute = `users/me/teams/${team}`;
+      if (
+        path === `${teamRoute}/threads` &&
+        url.searchParams.get("threadsOnly") === "true"
+      ) {
+        assert.equal(req.method, "GET");
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          per_page: "25",
+          extended: "true",
+          threadsOnly: "true",
+          unread: "false",
+        });
+        return send({ total: 0, threads: [] });
+      }
       if (path === "users/me/teams")
         return send([
           { id: team, name: "polar", display_name: "Polar", delete_at: 0 },
@@ -1489,6 +1538,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
       }
       if (path === `channels/${otherChannel}/posts`) {
+        if (url.searchParams.has("since")) otherChangeReads++;
         const post = {
           ...row("y".repeat(26), "Independent channel position"),
           channel_id: otherChannel,
@@ -1501,6 +1551,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       }
       if (path === `channels/${channel}/posts`) {
         if (channelDenied) {
+          console.log("Signed channel history refusal", url.search);
           res.writeHead(403, { "content-type": "application/json" }).end(
             JSON.stringify({
               status_code: 403,
@@ -1532,6 +1583,16 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           reads++;
           lastMode = requestedMode;
           if (holdUnreadOwn) {
+            if (refuseUnreadHead) {
+              refuseUnreadHead = false;
+              res
+                .writeHead(503, { "content-type": "application/json" })
+                .end(JSON.stringify({ status_code: 503 }));
+              console.log(
+                "Signed Android event head returned 503 before its durable retry",
+              );
+              return true;
+            }
             holdUnreadOwn = false;
             releaseUnreadOwn = () => {
               const observed = [...rows.values()]
@@ -1559,6 +1620,12 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         if (separateLatest && !cursor && !q.has("since"))
           page.prev_post_id = "m".repeat(26);
         return send(page);
+      }
+      if (
+        pendingRootDeletion &&
+        (path === `posts/${one}` || path === `posts/${one}/thread`)
+      ) {
+        await pendingRootDeletion;
       }
       const threadRoot = scenario === "typing" ? typingRoot : one;
       if (path === `posts/${threadRoot}/thread`) {

@@ -13,6 +13,10 @@ import {
 } from "./channel-post-records.ts";
 import { isMattermostId } from "./model-fields.ts";
 
+export type HistoryPostAddress = Pick<
+  ChannelPostChange,
+  "channelId" | "rootId" | "kind" | "postId"
+>;
 type PostChange = ReturnType<typeof channelPostChange>;
 export type PostEventWrite =
   | {
@@ -44,7 +48,7 @@ export async function applyPostEventHistory(
   api: Pick<PostsApi, "getPost">,
   writer: Writer,
   channelId: string,
-  addresses: readonly ChannelPostChange[],
+  addresses: readonly HistoryPostAddress[],
   signal: AbortSignal,
   observePosts?: (posts: Iterable<Post>) => void,
 ) {
@@ -58,7 +62,9 @@ export async function applyPostEventHistory(
         !isMattermostId(row.postId) ||
         (row.rootId !== null &&
           (!isMattermostId(row.rootId) || row.rootId === row.postId)) ||
-        (row.kind !== "edited" && row.kind !== "deleted"),
+        (row.kind !== "edited" &&
+          row.kind !== "deleted" &&
+          row.kind !== "created"),
     )
   )
     throw new TypeError("Invalid changed channel post address.");
@@ -77,7 +83,7 @@ export async function applyPostEventHistory(
       try {
         const post = await api.getPost({ postId: row.postId }, { signal });
         if ((post.rootId || null) !== row.rootId)
-          throw new TypeError("Unexpected edited channel thread.");
+          throw new TypeError("Unexpected channel post thread.");
         changes.push(
           channelPostChange(channelId, row.postId, post, {
             acknowledgementCoverage: "complete",

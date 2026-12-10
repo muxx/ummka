@@ -619,6 +619,10 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ),
             ("check_thread_previews", json!({"rid":0,"previews":[]})),
             (
+                "history_sync",
+                json!({"rid":0,"operation":{"kind":"pending"}}),
+            ),
+            (
                 "read_state_teams",
                 json!({"rid":0,"preferred":"x","channels":[]}),
             ),

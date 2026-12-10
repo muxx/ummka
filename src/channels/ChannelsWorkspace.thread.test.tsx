@@ -675,6 +675,7 @@ function mount(
     verifySelectedPostReactions:
       vi.fn<Connection["verifySelectedPostReactions"]>(),
     readThreadPage,
+    completeThreadHistory: vi.fn(async () => {}),
     readThreadWindow: vi.fn(
       threadHistoryFixture(
         readThreadPage,

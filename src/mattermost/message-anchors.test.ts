@@ -52,6 +52,24 @@ function open() {
   );
 }
 
+test("only the exact reply in the joined destination supplies a body for a focused window", async () => {
+  const account = await open();
+  const reply = { ...visible, rootId: "r".repeat(26) };
+  const fetch = vi
+    .spyOn(PostsApi.prototype, "getPost")
+    .mockResolvedValue(reply);
+  for (const focused of [undefined, "x".repeat(26), channelId]) {
+    const anchor = await account.readPostAnchor(postId, undefined, focused);
+    const args = vi.mocked(invoke).mock.lastCall?.[1] as {
+      observation: { focusedReply?: unknown };
+    };
+    expect(args.observation.focusedReply).toEqual(
+      focused === channelId ? anchor.post : undefined,
+    );
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
 test("the authorized event GET sends its reply count to the history writer, including zero", async () => {
   const account = await open();
   const fetch = vi.spyOn(PostsApi.prototype, "getPost");

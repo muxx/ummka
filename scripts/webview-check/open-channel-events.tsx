@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
@@ -103,10 +104,10 @@ export async function checkOpenChannelEvents(
         const root = createRoot(host),
           room = within(host);
         const options = { container: host, timeout: 5000, interval: 15 };
+        const itemSelector = (id: string) =>
+          `.channels-conversation .timeline-scroll [data-post-id='${id.repeat(26)}']`;
         const item = (id: string) =>
-          host.querySelector<HTMLElement>(
-            `.channels-conversation .timeline-scroll [data-post-id='${id.repeat(26)}']`,
-          );
+          host.querySelector<HTMLElement>(itemSelector(id));
         const expectEdit = (step: string) =>
           waitFor(() => {
             if (
@@ -453,6 +454,13 @@ export async function checkOpenChannelEvents(
                 {},
                 options,
               );
+              for (const id of ["a", "z", "v", "u"]) {
+                const restored = host.querySelectorAll(itemSelector(id));
+                if (restored.length !== 1)
+                  throw Error(
+                    `Replaying after Android Home rendered ${restored.length} rows for ${id}`,
+                  );
+              }
               if (document.visibilityState !== "visible")
                 throw Error("Android did not restore the same signed view");
             }
@@ -642,7 +650,32 @@ export async function checkOpenChannelEvents(
                   throw Error(
                     "The revoked channel still shows the reply draft",
                   );
-              }, options);
+              }, options).catch(async (error: Error) => {
+                const pending = await invoke("history_sync", {
+                  rid: saved.rid,
+                  operation: { kind: "pending" },
+                });
+                const window = await saved.readThreadWindow({
+                  teamId: "t".repeat(26),
+                  channelId,
+                  rootId: "a".repeat(26),
+                  collapsedThreads: true,
+                  position: { kind: "latest" },
+                  limit: 1,
+                });
+                throw Error(
+                  "Channel refusal did not close the draft: " +
+                    JSON.stringify({
+                      pending,
+                      local:
+                        window.kind === "unavailable"
+                          ? window.reason
+                          : window.kind,
+                      pane: inspectThreadPane(reopenedPane),
+                    }),
+                  { cause: error },
+                );
+              });
             } else {
               const close = reopened.getByRole("button", {
                 name: "Close thread",
@@ -724,7 +757,33 @@ export async function checkOpenChannelEvents(
               await room.findByRole("button", { name: "Other room" }, options),
             );
             await room.findByText("Independent channel position", {}, options);
-            await control("navigate-cancelled");
+            await control("navigate-release");
+            const background = await openAccountRestConnection(
+              server,
+              "b".repeat(26),
+            );
+            try {
+              await waitFor(async () => {
+                const latest = await background.readChannelWindow({
+                  channelId,
+                  collapsedThreads: false,
+                  kind: "latest",
+                  limit: 120,
+                });
+                const delayed = "x".repeat(26);
+                if (!latest?.posts.some((row) => row.id === delayed)) {
+                  const body = await background.readSavedPost(
+                    channelId,
+                    delayed,
+                  );
+                  throw Error(
+                    `The delayed post is absent from the previous channel window (records=${latest?.posts.length ?? 0}, body=${Boolean(body)}, first=${latest?.posts[0]?.createAt ?? 0})`,
+                  );
+                }
+              }, options);
+            } finally {
+              await background.close();
+            }
             if (
               item("x") ||
               room.queryByRole("separator", { name: "Unread messages" })
@@ -894,7 +953,10 @@ async function checkComposerTyping(
     await control("typing-backlog");
     await audienceIs(undefined, "while the bounded event reader is blocked");
     edit(reply, "Typing while history and the event queue are held");
-    await control("typing-backlog-release");
+    await control(
+      "typing-backlog-release",
+      import.meta.env.UMMKA_PLATFORM === "android" ? "journaled" : "foreground",
+    );
     await audienceIs(3, "after the event reader catches up");
     edit(reply, "Typing at the refreshed limit");
     await control("typing-team-leave");
@@ -1011,7 +1073,36 @@ async function checkComposerTyping(
     try {
       await control("typing-replay-prepare");
       await control("typing-replay-held");
-      await messageArrived("Reply replayed before the typing-policy update");
+      try {
+        await messageArrived("Reply replayed before the typing-policy update");
+      } catch (error) {
+        const post = await account.readSavedPost(
+          channelId,
+          "typingreply".padEnd(26, "0"),
+        );
+        const thread = await account.readThreadWindow({
+          teamId: "t".repeat(26),
+          channelId,
+          rootId: "typingroot".padEnd(26, "0"),
+          collapsedThreads: true,
+          position: { kind: "latest" },
+          limit: 10,
+        });
+        throw Error(
+          "Replayed typing reply did not appear before pong: " +
+            JSON.stringify({
+              saved: post?.message,
+              thread:
+                thread.kind === "ready"
+                  ? thread.replies.map((r) => r.message)
+                  : thread.kind,
+              pane: inspectThreadPane(
+                document.querySelector(".channels-thread"),
+              ),
+            }),
+          { cause: error },
+        );
+      }
       await audienceIs(undefined, "during a same-queue replay before its pong");
       await waitFor(() => {
         const status = replayAudience.snapshot().status;
