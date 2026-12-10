@@ -43,7 +43,7 @@ impl AttachmentOperation {
 pub(crate) struct DraftPreview {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    workspace: Option<ResourceId>,
+    pub(super) workspace: Option<ResourceId>,
 }
 
 #[tauri::command]

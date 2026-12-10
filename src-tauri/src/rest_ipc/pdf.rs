@@ -21,6 +21,29 @@ impl From<ExchangeError> for PdfError {
     }
 }
 
+// A completed blocking task can lose a race with viewer dismissal. Tokio
+// drops its unread result on the caller, while XPC/Binder close can block.
+#[cfg(any(not(target_os = "linux"), test))]
+struct PendingNative<T: Send + 'static>(Option<T>);
+
+#[cfg(any(not(target_os = "linux"), test))]
+impl<T: Send + 'static> Drop for PendingNative<T> {
+    fn drop(&mut self) {
+        if let Some(native) = self.0.take() {
+            tauri::async_runtime::spawn_blocking(move || drop(native));
+        }
+    }
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+fn blocking_open<T: Send + 'static>(
+    open: impl FnOnce() -> Result<(T, i32), PdfError> + Send + 'static,
+) -> tokio::task::JoinHandle<Result<(PendingNative<T>, i32), PdfError>> {
+    tokio::task::spawn_blocking(move || {
+        open().map(|(native, pages)| (PendingNative(Some(native)), pages))
+    })
+}
+
 struct OpenDocument {
     pages: i32,
     lifetime: CancellationToken,
@@ -180,9 +203,14 @@ async fn open_document<R: Runtime>(
         Document::open(file, &resources, &lifetime).await?
     };
     #[cfg(not(target_os = "linux"))]
-    let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
+    let (mut pending, pages) = blocking_open(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;
+    #[cfg(not(target_os = "linux"))]
+    let native = pending
+        .0
+        .take()
+        .expect("completed PDF open owns its document");
     let document = OpenDocument::new(native, pages, lifetime);
     document.check(owner, &sessions).await?;
     let id = owner.open_resources()?.add(document);
@@ -373,166 +401,4 @@ mod tests {
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-mod lifecycle_tests {
-    use super::*;
-    use crate::{
-        history::AccountHistory,
-        rest::RestConnection,
-        sessions::{Account, fixture},
-    };
-    use std::time::Duration;
-    use tauri::WebviewWindowBuilder;
-
-    #[test]
-    fn closing_a_pending_cached_open_keeps_the_account_active() {
-        check_open_cancellation(false);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "uses the installed Debian reader"]
-    fn installed_pending_open_is_cancelled_by_its_caller() {
-        check_open_cancellation(true);
-    }
-
-    fn check_open_cancellation(installed: bool) {
-        let app = crate::build(tauri::test::mock_builder(), crate::context()).unwrap();
-        let window = WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .unwrap();
-        let view: &Webview<_> = window.as_ref();
-        tauri::async_runtime::block_on(async {
-            let storage = tempfile::tempdir().unwrap();
-            let site = "https://pdf.example.test";
-            let user = "a".repeat(26);
-            let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
-            sessions
-                .activate(site, &user, "fixture-token")
-                .await
-                .unwrap();
-            let signed = RestConnection::new(site)
-                .unwrap()
-                .for_account(&sessions, &user)
-                .await
-                .unwrap();
-            let owner = Session::new(signed);
-            let account = owner.lifetime.clone();
-            let mut cached =
-                AccountHistory::open(storage.path(), &Account::new(site, &user).unwrap()).unwrap();
-            let id = "f".repeat(26);
-            let crate::history::originals::OriginalStart::Write(attempt, mut writer) =
-                cached.start_original(&id).unwrap()
-            else {
-                panic!("empty history");
-            };
-            std::io::Write::write_all(
-                &mut writer,
-                include_bytes!("../../../scripts/native-http/fixtures/to-unicode.pdf"),
-            )
-            .unwrap();
-            drop(writer);
-            cached.publish_original(attempt, || Ok(())).unwrap();
-            let history = Arc::new(tokio::sync::Mutex::new(cached));
-            assert!(owner.history.set(Arc::downgrade(&history)).is_ok());
-            let rid = view.resources_table().add(owner);
-            let operation = super::super::media::prepare_message_media(view.clone(), rid).unwrap();
-            let opening = open_cached_pdf(view.clone(), rid, id, None, Some(operation));
-            let close = || {
-                super::super::media::close_message_media(view.clone(), rid, operation).unwrap();
-            };
-            #[cfg(target_os = "linux")]
-            if installed {
-                use rustix::process::{Signal, WaitOptions, kill_process, waitpid};
-                assert_eq!(
-                    view.path().resource_dir().unwrap(),
-                    std::path::Path::new("/usr/lib/Ummka")
-                );
-                let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
-                let stop = Box::new(move |pid| {
-                    kill_process(pid, Signal::STOP).unwrap();
-                    assert!(
-                        waitpid(Some(pid), WaitOptions::UNTRACED)
-                            .unwrap()
-                            .unwrap()
-                            .1
-                            .stopped()
-                    );
-                    send.send(pid).unwrap();
-                });
-                let opening = crate::pdf::ON_READER_SPAWN.scope(stop, opening);
-                tokio::pin!(opening);
-                // Poll the real command until it has sent Open to the stopped reader
-                // and is waiting for its reply without a document ID.
-                let pid = tokio::select! {
-                    biased;
-                    _ = &mut opening => panic!("stopped reader replied"),
-                    pid = tokio::time::timeout(Duration::from_secs(5), received.recv()) => pid.unwrap().unwrap(),
-                };
-                close();
-                assert!(matches!(
-                    tokio::time::timeout(Duration::from_secs(2), opening)
-                        .await
-                        .unwrap(),
-                    Err(PdfError::Closed)
-                ));
-                let proc = std::path::PathBuf::from(format!("/proc/{}", pid.as_raw_nonzero()));
-                tokio::time::timeout(Duration::from_secs(3), async {
-                    while proc.exists() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                })
-                .await
-                .unwrap();
-                assert!(!account.is_cancelled());
-                return;
-            }
-            assert!(!installed);
-            let _gate = history.lock().await;
-            tokio::pin!(opening);
-            tokio::select! { biased; _ = &mut opening => panic!("cached open must be pending"), () = async {} => {} }
-            close();
-            assert!(matches!(
-                tokio::time::timeout(Duration::from_secs(2), opening)
-                    .await
-                    .unwrap(),
-                Err(PdfError::Closed)
-            ));
-            assert!(!account.is_cancelled());
-        });
-    }
-
-    #[tokio::test]
-    #[cfg(target_os = "linux")]
-    #[ignore = "uses the installed Debian reader"]
-    async fn installed_reader_exit_releases_the_open_resource() {
-        use std::{io::Write, path::Path};
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        file.write_all(include_bytes!(
-            "../../../scripts/native-http/fixtures/to-unicode.pdf"
-        ))
-        .unwrap();
-        let account = CancellationToken::new();
-        let lifetime = account.child_token();
-        let (reader, pages) = Document::open(
-            std::fs::File::open(file.path()).unwrap(),
-            Path::new("/usr/lib/Ummka"),
-            &lifetime,
-        )
-        .await
-        .unwrap();
-        let pid = reader.pid;
-        let resource = OpenDocument::new(reader, pages, lifetime);
-        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
-        let proc = std::path::PathBuf::from(format!("/proc/{}", pid.as_raw_nonzero()));
-        tokio::time::timeout(Duration::from_secs(3), async {
-            resource.lifetime.cancelled().await;
-            while proc.exists() || resource.native.lock().unwrap().is_some() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(resource.native.lock().unwrap().is_none());
-        assert!(!account.is_cancelled());
-    }
-}
+mod lifecycle_tests;
