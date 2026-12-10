@@ -26918,7 +26918,7 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
-test.each(["wheel", "keyboard", "none"])(
+test.each(["wheel", "keyboard", "overlay", "none"])(
   "a distant delayed mark keeps the warm tail only after user scrolling (%s)",
   async (gesture) => {
     const scrolled = gesture !== "none";
@@ -27007,6 +27007,9 @@ test.each(["wheel", "keyboard", "none"])(
           row.focus();
           expect(document.activeElement).toBe(row);
           fireEvent.keyDown(row, { key: "PageUp" });
+        } else if (gesture === "overlay") {
+          Object.defineProperty(feed, "clientWidth", { value: 400 });
+          fireEvent.pointerDown(feed, { clientX: 397 });
         } else fireEvent.wheel(feed);
         feed.scrollTop = 600;
         fireEvent.scroll(feed);

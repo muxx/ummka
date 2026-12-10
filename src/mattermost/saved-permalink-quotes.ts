@@ -42,20 +42,25 @@ export async function preparePermalinkQuotes(
     }
   }
   if (!sources.size) return rows;
+  // An unavailable quote or profile does not invalidate the timeline read.
+  // Rebuild every reference below to discard any projection from a prior visit.
   const bodies = await read(
     Array.from(sources.values(), ({ target }) => target),
-  );
-  if (bodies.length !== sources.size)
+  ).catch(() => undefined);
+  if (bodies && bodies.length !== sources.size)
     throw new TypeError("Incomplete SQLite quote projection");
   const ids = [
-    ...new Set(bodies.flatMap((body) => (body ? [body.userId] : []))),
+    ...new Set(bodies?.flatMap((body) => (body ? [body.userId] : []))),
   ];
-  const profile = ids.length ? await authors(ids) : () => undefined;
+  const profile = ids.length
+    ? await authors(ids).catch(() => undefined)
+    : undefined;
   const picked = new Map<string, Projected[typeof openingQuote]>();
   let index = 0;
   for (const [key, { current, target }] of sources) {
-    const post = bodies[index++];
+    const post = bodies?.[index++];
     if (
+      profile &&
       post &&
       post.id === target.postId &&
       post.channelId === target.channelId

@@ -538,3 +538,55 @@ test.each([false, true])(
       expect(connection.readPermalinkPost.mock.calls).toHaveLength(1);
   },
 );
+
+test.each(["source", "author"])(
+  "a failed %s read opens the retained message without its previous quote",
+  async (failed) => {
+    const parent = {
+      ...source,
+      id: post.id,
+      cards: [{ fields: [], linkPreview: reference }],
+    };
+    const read = vi.fn().mockResolvedValue([source]);
+    const authors = vi.fn().mockResolvedValue(() => undefined);
+    const observe = () => () => true;
+    const retained = await preparePermalinkQuotes(
+      [parent],
+      read,
+      authors,
+      observe,
+    );
+    (failed === "author" ? authors : read).mockRejectedValueOnce(
+      Error("SQLite read failed"),
+    );
+    const [opened] = await preparePermalinkQuotes(
+      retained,
+      read,
+      authors,
+      observe,
+    );
+    expect(opened.message).toBe(parent.message);
+    const ref = opened.cards?.[0].linkPreview;
+    if (ref?.kind !== "permalink") throw Error("Missing permalink");
+    let confirm!: (post: LocalPost) => void;
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn((_channel, _post, remote) =>
+          remote
+            ? new Promise<LocalPost>((resolve) => {
+                confirm = resolve;
+              })
+            : Promise.resolve(null),
+        ),
+        subscribeToChannelHistory: vi.fn(() => () => {}),
+        readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
+        readConversationRecipient: vi.fn().mockResolvedValue(null),
+      },
+      undefined,
+      ref,
+    );
+    expect(screen.queryByText("Private release")).toBeNull();
+    await act(async () => confirm(source));
+    await screen.findByText("Private release");
+  },
+);

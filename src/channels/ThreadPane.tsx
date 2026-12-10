@@ -96,8 +96,10 @@ import {
   isTimelineRangeClamp,
   isTimelineScrollPosition,
   observeTimelineContent,
+  observeTimelineOffset,
   recordTimelineScroll,
   restoreTimelineAnchor,
+  setTimelineScrollTop,
   type TimelineScrollCorrection,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
@@ -1695,6 +1697,7 @@ class ThreadFeed extends Component<FeedProps> {
     const frame = this.frame.current;
     const pane = this.pane.current;
     if (frame && pane) {
+      observeTimelineOffset(pane);
       this.restoreLayout(frame.getBoundingClientRect());
       pane.ownerDocument.addEventListener(
         "visibilitychange",
@@ -1760,7 +1763,7 @@ class ThreadFeed extends Component<FeedProps> {
     this.acceptedReply = undefined;
     this.positionOpeningReply = false;
     this.lastCorrection = undefined;
-    pane.scrollTop = pane.scrollHeight;
+    setTimelineScrollTop(pane, pane.scrollHeight);
   }
 
   private placeOpeningEnd() {
@@ -1773,7 +1776,7 @@ class ThreadFeed extends Component<FeedProps> {
     )
       return;
     this.positionOpeningReply = this.props.waitingForMark;
-    pane.scrollTop = pane.scrollHeight;
+    setTimelineScrollTop(pane, pane.scrollHeight);
   }
 
   private placeUnread() {
@@ -1789,10 +1792,13 @@ class ThreadFeed extends Component<FeedProps> {
       return;
     const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
     if (!marker) return;
-    pane.scrollTop +=
-      marker.getBoundingClientRect().top -
-      pane.getBoundingClientRect().top -
-      Math.min(64, pane.clientHeight / 5);
+    setTimelineScrollTop(
+      pane,
+      pane.scrollTop +
+        marker.getBoundingClientRect().top -
+        pane.getBoundingClientRect().top -
+        Math.min(64, pane.clientHeight / 5),
+    );
     this.placedUnread = true;
   }
 
@@ -1817,11 +1823,14 @@ class ThreadFeed extends Component<FeedProps> {
         row.focus({ preventScroll: true });
       }
       const bounds = row.getBoundingClientRect();
-      pane.scrollTop +=
-        bounds.top -
-        threadReplyEntranceY(row) -
-        pane.getBoundingClientRect().top -
-        (pane.clientHeight - bounds.height) / 2;
+      setTimelineScrollTop(
+        pane,
+        pane.scrollTop +
+          bounds.top -
+          threadReplyEntranceY(row) -
+          pane.getBoundingClientRect().top -
+          (pane.clientHeight - bounds.height) / 2,
+      );
       if (focus) {
         this.lastArrival = this.props.arrivalRequest;
         this.clearArrival = showPostArrival(row);
@@ -1958,7 +1967,7 @@ class ThreadFeed extends Component<FeedProps> {
     if (followEnd) {
       this.lastCorrection = undefined;
       if (pane.scrollTop < pane.scrollHeight - pane.clientHeight)
-        pane.scrollTop = pane.scrollHeight;
+        setTimelineScrollTop(pane, pane.scrollHeight);
       return;
     }
     const row =
@@ -1983,7 +1992,7 @@ class ThreadFeed extends Component<FeedProps> {
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
     } else {
-      pane.scrollTop = place.top;
+      setTimelineScrollTop(pane, place.top);
       // The root can occupy the entire viewport. Keep its requested offset
       // while a smaller range prevents the browser from applying it.
       this.lastCorrection = {
@@ -2140,6 +2149,7 @@ class ThreadFeed extends Component<FeedProps> {
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
+            const movement = observeTimelineOffset(pane);
             if (isTimelineRangeClamp(pane, this.lastViewport)) {
               this.lastViewport = recordTimelineScroll(
                 pane,
@@ -2147,6 +2157,7 @@ class ThreadFeed extends Component<FeedProps> {
               );
               return;
             }
+            if (movement) this.markUserScroll();
             if (this.lastViewport?.top !== pane.scrollTop) {
               this.lastCorrection = undefined;
               this.rememberPlace();
