@@ -2017,11 +2017,13 @@ test.each(["tile", "reader", "both"])(
 );
 
 test.each([
-  ["animation.gif", {}],
+  ["animation.gif", { width: 128, height: 86 }],
   ["animation.gif", { hasPreviewImage: false }],
   ["camera.heic", {}],
   ["camera.heic", { hasPreviewImage: false }],
   ["scan.tiff", {}],
+  ["unprocessed.png", { width: 48 }],
+  ["declined.png", { width: 48, height: 32, hasPreviewImage: false }],
 ] as const)(
   "a host that reads server previews offers download for %s with %j",
   async (name, preview) => {
@@ -2061,6 +2063,50 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("pictures from a Mattermost upload session open from the timeline without a preview flag", async () => {
+  setup(
+    [
+      message({
+        files: [
+          {
+            id: a,
+            name: "panels.jpg",
+            mimeType: "image/jpeg",
+            width: 48,
+            height: 32,
+          },
+          {
+            id: b,
+            name: "panorama.png",
+            mimeType: "image/png",
+            width: 4096,
+            height: 512,
+          },
+        ],
+      }),
+    ],
+    "en",
+    true,
+    {
+      canReadImagePreviews: true,
+      canReadImageOriginals: false,
+      canReadPdf: true,
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+    },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment panels.jpg/ }),
+  );
+  expect(
+    await screen.findByRole("dialog", { name: "panels.jpg" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+  expect(
+    await screen.findByRole("dialog", { name: "panorama.png" }),
+  ).toBeTruthy();
+});
 
 test("one photo reserves its scaled dimensions before pixel data arrives", () => {
   setup([

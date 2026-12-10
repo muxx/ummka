@@ -89,11 +89,18 @@ export function isReadablePdf(file: PublishedFile) {
   );
 }
 
+function isGif(file: PublishedFile) {
+  return (
+    file.mimeType?.toLowerCase() === "image/gif" ||
+    fileExtension(file) === "gif"
+  );
+}
+
 export function isPicture(file: PublishedFile) {
   if (file.archived) return false;
   const type = file.mimeType?.toLowerCase();
   const ext = fileExtension(file);
-  if (type === "image/gif" || ext === "gif") return true;
+  if (isGif(file)) return true;
   return (
     file.hasPreviewImage !== false &&
     (/^(png|jpe?g|webp|avif|heic|heif|bmp|tiff?)$/.test(ext ?? "") ||
@@ -147,11 +154,12 @@ export function canShowPicture(
   local = false,
 ) {
   if (local) return host.canReadImageOriginals && isPicture(file);
-  return (
-    host.canReadImagePreviews &&
-    (host.canReadImageOriginals || file.hasPreviewImage === true) &&
-    isPicture(file)
-  );
+  if (!host.canReadImagePreviews || !isPicture(file)) return false;
+  if (host.canReadImageOriginals) return true;
+  if (file.hasPreviewImage !== undefined) return file.hasPreviewImage;
+  // Mattermost upload sessions report decoded dimensions and omit the preview flag.
+  // For a GIF that omission keeps the original animation available for download.
+  return (file.width ?? 0) > 0 && (file.height ?? 0) > 0 && !isGif(file);
 }
 
 export function filePreview(
