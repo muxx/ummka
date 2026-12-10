@@ -258,6 +258,7 @@ function mount(
     emojiPickerEnabled?: boolean;
     editWindowSeconds?: string;
     serverVersion?: string;
+    serverPolicy?: TeamWorkspace["policy"]["server"];
     restrictDirectMessage?: "team";
     eventSlot?: { current: OpenEventTarget | null };
     deletedRoots?: ReadonlyMap<string, string>;
@@ -819,7 +820,7 @@ function mount(
     sessionIssue: vi.fn(),
     exit: { cleanup: null, run: vi.fn() },
     policy: {
-      server: {
+      server: options.serverPolicy ?? {
         status: "ready",
         value: workspaceServerPolicy(
           {
@@ -3944,12 +3945,24 @@ test("the guest chooser adds the current channel after a policy retry without re
   await picker.findByText("General, Support", { exact: true });
 });
 
-test.each(["joined policies", "public search"] as const)(
+test.each([
+  "joined policies",
+  "public search",
+  "search after joined denial",
+  "reconnect after joined denial",
+] as const)(
   "the guest chooser applies a denial for a joined public channel from %s",
   async (deniedBy) => {
     const account = mount(true, true, {
       leaveRule: "town-square",
       directoryPermissions: ["invite_guest", "manage_public_channel_members"],
+      serverPolicy: {
+        status: "ready",
+        value: workspaceServerPolicy(
+          { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+          { IsLicensed: "true", GuestAccounts: "true" },
+        ),
+      },
     });
     const eligible = new Map([
       [general, false],
@@ -3961,13 +3974,6 @@ test.each(["joined policies", "public search"] as const)(
     account.inviteTeamGuests.mockResolvedValue({
       kind: "results",
       results: new Map([[email, "accepted"]]),
-    });
-    account.setServerPolicy({
-      status: "ready",
-      value: workspaceServerPolicy(
-        { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
-        { IsLicensed: "true", GuestAccounts: "true" },
-      ),
     });
     fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
     fireEvent.click(
@@ -4001,7 +4007,8 @@ test.each(["joined policies", "public search"] as const)(
     const reads = policies.mock.calls.length;
     openChannels();
     await waitFor(() => expect(policies).toHaveBeenCalledTimes(reads + 1));
-    if (deniedBy === "public search") {
+    const restoredBySearch = deniedBy === "search after joined denial";
+    if (deniedBy === "public search" || restoredBySearch) {
       const governedDesign = {
         id: design,
         kind: "O" as const,
@@ -4023,8 +4030,11 @@ test.each(["joined policies", "public search"] as const)(
           expect.any(AbortSignal),
         ),
       );
-      await act(async () => pending.reject(new Error("network")));
-      await picker.findByText("Couldn’t load channels.");
+      if (restoredBySearch) await act(async () => pending.resolve(governed));
+      else {
+        await act(async () => pending.reject(new Error("network")));
+        await picker.findByText("Couldn’t load channels.");
+      }
       fireEvent.change(search, { target: { value: "" } });
       expect(picker.queryByRole("checkbox", { name: "Design" })).toBeNull();
       expect(
@@ -4035,13 +4045,15 @@ test.each(["joined policies", "public search"] as const)(
         { ...governedDesign, membershipGoverned: false },
       ]);
       fireEvent.change(search, { target: { value: "design" } });
-      expect(
-        (
-          await picker.findByRole<HTMLInputElement>("checkbox", {
-            name: "Design",
-          })
-        ).checked,
-      ).toBe(false);
+      const restored = await picker.findByRole<HTMLInputElement>("checkbox", {
+        name: "Design",
+      });
+      expect(restored.checked).toBe(false);
+      if (restoredBySearch) {
+        fireEvent.click(restored);
+        fireEvent.change(search, { target: { value: "" } });
+        expect(restored.checked).toBe(true);
+      }
     } else {
       fireEvent.click(picker.getByRole("button", { name: "Back" }));
       expect(invite.getAttribute("aria-disabled")).toBe("true");
@@ -4053,12 +4065,32 @@ test.each(["joined policies", "public search"] as const)(
         "A selected channel is no longer available. Review your selection.",
       );
       expect(invite.getAttribute("aria-disabled")).toBe("true");
+      const reconnected = deniedBy === "reconnect after joined denial";
+      if (reconnected) {
+        policies.mockResolvedValue(eligible);
+        await act(async () => account.setOnline(false));
+        await act(async () => account.setOnline(true));
+        await waitFor(() => expect(policies).toHaveBeenCalledTimes(reads + 2));
+        await picker.findByText(
+          "A selected channel is no longer available. Review your selection.",
+        );
+        expect(invite.getAttribute("aria-disabled")).toBe("true");
+        fireEvent.click(invite);
+        expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+      }
       openChannels();
       expect(
         picker.getByRole<HTMLInputElement>("checkbox", { name: "General" })
           .checked,
       ).toBe(true);
-      expect(picker.queryByRole("checkbox", { name: "Design" })).toBeNull();
+      if (reconnected) {
+        const restored = await picker.findByRole<HTMLInputElement>("checkbox", {
+          name: "Design",
+        });
+        expect(restored.checked).toBe(false);
+      } else {
+        expect(picker.queryByRole("checkbox", { name: "Design" })).toBeNull();
+      }
     }
     fireEvent.click(picker.getByRole("button", { name: "Back" }));
     expect(
@@ -4073,7 +4105,7 @@ test.each(["joined policies", "public search"] as const)(
     await waitFor(() =>
       expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
         team.id,
-        [general],
+        restoredBySearch ? [general, design] : [general],
         [email],
         expect.any(AbortSignal),
       ),

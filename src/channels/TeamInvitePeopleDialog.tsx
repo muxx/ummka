@@ -121,7 +121,10 @@ type Connection = Pick<
 >;
 
 type GuestChannel = { id: string; displayName: string };
-type GuestChannelChoice = GuestChannel & { source: "joined" | "public" };
+type GuestChannelChoice = GuestChannel & {
+  source: "joined" | "public";
+  searchRevision?: number;
+};
 type GuestChannelCheck =
   | { status: "checking" | "failed" }
   | { status: "lost"; blockedThrough: number };
@@ -286,9 +289,11 @@ export function TeamInvitePeopleDialog({
     sessionIssue,
   });
   const guestPolicyState = guestCatalog.policies.state;
+  const joinedPolicies = guestPolicyState.value?.byId;
+  const joinedPolicyRevision = guestPolicyState.value?.revision ?? 0;
   const channelQueryText = guestCatalog.query.trim();
   const channelQuery = channelQueryText.toLocaleLowerCase(language);
-  const { search: publicSearch, startedSearchRevision } = guestCatalog;
+  const { search: publicSearch, channelRevision } = guestCatalog;
   const searchMatches =
     guest?.publicSearchAllowed && publicSearch?.query === channelQueryText
       ? publicSearch.items.filter(
@@ -302,14 +307,29 @@ export function TeamInvitePeopleDialog({
           },
         )
       : [];
-  const searchMatchIds = new Set(searchMatches.map(({ id }) => id));
+  const searchMatchRevisions = new Map(
+    searchMatches.map(({ id, searchRevision }) => [id, searchRevision]),
+  );
   const joinedGuestChannels =
-    guest?.channels.filter(
-      ({ id: channelId }) =>
-        guestPolicyState.value?.get(channelId) === false &&
-        (guestChannelChecks.get(channelId)?.status !== "lost" ||
-          searchMatchIds.has(channelId)),
-    ) ?? [];
+    guest?.channels.filter(({ id: channelId }) => {
+      const check = guestChannelChecks.get(channelId);
+      const selectedSearch = pickedGuestChannels.get(channelId)?.searchRevision;
+      const searchRevision = Math.max(
+        searchMatchRevisions.get(channelId) ?? 0,
+        check?.status === "lost" ? 0 : (selectedSearch ?? 0),
+      );
+      return (
+        (guest.publicSearchAllowed &&
+          joinedPolicies?.has(channelId) &&
+          searchRevision > joinedPolicyRevision) ||
+        (joinedPolicies?.get(channelId) === false &&
+          (check?.status !== "lost" ||
+            joinedPolicyRevision > check.blockedThrough))
+      );
+    }) ?? [];
+  const joinedGuestChannelIds = new Set(
+    joinedGuestChannels.map(({ id }) => id),
+  );
   if (
     guestDefaultPending &&
     guestPolicyState.status === "ready" &&
@@ -341,16 +361,14 @@ export function TeamInvitePeopleDialog({
   const guestChannels = [...pickedGuestChannels.values()].filter(
     (channel) =>
       guestChannelChecks.get(channel.id)?.status !== "lost" &&
-      (guestPolicyState.value?.has(channel.id) || channel.source === "joined"
-        ? joinedGuestChannels.some(
-            ({ id: channelId }) => channelId === channel.id,
-          )
+      (joinedPolicies?.has(channel.id) || channel.source === "joined"
+        ? joinedGuestChannelIds.has(channel.id)
         : guest?.publicSearchAllowed === true),
   );
   const selectedGuestChannelIds = new Set(guestChannels.map(({ id }) => id));
   const publicGuestChannels = guestChannels.filter(
     ({ id: channelId, source }) =>
-      source === "public" && !guestPolicyState.value?.has(channelId),
+      source === "public" && !joinedPolicies?.has(channelId),
   );
   const checkingGuestSelection =
     (guestPolicyState.status === "refreshing" &&
@@ -375,28 +393,51 @@ export function TeamInvitePeopleDialog({
       name.toLocaleLowerCase(language).includes(channelQuery),
   );
   const publicMatches = searchMatches.filter(
-    ({ id: channelId }) => !guestPolicyState.value?.has(channelId),
+    ({ id: channelId }) => !joinedPolicies?.has(channelId),
   );
   const publicChannelOptions = [
     ...publicGuestChannels,
     ...publicMatches.filter(({ id }) => !selectedGuestChannelIds.has(id)),
   ];
   useLayoutEffect(() => {
+    const denials = new Map<string, number>();
+    if (guestPolicyState.status === "ready") {
+      for (const { id, searchRevision } of pickedGuestChannels.values()) {
+        if (
+          joinedPolicies?.get(id) === true &&
+          (searchRevision ?? 0) <= joinedPolicyRevision
+        )
+          denials.set(id, joinedPolicyRevision);
+      }
+    }
     if (
-      !publicSearchActive ||
-      publicSearch?.status !== "ready" ||
-      publicSearch.query !== channelQueryText
-    )
-      return;
-    const blockedThrough = startedSearchRevision.current;
+      publicSearchActive &&
+      publicSearch?.status === "ready" &&
+      publicSearch.query === channelQueryText
+    ) {
+      for (const {
+        id,
+        membershipGoverned,
+        searchRevision,
+      } of publicSearch.items) {
+        const joined = joinedPolicies?.has(id);
+        if (
+          membershipGoverned &&
+          (joined
+            ? searchRevision > joinedPolicyRevision
+            : pickedGuestChannels.has(id))
+        )
+          denials.set(id, searchRevision);
+      }
+    }
+    if (!denials.size) return;
     setGuestChannelChecks((checks) => {
       let next: Map<string, GuestChannelCheck> | undefined;
-      for (const { id: channelId, membershipGoverned } of publicSearch.items) {
+      for (const [channelId, blockedThrough] of denials) {
+        const previous = checks.get(channelId);
         if (
-          !membershipGoverned ||
-          (!pickedGuestChannels.has(channelId) &&
-            !guestPolicyState.value?.has(channelId)) ||
-          checks.get(channelId)?.status === "lost"
+          previous?.status === "lost" &&
+          previous.blockedThrough >= blockedThrough
         )
           continue;
         next ??= new Map(checks);
@@ -409,8 +450,9 @@ export function TeamInvitePeopleDialog({
     publicSearch,
     channelQueryText,
     pickedGuestChannels,
-    guestPolicyState.value,
-    startedSearchRevision,
+    guestPolicyState.status,
+    joinedPolicies,
+    joinedPolicyRevision,
   ]);
   const canSend = invitingGuests ? guestAllowed : canSendAsMember;
   const emailMode = invitingGuests || canSend;
@@ -684,7 +726,7 @@ export function TeamInvitePeopleDialog({
       finishCheck(
         eligible
           ? undefined
-          : { status: "lost", blockedThrough: startedSearchRevision.current },
+          : { status: "lost", blockedThrough: channelRevision.current },
       );
     } catch (reason) {
       if (signal.aborted) return;
@@ -730,7 +772,12 @@ export function TeamInvitePeopleDialog({
             setPickedGuestChannels((picked) => {
               const next = new Map(picked);
               if (checked)
-                next.set(channelId, { id: channelId, displayName, source });
+                next.set(channelId, {
+                  id: channelId,
+                  displayName,
+                  source,
+                  searchRevision: searchMatchRevisions.get(channelId),
+                });
               else next.delete(channelId);
               return next;
             });

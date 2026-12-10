@@ -40,8 +40,12 @@ export function useGuestInviteChannelCatalog({
   searchActive: boolean;
   sessionIssue: (reason: "session" | "unauthorized") => void;
 }) {
+  const channelRevision = useRef(0);
   const cachedPolicies = useMemo(() => {
-    let value: ReadonlyMap<string, boolean> | null = null;
+    let value: {
+      byId: ReadonlyMap<string, boolean>;
+      revision: number;
+    } | null = null;
     return {
       read: async () => value,
       async refresh(signal: AbortSignal) {
@@ -51,7 +55,7 @@ export function useGuestInviteChannelCatalog({
             signal,
           );
           signal.throwIfAborted();
-          value = next;
+          value = { byId: next, revision: ++channelRevision.current };
         } catch (reason) {
           if (
             !signal.aborted &&
@@ -73,13 +77,12 @@ export function useGuestInviteChannelCatalog({
   );
   const [query, setQuery] = useState("");
   const [model, setModel] = useState<Search | null>(null);
-  const startedSearchRevision = useRef(0);
   useEffect(() => {
     const search = openDirectorySearch(
       {
         async searchChannelDirectory(id, query, signal) {
           // A response from a search already in flight cannot undo a later denial.
-          const searchRevision = ++startedSearchRevision.current;
+          const searchRevision = ++channelRevision.current;
           const channels = await account.searchGuestInviteChannels(
             id,
             query,
@@ -118,7 +121,7 @@ export function useGuestInviteChannelCatalog({
   return {
     policies,
     search,
-    startedSearchRevision,
+    channelRevision,
     query,
     setQuery,
     retrySearch: () => void model?.retry(),
