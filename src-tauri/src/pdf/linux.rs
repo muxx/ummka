@@ -32,11 +32,27 @@ impl Document {
         resources: &Path,
         lifetime: &CancellationToken,
     ) -> Result<(Self, i32), PdfError> {
-        if lifetime.is_cancelled() {
-            return Err(PdfError::Closed);
-        }
         let worker = Command::new(resources.join("pdf/ummka-pdf-reader"));
-        Self::spawn(worker, file)?.opened(lifetime).await
+        Self::open_with(lifetime, move || Self::spawn(worker, file)).await
+    }
+
+    async fn open_with(
+        lifetime: &CancellationToken,
+        launch: impl FnOnce() -> Result<Self, PdfError> + Send + 'static,
+    ) -> Result<(Self, i32), PdfError> {
+        let open = async move {
+            // exec can wait on storage. An abandoned launch result still owns
+            // the supervisor's stop sender, so a late child is killed and reaped.
+            let document = tokio::task::spawn_blocking(launch)
+                .await
+                .map_err(|_| PdfError::Storage)??;
+            document.read_pages().await
+        };
+        tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => Err(PdfError::Closed),
+            result = tokio::time::timeout(Duration::from_secs(15), open) => result.map_err(|_| PdfError::Storage)?,
+        }
     }
 
     fn spawn(mut worker: Command, file: File) -> Result<Self, PdfError> {
@@ -81,19 +97,18 @@ impl Document {
         })
     }
 
-    async fn opened(mut self, lifetime: &CancellationToken) -> Result<(Self, i32), PdfError> {
+    async fn read_pages(mut self) -> Result<(Self, i32), PdfError> {
         #[cfg(test)]
         let _ = ON_READER_SPAWN.try_with(|notify| notify(self.pid));
-        let exchange = async {
-            self.control.write_u8(b'O').await?;
-            self.control.read_i32().await
-        };
-        let reply = tokio::select! {
-            biased;
-            _ = lifetime.cancelled() => return Err(PdfError::Closed),
-            result = tokio::time::timeout(Duration::from_secs(15), exchange) =>
-                result.map_err(|_| PdfError::Storage)?.map_err(|_| PdfError::Storage)?,
-        };
+        self.control
+            .write_u8(b'O')
+            .await
+            .map_err(|_| PdfError::Storage)?;
+        let reply = self
+            .control
+            .read_i32()
+            .await
+            .map_err(|_| PdfError::Storage)?;
         match reply {
             1.. => Ok((self, reply)),
             -1 => Err(PdfError::Invalid),
@@ -124,8 +139,7 @@ mod tests {
         let pending = Document::spawn(waiting, source(b"")).unwrap();
         let pid = process(&pending);
         let exited = pending.exited.clone();
-        let (result, ()) =
-            tokio::join!(biased; pending.opened(&lifetime), async { lifetime.cancel() });
+        let (result, ()) = tokio::join!(biased; Document::open_with(&lifetime, move || Ok(pending)), async { lifetime.cancel() });
         assert!(matches!(result, Err(PdfError::Closed)));
         // A single-thread runtime cannot run the supervisor until we yield.
         // The IPC result is available even while this child is still alive.
@@ -139,10 +153,46 @@ mod tests {
         let pid = process(&failed);
         let exited = failed.exited.clone();
         assert!(matches!(
-            failed.opened(&CancellationToken::new()).await,
+            Document::open_with(&CancellationToken::new(), move || Ok(failed)).await,
             Err(PdfError::Storage)
         ));
         tokio::time::timeout(Duration::from_secs(3), exited.cancelled())
+            .await
+            .unwrap();
+        assert!(!pid.exists());
+    }
+    #[tokio::test]
+    async fn cancellation_returns_during_launch_and_reaps_a_late_child() {
+        let lifetime = CancellationToken::new();
+        let (entered, launching) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let (created, late) = oneshot::channel();
+        let open = Document::open_with(&lifetime, move || {
+            entered.send(()).unwrap();
+            gate.recv_timeout(Duration::from_secs(4)).unwrap();
+            let mut worker = Command::new("/bin/sleep");
+            worker.arg("60");
+            let document = Document::spawn(worker, source(b""))?;
+            created
+                .send((process(&document), document.exited.clone()))
+                .unwrap();
+            Ok(document)
+        });
+        tokio::pin!(open);
+        tokio::select! { biased; _ = &mut open => panic!("launch gate was bypassed"), result = launching => result.unwrap() }
+        lifetime.cancel();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), open)
+                .await
+                .unwrap(),
+            Err(PdfError::Closed)
+        ));
+        release.send(()).unwrap();
+        let (pid, exited) = tokio::time::timeout(Duration::from_secs(2), late)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), exited.cancelled())
             .await
             .unwrap();
         assert!(!pid.exists());
@@ -163,11 +213,10 @@ mod tests {
         assert_eq!(std::fs::read(&marker).unwrap(), b"private fixture");
         let mut worker = Command::new(resources.join("pdf/ummka-pdf-reader"));
         worker.as_std_mut().arg0(marker);
-        let (doc, count) = Document::spawn(worker, source(valid))
-            .unwrap()
-            .opened(&lifetime)
-            .await
-            .unwrap();
+        let (doc, count) =
+            Document::open_with(&lifetime, move || Document::spawn(worker, source(valid)))
+                .await
+                .unwrap();
         assert_eq!(count, 4);
         let pid = process(&doc);
         let status = std::fs::read_to_string(pid.join("status")).unwrap();
