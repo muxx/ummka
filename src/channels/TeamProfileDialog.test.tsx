@@ -85,6 +85,40 @@ test("checks an uncertain save without repeating it and refreshes the team menu"
   expect(document.activeElement).toBe(opener);
 });
 
+test("accepts a signed multiline description without repeating an uncertain write", async () => {
+  const { account, open, opener } = show();
+  account.readTeamProfile
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce({
+      ...original,
+      description: "First line\r\nSecond line\rThird line",
+    });
+  account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+
+  const dialog = open();
+  const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Description",
+  });
+  await dialog.findByRole("button", { name: "Save" });
+  fireEvent.change(description, { target: { value: "My draft" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByRole("button", { name: "Save" });
+  expect(description.value).toBe("My draft");
+
+  fireEvent.change(description, {
+    target: { value: "First line\nSecond line\nThird line" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    { description: "My draft" },
+    expect.any(AbortSignal),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
 test("keeps the selected control focused when the team profile loads", async () => {
   const { account, open } = show();
   let resolveProfile!: (profile: typeof original) => void;
@@ -107,10 +141,13 @@ test.each(["save", "check"])(
   "shows the confirmed profile and retries only the menu refresh after %s",
   async (confirmation) => {
     const { account, open, refresh } = show();
-    const draft = "New description";
+    const draft = "New\ndescription";
     const confirmed = {
       displayName: "Spring",
-      description: confirmation === "save" ? "Sanitized description" : draft,
+      description:
+        confirmation === "save"
+          ? "Sanitized description"
+          : "New\r\ndescription",
     };
     account.readTeamProfile
       .mockResolvedValueOnce(original)
@@ -138,7 +175,9 @@ test.each(["save", "check"])(
       "Settings were saved. The team menu could not be refreshed.",
     );
     expect(name.value).toBe(confirmed.displayName);
-    expect(description.value).toBe(confirmed.description);
+    expect(description.value).toBe(
+      confirmation === "save" ? confirmed.description : draft,
+    );
     expect(name.readOnly && description.readOnly).toBe(true);
 
     fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));

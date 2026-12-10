@@ -34,6 +34,11 @@ type Pending =
   | { kind: "verify"; patch: TeamProfilePatch }
   | { kind: "refresh"; resumeEditing?: true };
 
+function sameDescription(left: string, right: string) {
+  // A textarea exposes line breaks as LF even if Mattermost stores CRLF or CR.
+  return left.replace(/\r\n?/g, "\n") === right.replace(/\r\n?/g, "\n");
+}
+
 function revealInForm(body: HTMLElement, target: HTMLElement, start = target) {
   const viewport = body.getBoundingClientRect();
   const targetBounds = target.getBoundingClientRect();
@@ -280,7 +285,12 @@ export function TeamProfileDialog({
       const remaining: TeamProfilePatch = {};
       for (const field of ["displayName", "description"] as const) {
         const value = check.patch[field];
-        if (value !== undefined && value !== current[field]) {
+        if (value === undefined) continue;
+        const matches =
+          field === "description"
+            ? sameDescription(value, current.description)
+            : value === current.displayName;
+        if (!matches) {
           conflict[field] = current[field];
           remaining[field] = value;
         }
@@ -305,7 +315,10 @@ export function TeamProfileDialog({
     const displayName =
       typedName === current.initial.displayName ? typedName : typedName.trim();
     const nameChanged = displayName !== current.initial.displayName;
-    const descriptionChanged = description !== current.initial.description;
+    const descriptionChanged = !sameDescription(
+      description,
+      current.initial.description,
+    );
     if (nameChanged && (!displayName || [...displayName].length > 64)) {
       setIssue({ field: "displayName" });
       return;
