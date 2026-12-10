@@ -819,6 +819,23 @@ export function openThreadReplyWindow(
           : time !== undefined && time < Number.MAX_SAFE_INTEGER
             ? time + 1
             : undefined;
+      // Forward pages exclude their cursor. Recheck the terminal reply itself
+      // so an unchanged thread can provide a read receipt for this visit.
+      if (
+        quietly &&
+        direction === "down" &&
+        savedEdge?.status === "end" &&
+        retained
+      ) {
+        const previous = retained.replies.at(-2);
+        if (previous || retained.up.status === "end") {
+          query ??= {
+            ...scope,
+            direction,
+            cursor: previous && cursorFor(previous),
+          };
+        }
+      }
       query ??= {
         channelId,
         rootId,
