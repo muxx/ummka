@@ -154,12 +154,20 @@ export function canShowPicture(
   local = false,
 ) {
   if (local) return host.canReadImageOriginals && isPicture(file);
-  if (!host.canReadImagePreviews || !isPicture(file)) return false;
+  if (!host.canReadImagePreviews || file.archived) return false;
+  // A published rendition may be readable even when its original format is not.
+  if (file.hasPreviewImage)
+    return !videoMime(file) && !isReadablePdf(file) && !textFormat(file);
+  if (!isPicture(file)) return false;
   if (host.canReadImageOriginals) return true;
-  if (file.hasPreviewImage !== undefined) return file.hasPreviewImage;
-  // Mattermost upload sessions report decoded dimensions and omit the preview flag.
+  // Upload sessions report decoded dimensions and omit the preview flag.
   // For a GIF that omission keeps the original animation available for download.
-  return (file.width ?? 0) > 0 && (file.height ?? 0) > 0 && !isGif(file);
+  return (
+    file.hasPreviewImage !== false &&
+    (file.width ?? 0) > 0 &&
+    (file.height ?? 0) > 0 &&
+    !isGif(file)
+  );
 }
 
 export function filePreview(

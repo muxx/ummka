@@ -538,7 +538,8 @@ export function AttachmentPreview({
     !cachedAccessRevoked &&
     (state.kind === "loading" || state.kind === "failure") &&
     !file.archived &&
-    (file.hasPreviewImage || (file.postId && videoMime(file)))
+    (canShowPicture(file, window.connection, workspace !== undefined) ||
+      (file.postId && videoMime(file)))
   ) {
     setCachedDescriptor({ file, postId: file.postId ?? null });
   }

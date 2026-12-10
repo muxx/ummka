@@ -1607,82 +1607,102 @@ test("Channel Files rechecks signed PDF access on reconnect and closes the cache
   expect(r.doc.close).toHaveBeenCalledTimes(1);
 });
 
-test("channel Files keeps confirmed rows and a cached preview through reconnect", async () => {
-  const file = { id: a, name: "sky.png", hasPreviewImage: true };
-  const page = {
-    items: [{ ...file, channelId: room, postId: a }],
-    isEnd: true,
-    firstInaccessibleFileTime: 0,
-  };
-  const knownPage = page as Awaited<
-    ReturnType<FilePanelProps["account"]["readFileSearchPage"]>
-  >;
-  const account = {
-    readFileSearchPage: vi.fn(async () => knownPage),
-    readChannelIdentity: vi.fn(),
-    readChannelFile: vi.fn(async () => ({ file, postId: a })),
-  };
-  const address = {
-    url: "ummka-image://localhost/cache",
-    result: async () => null,
-  };
-  const imageSources = {
-    peek: vi.fn(() => address),
-    acquire: vi.fn(async () => address),
-  };
-  const connection = {
-    lifetime: new AbortController().signal,
-    readPostFiles: vi.fn(),
-    observeOriginal: vi.fn(),
-    canReadImagePreviews: true,
-    canReadImageOriginals: true,
-    canReadPdf: true,
-    openCachedPdf: vi.fn(),
-    imageSources,
-  };
-  const { rerender } = render(
-    <ChannelFileListing connection={connection} account={account} online />,
-  );
-  const name = /Open attachment sky.png/;
-  await screen.findByRole("button", { name });
-  rerender(
-    <ChannelFileListing
-      connection={connection}
-      account={account}
-      online={false}
-    />,
-  );
-  fireEvent.click(screen.getByRole("button", { name }));
-  await loadPreparedImage();
-  const dialog = screen.getByRole("dialog", { name: "sky.png" });
-  const image = within(dialog).getByAltText("");
-  fireEvent.load(image);
-  await act(async () =>
-    rerender(
+test.each([
+  { name: "flagged", details: { hasPreviewImage: true }, originals: true },
+  {
+    name: "upload session",
+    details: { width: 48, height: 32 },
+    originals: false,
+  },
+])(
+  "channel Files keeps the $name photo cached and rechecks access on reconnect",
+  async ({ details, originals }) => {
+    const file = { id: a, name: "sky.png", ...details };
+    const page = {
+      items: [{ ...file, channelId: room, postId: a }],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    };
+    const knownPage = page as Awaited<
+      ReturnType<FilePanelProps["account"]["readFileSearchPage"]>
+    >;
+    const account = {
+      readFileSearchPage: vi.fn(async () => knownPage),
+      readChannelIdentity: vi.fn(),
+      readChannelFile: vi.fn(async () => ({ file, postId: a })),
+    };
+    const address = {
+      url: "ummka-image://localhost/cache",
+      result: async () => null,
+    };
+    const imageSources = {
+      peek: vi.fn(() => address),
+      acquire: vi.fn(async () => address),
+    };
+    const connection = {
+      lifetime: new AbortController().signal,
+      readPostFiles: vi.fn(),
+      observeOriginal: vi.fn(),
+      canReadImagePreviews: true,
+      canReadImageOriginals: originals,
+      canReadPdf: true,
+      openCachedPdf: vi.fn(),
+      imageSources,
+    };
+    const { rerender } = render(
       <ChannelFileListing connection={connection} account={account} online />,
-    ),
-  );
-  expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
-  expect(within(dialog).getByAltText("")).toBe(image);
-  rerender(
-    <ChannelFileListing
-      connection={connection}
-      account={account}
-      online={false}
-    />,
-  );
-  expect(screen.getByRole("dialog", { name: "sky.png" })).toBe(dialog);
-  account.readFileSearchPage.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 403 }), "Denied"),
-  );
-  await act(async () =>
+    );
+    const name = /Open attachment sky.png/;
+    await screen.findByRole("button", { name });
     rerender(
-      <ChannelFileListing connection={connection} account={account} online />,
-    ),
-  );
-  expect(screen.queryByRole("button", { name })).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
+      <ChannelFileListing
+        connection={connection}
+        account={account}
+        online={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name }));
+    await loadPreparedImage();
+    expect(account.readChannelFile).not.toHaveBeenCalled();
+    expect(imageSources.acquire).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          access: "cache",
+          variant: "preview",
+        }),
+      }),
+      expect.any(AbortSignal),
+    );
+    const dialog = screen.getByRole("dialog", { name: "sky.png" });
+    const image = within(dialog).getByAltText("");
+    fireEvent.load(image);
+    await act(async () =>
+      rerender(
+        <ChannelFileListing connection={connection} account={account} online />,
+      ),
+    );
+    expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
+    expect(within(dialog).getByAltText("")).toBe(image);
+    rerender(
+      <ChannelFileListing
+        connection={connection}
+        account={account}
+        online={false}
+      />,
+    );
+    expect(screen.getByRole("dialog", { name: "sky.png" })).toBe(dialog);
+    account.readFileSearchPage.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 }), "Denied"),
+    );
+    await act(async () =>
+      rerender(
+        <ChannelFileListing connection={connection} account={account} online />,
+      ),
+    );
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
 
 test("gallery navigation reaches a fifth image and returns focus to the tile that opened it", async () => {
   const files = [a, b, c, "d".repeat(26), "e".repeat(26)].map((id, i) => ({
@@ -2083,6 +2103,12 @@ test("pictures from a Mattermost upload session open from the timeline without a
             width: 4096,
             height: 512,
           },
+          {
+            id: c,
+            name: "design.psd",
+            mimeType: "image/vnd.adobe.photoshop",
+            hasPreviewImage: true,
+          },
         ],
       }),
     ],
@@ -2105,6 +2131,10 @@ test("pictures from a Mattermost upload session open from the timeline without a
   fireEvent.click(screen.getByRole("button", { name: "Next image" }));
   expect(
     await screen.findByRole("dialog", { name: "panorama.png" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+  expect(
+    await screen.findByRole("dialog", { name: "design.psd" }),
   ).toBeTruthy();
 });
 
