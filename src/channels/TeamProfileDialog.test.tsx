@@ -16,7 +16,7 @@ const teamId = "t".repeat(26);
 const original = { displayName: "Winter", description: "Current description" };
 afterEach(cleanup);
 
-function show() {
+function show(menuName = original.displayName) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
     patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
@@ -37,6 +37,7 @@ function show() {
         <TeamProfileDialog
           account={account}
           teamId={teamId}
+          menuName={menuName}
           allowed
           online
           language="en"
@@ -179,8 +180,40 @@ test("keeps the edited field when the server reports other values", async () => 
       .value,
   ).toBe("Updated elsewhere");
   expect(account.patchTeamProfile).toHaveBeenCalledOnce();
-  expect(refresh).not.toHaveBeenCalled();
+  expect(refresh).toHaveBeenCalledOnce();
 });
+
+test.each(["Winter", "Snow"])(
+  "refreshes a stale menu name %s when Check observes a normalized rename",
+  async (menuName) => {
+    const { account, open, refresh, opener } = show(menuName);
+    account.readTeamProfile
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({ ...original, displayName: "Snow" });
+    account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const draft = "Sn\u202aow";
+    fireEvent.change(name, { target: { value: draft } });
+    fireEvent.click(save);
+    fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    await dialog.findByText("The server value is “Snow”.");
+    expect(refresh).toHaveBeenCalledTimes(menuName === "Winter" ? 1 : 0);
+    expect(name.value).toBe(draft);
+    fireEvent.change(name, { target: { value: "Snow" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      { displayName: draft },
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 test.each([" Winter ", "   "])(
   "keeps the original name %j in a description-only edit",

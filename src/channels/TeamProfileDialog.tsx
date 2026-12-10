@@ -31,7 +31,7 @@ type Profile = NonNullable<Awaited<ReturnType<Account["readTeamProfile"]>>>;
 type Field = keyof Profile;
 type Editor = { initial: Profile; draft: Profile; conflict?: TeamProfilePatch };
 type Pending =
-  | { kind: "verify"; patch: TeamProfilePatch; refreshName?: true }
+  | { kind: "verify"; patch: TeamProfilePatch }
   | { kind: "refresh" };
 
 function revealInForm(body: HTMLElement, target: HTMLElement, start = target) {
@@ -54,6 +54,7 @@ function revealInForm(body: HTMLElement, target: HTMLElement, start = target) {
 export function TeamProfileDialog({
   account,
   teamId,
+  menuName,
   allowed,
   online,
   language,
@@ -64,6 +65,7 @@ export function TeamProfileDialog({
 }: {
   account: Account;
   teamId: string;
+  menuName: string;
   allowed: boolean;
   online: boolean;
   language: EntryLanguage;
@@ -277,11 +279,8 @@ export function TeamProfileDialog({
         }
       }
       if (!Object.keys(remaining).length) return publish(signal, current);
-      if (
-        check.refreshName ||
-        check.patch.displayName === current.displayName
-      ) {
-        setPending({ kind: "verify", patch: remaining, refreshName: true });
+      if (current.displayName !== menuName) {
+        setPending({ kind: "verify", patch: remaining });
         setMessage(text.checkRefreshFailed);
         if (!(await refreshMenu(signal))) return;
       }

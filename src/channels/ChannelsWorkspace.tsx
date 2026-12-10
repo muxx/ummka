@@ -7000,6 +7000,7 @@ export function ChannelsWorkspace({
           key={`${connection.rid}:${team.id}`}
           account={connection}
           teamId={team.id}
+          menuName={teamName}
           allowed={canEditTeamProfile}
           language={language}
           online={online}
