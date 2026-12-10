@@ -95,8 +95,14 @@ export async function patchTeamAccess(
     signal.throwIfAborted();
     const failure = await mutationFailure(error);
     signal.throwIfAborted();
-    return failure.kind === "refused" && failure.refusal.status !== 403
-      ? ({ kind: "unconfirmed" } as const)
-      : failure;
+    if (failure.kind !== "refused") return failure;
+    const { status, code } = failure.refusal;
+    return status === 403 ||
+      (status === 404 && code === "app.team.get.find.app_error") ||
+      (status === 400 &&
+        (code === "app.team.update.find.app_error" ||
+          code === "api.team.update_restricted_domains.mismatch.app_error"))
+      ? failure
+      : ({ kind: "unconfirmed" } as const);
   }
 }

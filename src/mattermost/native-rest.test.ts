@@ -6587,6 +6587,38 @@ test("the signed account writes only changed access fields, including an explici
       account.patchTeamAccess(teamId, original, original, AbortSignal.abort()),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(write).toHaveBeenCalledTimes(2);
+    const draft = { ...original, allowOpenInvite: true };
+    for (const [status, code] of [
+      [403, "api.context.permissions.app_error"],
+      [404, "app.team.get.find.app_error"],
+      [400, "app.team.update.find.app_error"],
+      [400, "api.team.update_restricted_domains.mismatch.app_error"],
+    ] as const) {
+      write.mockRejectedValueOnce(
+        new ResponseError(
+          Response.json({ id: code, status_code: status }, { status }),
+        ),
+      );
+      await expect(
+        account.patchTeamAccess(teamId, original, draft),
+      ).resolves.toMatchObject({
+        kind: "refused",
+        refusal: { status, code },
+      });
+    }
+    write.mockRejectedValueOnce(
+      new ResponseError(
+        Response.json(
+          { id: "fixture.error", status_code: 503 },
+          { status: 503 },
+        ),
+      ),
+    );
+    await expect(
+      account.patchTeamAccess(teamId, original, draft),
+    ).resolves.toEqual({
+      kind: "unconfirmed",
+    });
     expect(read.mock.calls).toEqual([
       [{ teamId }, { signal: expect.any(AbortSignal) }],
       [{ teamId }, { signal: expect.any(AbortSignal) }],
