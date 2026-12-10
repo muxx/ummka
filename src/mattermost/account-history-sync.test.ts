@@ -496,6 +496,37 @@ test.each([false, true])(
   },
 );
 
+test("the background sweep fetches unread history before a read channel at the top of the catalog", async () => {
+  const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
+  const unread = "u".repeat(26);
+  const catalog = await owner.catalog();
+  catalog.channels.set(unread, teamId);
+  catalog.visits.set(unread, { at: 10, unread: true });
+  owner.catalog.mockResolvedValue(catalog);
+  const held = pending<void>();
+  const fetch = owner.page.getMockImplementation();
+  if (!fetch) throw Error("Missing fixture page");
+  owner.page.mockImplementation(async (q, signal) => {
+    if (q.channelId === channelId) await held.promise;
+    return fetch(q, signal);
+  });
+  try {
+    sync.online(true);
+    await vi.waitFor(() =>
+      expect(
+        owner.page.mock.calls.some(([q]) => q.channelId === channelId),
+      ).toBe(true),
+    );
+    expect(owner.page.mock.calls[0][0].channelId).toBe(unread);
+    expect(
+      store.unreadContinuation.mock.calls.some(([id]) => id === unread),
+    ).toBe(true);
+  } finally {
+    held.resolve();
+    lifetime.abort();
+  }
+});
+
 test("unread fills rotate between channels and leave a stationary time cursor for the next sweep", async () => {
   const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
   const other = "q".repeat(26);
