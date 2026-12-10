@@ -732,6 +732,7 @@ test("publishes a refreshed team icon only when its version matches the checked 
   let workspace: TeamWorkspace | undefined;
   render(
     <AccountTeamWindow
+      displayLanguages={displayLanguages}
       threadReads={threadReads}
       language="ru"
       serverUrl={server}

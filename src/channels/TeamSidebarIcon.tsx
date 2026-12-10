@@ -38,7 +38,7 @@ export function TeamSidebarIcon({
     <span ref={target} className="channels-team__icon" aria-hidden="true">
       {address && imageKey && failed !== imageKey ? (
         <AvatarImage
-          key={imageKey}
+          key={address.url}
           src={address.url}
           onError={() => setFailed(imageKey)}
         >

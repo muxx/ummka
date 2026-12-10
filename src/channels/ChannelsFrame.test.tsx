@@ -520,6 +520,8 @@ test("restores the same team icon URL after its image is verified", async () => 
   if (!restored) throw Error("Missing retried team icon request");
   fireEvent.load(restored);
   expect(restored.style.visibility).toBe("visible");
+  rerender(<ChannelsFrame {...props} teamIcon={{ ...source, revision: 2 }} />);
+  expect(team.querySelector("img")).toBe(restored);
 });
 
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {
