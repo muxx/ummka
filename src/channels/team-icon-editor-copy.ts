@@ -13,7 +13,8 @@ export const teamIconEditorCopy = {
     unconfirmed: "Couldn’t confirm the change. The team icon may have changed.",
     refreshFailed: "Change saved. Couldn’t refresh the team icon.",
     refused: "Mattermost refused the change.",
-    unsupportedImage: "Choose a BMP, JPEG, or PNG image.",
+    unsupportedImage:
+      "Choose a valid BMP, JPEG, or PNG within the server’s resolution limit.",
     tooLarge: "The image exceeds this server’s file size limit.",
     unavailable: "Couldn’t open the selected image or read the server limit.",
   },
@@ -31,7 +32,8 @@ export const teamIconEditorCopy = {
     unconfirmed: "Не удалось подтвердить изменение. Значок мог измениться.",
     refreshFailed: "Изменение сохранено. Не удалось обновить значок команды.",
     refused: "Mattermost отклонил изменение.",
-    unsupportedImage: "Выберите изображение BMP, JPEG или PNG.",
+    unsupportedImage:
+      "Выберите корректное изображение BMP, JPEG или PNG допустимого разрешения.",
     tooLarge: "Изображение превышает ограничение размера на сервере.",
     unavailable:
       "Не удалось открыть изображение или прочитать ограничение сервера.",
