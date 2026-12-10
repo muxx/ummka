@@ -3534,7 +3534,7 @@ export async function openAccountRestConnection(
     },
     readTeamAccess(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
-        (active) => readTeamAccess(teamsApi, teamId, active),
+        (active) => readTeamAccess(teamsApi, config.basePath, teamId, active),
         signal,
       );
     },
@@ -3545,7 +3545,15 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       return runAccountRequest(
-        (active) => patchTeamAccess(teamsApi, teamId, original, draft, active),
+        (active) =>
+          patchTeamAccess(
+            teamsApi,
+            config.basePath,
+            teamId,
+            original,
+            draft,
+            active,
+          ),
         signal,
       );
     },

@@ -3,20 +3,33 @@ import { releaseErrorBody } from "./account-directory-error.ts";
 import { readClientObject } from "./installation-profile.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
+import { teamInviteUrl } from "./team-invite-link.ts";
 
 export type TeamAccessSettings = {
   allowOpenInvite: boolean;
   allowedDomains: string;
   groupConstrained: boolean;
   policyEnforced: boolean;
+  invitationUrl?: string;
 };
 export type TeamAccessDraft = Pick<
   TeamAccessSettings,
   "allowOpenInvite" | "allowedDomains"
 >;
 
+function accessInvitationUrl(
+  basePath: string,
+  inviteId: unknown,
+  groupConstrained: unknown,
+) {
+  return !groupConstrained && isMattermostId(inviteId)
+    ? teamInviteUrl(basePath, inviteId)
+    : undefined;
+}
+
 export async function readTeamAccess(
   teams: TeamsApi,
+  basePath: string,
   teamId: string,
   signal: AbortSignal,
 ): Promise<TeamAccessSettings | null> {
@@ -32,6 +45,7 @@ export async function readTeamAccess(
       allowed_domains: allowedDomains,
       group_constrained: groupConstrained,
       policy_enforced: policyEnforced = false,
+      invite_id: inviteId,
     } = await readClientObject(reply);
     signal.throwIfAborted();
     if (
@@ -44,6 +58,11 @@ export async function readTeamAccess(
       typeof policyEnforced !== "boolean"
     )
       throw new TypeError("Unexpected Mattermost team access settings.");
+    const invitationUrl = accessInvitationUrl(
+      basePath,
+      inviteId,
+      groupConstrained,
+    );
     return deleted > 0
       ? null
       : {
@@ -51,6 +70,7 @@ export async function readTeamAccess(
           allowedDomains,
           groupConstrained: groupConstrained === true,
           policyEnforced,
+          ...(invitationUrl && { invitationUrl }),
         };
   } catch (error) {
     if (error instanceof ResponseError) void releaseErrorBody(error);
@@ -61,6 +81,7 @@ export async function readTeamAccess(
 
 export async function patchTeamAccess(
   teams: TeamsApi,
+  basePath: string,
   teamId: string,
   original: TeamAccessDraft,
   draft: TeamAccessDraft,
@@ -95,12 +116,22 @@ export async function patchTeamAccess(
     }
     const team = await result.value();
     signal.throwIfAborted();
-    return team?.id === teamId &&
-      team.deleteAt === 0 &&
-      (!openInviteChanged || team.allowOpenInvite === allowOpenInvite) &&
-      (!domainsChanged || team.allowedDomains === allowedDomains)
-      ? ({ kind: "applied" } as const)
-      : ({ kind: "unconfirmed" } as const);
+    if (
+      team?.id !== teamId ||
+      team.deleteAt !== 0 ||
+      (openInviteChanged && team.allowOpenInvite !== allowOpenInvite) ||
+      (domainsChanged && team.allowedDomains !== allowedDomains)
+    )
+      return { kind: "unconfirmed" } as const;
+    const invitationUrl = accessInvitationUrl(
+      basePath,
+      team.inviteId,
+      team.groupConstrained,
+    );
+    return {
+      kind: "applied",
+      ...(invitationUrl && { invitationUrl }),
+    } as const;
   } catch (error) {
     signal.throwIfAborted();
     const failure = await mutationFailure(error);

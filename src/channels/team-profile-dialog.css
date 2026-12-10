@@ -42,11 +42,25 @@
   :is(
     .directory-join-close,
     footer button,
-    input,
+    input:not([type="checkbox"]),
     .team-icon-editor__controls > button
   ) {
   min-inline-size: 44px;
   min-block-size: 44px;
+}
+.team-profile-dialog[data-platform="android"] {
+  --window-dialog-safe-bottom: var(
+    --android-navigation-bottom,
+    env(safe-area-inset-bottom)
+  );
+  --window-dialog-safe-left: var(
+    --android-navigation-left,
+    env(safe-area-inset-left)
+  );
+  --window-dialog-safe-right: var(
+    --android-navigation-right,
+    env(safe-area-inset-right)
+  );
 }
 .team-icon-editor {
   display: grid;
@@ -121,4 +135,58 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+.team-access-settings {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.team-access-settings > :is(h3, p) {
+  margin: 0;
+  font-size: 0.875rem;
+}
+.team-access-settings > p,
+.team-access-settings > label > small {
+  color: var(--muted);
+}
+.team-access-settings > label > small {
+  min-height: 2.5em;
+  font-weight: 400;
+  line-height: 1.25;
+}
+.team-access-settings input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.team-access-settings input[aria-invalid="true"] + small {
+  color: var(--error);
+}
+.team-access-settings > label.team-access-settings__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.team-access-settings__checkbox > input[type="checkbox"] {
+  min-width: auto;
+  min-height: auto;
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+.team-access-settings__status {
+  min-height: 2.5em;
+  line-height: 1.25;
+}
+@media (max-height: 360px) {
+  .team-access-settings {
+    gap: 2px;
+  }
+  .team-access-settings__status {
+    min-height: 1.25em;
+  }
+}
+.team-access-settings > .form-action {
+  justify-self: start;
+}
+.team-profile-dialog[data-platform] .team-access-settings__checkbox {
+  min-height: 44px;
 }

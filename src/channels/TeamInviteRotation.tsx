@@ -12,7 +12,10 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { TeamInviteVerification } from "../entry/team-settings-verifications.ts";
+import {
+  invalidateTeamInvitation,
+  type TeamInviteVerification,
+} from "../entry/team-settings-verifications.ts";
 import { revealInForm } from "./reveal-in-form.ts";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -31,7 +34,9 @@ export function TeamInviteRotation({
   language,
   online,
   blocked,
+  accessClosure,
   scrollArea,
+  onObservedLink,
   onWorking,
   sessionIssue,
 }: {
@@ -42,7 +47,9 @@ export function TeamInviteRotation({
   language: EntryLanguage;
   online: boolean;
   blocked: boolean;
+  accessClosure: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
+  onObservedLink: (link: string) => void;
   onWorking: (working: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -56,7 +63,7 @@ export function TeamInviteRotation({
   const [confirmation, setConfirmation] = useState(false);
   const [pending, setPending] = useState(() => verifications.get(teamId));
   const [message, setMessage] = useState(() => (pending ? text.unknown : ""));
-  const disabled = !online || blocked || working;
+  const disabled = !online || blocked || accessClosure || working;
 
   useLayoutEffect(() => {
     const area = scrollArea.current;
@@ -84,10 +91,9 @@ export function TeamInviteRotation({
     setPending(undefined);
   }
 
-  function invalidate(previous: string) {
-    const addresses = invalidatedLinks.get(teamId);
-    if (addresses) addresses.add(previous);
-    else invalidatedLinks.set(teamId, new Set([previous]));
+  function showLink(link: string | null) {
+    setUrl(link);
+    if (link) onObservedLink(link);
   }
 
   async function run(
@@ -139,8 +145,9 @@ export function TeamInviteRotation({
       setMessage(text.checkAgain);
       return;
     }
-    if (next && check) invalidate(check.previous);
-    setUrl(next);
+    if (next && check)
+      invalidateTeamInvitation(invalidatedLinks, teamId, check.previous);
+    showLink(next);
     clearVerification();
     setMessage(
       !next
@@ -186,8 +193,9 @@ export function TeamInviteRotation({
         return;
       }
       if (result.kind === "applied") {
-        if (result.url !== previous) invalidate(previous);
-        setUrl(result.url);
+        if (result.url !== previous)
+          invalidateTeamInvitation(invalidatedLinks, teamId, previous);
+        showLink(result.url);
         clearVerification();
         setMessage(result.url === previous ? text.same : text.changed);
       } else setMessage(text.unknown);
@@ -226,13 +234,13 @@ export function TeamInviteRotation({
           </StableActionLabel>
         </button>
       )}
-      {!pending && url && (
+      {!pending && !accessClosure && url && (
         <p dir="ltr" className="team-invite-rotation-link">
           {url}
         </p>
       )}
       <p ref={feedback} className="team-invite-rotation-status" role="status">
-        {online ? message : text.offline}
+        {!online ? text.offline : accessClosure ? text.checkAccess : message}
       </p>
       {confirmation && url && (
         <RotationConfirmation

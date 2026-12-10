@@ -10,6 +10,7 @@ import {
   type TeamWorkspace,
 } from "../../src/entry/AccountTeamWindow.tsx";
 import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
+import { emptyTeamSettingsVerifications } from "../../src/entry/team-settings-verifications.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 
@@ -58,11 +59,7 @@ function Probe({
   useLayoutEffect(() => report(source), [report, source]);
   return (
     <ChannelsWorkspace
-      teamVerifications={{
-        icons: new Map(),
-        invitationLinks: new Map(),
-        invalidatedInvitationLinks: new Map(),
-      }}
+      teamVerifications={emptyTeamSettingsVerifications()}
       workspace={workspace}
       language="en"
     />
