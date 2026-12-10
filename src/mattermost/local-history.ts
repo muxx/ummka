@@ -44,6 +44,7 @@ export type ThreadWindowQuery = ChannelScope & {
 export type ThreadWindowEdge =
   | { kind: "end" | "restricted" }
   | { kind: "remote" | "local"; cursor: ThreadCursor }
+  | { kind: "pendingTail"; cursor: ThreadCursor | null }
   | { kind: "time"; fromCreateAt: number };
 export type LocalThreadWindow =
   | { kind: "missing" }

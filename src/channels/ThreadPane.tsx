@@ -48,6 +48,7 @@ import { showPostArrival } from "./post-arrival.ts";
 import {
   readSavedThread,
   type SavedThread,
+  type ThreadOpeningResult,
   threadHistoryAccount,
 } from "./read-saved-thread.ts";
 import {
@@ -177,6 +178,7 @@ type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
 type SelectionMotion = Direction | "neutral";
 type InboxWindow = {
+  localOpening?: ThreadOpeningResult;
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
@@ -286,6 +288,7 @@ export function ThreadPane(props: Props) {
   const [readAttempt, setReadAttempt] = useState(0);
   const initialPosition = useRef({
     post,
+    localOpening: props.inboxWindow?.localOpening,
     lastViewedAt: props.reading?.initial?.unreadReplies
       ? props.reading.initial.lastViewedAt
       : undefined,
@@ -303,7 +306,6 @@ export function ThreadPane(props: Props) {
     setOpeningFailure(issue === "storage" ? "storage" : "forbidden");
   });
   const deleted = !!removedRoot;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retrying the same address starts a fresh read
   useLayoutEffect(() => {
     const controller = new AbortController();
     const initial = initialPosition.current;
@@ -313,35 +315,42 @@ export function ThreadPane(props: Props) {
       return;
     }
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
-    void readSavedThread(
-      connection,
-      { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
-      previous?.place,
-      initial.post.rootId ? initial.post.id : undefined,
-      initial.lastViewedAt,
-      controller.signal,
-    ).then(
-      ({ snapshot, place }) => {
-        if (controller.signal.aborted) return;
-        if (snapshot.kind === "unavailable") {
-          if (snapshot.reason !== "reply") rejectLocalRead();
-          setOpeningFailure("forbidden");
-          return;
-        }
-        publishLocalRead(snapshot.kind === "ready");
-        setOpening({
-          post: initial.post,
-          lastViewedAt: initial.lastViewedAt,
-          ...(snapshot.kind === "ready" && {
-            snapshot,
-            retained: place && previous ? { ...previous, place } : undefined,
-          }),
-        });
-      },
-      (error) => {
+    const opened = ({
+      snapshot,
+      place,
+    }: Awaited<ReturnType<typeof readSavedThread>>) => {
+      if (controller.signal.aborted) return;
+      if (snapshot.kind === "unavailable") {
+        if (snapshot.reason !== "reply") rejectLocalRead();
+        setOpeningFailure("forbidden");
+        return;
+      }
+      publishLocalRead(snapshot.kind === "ready");
+      setOpening({
+        post: initial.post,
+        lastViewedAt: initial.lastViewedAt,
+        ...(snapshot.kind === "ready" && {
+          snapshot,
+          retained: place && previous ? { ...previous, place } : undefined,
+        }),
+      });
+    };
+    const local = !readAttempt && initial.localOpening;
+    if (local) {
+      if ("result" in local) opened(local.result);
+      else openingError(local.error);
+    } else {
+      void readSavedThread(
+        connection,
+        { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
+        previous?.place,
+        initial.post.rootId ? initial.post.id : undefined,
+        initial.lastViewedAt,
+        controller.signal,
+      ).then(opened, (error) => {
         if (!controller.signal.aborted) openingError(error);
-      },
-    );
+      });
+    }
     return () => controller.abort();
   }, [
     connection,
@@ -717,6 +726,7 @@ function ThreadContent({
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
+      reader.pendingTailCursor() === undefined &&
       (post.rootId || position?.kind !== "pending") &&
       state.isFollowing !== false &&
       state.root &&
@@ -1013,7 +1023,12 @@ function ThreadContent({
     channelId: post.channelId,
     rootId: post.rootId ?? post.id,
     history,
-    placement: state.down.status === "end" ? "timeline" : "afterGap",
+    placement:
+      state.down.status === "end" ||
+      (reader.pendingTailCursor() !== undefined &&
+        state.down.status !== "error")
+        ? "timeline"
+        : "afterGap",
     locale,
     enabled: canReply,
     accepted: acceptedReply,
@@ -1457,9 +1472,20 @@ function ThreadEdge({
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
   const local = reader.hasLocalEdge(direction);
+  const pendingTail =
+    direction === "down" ? reader.pendingTailCursor() : undefined;
+  useEffect(() => {
+    if (online && pendingTail !== undefined) void reader.more("down");
+  }, [online, pendingTail, reader]);
   useEffect(() => {
     const target = marker.current;
-    if ((!online && !local) || edge.status !== "ready" || !target) return;
+    if (
+      pendingTail !== undefined ||
+      (!online && !local) ||
+      edge.status !== "ready" ||
+      !target
+    )
+      return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting))
@@ -1469,8 +1495,13 @@ function ThreadEdge({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, local, edge.status, direction, reader]);
-  if (edge.status === "end" || edge.status === "restricted") return null;
+  }, [online, local, edge.status, direction, reader, pendingTail]);
+  if (
+    edge.status === "end" ||
+    edge.status === "restricted" ||
+    (pendingTail !== undefined && edge.status !== "error")
+  )
+    return null;
   const failed = edge.status === "error";
   const description =
     edge.status === "loading"
@@ -1478,7 +1509,7 @@ function ThreadEdge({
       : failed
         ? historyPageError(
             locale,
-            gap
+            gap && pendingTail === undefined
               ? text.gapError
               : direction === "up"
                 ? text.upError

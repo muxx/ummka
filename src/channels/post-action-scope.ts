@@ -138,6 +138,7 @@ export function usePostActionScope(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   reportFeedback: ReportWorkspaceFeedback,
+  claimSource?: () => void,
   personalUnread?: {
     surface: "channel" | "thread";
     channelId: string;
@@ -223,7 +224,10 @@ export function usePostActionScope(
       anchor: HTMLButtonElement,
       pointer?: PostMenuPointer,
       deleteScrollTop?: number,
-    ) => setMenu({ anchor, pointer, deleteScrollTop, presentation }),
+    ) => {
+      claimSource?.();
+      setMenu({ anchor, pointer, deleteScrollTop, presentation });
+    },
     close,
     ownsRoute,
     isCurrent,

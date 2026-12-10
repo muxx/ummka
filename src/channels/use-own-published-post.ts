@@ -124,6 +124,7 @@ export type PostReading =
     ));
 
 type Settings = {
+  claimSource: () => void;
   route: string;
   connection: WorkspaceConnection;
   files: ComposerFiles | null;
@@ -388,6 +389,7 @@ export function useOwnPublishedPost(settings: Settings) {
     focusReturnRequest.current = null;
     countedReplyChanges.current.clear();
     draft.current = post.message;
+    current.current.claimSource();
     show(value);
     if (kind === "history") void readVersions(value);
     return true;

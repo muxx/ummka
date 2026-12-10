@@ -528,6 +528,9 @@ function mount(
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
+    readChannelNotifications: vi
+      .fn<Connection["readChannelNotifications"]>()
+      .mockResolvedValue({ account: {}, channel: {} }),
     readChannelMemberCount: vi
       .fn<Connection["readChannelMemberCount"]>()
       .mockResolvedValue(options.typing ? 2 : 7),
@@ -2990,6 +2993,105 @@ test.each(["receipt", "outbox"] as const)(
     }
     expect(feed.scrollTop).toBe(feed.scrollHeight);
     expect(document.activeElement).toBe(editor);
+  },
+);
+
+test.each([
+  ["channel", false],
+  ["threads", false],
+  ["channel", true],
+  ["threads", true],
+] as const)(
+  "an outgoing reply stays visible during a silent tail check from %s (earlier empty response %s)",
+  async (entry, joinedOlderRead) => {
+    const account = mount(true);
+    const post = entry === "threads" ? inboxRow(account) : localRoot();
+    const prior = {
+      ...reply,
+      channelId: post.channelId,
+      rootId: post.id,
+      messageSource: null,
+    };
+    const own = {
+      ...prior,
+      userId,
+      id: "n".repeat(26),
+      createAt: prior.createAt + 1,
+      message: "My delivered reply",
+    };
+    const pending: PendingPost = {
+      pendingId: "local-stable-tail",
+      channelId: post.channelId,
+      rootId: post.id,
+      sequence: 1,
+      createdAt: own.createAt,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: own.id,
+      files: [],
+      message: own.message,
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [{ ...inboxItem(post), unreadReplies: 0 }],
+      nextBefore: null,
+    });
+    const held = deferred<void>();
+    let complete = false;
+    account.readThreadWindow.mockImplementation(async () => ({
+      kind: "ready",
+      root: post,
+      replies: complete ? [prior, own] : [prior],
+      up: { kind: "end" },
+      down: complete
+        ? { kind: "end" }
+        : {
+            kind: "pendingTail",
+            cursor: { id: prior.id, createAt: prior.createAt },
+          },
+    }));
+    account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+      rootId === post.id ? [pending] : [],
+    );
+    let forward = 0;
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      await held.promise;
+      if (direction === "down") forward++;
+      complete = !joinedOlderRead || forward >= 2;
+      return {
+        ...page,
+        root: { ...post, rootId: "", messageSource: undefined },
+        replies: complete ? [{ ...own, messageSource: undefined }] : [],
+      };
+    });
+    if (entry === "threads") {
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+    } else
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const ownRow = (await pane.findByText(own.message)).closest("article");
+    expect(ownRow).toBeTruthy();
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    expect(pane.queryByText("Loading replies…")).toBeNull();
+    expect(
+      pane.queryByText("Replies between these messages haven’t been loaded."),
+    ).toBeNull();
+    expect(pane.getByText(prior.message)).toBeTruthy();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    await act(async () => held.resolve());
+    await waitFor(() =>
+      expect(account.retireDeliveredPosts).toHaveBeenCalled(),
+    );
+    if (joinedOlderRead) expect(forward).toBe(2);
+    expect(pane.getAllByText(own.message)).toHaveLength(1);
+    expect(pane.getByText(own.message).closest("article")).toBe(ownRow);
   },
 );
 
@@ -21081,6 +21183,327 @@ test("checking a lost reply mark reads membership without another thread or chan
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
 });
 
+test("thread navigation keeps the previous conversation until the latest selection has a local window", async () => {
+  const account = mount(true, true);
+  const a = inboxRow(account, false, "Thread Alpha");
+  const b = { ...a, id: "y".repeat(26), message: "Thread Beta" };
+  const c = { ...a, id: "z".repeat(26), message: "Thread Gamma" };
+  const roots = [a, b, c];
+  const held = new Map<string, ReturnType<typeof deferred<void>>>();
+  const rootFor = (id: string) => {
+    const post = roots.find((post) => post.id === id);
+    if (!post) throw Error("Unexpected fixture thread");
+    return post;
+  };
+  account.readFollowedThreads.mockResolvedValue({
+    items: roots.map((post) => ({ ...inboxItem(post), unreadReplies: 0 })),
+    nextBefore: null,
+  });
+  const slowServer = deferred<never>();
+  account.readPostDestination.mockReturnValue(slowServer.promise);
+  account.readThreadPage.mockReturnValue(slowServer.promise);
+  account.readThreadWindow.mockImplementation(async ({ rootId }) => {
+    const root = rootFor(rootId);
+    await held.get(rootId)?.promise;
+    return {
+      kind: "ready",
+      root,
+      replies: [
+        {
+          ...reply,
+          messageSource: null,
+          rootId,
+          channelId: design,
+          message: "Reply to " + root.message,
+        },
+      ],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    };
+  });
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  const select = async (name: string) =>
+    fireEvent.click(
+      await screen.findByRole("button", { name: new RegExp(name) }),
+    );
+  const shown = (message: string) =>
+    within(screen.getByRole("complementary", { name: "Thread" })).findByText(
+      "Reply to " + message,
+    );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await select(a.message);
+  await shown(a.message);
+  for (const root of [b, c]) held.set(root.id, deferred<void>());
+  await select(b.message);
+  await shown(a.message);
+  expect(screen.queryByText("Loading replies…")).toBeNull();
+  await select(c.message);
+  await shown(a.message);
+  await act(async () => held.get(c.id)?.resolve());
+  await shown(c.message);
+  await act(async () => held.get(b.id)?.resolve());
+  await shown(c.message);
+  expect(
+    account.readThreadWindow.mock.calls.filter(([q]) => q.rootId === c.id),
+  ).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  held.set(c.id, deferred<void>());
+  fireEvent.click(threads());
+  expect(screen.getByRole("main", { name: "General" })).toBeTruthy();
+  expect(screen.queryByText("Loading replies…")).toBeNull();
+  fireEvent.click(await screen.findByText(root.message));
+  await act(async () => held.get(c.id)?.resolve());
+  await shown(c.message);
+  expect(
+    account.readThreadWindow.mock.calls.filter(([q]) => q.rootId === c.id),
+  ).toHaveLength(2);
+});
+
+test("returning to the same root from its channel consumes the staged Threads window once", async () => {
+  const account = mount(true, true);
+  const post = { ...root, rootId: null, messageSource: null };
+  const saved = (message: string) => ({
+    kind: "ready" as const,
+    root: post,
+    replies: [{ ...reply, messageSource: null, message }],
+    up: { kind: "end" as const },
+    down: { kind: "end" as const },
+  });
+  const slowServer = deferred<never>();
+  account.readPostDestination.mockReturnValue(slowServer.promise);
+  account.readThreadPage.mockReturnValue(slowServer.promise);
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...inboxItem(post), unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  account.readThreadWindow.mockResolvedValue(saved("First saved reply"));
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Original question/ }),
+  );
+  await screen.findByText("First saved reply");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  await screen.findByText("First saved reply");
+  const staged = deferred<ReturnType<typeof saved>>();
+  account.readThreadWindow.mockClear();
+  account.readThreadWindow
+    .mockReturnValueOnce(staged.promise)
+    .mockReturnValue(slowServer.promise);
+  fireEvent.click(threads());
+  expect(screen.getByText("First saved reply")).toBeTruthy();
+  await act(async () => staged.resolve(saved("Updated saved reply")));
+  expect(threads().getAttribute("aria-current")).toBe("page");
+  expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Updated saved reply")).toBeTruthy();
+});
+
+test("returning to Threads presents the destination before recovering a saved root denial", async () => {
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  await screen.findByText("Unread proof");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "unavailable",
+    reason: "root",
+  });
+  const held = deferred<Awaited<ReturnType<Connection["readPostAnchor"]>>>();
+  account.readPostAnchor.mockClear();
+  account.readPostAnchor.mockReturnValue(held.promise);
+  fireEvent.click(threads());
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+  expect(threads().getAttribute("aria-current")).toBe("page");
+  expect(screen.queryByText("Unread proof")).toBeNull();
+  expect(screen.queryByRole("main", { name: "General" })).toBeNull();
+  await act(async () =>
+    held.resolve({
+      postId: post.id,
+      channelId: post.channelId,
+      post: null,
+    }),
+  );
+});
+
+test.each([
+  "discussion",
+  "inline edit",
+  "message menu",
+  "channel menu",
+  "search button",
+  "search shortcut",
+  "channel info",
+] as const)(
+  "a newer %s supersedes a staged return to Threads",
+  async (entry) => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const inboxPost = unreadInbox(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    ).findByText("Unread proof");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const open = await screen.findByRole("button", {
+      name: /Open thread, 1 reply/,
+    });
+    const read = account.readThreadWindow.getMockImplementation();
+    if (!read) throw Error("Missing fixture window");
+    const held = deferred<void>();
+    account.readThreadWindow.mockImplementation(async (q) => {
+      if (q.rootId === inboxPost.id) await held.promise;
+      return read(q);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    if (entry === "channel menu")
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: isMobile ? "Channel actions" : "Channel menu, General",
+        }),
+      );
+    else if (entry === "message menu")
+      fireEvent.click(await rowActions(root.message));
+    else if (entry === "inline edit") {
+      const field = screen.getByRole("textbox", { name: /Message.*General/i });
+      field.focus();
+      fireEvent.keyDown(field, { key: "ArrowUp" });
+      const edit = await screen.findByRole("textbox", { name: "Edit message" });
+      fireEvent.change(edit, { target: { value: "Keep my edit" } });
+    } else if (entry === "discussion") fireEvent.click(open);
+    else if (entry === "channel info")
+      fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+    else if (entry === "search button")
+      fireEvent.click(
+        screen.getByRole("button", { name: "Search in this conversation" }),
+      );
+    else
+      fireEvent.keyDown(document, {
+        code: "KeyF",
+        key: "F",
+        shiftKey: true,
+        metaKey: usesMacOSOverlay,
+        ctrlKey: !usesMacOSOverlay,
+      });
+    if (entry.startsWith("search"))
+      await screen.findByRole("combobox", { name: "Search messages" });
+    const details =
+      entry === "channel info"
+        ? await screen.findByRole("complementary", {
+            name: "About this channel",
+          })
+        : null;
+    const menu =
+      entry === "message menu"
+        ? await screen.findByRole("dialog", { name: "Message actions" })
+        : null;
+    const headerMenu =
+      entry === "channel menu"
+        ? await screen.findByRole(isMobile ? "dialog" : "menu", {
+            name: isMobile ? "General" : "Channel menu",
+          })
+        : null;
+    await act(async () => held.resolve());
+    if (headerMenu) expect(headerMenu.isConnected).toBe(true);
+    if (menu) expect(menu.isConnected).toBe(true);
+    if (entry === "inline edit") {
+      const edit = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      });
+      expect(edit.value).toBe("Keep my edit");
+      expect(document.activeElement).toBe(edit);
+    }
+    if (details) expect(details.isConnected).toBe(true);
+    if (entry.startsWith("search")) {
+      const query = screen.getByRole("combobox", { name: "Search messages" });
+      expect(document.activeElement).toBe(query);
+      fireEvent.keyDown(query, { key: "Escape" });
+    }
+    expect(screen.getByRole("main", { name: "General" })).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: /^Threads/ })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
+    if (entry === "discussion")
+      expect(
+        screen.getByRole("complementary", { name: "Thread" }),
+      ).toBeTruthy();
+  },
+);
+
+test.runIf(isAndroid)(
+  "returning to Threads owns the screen before an earlier retained channel save finishes",
+  async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const account = mount(true);
+    const post = unreadInbox(account);
+    const window = account.readChannelWindow.getMockImplementation();
+    if (!window) throw Error("Missing channel timeline fixture");
+    account.readChannelWindow.mockImplementation(async (q) =>
+      q.channelId === design
+        ? {
+            posts: [
+              {
+                ...post,
+                rootId: null,
+                messageSource: null,
+                message: "Saved Design row",
+              },
+            ],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          }
+        : window(q),
+    );
+    const select = async (label: string | RegExp) => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open channels" }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: label }));
+    };
+    await screen.findByText(root.message);
+    await select("Design");
+    await screen.findByText("Saved Design row");
+    await select(/^Threads/);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await screen.findByText("Unread proof");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByText(root.message);
+    const saved = deferred<boolean>();
+    const gate = deferred<void>();
+    const readThread = account.readThreadWindow.getMockImplementation();
+    if (!readThread) throw Error("Missing saved thread fixture");
+    account.readThreadWindow.mockImplementation(async (q) => {
+      await gate.promise;
+      return readThread(q);
+    });
+    account.selectSidebarChannel.mockClear().mockReturnValueOnce(saved.promise);
+    await select("Design");
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledOnce(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    await act(async () => saved.resolve(true));
+    await act(async () => gate.resolve());
+    await screen.findByRole("tab", { name: "Followed threads" });
+    expect(screen.queryByRole("main", { name: "Design" })).toBeNull();
+  },
+);
+
 test("a successful discussion mark preserves the visible error for another row", async () => {
   const account = mount(true, true);
   const a = inboxRow(account);
@@ -22430,6 +22853,28 @@ test("the neighboring channel shows its first unread count while newer post batc
     });
   }
 });
+
+test.runIf(isAndroid)(
+  "a member count update preserves the transition into channel info",
+  async () => {
+    const motion = compactScreenMotion();
+    const cancel = vi.fn();
+    motion.mockImplementation(() => cancel);
+    const account = mount(true);
+    const count = deferred<number>();
+    account.readChannelMemberCount.mockReturnValue(count.promise);
+    const info = await screen.findByRole("button", { name: "Channel info" });
+    fireEvent.click(info);
+    const pane = await screen.findByRole("complementary", {
+      name: "About this channel",
+    });
+    expect(motion).toHaveBeenLastCalledWith(pane, "forward");
+    cancel.mockClear();
+    await act(async () => count.resolve(23));
+    expect(account.readChannelMemberCount).toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+  },
+);
 
 test("a compact thread covers its channel timeline for live sidebar marks", async () => {
   vi.stubGlobal("innerWidth", 390);
