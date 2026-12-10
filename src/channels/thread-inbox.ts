@@ -196,6 +196,17 @@ export function openThreadInbox(
     unread: new Map<string, number>(),
   };
   let pageReadOrder = 0;
+  let totalsOrder = 0;
+  const memberships = new Map<string, { order: number; mark: Read }>();
+
+  function observeMembership(mark: Read, order: number) {
+    if (!closed && order >= (memberships.get(mark.id)?.order ?? 0))
+      memberships.set(mark.id, { order, mark });
+  }
+  function currentMembership(id: string) {
+    const saved = memberships.get(id);
+    return saved && saved.order >= totalsOrder ? saved.mark : undefined;
+  }
   const deniedRoots = new Set<string>();
   const removedRoots = new Map<
     string,
@@ -277,6 +288,7 @@ export function openThreadInbox(
     counts = { status, value: null };
     pendingCoverage.clear();
     confirmedCoverage.clear();
+    memberships.clear();
     totalsNeedRecheck = false;
     refreshNeeded.clear();
     requestedEarlier.clear();
@@ -586,6 +598,8 @@ export function openThreadInbox(
     if (selectedId) referenced.add(selectedId);
     for (const filter of tabs)
       for (const { id } of pages[filter].rows ?? []) referenced.add(id);
+    for (const id of memberships.keys())
+      if (!referenced.has(id)) memberships.delete(id);
     for (const id of roots.keys()) {
       if (referenced.has(id)) continue;
       roots.delete(id);
@@ -671,6 +685,7 @@ export function openThreadInbox(
     return request;
   }
   function refreshTotals() {
+    const order = ++pageReadOrder;
     return run("totals", async (signal) => {
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
@@ -687,6 +702,7 @@ export function openThreadInbox(
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
         confirmedCoverage.clear();
+        totalsOrder = order;
         counts = { status: "ready", value };
         const unread = pages.unread;
         if (
@@ -766,6 +782,7 @@ export function openThreadInbox(
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
                 observed.set(row.id, row);
+                observeMembership(row, order);
                 acceptPreview(row, order, refreshing);
               }
               syncHistorySubscriptions();
@@ -885,7 +902,7 @@ export function openThreadInbox(
     publish();
     return showing ? show(tab) : refreshTotals();
   }
-  function confirmRead(mark: Read, verifiedThrough?: number) {
+  function confirmRead(mark: Read, verifiedThrough?: number, owner?: object) {
     const lastReply = Math.max(
       ...tabs.map(
         (filter) =>
@@ -907,6 +924,7 @@ export function openThreadInbox(
     for (const entry of pendingCoverage) {
       if (
         entry.id !== mark.id ||
+        (owner !== undefined && owner !== entry) ||
         (fullyRead && entry.through > mark.lastViewedAt)
       )
         continue;
@@ -915,6 +933,7 @@ export function openThreadInbox(
     }
     if (fullyRead && covered) confirmedCoverage.set(mark.id, mark.lastViewedAt);
     else confirmedCoverage.delete(mark.id);
+    observeMembership(mark, ++pageReadOrder);
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
@@ -970,6 +989,14 @@ export function openThreadInbox(
     );
   }
   return {
+    hasCurrentMembership(row: Row) {
+      const current = currentMembership(row.id);
+      return Boolean(current && sameRead(current, row));
+    },
+    beginMembershipRead() {
+      const order = ++pageReadOrder;
+      return (mark: Read) => observeMembership(mark, order);
+    },
     previewReadRow(id: string, through: number, knownUnread = false) {
       if (closed) return;
       const row =
@@ -978,14 +1005,18 @@ export function openThreadInbox(
           (row) => row.id === id,
         );
       const preview = { id, through };
+      const membership = currentMembership(id);
       if (
-        row ? row.unreadReplies > 0 && row.lastReplyAt <= through : knownUnread
+        membership &&
+        membership.unreadReplies > 0 &&
+        (row ? row.lastReplyAt <= through : knownUnread)
       )
         pendingCoverage.add(preview);
       previewReads = [...previewReads, preview];
       publish();
-      return () => {
+      return (mark?: Read, verifiedThrough?: number) => {
         if (!previewReads.includes(preview)) return;
+        if (mark) void confirmRead(mark, verifiedThrough, preview);
         previewReads = previewReads.filter(
           (candidate) => candidate !== preview,
         );

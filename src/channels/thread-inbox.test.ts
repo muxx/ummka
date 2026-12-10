@@ -1485,6 +1485,53 @@ test("project one local read per covered unread thread and roll it back independ
   view.close();
 });
 
+test("settling a partial read preserves the queued read for the same thread", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.show("followed");
+  const held = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValue(held.promise);
+  const first = view.previewReadRow(a.id, a.lastReplyAt);
+  const newer = view.previewReadRow(a.id, a.lastReplyAt + 1);
+  first?.({ ...a, lastViewedAt: a.lastReplyAt, unreadReplies: 1 });
+  expect(view.getSnapshot().previewReads).toEqual([
+    { id: a.id, through: a.lastReplyAt + 1 },
+  ]);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+  newer?.();
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  held.resolve(totals);
+  view.close();
+});
+
+test("a signed total excludes stale rows until their membership is checked", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  account.readFollowedThreadTotals.mockResolvedValueOnce({
+    ...totals,
+    totalUnreadThreads: 2,
+  });
+  await view.show("followed");
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...totals,
+    totalUnreadThreads: 1,
+  });
+  await view.refreshTotals();
+  expect(view.hasCurrentMembership(a)).toBe(false);
+  const stale = view.previewReadRow(a.id, a.lastReplyAt);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+  stale?.();
+  view.beginMembershipRead()({ ...a, unreadReplies: 0 });
+  const read = view.previewReadRow(a.id, a.lastReplyAt);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+  read?.();
+  view.beginMembershipRead()(b);
+  const unread = view.previewReadRow(b.id, b.lastReplyAt);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(0);
+  unread?.();
+  view.close();
+});
+
 test("a confirmed preview keeps the projected total until a newer team count includes another thread", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a]));

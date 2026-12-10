@@ -60,7 +60,13 @@ export function useThreadPaneRead(
     // A hidden or revalidating list can still contain the pre-notification mark.
     return {
       confirmed:
-        online && initial && page?.status === "ready" ? row : undefined,
+        online &&
+        initial &&
+        page?.status === "ready" &&
+        row &&
+        inbox?.hasCurrentMembership(row)
+          ? row
+          : undefined,
       cached: row ?? initial,
     };
   });
@@ -150,9 +156,14 @@ export function useThreadPaneRead(
     )
       return;
     const request = new AbortController();
+    const observe = inbox?.beginMembershipRead();
     void visit.observe(request.signal).then(
       (mark) => {
-        if (!request.signal.aborted) setObservation(mark ?? "missing");
+        if (request.signal.aborted) return;
+        if (mark) observe?.(mark);
+        setObservation(mark ?? "missing");
+        if (mark && opening.cached && mark.unreadReplies === 0)
+          inbox?.observeRead(mark);
       },
       (error: unknown) => {
         if (request.signal.aborted) return;
@@ -169,7 +180,17 @@ export function useThreadPaneRead(
       },
     );
     return () => request.abort();
-  }, [online, visit, listed, manualObserved, observation, denied, handleError]);
+  }, [
+    online,
+    visit,
+    listed,
+    manualObserved,
+    observation,
+    denied,
+    handleError,
+    inbox,
+    opening,
+  ]);
 
   async function confirmView(
     signal: AbortSignal,
@@ -178,7 +199,7 @@ export function useThreadPaneRead(
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
-    let finishPreview: (() => void) | undefined;
+    let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const prepareWindow = () => {
       const window = readWindow();
       const next = Math.max(reply?.createAt ?? 0, window.through);
@@ -198,7 +219,9 @@ export function useThreadPaneRead(
       const outcome = await visit.auto(signal, reply, prepareWindow);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        void inbox.confirmRead(outcome.mark, reply ? through : undefined);
+        const verified = reply ? through : undefined;
+        if (finishPreview) finishPreview(outcome.mark, verified);
+        else void inbox.confirmRead(outcome.mark, verified);
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {
