@@ -1413,6 +1413,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[
             "ALTER TABLE history_thread_summary ADD COLUMN dispatch INTEGER NOT NULL DEFAULT 0 CHECK (dispatch >= 0)",
             "ALTER TABLE history_thread_summary ADD COLUMN metadata_dispatch INTEGER NOT NULL DEFAULT 0 CHECK (metadata_dispatch >= 0)",
+            "ALTER TABLE history_thread_summary ADD COLUMN point_reply_count INTEGER CHECK (point_reply_count >= 0)",
         ],
         objects: SUMMARY_DISPATCH_OBJECTS,
     },

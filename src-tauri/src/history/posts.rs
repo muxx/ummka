@@ -526,7 +526,7 @@ macro_rules! post_projection {
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
-              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT)
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -2004,7 +2004,7 @@ fn confirmed_summary_overrides(
     let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
     let mut overrides = HashMap::new();
     let mut read = tx.prepare_cached(
-        "SELECT reply_count,last_reply_at,participant_ids FROM history_thread_summary WHERE post_id=?1",
+        "SELECT reply_count,last_reply_at,participant_ids,point_reply_count FROM history_thread_summary WHERE post_id=?1",
     )?;
     for change in changes {
         if let PostChange::Save(post) = change

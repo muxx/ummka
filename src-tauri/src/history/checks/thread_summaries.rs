@@ -135,6 +135,81 @@ fn same_count_point_allows_only_the_newest_full_metadata() -> Result<(), History
 }
 
 #[test]
+fn count_only_uses_metadata_from_the_latest_full_request_in_every_completion_order()
+-> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = AccountHistory::open(dir.path(), &owner)?;
+        let full = |count, time, user: &str| {
+            let mut page = root_page(30, count);
+            let PostChange::Save(root) = &mut page.changes[0] else {
+                unreachable!()
+            };
+            root.post_type = "system_displayname_change".into();
+            let summary = root.thread_summary.as_mut().unwrap();
+            summary.last_reply_at = time;
+            summary.participant_ids = Some(vec![user.into()]);
+            page
+        };
+        apply(&mut store, &full(5, 50, ALICE))?;
+        let mut tickets = [
+            Some(store.begin_channel_load(CHANNEL)?),
+            Some(store.begin_channel_load(CHANNEL)?),
+        ];
+        let mut point = Some(store.begin_cached_post_observation(ROOT.into())?);
+        for step in order {
+            if step == 2 {
+                store.observe_cached_post(
+                    point.take().unwrap(),
+                    serde_json::from_value(serde_json::json!({
+                        "channelId":CHANNEL,"createAt":1,"updateAt":30,"eventReplyCount":7
+                    }))
+                    .unwrap(),
+                )?;
+            } else {
+                let page = if step == 0 {
+                    full(7, 70, ALICE)
+                } else {
+                    full(6, 80, BOB)
+                };
+                store.commit_channel_window(tickets[step].take().unwrap(), &page)?;
+            }
+        }
+        drop(store);
+        let mut store = AccountHistory::open(dir.path(), &owner)?;
+        let summary = store.read_post(ROOT)?.unwrap().thread_summary.unwrap();
+        assert_eq!(
+            (
+                summary.reply_count,
+                summary.last_reply_at,
+                summary.participant_ids
+            ),
+            (7, 0, None),
+            "{order:?}"
+        );
+        apply(&mut store, &full(7, 90, BOB))?;
+        let summary = store.read_post(ROOT)?.unwrap().thread_summary.unwrap();
+        assert_eq!(
+            (
+                summary.reply_count,
+                summary.last_reply_at,
+                summary.participant_ids
+            ),
+            (7, 90, Some(vec![BOB.into()]))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn populated_summary_survives_dispatch_migration_and_older_client() -> Result<(), HistoryError> {
     use crate::history::schema::Migration;
     let dir = tempfile::tempdir().unwrap();
