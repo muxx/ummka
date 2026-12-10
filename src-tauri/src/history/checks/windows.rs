@@ -2836,31 +2836,107 @@ fn existing_window_coverage_starts_at_its_oldest_saved_post() -> Result<(), Hist
     Ok(())
 }
 
+fn signed_thread_page(
+    ids: &[(&str, i64)],
+    direction: &str,
+    cursor: Option<(&str, i64)>,
+    next: Option<(&str, i64)>,
+) -> ChannelHistoryPage {
+    let wire_cursor = |(id, t)| serde_json::json!({"id":id,"createAt":t});
+    let source = serde_json::from_value(serde_json::json!({"kind":"thread","rootId":A,"page":{
+            "collapsed":true,"direction":direction,"limit":60,"cursor":cursor.map(wire_cursor),"next":next.map(wire_cursor)
+        }})).unwrap();
+    let mut batch = page(source, &[(A, 1)]);
+    batch.order.clear();
+    for &(id, t) in ids {
+        let PostChange::Save(mut post) = save(id, t) else {
+            unreachable!()
+        };
+        post.root_id = Some(A.into());
+        batch.changes.push(PostChange::Save(post));
+    }
+    batch
+}
+
+#[test]
+fn a_newer_reply_refusal_preserves_the_saved_window_during_a_tail_check() -> Result<(), HistoryError>
+{
+    use crate::history::thread_windows::read::{Edge, Query, Slice};
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let team = "tttttttttttttttttttttttttt";
+    db.write(|tx| {
+        tx.execute(
+            "INSERT INTO team_directory(owner,published) VALUES(1,1)",
+            [],
+        )?;
+        tx.execute(
+            "INSERT INTO joined_team(position,team_id,name,display_name) VALUES(0,?1,'dev','Dev')",
+            [team],
+        )?;
+        tx.execute(
+            "INSERT INTO channel_team_observation(channel_id,team_id,observation) VALUES(?1,?2,1)",
+            params![CHANNEL, team],
+        )?;
+        Ok(())
+    })?;
+    apply(
+        &mut db,
+        &signed_thread_page(&[(B, 10), (C, 20), (D, 30)], "down", None, None),
+    )?;
+    let held = db.begin_channel_load(CHANNEL)?;
+    let newer = db.begin_cached_post_observation(D.into())?;
+    db.archive_cached_post(newer)?;
+    let receipt = db.commit_channel_window(
+        held,
+        &signed_thread_page(&[(D, 30)], "down", Some((C, 20)), None),
+    )?;
+    assert_eq!(receipt.window, PageWrite::Superseded);
+    assert!(!receipt.confirmed.iter().any(|id| id == D));
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let query = || -> Query {
+        serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":{"kind":"around","postId":C},"limit":10})).unwrap()
+    };
+    let Slice::Ready {
+        replies,
+        down: Edge::Restricted,
+        ..
+    } = query().read(&mut db)?
+    else {
+        panic!("the previous replies should survive up to the refused reply");
+    };
+    assert_eq!(
+        replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        [B, C]
+    );
+    apply(
+        &mut db,
+        &signed_thread_page(&[], "down", Some((C, 20)), None),
+    )?;
+    let Slice::Ready {
+        replies,
+        down: Edge::End,
+        ..
+    } = query().read(&mut db)?
+    else {
+        panic!("a new page should confirm the remaining tail");
+    };
+    assert_eq!(
+        replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        [B, C]
+    );
+    assert!(db.read_post(D)?.is_none());
+    Ok(())
+}
+
 #[test]
 fn signed_thread_pages_persist_continuation_without_bridging_disjoint_latest_reads()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
     let owner = account(URL, ALICE);
     let mut view = AccountHistory::open(dir.path(), &owner)?;
-    let thread = |ids: &[(&str, i64)],
-                  direction: &str,
-                  cursor: Option<(&str, i64)>,
-                  next: Option<(&str, i64)>| {
-        let wire_cursor = |(id, t)| serde_json::json!({"id":id,"createAt":t});
-        let source = serde_json::from_value(serde_json::json!({"kind":"thread","rootId":A,"page":{
-            "collapsed":true,"direction":direction,"limit":60,"cursor":cursor.map(wire_cursor),"next":next.map(wire_cursor)
-        }})).unwrap();
-        let mut batch = page(source, &[(A, 1)]);
-        batch.order.clear();
-        for &(id, t) in ids {
-            let PostChange::Save(mut post) = save(id, t) else {
-                unreachable!()
-            };
-            post.root_id = Some(A.into());
-            batch.changes.push(PostChange::Save(post));
-        }
-        batch
-    };
     let windows = |view: &mut AccountHistory| {
         view.read(|tx| {
         let mut q=tx.prepare("SELECT group_concat(post_id,',' ORDER BY created,post_id) FROM thread_window_member GROUP BY window_id ORDER BY min(created)")?;
@@ -2877,7 +2953,7 @@ fn signed_thread_pages_persist_continuation_without_bridging_disjoint_latest_rea
     assert!(
         apply(
             &mut view,
-            &thread(&[(C, 5), (B, 5)], "up", None, Some((B, 5)))
+            &signed_thread_page(&[(C, 5), (B, 5)], "up", None, Some((B, 5)))
         )
         .is_err()
     );
@@ -2886,17 +2962,20 @@ fn signed_thread_pages_persist_continuation_without_bridging_disjoint_latest_rea
     let old_load = view.begin_channel_load(CHANNEL)?;
     apply(
         &mut view,
-        &thread(&[(C, 5), (B, 5)], "up", None, Some((B, 5))),
+        &signed_thread_page(&[(C, 5), (B, 5)], "up", None, Some((B, 5))),
     )?;
-    view.apply_channel_window(old_load, &thread(&[(D, 10)], "up", None, None))?;
+    view.apply_channel_window(old_load, &signed_thread_page(&[(D, 10)], "up", None, None))?;
     assert_eq!(windows(&mut view)?, [format!("{B},{C}")]);
     drop(view);
     let mut view = AccountHistory::open(dir.path(), &owner)?;
-    apply(&mut view, &thread(&[(D, 10)], "down", Some((C, 5)), None))?;
+    apply(
+        &mut view,
+        &signed_thread_page(&[(D, 10)], "down", Some((C, 5)), None),
+    )?;
     assert_eq!(windows(&mut view)?, [format!("{B},{C},{D}")]);
     apply(
         &mut view,
-        &thread(&[(F, 42), (E, 41)], "up", None, Some((E, 41))),
+        &signed_thread_page(&[(F, 42), (E, 41)], "up", None, Some((E, 41))),
     )?;
     assert_eq!(
         windows(&mut view)?,
@@ -2904,7 +2983,7 @@ fn signed_thread_pages_persist_continuation_without_bridging_disjoint_latest_rea
     );
     apply(
         &mut view,
-        &thread(&[(E, 41)], "down", Some((D, 10)), Some((E, 41))),
+        &signed_thread_page(&[(E, 41)], "down", Some((D, 10)), Some((E, 41))),
     )?;
     assert_eq!(windows(&mut view)?, [format!("{B},{C},{D},{E},{F}")]);
     Ok(())

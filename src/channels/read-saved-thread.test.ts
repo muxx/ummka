@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { reply, root } from "./navigation-app.test-utils.tsx";
 import { readSavedThread, threadHistoryAccount } from "./read-saved-thread.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -445,6 +446,62 @@ test.each(["sort cursor", "terminal reply"] as const)(
     reader.close();
   },
 );
+
+test("a superseded tail check obtains a fresh page before confirming the remaining window", async () => {
+  const [first, previous, last] = numberedReplies(3);
+  const readThreadPage = vi
+    .fn<WorkspaceConnection["readThreadPage"]>()
+    .mockRejectedValueOnce(new PostObservationSuperseded())
+    .mockResolvedValueOnce({
+      kind: "page",
+      root: { ...root, rootId: "", messageSource: undefined },
+      replies: [],
+      next: null,
+    });
+  const reader = openThreadReplyWindow(
+    threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        completeThreadHistory: vi.fn(async () => {}),
+        readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        readThreadPage,
+        readThreadWindow: vi
+          .fn<WorkspaceConnection["readThreadWindow"]>()
+          .mockResolvedValue({
+            kind: "ready",
+            root,
+            replies: [first, previous],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          }),
+      },
+      "t".repeat(26),
+    ),
+    scope,
+    undefined,
+    root,
+    {
+      root,
+      replies: [first, previous, last],
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await reader.open();
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+  expect(readThreadPage.mock.calls[1]).toEqual(readThreadPage.mock.calls[0]);
+  expect(reader.getSnapshot()).toMatchObject({
+    replies: [first, previous],
+    down: { status: "end" },
+  });
+  expect(reader.readReceiptWindow()).toMatchObject({
+    atEnd: false,
+    through: 0,
+    rows: [],
+  });
+  reader.close();
+});
 
 test("reconciliation removes only genuine omissions when the reader scrolls outside the signed page", async () => {
   const rows = numberedReplies(180);

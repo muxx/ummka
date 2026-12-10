@@ -849,14 +849,16 @@ export function openThreadReplyWindow(
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
       const revision = accessRevision;
-      const page = await account.readThreadPage(
-        query,
-        signal,
+      const request = query;
+      const keepPlace =
         kind === "initial" &&
-          openingAtUnread &&
-          (retained || state.replies.length)
+        openingAtUnread &&
+        (retained || state.replies.length)
           ? "openingUnread"
-          : quietly || Boolean(savedEdge?.pendingTail),
+          : quietly || Boolean(savedEdge?.pendingTail);
+      const page = await retryPostObservation(
+        () => account.readThreadPage(request, signal, keepPlace),
+        signal,
       );
       if (signal.aborted) return;
       const visible = await prepareVisiblePage(
