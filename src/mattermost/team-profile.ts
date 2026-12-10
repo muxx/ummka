@@ -52,9 +52,15 @@ export async function patchTeamProfile(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
+  const patchTeamRequest: PatchTeamRequest | null =
+    displayName !== undefined
+      ? { displayName, description }
+      : description !== undefined
+        ? { description }
+        : null;
   if (
     !isMattermostId(teamId) ||
-    (displayName === undefined && description === undefined) ||
+    patchTeamRequest === null ||
     (displayName !== undefined &&
       (typeof displayName !== "string" ||
         !displayName.trim() ||
@@ -66,7 +72,7 @@ export async function patchTeamProfile(
     throw new TypeError("Invalid Mattermost team profile changes.");
   try {
     const reply = await teams.patchTeamRaw(
-      { teamId, patchTeamRequest: { displayName, description } },
+      { teamId, patchTeamRequest },
       { signal },
     );
     if (reply.raw.status !== 200) {
