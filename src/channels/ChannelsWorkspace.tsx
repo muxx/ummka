@@ -6769,6 +6769,7 @@ export function ChannelsWorkspace({
                   : undefined
               }
               onOpenThread={(post) => {
+                inbox.cancelPreparation();
                 channelLink?.stop("paused");
                 position?.system?.showPendingActions();
                 publishedReading?.interrupt();

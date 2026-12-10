@@ -133,7 +133,7 @@ function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
     return {
       status: "ready",
       pendingTail: true,
-      ...(side.cursor ? { cursor: side.cursor } : { fromCreateAt: 0 }),
+      cursor: side.cursor ?? undefined,
     };
   return side.kind === "end" || side.kind === "restricted"
     ? { status: side.kind }
@@ -804,7 +804,7 @@ export function openThreadReplyWindow(
         }
       }
       pendingLocal.delete(direction);
-      const time = unread?.lastViewedAt;
+      const time = savedEdge?.pendingTail ? undefined : unread?.lastViewedAt;
       // The strict upper query from t + 1 includes replies at t. Zero is unbounded.
       const fromCreateAt =
         direction === "down"

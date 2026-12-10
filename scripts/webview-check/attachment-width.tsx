@@ -141,7 +141,7 @@ function SavedPhoto({
 }
 
 // The timeline must reserve the slot from SQLite metadata before image bytes arrive.
-export async function checkSavedPhotoLayout() {
+async function checkSavedPhotoLayout() {
   const host = document.createElement("div");
   host.style.width = "320px";
   document.body.append(host);

@@ -15,7 +15,10 @@ import {
   type ThreadPageRequest,
 } from "../mattermost/thread-page.ts";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
-import { openThreadReplyWindow as openWithProfiles } from "./thread-reply-window.ts";
+import {
+  openThreadReplyWindow as openWithProfiles,
+  threadHistorySeed,
+} from "./thread-reply-window.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 
 type ThreadAccount = Parameters<typeof openWithProfiles>[0];
@@ -81,6 +84,50 @@ function page(
     next: next ?? null,
   };
 }
+test("the first pending reply in a previously empty thread reaches the signed page API", async () => {
+  const first = local("p", 130);
+  const api = {
+    getPostThread: vi
+      .fn()
+      .mockResolvedValue({
+        order: [rootId, first.id],
+        posts: { [rootId]: root, [first.id]: wire(first) },
+        hasNext: false,
+      }),
+  };
+  const saved = { ...root, rootId: null, messageSource: null };
+  const seed = threadHistorySeed(
+    {
+      kind: "ready",
+      root: saved,
+      replies: [],
+      up: { kind: "end" },
+      down: { kind: "pendingTail", cursor: null },
+    },
+    async () => ({ kind: "missing" }),
+    true,
+  );
+  const reader = openThreadReplyWindow(
+    { readThreadPage: (query, signal) => readThreadPage(api, query, signal) },
+    scope,
+    undefined,
+    saved,
+    seed,
+  );
+  await reader.open();
+  expect(api.getPostThread).toHaveBeenCalledOnce();
+  expect(api.getPostThread.mock.calls[0][0]).toMatchObject({
+    direction: "down",
+    fromCreateAt: undefined,
+    fromPost: undefined,
+  });
+  expect(reader.getSnapshot().replies.map((post) => post.id)).toEqual([
+    first.id,
+  ]);
+  expect(reader.getSnapshot().down.status).toBe("end");
+  reader.close();
+});
+
 test("removes a committed reply from an open event discussion before the count refresh", async () => {
   const known = {
     ...local("r", 120),

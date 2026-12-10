@@ -136,9 +136,11 @@ export function accountThreadHistorySync(
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
       } else if (snapshot.down.kind === "pendingTail") {
-        query = snapshot.down.cursor
-          ? { ...address, direction: "down", cursor: snapshot.down.cursor }
-          : { ...address, direction: "up" };
+        query = {
+          ...address,
+          direction: "down",
+          cursor: snapshot.down.cursor ?? undefined,
+        };
       } else if (refresh) {
         const last = snapshot.replies.at(-1);
         if (snapshot.down.kind === "restricted") {

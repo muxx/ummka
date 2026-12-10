@@ -527,6 +527,36 @@ test("the background sweep fetches unread history before a read channel at the t
   }
 });
 
+test("a retried sweep promotes a newly unread channel ahead of retained maintenance keys", async () => {
+  const { sync, owner, channelId, teamId, lifetime } = fixture(100);
+  const state = await owner.catalog(),
+    unread = "u".repeat(26);
+  state.channels.set(unread, teamId);
+  owner.catalog.mockResolvedValue(state);
+  owner.page.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 429 })),
+  );
+  vi.useFakeTimers();
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.page).toHaveBeenCalledOnce());
+    state.visits.set(unread, { at: 10, unread: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() =>
+      expect(owner.page.mock.calls.length).toBeGreaterThan(1),
+    );
+    expect(owner.page.mock.calls[1][0].channelId).toBe(unread);
+    expect(
+      owner.page.mock.calls.some(
+        ([q], index) => index > 1 && q.channelId === channelId,
+      ),
+    ).toBe(true);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
 test("unread fills rotate between channels and leave a stationary time cursor for the next sweep", async () => {
   const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
   const other = "q".repeat(26);
