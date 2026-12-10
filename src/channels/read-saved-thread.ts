@@ -4,6 +4,7 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
+import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import {
   hasNewThreadUnread,
@@ -221,6 +222,8 @@ export function threadHistoryAccount(
       function requestPosition(): ThreadWindowQuery["position"] {
         // A tail check uses the cursor only for sorting. It can disappear
         // before the signed page is projected through SQLite.
+        if (verifyTail && signed.next)
+          return { kind: "around", postId: signed.next.id };
         if (
           verifyTail ||
           (query.direction === "down" && !signed.next && !signed.replies.length)
@@ -323,6 +326,14 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
+        // A newer page can remove the member used to locate this interval.
+        // Acquire a fresh page before trusting its continuation or its end.
+        if (
+          verifyTail &&
+          (snapshot.kind === "missing" ||
+            (snapshot.kind === "unavailable" && snapshot.reason === "reply"))
+        )
+          throw new PostObservationSuperseded();
         if (snapshot.kind === "unavailable") {
           if (snapshot.reason !== "reply")
             return { kind: "unavailable", reason: snapshot.reason };

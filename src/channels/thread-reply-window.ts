@@ -848,7 +848,6 @@ export function openThreadReplyWindow(
           ? { cursor: cursors[direction] }
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
-      const revision = accessRevision;
       const request = query;
       const keepPlace =
         kind === "initial" &&
@@ -856,17 +855,12 @@ export function openThreadReplyWindow(
         (retained || state.replies.length)
           ? "openingUnread"
           : quietly || Boolean(savedEdge?.pendingTail);
-      const page = await retryPostObservation(
-        () => account.readThreadPage(request, signal, keepPlace),
-        signal,
-      );
-      if (signal.aborted) return;
-      const visible = await prepareVisiblePage(
-        page,
-        direction,
-        signal,
-        revision,
-      );
+      const visible = await retryPostObservation(async () => {
+        const revision = accessRevision;
+        const page = await account.readThreadPage(request, signal, keepPlace);
+        signal.throwIfAborted();
+        return prepareVisiblePage(page, direction, signal, revision);
+      }, signal);
       if (!visible || !acceptsContinuation(visible.page, direction)) {
         if (!signal.aborted) finish(direction);
         return;

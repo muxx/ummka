@@ -447,6 +447,101 @@ test.each(["sort cursor", "terminal reply"] as const)(
   },
 );
 
+test.each([false, true])(
+  "rechecking access on a bounded saved-tail page keeps its continuation (continuation removed %s)",
+  async (removed) => {
+    const rows = numberedReplies(64);
+    const scopeRows = rows.slice(2, 62);
+    const continuation = scopeRows[scopeRows.length - 1];
+    let accessChanged = false;
+    let fresh = false;
+    const readThreadPage = vi.fn<WorkspaceConnection["readThreadPage"]>(
+      async () => {
+        fresh = accessChanged;
+        const replies =
+          fresh && removed
+            ? scopeRows.slice(0, -1).concat(rows[62])
+            : scopeRows;
+        const end = replies[replies.length - 1];
+        return {
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: replies.map((row) => ({
+            ...row,
+            rootId: root.id,
+            messageSource: undefined,
+          })),
+          next: { id: end.id, createAt: end.createAt },
+        };
+      },
+    );
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(
+        {
+          lifetime: new AbortController().signal,
+          completeThreadHistory: vi.fn(async () => {}),
+          readSavedProfiles: vi.fn(async () => {
+            if (!accessChanged) {
+              accessChanged = true;
+              reader.restrictHistory({
+                kind: "unavailable",
+                postId: removed ? continuation.id : "z".repeat(26),
+              });
+            }
+            return { profiles: {}, usernames: {} };
+          }),
+          readThreadPage,
+          readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+            async ({ position }) => {
+              if (position.kind !== "around") return { kind: "missing" };
+              if (
+                accessChanged &&
+                removed &&
+                position.postId === continuation.id
+              )
+                return { kind: "unavailable", reason: "reply" };
+              const visible =
+                fresh && removed
+                  ? rows.slice(0, 61).concat(rows[62])
+                  : rows.slice(0, 62);
+              const end = visible[visible.length - 1];
+              return {
+                kind: "ready",
+                root,
+                replies: visible,
+                up: { kind: "end" },
+                down: {
+                  kind: "remote",
+                  cursor: { id: end.id, createAt: end.createAt },
+                },
+              };
+            },
+          ),
+        },
+        "t".repeat(26),
+      ),
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: rows.slice(0, 3),
+        up: { status: "end" },
+        down: { status: "end" },
+        cardRevisions: new Map(),
+      },
+    );
+    await reader.open();
+    expect(reader.getSnapshot().down.status).toBe("ready");
+    expect(reader.getSnapshot().replies.at(-1)?.id).toBe(
+      removed ? rows[62].id : continuation.id,
+    );
+    expect(reader.readReceiptWindow().atEnd).toBe(false);
+    expect(readThreadPage).toHaveBeenCalledTimes(removed ? 2 : 1);
+    reader.close();
+  },
+);
+
 test("a superseded tail check obtains a fresh page before confirming the remaining window", async () => {
   const [first, previous, last] = numberedReplies(3);
   const readThreadPage = vi
