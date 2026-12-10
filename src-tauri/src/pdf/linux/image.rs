@@ -131,6 +131,29 @@ mod tests {
             decode(fixture!("large.png"), 16, 16),
             Err(PdfError::RasterBounds)
         );
+        for tail in [
+            None,
+            Some(png::chunk::ChunkType(*b"TEST")),
+            Some(png::chunk::IDAT),
+        ] {
+            let mut sample = Vec::new();
+            {
+                let mut writer = png::Encoder::new(&mut sample, 1, 1).write_header().unwrap();
+                writer.write_image_data(&[128]).unwrap();
+                writer
+                    .write_chunk(png::chunk::tEXt, b"Title\0fixture")
+                    .unwrap();
+                if let Some(chunk) = tail {
+                    writer.write_chunk(chunk, &[]).unwrap();
+                }
+                writer.finish().unwrap();
+            }
+            if tail.is_some() {
+                assert_eq!(decode(&sample, 1, 1), Err(PdfError::Invalid));
+            } else {
+                assert_eq!(rgba(&sample, 1, 1, [1, 1]), [128, 128, 128, 255]);
+            }
+        }
         for valid in [png.as_slice(), jpeg.as_slice()] {
             let trailing = [valid, &[0]].concat();
             assert_eq!(decode(&trailing, 128, 128), Err(PdfError::Invalid));

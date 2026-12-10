@@ -104,7 +104,8 @@ Image read_png(void) {
     for (int pass = 0; pass < passes; pass++)
         for (unsigned y = 0; y < height; y++)
             png_read_row(png, pixels + (size_t)y * stride, NULL);
-    png_read_end(png, NULL);
+    // Supplying the info struct also validates chunk types and ordering after IDAT.
+    png_read_end(png, info);
     require_eof();
     if (transform) {
         unsigned char *converted = allocate(output_stride);
