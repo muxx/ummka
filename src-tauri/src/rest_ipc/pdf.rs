@@ -84,13 +84,13 @@ pub(crate) struct PageResult<T> {
     page: T,
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
 async fn selected_pdf_file(
     doc: &Arc<crate::device_document::SelectedDocument>,
     cache_dir: &std::path::Path,
 ) -> Result<std::fs::File, PdfError> {
     use tauri::http::StatusCode;
-    super::draft_image::seekable(doc, cache_dir, 256 * 1024 * 1024)
+    super::selected_file::seekable(doc, cache_dir, 256 * 1024 * 1024)
         .await
         .map_err(|status| match status {
             StatusCode::GONE => PdfError::Missing,
@@ -111,7 +111,7 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     }
     let owner = session(&webview, rid)?;
     let sessions = webview.state::<AccountSessions>();
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
     let selected = workspace
         .map(|rid| uuid::Uuid::parse_str(&file_id).map(|id| (rid, id)))
         .transpose()
@@ -127,7 +127,7 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
             })?
             .ok_or(PdfError::Missing)
     };
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
     let (file, lifetime) = if let Some((workspace, id)) = selected {
         let (doc, grant) =
             super::media::selected_source(&owner, workspace, id).map_err(|_| PdfError::Missing)?;
@@ -143,8 +143,17 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     } else {
         (cached.await?, owner.lifetime.child_token())
     };
-    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
     let (file, lifetime) = (cached.await?, owner.lifetime.child_token());
+    #[cfg(target_os = "linux")]
+    let (native, pages) = {
+        let resources = webview
+            .path()
+            .resource_dir()
+            .map_err(|_| PdfError::Storage)?;
+        Document::open(file, &resources, &lifetime).await?
+    };
+    #[cfg(not(target_os = "linux"))]
     let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;

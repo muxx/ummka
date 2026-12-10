@@ -8,12 +8,12 @@ npm ci
 
 Run `make check-js` for Biome, Knip, and the platform-independent UI and REST tests. GitHub Actions runs this target on Ubuntu in parallel with the native jobs.
 
-The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. No GitHub login is required.
+The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. Packaging uses the same verified archive. The deb installs the reader, PDFium and its license notices under `/usr/lib/Ummka/pdf`. The reader receives a read-only document and a private socket. It installs its seccomp policy before PDFium reads the first byte. CI opens a four-page PDF and a password-protected PDF from the installed package with the test desktop disconnected from both networks.
 
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install gcc-13 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+sudo apt-get install gcc-13 libseccomp-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
 make check-linux
 ```
 

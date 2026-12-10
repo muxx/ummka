@@ -165,6 +165,10 @@ SESSION
 docker network disconnect bridge "$desktop"
 run_stages sign-in
 docker network disconnect "${project}_default" "$desktop"
+docker exec --user ubuntu "$desktop" sh -ec '
+    /tmp/gtk-test pdf::linux::tests::installed_document --exact --ignored > /tmp/pdf.log || { cat /tmp/pdf.log; exit 1; }
+    grep -F "1 passed; 0 failed" /tmp/pdf.log
+'
 run_stages saved-teams
 docker network connect "${project}_default" "$desktop"
 docker network connect bridge "$desktop"
