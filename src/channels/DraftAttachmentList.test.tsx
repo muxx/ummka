@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { expect, test, vi } from "vitest";
+import { targetPlatform } from "../build-platform.ts";
 import type {
   ImageAddress,
   ImageTarget,
@@ -20,6 +21,22 @@ import {
   AttachmentWindow,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
+
+import { canShowPicture } from "./post-attachment-cards.ts";
+
+test.each(["avif", "bmp", "tiff"])(
+  "a local %s uses the native reader only where supported, while a server rendition is available everywhere",
+  (extension) => {
+    const host = {
+      canReadImagePreviews: true,
+      canReadDraftImages: true,
+      canInferPublishedImagePreview: false,
+    };
+    const file = { id: "local", name: `photo.${extension}` };
+    expect(canShowPicture(file, host, true)).toBe(targetPlatform !== "linux");
+    expect(canShowPicture({ ...file, hasPreviewImage: true }, host)).toBe(true);
+  },
+);
 
 test("taking a selected image out of a composer retires the native reader before its thumbnail resolves", async () => {
   let see: (() => void) | undefined;

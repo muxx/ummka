@@ -177,9 +177,9 @@ function AttachmentTile({
     name,
     mimeType: selected?.document.mimeType ?? undefined,
   };
-  const image = isPicture(descriptor);
   const pane = useContext(AttachmentWindow);
   const local = selected?.workspace !== undefined && upload?.kind !== "ready";
+  const image = isPicture(descriptor, local);
   const canOpen =
     pane?.canOpenFile(descriptor, local) &&
     (!local || !!pane.connection.openDraftPreview);

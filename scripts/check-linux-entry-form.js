@@ -385,8 +385,8 @@ switch (ARGV[1]) {
     const name = "card-oriented.jpg";
     const command = (...args) =>
       Gio.Subprocess.new(args, Gio.SubprocessFlags.NONE).wait_check(null);
-    const uploaded = () => {
-      const file = Gio.File.new_for_path("/gate/uploads.log");
+    const successfulRequests = (log) => {
+      const file = Gio.File.new_for_path(`/gate/${log}.log`);
       if (!file.query_exists(null)) return 0;
       const [, body] = file.load_contents(null);
       return new TextDecoder()
@@ -394,7 +394,8 @@ switch (ARGV[1]) {
         .split("\n")
         .filter((line) => /^2\d\d$/.test(line)).length;
     };
-    const previous = uploaded();
+    const previous = successfulRequests("uploads");
+    const previews = successfulRequests("draft-previews");
     const clip = control(Atspi.Role.PUSH_BUTTON, "Attach a file");
     if (!clip.grab_focus()) throw new Error("Cannot focus the paperclip");
     key("Return");
@@ -499,8 +500,13 @@ switch (ARGV[1]) {
     }
     gallery(1180, true);
     GLib.file_set_contents("/gate/local-photo-visible", "");
-    waitFor(() => uploaded() > previous, "Mattermost accepting the upload");
+    waitFor(
+      () => successfulRequests("uploads") > previous,
+      "Mattermost accepting the upload",
+    );
     gallery(400, true);
+    if (successfulRequests("draft-previews") !== previews)
+      throw new Error("Open gallery switched to the uploaded preview");
     key("Escape");
     waitFor(
       (node) =>
@@ -510,6 +516,10 @@ switch (ARGV[1]) {
     );
     key("Return");
     gallery(400, false);
+    waitFor(
+      () => successfulRequests("draft-previews") > previews,
+      "the reopened server preview",
+    );
     key("Escape");
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;

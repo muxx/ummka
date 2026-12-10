@@ -1,3 +1,4 @@
+import { targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 
@@ -96,15 +97,21 @@ function isGif(file: PublishedFile) {
   );
 }
 
-export function isPicture(file: PublishedFile) {
+export function isPicture(file: PublishedFile, local = false) {
   if (file.archived) return false;
   const type = file.mimeType?.toLowerCase();
   const ext = fileExtension(file);
   if (isGif(file)) return true;
+  if (file.hasPreviewImage === false) return false;
+  if (
+    /^(png|jpe?g|webp|heic|heif)$/.test(ext ?? "") ||
+    /^image\/(png|jpeg|webp|heic|heif)$/.test(type ?? "")
+  )
+    return true;
   return (
-    file.hasPreviewImage !== false &&
-    (/^(png|jpe?g|webp|avif|heic|heif|bmp|tiff?)$/.test(ext ?? "") ||
-      /^image\/(png|jpeg|webp|avif|heic|heif|bmp|tiff)$/.test(type ?? ""))
+    (!local || targetPlatform !== "linux") &&
+    (/^(avif|bmp|tiff?)$/.test(ext ?? "") ||
+      /^image\/(avif|bmp|tiff)$/.test(type ?? ""))
   );
 }
 
@@ -159,7 +166,7 @@ export function canShowPicture(
   >,
   local = false,
 ) {
-  if (local) return host.canReadDraftImages && isPicture(file);
+  if (local) return host.canReadDraftImages && isPicture(file, true);
   if (!host.canReadImagePreviews || file.archived) return false;
   if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
   if (file.hasPreviewImage) return true;
