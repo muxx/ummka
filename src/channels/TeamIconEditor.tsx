@@ -1,9 +1,17 @@
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { hasDocumentPicker } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { prepareAccountImage } from "../mattermost/account-image-sources.ts";
+import { revealInForm } from "./reveal-in-form.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { teamIconEditorCopy } from "./team-icon-editor-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -48,6 +56,7 @@ export function TeamIconEditor({
   revision,
   language,
   online,
+  scrollArea,
   blocked,
   refresh,
   onWorking,
@@ -60,6 +69,7 @@ export function TeamIconEditor({
   revision?: number;
   language: EntryLanguage;
   online: boolean;
+  scrollArea: RefObject<HTMLDivElement | null>;
   blocked: boolean;
   refresh: (signal: AbortSignal, iconVersion: number) => Promise<boolean>;
   onWorking: (working: boolean) => void;
@@ -71,12 +81,21 @@ export function TeamIconEditor({
   const releaseImage = useRef<() => void>(undefined);
   const primary = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const [working, setWorking] = useState<Action | "checking">();
   const [pending, setPending] = useState(() =>
     verifications.get(account.lifetime)?.get(teamId),
   );
   const [status, setStatus] = useState("");
   const disabled = !online || blocked || working !== undefined;
+  const message = working
+    ? text[working]
+    : status ||
+      (pending
+        ? pending.applied
+          ? text.refreshFailed
+          : text.unconfirmed
+        : "");
 
   useEffect(
     () => () => {
@@ -85,6 +104,18 @@ export function TeamIconEditor({
     },
     [],
   );
+
+  useLayoutEffect(() => {
+    const area = scrollArea.current;
+    const hint = feedback.current;
+    if (!area || !hint || !message || working) return;
+    const active = area.ownerDocument.activeElement;
+    if (
+      active instanceof HTMLButtonElement &&
+      (active === primary.current || active === remove.current)
+    )
+      revealInForm(area, hint, active);
+  }, [message, scrollArea, working]);
 
   async function check(verification: Verification, signal: AbortSignal) {
     setStatus("");
@@ -242,15 +273,8 @@ export function TeamIconEditor({
           {text.remove}
         </button>
       </div>
-      <p className="team-icon-editor__status" role="status">
-        {working
-          ? text[working]
-          : status ||
-            (pending
-              ? pending.applied
-                ? text.refreshFailed
-                : text.unconfirmed
-              : "")}
+      <p ref={feedback} className="team-icon-editor__status" role="status">
+        {message}
       </p>
     </section>
   );

@@ -216,6 +216,41 @@ test.skipIf(!hasDocumentPicker)(
 );
 
 test.skipIf(!hasDocumentPicker)(
+  "reveals the warning beside the focused Check in a short dialog",
+  async () => {
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi.fn<WorkspaceConnection["readTeamIconVersion"]>(),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    await dialog.findByRole("button", { name: "Save" });
+    const section = within(dialog.getByRole("region", { name: "Team icon" }));
+    const choose = section.getByRole("button", { name: "Choose image" });
+    const status = section.getByRole("status");
+    const fields = choose.closest<HTMLElement>(".create-channel-fields");
+    if (!fields) throw new Error("Missing team profile scroll area");
+    fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 86);
+    choose.getBoundingClientRect = () =>
+      new DOMRect(0, 110 - fields.scrollTop, 60, 30);
+    status.getBoundingClientRect = () =>
+      new DOMRect(0, 172 - fields.scrollTop, 400, 19);
+    choose.focus({ preventScroll: true });
+    fireEvent.click(choose);
+    const check = await section.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(check);
+    expect(check.getBoundingClientRect().top).toBeGreaterThanOrEqual(70);
+    expect(status.getBoundingClientRect().bottom).toBeLessThanOrEqual(156);
+  },
+);
+
+test.skipIf(!hasDocumentPicker)(
   "keeps the icon result in view if a profile error is still present in a short dialog",
   async () => {
     const icon = {

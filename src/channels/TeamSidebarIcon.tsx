@@ -30,6 +30,8 @@ export function TeamSidebarIcon({
     account?.imageSources,
     identity,
     account?.lifetime,
+    false,
+    revision,
   );
   const [failed, setFailed] = useState<string>();
   const imageKey = address && `${address.url}:${revision ?? 0}`;

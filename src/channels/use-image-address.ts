@@ -10,6 +10,7 @@ export function useImageAddress(
   source: ImageTarget | undefined,
   lifetime: AbortSignal | undefined,
   requested = false,
+  revision?: number,
 ) {
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
@@ -18,7 +19,10 @@ export function useImageAddress(
     signal: AbortSignal;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
+  const previousRevision = useRef(revision);
   useLayoutEffect(() => {
+    const revisionChanged = previousRevision.current !== revision;
+    previousRevision.current = revision;
     const cell = target.current;
     if (!source || !sources || !lifetime || lifetime.aborted || !cell) return;
     const owner = new AbortController();
@@ -46,7 +50,12 @@ export function useImageAddress(
       );
     };
     let observer: IntersectionObserver | undefined;
-    if (requested || (source.kind !== "emoji" && sources.peek(source))) load();
+    if (
+      requested ||
+      revisionChanged ||
+      (source.kind !== "emoji" && sources.peek(source))
+    )
+      load();
     else {
       observer = new IntersectionObserver((entries) => {
         if (
@@ -67,7 +76,7 @@ export function useImageAddress(
       owner.abort();
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested]);
+  }, [sources, source, lifetime, requested, revision]);
   const address =
     shown &&
     shown.target === source &&
