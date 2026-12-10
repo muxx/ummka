@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { reply, root } from "./navigation-app.test-utils.tsx";
 import { readSavedThread, threadHistoryAccount } from "./read-saved-thread.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -373,6 +374,229 @@ const scope = {
   rootId: root.id,
   collapsedThreads: true,
 };
+
+test.each(["sort cursor", "terminal reply"] as const)(
+  "a saved tail check projects the remaining replies when the %s disappears",
+  async (missing) => {
+    const [first, previous, last, incoming] = numberedReplies(4);
+    const signed = missing === "sort cursor" ? [last, incoming] : [last];
+    const visible =
+      missing === "sort cursor" ? [first, last, incoming] : [first, previous];
+    const account = {
+      lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async () => ({
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: signed.map((row) => ({
+            ...row,
+            rootId: root.id,
+            messageSource: undefined,
+          })),
+          next: null,
+        }),
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position }) => {
+          if (position.kind === "around") {
+            if (missing === "sort cursor" && position.postId === previous.id)
+              return { kind: "unavailable", reason: "reply" };
+            if (missing === "terminal reply" && position.postId === last.id)
+              return { kind: "missing" };
+          }
+          return {
+            kind: "ready",
+            root,
+            replies: visible,
+            up: { kind: "end" },
+            down: { kind: "end" },
+          };
+        },
+      ),
+    };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, "t".repeat(26)),
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: [first, previous, last],
+        up: { status: "end" },
+        down: { status: "end" },
+        cardRevisions: new Map(),
+      },
+    );
+    await reader.open();
+    expect(account.readThreadPage.mock.calls[0][0]).toEqual({
+      ...scope,
+      direction: "down",
+      cursor: { id: previous.id, createAt: previous.createAt },
+    });
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      visible.map((row) => row.id),
+    );
+    expect(reader.getSnapshot().down.status).toBe("end");
+    expect(reader.readReceiptWindow()).toMatchObject({
+      atEnd: missing === "sort cursor",
+      through: missing === "sort cursor" ? incoming.createAt : 0,
+    });
+    reader.close();
+  },
+);
+
+test.each([false, true])(
+  "rechecking access on a bounded saved-tail page keeps its continuation (continuation removed %s)",
+  async (removed) => {
+    const rows = numberedReplies(64);
+    const scopeRows = rows.slice(2, 62);
+    const continuation = scopeRows[scopeRows.length - 1];
+    let accessChanged = false;
+    let fresh = false;
+    const readThreadPage = vi.fn<WorkspaceConnection["readThreadPage"]>(
+      async () => {
+        fresh = accessChanged;
+        const replies =
+          fresh && removed
+            ? scopeRows.slice(0, -1).concat(rows[62])
+            : scopeRows;
+        const end = replies[replies.length - 1];
+        return {
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: replies.map((row) => ({
+            ...row,
+            rootId: root.id,
+            messageSource: undefined,
+          })),
+          next: { id: end.id, createAt: end.createAt },
+        };
+      },
+    );
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(
+        {
+          lifetime: new AbortController().signal,
+          completeThreadHistory: vi.fn(async () => {}),
+          readSavedProfiles: vi.fn(async () => {
+            if (!accessChanged) {
+              accessChanged = true;
+              reader.restrictHistory({
+                kind: "unavailable",
+                postId: removed ? continuation.id : "z".repeat(26),
+              });
+            }
+            return { profiles: {}, usernames: {} };
+          }),
+          readThreadPage,
+          readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+            async ({ position }) => {
+              if (position.kind !== "around") return { kind: "missing" };
+              if (
+                accessChanged &&
+                removed &&
+                position.postId === continuation.id
+              )
+                return { kind: "unavailable", reason: "reply" };
+              const visible =
+                fresh && removed
+                  ? rows.slice(0, 61).concat(rows[62])
+                  : rows.slice(0, 62);
+              const end = visible[visible.length - 1];
+              return {
+                kind: "ready",
+                root,
+                replies: visible,
+                up: { kind: "end" },
+                down: {
+                  kind: "remote",
+                  cursor: { id: end.id, createAt: end.createAt },
+                },
+              };
+            },
+          ),
+        },
+        "t".repeat(26),
+      ),
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: rows.slice(0, 3),
+        up: { status: "end" },
+        down: { status: "end" },
+        cardRevisions: new Map(),
+      },
+    );
+    await reader.open();
+    expect(reader.getSnapshot().down.status).toBe("ready");
+    expect(reader.getSnapshot().replies.at(-1)?.id).toBe(
+      removed ? rows[62].id : continuation.id,
+    );
+    expect(reader.readReceiptWindow().atEnd).toBe(false);
+    expect(readThreadPage).toHaveBeenCalledTimes(removed ? 2 : 1);
+    reader.close();
+  },
+);
+
+test("a superseded tail check obtains a fresh page before confirming the remaining window", async () => {
+  const [first, previous, last] = numberedReplies(3);
+  const readThreadPage = vi
+    .fn<WorkspaceConnection["readThreadPage"]>()
+    .mockRejectedValueOnce(new PostObservationSuperseded())
+    .mockResolvedValueOnce({
+      kind: "page",
+      root: { ...root, rootId: "", messageSource: undefined },
+      replies: [],
+      next: null,
+    });
+  const reader = openThreadReplyWindow(
+    threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        completeThreadHistory: vi.fn(async () => {}),
+        readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        readThreadPage,
+        readThreadWindow: vi
+          .fn<WorkspaceConnection["readThreadWindow"]>()
+          .mockResolvedValue({
+            kind: "ready",
+            root,
+            replies: [first, previous],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          }),
+      },
+      "t".repeat(26),
+    ),
+    scope,
+    undefined,
+    root,
+    {
+      root,
+      replies: [first, previous, last],
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await reader.open();
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+  expect(readThreadPage.mock.calls[1]).toEqual(readThreadPage.mock.calls[0]);
+  expect(reader.getSnapshot()).toMatchObject({
+    replies: [first, previous],
+    down: { status: "end" },
+  });
+  expect(reader.readReceiptWindow()).toMatchObject({
+    atEnd: false,
+    through: 0,
+    rows: [],
+  });
+  reader.close();
+});
 
 test("reconciliation removes only genuine omissions when the reader scrolls outside the signed page", async () => {
   const rows = numberedReplies(180);

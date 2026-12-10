@@ -2139,7 +2139,9 @@ test.each([true, false])(
       .mockReturnValue("hidden");
     try {
       fireEvent(document, new Event("visibilitychange"));
-      await act(async () => refresh.resolve({ ...page, replies: [incoming] }));
+      await act(async () =>
+        refresh.resolve({ ...page, replies: [reply, incoming] }),
+      );
       visibility.mockReturnValue("visible");
       fireEvent(document, new Event("visibilitychange"));
       const divider = reopened.getByRole("separator", {
@@ -7909,7 +7911,7 @@ test("an unconfirmed view can be checked explicitly without another write", asyn
   expect(account.readThreadPage).toHaveBeenCalledTimes(3);
   expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
     direction: "down",
-    cursor: { id: reply.id, createAt: 202 },
+    cursor: undefined,
   });
 
   const button = await within(reopened).findByRole("button", {
@@ -8126,7 +8128,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
     const replies =
       query.rootId === first.id
         ? query.cursor
-          ? [freshA]
+          ? [editedA, freshA]
           : [originalA, deletedA, unobservedA, archivedA]
         : [
             {
@@ -8208,7 +8210,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(3));
   expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
     direction: "down",
-    cursor: { id: originalA.id, createAt: originalA.createAt },
+    cursor: { id: unobservedA.id, createAt: unobservedA.createAt },
   });
   await pane.findByText("Updating…", {}, { timeout: 1800 });
   const viewport = pane.getByRole("region", { name: "Replies" });
@@ -8299,18 +8301,21 @@ test("a replacement RID for the same owner reads disk and discards the old visit
     updateAt: 206,
   };
   const delayed = deferred<void>();
-  const cold = deferred<void>();
+  const freshRead = deferred<void>();
+  let revisiting = false;
   let replacement = false;
   let oldSignal: AbortSignal | undefined;
   account.readThreadPage.mockImplementation(async (query, signal) => {
-    if (query.cursor) {
+    const answer = replacement ? newest : prior;
+    if (replacement) await freshRead.promise;
+    else if (revisiting) {
       oldSignal = signal;
       await delayed.promise;
-    } else if (replacement) await cold.promise;
+    }
     return {
       kind: "page",
       root: { ...source, rootId: "", messageSource: undefined },
-      replies: query.direction === "down" ? [replacement ? newest : prior] : [],
+      replies: query.direction === "down" ? [answer] : [],
       next: null,
     };
   });
@@ -8326,6 +8331,7 @@ test("a replacement RID for the same owner reads disk and discards the old visit
   let pane = await open();
   await pane.findByText("Only on the closed RID");
   handleEscape();
+  revisiting = true;
   pane = await open();
   await pane.findByText("Only on the closed RID");
   await waitFor(() => expect(oldSignal).toBeDefined());
@@ -8337,6 +8343,8 @@ test("a replacement RID for the same owner reads disk and discards the old visit
   await pane.findByText("Only on the closed RID");
   expect(pane.queryByText("Loading messages…")).toBeNull();
   await act(async () => delayed.resolve());
+  expect(pane.queryByText("Only on the new RID")).toBeNull();
+  await act(async () => freshRead.resolve());
   await pane.findByText("Only on the new RID");
 });
 
@@ -13300,7 +13308,7 @@ test("a signed reaction list replaces the old reply reactions in a parked Thread
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
-      cursor: { id: reply.id, createAt: reply.createAt },
+      cursor: undefined,
       direction: "down",
     }),
   );
@@ -27307,3 +27315,117 @@ test("switching away from an addressed reply keeps it visible until the saved de
   await pane().findByText(secondRoot.message);
   expect(pane().queryByText(reply.message)).toBeNull();
 });
+
+test.each(["inbox", "channel"] as const)(
+  "opening an unchanged saved thread via %s confirms the visible last unread reply",
+  async (entry) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
+    const account = mount(true, true);
+    const parent = entry === "inbox" ? inboxRow(account) : localRoot();
+    const replies = Array.from({ length: 23 }, (_, i) => ({
+      ...reply,
+      id: (i + 1).toString(36).padStart(26, "0"),
+      channelId: parent.channelId,
+      rootId: parent.id,
+      createAt: 200 + i,
+      updateAt: 200 + i,
+      userId: foreign,
+      message: `Saved reply ${i + 1}`,
+      messageSource: null,
+    }));
+    const last = replies[22];
+    const previous = replies[21];
+    const item = {
+      ...inboxItem(parent),
+      replyCount: replies.length,
+      lastReplyAt: last.createAt,
+      lastViewedAt: previous.createAt,
+      unreadReplies: 1,
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [item],
+      nextBefore: null,
+    });
+    account.readFollowedThreadState.mockResolvedValue({
+      ...item,
+      following: true,
+    });
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: parent,
+      replies,
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    const checking = deferred<void>();
+    account.readThreadPage.mockImplementation(
+      async ({ direction, cursor, fromCreateAt }) => {
+        await checking.promise;
+        const boundary = cursor?.createAt ?? fromCreateAt;
+        const ordered = direction === "down" ? replies : [...replies].reverse();
+        const page = ordered.filter(
+          (row) =>
+            boundary === undefined ||
+            (direction === "down"
+              ? row.createAt > boundary
+              : row.createAt < boundary),
+        );
+        return {
+          kind: "page",
+          root: {
+            ...parent,
+            rootId: "",
+            messageSource: undefined,
+            isFollowing: true,
+          },
+          replies: page.map((row) => ({ ...row, messageSource: undefined })),
+          next: null,
+        };
+      },
+    );
+    account.markFollowedThreadRead.mockResolvedValue({
+      ...item,
+      lastViewedAt: last.createAt,
+      unreadReplies: 0,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: entry === "inbox" ? /Review this build/ : /Original question/,
+    });
+    if (entry === "inbox") {
+      fireEvent.click(row);
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      const inbox = openInbox.mock.results.at(-1)?.value;
+      if (!inbox) throw Error("Missing thread inbox");
+      act(() =>
+        inbox.rememberPlace({
+          channelId: parent.channelId,
+          rootId: parent.id,
+          rootCreatedAt: parent.createAt,
+          place: {
+            id: replies[20].id,
+            top: 25,
+            offset: 8,
+            atEnd: false,
+            markAtLeave: item,
+          },
+        }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    }
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(last.message);
+    await pane.findByRole("separator", { name: "Unread replies" });
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    await act(async () => checking.resolve());
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+  },
+);

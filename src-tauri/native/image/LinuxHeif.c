@@ -53,7 +53,7 @@ static cmsHTRANSFORM color_transform(heif_image_handle *handle, heif_image *deco
         check(result);
         cmsHPROFILE profile = nclx_profile(tag);
         heif_nclx_color_profile_free(tag);
-        return profile ? to_srgb(profile, TYPE_RGBA_8, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA) : NULL;
+        return profile ? to_srgb(profile, TYPE_RGBA_16, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA | cmsFLAGS_NOOPTIMIZE) : NULL;
     }
     if (size > UINT32_MAX) _exit(INVALID);
     void *profile = allocate(size);
@@ -61,8 +61,8 @@ static cmsHTRANSFORM color_transform(heif_image_handle *handle, heif_image *deco
     cmsHPROFILE input = cmsOpenProfileFromMem(profile, (cmsUInt32Number)size);
     free(profile);
     if (!input) _exit(INVALID);
-    cmsUInt32Number format = cmsGetColorSpace(input) == cmsSigGrayData ? TYPE_GRAYA_8 : TYPE_RGBA_8;
-    return to_srgb(input, format, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA);
+    cmsUInt32Number format = cmsGetColorSpace(input) == cmsSigGrayData ? TYPE_GRAYA_16 : TYPE_RGBA_16;
+    return to_srgb(input, format, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA | cmsFLAGS_NOOPTIMIZE);
 }
 
 static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
@@ -72,33 +72,48 @@ static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
     size_t stride;
     const uint8_t *plane = heif_image_get_plane_readonly2(decoded, heif_channel_interleaved, &stride);
     size_t row_size = (size_t)w * 4;
-    if (!plane || stride < row_size) _exit(INVALID);
+    int depth = heif_image_get_bits_per_pixel_range(decoded, heif_channel_interleaved);
+    if (depth < 8 || depth > 16) _exit(INVALID);
+    unsigned bytes_per_sample = depth > 8 ? 2u : 1u;
+    if (!plane || stride < row_size * bytes_per_sample) _exit(INVALID);
+    unsigned maximum = (1u << (unsigned)depth) - 1u;
     Image img = {(unsigned)w, (unsigned)h, allocate(row_size * (size_t)h)};
-    uint8_t *gray = transform && cmsGetTransformInputFormat(transform) == TYPE_GRAYA_8 ?
-        allocate((size_t)w * 2) : NULL;
+    unsigned channels = transform && cmsGetTransformInputFormat(transform) == TYPE_GRAYA_16 ? 2u : 4u;
+    uint16_t *samples = transform ? allocate((size_t)w * channels * sizeof(*samples)) : NULL;
     int premultiplied = heif_image_is_premultiplied_alpha(decoded);
     for (unsigned y = 0; y < img.height; ++y) {
-        uint8_t *row = img.pixels + y * row_size;
-        memcpy(row, plane + y * stride, row_size);
-        for (size_t x = 0; x < row_size; x += 4) {
-            unsigned alpha = row[x + 3];
-            if (!alpha) memset(row + x, 0, 3);
-            else if (premultiplied && alpha < 255) {
+        const uint8_t *input = plane + (size_t)y * stride;
+        uint8_t *row = img.pixels + (size_t)y * row_size;
+        for (unsigned x = 0; x < img.width; ++x) {
+            unsigned pixel[4] = {0};
+            for (unsigned c = 0; c < 4; ++c) {
+                unsigned v = *input++;
+                if (bytes_per_sample == 2) v |= (unsigned)*input++ << 8;
+                if (v > maximum) _exit(INVALID);
+                pixel[c] = v;
+            }
+            unsigned alpha = pixel[3];
+            if (premultiplied && alpha && alpha < maximum) {
                 for (unsigned c = 0; c < 3; ++c) {
-                    unsigned value = (row[x + c] * 255U + alpha / 2) / alpha;
-                    row[x + c] = (uint8_t)(value > 255 ? 255 : value);
+                    unsigned v = (pixel[c] * maximum + alpha / 2) / alpha;
+                    pixel[c] = v > maximum ? maximum : v;
                 }
             }
-        }
-        if (gray) {
-            for (unsigned x = 0; x < img.width; ++x) {
-                gray[2 * x] = row[4 * x];
-                gray[2 * x + 1] = row[4 * x + 3];
+            if (transform) {
+                for (unsigned c = 0; c < channels; ++c) {
+                    unsigned v = c == channels - 1 ? alpha : pixel[c];
+                    samples[x * channels + c] = (uint16_t)((v * 65535u + maximum / 2) / maximum);
+                }
+            } else {
+                for (unsigned c = 0; c < 4; ++c)
+                    row[x * 4 + c] = (uint8_t)((pixel[c] * 255u + maximum / 2) / maximum);
             }
         }
-        if (transform) cmsDoTransform(transform, gray ? gray : row, row, img.width);
+        if (transform) cmsDoTransform(transform, samples, row, img.width);
+        for (unsigned x = 0; x < img.width; ++x)
+            if (!row[x * 4 + 3]) memset(row + x * 4, 0, 3);
     }
-    free(gray);
+    free(samples);
     return img;
 }
 
@@ -148,10 +163,11 @@ int read_frame(size_t length, unsigned w, unsigned h, int original) {
     if (!options) _exit(STORAGE);
     options->num_codec_threads = 1;
     options->strict_decoding = 1;
-    options->convert_hdr_to_8bit = 1;
+    enum heif_chroma layout = heif_image_handle_get_luma_bits_per_pixel(handle) > 8 ?
+        heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RGBA;
     options->output_image_nclx_profile_passthrough = 1;
     heif_image *decoded;
-    check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, options));
+    check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, layout, options));
     heif_decoding_options_free(options);
     cmsHTRANSFORM transform = color_transform(handle, decoded);
     Image img = copy_pixels(decoded, transform);

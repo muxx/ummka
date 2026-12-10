@@ -137,6 +137,48 @@ test.each([false, true])(
     ]);
   },
 );
+test.each([true, false])(
+  "a saved thread verifies its terminal reply only if the page includes it (present %s)",
+  async (present) => {
+    const previous = local("p", 130);
+    const last = local("q", 130);
+    const parent = { ...root, rootId: null, messageSource: null };
+    const seed = threadHistorySeed(
+      {
+        kind: "ready",
+        root: parent,
+        replies: [previous, last],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      },
+      async () => ({ kind: "missing" }),
+    );
+    const reads = vi
+      .fn<ThreadAccount["readThreadPage"]>()
+      .mockResolvedValue(page(present ? [last] : []));
+    const reader = openThreadReplyWindow(
+      { readThreadPage: reads },
+      scope,
+      undefined,
+      parent,
+      seed,
+    );
+    await reader.open();
+    expect(reads).toHaveBeenCalledOnce();
+    expect(reads.mock.calls[0][0]).toEqual({
+      ...scope,
+      direction: "down",
+      cursor: cursor(previous),
+      verifyTail: true,
+    });
+    expect(reader.readReceiptWindow()).toMatchObject({
+      atEnd: present,
+      through: present ? last.createAt : 0,
+      rows: present ? [expect.objectContaining({ id: last.id })] : [],
+    });
+    reader.close();
+  },
+);
 test("the first pending reply in a previously empty thread reaches the signed page API", async () => {
   const first = local("p", 130);
   const api = {

@@ -168,6 +168,16 @@ mod tests {
             card_image_pixels(resources, readonly(fixture!("gray-identity.heic")), 32, 32).unwrap();
         assert_eq!(identity.rgba, gray.rgba);
 
+        let shadows =
+            card_image_pixels(resources, readonly(fixture!("linear10.heic")), 32, 32).unwrap();
+        for (x, level) in [(2, 3), (10, 6), (18, 10), (26, 15)] {
+            near(sample(&shadows, x, 8), [level, level, level, 255], 1);
+        }
+        let alpha =
+            card_image_pixels(resources, readonly(fixture!("alpha-offset.heic")), 32, 32).unwrap();
+        assert_eq!(sample(&alpha, 2, 8), [0; 4]);
+        assert_eq!(sample(&alpha, 26, 8)[3], 255);
+
         let limited =
             card_image_pixels(resources, readonly(fixture!("gray-limited.heic")), 32, 32).unwrap();
         // ImageIO renders this monochrome HEIC at its coded levels, including the limited-range tag.

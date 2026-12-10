@@ -4,13 +4,18 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
+import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import {
   hasNewThreadUnread,
   type ThreadOpeningMark,
   type ThreadReadingPlace,
 } from "./thread-inbox.ts";
-import { type ThreadPage, threadHistorySeed } from "./thread-reply-window.ts";
+import {
+  type ThreadPage,
+  type ThreadViewPageRequest,
+  threadHistorySeed,
+} from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Reader = Pick<
@@ -190,7 +195,7 @@ export function threadHistoryAccount(
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     async readThreadPage(
-      query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
+      { verifyTail, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
       keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
@@ -215,11 +220,13 @@ export function threadHistoryAccount(
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       function requestPosition(): ThreadWindowQuery["position"] {
-        // An empty forward page proves the tail. Its excluded cursor may already be gone.
+        // A tail check uses the cursor only for sorting. It can disappear
+        // before the signed page is projected through SQLite.
+        if (verifyTail && signed.next)
+          return { kind: "around", postId: signed.next.id };
         if (
-          query.direction === "down" &&
-          !signed.next &&
-          !signed.replies.length
+          verifyTail ||
+          (query.direction === "down" && !signed.next && !signed.replies.length)
         )
           return { kind: "latest" };
         if (query.cursor) return { kind: "around", postId: query.cursor.id };
@@ -248,7 +255,8 @@ export function threadHistoryAccount(
           position,
           limit,
         });
-      const continuation = signed.replies.length ? query.cursor : undefined;
+      const continuation =
+        signed.replies.length && !verifyTail ? query.cursor : undefined;
       let snapshot = await readWindow(position);
       const refused = new Set<string>();
       // Only a refusal of the request cursor can restrict that edge. A page
@@ -256,8 +264,8 @@ export function threadHistoryAccount(
       if (
         middle &&
         middle.id !== query.cursor?.id &&
-        snapshot.kind === "unavailable" &&
-        snapshot.reason === "reply"
+        (snapshot.kind === "missing" ||
+          (snapshot.kind === "unavailable" && snapshot.reason === "reply"))
       ) {
         refused.add(middle.id);
         position = requestPosition();
@@ -318,6 +326,14 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
+        // A newer page can remove the member used to locate this interval.
+        // Acquire a fresh page before trusting its continuation or its end.
+        if (
+          verifyTail &&
+          (snapshot.kind === "missing" ||
+            (snapshot.kind === "unavailable" && snapshot.reason === "reply"))
+        )
+          throw new PostObservationSuperseded();
         if (snapshot.kind === "unavailable") {
           if (snapshot.reason !== "reply")
             return { kind: "unavailable", reason: snapshot.reason };

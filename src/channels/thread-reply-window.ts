@@ -57,12 +57,13 @@ export type ThreadPage =
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
+export type ThreadViewPageRequest = ThreadPageRequest & { verifyTail?: true };
 type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
   readThreadPage(
-    query: ThreadPageRequest,
+    query: ThreadViewPageRequest,
     signal?: AbortSignal,
     keepPlace?: boolean | "openingUnread",
   ): Promise<ThreadPage>;
@@ -717,13 +718,13 @@ export function openThreadReplyWindow(
     };
   }
   const failedReads: Partial<
-    Record<Direction, { kind: ReadKind; query?: ThreadPageRequest }>
+    Record<Direction, { kind: ReadKind; query?: ThreadViewPageRequest }>
   > = {};
   async function read(
     signal: AbortSignal,
     direction: Direction,
     kind: ReadKind,
-    query?: ThreadPageRequest,
+    query?: ThreadViewPageRequest,
     recheckTail = true,
   ): Promise<void> {
     const quietly = kind === "retained";
@@ -819,6 +820,24 @@ export function openThreadReplyWindow(
           : time !== undefined && time < Number.MAX_SAFE_INTEGER
             ? time + 1
             : undefined;
+      // Forward pages exclude their cursor. Recheck the terminal reply itself
+      // so an unchanged thread can provide a read receipt for this visit.
+      if (
+        quietly &&
+        direction === "down" &&
+        savedEdge?.status === "end" &&
+        retained
+      ) {
+        const previous = retained.replies.at(-2);
+        if (previous || retained.up.status === "end") {
+          query ??= {
+            ...scope,
+            direction,
+            cursor: previous && cursorFor(previous),
+            verifyTail: true,
+          };
+        }
+      }
       query ??= {
         channelId,
         rootId,
@@ -829,23 +848,19 @@ export function openThreadReplyWindow(
           ? { cursor: cursors[direction] }
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
-      const revision = accessRevision;
-      const page = await account.readThreadPage(
-        query,
-        signal,
+      const request = query;
+      const keepPlace =
         kind === "initial" &&
-          openingAtUnread &&
-          (retained || state.replies.length)
+        openingAtUnread &&
+        (retained || state.replies.length)
           ? "openingUnread"
-          : quietly || Boolean(savedEdge?.pendingTail),
-      );
-      if (signal.aborted) return;
-      const visible = await prepareVisiblePage(
-        page,
-        direction,
-        signal,
-        revision,
-      );
+          : quietly || Boolean(savedEdge?.pendingTail);
+      const visible = await retryPostObservation(async () => {
+        const revision = accessRevision;
+        const page = await account.readThreadPage(request, signal, keepPlace);
+        signal.throwIfAborted();
+        return prepareVisiblePage(page, direction, signal, revision);
+      }, signal);
       if (!visible || !acceptsContinuation(visible.page, direction)) {
         if (!signal.aborted) finish(direction);
         return;

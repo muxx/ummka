@@ -146,6 +146,15 @@ test("the compact subscription read belongs to the accepted thread reply", async
     initial.posts[initial.order[2]].create_at < initial.posts[reply].create_at,
   );
   assert.equal(initial.has_next, false);
+  const beforeLast = initial.posts[initial.order[2]];
+  const overlap = await thread(
+    `${query}60&fromPost=${beforeLast.id}&fromCreateAt=${beforeLast.create_at}`,
+  );
+  assert.equal(overlap.status, 200);
+  const refreshed = await overlap.json();
+  assert.deepEqual(refreshed.order, [root, reply]);
+  assert.deepEqual(refreshed.posts[reply], initial.posts[reply]);
+  assert.equal(refreshed.has_next, false);
   for (const wrong of [
     `${query}60`,
     "collapsedThreads=true&direction=up&perPage=59",
@@ -171,6 +180,7 @@ test("the compact subscription read belongs to the accepted thread reply", async
     assert.equal((await thread(wrong)).status, 400);
   assert.deepEqual(visits, [
     "live-window-thread",
+    "live-thread-from-reply-down",
     "live-window-send",
     "live-window-send-reply",
     "live-window-follow-source",
@@ -294,6 +304,15 @@ test("the native system-link fixture binds the signed named channel and its exac
     "live-channels",
     "live-members",
   ]);
+
+  const refresh = await fetch(
+    `${basePath}/api/v4/posts/${root}/thread?direction=down&perPage=60&collapsedThreads=true`,
+    { headers: { Authorization: "Bearer fixture-system-post" } },
+  );
+  assert.equal(refresh.status, 200);
+  const terminal = await refresh.json();
+  assert.deepEqual(terminal.order, [root, reply]);
+  assert.equal(terminal.has_next, false);
 
   const nameRoute = `${basePath}/api/v4/teams/name/browser`;
   const refusedHeaders: HeadersInit[] = [

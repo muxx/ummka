@@ -1508,15 +1508,27 @@ export async function respondToWorkspace(
     }
     if (query.fromPost !== undefined) {
       assert.ok(query.direction === "up" || query.direction === "down");
+      const overlapsTail =
+        !systemLinks &&
+        query.direction === "down" &&
+        query.fromPost === earlierReplyId;
+      const cursor = overlapsTail ? earlierReply : reply;
       assert.deepEqual(query, {
         direction: query.direction,
-        fromPost: townReply,
-        fromCreateAt: String(reply.create_at),
+        fromPost: cursor.id,
+        fromCreateAt: String(cursor.create_at),
         perPage: "60",
         collapsedThreads: "true",
       });
       return json(
-        { ...page, has_next: false },
+        {
+          ...page,
+          ...(overlapsTail && {
+            order: [townRoot, townReply],
+            posts: { ...page.posts, [townReply]: reply },
+          }),
+          has_next: false,
+        },
         systemLinks
           ? "live-window-thread"
           : "live-thread-from-reply-" + query.direction,
@@ -1524,10 +1536,16 @@ export async function respondToWorkspace(
     }
     // A permalink lookup and the account's history fill can read the same
     // thread concurrently. Each uses its own signed request shape.
+    const singleReply = systemLinks || visible?.ownEarlierReply === "deleted";
     const focusedHistory =
-      systemLinks && !ordinaryReadingThread && query.direction === "down";
+      systemLinks &&
+      !ordinaryReadingThread &&
+      query.direction === "down" &&
+      query.skipFetchThreads !== undefined;
+    const singleReplyRefresh =
+      singleReply && query.direction === "down" && !focusedHistory;
     assert.deepEqual(query, {
-      direction: focusedHistory ? "down" : "up",
+      direction: focusedHistory || singleReplyRefresh ? "down" : "up",
       perPage: "60",
       collapsedThreads: "true",
       ...(focusedHistory && {
@@ -1538,20 +1556,19 @@ export async function respondToWorkspace(
     return json(
       {
         ...page,
-        order:
-          systemLinks || visible?.ownEarlierReply === "deleted"
-            ? [townRoot, townReply]
-            : [townRoot, townReply, earlierReplyId],
+        order: singleReply
+          ? [townRoot, townReply]
+          : [townRoot, townReply, earlierReplyId],
         posts: {
           ...page.posts,
-          ...(systemLinks || visible?.ownEarlierReply === "deleted"
-            ? {}
-            : { [earlierReplyId]: replyRevision }),
+          ...(singleReply ? {} : { [earlierReplyId]: replyRevision }),
           [townReply]: reply,
         },
         has_next: false,
       },
-      "live-window-thread",
+      singleReplyRefresh && !systemLinks
+        ? "live-thread-from-reply-down"
+        : "live-window-thread",
     );
   }
   if (channelId) {
