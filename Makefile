@@ -18,6 +18,7 @@ build-linux:
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
 
 check-linux: check-scripts build-linux
+	sh scripts/check-linux-pdf-source.sh
 	TAURI_ENV_PLATFORM=linux npm exec -- vite build scripts/webview-check/linux-brand --config vite.config.ts --base ./ --outDir "$(CURDIR)/.check-tools/linux-brand"
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 45 gjs scripts/webview-check/linux-brand/check.js .check-tools/linux-brand/index.html
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib

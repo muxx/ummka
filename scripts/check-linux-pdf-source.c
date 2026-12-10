@@ -1,0 +1,40 @@
+#define _GNU_SOURCE
+#define _FILE_OFFSET_BITS 64
+
+#include <assert.h>
+#include <string.h>
+
+#include "PdfiumSource.h"
+
+static void check_failure(int fd, const char *reason) {
+    OpenPdf *document = NULL;
+    int count = 0;
+    const char *result = ummka_pdf_open(fd, &document, &count);
+    assert(result && strcmp(result, reason) == 0);
+    assert(document == NULL && count == 0);
+    assert(fcntl(fd, F_GETFD) >= 0);
+}
+
+int main(void) {
+    FPDF_InitLibrary();
+
+    // The shell passes the same regular files used by the installed-app tests.
+    OpenPdf *document = NULL;
+    int count = 0;
+    assert(ummka_pdf_open(3, &document, &count) == NULL);
+    assert(count == 4 && document != NULL);
+    assert(close(3) == 0);
+    FPDF_PAGE page = FPDF_LoadPage(document->doc, 0);
+    assert(page != NULL);
+    assert(FPDF_GetPageWidthF(page) > 0 && FPDF_GetPageHeightF(page) > 0);
+    FPDF_ClosePage(page);
+    int owned_fd = document->fd;
+    ummka_pdf_close(document);
+    assert(fcntl(owned_fd, F_GETFD) < 0 && errno == EBADF);
+
+    check_failure(4, "password");
+    check_failure(5, "invalid");
+    check_failure(6, "storage"); // An opened directory.
+    FPDF_DestroyLibrary();
+    return 0;
+}
