@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import {
+  patchTeamProfile,
+  readTeamProfile,
+} from "../../../src/mattermost/team-profile.ts";
+import {
   Configuration,
   ResponseError,
   TeamsApi,
@@ -136,12 +140,15 @@ export async function checkTeamProfile(
       status(400),
     );
     await checkSavedProfile(displayName, description);
-    const cleared = await memberTeams.patchTeam({
-      ...address,
-      patchTeamRequest: { description: "" },
+    const active = new AbortController().signal;
+    assert.deepEqual(
+      await patchTeamProfile(memberTeams, teamId, { description: "" }, active),
+      { kind: "applied", profile: { displayName, description: "" } },
+    );
+    assert.deepEqual(await readTeamProfile(memberTeams, teamId, active), {
+      displayName,
+      description: "",
     });
-    assert.equal(cleared.description, "");
-    await checkSavedProfile(displayName, "");
     await setPermissions(baseline);
     await assert.rejects(
       memberTeams.patchTeam(request("Unauthorized name")),

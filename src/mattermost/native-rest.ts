@@ -344,6 +344,11 @@ import {
   type TeamMemberAction,
 } from "./team-membership-write.ts";
 import {
+  patchTeamProfile,
+  readTeamProfile,
+  type TeamProfilePatch,
+} from "./team-profile.ts";
+import {
   type ChannelMemberObservation,
   type ChannelVisitReceipt,
   channelReadReceipt,
@@ -3392,6 +3397,22 @@ export async function openAccountRestConnection(
     readTeamInviteLink(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
         (active) => readTeamInviteLink(config, teamId, active),
+        signal,
+      );
+    },
+    readTeamProfile(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => readTeamProfile(teamsApi, teamId, active),
+        signal,
+      );
+    },
+    patchTeamProfile(
+      teamId: string,
+      patch: TeamProfilePatch,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => patchTeamProfile(teamsApi, teamId, patch, active),
         signal,
       );
     },

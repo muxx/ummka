@@ -4757,13 +4757,14 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to invitations, membership, own status mutations and an empty join request", () => {
+test("scopes special error handling to team profiles, invitations, membership, own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      ["PUT", "/api/v4/teams/{team_id}/patch", "confirmMutationRefusal"],
       [
         "POST",
         "/api/v4/teams/{team_id}/invite/email",
