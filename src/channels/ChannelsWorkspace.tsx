@@ -29,7 +29,7 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
-import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
+import type { TeamSettingsVerifications } from "../entry/team-settings-verifications.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
@@ -502,11 +502,11 @@ const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
   workspace,
-  iconVerifications,
+  teamVerifications,
   language,
 }: {
   workspace: TeamWorkspace;
-  iconVerifications: Map<string, TeamIconVerification>;
+  teamVerifications: TeamSettingsVerifications;
   language: EntryLanguage;
 }) {
   const { connection, team, userId, serverUrl, policy, online, sessionIssue } =
@@ -7014,10 +7014,15 @@ export function ChannelsWorkspace({
             name: teamName,
             version: team.lastTeamIconUpdate,
             revision: workspace.teamChoice.iconRevision,
-            verifications: iconVerifications,
+            verifications: teamVerifications.icons,
           }}
           inviteRotation={
-            canInvite && !team.groupConstrained ? connection : undefined
+            canInvite && !team.groupConstrained
+              ? {
+                  account: connection,
+                  verifications: teamVerifications.invitationLinks,
+                }
+              : undefined
           }
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}

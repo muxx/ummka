@@ -4,6 +4,7 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { TeamInviteVerification } from "../entry/team-settings-verifications.ts";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -12,10 +13,10 @@ export type TeamInviteRotationAccount = Pick<
   WorkspaceConnection,
   "readTeamInviteLink" | "regenerateTeamInviteLink"
 >;
-type Verification = { previous: string; confirmed: boolean };
 
 export function TeamInviteRotation({
   account,
+  verifications,
   teamId,
   language,
   online,
@@ -24,6 +25,7 @@ export function TeamInviteRotation({
   sessionIssue,
 }: {
   account: TeamInviteRotationAccount;
+  verifications: Map<string, TeamInviteVerification>;
   teamId: string;
   language: EntryLanguage;
   online: boolean;
@@ -36,15 +38,16 @@ export function TeamInviteRotation({
   const primary = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
   const [url, setUrl] = useState<string | null>();
-  const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
-  const [pending, setPending] = useState<Verification>();
+  const [pending, setPending] = useState(() => verifications.get(teamId));
+  const [message, setMessage] = useState(() =>
+    pending ? (pending.confirmed ? text.checkAgain : text.unknown) : "",
+  );
   const disabled = !online || blocked || working;
 
   function readRefused() {
     setUrl(null);
-    setPending(undefined);
     setMessage(text.denied);
   }
 
@@ -79,7 +82,7 @@ export function TeamInviteRotation({
     }
   }
 
-  async function read(signal: AbortSignal, check?: Verification) {
+  async function read(signal: AbortSignal, check?: TeamInviteVerification) {
     setMessage(text.reading);
     const next = await account.readTeamInviteLink(teamId, signal);
     signal.throwIfAborted();
@@ -88,6 +91,7 @@ export function TeamInviteRotation({
       setMessage(text.checkAgain);
       return;
     }
+    verifications.delete(teamId);
     setPending(undefined);
     setMessage(
       !next
@@ -100,9 +104,9 @@ export function TeamInviteRotation({
     );
   }
 
-  const initialRead = useEffectEvent(
-    () => void run((signal) => read(signal), false),
-  );
+  const initialRead = useEffectEvent(() => {
+    if (!pending) void run((signal) => read(signal), false);
+  });
   const release = useEffectEvent(() => onWorking(false));
   useEffect(() => {
     initialRead();
@@ -127,6 +131,7 @@ export function TeamInviteRotation({
         return;
       }
       const check = { previous, confirmed: result.kind === "applied" };
+      verifications.set(teamId, check);
       setPending(check);
       if (check.confirmed) await read(signal, check);
       else setMessage(text.unknown);

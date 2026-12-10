@@ -41,7 +41,7 @@ function ObservedEventWorkspace({
   }, [connection, reportConnection]);
   return (
     <ChannelsWorkspace
-      iconVerifications={new Map()}
+      teamVerifications={{ icons: new Map(), invitationLinks: new Map() }}
       workspace={workspace}
       language="en"
     />

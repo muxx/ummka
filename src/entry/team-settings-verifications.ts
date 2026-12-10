@@ -4,20 +4,28 @@ export type TeamIconVerification = {
   action: "upload" | "removal";
   applied: boolean;
 };
+export type TeamInviteVerification = { previous: string; confirmed: boolean };
+export type TeamSettingsVerifications = {
+  icons: Map<string, TeamIconVerification>;
+  invitationLinks: Map<string, TeamInviteVerification>;
+};
 
-export function createTeamIconVerifications() {
+export function createTeamSettingsVerifications() {
   const accounts = new Map<
     string,
-    { userId: string; teams: Map<string, TeamIconVerification> }
+    { userId: string; verifications: TeamSettingsVerifications }
   >();
   return {
     bind(serverUrl: string, userId: string) {
       const key = canonicalServerUrl(serverUrl);
       const current = accounts.get(key);
-      if (current?.userId === userId) return current.teams;
-      const teams = new Map<string, TeamIconVerification>();
-      accounts.set(key, { userId, teams });
-      return teams;
+      if (current?.userId === userId) return current.verifications;
+      const verifications: TeamSettingsVerifications = {
+        icons: new Map(),
+        invitationLinks: new Map(),
+      };
+      accounts.set(key, { userId, verifications });
+      return verifications;
     },
     retire(serverUrl: string, userId?: string) {
       const key = canonicalServerUrl(serverUrl);

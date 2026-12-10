@@ -16,7 +16,10 @@ import {
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
+import type {
+  TeamIconVerification,
+  TeamInviteVerification,
+} from "../entry/team-settings-verifications.ts";
 import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
 import { revealInForm } from "./reveal-in-form.ts";
@@ -77,7 +80,10 @@ export function TeamProfileDialog({
     revision?: number;
     verifications: Map<string, TeamIconVerification>;
   };
-  inviteRotation?: TeamInviteRotationAccount;
+  inviteRotation?: {
+    account: TeamInviteRotationAccount;
+    verifications: Map<string, TeamInviteVerification>;
+  };
   opener: HTMLButtonElement;
   refresh: (
     signal: AbortSignal,
@@ -532,7 +538,7 @@ export function TeamProfileDialog({
           </div>
           {!locked && inviteRotation && (
             <TeamInviteRotation
-              account={inviteRotation}
+              {...inviteRotation}
               teamId={teamId}
               language={language}
               online={online}

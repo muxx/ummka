@@ -36,6 +36,7 @@ function show({
     .fn<(signal: AbortSignal) => Promise<boolean>>()
     .mockResolvedValue(true);
   const verifications = new Map();
+  const invitationVerifications = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -61,7 +62,12 @@ function show({
               verifications,
             }
           }
-          inviteRotation={inviteRotation}
+          inviteRotation={
+            inviteRotation && {
+              account: inviteRotation,
+              verifications: invitationVerifications,
+            }
+          }
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -77,65 +83,80 @@ function show({
   };
 }
 
-test("verifies a lost invite rotation without writing twice or losing the settings draft", async () => {
-  const before =
-    "https://chat.example.test/install/signup_user_complete/?id=" +
-    "i".repeat(26);
-  const after =
-    "https://chat.example.test/install/signup_user_complete/?id=" +
-    "j".repeat(26);
-  const invite = {
-    readTeamInviteLink: vi
-      .fn<WorkspaceConnection["readTeamInviteLink"]>()
-      .mockResolvedValueOnce(before)
-      .mockResolvedValueOnce(after),
-    regenerateTeamInviteLink: vi
-      .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
-      .mockResolvedValue({ kind: "unconfirmed" }),
-  };
-  const { account, open, refresh } = show({ inviteRotation: invite });
-  account.readTeamProfile.mockResolvedValue(original);
-  const dialog = open();
-  const name = dialog.getByRole<HTMLInputElement>("textbox", {
-    name: "Team name",
-  });
-  const region = within(
-    dialog.getByRole("region", { name: "Invitation link" }),
-  );
-  await region.findByText(before);
-  fireEvent.change(name, { target: { value: "Snow" } });
-  const rotate = region.getByRole("button", { name: "Regenerate link" });
-  fireEvent.click(rotate);
-  const confirmation = within(
-    screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
-  );
-  const cancel = confirmation.getByRole("button", { name: "Cancel" });
-  expect(document.activeElement).toBe(cancel);
-  fireEvent.click(cancel);
-  expect(document.activeElement).toBe(rotate);
-  expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
-  fireEvent.click(rotate);
-  fireEvent.click(
-    within(
+test.each([false, true])(
+  "verifies a lost invite rotation without another write (reopen: %s)",
+  async (reopen) => {
+    const before =
+      "https://chat.example.test/install/signup_user_complete/?id=" +
+      "i".repeat(26);
+    const after =
+      "https://chat.example.test/install/signup_user_complete/?id=" +
+      "j".repeat(26);
+    const invite = {
+      readTeamInviteLink: vi
+        .fn<WorkspaceConnection["readTeamInviteLink"]>()
+        .mockResolvedValueOnce(before)
+        .mockResolvedValueOnce(after),
+      regenerateTeamInviteLink: vi
+        .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+    };
+    const { account, open, refresh } = show({ inviteRotation: invite });
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const region = within(
+      dialog.getByRole("region", { name: "Invitation link" }),
+    );
+    await region.findByText(before);
+    fireEvent.change(name, { target: { value: "Snow" } });
+    const rotate = region.getByRole("button", { name: "Regenerate link" });
+    fireEvent.click(rotate);
+    const confirmation = within(
       screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
-    ).getByRole("button", { name: "Regenerate" }),
-  );
-  const check = await region.findByRole("button", { name: "Check" });
-  expect(check).toBe(rotate);
-  expect(document.activeElement).toBe(check);
-  expect(region.getByText(before)).toBeTruthy();
-  fireEvent.click(check);
-  await region.findByText(after);
-  expect(document.activeElement).toBe(rotate);
-  expect(name.value).toBe("Snow");
-  expect(invite.regenerateTeamInviteLink).toHaveBeenCalledExactlyOnceWith(
-    teamId,
-    expect.any(AbortSignal),
-  );
-  expect(invite.readTeamInviteLink).toHaveBeenCalledTimes(2);
-  expect(account.patchTeamProfile).not.toHaveBeenCalled();
-  expect(refresh).not.toHaveBeenCalled();
-});
+    );
+    const cancel = confirmation.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(rotate);
+    expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
+    fireEvent.click(rotate);
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+      ).getByRole("button", { name: "Regenerate" }),
+    );
+    const check = await region.findByRole("button", { name: "Check" });
+    expect(check).toBe(rotate);
+    expect(document.activeElement).toBe(check);
+    expect(region.getByText(before)).toBeTruthy();
+    let verifying = region;
+    if (reopen) {
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      const reopened = open();
+      await reopened.findByRole("button", { name: "Save" });
+      verifying = within(
+        reopened.getByRole("region", { name: "Invitation link" }),
+      );
+      expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
+      expect(verifying.queryByText(before)).toBeNull();
+    }
+    const action = await verifying.findByRole("button", { name: "Check" });
+    fireEvent.click(action);
+    await verifying.findByText(after);
+    expect(document.activeElement).toBe(action);
+    if (!reopen) expect(name.value).toBe("Snow");
+    expect(invite.regenerateTeamInviteLink).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      expect.any(AbortSignal),
+    );
+    expect(invite.readTeamInviteLink).toHaveBeenCalledTimes(2);
+    expect(account.patchTeamProfile).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
 
 test.skipIf(!hasDocumentPicker)(
   "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
