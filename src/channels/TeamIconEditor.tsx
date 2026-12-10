@@ -11,6 +11,7 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { prepareAccountImage } from "../mattermost/account-image-sources.ts";
+import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import { revealInForm } from "./reveal-in-form.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { teamIconEditorCopy } from "./team-icon-editor-copy.ts";
@@ -26,6 +27,7 @@ type Action = "upload" | "removal";
 type Verification = { action: Action; applied: boolean };
 
 const verifications = new WeakMap<AbortSignal, Map<string, Verification>>();
+let iconVerificationRevision = 0;
 
 function rememberVerification(
   lifetime: AbortSignal,
@@ -57,6 +59,7 @@ export function TeamIconEditor({
   language,
   online,
   scrollArea,
+  pointerAction,
   blocked,
   refresh,
   onWorking,
@@ -70,8 +73,12 @@ export function TeamIconEditor({
   language: EntryLanguage;
   online: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
+  pointerAction: RefObject<HTMLButtonElement | null>;
   blocked: boolean;
-  refresh: (signal: AbortSignal, iconVersion: number) => Promise<boolean>;
+  refresh: (
+    signal: AbortSignal,
+    verifiedIcon: VerifiedTeamIcon,
+  ) => Promise<boolean>;
   onWorking: (working: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -111,17 +118,19 @@ export function TeamIconEditor({
     const hint = feedback.current;
     if (!area || !hint || !message || working) return;
     const { activeElement, body } = area.ownerDocument;
-    const action =
-      startedWithoutFocus.current && activeElement === body
-        ? (primary.current ?? remove.current)
-        : activeElement;
+    const pointer = startedWithoutFocus.current && activeElement === body;
+    const action = pointer
+      ? (primary.current ?? remove.current)
+      : activeElement;
     startedWithoutFocus.current = false;
     if (
       action instanceof HTMLButtonElement &&
       (action === primary.current || action === remove.current)
-    )
+    ) {
+      if (pointer) pointerAction.current = action;
       revealInForm(area, hint, action);
-  }, [message, scrollArea, working]);
+    }
+  }, [message, pointerAction, scrollArea, working]);
 
   async function check(verification: Verification, signal: AbortSignal) {
     setStatus("");
@@ -130,17 +139,21 @@ export function TeamIconEditor({
       const latest = await account.readTeamIconVersion(teamId, signal);
       signal.throwIfAborted();
       if (latest === null) return;
+      const verified = {
+        version: latest,
+        revision: ++iconVerificationRevision,
+      };
       if (latest > 0) {
         prepared = await prepareAccountImage(
           account.imageSources,
-          { kind: "team", id: teamId, version: latest },
+          { kind: "team", id: teamId, ...verified },
           signal,
         ).catch((error: unknown) => {
           if (!signal.aborted) setStatus(text.imageUnavailable);
           throw error;
         });
       }
-      if (!(await refresh(signal, latest))) return;
+      if (!(await refresh(signal, verified))) return;
       signal.throwIfAborted();
       // Keep the decoded URL alive while the editor and menu acquire it.
       releaseImage.current?.();

@@ -11,6 +11,7 @@ export type JoinedTeam = {
 };
 
 export type JoinedTeams = { teams: JoinedTeam[]; selectedTeam: string | null };
+export type VerifiedTeamIcon = { version: number; revision: number };
 
 export function projectJoinedTeams({
   teams,

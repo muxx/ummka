@@ -148,6 +148,32 @@ test("retirement before a warm acquisition settles rejects the address", async (
   expect(images.peek(target)).toBeUndefined();
 });
 
+test("a team icon check gets a fresh address for the same Mattermost version", async () => {
+  const account = new AbortController();
+  const sources = accountImageSources(1, account.signal);
+  const target = { kind: "team", id: "a".repeat(26), version: 1 } as const;
+  const verified = { ...target, revision: 1 };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce("original")
+    .mockResolvedValueOnce("updated")
+    .mockResolvedValue(undefined);
+  try {
+    const old = await sources.acquire(target, account.signal);
+    const current = await sources.acquire(verified, account.signal);
+    expect(old.url).not.toBe(current.url);
+    expect(sources.peek(target)).toBe(old);
+    expect(sources.peek(verified)).toBe(current);
+    expect(await sources.acquire(verified, account.signal)).toBe(current);
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(invoke)).toHaveBeenNthCalledWith(2, "grant_image_source", {
+      rid: 1,
+      source: target,
+    });
+  } finally {
+    account.abort();
+  }
+});
+
 test("a cancelled profile reader never starts decoding a warm image", async () => {
   const life = new AbortController();
   const reader = new AbortController();

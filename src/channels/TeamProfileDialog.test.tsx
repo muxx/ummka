@@ -153,7 +153,12 @@ test.skipIf(!hasDocumentPicker)(
       expect(icon.readTeamIconVersion).toHaveBeenCalledTimes(2);
       expect(icon.imageSources.acquire).toHaveBeenNthCalledWith(
         2,
-        { kind: "team", id: teamId, version },
+        expect.objectContaining({
+          kind: "team",
+          id: teamId,
+          version,
+          revision: expect.any(Number),
+        }),
         expect.any(AbortSignal),
       );
       expect(refresh).toHaveBeenCalledOnce();
@@ -254,9 +259,9 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
   },
 );
 
-test.skipIf(!hasDocumentPicker)(
-  "keeps the icon result in view if a profile error is still present in a short dialog",
-  async () => {
+test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
+  "keeps the icon result in view on resize after %s activation with a profile error",
+  async (input) => {
     const icon = {
       lifetime: new AbortController().signal,
       imageSources: { peek: vi.fn(), acquire: vi.fn() },
@@ -303,13 +308,17 @@ test.skipIf(!hasDocumentPicker)(
       expect(fields.scrollTop).toBeGreaterThan(0);
       fields.scrollTop = 0;
       const choose = dialog.getByRole("button", { name: "Choose image" });
-      choose.focus({ preventScroll: true });
+      if (input === "keyboard") choose.focus({ preventScroll: true });
+      else if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
       fireEvent.click(choose);
       const notifySize = observers.get(fields);
       if (!notifySize) throw new Error("Missing scroll area resize observer");
       notifySize();
       const check = await dialog.findByRole("button", { name: "Check" });
-      expect(document.activeElement).toBe(check);
+      expect(document.activeElement).toBe(
+        input === "keyboard" ? check : document.body,
+      );
       expect(fields.scrollTop).toBe(0);
 
       const section = within(dialog.getByRole("region", { name: "Team icon" }));
@@ -320,7 +329,9 @@ test.skipIf(!hasDocumentPicker)(
       viewportHeight = 120;
       notifySize();
       expect(fields.scrollTop).toBe(0);
-      expect(document.activeElement).toBe(check);
+      expect(document.activeElement).toBe(
+        input === "keyboard" ? check : document.body,
+      );
       expect(description.getAttribute("aria-invalid")).toBe("true");
       expect(account.patchTeamProfile).not.toHaveBeenCalled();
     } finally {

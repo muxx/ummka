@@ -16,6 +16,7 @@ import {
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
 import { revealInForm } from "./reveal-in-form.ts";
 import {
@@ -70,7 +71,10 @@ export function TeamProfileDialog({
     revision?: number;
   };
   opener: HTMLButtonElement;
-  refresh: (signal: AbortSignal, iconVersion?: number) => Promise<boolean>;
+  refresh: (
+    signal: AbortSignal,
+    verifiedIcon?: VerifiedTeamIcon,
+  ) => Promise<boolean>;
   close: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -82,6 +86,7 @@ export function TeamProfileDialog({
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const fields = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLParagraphElement>(null);
+  const pointerAction = useRef<HTMLButtonElement | null>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -157,7 +162,9 @@ export function TeamProfileDialog({
       bodyHeight = height;
       bodyWidth = width;
       targetHeight = feedbackHeight;
-      const active = body.ownerDocument.activeElement;
+      const { activeElement, body: documentBody } = body.ownerDocument;
+      const active =
+        activeElement === documentBody ? pointerAction.current : activeElement;
       if (
         active !== input &&
         active instanceof HTMLElement &&
@@ -183,6 +190,10 @@ export function TeamProfileDialog({
     if (target) resize.observe(target);
     return () => resize.disconnect();
   }, [issue, profileBlocked, status, working]);
+
+  function clearPointerAction() {
+    pointerAction.current = null;
+  }
 
   function finish() {
     dialog.current?.close();
@@ -429,6 +440,8 @@ export function TeamProfileDialog({
       </header>
       <form
         noValidate
+        onFocusCapture={clearPointerAction}
+        onPointerDownCapture={clearPointerAction}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -442,6 +455,7 @@ export function TeamProfileDialog({
               language={language}
               online={online}
               scrollArea={fields}
+              pointerAction={pointerAction}
               blocked={frozen}
               refresh={refresh}
               onWorking={setIconWorking}

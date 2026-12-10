@@ -50,6 +50,7 @@ import {
   type JoinedTeam,
   type JoinedTeams,
   orderJoinedTeams,
+  type VerifiedTeamIcon,
 } from "../mattermost/joined-teams";
 import { openAccountRestConnection } from "../mattermost/native-rest";
 import { waitForActiveRead } from "../mattermost/read-reconciliation.ts";
@@ -98,7 +99,10 @@ export type TeamWorkspace = {
   teamChoice: {
     teams: readonly JoinedTeam[];
     select: (team: JoinedTeam) => Promise<boolean>;
-    refresh: (signal: AbortSignal, iconVersion?: number) => Promise<boolean>;
+    refresh: (
+      signal: AbortSignal,
+      verifiedIcon?: VerifiedTeamIcon,
+    ) => Promise<boolean>;
     iconRevision?: number;
   };
   messages: MessageNavigation;
@@ -331,7 +335,7 @@ function AccountWindow({
     async (
       current: Connection,
       isCurrent: () => boolean = () => true,
-      checkedIcon?: { teamId: string; version: number },
+      checkedIcon?: VerifiedTeamIcon & { teamId: string },
     ) => {
       const version = ++readVersion.current;
       const active = () =>
@@ -357,7 +361,7 @@ function AccountWindow({
           (selected.lastTeamIconUpdate ?? 0) !== checkedIcon.version
         )
           return;
-        setIconRevision((revision) => revision + 1);
+        setIconRevision(checkedIcon.revision);
       }
       setDirectory(snapshot);
       setNotice((previous) =>
@@ -1022,7 +1026,7 @@ function AccountWindow({
                       onAccepted: captureTeamChange(team.id),
                     }),
                   iconRevision,
-                  refresh: async (signal, iconVersion) => {
+                  refresh: async (signal, verifiedIcon) => {
                     const owner = connection.current;
                     if (!owner || signal.aborted) return false;
                     const active = () =>
@@ -1036,9 +1040,10 @@ function AccountWindow({
                         (await read(
                           owner,
                           active,
-                          iconVersion === undefined
-                            ? undefined
-                            : { teamId: selected.id, version: iconVersion },
+                          verifiedIcon && {
+                            ...verifiedIcon,
+                            teamId: selected.id,
+                          },
                         )),
                     );
                   },

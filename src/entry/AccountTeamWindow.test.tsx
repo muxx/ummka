@@ -752,15 +752,19 @@ test("publishes a refreshed team icon only when its version matches the checked 
   });
   const signal = new AbortController().signal;
   await act(async () => {
-    expect(await workspace?.teamChoice.refresh(signal, 0)).toBe(false);
+    expect(
+      await workspace?.teamChoice.refresh(signal, { version: 0, revision: 1 }),
+    ).toBe(false);
   });
   expect(screen.getByText("Icon 1")).toBeTruthy();
   expect(workspace?.teamChoice.iconRevision).toBe(0);
   await act(async () => {
-    expect(await workspace?.teamChoice.refresh(signal, 2)).toBe(true);
+    expect(
+      await workspace?.teamChoice.refresh(signal, { version: 2, revision: 2 }),
+    ).toBe(true);
   });
   expect(screen.getByText("Icon 2")).toBeTruthy();
-  expect(workspace?.teamChoice.iconRevision).toBe(1);
+  expect(workspace?.teamChoice.iconRevision).toBe(2);
 });
 
 test("a successful SQLite selection survives a read failure before any new refresh begins", async () => {
