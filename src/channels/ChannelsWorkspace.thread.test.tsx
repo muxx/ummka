@@ -4268,6 +4268,16 @@ test.each([
             picker.getByRole("heading", { name: "Channels for the guest" }),
           ),
         );
+        const searchRetry = deferred<typeof foundSupport>();
+        searchPublic.mockReturnValueOnce(searchRetry.promise);
+        const retry = picker.getByRole("button", { name: "Retry" });
+        retry.focus();
+        fireEvent.click(retry);
+        await waitFor(() => expect(retry.isConnected).toBe(false));
+        expect(document.activeElement).toBe(
+          picker.getByRole("heading", { name: "Channels for the guest" }),
+        );
+        await act(async () => searchRetry.resolve([]));
       }
       const recheckInChooser =
         publicResult === "focused" || publicResult === "focus-moved";

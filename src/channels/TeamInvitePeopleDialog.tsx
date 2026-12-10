@@ -1514,7 +1514,10 @@ export function TeamInvitePeopleDialog({
                     <button
                       className="form-action"
                       type="button"
-                      onClick={guestCatalog.retrySearch}
+                      onClick={() => {
+                        guestCatalog.retrySearch();
+                        channelsHeading.current?.focus({ preventScroll: true });
+                      }}
                     >
                       {linkText.retry}
                     </button>
