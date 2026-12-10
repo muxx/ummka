@@ -366,11 +366,7 @@ test.each(
         undefined,
         observe,
       ),
-    ).resolves.toEqual({
-      kind: "applied",
-      ...(kind === "after" &&
-        newer && { continueAfter: { postId: newest, createAt: 20 } }),
-    });
+    ).resolves.toEqual({ kind: "applied" });
     expect(writer.store).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledExactlyOnceWith(
       expect.arrayContaining([
@@ -642,10 +638,7 @@ test("signed unread context keeps both edges and sends only observed tail order"
   } as const;
   await expect(
     refreshChannelHistory(api, writer, unread, undefined, committed),
-  ).resolves.toEqual({
-    kind: "applied",
-    continueAfter: { postId: id, createAt: 10 },
-  });
+  ).resolves.toEqual({ kind: "applied" });
   expect(writer.store).toHaveBeenCalledWith(
     17,
     expect.objectContaining({
@@ -667,6 +660,97 @@ test("signed unread context keeps both edges and sends only observed tail order"
   }
   expect(writer.begin).toHaveBeenCalledTimes(1);
 });
+
+test.each(["", "a".repeat(26)])(
+  "an own-post opening overlaps the split timestamp even with next cursor %j",
+  async (next) => {
+    const me = "m".repeat(26),
+      previous = "b".repeat(26),
+      peer = "n".repeat(26),
+      later = "z".repeat(26);
+    const ownAt = (postId: string, at: number) => ({
+      ...wire(postId),
+      user_id: me,
+      create_at: at,
+      update_at: at,
+    });
+    const rows = [
+      ownAt(previous, 130),
+      ownAt(id, 131),
+      { ...wire(peer), create_at: 131, update_at: 131 },
+      { ...wire(later), create_at: 200, update_at: 200 },
+    ];
+    const { api, writer } = setup(async (input) => {
+      const url = new URL(String(input));
+      const after = url.searchParams.get("after");
+      const seen = after
+        ? rows.filter(
+            (row) =>
+              row.create_at >
+              (rows.find((x) => x.id === after)?.create_at ?? Infinity),
+          )
+        : rows.slice(0, 2);
+      return Response.json({
+        order: seen.map((x) => x.id).reverse(),
+        posts: Object.fromEntries(seen.map((x) => [x.id, x])),
+        next_post_id: after ? "" : next,
+        prev_post_id: "",
+      });
+    });
+    const visit = { userId: me, lastViewedAt: 100 };
+    const result = await refreshChannelHistory(api, writer, {
+      ...request,
+      kind: "unread",
+      older: 1,
+      newer: 1,
+      visit,
+    });
+    expect(result).toEqual({
+      kind: "applied",
+      continueAfter: { postId: previous, createAt: 130 },
+    });
+    if (result.kind !== "applied" || !result.continueAfter)
+      throw Error("Missing overlap");
+    await expect(
+      refreshChannelHistory(api, writer, {
+        ...request,
+        kind: "after",
+        postId: result.continueAfter.postId,
+        visit,
+      }),
+    ).resolves.toEqual({ kind: "applied" });
+    expect(
+      writer.store.mock.lastCall?.[1].changes.map((row) => row.id),
+    ).toContain(peer);
+  },
+);
+
+test.each([true, false])(
+  "a full one-timestamp signed opening stops with peer=%s",
+  async (hasPeer) => {
+    const me = "m".repeat(26);
+    const { api, writer } = setup(async () =>
+      Response.json({
+        order: [id],
+        posts: {
+          [id]: { ...wire(id), user_id: hasPeer ? "u".repeat(26) : me },
+        },
+        next_post_id: "a".repeat(26),
+        prev_post_id: "",
+      }),
+    );
+    const result = await refreshChannelHistory(api, writer, {
+      ...request,
+      kind: "unread",
+      older: 0,
+      newer: 0,
+      visit: { userId: me, lastViewedAt: 5 },
+    });
+    expect(result).toEqual(
+      hasPeer ? { kind: "applied" } : { kind: "applied", continueAfter: null },
+    );
+  },
+);
 
 test("a superseded page publishes the independently confirmed body without moving the cursor", async () => {
   const withheld = "x".repeat(26);

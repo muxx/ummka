@@ -1072,14 +1072,14 @@ export function createTimelineReader(
                 signal,
               );
             let result = await account.refreshChannelHistory(
-              { ...scope, kind: "unread", ...size },
+              { ...scope, kind: "unread", ...size, visit: boundary },
               signal,
             );
             let lastTime = -1;
             while (
               !state.page &&
               result.kind === "applied" &&
-              result.continueAfter
+              result.continueAfter !== undefined
             ) {
               signal.throwIfAborted();
               const entry = await account.readChannelWindow({
@@ -1089,12 +1089,24 @@ export function createTimelineReader(
                 lastViewedAt: boundary.lastViewedAt,
               });
               signal.throwIfAborted();
-              if (preparedUnreadLanding(entry, boundary)) break;
-              const { postId, createAt } = result.continueAfter;
-              if (createAt <= lastTime) return { kind: "superseded" } as const;
-              lastTime = createAt;
+              if (
+                entry &&
+                !entry.unreadStartUnverified &&
+                firstChannelUnread(entry, boundary)
+              )
+                break;
+              const pivot = result.continueAfter;
+              if (!pivot || pivot.createAt <= lastTime)
+                return { kind: "superseded" } as const;
+              lastTime = pivot.createAt;
               result = await account.refreshChannelHistory(
-                { ...scope, kind: "after", postId, perPage: channelPageSize },
+                {
+                  ...scope,
+                  kind: "after",
+                  postId: pivot.postId,
+                  perPage: channelPageSize,
+                  visit: boundary,
+                },
                 signal,
               );
             }

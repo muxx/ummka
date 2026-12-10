@@ -18,6 +18,8 @@ import type { ReactionPublication } from "./live-post-reactions.ts";
 import { type LiveHistoryAccess, withheldBodies } from "./local-history.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
+type OpeningVisit = { userId: string; lastViewedAt: number };
+
 export type ChannelRefreshRequest = {
   channelId: string;
   collapsedThreads: boolean;
@@ -25,9 +27,14 @@ export type ChannelRefreshRequest = {
   skipFetchThreads?: boolean;
 } & (
   | { kind: "latest"; perPage?: number }
-  | { kind: "unread"; newer: number; older: number }
+  | { kind: "unread"; newer: number; older: number; visit?: OpeningVisit }
   | { kind: "focused"; postId: string; parentId?: string; perPage?: number }
-  | { kind: "before" | "after"; postId: string; perPage?: number }
+  | {
+      kind: "before" | "after";
+      postId: string;
+      perPage?: number;
+      visit?: OpeningVisit;
+    }
   | { kind: "since"; since: number }
 );
 
@@ -35,7 +42,7 @@ export type ChannelRefreshResult =
   | {
       kind: "applied";
       firstInaccessiblePostTime?: number;
-      continueAfter?: { postId: string; createAt: number };
+      continueAfter?: { postId: string; createAt: number } | null;
     }
   | { kind: "superseded"; retainedOrder?: string[] }
   | {
@@ -203,6 +210,34 @@ async function fetchPage(
   return { page: channelHistoryPage(query, response), source: [response] };
 }
 
+// A signed unread page may end inside the newest timestamp even with an empty
+// next cursor. An overlapping after request includes all peers at that time.
+function openingContinuation(
+  request: ChannelRefreshRequest,
+  page: ReturnType<typeof channelHistoryPage>,
+  changes: readonly ChannelPostChange[],
+) {
+  if ((request.kind !== "unread" && request.kind !== "after") || !request.visit)
+    return;
+  const { userId, lastViewedAt } = request.visit;
+  const rows = new Map(
+    changes.filter((row) => row.kind === "save").map((row) => [row.id, row]),
+  );
+  const ordered = page.order.flatMap((id) => rows.get(id) ?? []);
+  if (
+    ordered.some((row) => row.createAt > lastViewedAt && row.userId !== userId)
+  )
+    return;
+  const limit =
+    request.kind === "unread"
+      ? request.newer + 1
+      : (request.perPage ?? historyPageSize);
+  if (!page.nextPostId && page.order.length < limit) return;
+  const newest = rows.get(page.order[0]);
+  const pivot = newest && ordered.find((row) => row.createAt < newest.createAt);
+  return pivot ? { postId: pivot.id, createAt: pivot.createAt } : null;
+}
+
 /** Take the account's SQLite revision before starting any HTTP work. */
 export async function refreshChannelHistory(
   api: PostsApi,
@@ -344,21 +379,13 @@ export async function refreshChannelHistory(
       return { ...result, channelCutoff: page.firstInaccessiblePostTime ?? 0 };
     }
     if (result.kind !== "applied") return result;
-    // The server cursor names the next post. An after request starts at
-    // the newest post of the signed page, even on a previously cold channel.
-    const tip =
-      (request.kind === "unread" || request.kind === "after") &&
-      page.nextPostId &&
-      changes.find((row) => row.id === page.order[0]);
+    const continueAfter = openingContinuation(request, page, changes);
     return {
       ...result,
       ...(page.firstInaccessiblePostTime && {
         firstInaccessiblePostTime: page.firstInaccessiblePostTime,
       }),
-      ...(tip &&
-        tip.kind === "save" && {
-          continueAfter: { postId: tip.id, createAt: tip.createAt },
-        }),
+      ...(continueAfter !== undefined && { continueAfter }),
     };
   });
 }

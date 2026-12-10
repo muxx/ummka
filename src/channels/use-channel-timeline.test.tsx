@@ -1855,9 +1855,9 @@ test.each(["cold", "joined"] as const)(
       if (q.kind === "unread")
         return {
           kind: "applied",
-          continueAfter: { postId: own[0].id, createAt: 131 },
+          continueAfter: { postId: own[1].id, createAt: 130 },
         };
-      if (q.kind !== "after" || q.postId !== own[0].id)
+      if (q.kind !== "after" || q.postId !== own[1].id)
         throw Error("Unexpected page");
       const result = await signed.promise;
       complete = true;
@@ -1876,6 +1876,31 @@ test.each(["cold", "joined"] as const)(
     expect(view.result.current.page?.posts[0]).toEqual(first);
   },
 );
+
+test("a signed first peer opens immediately when the cold window lacks older proof", async () => {
+  const native = account();
+  const first = { ...newer, createAt: 101 };
+  const signed = deferred<{ kind: "applied" }>();
+  const entry = { ...page(first), unreadStartUnverified: true as const };
+  native.readChannelWindow.mockResolvedValue(entry);
+  native.refreshChannelHistory.mockImplementation(async (q) => {
+    if (q.kind !== "unread") throw Error("First peer was already signed");
+    return signed.promise;
+  });
+  const view = open(native, {
+    visit: { userId: "me", lastViewedAt: 100 },
+    online: true,
+  });
+  await waitFor(() =>
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+  );
+  expect(view.result.current.page).toBeNull();
+  await act(async () => signed.resolve({ kind: "applied" }));
+  await waitFor(() =>
+    expect(view.result.current.initialUnreadId).toBe(first.id),
+  );
+  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+});
 
 test("a superseded unread entry keeps an unrelated saved channel end off screen", async () => {
   const native = account();
