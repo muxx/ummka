@@ -5104,7 +5104,9 @@ test("the unsupported account display language uses English until the user expli
     locale = value;
     return locale;
   });
-  write.mockRejectedValueOnce(Error("Server rejected the language"));
+  write.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
   Object.assign(account, {
     readCachedAccountDisplayLanguage: vi.fn(async () => locale),
     refreshAccountDisplayLanguage: refresh,
@@ -5376,19 +5378,16 @@ test("the language save result waits while another settings picker is open", asy
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
   fireEvent.click(dialog.getByRole("button", { name: /^Time /u }));
   const time = within(await screen.findByRole("listbox", { name: "Time" }));
-  vi.useFakeTimers();
-  try {
-    await act(async () => refuseWrite());
-    await act(async () =>
-      vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1),
+  await act(async () => refuseWrite());
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      window.setTimeout(resolve, workspaceFeedbackDuration + 1),
     );
-    expect(dialog.queryByText("Couldn’t save “Language”.")).toBeNull();
-    fireEvent.click(time.getByRole("option", { selected: true }));
-  } finally {
-    vi.useRealTimers();
-  }
+  });
+  expect(dialog.queryByText("Couldn’t save “Language”.")).toBeNull();
+  fireEvent.click(time.getByRole("option", { selected: true }));
   await dialog.findByText("Couldn’t save “Language”.");
-});
+}, 8000);
 
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>

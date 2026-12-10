@@ -75,39 +75,46 @@ test("reads back an applied language when the write reply was lost", async () =>
   expect(apply).toHaveBeenLastCalledWith("ru");
 });
 
-test("keeps a save uncertain and checks the profile again without writing twice", async () => {
-  const connection = {
-    lifetime: new AbortController().signal,
-    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
-    refreshAccountDisplayLanguage: vi
-      .fn()
-      .mockResolvedValueOnce("en")
-      .mockRejectedValueOnce(Error("Readback lost"))
-      .mockResolvedValueOnce("ru"),
-    updateAccountDisplayLanguage: vi
-      .fn()
-      .mockRejectedValue(Error("Write reply lost")),
-  };
-  const { result } = renderHook(() =>
-    useAccountDisplayLanguage(connection, { online: true, ...confirmedPolicy }),
-  );
-  await waitFor(() => expect(result.current.locale).toBe("en"));
-  let completion!: Promise<boolean>;
-  act(() => {
-    completion = result.current.change("ru");
-  });
-  await waitFor(() => expect(result.current.verificationPending).toBe(true));
-  expect(result.current.changing).toBe(true);
-  await expect(result.current.change("ru")).resolves.toBe(false);
-  expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
-  await act(async () => {
-    result.current.check();
-    await expect(completion).resolves.toBe(true);
-  });
-  expect(result.current.locale).toBe("ru");
-  expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
-  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(3);
-});
+test.each(["lost readback", "previous language"])(
+  "keeps a save uncertain on %s and checks without writing twice",
+  async (firstRead) => {
+    const refresh = vi.fn().mockResolvedValueOnce("en");
+    if (firstRead === "lost readback")
+      refresh.mockRejectedValueOnce(Error("Readback lost"));
+    else refresh.mockResolvedValueOnce("en");
+    refresh.mockResolvedValueOnce("ru");
+    const connection = {
+      lifetime: new AbortController().signal,
+      readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+      refreshAccountDisplayLanguage: refresh,
+      updateAccountDisplayLanguage: vi
+        .fn()
+        .mockRejectedValue(Error("Write reply lost")),
+    };
+    const { result } = renderHook(() =>
+      useAccountDisplayLanguage(connection, {
+        online: true,
+        ...confirmedPolicy,
+      }),
+    );
+    await waitFor(() => expect(result.current.locale).toBe("en"));
+    let completion!: Promise<boolean>;
+    act(() => {
+      completion = result.current.change("ru");
+    });
+    await waitFor(() => expect(result.current.verificationPending).toBe(true));
+    expect(result.current.changing).toBe(true);
+    await expect(result.current.change("ru")).resolves.toBe(false);
+    expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+    await act(async () => {
+      result.current.check();
+      await expect(completion).resolves.toBe(true);
+    });
+    expect(result.current.locale).toBe("ru");
+    expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(3);
+  },
+);
 
 test("uses a reconnect that arrives before a failed readback completes", async () => {
   let rejectRead!: (error: Error) => void;
@@ -175,6 +182,36 @@ test("shares a pending signed profile refresh with focus", async () => {
   await act(async () => resolveProfile("ru"));
   expect(result.current.locale).toBe("ru");
   expect(apply).toHaveBeenLastCalledWith("ru");
+});
+
+test("uses a reconnect that arrives before a failed profile refresh completes", async () => {
+  let rejectRefresh!: (error: Error) => void;
+  const priorRead = new Promise<string>((_, reject) => {
+    rejectRefresh = reject;
+  });
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi
+      .fn()
+      .mockReturnValueOnce(priorRead)
+      .mockResolvedValueOnce("ru"),
+    updateAccountDisplayLanguage: vi.fn(),
+  };
+  const { result, rerender } = renderHook(
+    (online: boolean) =>
+      useAccountDisplayLanguage(connection, { online, ...confirmedPolicy }),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce(),
+  );
+  rerender(false);
+  rerender(true);
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
+  await act(async () => rejectRefresh(Error("Read lost on reconnect")));
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
+  expect(result.current.locale).toBe("ru");
 });
 
 test("a cleared profile uses the server default instead of the cached selection", async () => {

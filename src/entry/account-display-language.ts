@@ -22,7 +22,7 @@ type Owner = {
   signal: AbortSignal;
   revision: number;
   writing: boolean;
-  refresh: () => Promise<void>;
+  refresh: (reconnected?: boolean) => Promise<void>;
   refreshAfterWrite?: boolean;
   resumeVerification?: () => void;
 };
@@ -95,6 +95,7 @@ export function useAccountDisplayLanguage(
     setPhase(null);
     let initialized = false;
     let refreshing = false;
+    let reconnectQueued = false;
     function publish(locale: string | null, revision: number) {
       if (
         locale !== null &&
@@ -103,17 +104,21 @@ export function useAccountDisplayLanguage(
       )
         setObserved({ connection: current.connection, locale });
     }
-    async function refresh() {
+    async function refresh(reconnected = false) {
       if (
         !initialized ||
-        refreshing ||
         current.writing ||
         current.signal.aborted ||
         !network.current
       )
         return;
+      if (refreshing) {
+        reconnectQueued ||= reconnected;
+        return;
+      }
       refreshing = true;
       const revision = ++current.revision;
+      let failed = false;
       try {
         publish(
           await current.connection.refreshAccountDisplayLanguage(
@@ -123,10 +128,17 @@ export function useAccountDisplayLanguage(
         );
       } catch {
         // A failed refresh leaves the last confirmed language available offline.
+        failed = true;
       } finally {
         refreshing = false;
+        const retry = failed && reconnectQueued;
+        reconnectQueued = false;
+        if (retry) void refresh();
       }
     }
+    const refreshOnFocus = () => {
+      void refresh();
+    };
     async function start() {
       const revision = current.revision;
       try {
@@ -137,13 +149,13 @@ export function useAccountDisplayLanguage(
       } catch {}
       if (current.signal.aborted) return;
       initialized = true;
-      window.addEventListener("focus", refresh);
+      window.addEventListener("focus", refreshOnFocus);
       await refresh();
     }
     void start();
     return () => {
       lifetime.abort();
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", refreshOnFocus);
       if (owner.current === current) owner.current = null;
     };
   }, [connection]);
@@ -153,7 +165,7 @@ export function useAccountDisplayLanguage(
     if (!online || !current) return;
     if (current.resumeVerification) current.resumeVerification();
     else if (current.writing) current.refreshAfterWrite = true;
-    else void current.refresh();
+    else void current.refresh(true);
   }, [online]);
 
   async function change(locale: EntryLanguage) {
@@ -178,7 +190,8 @@ export function useAccountDisplayLanguage(
               await current.connection.refreshAccountDisplayLanguage(
                 current.signal,
               );
-            if (confirmed !== null) return confirmed;
+            // Readback can arrive before Mattermost finishes the original write.
+            if (confirmed === locale) return confirmed;
           } catch {
             // The profile remains unconfirmed. Keep the write blocked until checked.
           }
