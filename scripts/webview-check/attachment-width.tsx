@@ -13,7 +13,8 @@ const channelId = "c".repeat(26),
 const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
-  canDecodeImages: true,
+  canReadImagePreviews: true,
+  canReadImageOriginals: true,
   canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
     return file === fileId

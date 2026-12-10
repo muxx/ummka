@@ -89,11 +89,18 @@ export function isReadablePdf(file: PublishedFile) {
   );
 }
 
+function isGif(file: PublishedFile) {
+  return (
+    file.mimeType?.toLowerCase() === "image/gif" ||
+    fileExtension(file) === "gif"
+  );
+}
+
 export function isPicture(file: PublishedFile) {
   if (file.archived) return false;
   const type = file.mimeType?.toLowerCase();
   const ext = fileExtension(file);
-  if (type === "image/gif" || ext === "gif") return true;
+  if (isGif(file)) return true;
   return (
     file.hasPreviewImage !== false &&
     (/^(png|jpe?g|webp|avif|heic|heif|bmp|tiff?)$/.test(ext ?? "") ||
@@ -134,27 +141,61 @@ export function videoMime(file: PublishedFile) {
 }
 type PreviewHost = {
   openMessageVideo?: unknown;
-  canDecodeImages: boolean;
+  canReadImagePreviews: boolean;
+  canReadImageOriginals: boolean;
   canReadPdf: boolean;
   readMessageDocument?: unknown;
   saveMessageFile?: unknown;
 };
 
-export function filePreview(file: PublishedFile, host: PreviewHost) {
+export function canShowPicture(
+  file: PublishedFile,
+  host: Pick<PreviewHost, "canReadImagePreviews" | "canReadImageOriginals">,
+  local = false,
+) {
+  if (local) return host.canReadImageOriginals && isPicture(file);
+  if (!host.canReadImagePreviews || file.archived) return false;
+  if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
+  if (file.hasPreviewImage) return true;
+  if (host.canReadImageOriginals && isPicture(file)) return true;
+
+  // Upload sessions report decoded dimensions and omit the preview flag.
+  // SVG dimensions describe a vector and a GIF rendition loses its animation.
+  const mime = file.mimeType?.toLowerCase();
+  return (
+    file.hasPreviewImage !== false &&
+    (file.width ?? 0) > 0 &&
+    (file.height ?? 0) > 0 &&
+    !isGif(file) &&
+    mime !== "image/svg+xml" &&
+    fileExtension(file) !== "svg" &&
+    (mime?.startsWith("image/") === true || isPicture(file))
+  );
+}
+
+export function filePreview(
+  file: PublishedFile,
+  host: PreviewHost,
+  local = false,
+) {
   if (host.openMessageVideo && videoMime(file)) return "video";
-  if (host.canDecodeImages && isPicture(file)) return "picture";
+  if (canShowPicture(file, host, local)) return "picture";
   if (host.canReadPdf && isReadablePdf(file)) return "pdf";
   return host.readMessageDocument ? textFormat(file) : undefined;
 }
 
-export function canOpenAttachment(file: PublishedFile, host: PreviewHost) {
+export function canOpenAttachment(
+  file: PublishedFile,
+  host: PreviewHost,
+  local = false,
+) {
   // Resolve an untyped descriptor only if the host can act on its result.
   return Boolean(
     host.saveMessageFile ||
-      filePreview(file, host) ||
+      filePreview(file, host, local) ||
       (!file.mimeType &&
         !fileExtension(file) &&
-        (host.canDecodeImages ||
+        ((local ? host.canReadImageOriginals : host.canReadImagePreviews) ||
           host.canReadPdf ||
           host.readMessageDocument ||
           host.openMessageVideo)),

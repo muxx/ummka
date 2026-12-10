@@ -12,7 +12,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { imageDisclosure } from "../mattermost/image-disclosure.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { AttachmentWindow } from "./PublishedAttachments.tsx";
-import { cardFiles, isPicture } from "./post-attachment-cards.ts";
+import { canShowPicture, cardFiles } from "./post-attachment-cards.ts";
 
 export const MediaPreferences = createContext({
   scope: "",
@@ -117,7 +117,13 @@ export function MessageFilesDisclosure({
   const window = useContext(AttachmentWindow);
   const files = post.attachments ? cardFiles(post.attachments) : [];
   const item = files[0];
-  if (files.length !== 1 || !item || !isPicture(item)) return children;
+  if (
+    files.length !== 1 ||
+    !item ||
+    !window ||
+    !canShowPicture(item, window.connection)
+  )
+    return children;
   return (
     <PostImageDisclosure
       postId={post.id}
