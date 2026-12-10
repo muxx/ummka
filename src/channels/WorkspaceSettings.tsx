@@ -607,15 +607,18 @@ function PreferenceFeedback({
   if (section === "display" && accountLanguage?.verificationPending)
     retries.push({ key: "accountLocale", retry: accountLanguage.check });
   const ru = language === "ru";
+  const savedLanguage = languageResult?.options.tone === "success";
   return (
     <>
       {section === "display" && (
         <div
-          className="workspace-announcement"
+          className={
+            savedLanguage ? "settings-result" : "workspace-announcement"
+          }
           role="status"
           aria-live="polite"
         >
-          {languageResult?.options.tone === "success" && languageResult.message}
+          {savedLanguage && languageResult.message}
         </div>
       )}
       {languageResult?.options.tone === "error" && (

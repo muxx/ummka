@@ -1,6 +1,7 @@
 import {
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,6 +14,8 @@ import {
   useFeedbackDeferral,
 } from "../controls/FeedbackNotice.tsx";
 import { openDialog, watchDialogs } from "../controls/open-dialog.ts";
+import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
+import { accountLanguageLabel, type EntryLanguage } from "../entry/language.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -141,7 +144,10 @@ export function useWorkspaceFeedback(
   account: FeedbackOwner["account"],
   teamId: string,
   hidden = false,
+  language?: EntryLanguage,
 ) {
+  const { result: languageResult, takeResult } =
+    useContext(AccountDisplayLanguage) ?? {};
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
   const shared = useMemo(() => noticeFor(account), [account]);
@@ -232,6 +238,25 @@ export function useWorkspaceFeedback(
     },
     [owner, shared],
   );
+  useEffect(() => {
+    if (!languageResult || !language || account.lifetime?.aborted) return;
+    const result = takeResult?.();
+    if (!result) return;
+    const display = result.confirmed ? result.locale : language;
+    const name = accountLanguageLabel[display];
+    const message = result.confirmed
+      ? display === "ru"
+        ? `Сохранена настройка «${name}».`
+        : `Saved “${name}”.`
+      : display === "ru"
+        ? `Не удалось сохранить «${name}».`
+        : `Couldn’t save “${name}”.`;
+    report(message, {
+      key: "accountLocale",
+      scope: "account",
+      tone: result.confirmed ? "success" : "error",
+    });
+  }, [account, language, languageResult, report, takeResult]);
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;
     const keepActive = (current: FeedbackMessage | null) =>

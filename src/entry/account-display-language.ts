@@ -6,6 +6,7 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import { canonicalServerUrl } from "../mattermost/server-url.ts";
 import type { ServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { type EntryLanguage, isEntryLanguage } from "./language.ts";
 
@@ -16,32 +17,39 @@ type Connection = Pick<
   | "refreshAccountDisplayLanguage"
   | "updateAccountDisplayLanguage"
 >;
+type Phase = "saving" | "verify" | null;
+type SaveResult = { locale: EntryLanguage; confirmed: boolean };
+type Snapshot = {
+  locale: string | null;
+  phase: Phase;
+  result: SaveResult | null;
+};
 type DisplayLanguage = {
   locale: string | null;
   availableLanguages?: readonly EntryLanguage[];
   canChange: boolean;
   changing: boolean;
   verificationPending: boolean;
+  result: SaveResult | null;
+  takeResult: () => SaveResult | null;
   check: () => void;
   change: (locale: EntryLanguage) => Promise<boolean>;
 };
-type Phase = "saving" | "verify" | null;
-const initialLanguage: { locale: string | null; phase: Phase } = {
-  locale: null,
-  phase: null,
-};
+const initialLanguage: Snapshot = { locale: null, phase: null, result: null };
 const readInitialLanguage = () => initialLanguage;
 const noSubscription = () => () => {};
+const noResult = () => null;
 
 export const AccountDisplayLanguage = createContext<DisplayLanguage | null>(
   null,
 );
 
-function accountLanguageStore(connection: Connection) {
-  const signal = connection.lifetime;
+function accountLanguageStore() {
+  const session = new AbortController();
+  const { signal } = session;
   const listeners = new Set<() => void>();
   let snapshot = initialLanguage;
-  let started = false;
+  let connection: Connection | null = null;
   let initialized = false;
   let online = false;
   let revision = 0;
@@ -50,14 +58,32 @@ function accountLanguageStore(connection: Connection) {
   let refreshAfterWrite = false;
   let resumeVerification: (() => void) | undefined;
 
-  function publish(locale: string | null, phase: Phase) {
-    if (snapshot.locale === locale && snapshot.phase === phase) return;
-    snapshot = { locale, phase };
+  function publish(
+    locale: string | null,
+    phase: Phase,
+    result = snapshot.result,
+  ) {
+    if (
+      snapshot.locale === locale &&
+      snapshot.phase === phase &&
+      snapshot.result === result
+    )
+      return;
+    snapshot = { locale, phase, result };
     for (const listener of listeners) listener();
   }
 
   async function refresh(reconnected = false) {
-    if (!initialized || snapshot.phase || signal.aborted || !online) return;
+    const active = connection;
+    if (
+      !active ||
+      active.lifetime.aborted ||
+      !initialized ||
+      snapshot.phase ||
+      signal.aborted ||
+      !online
+    )
+      return;
     if (refreshing) {
       refreshQueued ||= reconnected;
       return;
@@ -66,7 +92,7 @@ function accountLanguageStore(connection: Connection) {
     const request = ++revision;
     let failed = false;
     try {
-      const locale = await connection.refreshAccountDisplayLanguage(signal);
+      const locale = await active.refreshAccountDisplayLanguage(signal);
       if (locale !== null && request === revision && !signal.aborted)
         publish(locale, null);
     } catch {
@@ -79,34 +105,50 @@ function accountLanguageStore(connection: Connection) {
     }
   }
 
-  async function start() {
+  async function start(active: Connection) {
     const request = revision;
-    try {
-      const locale = await connection.readCachedAccountDisplayLanguage();
-      if (locale !== null && request === revision && !signal.aborted)
-        publish(locale, null);
-    } catch {
-      // A signed refresh can still establish the language if the cache cannot open.
+    if (snapshot.locale === null) {
+      try {
+        const locale = await active.readCachedAccountDisplayLanguage();
+        if (
+          locale !== null &&
+          request === revision &&
+          !signal.aborted &&
+          !active.lifetime.aborted
+        )
+          publish(locale, snapshot.phase);
+      } catch {
+        // A signed refresh can establish the language if the cache cannot open.
+      }
     }
-    initialized = true;
-    await refresh();
+    if (connection === active) {
+      initialized = true;
+      await refresh(true);
+    }
   }
 
   async function verify(locale: EntryLanguage) {
     while (!signal.aborted) {
-      if (online) {
+      const active = connection;
+      if (online && active && !active.lifetime.aborted) {
         refreshAfterWrite = false;
         try {
-          const confirmed =
-            await connection.refreshAccountDisplayLanguage(signal);
+          const confirmed = await active.refreshAccountDisplayLanguage(signal);
           // Readback can arrive before Mattermost finishes the original write.
-          if (confirmed === locale) return confirmed;
+          if (confirmed === locale && !active.lifetime.aborted)
+            return confirmed;
         } catch {
           // Keep the write blocked while its outcome is unknown.
         }
       }
       signal.throwIfAborted();
-      if (online && refreshAfterWrite) continue;
+      if (
+        online &&
+        connection &&
+        !connection.lifetime.aborted &&
+        refreshAfterWrite
+      )
+        continue;
       await new Promise<void>((resolve) => {
         const resume = () => {
           resumeVerification = undefined;
@@ -124,22 +166,34 @@ function accountLanguageStore(connection: Connection) {
 
   return {
     get: () => snapshot,
+    takeResult() {
+      const result = snapshot.result;
+      if (result) publish(snapshot.locale, snapshot.phase, null);
+      return result;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
-    setOnline(value: boolean) {
+    activate(active: Connection, value: boolean) {
       online = value;
-      if (!started) {
-        started = true;
-        void start();
-      } else if (online) {
+      const replacing = connection?.lifetime !== active.lifetime;
+      if (replacing) {
+        connection = active;
+        revision++;
+        initialized = false;
+        void start(active);
+      }
+      if (online) {
         if (resumeVerification) resumeVerification();
         else if (snapshot.phase) refreshAfterWrite = true;
-        else void refresh(true);
+        else if (!replacing) void refresh(true);
       }
+    },
+    close() {
+      session.abort();
     },
     refreshOnFocus() {
       void refresh();
@@ -148,12 +202,21 @@ function accountLanguageStore(connection: Connection) {
       if (online) resumeVerification?.();
     },
     async change(locale: EntryLanguage) {
-      if (!online || signal.aborted || snapshot.phase) return false;
+      const active = connection;
+      if (
+        !active ||
+        active.lifetime.aborted ||
+        !online ||
+        signal.aborted ||
+        snapshot.phase
+      )
+        return false;
       const supersededRead = refreshing;
       revision++;
-      publish(snapshot.locale, "saving");
+      publish(snapshot.locale, "saving", null);
+      let confirmed = false;
       try {
-        const confirmed = await connection
+        const saved = await active
           .updateAccountDisplayLanguage(locale, signal)
           .catch((error: unknown) => {
             signal.throwIfAborted();
@@ -162,15 +225,17 @@ function accountLanguageStore(connection: Connection) {
             return verify(locale);
           });
         if (signal.aborted) return false;
-        if (confirmed !== null) {
+        if (saved !== null) {
           refreshAfterWrite = false;
-          publish(confirmed, "saving");
+          publish(saved, "saving");
         }
-        return confirmed === locale;
+        confirmed = saved === locale;
+        return confirmed;
       } catch {
         return false;
       } finally {
-        publish(snapshot.locale, null);
+        if (!signal.aborted)
+          publish(snapshot.locale, null, { locale, confirmed });
         if (refreshAfterWrite || supersededRead) {
           refreshAfterWrite = false;
           void refresh(true);
@@ -180,18 +245,38 @@ function accountLanguageStore(connection: Connection) {
   };
 }
 
-const accountLanguages = new WeakMap<
-  AbortSignal,
-  ReturnType<typeof accountLanguageStore>
->();
-function displayLanguageFor(connection: Connection) {
-  let store = accountLanguages.get(connection.lifetime);
-  if (!store) {
-    store = accountLanguageStore(connection);
-    accountLanguages.set(connection.lifetime, store);
-  }
-  return store;
+export function createAccountDisplayLanguages() {
+  const accounts = new Map<
+    string,
+    { user: string; store: ReturnType<typeof accountLanguageStore> }
+  >();
+  return {
+    bind(server: string, user: string) {
+      const key = canonicalServerUrl(server);
+      const current = accounts.get(key);
+      if (current?.user === user) return current.store;
+      current?.store.close();
+      const store = accountLanguageStore();
+      accounts.set(key, { user, store });
+      return store;
+    },
+    retire(server: string, user?: string) {
+      const key = canonicalServerUrl(server);
+      const current = accounts.get(key);
+      if (!current || (user !== undefined && current.user !== user)) return;
+      current.store.close();
+      accounts.delete(key);
+    },
+    close() {
+      for (const { store } of accounts.values()) store.close();
+      accounts.clear();
+    },
+  };
 }
+
+export type AccountDisplayLanguages = ReturnType<
+  typeof createAccountDisplayLanguages
+>;
 
 export function useAccountDisplayLanguage(
   connection: Connection | null,
@@ -207,10 +292,11 @@ export function useAccountDisplayLanguage(
     > | null;
     policyConfirmed: boolean;
   },
-  onApply?: (locale: EntryLanguage | undefined) => void,
+  onApply: ((locale: EntryLanguage | undefined) => void) | undefined,
+  account: ReturnType<typeof accountLanguageStore>,
 ): DisplayLanguage {
-  const store = connection ? displayLanguageFor(connection) : null;
-  const { locale, phase } = useSyncExternalStore(
+  const store = connection ? account : null;
+  const { locale, phase, result } = useSyncExternalStore(
     store?.subscribe ?? noSubscription,
     store?.get ?? readInitialLanguage,
   );
@@ -227,7 +313,9 @@ export function useAccountDisplayLanguage(
         : "en";
   useLayoutEffect(() => onApply?.(effective), [effective, onApply]);
   useLayoutEffect(() => () => onApply?.(undefined), [onApply]);
-  useEffect(() => store?.setOnline(online), [store, online]);
+  useEffect(() => {
+    if (connection) store?.activate(connection, online);
+  }, [store, connection, online]);
   useEffect(() => {
     if (!store) return;
     window.addEventListener("focus", store.refreshOnFocus);
@@ -240,6 +328,8 @@ export function useAccountDisplayLanguage(
     canChange,
     changing: phase !== null,
     verificationPending: phase === "verify",
+    result,
+    takeResult: store?.takeResult ?? noResult,
     check: () => store?.check(),
     change: async (locale) =>
       Boolean(

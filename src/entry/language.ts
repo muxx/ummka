@@ -121,6 +121,7 @@ export const entryText = {
 } as const;
 
 export type EntryLanguage = keyof typeof entryText;
+export const accountLanguageLabel = { en: "Language", ru: "Язык" };
 
 export function isEntryLanguage(value: string): value is EntryLanguage {
   return value === "en" || value === "ru";

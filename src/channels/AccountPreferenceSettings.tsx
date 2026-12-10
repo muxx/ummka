@@ -3,6 +3,7 @@ import { usesCommandKey } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
 import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
 import {
+  accountLanguageLabel,
   accountLanguageName,
   type EntryLanguage,
   isEntryLanguage,
@@ -27,7 +28,7 @@ export const accountPreferenceNames = {
     quickReactions: "Недавние реакции при наведении",
     clickToReply: "Открывать тред щелчком по сообщению",
     renderEmoticons: "Заменять :) на эмодзи",
-    accountLocale: "Язык",
+    accountLocale: accountLanguageLabel.ru,
   },
   en: {
     clock: "Time",
@@ -39,7 +40,7 @@ export const accountPreferenceNames = {
     quickReactions: "Recent reactions on hover",
     clickToReply: "Open threads by clicking a message",
     renderEmoticons: "Render emoticons as emojis",
-    accountLocale: "Language",
+    accountLocale: accountLanguageLabel.en,
   },
 };
 
@@ -313,7 +314,6 @@ export function AccountPreferenceSettings({
           preference={accountLanguage}
           language={language}
           offlineId={reason && offlineId}
-          report={context.report}
         />
       )}
     </div>
@@ -324,12 +324,10 @@ function AccountLanguageSelect({
   preference,
   language,
   offlineId,
-  report,
 }: {
   preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
   language: EntryLanguage;
   offlineId?: string;
-  report: SidebarCommandContext["report"];
 }) {
   const { locale, availableLanguages, canChange, change, changing } =
     preference;
@@ -390,23 +388,7 @@ function AccountLanguageSelect({
       describedBy={offlineId}
       commitUnchanged={!locale}
       onChange={(value) => {
-        if (!isEntryLanguage(value)) return;
-        void change(value).then((confirmed) => {
-          const currentLanguage = confirmed ? value : language;
-          const name = accountPreferenceNames[currentLanguage].accountLocale;
-          const message = confirmed
-            ? currentLanguage === "ru"
-              ? `Сохранена настройка «${name}».`
-              : `Saved “${name}”.`
-            : currentLanguage === "ru"
-              ? `Не удалось сохранить «${name}».`
-              : `Couldn’t save “${name}”.`;
-          report(message, {
-            key: "accountLocale",
-            scope: "account",
-            tone: confirmed ? "success" : "error",
-          });
-        });
+        if (isEntryLanguage(value)) void change(value);
       }}
     />
   );

@@ -1,10 +1,27 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { useAccountDisplayLanguage } from "./account-display-language.ts";
+import {
+  createAccountDisplayLanguages,
+  useAccountDisplayLanguage as useSessionLanguage,
+} from "./account-display-language.ts";
 import { type EntryLanguage, entryLanguage } from "./language.ts";
 
 const confirmedPolicy = { policy: {}, policyConfirmed: true };
+const server = "https://chat.example.test";
+const user = "a".repeat(26);
+
+function useAccountDisplayLanguage(
+  connection: Parameters<typeof useSessionLanguage>[0],
+  policy: Parameters<typeof useSessionLanguage>[1],
+  apply?: Parameters<typeof useSessionLanguage>[2],
+) {
+  const [account] = useState(() =>
+    createAccountDisplayLanguages().bind(server, user),
+  );
+  return useSessionLanguage(connection, policy, apply, account);
+}
 
 test("detects a device language before mounting on an older WebView", () => {
   const descriptor = Object.getOwnPropertyDescriptor(Object, "hasOwn");
@@ -266,7 +283,11 @@ test("a new window for the same login resumes an unfinished save without another
       .mockRejectedValue(Error("Write reply lost")),
   };
   const policy = { online: true, ...confirmedPolicy };
-  const first = renderHook(() => useAccountDisplayLanguage(connection, policy));
+  const sessions = createAccountDisplayLanguages();
+  const store = sessions.bind(server, user);
+  const first = renderHook(() =>
+    useSessionLanguage(connection, policy, undefined, store),
+  );
   await waitFor(() => expect(first.result.current.locale).toBe("en"));
   let completion!: Promise<boolean>;
   act(() => {
@@ -282,15 +303,20 @@ test("a new window for the same login resumes an unfinished save without another
     readCachedAccountDisplayLanguage: vi.fn(async () => "es"),
     refreshAccountDisplayLanguage: vi.fn(async () => "es"),
   };
+  const otherStore = sessions.bind("https://other.example.test", user);
   const other = renderHook(() =>
-    useAccountDisplayLanguage(otherAccount, policy),
+    useSessionLanguage(otherAccount, policy, undefined, otherStore),
   );
   await waitFor(() => expect(other.result.current.locale).toBe("es"));
   expect(other.result.current.changing).toBe(false);
   other.unmount();
-  const returnedLease = { ...connection };
+  lifetime.abort();
+  const returnedLease = {
+    ...connection,
+    lifetime: new AbortController().signal,
+  };
   const reopened = renderHook(() =>
-    useAccountDisplayLanguage(returnedLease, policy),
+    useSessionLanguage(returnedLease, policy, undefined, store),
   );
   expect(reopened.result.current.changing).toBe(true);
   expect(reopened.result.current.locale).toBe("en");

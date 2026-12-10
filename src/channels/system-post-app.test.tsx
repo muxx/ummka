@@ -1637,7 +1637,7 @@ test("losing the position before acknowledging a system post offers an explicit 
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
-test.each(["Cancel", "Close", "Escape"] as const)(
+test.each(["Cancel", "Close", "the native cancel event"] as const)(
   "declining private membership with %s dismisses just this delivery and preserves its old draft",
   async (action) => {
     queue.push({ id: "1", href: href(root.id) });
@@ -1650,7 +1650,8 @@ test.each(["Cancel", "Close", "Escape"] as const)(
       name: "Join the private channel?",
     });
     expect(acks).toHaveLength(0);
-    if (action === "Escape") fireEvent.keyDown(document.body, { key: action });
+    if (action === "the native cancel event")
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
     else fireEvent.click(within(dialog).getByRole("button", { name: action }));
     await waitFor(() => expect(queue).toHaveLength(0));
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
@@ -5156,7 +5157,9 @@ test("the unsupported account display language uses English until the user expli
   ).toBeTruthy();
   expect(locale).toBe("es");
   await select(unsupported, "English");
-  await settingsDialog.findByText("Saved “Language”.");
+  const savedNotice = await settingsDialog.findByText("Saved “Language”.");
+  expect(savedNotice.getAttribute("role")).toBe("status");
+  expect(savedNotice.classList.contains("settings-result")).toBe(true);
   expect(settingsDialog.queryByText(explanation)).toBeNull();
   expect(write).toHaveBeenLastCalledWith("en", expect.any(AbortSignal));
   expect(document.documentElement.lang).toBe("en");
@@ -5388,6 +5391,102 @@ test("the language save result waits while another settings picker is open", asy
   fireEvent.click(time.getByRole("option", { selected: true }));
   await dialog.findByText("Couldn’t save “Language”.");
 }, 8000);
+
+test.skipIf(!isAndroid)(
+  "an Android saved server resumes language confirmation on a new connection",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = boot();
+    const original = new AbortController();
+    const returning = new AbortController();
+    let storedLocale = "en";
+    const write = vi.fn().mockRejectedValue(Error("Write reply lost"));
+    const read = vi.fn(async () => storedLocale);
+    const first = {
+      ...account,
+      lifetime: original.signal,
+      close: vi.fn(async () => original.abort()),
+      updateAccountDisplayLanguage: write,
+      refreshAccountDisplayLanguage: read,
+    };
+    const next = {
+      ...first,
+      rid: 14,
+      lifetime: returning.signal,
+      close: vi.fn(async () => returning.abort()),
+    };
+    const other = {
+      ...account,
+      rid: 15,
+      lifetime: new AbortController().signal,
+    };
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    vi.mocked(openAccountRestConnection).mockImplementation(
+      async (url) =>
+        (url === nested
+          ? other
+          : original.signal.aborted
+            ? next
+            : first) as unknown as Connection,
+    );
+
+    async function displaySettings() {
+      fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Settings" }),
+      );
+      fireEvent.click(
+        dialog.queryByRole("tab", { name: "Display" }) ??
+          dialog.getByRole("button", { name: "Display" }),
+      );
+      return dialog;
+    }
+    async function switchSaved(url: string) {
+      const picker = vi.mocked(useSystemPermalink).mock.results.at(-1)?.value;
+      if (!picker) throw Error("Missing saved server selection");
+      await act(async () => picker.selectSaved(url));
+      await screen.findByRole("button", { name: "Settings" });
+    }
+
+    const initial = await displaySettings();
+    const language = await initial.findByRole("button", {
+      name: "Language English",
+    });
+    await waitFor(() =>
+      expect(language.getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(language);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Language" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: "Русский" }));
+    await initial.findByRole("button", { name: "Check “Language”" });
+    expect(write).toHaveBeenCalledOnce();
+    await switchSaved(nested);
+    expect(first.close).toHaveBeenCalledOnce();
+    await switchSaved(base);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    const resumed = await displaySettings();
+    const check = await resumed.findByRole("button", {
+      name: "Check “Language”",
+    });
+    expect(
+      resumed
+        .getByRole("button", { name: "Language English" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    storedLocale = "ru";
+    fireEvent.click(check);
+    const confirmation = await resumed.findByText(
+      "Сохранена настройка «Язык».",
+    );
+    expect(confirmation.classList.contains("settings-result")).toBe(true);
+    expect(document.documentElement.lang).toBe("ru");
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
 
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>

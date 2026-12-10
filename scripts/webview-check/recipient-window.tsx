@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelsWorkspace } from "../../src/channels/ChannelsWorkspace.tsx";
 import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
+import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
@@ -35,6 +36,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
           language="en"
           serverUrl={serverUrl}
           userId={userId}
+          displayLanguages={createAccountDisplayLanguages()}
           threadReads={createThreadReadCoordination()}
           onSessionEnded={() => {
             throw Error("Recipient-window account unexpectedly ended");

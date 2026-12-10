@@ -59,6 +59,7 @@ import type {
 } from "../mattermost/thread-read-coordination";
 import {
   AccountDisplayLanguage,
+  type AccountDisplayLanguages,
   useAccountDisplayLanguage,
 } from "./account-display-language.ts";
 import { EntryWindow } from "./EntryWindow";
@@ -118,6 +119,7 @@ type Props = {
   registerReading?: RegisterNotificationReading;
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
+  displayLanguages: AccountDisplayLanguages;
   siteName?: string;
   deviceServers?: {
     installations: readonly string[];
@@ -174,6 +176,7 @@ function AccountWindow({
   openConnection = openAccountRestConnection,
   registerReading,
   threadReads,
+  displayLanguages,
   siteName,
   deviceServers,
   language,
@@ -253,6 +256,7 @@ function AccountWindow({
       policyConfirmed: policy.server.status === "ready",
     },
     onDisplayLanguageChanged,
+    displayLanguages.bind(serverUrl, userId),
   );
   const invalidation = useRef<
     ((issue: "session" | "unauthorized") => void) | null

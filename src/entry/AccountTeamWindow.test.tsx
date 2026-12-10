@@ -18,6 +18,7 @@ import { channelProfile } from "../mattermost/channel-profiles";
 import type { JoinedTeams } from "../mattermost/joined-teams";
 import { openAccountRestConnection } from "../mattermost/native-rest";
 import { AccountTeamWindow, type TeamWorkspace } from "./AccountTeamWindow";
+import { createAccountDisplayLanguages } from "./account-display-language.ts";
 
 vi.mock("../mattermost/native-rest", () => ({
   openAccountRestConnection: vi.fn(),
@@ -99,6 +100,7 @@ function fixture(snapshot: JoinedTeams | null) {
   return fake;
 }
 const threadReads = createThreadReadCoordination();
+const displayLanguages = createAccountDisplayLanguages();
 function view(
   onSessionEnded = vi.fn(),
   account = user,
@@ -107,6 +109,7 @@ function view(
 ) {
   return (
     <AccountTeamWindow
+      displayLanguages={displayLanguages}
       threadReads={threadReads}
       language="ru"
       serverUrl={server}

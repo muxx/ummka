@@ -9,6 +9,10 @@ import { targetPlatform } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
+import {
+  type AccountDisplayLanguages,
+  createAccountDisplayLanguages,
+} from "./entry/account-display-language.ts";
 import { EntryWindow } from "./entry/EntryWindow";
 import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
@@ -98,6 +102,8 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
     };
   }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
+  const [displayLanguages] = useState(createAccountDisplayLanguages);
+  useEffect(() => () => displayLanguages.close(), [displayLanguages]);
   const [entry, setEntry] = useState<{
     attempt: number;
     signedIn?: SignedInPresentation;
@@ -132,6 +138,7 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
         inbox={inbox}
         signedIn={entry.signedIn}
         threadReads={threadReads}
+        displayLanguages={displayLanguages}
       />
     </AppUpdates>
   );
@@ -146,6 +153,7 @@ function EntryRoute({
   inbox,
   signedIn,
   threadReads,
+  displayLanguages,
 }: {
   accounts: AccountConnections | null;
   registerReading?: RegisterNotificationReading;
@@ -156,6 +164,7 @@ function EntryRoute({
   inbox: ReturnType<typeof useSystemPermalink>;
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
+  displayLanguages: AccountDisplayLanguages;
 }) {
   const [requestAtStart] = useState(inbox.request);
   const [preparingServer, setPreparingServer] = useState<string | null>();
@@ -192,7 +201,11 @@ function EntryRoute({
             launch: { ...result, claimConnection: preparation.claim },
             routed: false,
           });
-        } else setPrepared({ launch: result, routed: false });
+        } else {
+          if (result.status === "sign_in_required")
+            displayLanguages.retire(result.serverUrl);
+          setPrepared({ launch: result, routed: false });
+        }
       },
       (error) => {
         if (active) {
@@ -204,7 +217,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, [accounts, signedIn]);
+  }, [accounts, displayLanguages, signedIn]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -357,7 +370,9 @@ function EntryRoute({
             language={language}
             onDisplayLanguageChanged={onDisplayLanguageChanged}
             threadReads={threadReads}
+            displayLanguages={displayLanguages}
             onSessionEnded={(connection) => {
+              displayLanguages.retire(launch.serverUrl, launch.userId);
               if (connection)
                 accounts?.retire(launch.serverUrl, connection.rid);
               reopen();
