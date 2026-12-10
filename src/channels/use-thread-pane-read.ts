@@ -173,7 +173,7 @@ export function useThreadPaneRead(
 
   async function confirmView(
     signal: AbortSignal,
-    readWindow: () => ThreadReadWindow,
+    readWindow: () => ThreadReadWindow & { atEnd: boolean },
     reply?: ThreadReadReply,
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
@@ -188,7 +188,7 @@ export function useThreadPaneRead(
         finishPreview = inbox.previewReadRow(
           rootId,
           through,
-          Boolean(known?.unreadReplies),
+          window.atEnd && Boolean(known?.unreadReplies),
         );
         previous?.();
       }

@@ -1348,6 +1348,9 @@ export function openThreadReplyWindow(
     readReceiptWindow() {
       const rows = state.replies.filter((row) => verified.has(row.id));
       return {
+        atEnd:
+          state.down.status === "end" &&
+          rows.at(-1)?.id === state.replies.at(-1)?.id,
         rows,
         through: rows.reduce((time, row) => Math.max(time, row.createAt), 0),
       };

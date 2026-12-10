@@ -87,6 +87,7 @@ import {
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import { threadHistoryFixture } from "./thread-history.test-utils.ts";
+import * as threadInbox from "./thread-inbox.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -20153,6 +20154,71 @@ test.each([
     ]);
   },
 );
+
+test("reading the first page of an unlisted thread preserves the team count until its tail is verified", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = localRoot();
+  const first = {
+    ...reply,
+    userId: foreign,
+    rootId: post.id,
+    channelId: general,
+    createAt: 201,
+    updateAt: 201,
+    message: "First unread of two",
+  };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [],
+    nextBefore: null,
+  });
+  account.readFollowedThreadState.mockResolvedValue({
+    id: post.id,
+    following: true,
+    lastViewedAt: 200,
+    unreadReplies: 2,
+    unreadMentions: 0,
+  });
+  const pendingWrite =
+    deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+  account.markFollowedThreadRead.mockReturnValue(pendingWrite.promise);
+  account.readThreadPage.mockImplementation(async ({ direction }) => ({
+    ...page,
+    root: { ...post, rootId: "", messageSource: undefined },
+    replies: direction === "down" ? [first] : [],
+    next:
+      direction === "down" ? { id: first.id, createAt: first.createAt } : null,
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const tab = await screen.findByRole("tab", { name: /Unread/ });
+  await waitFor(() => expect(tab.textContent).toBe("Unread1"));
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(first.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  const state = opened.mock.results.at(-1)?.value?.getSnapshot();
+  expect(state?.previewReads).toContainEqual({
+    id: post.id,
+    through: first.createAt,
+  });
+  expect(state?.totals.value?.totalUnreadThreads).toBe(1);
+  await act(async () =>
+    pendingWrite.resolve({
+      id: post.id,
+      lastViewedAt: 201,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+});
 
 test("a late unread mark before a saved window fetches the first unread without scrolling", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);

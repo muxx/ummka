@@ -168,10 +168,8 @@ export function openThreadInbox(
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly { id: string; through: number }[] = [];
   // Absolute team counts also include threads outside the loaded list.
-  const projectedReads = new Map<
-    string,
-    { through: number; confirmed: boolean }
-  >();
+  const pendingCoverage = new Set<{ id: string; through: number }>();
+  const confirmedCoverage = new Map<string, number>();
   let totalsNeedRecheck = false;
   const observedDuringPreview = new Map<string, Read>();
   let previewUnread: ReadonlySet<string> = new Set();
@@ -224,24 +222,20 @@ export function openThreadInbox(
   const listeners = new Set<() => void>();
   const noUnreads = () => counts.value?.totalUnreadThreads === 0;
   function projectedTotals(): Counts {
-    if (!counts.value || !projectedReads.size) return counts;
+    if (!counts.value || (!pendingCoverage.size && !confirmedCoverage.size))
+      return counts;
+    const boundaries = new Map(confirmedCoverage);
+    for (const { id, through } of pendingCoverage)
+      boundaries.set(id, Math.max(through, boundaries.get(id) ?? -1));
     let read = 0;
-    for (const [id, receipt] of projectedReads) {
-      const covered = receipt.confirmed
-        ? receipt.through
-        : Math.max(
-            -1,
-            ...previewReads
-              .filter((entry) => entry.id === id)
-              .map((entry) => entry.through),
-          );
+    for (const [id, covered] of boundaries) {
       const newer = tabs.some((filter) =>
         pages[filter].rows?.some(
           (row) =>
             row.id === id && row.unreadReplies > 0 && row.lastReplyAt > covered,
         ),
       );
-      if (!newer && covered >= 0) read++;
+      if (!newer) read++;
     }
     return {
       ...counts,
@@ -281,7 +275,8 @@ export function openThreadInbox(
       delete positions[filter];
     }
     counts = { status, value: null };
-    projectedReads.clear();
+    pendingCoverage.clear();
+    confirmedCoverage.clear();
     totalsNeedRecheck = false;
     refreshNeeded.clear();
     requestedEarlier.clear();
@@ -682,16 +677,16 @@ export function openThreadInbox(
       return () => {
         // An absolute total fetched during a write may already include that read.
         // Reconcile it after the pending receipts settle.
-        if ([...projectedReads.values()].some((read) => !read.confirmed)) {
+        if (pendingCoverage.size) {
           totalsNeedRecheck = true;
-          counts = { ...counts, status: "ready" };
+          counts = { ...counts, status: counts.value ? "ready" : "loading" };
           return;
         }
         totalsNeedRecheck = false;
         const gainedUnread =
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
-        projectedReads.clear();
+        confirmedCoverage.clear();
         counts = { status: "ready", value };
         const unread = pages.unread;
         if (
@@ -908,11 +903,18 @@ export function openThreadInbox(
       !sameRead(concurrent, mark)
     )
       return refreshReadState();
-    const projected = projectedReads.get(mark.id);
-    if (projected && fullyRead) {
-      projected.confirmed = true;
-      projected.through = mark.lastViewedAt;
+    let covered = confirmedCoverage.has(mark.id);
+    for (const entry of pendingCoverage) {
+      if (
+        entry.id !== mark.id ||
+        (fullyRead && entry.through > mark.lastViewedAt)
+      )
+        continue;
+      covered = true;
+      pendingCoverage.delete(entry);
     }
+    if (fullyRead && covered) confirmedCoverage.set(mark.id, mark.lastViewedAt);
+    else confirmedCoverage.delete(mark.id);
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
@@ -970,24 +972,16 @@ export function openThreadInbox(
   return {
     previewReadRow(id: string, through: number, knownUnread = false) {
       if (closed) return;
-      const previous = previewReads.some(
-        (entry) => entry.id === id && entry.through >= through,
-      );
       const row =
         pages[tab].rows?.find((row) => row.id === id) ??
         pages[tab === "unread" ? "followed" : "unread"].rows?.find(
           (row) => row.id === id,
         );
-      if (
-        counts.value &&
-        !previous &&
-        !projectedReads.has(id) &&
-        (row
-          ? row.unreadReplies > 0 && row.lastReplyAt <= through
-          : knownUnread)
-      )
-        projectedReads.set(id, { through, confirmed: false });
       const preview = { id, through };
+      if (
+        row ? row.unreadReplies > 0 && row.lastReplyAt <= through : knownUnread
+      )
+        pendingCoverage.add(preview);
       previewReads = [...previewReads, preview];
       publish();
       return () => {
@@ -995,8 +989,8 @@ export function openThreadInbox(
         previewReads = previewReads.filter(
           (candidate) => candidate !== preview,
         );
+        pendingCoverage.delete(preview);
         if (!previewReads.some((entry) => entry.id === id)) {
-          if (!projectedReads.get(id)?.confirmed) projectedReads.delete(id);
           observedDuringPreview.delete(id);
           if (retainedRead?.id === id && !retainedRead.mark)
             clearRetainedRead();
@@ -1006,7 +1000,7 @@ export function openThreadInbox(
           if (
             totalsNeedRecheck &&
             !pending.has("totals") &&
-            ![...projectedReads.values()].some((read) => !read.confirmed)
+            !pendingCoverage.size
           )
             void refreshTotals();
         }
@@ -1034,7 +1028,9 @@ export function openThreadInbox(
           if (
             !closed &&
             !signal.aborted &&
-            (pending.has("totals") || (showing && pending.has(tab)))
+            (pending.has("totals") ||
+              (totalsNeedRecheck && pendingCoverage.size > 0) ||
+              (showing && pending.has(tab)))
           )
             return;
           listeners.delete(afterPublish);
@@ -1043,6 +1039,7 @@ export function openThreadInbox(
             !closed &&
               !signal.aborted &&
               counts.status === "ready" &&
+              !totalsNeedRecheck &&
               (!showing || current.page.status === "ready"),
           );
         }
