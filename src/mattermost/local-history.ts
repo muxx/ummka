@@ -70,6 +70,7 @@ export type LocalPost = Omit<Saved, "kind"> & {
 };
 
 export interface LocalChannelWindow {
+  unreadStartUnverified?: true;
   gapsBefore?: string[];
   posts: LocalPost[];
   newer: Edge;

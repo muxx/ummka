@@ -25,6 +25,7 @@ import {
 type Catalog = {
   collapsed: boolean;
   channels: Map<string, string>;
+  visits: Map<string, { at: number; unread: boolean }>;
   threads: Map<string, ThreadHistoryAddress>;
 };
 type MembershipProbe = { signal: AbortSignal; accepted?: string };
@@ -55,6 +56,11 @@ type Store = {
     expected: Boundary | null,
     next: Boundary,
   ): Promise<boolean>;
+  unreadContinuation(
+    channelId: string,
+    collapsed: boolean,
+    lastViewedAt: number,
+  ): Promise<{ postId: string; oldest: number } | null>;
   oldestMember(channelId: string, collapsed: boolean): Promise<number | null>;
   oldestThreadMember(address: ThreadHistoryAddress): Promise<number | null>;
   members(
@@ -201,6 +207,32 @@ export function accountHistorySync(
       after = ids[ids.length - 1];
     }
   }
+  // The oldest rows of the single window containing the signed channel head
+  // are a durable continuation, even if a separate unread window exists.
+  async function extendUnreadWindow(
+    channelId: string,
+    state: Catalog,
+    previousOldest: number,
+    signal: AbortSignal,
+  ) {
+    const at = state.visits.get(channelId)?.at;
+    if (at === undefined) return;
+    const edge = await store.unreadContinuation(channelId, state.collapsed, at);
+    signal.throwIfAborted();
+    if (!edge || edge.oldest >= previousOldest) return;
+    await owner.page(
+      {
+        channelId,
+        collapsedThreads: state.collapsed,
+        kind: "before",
+        postId: edge.postId,
+        perPage: historyPageSize,
+      },
+      signal,
+    );
+    return edge.oldest;
+  }
+
   async function refreshChannel(
     channelId: string,
     state: Catalog,
@@ -486,6 +518,8 @@ export function accountHistorySync(
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
       const awaitingCatalog = new Set<string>();
+      // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
+      const work = new Map<string, number | undefined>();
       if (!catalog || checking) {
         const revision = catalogRevision;
         const previous = catalog;
@@ -632,6 +666,13 @@ export function accountHistorySync(
                 }
                 signal.throwIfAborted();
                 receipts.commit(rows, { ...written, head });
+                if (head) {
+                  const visit = state.visits.get(channelId);
+                  if (visit) {
+                    visit.unread = true;
+                    if (!work.has(channelId)) work.set(channelId, Infinity);
+                  }
+                }
                 for (const id of new Set(
                   rows.map((r) => r.rootId ?? r.postId),
                 )) {
@@ -668,56 +709,66 @@ export function accountHistorySync(
           }
         }
       }
+      if (checking)
+        for (const id of state.channels.keys()) work.set(id, undefined);
       await drainJournal(state, signal);
       async function yieldToJournal() {
         if (journalQueued) await drainJournal(state, signal);
       }
-      if (checking) {
-        for (const channelId of state.channels.keys()) {
-          const controller = new AbortController();
-          activeChannel = { id: channelId, controller };
-          try {
-            await refreshChannel(
-              channelId,
-              state,
-              AbortSignal.any([signal, controller.signal]),
-              yieldToJournal,
-            );
-          } catch (error) {
-            signal.throwIfAborted();
-            if (controller.signal.aborted) continue;
-            if (error instanceof ResponseError && error.response.status === 429)
-              throw error;
-            if (
-              error instanceof ResponseError &&
-              [403, 404].includes(error.response.status)
-            ) {
-              await releaseErrorBody(error);
-              const team = state.channels.get(channelId);
-              if (
-                team &&
-                (await owner.confirmAbsent(team, channelId, signal))
-              ) {
-                signal.throwIfAborted();
-                state.channels.delete(channelId);
-                for (const [id, a] of state.threads)
-                  if (a.channelId === channelId) state.threads.delete(id);
-                owner.cancel((a) => a.channelId === channelId);
-                await store.forget(channelId);
-                receipts.retain(state.channels);
-              } else {
-                // A refused content read is scoped to this channel. Reconfirm
-                // the catalog on retry without rejecting another channel's work.
-                recover = true;
-                later();
-              }
-              continue;
+      for (const [channelId, previousOldest] of work) {
+        work.delete(channelId);
+        await yieldToJournal();
+        signal.throwIfAborted();
+        if (!state.channels.has(channelId)) continue;
+        const controller = new AbortController();
+        activeChannel = { id: channelId, controller };
+        try {
+          const active = AbortSignal.any([signal, controller.signal]);
+          if (previousOldest === undefined)
+            await refreshChannel(channelId, state, active, yieldToJournal);
+          if (
+            previousOldest === undefined &&
+            !state.visits.get(channelId)?.unread
+          )
+            continue;
+          const next = await extendUnreadWindow(
+            channelId,
+            state,
+            previousOldest ?? Infinity,
+            active,
+          );
+          if (next !== undefined) work.set(channelId, next);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (controller.signal.aborted) continue;
+          if (error instanceof ResponseError && error.response.status === 429)
+            throw error;
+          if (
+            error instanceof ResponseError &&
+            [403, 404].includes(error.response.status)
+          ) {
+            await releaseErrorBody(error);
+            const team = state.channels.get(channelId);
+            if (team && (await owner.confirmAbsent(team, channelId, signal))) {
+              signal.throwIfAborted();
+              state.channels.delete(channelId);
+              for (const [id, a] of state.threads)
+                if (a.channelId === channelId) state.threads.delete(id);
+              owner.cancel((a) => a.channelId === channelId);
+              await store.forget(channelId);
+              receipts.retain(state.channels);
+            } else {
+              // A refused content read is scoped to this channel. Reconfirm
+              // the catalog on retry without rejecting another channel's work.
+              recover = true;
+              later();
             }
-            if (error instanceof ResponseError) void releaseErrorBody(error);
-            failure ??= { cause: error };
-          } finally {
-            activeChannel = undefined;
+            continue;
           }
+          if (error instanceof ResponseError) void releaseErrorBody(error);
+          failure ??= { cause: error };
+        } finally {
+          activeChannel = undefined;
         }
       }
       if (failure) throw failure.cause;
@@ -910,6 +961,22 @@ export function accountHistorySync(
         }
         recover = true;
         if (online && !lifetime.aborted) connection = new AbortController();
+      } else if (
+        notice.kind === "ownReadChange" &&
+        notice.scope === "channelViews"
+      ) {
+        for (const [id, at] of Object.entries(notice.channelTimes)) {
+          const visit = catalog?.visits.get(id);
+          if (visit && at > visit.at) visit.at = at;
+        }
+        return;
+      } else if (
+        notice.kind === "ownReadChange" &&
+        notice.scope === "channelUnread"
+      ) {
+        // Marking an older post unread changes the range even without a new post.
+        catalogRevision++;
+        recover = true;
       } else if (notice.kind === "channelStateChanged") {
         catalogRevision++;
         if (notice.archived) {

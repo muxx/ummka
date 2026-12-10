@@ -37,6 +37,10 @@ pub(in crate::history) const FIRST_UNREAD: &str = "SELECT m.post_id,m.window_id,
 
 type Anchor = (String, i64, i64, i64);
 
+pub(in crate::history) const UNREAD_START_KNOWN: &str = "SELECT coalesce(older='',0) OR EXISTS (
+                     SELECT 1 FROM history_window_post WHERE window_id=?1 AND created<=?2
+                 ) FROM history_window WHERE id=?1";
+
 fn around(
     tx: &Transaction<'_>,
     (post_id, window, stamp, tie): Anchor,
@@ -161,6 +165,7 @@ fn slice(
         .map(|id| read.query_row([id], StoredPost::from_row))
         .collect::<rusqlite::Result<_>>()?;
     Ok(WindowSlice {
+        unread_start_unverified: false,
         gaps_before: Vec::new(),
         posts,
         newer: WindowEdge::from(newer.or(newer_hint)),
@@ -301,7 +306,14 @@ impl AccountHistory {
                 )?
                 .query_map(params![channel, collapsed], |r| r.get(0))?
                 .collect::<rusqlite::Result<Vec<i64>>>()?;
-            visit_slice(tx, &windows, anchor, newer, older).map(Some)
+            // The first saved peer post after the mark may belong to a newer,
+            // disconnected window. Only its own window can prove the entry.
+            let known: bool = tx
+                .prepare_cached(UNREAD_START_KNOWN)?
+                .query_row(params![anchor.1, last_viewed_at], |row| row.get(0))?;
+            let mut page = visit_slice(tx, &windows, anchor, newer, older)?;
+            page.unread_start_unverified = !known;
+            Ok(Some(page))
         })
     }
 

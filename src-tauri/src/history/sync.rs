@@ -14,6 +14,20 @@ pub(super) const OLDEST_MEMBER: &str = "SELECT min(t) FROM (
        UNION ALL SELECT min(create_at) FROM history_visible_post WHERE channel_id=?1 AND create_at>0
      )";
 
+// Read the oldest visible member of the one window reaching the current
+// channel head. A different saved window cannot prove the gap is filled.
+// 'before' excludes a whole millisecond, so start one timestamp inside it.
+pub(super) const UNREAD_CONTINUATION: &str = "WITH edge AS MATERIALIZED (
+    SELECT w.id AS win, m.created FROM history_window w
+    CROSS JOIN history_window_post m ON m.window_id=w.id
+    CROSS JOIN history_visible_post p ON p.id=m.post_id
+    WHERE w.channel_id=?1 AND w.collapsed=?2 AND w.recent=1 AND w.older IS NOT ''
+    ORDER BY m.created,m.tie LIMIT 1
+) SELECT m.post_id,(SELECT created FROM edge) FROM history_window_post m
+    CROSS JOIN history_visible_post p ON p.id=m.post_id
+    WHERE m.window_id=(SELECT win FROM edge WHERE created>?3) AND m.created>(SELECT created FROM edge)
+    ORDER BY m.created,m.tie LIMIT 1";
+
 pub(super) const OLDEST_THREAD_MEMBER: &str =
     "SELECT min(t) FROM (
        SELECT min(lower_time) AS t FROM thread_window
@@ -85,6 +99,11 @@ pub(crate) enum Operation {
         channel_id: String,
         collapsed: bool,
     },
+    UnreadContinuation {
+        channel_id: String,
+        collapsed: bool,
+        last_viewed_at: i64,
+    },
     OldestThreadMember {
         channel_id: String,
         root_id: String,
@@ -122,6 +141,7 @@ pub(crate) enum Operation {
 pub(crate) enum State {
     Work(Vec<Work>),
     Members(Vec<String>),
+    Continuation(Option<Continuation>),
     Oldest(Option<i64>),
     Checkpoint(Option<Boundary>),
     Changed(bool),
@@ -129,6 +149,13 @@ pub(crate) enum State {
         revision: String,
         deletions: BTreeMap<String, PostEventWrite>,
     },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Continuation {
+    pub(super) post_id: String,
+    pub(super) oldest: i64,
 }
 
 pub(super) const SAVED_BODIES: &str =
@@ -219,6 +246,27 @@ impl Operation {
                     tx.prepare_cached(OLDEST_MEMBER)?
                         .query_row(params![channel_id, collapsed], |r| r.get(0))
                         .map(State::Oldest)
+                })
+            }
+            Self::UnreadContinuation {
+                channel_id,
+                collapsed,
+                last_viewed_at,
+            } => {
+                validate(&channel_id)?;
+                if last_viewed_at < 0 {
+                    return Err(HistoryError::InvalidPost);
+                }
+                history.read(|tx| {
+                    tx.prepare_cached(UNREAD_CONTINUATION)?
+                        .query_row(params![channel_id, collapsed, last_viewed_at], |row| {
+                            Ok(Continuation {
+                                post_id: row.get(0)?,
+                                oldest: row.get(1)?,
+                            })
+                        })
+                        .optional()
+                        .map(State::Continuation)
                 })
             }
             Self::OldestThreadMember {

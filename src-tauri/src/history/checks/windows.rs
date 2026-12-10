@@ -482,6 +482,32 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
                 && !steps.contains("SCAN history_window_post"),
             "{steps}"
         );
+        let mut query = tx.prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::history::sync::UNREAD_CONTINUATION
+        ))?;
+        let steps = query
+            .query_map(params![CHANNEL, false, 1], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.matches("history_window_order").count() >= 2
+                && !steps.contains("TEMP B-TREE")
+                && !steps.contains("SCAN history_window_post"),
+            "{steps}"
+        );
+        let mut query = tx.prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::history::windows::read::UNREAD_START_KNOWN
+        ))?;
+        let steps = query
+            .query_map(params![1, 2048], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("history_window_order") && !steps.contains("SCAN history_window_post"),
+            "{steps}"
+        );
         let mut lookup = tx.prepare(&format!(
             "EXPLAIN QUERY PLAN {}",
             crate::history::posts::VISIBLE_VERSION_AT_LEAST
@@ -701,6 +727,111 @@ fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
     Ok(())
 }
 
+#[test]
+fn unread_backfill_resumes_at_the_oldest_member_of_the_recent_window() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut view, &page(focus(A), &[(A, 10)]))?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(F, 60), (E, 50), (D, 40)]),
+    )?;
+    fn cursor(view: &mut AccountHistory, at: i64) -> Result<Option<(String, i64)>, HistoryError> {
+        use rusqlite::OptionalExtension;
+        view.read(|tx| {
+            tx.query_row(
+                crate::history::sync::UNREAD_CONTINUATION,
+                params![CHANNEL, false, at],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })
+    }
+    assert_eq!(cursor(&mut view, 10)?, Some((E.into(), 40)));
+    apply(
+        &mut view,
+        &page(
+            WindowSource::Before { post_id: E.into() },
+            &[(D, 40), (C, 30), (B, 20)],
+        ),
+    )?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(cursor(&mut view, 10)?, Some((C.into(), 20)));
+    assert_eq!(cursor(&mut view, 20)?, None);
+    Ok(())
+}
+
+#[test]
+fn all_unread_pages_join_the_channel_head_before_the_first_visit() -> Result<(), HistoryError> {
+    use rusqlite::OptionalExtension;
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let ids_by_time: Vec<_> = (1..=209).map(|id| format!("{id:026}")).collect();
+    let rows: Vec<_> = ids_by_time
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, id)| (id.as_str(), i as i64 + 1))
+        .collect();
+    let store_page =
+        |view: &mut AccountHistory, source, start: usize| -> Result<(), HistoryError> {
+            let end = (start + 60).min(rows.len());
+            let mut incoming = page(source, &rows[start..end]);
+            incoming.next_post_id = Some(start.checked_sub(1).map_or("", |i| rows[i].0).to_owned());
+            incoming.prev_post_id = Some(rows.get(end).map_or("", |r| r.0).to_owned());
+            for change in &mut incoming.changes {
+                if let PostChange::Save(post) = change {
+                    post.user_id = BOB.into();
+                }
+            }
+            apply(view, &incoming)?;
+            Ok(())
+        };
+    store_page(&mut view, WindowSource::Latest, 0)?;
+    assert!(
+        view.read_unread_window(CHANNEL, false, 10, 5, 5)?
+            .unwrap()
+            .unread_start_unverified
+    );
+    for _ in 0..3 {
+        let pivot: String = view.read(|tx| {
+            tx.query_row(
+                crate::history::sync::UNREAD_CONTINUATION,
+                params![CHANNEL, false, 10],
+                |r| r.get(0),
+            )
+        })?;
+        let start = rows.iter().position(|row| row.0 == pivot).unwrap() + 1;
+        store_page(&mut view, WindowSource::Before { post_id: pivot }, start)?;
+    }
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert!(
+        view.read(|tx| tx
+            .query_row(
+                crate::history::sync::UNREAD_CONTINUATION,
+                params![CHANNEL, false, 10],
+                |r| r.get::<_, String>(0)
+            )
+            .optional())?
+            .is_none()
+    );
+    let saved = view
+        .read_unread_window(CHANNEL, false, 10, 198, 0)?
+        .unwrap();
+    assert!(!saved.unread_start_unverified);
+    assert_eq!(
+        ids(&saved),
+        rows[..199].iter().map(|row| row.0).collect::<Vec<_>>()
+    );
+    assert!(saved.gaps_before.is_empty());
+    assert_eq!(saved.newer, WindowEdge::End);
+    Ok(())
+}
+
 fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
     let identity = account(URL, ALICE);
     let mut view = AccountHistory::open(root, &identity)?;
@@ -716,6 +847,7 @@ fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
     let saved = view.read_unread_window(CHANNEL, false, 105, 2, 2)?.unwrap();
     assert_eq!(ids(&saved), [C, A]);
     assert_eq!(saved.gaps_before, [C]);
+    assert!(saved.unread_start_unverified);
     let mut bridge = page(WindowSource::Unread, &[(C, 140), (B, 120), (A, 100)]);
     for change in &mut bridge.changes[..2] {
         let PostChange::Save(post) = change else {
@@ -728,6 +860,7 @@ fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
     let mut view = AccountHistory::open(root, &identity)?;
     let joined = view.read_unread_window(CHANNEL, false, 105, 2, 2)?.unwrap();
     assert_eq!(ids(&joined), [C, B, A]);
+    assert!(!joined.unread_start_unverified);
     assert!(joined.gaps_before.is_empty());
     assert_eq!(
         ids(&view.read_unread_window(CHANNEL, false, 105, 0, 0)?.unwrap()),

@@ -487,6 +487,7 @@ export function createTimelineReader(
   async function readChanges() {
     if (
       !changed ||
+      (state.status === "superseded" && !!boundary && !state.page) ||
       needsProof ||
       projection ||
       pending ||
@@ -1006,6 +1007,7 @@ export function createTimelineReader(
         }
       } else {
         const size = { newer: channelPageSize / 2, older: channelPageSize / 2 };
+        let waitingForUnread = false;
         await observeWorkspaceRead({
           online,
           signal,
@@ -1020,6 +1022,8 @@ export function createTimelineReader(
               }));
             signal.throwIfAborted();
             const previous = state.page ?? undefined;
+            waitingForUnread =
+              !!boundary && (!unread || !!unread.unreadStartUnverified);
             if (unread)
               return readVisitedSpan(account, scope, unread, previous, signal);
             const latest = await readCommittedTimeline(
@@ -1039,6 +1043,18 @@ export function createTimelineReader(
               signal,
             ),
           publish: ({ value, status }, confirmation) => {
+            // An online unread visit has one landing. Keep the saved page for
+            // offline/error reads, without painting a provisional channel end.
+            if (waitingForUnread && status === "refreshing" && !state.page)
+              value = null;
+            if (
+              waitingForUnread &&
+              confirmation?.kind === "superseded" &&
+              !state.page
+            ) {
+              clearPage("superseded", confirmedCutoff);
+              return;
+            }
             if (confirmation?.kind === "inaccessible") {
               confirmedCutoff = Math.max(
                 confirmedCutoff,

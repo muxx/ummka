@@ -322,6 +322,7 @@ import {
   bindAccountDirectoryReads,
   sidebarReadsFor,
 } from "./sidebar-read-queue.ts";
+import { unreadVisitTime } from "./sidebar-rows.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
@@ -4528,6 +4529,13 @@ export async function openAccountRestConnection(
         syncState({ kind: "finish", channelId, postId, revision }),
       forget: (channelId) => syncState({ kind: "forget", channelId }),
       retain: (channels) => syncState({ kind: "retain", channels }),
+      unreadContinuation: (channelId, collapsed, lastViewedAt) =>
+        syncState({
+          kind: "unreadContinuation",
+          channelId,
+          collapsed,
+          lastViewedAt,
+        }),
       oldestMember: (channelId, collapsed) =>
         syncState({ kind: "oldestMember", channelId, collapsed }),
       oldestThreadMember: ({
@@ -4558,6 +4566,7 @@ export async function openAccountRestConnection(
           settings.server,
         );
         const channels = new Map<string, string>();
+        const visits = new Map<string, { at: number; unread: boolean }>();
         const threads = new Map<
           string,
           import("./thread-history-sync.ts").ThreadHistoryAddress
@@ -4570,8 +4579,15 @@ export async function openAccountRestConnection(
           if (!stored) throw new PostObservationSuperseded();
           const sidebar = await readTeamSidebar(team.id);
           if (!sidebar) throw Error("Missing signed sidebar");
-          for (const c of sidebar.data.channels)
-            if (!c.deleteAt && !channels.has(c.id)) channels.set(c.id, team.id);
+          for (const c of sidebar.data.channels) {
+            if (c.deleteAt || channels.has(c.id)) continue;
+            channels.set(c.id, team.id);
+            if (c.lastViewedAt !== null)
+              visits.set(c.id, {
+                at: c.lastViewedAt,
+                unread: unreadVisitTime(c, collapsed) !== null,
+              });
+          }
           if (!collapsed) continue;
           let before: string | undefined;
           do {
@@ -4592,7 +4608,7 @@ export async function openAccountRestConnection(
             before = page.nextBefore ?? undefined;
           } while (before);
         }
-        return { collapsed, channels, threads };
+        return { collapsed, channels, threads, visits };
       },
       isMember: async (teamId, channelId, signal) =>
         (await api.readOwnChannelMembership(teamId, channelId, signal)) ===

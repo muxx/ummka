@@ -1790,6 +1790,60 @@ test("opens at the first stored foreign post and freezes the old visit across me
   expect(view.result.current.initialUnreadId).toBe(root.id);
 });
 
+test.each(["miss", "disconnected"] as const)(
+  "online unread entry with a %s only paints the confirmed destination",
+  async (cached) => {
+    const native = account();
+    const saved = page({ ...old, createAt: 50 });
+    const first = { ...newer, createAt: 200 };
+    const entry = page(first, ...saved.posts);
+    const signed = deferred<{ kind: "applied" }>();
+    let committed = false;
+    native.refreshChannelHistory.mockImplementation(async () => {
+      const result = await signed.promise;
+      committed = true;
+      return result;
+    });
+    native.readChannelWindow.mockImplementation(async (query) => {
+      if (query.kind === "latest") return saved;
+      if (query.kind === "unread")
+        return committed
+          ? entry
+          : cached === "miss"
+            ? null
+            : { ...page(first), unreadStartUnverified: true };
+      throw Error("Unexpected read");
+    });
+    const view = open(native, {
+      visit: { userId: "me", lastViewedAt: 100 },
+      online: true,
+    });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+    );
+    expect(view.result.current.page).toBeNull();
+    await act(async () => signed.resolve({ kind: "applied" }));
+    await waitFor(() =>
+      expect(view.result.current.initialUnreadId).toBe(first.id),
+    );
+    expect(view.result.current.page?.posts).toEqual(entry.posts);
+  },
+);
+
+test("a superseded unread entry keeps an unrelated saved channel end off screen", async () => {
+  const native = account();
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "latest" ? page(old) : null,
+  );
+  native.refreshChannelHistory.mockResolvedValue({ kind: "superseded" });
+  const view = open(native, {
+    visit: { userId: "me", lastViewedAt: 100 },
+    online: true,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("superseded"));
+  expect(view.result.current.page).toBeNull();
+});
+
 function visitedWindows(
   combined: LocalChannelWindow,
   windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow | null },
