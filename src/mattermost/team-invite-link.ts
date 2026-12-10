@@ -69,9 +69,13 @@ export async function regenerateTeamInviteLink(
     signal.throwIfAborted();
     const failure = await mutationFailure(error);
     signal.throwIfAborted();
+    if (failure.kind !== "refused") return failure;
+    const { status, code } = failure.refusal;
     // The server can fail while broadcasting an already-applied change.
-    return failure.kind === "refused" && failure.refusal.status !== 403
-      ? ({ kind: "unconfirmed" } as const)
-      : failure;
+    return status === 403 ||
+      (status === 404 && code === "app.team.get.find.app_error") ||
+      (status === 400 && code === "app.team.update.find.app_error")
+      ? failure
+      : ({ kind: "unconfirmed" } as const);
   }
 }
