@@ -91,7 +91,7 @@ patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/boolean-literal.pa
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
 # Enforce the minimum length of selected REST body arrays.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/body-min-items.patch
-# Preserve and enforce a minimum of one string field in a selected request model.
+# Preserve and enforce a minimum of one typed field in selected request models.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nonempty-object.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
@@ -413,6 +413,11 @@ await teams.patchTeam({ teamId: "team", patchTeamRequest: wireTeamProfile });
 PatchTeamRequestToJSONTyped({ description: "" }).display_name satisfies string | undefined;
 // @ts-expect-error The required request serializer rejects an absent body.
 PatchTeamRequestToJSONTyped(undefined);
+const wireTeamAccess = PatchTeamRequestToJSON({ allowOpenInvite: false });
+wireTeamAccess.allow_open_invite satisfies boolean | undefined;
+wireTeamAccess.allowed_domains satisfies string | undefined;
+// @ts-expect-error The model accepts a boolean for open invitations.
+await teams.patchTeam({ teamId: "team", patchTeamRequest: { allowOpenInvite: "false" } });
 // @ts-expect-error The serializer requires a model value with string fields.
 PatchTeamRequestToJSON({ description: 5 });
 declare const profileCandidate: unknown;

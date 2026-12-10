@@ -137,7 +137,7 @@ import {
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
 } from "./team-member-correction.ts";
-import { correctTeamProfile } from "./team-profile-correction.ts";
+import { correctTeamSettingsPatch } from "./team-settings-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -1538,7 +1538,7 @@ test("the guest invitation contract describes the request, receipt, and refusals
   );
 });
 
-test("the team profile request limits writes to the display name and description", () => {
+test("the team settings request limits writes to the profile and access fields", () => {
   const operation = at(contract, [
     "paths",
     "/api/v4/teams/{team_id}/patch",
@@ -1553,9 +1553,14 @@ test("the team profile request limits writes to the display name and description
   assert.equal(at(schema, ["additionalProperties"]), false);
   assert.equal(at(schema, ["minProperties"]), 1);
   assert.deepEqual(
-    Object.keys(object(at(schema, ["properties"]), "team profile")).sort(),
-    ["description", "display_name"],
+    Object.keys(object(at(schema, ["properties"]), "team settings")).sort(),
+    ["allow_open_invite", "allowed_domains", "description", "display_name"],
   );
+  assert.equal(
+    at(schema, ["properties", "allow_open_invite", "type"]),
+    "boolean",
+  );
+  assert.equal(at(schema, ["properties", "allowed_domains", "type"]), "string");
   assert.equal(at(schema, ["properties", "display_name", "maxLength"]), 64);
   assert.deepEqual(at(operation, ["responses", "404"]), {
     $ref: "#/components/responses/NotFound",
@@ -1660,7 +1665,7 @@ test("retains the catalog operations, security and transitive models", () => {
         object(at(read("status-12.1.0.yaml"), key), path),
       );
     if (source.operationId === "PatchTeam")
-      expected = correctTeamProfile(source, read("teams-12.1.0.yaml"));
+      expected = correctTeamSettingsPatch(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "RegenerateTeamInviteId")
       expected = correctTeamInviteRotation(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMember")
@@ -3033,6 +3038,8 @@ test("generated team profile writes require a field before sending", async () =>
     { displayName: Symbol("not a string") },
     { displayName: "New name", description: 5 },
     { display_name: "Wire name", description: "" },
+    { allowOpenInvite: "false" },
+    { allowedDomains: "example.test", allowOpenInvite: 0 },
   ]) {
     assert.equal(instanceOfPatchTeamRequest(patchTeamRequest), false);
     await assert.rejects(
@@ -3045,6 +3052,7 @@ test("generated team profile writes require a field before sending", async () =>
     { displayName: "New name" },
     { description: "" },
     { displayName: "New name", description: "" },
+    { allowOpenInvite: false },
   ]) {
     await teams.patchTeam({ teamId: "team", patchTeamRequest });
   }
@@ -3052,7 +3060,20 @@ test("generated team profile writes require a field before sending", async () =>
     { display_name: "New name" },
     { description: "" },
     { display_name: "New name", description: "" },
+    { allow_open_invite: false },
   ]);
+  const hasOwn = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+  assert.ok(hasOwn);
+  try {
+    Reflect.deleteProperty(Object, "hasOwn");
+    await teams.patchTeam({
+      teamId: "team",
+      patchTeamRequest: { displayName: "Older WebView" },
+    });
+  } finally {
+    Object.defineProperty(Object, "hasOwn", hasOwn);
+  }
+  assert.deepEqual(bodies.at(-1), { display_name: "Older WebView" });
 });
 
 test("generated team profile writes send the values read for validation", async () => {
@@ -3123,7 +3144,7 @@ test("generated team profile writes reject a body missing at serialization", asy
   assert.throws(() => PatchTeamRequestToJSONTyped(null), missingBody);
 });
 
-test("generated team profile codecs distinguish model and wire fields", () => {
+test("generated team settings codecs distinguish model and wire fields", () => {
   for (const invalid of [
     null,
     [],
@@ -3131,14 +3152,26 @@ test("generated team profile codecs distinguish model and wire fields", () => {
     { description: 5 },
     { display_name: "Name", description: null },
     { displayName: "Unexpected model key", description: "" },
+    { allow_open_invite: "false" },
+    { allow_open_invite: false, allowed_domains: null },
   ]) {
     assert.throws(
       () => PatchTeamRequestFromJSON(invalid),
       /Invalid PatchTeamRequest/,
     );
   }
-  const model = { displayName: "New name", description: "" };
-  const wire = { display_name: "New name", description: "" };
+  const model = {
+    displayName: "New name",
+    description: "",
+    allowOpenInvite: false,
+    allowedDomains: "",
+  };
+  const wire = {
+    display_name: "New name",
+    description: "",
+    allow_open_invite: false,
+    allowed_domains: "",
+  };
   assert.equal(instanceOfPatchTeamRequest(model), true);
   assert.deepEqual(PatchTeamRequestToJSON(model), wire);
   assert.deepEqual(PatchTeamRequestFromJSON(wire), model);
@@ -3409,6 +3442,31 @@ test("regenerates the invite code with an exact bodyless signed team request", a
     "Bearer invite-fixture",
   );
   assert.equal(received[0].body, null);
+});
+
+test("the team domains patch omits the open-invite flag", async () => {
+  const teamId = "t".repeat(26);
+  const requests: Request[] = [];
+  const client = new TeamsApi(
+    new Configuration({
+      basePath: "https://fixture.invalid/mattermost/install",
+      accessToken: "invite-fixture",
+      fetchApi: async (url: string, init: RequestInit) => {
+        requests.push(new Request(url, init));
+        return Response.json({ id: teamId, allowed_domains: "example.test" });
+      },
+    }),
+  );
+  const updated = await client.patchTeam({
+    teamId,
+    patchTeamRequest: { allowedDomains: "example.test" },
+  });
+  assert.equal(updated.allowedDomains, "example.test");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "PUT");
+  assert.deepEqual(await requests[0].json(), {
+    allowed_domains: "example.test",
+  });
 });
 
 test("pins both source versions before correcting team icon metadata and binary content", () => {
