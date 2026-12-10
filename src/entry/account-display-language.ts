@@ -21,6 +21,7 @@ type Owner = {
   connection: Connection;
   signal: AbortSignal;
   revision: number;
+  refreshing: boolean;
   writing: boolean;
   refresh: (reconnected?: boolean) => Promise<void>;
   refreshAfterWrite?: boolean;
@@ -88,14 +89,14 @@ export function useAccountDisplayLanguage(
       connection,
       signal: AbortSignal.any([lifetime.signal, connection.lifetime]),
       revision: 0,
+      refreshing: false,
       writing: false,
       refresh,
     };
     owner.current = current;
     setPhase(null);
     let initialized = false;
-    let refreshing = false;
-    let reconnectQueued = false;
+    let refreshQueued = false;
     function publish(locale: string | null, revision: number) {
       if (
         locale !== null &&
@@ -112,11 +113,11 @@ export function useAccountDisplayLanguage(
         !network.current
       )
         return;
-      if (refreshing) {
-        reconnectQueued ||= reconnected;
+      if (current.refreshing) {
+        refreshQueued ||= reconnected;
         return;
       }
-      refreshing = true;
+      current.refreshing = true;
       const revision = ++current.revision;
       let failed = false;
       try {
@@ -130,9 +131,10 @@ export function useAccountDisplayLanguage(
         // A failed refresh leaves the last confirmed language available offline.
         failed = true;
       } finally {
-        refreshing = false;
-        const retry = failed && reconnectQueued;
-        reconnectQueued = false;
+        current.refreshing = false;
+        const retry =
+          refreshQueued && (failed || revision !== current.revision);
+        refreshQueued = false;
         if (retry) void refresh();
       }
     }
@@ -178,6 +180,7 @@ export function useAccountDisplayLanguage(
       (availableLanguages && !availableLanguages.includes(locale))
     )
       return false;
+    const supersededRead = current.refreshing;
     current.writing = true;
     current.revision++;
     setPhase("saving");
@@ -217,8 +220,10 @@ export function useAccountDisplayLanguage(
         .updateAccountDisplayLanguage(locale, current.signal)
         .catch((error: unknown) => {
           current.signal.throwIfAborted();
-          if (error instanceof ResponseError && error.response.status < 500)
+          if (error instanceof ResponseError && error.response.status < 500) {
+            current.refreshAfterWrite ||= supersededRead;
             throw error;
+          }
           return verify();
         });
       if (current.signal.aborted || owner.current !== current) return false;
@@ -235,7 +240,7 @@ export function useAccountDisplayLanguage(
         setPhase(null);
         if (current.refreshAfterWrite) {
           current.refreshAfterWrite = false;
-          void current.refresh();
+          void current.refresh(true);
         }
       }
     }

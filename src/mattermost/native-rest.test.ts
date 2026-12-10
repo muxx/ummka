@@ -7430,6 +7430,60 @@ test("settled observer attempts detach from the account lifetime on older WebVie
   }
 });
 
+test("confirmed languages survive cache failures without retaining old WebView abort listeners", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const id = "u".repeat(26);
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUser")
+    .mockResolvedValue({ id, locale: "en", updateAt: 10 });
+  const patch = vi
+    .spyOn(UsersApi.prototype, "patchUser")
+    .mockResolvedValue({ id, locale: "ru", updateAt: 11 });
+  ipc.mockImplementation(async (command) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "read_account_display_language")
+      return { locale: "en", profileUpdatedAt: 10 };
+    if (command === "store_account_display_language")
+      throw "history_storage_unavailable";
+    if (command === "close_rest_connection") return;
+    throw Error(command);
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    id,
+  );
+  const owner = new AbortController();
+  const add = vi.spyOn(owner.signal, "addEventListener");
+  const remove = vi.spyOn(owner.signal, "removeEventListener");
+  try {
+    await expect(account.readCachedAccountDisplayLanguage()).resolves.toBe(
+      "en",
+    );
+    await expect(
+      account.updateAccountDisplayLanguage("ru", owner.signal),
+    ).resolves.toBe("ru");
+    // Both the stored profile and a late signed read can still describe the earlier locale.
+    await expect(
+      account.refreshAccountDisplayLanguage(owner.signal),
+    ).resolves.toBe("ru");
+    await expect(account.readCachedAccountDisplayLanguage()).resolves.toBe(
+      "ru",
+    );
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+    patch.mockRestore();
+    add.mockRestore();
+    remove.mockRestore();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    await account.close();
+  }
+});
+
 test("the signed account observer publishes closed-channel revocations and confirmed display preferences", async () => {
   const receive = vi
     .fn<

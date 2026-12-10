@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { useAccountDisplayLanguage } from "./account-display-language.ts";
 import { type EntryLanguage, entryLanguage } from "./language.ts";
 
@@ -182,6 +183,39 @@ test("shares a pending signed profile refresh with focus", async () => {
   await act(async () => resolveProfile("ru"));
   expect(result.current.locale).toBe("ru");
   expect(apply).toHaveBeenLastCalledWith("ru");
+});
+
+test("refreshes the saved language when a refused write superseded a signed read", async () => {
+  let resolveRead!: (locale: string) => void;
+  const heldRead = new Promise<string>((resolve) => {
+    resolveRead = resolve;
+  });
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi
+      .fn()
+      .mockReturnValueOnce(heldRead)
+      .mockResolvedValueOnce("ru"),
+    updateAccountDisplayLanguage: vi
+      .fn()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      ),
+  };
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(connection, { online: true, ...confirmedPolicy }),
+  );
+  await waitFor(() =>
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    await expect(result.current.change("ru")).resolves.toBe(false);
+  });
+  expect(result.current.locale).toBe("en");
+  await act(async () => resolveRead("ru"));
+  expect(result.current.locale).toBe("ru");
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
 });
 
 test("uses a reconnect that arrives before a failed profile refresh completes", async () => {

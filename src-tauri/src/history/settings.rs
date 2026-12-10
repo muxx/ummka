@@ -5,6 +5,25 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDisplayLanguage {
+    locale: String,
+    profile_updated_at: i64,
+}
+
+const READ_DISPLAY_LANGUAGE: &str =
+    "SELECT locale,profile_updated_at FROM account_display_language WHERE owner=1";
+
+impl SavedDisplayLanguage {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            locale: row.get(0)?,
+            profile_updated_at: row.get(1)?,
+        })
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum NameFormat {
@@ -233,14 +252,12 @@ impl AccountHistory {
         })
     }
 
-    pub fn read_account_display_language(&mut self) -> Result<Option<String>, HistoryError> {
+    pub fn read_account_display_language(
+        &mut self,
+    ) -> Result<Option<SavedDisplayLanguage>, HistoryError> {
         self.read(|tx| {
-            tx.query_row(
-                "SELECT locale FROM account_display_language WHERE owner=1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
+            tx.query_row(READ_DISPLAY_LANGUAGE, [], SavedDisplayLanguage::read)
+                .optional()
         })
     }
 
@@ -248,7 +265,7 @@ impl AccountHistory {
         &mut self,
         locale: &str,
         profile_updated_at: i64,
-    ) -> Result<String, HistoryError> {
+    ) -> Result<SavedDisplayLanguage, HistoryError> {
         let valid_locale = locale.is_empty()
             || (locale.len() <= 35
                 && locale.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -265,7 +282,7 @@ impl AccountHistory {
                 WHERE excluded.profile_updated_at>=account_display_language.profile_updated_at",
                 params![locale, profile_updated_at],
             )?;
-            tx.query_row("SELECT locale FROM account_display_language WHERE owner=1", [], |row| row.get(0))
+            tx.query_row(READ_DISPLAY_LANGUAGE, [], SavedDisplayLanguage::read)
         })
     }
 

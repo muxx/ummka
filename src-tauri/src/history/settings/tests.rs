@@ -881,15 +881,27 @@ fn v92_caches_the_confirmed_account_language_and_rejects_stale_profiles() -> Res
 
     let mut current = open(root.path());
     assert_eq!(current.read_account_display_language()?, None);
-    assert_eq!(current.store_account_display_language("es", 10)?, "es");
-    assert_eq!(current.store_account_display_language("ru", 9)?, "es");
-    assert_eq!(current.store_account_display_language("en", 11)?, "en");
+    assert_eq!(
+        current.store_account_display_language("es", 10)?.locale,
+        "es"
+    );
+    assert_eq!(
+        current.store_account_display_language("ru", 9)?,
+        SavedDisplayLanguage {
+            locale: "es".into(),
+            profile_updated_at: 10
+        }
+    );
+    assert_eq!(
+        current.store_account_display_language("en", 11)?.locale,
+        "en"
+    );
     assert_eq!(
         current.store_account_display_language("invalid locale", 12),
         Err(HistoryError::InvalidDirectory)
     );
-    assert_eq!(current.store_account_display_language("", 12)?, "");
-    assert_eq!(current.store_account_display_language("ru", 11)?, "");
+    assert_eq!(current.store_account_display_language("", 12)?.locale, "");
+    assert_eq!(current.store_account_display_language("ru", 11)?.locale, "");
     let mut restricted = policy();
     restricted.available_display_languages = Some(vec![DisplayLanguage::En]);
     restricted.default_display_language = Some(DisplayLanguage::En);
@@ -898,8 +910,11 @@ fn v92_caches_the_confirmed_account_language_and_rejects_stale_profiles() -> Res
     drop(current);
     let mut reopened = open(root.path());
     assert_eq!(
-        reopened.read_account_display_language()?.as_deref(),
-        Some("")
+        reopened.read_account_display_language()?,
+        Some(SavedDisplayLanguage {
+            locale: String::new(),
+            profile_updated_at: 12
+        })
     );
     let stored = reopened.read_workspace_settings()?;
     assert_eq!(stored.preferences, Some(original));

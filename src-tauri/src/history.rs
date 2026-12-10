@@ -76,7 +76,9 @@ pub(crate) use server_drafts::{
     ServerDraftLoad, ServerDraftPublication, ServerDraftState, StoredServerDrafts,
 };
 mod settings;
-pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings};
+pub use settings::{
+    SavedDisplayLanguage, ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings,
+};
 mod sidebar;
 pub use sidebar::{
     ChannelMemberCounts, ChannelMemberLoad, SidebarCategory, SidebarChannel, SidebarData,

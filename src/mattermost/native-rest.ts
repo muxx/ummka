@@ -586,6 +586,42 @@ export async function openAccountRestConnection(
       signal,
     );
   }
+  type DisplayLanguageObservation = Awaited<
+    ReturnType<typeof readAccountDisplayLanguage>
+  >;
+  let latestDisplayLanguage: DisplayLanguageObservation | undefined;
+  function rememberDisplayLanguage(observed: DisplayLanguageObservation) {
+    if (
+      latestDisplayLanguage &&
+      latestDisplayLanguage.profileUpdatedAt > observed.profileUpdatedAt
+    )
+      return latestDisplayLanguage.locale;
+    latestDisplayLanguage = observed;
+    return observed.locale;
+  }
+  async function cacheDisplayLanguage(
+    observed: DisplayLanguageObservation,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const locale = rememberDisplayLanguage(observed);
+    try {
+      const saved = await readWhileOpen(
+        () =>
+          invoke<DisplayLanguageObservation>("store_account_display_language", {
+            rid,
+            ...observed,
+          }),
+        signal,
+      );
+      return rememberDisplayLanguage(saved);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error !== "history_storage_unavailable") throw error;
+      // The signed result can still be applied to this session.
+      return latestDisplayLanguage?.locale ?? locale;
+    }
+  }
   function readGuestChannelCatalog<T>(
     read: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
@@ -3935,46 +3971,38 @@ export async function openAccountRestConnection(
       });
     },
     readCachedAccountDisplayLanguage() {
-      return readWhileOpen(() =>
-        invoke<string | null>("read_account_display_language", { rid }),
-      );
+      return readWhileOpen(async () => {
+        const saved = await invoke<DisplayLanguageObservation | null>(
+          "read_account_display_language",
+          { rid },
+        );
+        return saved
+          ? rememberDisplayLanguage(saved)
+          : (latestDisplayLanguage?.locale ?? null);
+      });
     },
     refreshAccountDisplayLanguage(signal?: AbortSignal) {
-      return withAccountLifetime(async (active) => {
+      return runAccountRequest(async (active) => {
         const observed = await readAccountDisplayLanguage(
           config,
           userId,
           active,
         );
-        return readWhileOpen(
-          () =>
-            invoke<string>("store_account_display_language", {
-              rid,
-              ...observed,
-            }),
-          active,
-        );
+        return cacheDisplayLanguage(observed, active);
       }, signal);
     },
     updateAccountDisplayLanguage(
       locale: PatchUserRequestLocaleEnum,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(async (active) => {
+      return runAccountRequest(async (active) => {
         const observed = await patchAccountDisplayLanguage(
           config,
           userId,
           locale,
           active,
         );
-        return readWhileOpen(
-          () =>
-            invoke<string>("store_account_display_language", {
-              rid,
-              ...observed,
-            }),
-          active,
-        );
+        return cacheDisplayLanguage(observed, active);
       }, signal);
     },
     subscribeToWorkspacePreferences(listener: () => void) {
