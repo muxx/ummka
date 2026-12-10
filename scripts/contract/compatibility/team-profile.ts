@@ -54,7 +54,15 @@ export async function checkTeamProfile(
     ...address,
     patchTeamRequest: { displayName },
   });
-  const displayName = "С".repeat(64);
+  async function checkSavedProfile(displayName: string, description: string) {
+    const saved = await memberTeams.getTeam(address);
+    assert.equal(saved.id, teamId);
+    assert.equal(saved.displayName, displayName);
+    assert.equal(saved.description, description);
+    return saved;
+  }
+  const supplementaryLetter = "\u{10400}";
+  const displayName = supplementaryLetter.repeat(64);
   const description = "я".repeat(127) + ".";
 
   try {
@@ -80,11 +88,15 @@ export async function checkTeamProfile(
     assert.equal(nameResult.displayName, displayName);
     assert.equal(nameResult.description, initial.description);
 
-    const savedName = await teams.getTeam(address);
-    assert.equal(savedName.displayName, displayName);
-    assert.equal(savedName.description, initial.description);
-    assert.equal(savedName.allowOpenInvite, initial.allowOpenInvite);
-    await assert.rejects(teams.patchTeam(request("С".repeat(65))), status(400));
+    const savedName = await checkSavedProfile(displayName, initial.description);
+    assert.deepEqual(
+      [savedName.name, savedName.type, savedName.allowOpenInvite],
+      [initial.name, initial.type, initial.allowOpenInvite],
+    );
+    await assert.rejects(
+      teams.patchTeam(request(supplementaryLetter.repeat(65))),
+      status(400),
+    );
 
     const changed = await memberTeams.patchTeam({
       ...address,
@@ -92,6 +104,7 @@ export async function checkTeamProfile(
     });
     assert.equal(changed.displayName, displayName);
     assert.equal(changed.description, description);
+    await checkSavedProfile(displayName, description);
     await assert.rejects(
       teams.patchTeam({
         ...address,
@@ -104,6 +117,7 @@ export async function checkTeamProfile(
       patchTeamRequest: { description: "" },
     });
     assert.equal(cleared.description, "");
+    await checkSavedProfile(displayName, "");
     await setPermissions(baseline);
     await assert.rejects(
       memberTeams.patchTeam(request("Unauthorized name")),
