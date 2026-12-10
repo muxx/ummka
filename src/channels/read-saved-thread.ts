@@ -261,8 +261,8 @@ export function threadHistoryAccount(
       if (
         middle &&
         middle.id !== query.cursor?.id &&
-        snapshot.kind === "unavailable" &&
-        snapshot.reason === "reply"
+        (snapshot.kind === "missing" ||
+          (snapshot.kind === "unavailable" && snapshot.reason === "reply"))
       ) {
         refused.add(middle.id);
         position = requestPosition();
