@@ -5427,6 +5427,7 @@ export function ChannelsWorkspace({
       ref={host}
       className="workspace-window"
       onFocusCapture={retainResultControl}
+      onClickCapture={inbox.visible ? undefined : inbox.cancelPreparation}
     >
       <ChannelsFrame
         compact={compact}

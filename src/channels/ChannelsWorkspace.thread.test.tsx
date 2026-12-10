@@ -21041,6 +21041,7 @@ test.each([
   "discussion",
   "inline edit",
   "message menu",
+  "channel menu",
   "search button",
   "search shortcut",
   "channel info",
@@ -21068,7 +21069,13 @@ test.each([
       return read(q);
     });
     fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
-    if (entry === "message menu")
+    if (entry === "channel menu")
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: isMobile ? "Channel actions" : "Channel menu, General",
+        }),
+      );
+    else if (entry === "message menu")
       fireEvent.click(await rowActions(root.message));
     else if (entry === "inline edit") {
       const field = screen.getByRole("textbox", { name: /Message.*General/i });
@@ -21103,7 +21110,14 @@ test.each([
       entry === "message menu"
         ? await screen.findByRole("dialog", { name: "Message actions" })
         : null;
+    const headerMenu =
+      entry === "channel menu"
+        ? await screen.findByRole(isMobile ? "dialog" : "menu", {
+            name: isMobile ? "General" : "Channel menu",
+          })
+        : null;
     await act(async () => held.resolve());
+    if (headerMenu) expect(headerMenu.isConnected).toBe(true);
     if (menu) expect(menu.isConnected).toBe(true);
     if (entry === "inline edit") {
       const edit = screen.getByRole<HTMLTextAreaElement>("textbox", {
