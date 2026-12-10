@@ -1917,6 +1917,13 @@ fn write_page(
         }
         accepted.push(change);
     }
+    // A paginated thread cannot certify adjacency across a newer refusal.
+    // Keep the accepted bodies and let a fresh page update the saved interval.
+    if accepted.len() != changes.len()
+        && page.is_some_and(|p| matches!(p.source, WindowSource::Thread { page: Some(_), .. }))
+    {
+        current = false;
+    }
     let (removed, reaction_updates) = write_changes(
         tx,
         load,
