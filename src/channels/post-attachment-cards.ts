@@ -89,12 +89,11 @@ export function isReadablePdf(file: PublishedFile) {
   );
 }
 
-export function isPicture(file: PublishedFile, canReadOriginal = true) {
+export function isPicture(file: PublishedFile) {
   if (file.archived) return false;
   const type = file.mimeType?.toLowerCase();
   const ext = fileExtension(file);
-  if (type === "image/gif" || ext === "gif")
-    return canReadOriginal || file.hasPreviewImage === true;
+  if (type === "image/gif" || ext === "gif") return true;
   return (
     file.hasPreviewImage !== false &&
     (/^(png|jpe?g|webp|avif|heic|heif|bmp|tiff?)$/.test(ext ?? "") ||
@@ -147,10 +146,12 @@ export function canShowPicture(
   host: Pick<PreviewHost, "canReadImagePreviews" | "canReadImageOriginals">,
   local = false,
 ) {
-  const available = local
-    ? host.canReadImageOriginals
-    : host.canReadImagePreviews;
-  return available && isPicture(file, host.canReadImageOriginals);
+  if (local) return host.canReadImageOriginals && isPicture(file);
+  return (
+    host.canReadImagePreviews &&
+    (host.canReadImageOriginals || file.hasPreviewImage === true) &&
+    isPicture(file)
+  );
 }
 
 export function filePreview(

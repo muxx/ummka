@@ -2016,16 +2016,22 @@ test.each(["tile", "reader", "both"])(
   },
 );
 
-test.each([{}, { hasPreviewImage: false }])(
-  "a server preview opens for HEIC while a GIF with %j offers its original",
-  async (preview) => {
+test.each([
+  ["animation.gif", {}],
+  ["animation.gif", { hasPreviewImage: false }],
+  ["camera.heic", {}],
+  ["camera.heic", { hasPreviewImage: false }],
+  ["scan.tiff", {}],
+] as const)(
+  "a host that reads server previews offers download for %s with %j",
+  async (name, preview) => {
     const save = vi.fn().mockResolvedValue(undefined);
     setup(
       [
         message({
           files: [
             { id: a, name: "photo.heic", hasPreviewImage: true },
-            { id: b, name: "animation.gif", ...preview },
+            { id: b, name, ...preview },
           ],
         }),
       ],
@@ -2040,12 +2046,12 @@ test.each([{}, { hasPreviewImage: false }])(
         saveMessageFile: save,
       },
     );
-    const gif = screen
-      .getAllByRole("button", { name: "Download animation.gif" })
+    const tile = screen
+      .getAllByRole("button", { name: "Download " + name })
       .find((button) => button.dataset.fileId === b);
-    if (!gif) throw Error("Missing file tile");
-    expect(gif.querySelector(".file-image-thumbnail")).toBeNull();
-    fireEvent.click(gif);
+    if (!tile) throw Error("Missing file tile");
+    expect(tile.querySelector(".file-image-thumbnail")).toBeNull();
+    fireEvent.click(tile);
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     fireEvent.click(
       screen.getByRole("button", { name: "Open attachment photo.heic" }),
