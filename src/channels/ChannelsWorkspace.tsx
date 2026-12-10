@@ -7044,7 +7044,6 @@ export function ChannelsWorkspace({
               ? {
                   account: connection,
                   verifications: teamVerifications.access,
-                  expectedLinks: teamVerifications.expectedInvitationLinks,
                   invalidatedLinks:
                     teamVerifications.invalidatedInvitationLinks,
                 }
@@ -7065,7 +7064,6 @@ export function ChannelsWorkspace({
           allowed={canInvite}
           online={online}
           accessClosure={accessClosure}
-          expectedLinks={teamVerifications.expectedInvitationLinks}
           invalidatedUrls={invalidatedInvitationUrls}
           unverifiedUrl={unverifiedInvitationUrl}
           opener={accountOverlay.opener}
@@ -7085,7 +7083,6 @@ export function ChannelsWorkspace({
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
           accessClosure={accessClosure}
-          expectedLinks={teamVerifications.expectedInvitationLinks}
           invalidatedUrls={invalidatedInvitationUrls}
           unverifiedUrl={unverifiedInvitationUrl}
           emailAllowed={canInviteByEmail}

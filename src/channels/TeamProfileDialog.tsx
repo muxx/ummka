@@ -97,7 +97,6 @@ export function TeamProfileDialog({
     account: TeamAccessAccount;
     verifications: Map<string, TeamAccessVerification>;
     invalidatedLinks: Map<string, Set<string>>;
-    expectedLinks: Map<string, string>;
   };
   opener: HTMLButtonElement;
   refresh: (
@@ -567,13 +566,9 @@ export function TeamProfileDialog({
               online={online}
               blocked={frozen || iconWorking || accessWorking}
               accessClosure={accessClosure}
-              expectedLinks={access?.expectedLinks}
               scrollArea={fields}
               onObservedLink={(link) => {
                 invitation.current = link;
-                const verification = access?.verifications.get(teamId);
-                if (verification && isClosingTeamAccess(verification))
-                  verification.observedInvitations.add(link);
               }}
               onWorking={setRotationWorking}
               sessionIssue={sessionIssue}
@@ -598,14 +593,7 @@ export function TeamProfileDialog({
               }}
               observedInvitation={() => invitation.current}
               linkChanged={(verification, replacement) => {
-                if (replacement) access.expectedLinks.set(teamId, replacement);
-                const previous = replacement
-                  ? [
-                      ...verification.previousInvitations,
-                      ...verification.observedInvitations,
-                    ]
-                  : verification.previousInvitations;
-                for (const link of previous) {
+                for (const link of verification.previousInvitations) {
                   if (link !== replacement)
                     invalidateTeamInvitation(
                       access.invalidatedLinks,

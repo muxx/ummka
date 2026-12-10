@@ -260,11 +260,11 @@ export function TeamAccessSettings({
         previousInvitations: requestedClosure
           ? [
               editor.original.invitationUrl,
-              original.invitationUrl,
-              observedInvitation(),
+              ...(closesMembership
+                ? [original.invitationUrl, observedInvitation()]
+                : []),
             ].filter((link) => link !== undefined)
           : [],
-        observedInvitations: new Set(),
       };
       if (requestedClosure && !original.allowOpenInvite)
         linkChanged(verification, original.invitationUrl);

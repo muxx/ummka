@@ -148,7 +148,6 @@ export function TeamInvitePeopleDialog({
   showLink,
   linkAllowed,
   accessClosure,
-  expectedLinks,
   invalidatedUrls,
   unverifiedUrl,
   emailAllowed,
@@ -170,7 +169,6 @@ export function TeamInvitePeopleDialog({
   showLink: boolean;
   linkAllowed: boolean;
   accessClosure?: boolean;
-  expectedLinks?: Map<string, string>;
   invalidatedUrls?: ReadonlySet<string>;
   unverifiedUrl?: string;
   emailAllowed?: boolean;
@@ -517,7 +515,6 @@ export function TeamInvitePeopleDialog({
     allowed: showLink && linkAllowed,
     online,
     accessClosure,
-    expectedLinks,
     invalidatedUrls,
     unverifiedUrl,
     sessionIssue,

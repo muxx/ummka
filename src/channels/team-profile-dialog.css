@@ -188,5 +188,5 @@
   justify-self: start;
 }
 .team-profile-dialog[data-platform] .team-access-settings__checkbox {
-  min-block-size: 44px;
+  min-height: 44px;
 }

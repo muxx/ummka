@@ -42,7 +42,6 @@ function show({
   const verifications = new Map();
   const invitationVerifications = new Map();
   const invalidatedLinks = new Map();
-  const expectedLinks = new Map<string, string>();
   const accessVerifications = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
@@ -53,7 +52,6 @@ function show({
     opener,
     refresh,
     invalidatedLinks,
-    expectedLinks,
     open(menuName = original.displayName) {
       const dialog = (online: boolean) => (
         <TeamProfileDialog
@@ -83,7 +81,6 @@ function show({
               account: access,
               verifications: accessVerifications,
               invalidatedLinks,
-              expectedLinks,
             }
           }
           opener={opener}
@@ -325,7 +322,7 @@ test("refreshes the invitation when the preflight confirms an external closure",
     regenerateTeamInviteLink:
       vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
   };
-  const { account, open, invalidatedLinks, expectedLinks } = show({
+  const { account, open, invalidatedLinks } = show({
     access,
     inviteRotation: invite,
   });
@@ -341,7 +338,6 @@ test("refreshes the invitation when the preflight confirms an external closure",
   await dialog.findByText(/Mattermost returned the previous link/);
   expect(dialog.queryByText(before)).toBeNull();
   expect(invalidatedLinks.get(teamId)).toEqual(new Set([before]));
-  expect(expectedLinks.get(teamId)).toBe(after);
   expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
     teamId,
     closed,
@@ -357,7 +353,7 @@ test.each([
   "older link",
   "replacement link",
   "older link then reopened",
-  "unseen distinct link",
+  "link from concurrent regeneration",
 ] as const)(
   "uses the access receipt to invalidate previous invitations when the independent read is %s",
   async (initial) => {
@@ -366,8 +362,8 @@ test.each([
     const after = "https://chat.example.test/invite/after";
     const reopen = initial === "older link then reopened";
     const observedOlder = initial === "older link" || reopen;
-    const unseen = initial === "unseen distinct link";
-    const stale = observedOlder || unseen ? later : before;
+    const regenerated = initial === "link from concurrent regeneration";
+    const stale = observedOlder ? later : before;
     let resolveLink!: (link: string) => void;
     const initialRead = new Promise<string>((resolve) => {
       resolveLink = resolve;
@@ -385,7 +381,7 @@ test.each([
     if (reopen) links.mockResolvedValueOnce(before);
     const invite = {
       readTeamInviteLink: links
-        .mockResolvedValueOnce(stale)
+        .mockResolvedValueOnce(regenerated ? later : stale)
         .mockResolvedValue(after),
       regenerateTeamInviteLink:
         vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
@@ -404,7 +400,7 @@ test.each([
         .fn<WorkspaceConnection["patchTeamAccess"]>()
         .mockReturnValueOnce(write),
     };
-    const { account, open, invalidatedLinks, expectedLinks } = show({
+    const { account, open, invalidatedLinks } = show({
       inviteRotation: invite,
       access,
     });
@@ -417,10 +413,14 @@ test.each([
       await settings.findByRole("checkbox", { name: "Allow open membership" }),
     );
     expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
+    if (observedOlder) {
+      resolveLink(later);
+      await dialog.findByText(later);
+    }
     fireEvent.click(settings.getByRole("button", { name: "Save access" }));
     await waitFor(() => expect(access.patchTeamAccess).toHaveBeenCalledOnce());
-    if (initial !== "unanswered" && !unseen) {
-      const observed = observedOlder ? later : after;
+    if (initial === "replacement link" || regenerated) {
+      const observed = regenerated ? later : after;
       await act(async () => resolveLink(observed));
       expect(dialog.queryByText(observed)).toBeNull();
     }
@@ -440,15 +440,22 @@ test.each([
       fireEvent.click(await checking.findByRole("button", { name: "Check" }));
     }
     await settled.findByText("Access saved.");
-    await settled.findByText(/Mattermost returned the previous link/);
-    expect(settled.queryByText(stale)).toBeNull();
     expect(invalidatedLinks.get(teamId)).toEqual(
       new Set(observedOlder ? [before, stale] : [before]),
     );
-    expect(expectedLinks.get(teamId)).toBe(after);
-    fireEvent.click(settled.getByRole("button", { name: "Retry" }));
-    await settled.findByText(after);
-    expect(expectedLinks.has(teamId)).toBe(false);
+    if (regenerated) {
+      await settled.findByText(later);
+      expect(
+        settled.getByRole<HTMLButtonElement>("button", {
+          name: "Regenerate link",
+        }).disabled,
+      ).toBe(false);
+    } else {
+      await settled.findByText(/Mattermost returned the previous link/);
+      expect(settled.queryByText(stale)).toBeNull();
+      fireEvent.click(settled.getByRole("button", { name: "Retry" }));
+      await settled.findByText(after);
+    }
     expect(access.patchTeamAccess).toHaveBeenCalledOnce();
   },
 );

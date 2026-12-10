@@ -1,5 +1,4 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { observeExpectedInvitation } from "../entry/team-settings-verifications.ts";
 import { copyToClipboard } from "./post-action-scope.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -23,7 +22,6 @@ export function useTeamInviteLink({
   allowed,
   online,
   accessClosure = false,
-  expectedLinks,
   invalidatedUrls,
   unverifiedUrl,
   sessionIssue,
@@ -33,7 +31,6 @@ export function useTeamInviteLink({
   allowed: boolean;
   online: boolean;
   accessClosure?: boolean;
-  expectedLinks?: Map<string, string>;
   invalidatedUrls?: ReadonlySet<string>;
   unverifiedUrl?: string;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -67,9 +64,7 @@ export function useTeamInviteLink({
           setState(
             !link
               ? { kind: "unavailable" }
-              : link === unverifiedUrl ||
-                  invalidatedUrls?.has(link) ||
-                  !observeExpectedInvitation(expectedLinks, teamId, link)
+              : link === unverifiedUrl || invalidatedUrls?.has(link)
                 ? { kind: "failed" }
                 : { kind: "ready", url: link },
           );
@@ -94,7 +89,6 @@ export function useTeamInviteLink({
     allowed,
     online,
     accessClosure,
-    expectedLinks,
     teamId,
     attempt,
     invalidatedUrls,

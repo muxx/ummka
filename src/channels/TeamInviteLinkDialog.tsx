@@ -59,7 +59,6 @@ export function TeamInviteLinkDialog({
   allowed,
   online,
   accessClosure,
-  expectedLinks,
   invalidatedUrls,
   unverifiedUrl,
   opener,
@@ -73,7 +72,6 @@ export function TeamInviteLinkDialog({
   allowed: boolean;
   online: boolean;
   accessClosure?: boolean;
-  expectedLinks?: Map<string, string>;
   invalidatedUrls?: ReadonlySet<string>;
   unverifiedUrl?: string;
   opener: HTMLButtonElement;
@@ -92,7 +90,6 @@ export function TeamInviteLinkDialog({
     allowed,
     online,
     accessClosure,
-    expectedLinks,
     invalidatedUrls,
     unverifiedUrl,
     sessionIssue,
