@@ -75,6 +75,40 @@ test("reads back an applied language when the write reply was lost", async () =>
   expect(apply).toHaveBeenLastCalledWith("ru");
 });
 
+test("keeps a save uncertain and checks the profile again without writing twice", async () => {
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi
+      .fn()
+      .mockResolvedValueOnce("en")
+      .mockRejectedValueOnce(Error("Readback lost"))
+      .mockResolvedValueOnce("ru"),
+    updateAccountDisplayLanguage: vi
+      .fn()
+      .mockRejectedValue(Error("Write reply lost")),
+  };
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(connection, { online: true, ...confirmedPolicy }),
+  );
+  await waitFor(() => expect(result.current.locale).toBe("en"));
+  let completion!: Promise<boolean>;
+  act(() => {
+    completion = result.current.change("ru");
+  });
+  await waitFor(() => expect(result.current.verificationPending).toBe(true));
+  expect(result.current.changing).toBe(true);
+  await expect(result.current.change("ru")).resolves.toBe(false);
+  expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+  await act(async () => {
+    result.current.check();
+    await expect(completion).resolves.toBe(true);
+  });
+  expect(result.current.locale).toBe("ru");
+  expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(3);
+});
+
 test("shares a pending signed profile refresh with focus", async () => {
   let resolveProfile!: (locale: string) => void;
   const profile = new Promise<string>((resolve) => {

@@ -31,6 +31,8 @@ type DisplayLanguage = {
   availableLanguages?: readonly EntryLanguage[];
   canChange: boolean;
   changing: boolean;
+  verificationPending: boolean;
+  check: () => void;
   change: (locale: EntryLanguage) => Promise<boolean>;
 };
 
@@ -62,7 +64,7 @@ export function useAccountDisplayLanguage(
     connection: Connection;
     locale: string;
   }>();
-  const [changing, setChanging] = useState(false);
+  const [phase, setPhase] = useState<"saving" | "verify" | null>(null);
   const locale = observed?.connection === connection ? observed.locale : null;
   const preferred =
     locale === "" ? (policy?.defaultDisplayLanguage ?? "en") : locale;
@@ -90,7 +92,7 @@ export function useAccountDisplayLanguage(
       refresh,
     };
     owner.current = current;
-    setChanging(false);
+    setPhase(null);
     let initialized = false;
     let refreshing = false;
     function publish(locale: string | null, revision: number) {
@@ -166,30 +168,44 @@ export function useAccountDisplayLanguage(
       return false;
     current.writing = true;
     current.revision++;
-    setChanging(true);
+    setPhase("saving");
+    const verify = async () => {
+      while (!current.signal.aborted) {
+        if (network.current) {
+          current.refreshAfterWrite = false;
+          try {
+            const confirmed =
+              await current.connection.refreshAccountDisplayLanguage(
+                current.signal,
+              );
+            if (confirmed !== null) return confirmed;
+          } catch {
+            // The profile remains unconfirmed. Keep the write blocked until checked.
+          }
+        }
+        current.signal.throwIfAborted();
+        setPhase("verify");
+        await new Promise<void>((resolve) => {
+          const resume = () => {
+            current.resumeVerification = undefined;
+            current.signal.removeEventListener("abort", resume);
+            resolve();
+          };
+          current.resumeVerification = resume;
+          current.signal.addEventListener("abort", resume, { once: true });
+        });
+        if (!current.signal.aborted) setPhase("saving");
+      }
+      return null;
+    };
     try {
       const confirmed = await current.connection
         .updateAccountDisplayLanguage(locale, current.signal)
-        .catch(async (error: unknown) => {
+        .catch((error: unknown) => {
           current.signal.throwIfAborted();
           if (error instanceof ResponseError && error.response.status < 500)
             throw error;
-          if (!network.current) {
-            await new Promise<void>((resolve) => {
-              const resume = () => {
-                current.resumeVerification = undefined;
-                current.signal.removeEventListener("abort", resume);
-                resolve();
-              };
-              current.resumeVerification = resume;
-              current.signal.addEventListener("abort", resume, { once: true });
-            });
-            current.signal.throwIfAborted();
-          }
-          current.refreshAfterWrite = false;
-          return current.connection.refreshAccountDisplayLanguage(
-            current.signal,
-          );
+          return verify();
         });
       if (current.signal.aborted || owner.current !== current) return false;
       if (confirmed !== null) {
@@ -202,7 +218,7 @@ export function useAccountDisplayLanguage(
     } finally {
       current.writing = false;
       if (owner.current === current) {
-        setChanging(false);
+        setPhase(null);
         if (current.refreshAfterWrite) {
           current.refreshAfterWrite = false;
           void current.refresh();
@@ -211,5 +227,15 @@ export function useAccountDisplayLanguage(
     }
   }
 
-  return { locale, availableLanguages, canChange, changing, change };
+  return {
+    locale,
+    availableLanguages,
+    canChange,
+    changing: phase !== null,
+    verificationPending: phase === "verify",
+    check: () => {
+      if (network.current) owner.current?.resumeVerification?.();
+    },
+    change,
+  };
 }

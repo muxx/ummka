@@ -5279,6 +5279,69 @@ test("the language selector waits for a signed server policy after loading older
   expect(list.getByRole("option", { name: "English" })).toBeTruthy();
 });
 
+test("a language save can be checked and acknowledged in the active team", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Release ready", true);
+  let finishWrite!: () => void;
+  const heldWrite = new Promise<void>((resolve) => {
+    finishWrite = resolve;
+  });
+  const write = vi.fn(async () => {
+    await heldWrite;
+    account.refreshAccountDisplayLanguage
+      .mockRejectedValueOnce(Error("Temporary read failure"))
+      .mockResolvedValue("ru");
+    throw Error("Write reply lost");
+  });
+  Object.assign(account, { updateAccountDisplayLanguage: write });
+  async function displaySettings() {
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    return dialog;
+  }
+  await screen.findByRole("button", { name: "Team menu, Winter" });
+  const winterSettings = await displaySettings();
+  const trigger = await winterSettings.findByRole("button", {
+    name: "Language English",
+  });
+  await waitFor(() => expect(trigger.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(trigger);
+  const list = within(await screen.findByRole("listbox", { name: "Language" }));
+  fireEvent.click(list.getByRole("option", { name: "Русский" }));
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  fireEvent.click(winterSettings.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
+  await screen.findByRole("button", { name: "Team menu, Summer" });
+  const summerSettings = await displaySettings();
+  await summerSettings.findByText("Saving…");
+  await act(async () => finishWrite());
+  const check = await summerSettings.findByRole("button", {
+    name: "Check “Language”",
+  });
+  expect(
+    summerSettings
+      .getByRole("button", { name: "Language English" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(write).toHaveBeenCalledOnce();
+  fireEvent.click(check);
+  await summerSettings.findByText("Сохранена настройка «Язык».");
+  expect(document.documentElement.lang).toBe("ru");
+  expect(write).toHaveBeenCalledOnce();
+  fireEvent.click(summerSettings.getByRole("button", { name: "Закрыть" }));
+  expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
+});
+
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {

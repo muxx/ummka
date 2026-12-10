@@ -313,8 +313,7 @@ export function AccountPreferenceSettings({
           preference={accountLanguage}
           language={language}
           offlineId={reason && offlineId}
-          saved={saved}
-          failed={failed}
+          report={context.report}
         />
       )}
     </div>
@@ -325,14 +324,12 @@ function AccountLanguageSelect({
   preference,
   language,
   offlineId,
-  saved,
-  failed,
+  report,
 }: {
   preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
   language: EntryLanguage;
   offlineId?: string;
-  saved: (key: string, title: string) => void;
-  failed: (key: string, title: string) => void;
+  report: SidebarCommandContext["report"];
 }) {
   const { locale, availableLanguages, canChange, change, changing } =
     preference;
@@ -395,9 +392,20 @@ function AccountLanguageSelect({
       onChange={(value) => {
         if (!isEntryLanguage(value)) return;
         void change(value).then((confirmed) => {
-          if (confirmed)
-            saved("accountLocale", accountPreferenceNames[value].accountLocale);
-          else failed("accountLocale", title);
+          const currentLanguage = confirmed ? value : language;
+          const name = accountPreferenceNames[currentLanguage].accountLocale;
+          const message = confirmed
+            ? currentLanguage === "ru"
+              ? `Сохранена настройка «${name}».`
+              : `Saved “${name}”.`
+            : currentLanguage === "ru"
+              ? `Не удалось сохранить «${name}».`
+              : `Couldn’t save “${name}”.`;
+          report(message, {
+            key: "accountLocale",
+            scope: "account",
+            tone: confirmed ? "success" : "error",
+          });
         });
       }}
     />
