@@ -2345,10 +2345,23 @@ await create(
   { team_id: profileFixtureTeam.id, user_id: reader.id },
   token,
 );
+const foreignProfileTeam = await (
+  await create(
+    "teams",
+    {
+      name: "other-team-profile-contract",
+      display_name: "Other team profile contract",
+      type: "I",
+    },
+    token,
+  )
+).json();
+assert.ok(foreignProfileTeam.id);
 await checkTeamProfile(
   session,
   new Configuration({ basePath: base, accessToken: readerToken }),
   profileFixtureTeam.id,
+  foreignProfileTeam.id,
   token,
   version,
 );

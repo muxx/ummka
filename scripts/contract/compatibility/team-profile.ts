@@ -9,6 +9,7 @@ export async function checkTeamProfile(
   admin: Configuration,
   member: Configuration,
   teamId: string,
+  foreignTeamId: string,
   adminToken: string,
   version: string,
 ) {
@@ -27,6 +28,13 @@ export async function checkTeamProfile(
     "The fixture needs a nonempty description",
   );
   assert.equal(initial.allowOpenInvite, true);
+  assert.ok(
+    initial.inviteId,
+    "The profile fixture needs a visible invitation code",
+  );
+  const foreignAddress = { teamId: foreignTeamId };
+  const foreign = await teams.getTeam(foreignAddress);
+  assert.equal(foreign.type, "I");
 
   const headers = {
     Authorization: `Bearer ${adminToken}`,
@@ -82,6 +90,14 @@ export async function checkTeamProfile(
       status(404),
     );
     await setPermissions([...baseline, "manage_team"]);
+    await assert.rejects(
+      memberTeams.patchTeam({ ...request(displayName), ...foreignAddress }),
+      status(403),
+    );
+    assert.equal(
+      (await teams.getTeam(foreignAddress)).displayName,
+      foreign.displayName,
+    );
 
     const renamed = await memberTeams.patchTeamRaw(request(displayName));
     assert.equal(renamed.raw.status, 200);
