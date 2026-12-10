@@ -222,6 +222,13 @@ export async function checkTeamChannelSearch(
   });
   assert.equal(deletion.status, 200);
   await deletion.body?.cancel();
+  // Check a known archived fixture after clearing the server's channel cache.
+  const invalidation = await fetch(`${basePath}/api/v4/caches/invalidate`, {
+    method: "POST",
+    headers,
+  });
+  assert.equal(invalidation.status, 200);
+  await invalidation.body?.cancel();
   assert.equal(
     await readGuestInvitePublicChannelEligibility(
       api,

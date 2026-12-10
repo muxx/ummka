@@ -324,6 +324,18 @@ export function fixture({
     readTeamSidebar: vi.fn<Account["readTeamSidebar"]>(readSidebar),
     readChannelDirectoryPage: vi.fn<Account["readChannelDirectoryPage"]>(),
     searchChannelDirectory: vi.fn<Account["searchChannelDirectory"]>(),
+    readGuestInviteChannelPolicies: vi
+      .fn<Account["readGuestInviteChannelPolicies"]>()
+      .mockImplementation(async (teamId) => {
+        const sidebar = await readSidebar(teamId);
+        return new Map(sidebar?.data.channels.map(({ id }) => [id, false]));
+      }),
+    readGuestInvitePublicChannelEligibility: vi
+      .fn<Account["readGuestInvitePublicChannelEligibility"]>()
+      .mockResolvedValue(true),
+    searchGuestInviteChannels: vi
+      .fn<Account["searchGuestInviteChannels"]>()
+      .mockResolvedValue([]),
     createCustomCategory: vi.fn<Account["createCustomCategory"]>(),
     removeCustomCategory: vi.fn<Account["removeCustomCategory"]>(),
     moveSidebarChannels: vi

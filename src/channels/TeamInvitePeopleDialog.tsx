@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import {
   DialogCloseButton,
   useDialogViewport,
@@ -36,11 +37,13 @@ import {
   pendingTeamInvites,
 } from "./team-invite-additions.ts";
 import { teamInviteEmailCopy } from "./team-invite-email-copy.ts";
+import { teamInviteGuestCopy } from "./team-invite-guest-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
+import { useGuestInviteChannelCatalog } from "./use-guest-invite-channel-catalog.ts";
 import { useTeamInviteLink } from "./use-team-invite-link.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 import "./context-panel.css";
 import "./team-invite-people-dialog.css";
 
@@ -105,12 +108,35 @@ const candidateId = (profile: Profile) => profile.id;
 type Connection = Pick<
   WorkspaceConnection,
   | "lifetime"
+  | "rid"
   | "readTeamInviteLink"
   | "searchTeamMemberCandidates"
   | "addTeamMembers"
   | "inviteTeamEmails"
+  | "inviteTeamGuests"
+  | "readGuestInviteChannelPolicies"
+  | "readGuestInvitePublicChannelEligibility"
   | "readTeamInviteMemberships"
+  | "searchGuestInviteChannels"
 >;
+
+type GuestChannel = { id: string; displayName: string };
+type GuestChannelChoice = GuestChannel & {
+  source: "joined" | "public";
+  eligibleAt: number;
+  fromSearch: boolean;
+};
+type GuestChannelCheck =
+  | { status: "checking" | "failed" }
+  | { status: "lost"; blockedThrough: number };
+type GuestInvite = {
+  allowed: boolean;
+  channels: readonly (GuestChannel & { name: string })[];
+  currentChannel: string | null;
+  publicSearchAllowed?: boolean;
+  status: WorkspaceRead<unknown>["status"];
+  retry: () => void;
+};
 
 export function TeamInvitePeopleDialog({
   account,
@@ -123,6 +149,8 @@ export function TeamInvitePeopleDialog({
   linkAllowed,
   emailAllowed,
   confirmedEmailPolicy,
+  showMembers = true,
+  guest,
   online,
   opener,
   close,
@@ -139,6 +167,8 @@ export function TeamInvitePeopleDialog({
   linkAllowed: boolean;
   emailAllowed?: boolean;
   confirmedEmailPolicy?: object;
+  showMembers?: boolean;
+  guest?: GuestInvite;
   online: boolean;
   opener: HTMLButtonElement;
   close: () => void;
@@ -147,14 +177,49 @@ export function TeamInvitePeopleDialog({
 }) {
   const text = invitePeopleCopy[language];
   const emailText = teamInviteEmailCopy[language];
+  const guestText = teamInviteGuestCopy[language];
   const linkText = teamInviteCopy[language];
   const id = useId();
   const teamLabel = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [pickedEmails, setPickedEmails] = useState(() => new Set<string>());
-  const [mailResults, setMailResults] = useState(
+  const editChannels = useRef<HTMLButtonElement>(null);
+  const channelsHeading = useRef<HTMLHeadingElement>(null);
+  const focusChooserOnRemoval = useFocusOnRemoval(channelsHeading);
+  const tabs = useRef<HTMLDivElement>(null);
+  const [mode, setMode] = useState<"members" | "guests">(
+    showMembers ? "members" : "guests",
+  );
+  const invitingGuests = mode === "guests";
+  const [openedWithoutMemberAdd] = useState(showLink && !allowed);
+  const memberLinkOnly = openedWithoutMemberAdd && !allowed && !invitingGuests;
+  const [offeredGuests, setOfferedGuests] = useState(guest?.allowed === true);
+  if (guest?.allowed && !offeredGuests) setOfferedGuests(true);
+  const showTabs = showMembers && offeredGuests;
+  const [choosingChannels, setChoosingChannels] = useState(false);
+  const [guestDefaultPending, setGuestDefaultPending] = useState(true);
+  const [pickedGuestChannels, setPickedGuestChannels] = useState<
+    ReadonlyMap<string, GuestChannelChoice>
+  >(() => new Map());
+  const [guestChannelChecks, setGuestChannelChecks] = useState<
+    ReadonlyMap<string, GuestChannelCheck>
+  >(() => new Map());
+  const publicChannelRequests = useRef(new Map<string, AbortController>());
+  const [memberEmails, setMemberEmails] = useState(() => new Set<string>());
+  const [guestEmails, setGuestEmails] = useState(() => new Set<string>());
+  const [memberMail, setMemberMail] = useState(
     () => new Map<string, MailOutcome>(),
+  );
+  const [guestMail, setGuestMail] = useState(
+    () => new Map<string, MailOutcome>(),
+  );
+  const [pickedEmails, setPickedEmails] = invitingGuests
+    ? [guestEmails, setGuestEmails]
+    : [memberEmails, setMemberEmails];
+  const mailResults = invitingGuests ? guestMail : memberMail;
+  const [guestUnavailable, setGuestUnavailable] = useState(false);
+  const [guestRecipientChannels, setGuestRecipientChannels] = useState(
+    () => new Map<string, number>(),
   );
   const accountInvites = accountTeamInvites(account.lifetime);
   const emailPolicy = confirmedEmailPolicy ?? accountInvites.emailPolicy;
@@ -170,7 +235,11 @@ export function TeamInvitePeopleDialog({
   const scroll = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
   const operation = useRef<AbortController | null>(null);
-  const [query, setQuery] = useState("");
+  const [memberQuery, setMemberQuery] = useState("");
+  const [guestQuery, setGuestQuery] = useState("");
+  const [query, setQuery] = invitingGuests
+    ? [guestQuery, setGuestQuery]
+    : [memberQuery, setMemberQuery];
   const [selected, setSelected] = useState(() => new Map<string, Profile>());
   const [outcomes, setOutcomes] = useState(
     () => new Map<string, "added" | "failed">(),
@@ -186,28 +255,231 @@ export function TeamInvitePeopleDialog({
   const [checkFailed, setCheckFailed] = useState(false);
   const teamInvites = pendingTeamInvites(account.lifetime, teamId);
   const { pending } = teamInvites;
-  const term = query.trim().replace(/^@/u, "").trim();
+  const term = memberQuery.trim().replace(/^@/u, "").trim();
   const canAdd = allowed && !policyUnavailable;
-  const notice = !canAdd
-    ? policyUnavailable
-      ? text.policyUnavailable
-      : text.denied
-    : !online
-      ? text.offline
-      : null;
   const emailDisabled =
     disabledEmailPolicy !== null && disabledEmailPolicy === emailPolicy;
-  const canSend = emailAllowed === true && allowed && !emailDisabled;
+  const canSendAsMember = emailAllowed === true && allowed && !emailDisabled;
   const [offeredEmail, setOfferedEmail] = useState(emailAllowed === true);
   if (emailAllowed === true && !offeredEmail) setOfferedEmail(true);
   useLayoutEffect(() => {
-    if (canSend || working === "add" || !pickedEmails.size) return;
-    setPickedEmails(new Set());
-    if (confirmingResend) {
+    if (canSendAsMember || working === "add" || !memberEmails.size) return;
+    setMemberEmails(new Set());
+    if (!invitingGuests && confirmingResend) {
       setConfirmingResend(false);
       queueMicrotask(() => addButton.current?.focus({ preventScroll: true }));
     }
-  }, [canSend, working, pickedEmails.size, confirmingResend]);
+  }, [
+    canSendAsMember,
+    working,
+    memberEmails.size,
+    invitingGuests,
+    confirmingResend,
+  ]);
+  const guestAllowed = guest?.allowed === true && !guestUnavailable;
+  const publicSearchActive =
+    guestAllowed && choosingChannels && guest?.publicSearchAllowed === true;
+  const guestCatalog = useGuestInviteChannelCatalog({
+    account,
+    teamId,
+    enabled:
+      guestAllowed &&
+      (invitingGuests || !guestDefaultPending || pickedGuestChannels.size > 0),
+    online,
+    searchActive: publicSearchActive,
+    sessionIssue,
+  });
+  const guestPolicyState = guestCatalog.policies.state;
+  const joinedPolicies = guestPolicyState.value?.byId;
+  const joinedPolicyStartedAt = guestPolicyState.value?.startedAt ?? 0;
+  const joinedPolicyObservedAt = guestPolicyState.value?.observedAt ?? 0;
+  const channelQueryText = guestCatalog.query.trim();
+  const channelQuery = channelQueryText.toLocaleLowerCase(language);
+  const { search: publicSearch, channelRevision } = guestCatalog;
+  const searchMatches =
+    guest?.publicSearchAllowed && publicSearch?.query === channelQueryText
+      ? publicSearch.items.filter(
+          ({ id: channelId, membershipGoverned, searchRevision }) => {
+            const check = guestChannelChecks.get(channelId);
+            return (
+              !membershipGoverned &&
+              (check?.status !== "lost" ||
+                searchRevision > check.blockedThrough)
+            );
+          },
+        )
+      : [];
+  const searchMatchRevisions = new Map(
+    searchMatches.map(({ id, searchRevision }) => [id, searchRevision]),
+  );
+  function channelEligibility(channelId: string) {
+    const joinedAt =
+      joinedPolicies?.get(channelId) === false ? joinedPolicyStartedAt : 0;
+    const picked = pickedGuestChannels.get(channelId);
+    const searchAt = guest?.publicSearchAllowed
+      ? Math.max(
+          searchMatchRevisions.get(channelId) ?? 0,
+          picked?.fromSearch &&
+            guestChannelChecks.get(channelId)?.status !== "lost"
+            ? picked.eligibleAt
+            : 0,
+        )
+      : 0;
+    return {
+      eligibleAt: Math.max(joinedAt, searchAt),
+      fromSearch: searchAt > joinedAt,
+    };
+  }
+  const joinedGuestChannels =
+    guest?.channels.filter(({ id: channelId }) => {
+      if (!joinedPolicies?.has(channelId)) return false;
+      const check = guestChannelChecks.get(channelId);
+      const blockedThrough = Math.max(
+        check?.status === "lost" ? check.blockedThrough : 0,
+        joinedPolicies.get(channelId) === true ? joinedPolicyObservedAt : 0,
+      );
+      return channelEligibility(channelId).eligibleAt > blockedThrough;
+    }) ?? [];
+  const joinedGuestChannelIds = new Set(
+    joinedGuestChannels.map(({ id }) => id),
+  );
+  if (
+    guestDefaultPending &&
+    guestPolicyState.status === "ready" &&
+    (guest?.status === "ready" || Boolean(guest?.channels.length))
+  ) {
+    setGuestDefaultPending(false);
+    const current = joinedGuestChannels.find(
+      ({ id: channelId }) => channelId === guest?.currentChannel,
+    );
+    if (
+      current &&
+      joinedPolicies?.get(current.id) === false &&
+      !pickedGuestChannels.has(current.id) &&
+      guestChannelChecks.get(current.id)?.status !== "lost"
+    )
+      setPickedGuestChannels(
+        new Map<string, GuestChannelChoice>([
+          [
+            current.id,
+            {
+              id: current.id,
+              displayName: current.displayName,
+              source: "joined",
+              eligibleAt: joinedPolicyStartedAt,
+              fromSearch: false,
+            },
+          ],
+          ...pickedGuestChannels,
+        ]),
+      );
+  }
+  const guestChannels = [...pickedGuestChannels.values()].filter(
+    (channel) =>
+      guestChannelChecks.get(channel.id)?.status !== "lost" &&
+      (joinedPolicies?.has(channel.id) || channel.source === "joined"
+        ? joinedGuestChannelIds.has(channel.id)
+        : guest?.publicSearchAllowed === true),
+  );
+  const selectedGuestChannelIds = new Set(guestChannels.map(({ id }) => id));
+  const publicGuestChannels = guestChannels.filter(
+    ({ id: channelId, source }) =>
+      source === "public" && !joinedPolicies?.has(channelId),
+  );
+  const checkingGuestSelection =
+    (guestPolicyState.status === "refreshing" &&
+      guestChannels.length > publicGuestChannels.length) ||
+    publicGuestChannels.some(
+      ({ id: channelId }) =>
+        guestChannelChecks.get(channelId)?.status === "checking",
+    );
+  const guestSelectionFailed = publicGuestChannels.some(
+    ({ id: channelId }) =>
+      guestChannelChecks.get(channelId)?.status === "failed",
+  );
+  const guestChannelsFailed =
+    guestSelectionFailed ||
+    guest?.status === "network" ||
+    guest?.status === "storage" ||
+    guestPolicyState.status === "network" ||
+    guestPolicyState.status === "storage";
+  const joinedMatches = joinedGuestChannels.filter(
+    ({ name, displayName }) =>
+      displayName.toLocaleLowerCase(language).includes(channelQuery) ||
+      name.toLocaleLowerCase(language).includes(channelQuery),
+  );
+  const publicMatches = searchMatches.filter(
+    ({ id: channelId }) => !joinedPolicies?.has(channelId),
+  );
+  const publicChannelOptions = [
+    ...publicGuestChannels,
+    ...publicMatches.filter(({ id }) => !selectedGuestChannelIds.has(id)),
+  ];
+  useLayoutEffect(() => {
+    const denials = new Map<string, number>();
+    if (guestPolicyState.status === "ready") {
+      for (const { id, eligibleAt } of pickedGuestChannels.values()) {
+        if (
+          joinedPolicies?.get(id) === true &&
+          eligibleAt <= joinedPolicyObservedAt
+        )
+          denials.set(id, joinedPolicyObservedAt);
+      }
+    }
+    if (
+      publicSearchActive &&
+      publicSearch?.status === "ready" &&
+      publicSearch.query === channelQueryText
+    ) {
+      for (const { id, membershipGoverned, observedAt } of publicSearch.items) {
+        const picked = pickedGuestChannels.get(id);
+        if (
+          membershipGoverned &&
+          (picked ? picked.eligibleAt <= observedAt : joinedPolicies?.has(id))
+        )
+          denials.set(id, Math.max(observedAt, denials.get(id) ?? 0));
+      }
+    }
+    if (!denials.size) return;
+    setGuestChannelChecks((checks) => {
+      let next: Map<string, GuestChannelCheck> | undefined;
+      for (const [channelId, blockedThrough] of denials) {
+        const previous = checks.get(channelId);
+        if (
+          previous?.status === "lost" &&
+          previous.blockedThrough >= blockedThrough
+        )
+          continue;
+        next ??= new Map(checks);
+        next.set(channelId, { status: "lost", blockedThrough });
+      }
+      return next ?? checks;
+    });
+  }, [
+    publicSearchActive,
+    publicSearch,
+    channelQueryText,
+    pickedGuestChannels,
+    guestPolicyState.status,
+    joinedPolicies,
+    joinedPolicyObservedAt,
+  ]);
+  const canSend = invitingGuests ? guestAllowed : canSendAsMember;
+  const emailMode = invitingGuests || canSend;
+  const missingChannels = pickedGuestChannels.size > guestChannels.length;
+  const notice = invitingGuests
+    ? !online
+      ? text.offline
+      : guestAllowed
+        ? null
+        : guestText.denied
+    : !canAdd
+      ? policyUnavailable
+        ? text.policyUnavailable
+        : text.denied
+      : !online
+        ? text.offline
+        : null;
   const typedEmail = canSend ? teamInviteEmail(query) : null;
   const emails = new Set([
     ...(typedEmail ? [typedEmail] : []),
@@ -230,6 +502,7 @@ export function TeamInvitePeopleDialog({
   const resendMessage = refusedResends
     ? emailText.refusedResends(refusedResends)
     : "";
+  const otherMail = invitingGuests ? memberMail : guestMail;
   const link = useTeamInviteLink({
     account,
     teamId,
@@ -273,7 +546,13 @@ export function TeamInvitePeopleDialog({
     online: online && canAdd && Boolean(term),
     empty: { title: text.empty },
   });
-  useModalDialog(dialog, isMobile ? heading : search, { preventScroll: true });
+  useModalDialog(
+    dialog,
+    isMobile || openedWithoutMemberAdd ? heading : search,
+    {
+      preventScroll: true,
+    },
+  );
   useDialogViewport(dialog);
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -284,6 +563,13 @@ export function TeamInvitePeopleDialog({
     }));
   }, [opener]);
   useLayoutEffect(() => () => operation.current?.abort(), []);
+  useLayoutEffect(() => {
+    const requests = publicChannelRequests.current;
+    return () => {
+      for (const request of requests.values()) request.abort();
+      requests.clear();
+    };
+  }, []);
   useLayoutEffect(() => {
     const pane = scroll.current;
     const summary = feedback.current;
@@ -306,15 +592,38 @@ export function TeamInvitePeopleDialog({
     return () => lifetime.removeEventListener("abort", close);
   }, [account.lifetime]);
 
+  useLayoutEffect(() => {
+    if (choosingChannels)
+      channelsHeading.current?.focus({ preventScroll: true });
+  }, [choosingChannels]);
+
+  function closeChannels() {
+    discardUnavailableGuestChannels();
+    setChoosingChannels(false);
+    queueMicrotask(() =>
+      (editChannels.current ?? heading.current)?.focus({ preventScroll: true }),
+    );
+  }
+
   function dismiss() {
+    if (choosingChannels) {
+      closeChannels();
+      return;
+    }
     if (working === "add" && pickedEmails.size) return;
     operation.current?.abort();
+    const outstanding =
+      unknownMail + [...otherMail.values()].filter(mayHaveSent).length;
+    const refused =
+      refusedResends +
+      [...otherMail.values()].filter((value) => value === "retryRefused")
+        .length;
     const mailFeedback = [
       working === "add" && (acceptedMail || failedMail)
         ? emailText.closeReceipt(acceptedMail, failedMail)
         : "",
-      resendMessage,
-      unknownMail ? emailText.outstanding(unknownMail) : "",
+      refused ? emailText.refusedResends(refused) : "",
+      outstanding ? emailText.outstanding(outstanding) : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -343,13 +652,22 @@ export function TeamInvitePeopleDialog({
   const busy = working !== null || !online;
   const addBlocked =
     busy ||
-    (!selected.size && !pickedEmails.size) ||
-    (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
-    (pickedEmails.size > 0 && !canSend);
-  const checkBlocked = busy || !pending.size;
+    choosingChannels ||
+    (invitingGuests
+      ? !canSend ||
+        !pickedEmails.size ||
+        !guestChannels.length ||
+        missingChannels ||
+        checkingGuestSelection
+      : (!selected.size && !pickedEmails.size) ||
+        (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
+        (pickedEmails.size > 0 && !canSend));
+  const checkBlocked = busy || invitingGuests || !pending.size;
   const showCheck =
+    !invitingGuests &&
+    !choosingChannels &&
     pending.size >
-    (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+      (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
   useLayoutEffect(() => {
     if (showCheck || !restoreCheckFocus.current) return;
     restoreCheckFocus.current = false;
@@ -360,12 +678,186 @@ export function TeamInvitePeopleDialog({
   function invite() {
     if (addBlocked || operation.current) return;
     if (
-      [...pickedEmails].some((email) => mayHaveSent(mailResults.get(email)))
+      [...pickedEmails].some(
+        (email) =>
+          mayHaveSent(mailResults.get(email)) ||
+          mayHaveSent(otherMail.get(email)) ||
+          otherMail.get(email) === "accepted",
+      )
     ) {
       setConfirmingResend(true);
       return;
     }
-    void submit(false);
+    sendSelection();
+  }
+
+  function sendSelection() {
+    if (invitingGuests) void submitGuests();
+    else void submit(false);
+  }
+
+  function discardUnavailableGuestChannels() {
+    if (guestAllowed && missingChannels)
+      setPickedGuestChannels(
+        new Map(guestChannels.map((channel) => [channel.id, channel])),
+      );
+  }
+
+  function recheckSelectedPublicChannels() {
+    if (!guestAllowed || !guest?.publicSearchAllowed || !online) return;
+    for (const { id: channelId } of publicGuestChannels)
+      void checkSelectedPublicChannel(channelId);
+  }
+
+  async function checkSelectedPublicChannel(channelId: string) {
+    const requests = publicChannelRequests.current;
+    if (requests.has(channelId)) return;
+    const abort = new AbortController();
+    const { signal } = abort;
+    requests.set(channelId, abort);
+    setGuestChannelChecks((checks) =>
+      new Map(checks).set(channelId, { status: "checking" }),
+    );
+    const finishCheck = (result?: GuestChannelCheck) =>
+      setGuestChannelChecks((checks) => {
+        if (checks.get(channelId)?.status !== "checking") return checks;
+        const next = new Map(checks);
+        if (result) next.set(channelId, result);
+        else next.delete(channelId);
+        return next;
+      });
+    try {
+      const eligible = await account.readGuestInvitePublicChannelEligibility(
+        teamId,
+        channelId,
+        signal,
+      );
+      signal.throwIfAborted();
+      finishCheck(
+        eligible
+          ? undefined
+          : { status: "lost", blockedThrough: channelRevision.current },
+      );
+    } catch (reason) {
+      if (signal.aborted) return;
+      const issue = workspaceFailure(reason, "network");
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+      finishCheck({ status: "failed" });
+    } finally {
+      if (requests.get(channelId) === abort) requests.delete(channelId);
+    }
+  }
+
+  function retryGuestChannels() {
+    guest?.retry();
+    guestCatalog.policies.retry();
+    recheckSelectedPublicChannels();
+  }
+
+  function guestChannelChoice(
+    { id: channelId, displayName }: GuestChannel,
+    source: GuestChannelChoice["source"],
+  ) {
+    return (
+      <label key={channelId} className="recipient-picker__row">
+        <input
+          ref={focusChooserOnRemoval}
+          type="checkbox"
+          checked={selectedGuestChannelIds.has(channelId)}
+          onChange={(event) => {
+            const checked = event.currentTarget.checked;
+            if (
+              checked &&
+              guestChannelChecks.get(channelId)?.status === "lost"
+            ) {
+              const requests = publicChannelRequests.current;
+              requests.get(channelId)?.abort();
+              requests.delete(channelId);
+              setGuestChannelChecks((checks) => {
+                const next = new Map(checks);
+                next.delete(channelId);
+                return next;
+              });
+            }
+            setPickedGuestChannels((picked) => {
+              const next = new Map(picked);
+              if (checked)
+                next.set(channelId, {
+                  id: channelId,
+                  displayName,
+                  source,
+                  ...channelEligibility(channelId),
+                });
+              else next.delete(channelId);
+              return next;
+            });
+          }}
+        />
+        <span className="recipient-picker__person">{displayName}</span>
+      </label>
+    );
+  }
+
+  function beginOperation(kind: "add" | "check") {
+    const controller = new AbortController();
+    operation.current = controller;
+    setWorking(kind);
+    return {
+      controller,
+      signal: AbortSignal.any([controller.signal, account.lifetime]),
+    };
+  }
+
+  function endOperation(controller: AbortController, signal: AbortSignal) {
+    releaseAbortSignal(signal);
+    if (operation.current === controller) operation.current = null;
+    if (!signal.aborted) setWorking(null);
+  }
+
+  function watchSession<Receipt extends { kind: string }>(
+    request: Promise<Receipt>,
+    requestSignal: AbortSignal,
+  ) {
+    return request.then(
+      (receipt) => {
+        if (receipt.kind === "unauthorized" && !account.lifetime.aborted)
+          sessionIssue("unauthorized");
+        return receipt;
+      },
+      (error: unknown) => {
+        if (!requestSignal.aborted) {
+          const issue = workspaceFailure(error, "network");
+          if (issue === "session" || issue === "unauthorized")
+            sessionIssue(issue);
+        }
+        throw error;
+      },
+    );
+  }
+
+  function applyMailReceipt(
+    next: Map<string, MailOutcome>,
+    previous: ReadonlyMap<string, MailOutcome>,
+    addresses: readonly string[],
+    receipt: Awaited<ReturnType<Connection["inviteTeamEmails"]>>,
+  ) {
+    function record(email: string, outcome: MailOutcome) {
+      next.set(
+        email,
+        outcome === "refused" && mayHaveSent(previous.get(email))
+          ? "retryRefused"
+          : outcome,
+      );
+    }
+    if (receipt.kind === "results") {
+      for (const [email, outcome] of receipt.results) record(email, outcome);
+    } else if (
+      receipt.kind === "refused" ||
+      receipt.kind === "disabled" ||
+      receipt.kind === "unauthorized"
+    ) {
+      for (const email of addresses) record(email, "refused");
+    }
   }
 
   async function submit(checking: boolean) {
@@ -376,18 +868,15 @@ export function TeamInvitePeopleDialog({
     )
       return;
     const recipients = new Map(checking ? pending : selected);
-    const addresses = checking ? [] : [...pickedEmails];
+    const addresses = checking ? [] : [...memberEmails];
     const deliver = addresses.length > 0;
-    const controller = new AbortController();
-    operation.current = controller;
-    const signal = AbortSignal.any([controller.signal, account.lifetime]);
-    setWorking(checking ? "check" : "add");
+    const { controller, signal } = beginOperation(checking ? "check" : "add");
     setCheckFailed(false);
     setLatestResult({ added: 0, failed: 0, revealPending: false });
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
-    const nextMail = new Map(mailResults);
+    const nextMail = new Map(memberMail);
     function publishMembership() {
       const result = { added: 0, failed: 0 };
       for (const [userId, outcome] of verified) {
@@ -407,33 +896,6 @@ export function TeamInvitePeopleDialog({
         revealPending: !checking && verified.size < recipients.size,
       });
       if (!checking) setSelected(remaining);
-    }
-    function recordMail(email: string, outcome: MailOutcome) {
-      const prior = mailResults.get(email);
-      nextMail.set(
-        email,
-        outcome === "refused" && mayHaveSent(prior) ? "retryRefused" : outcome,
-      );
-    }
-    function watchSession<Receipt extends { kind: string }>(
-      request: Promise<Receipt>,
-      requestSignal: AbortSignal,
-    ) {
-      return request.then(
-        (receipt) => {
-          if (receipt.kind === "unauthorized" && !account.lifetime.aborted)
-            sessionIssue("unauthorized");
-          return receipt;
-        },
-        (error: unknown) => {
-          if (!requestSignal.aborted) {
-            const issue = workspaceFailure(error, "network");
-            if (issue === "session" || issue === "unauthorized")
-              sessionIssue(issue);
-          }
-          throw error;
-        },
-      );
     }
     for (const address of addresses) nextMail.set(address, "unconfirmed");
     setSubmitted(new Map([...submitted, ...recipients]));
@@ -529,21 +991,12 @@ export function TeamInvitePeopleDialog({
                   accountInvites.emailPolicy === emailPolicy
                 )
                   accountInvites.disabledEmailPolicy = emailPolicy;
-                if (result.kind === "results") {
-                  for (const [email, outcome] of result.results)
-                    recordMail(email, outcome);
-                } else if (
-                  result.kind === "refused" ||
-                  result.kind === "disabled" ||
-                  result.kind === "unauthorized"
-                ) {
-                  for (const email of addresses) recordMail(email, "refused");
-                }
+                applyMailReceipt(nextMail, memberMail, addresses, result);
               })
               .finally(() => {
                 if (signal.aborted) return;
-                setPickedEmails(new Set());
-                setMailResults(new Map(nextMail));
+                setMemberEmails(new Set());
+                setMemberMail(new Map(nextMail));
               })
           : undefined;
         await Promise.allSettled([membership, sendEmail]);
@@ -555,9 +1008,7 @@ export function TeamInvitePeopleDialog({
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     } finally {
-      releaseAbortSignal(signal);
-      if (operation.current === controller) operation.current = null;
-      if (!signal.aborted) setWorking(null);
+      endOperation(controller, signal);
     }
     if (signal.aborted) return;
     if (checking) publishMembership();
@@ -571,7 +1022,10 @@ export function TeamInvitePeopleDialog({
       (added || accepted) &&
       !pending.size &&
       !remaining.size &&
-      (!pickedEmails.size || deliver) &&
+      !guestEmails.size &&
+      !guestMail.size &&
+      !guestQuery &&
+      (!memberEmails.size || deliver) &&
       accepted === nextMail.size &&
       [...next.values()].every((value) => value === "added")
     ) {
@@ -579,6 +1033,52 @@ export function TeamInvitePeopleDialog({
         accepted ? emailText.completed(added, accepted) : text.added(added),
         true,
       );
+      finish();
+    }
+  }
+
+  async function submitGuests() {
+    if (addBlocked || operation.current || account.lifetime.aborted) return;
+    const addresses = [...guestEmails];
+    const channels = guestChannels.map((channel) => channel.id);
+    const { controller, signal } = beginOperation("add");
+    const nextMail = new Map(guestMail);
+    for (const address of addresses) nextMail.set(address, "unconfirmed");
+    try {
+      const result = await watchSession(
+        account.inviteTeamGuests(teamId, channels, addresses, signal),
+        signal,
+      );
+      signal.throwIfAborted();
+      if (result.kind === "disabled") setGuestUnavailable(true);
+      if (result.kind === "refused") retryGuestChannels();
+      applyMailReceipt(nextMail, guestMail, addresses, result);
+    } catch {
+      // A rejected request leaves its delivery unconfirmed.
+      if (signal.aborted) return;
+    } finally {
+      endOperation(controller, signal);
+    }
+    if (signal.aborted) return;
+    setGuestEmails(new Set());
+    setGuestMail(nextMail);
+    const counts = new Map(guestRecipientChannels);
+    for (const address of addresses) counts.set(address, channels.length);
+    setGuestRecipientChannels(counts);
+    const accepted = [...nextMail.values()].filter(
+      (value) => value === "accepted",
+    ).length;
+    if (
+      accepted &&
+      accepted === nextMail.size &&
+      !selected.size &&
+      !pending.size &&
+      !memberEmails.size &&
+      !outcomes.size &&
+      !memberMail.size &&
+      !memberQuery
+    ) {
+      report(guestText.completed(accepted), true);
       finish();
     }
   }
@@ -591,23 +1091,27 @@ export function TeamInvitePeopleDialog({
     ...submitted,
     ...pending,
   ]);
-  const pickedCount = selected.size + pickedEmails.size;
+  const pickedCount = (invitingGuests ? 0 : selected.size) + pickedEmails.size;
   const atLimit = pickedCount >= teamMemberAdditionLimit;
-  const countMessage = pending.size
-    ? text.unknown(pending.size)
-    : atLimit
-      ? text.limit
-      : pickedCount
-        ? text.selected(pickedCount)
+  const countMessage =
+    !invitingGuests && pending.size
+      ? text.unknown(pending.size)
+      : atLimit
+        ? text.limit
+        : pickedCount
+          ? text.selected(pickedCount)
+          : "";
+  const receiptMessage = invitingGuests
+    ? ""
+    : latestResult.failed
+      ? text.mixed(latestResult.added, latestResult.failed)
+      : latestResult.added
+        ? `${text.added(latestResult.added)}.`
         : "";
-  const receiptMessage = latestResult.failed
-    ? text.mixed(latestResult.added, latestResult.failed)
-    : latestResult.added
-      ? `${text.added(latestResult.added)}.`
-      : "";
   const disabledMessage =
-    (emailAllowed === true && emailDisabled) ||
-    (emailAllowed === false && offeredEmail)
+    !invitingGuests &&
+    ((emailAllowed === true && emailDisabled) ||
+      (emailAllowed === false && offeredEmail))
       ? emailText.disabled
       : "";
   const progress =
@@ -623,8 +1127,19 @@ export function TeamInvitePeopleDialog({
     disabledMessage,
     sendingMail ? "" : mailMessage,
     sendingMail ? "" : resendMessage,
-    !working && checkFailed ? text.checkFailed : "",
-    !working || latestResult.revealPending ? countMessage : "",
+    !working && invitingGuests && missingChannels
+      ? guestText.missingChannels
+      : "",
+    !working && invitingGuests && checkingGuestSelection
+      ? guestText.rechecking
+      : "",
+    !working && invitingGuests && guestSelectionFailed
+      ? guestText.recheckFailed
+      : "",
+    !working && !invitingGuests && checkFailed ? text.checkFailed : "",
+    !working || (!invitingGuests && latestResult.revealPending)
+      ? countMessage
+      : "",
   ].filter(Boolean);
   function pickEmail(email: string, selected: boolean) {
     const next = new Set(pickedEmails);
@@ -636,20 +1151,22 @@ export function TeamInvitePeopleDialog({
     setConfirmingResend(false);
     queueMicrotask(() => addButton.current?.focus({ preventScroll: true }));
   }
+  const inviteLabel = invitingGuests || canSend;
   const primary = (
     <button
       ref={addButton}
       type="button"
       className="form-action invite-people-dialog__primary"
       data-tone="primary"
+      hidden={memberLinkOnly}
       aria-disabled={addBlocked}
       aria-busy={working === "add" || undefined}
       onKeyDown={(event) => guardButtonActivation(event, addBlocked)}
       onClick={invite}
     >
       <span className="invite-people-dialog__primary-label">
-        <span aria-hidden={canSend || undefined}>{text.add}</span>
-        <span aria-hidden={!canSend || undefined}>{emailText.invite}</span>
+        <span aria-hidden={inviteLabel || undefined}>{text.add}</span>
+        <span aria-hidden={!inviteLabel || undefined}>{emailText.invite}</span>
       </span>
     </button>
   );
@@ -682,171 +1199,176 @@ export function TeamInvitePeopleDialog({
       )}
     </div>
   );
-  const picker = (
-    <WindowDialog
-      ref={dialog}
-      className="modal-layout invite-people-dialog recipient-picker"
-      presentation={isMobile ? "screen" : "popover"}
-      aria-labelledby={id}
-      aria-describedby={teamLabel}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
-      }}
-      onBackdropDismiss={dismiss}
-    >
-      <header className="invite-people-dialog__header">
-        {isMobile &&
-          (isAndroid ? (
-            <DialogCloseButton
-              className="channels-icon-action"
-              label={linkText.close}
-              onClick={dismiss}
-            />
-          ) : (
-            <button type="button" className="form-action" onClick={dismiss}>
-              {linkText.cancel}
-            </button>
-          ))}
-        <h2 ref={heading} tabIndex={-1}>
-          <span id={id}>{linkText.title}</span>
-          <small id={teamLabel}>{name}</small>
-        </h2>
-        {isMobile ? (
-          primary
-        ) : (
-          <DialogCloseButton
-            className="channels-icon-action"
-            label={linkText.close}
-            onClick={dismiss}
-          />
-        )}
-      </header>
-      <div ref={scroll} className="modal-scroll invite-people-dialog__body">
-        {showLink && (
-          <div className="invite-people-dialog__link">
-            <div>
-              <strong>{linkText.link}</strong>
-              {link.shown.kind === "ready" ? (
-                <input
-                  aria-label={linkText.link}
-                  className="invite-people-dialog__link-address"
-                  dir="ltr"
-                  inputMode="none"
-                  readOnly
-                  spellCheck={false}
-                  type="text"
-                  value={link.shown.url}
-                />
-              ) : (
-                <p role="status">{linkText[link.shown.kind]}</p>
+  const form = (
+    <div ref={scroll} className="modal-scroll invite-people-dialog__body">
+      {invitingGuests && guest && (
+        <div className="invite-people-dialog__link">
+          <div>
+            <strong>{guestText.channels}</strong>
+            <p role="status">
+              {guestChannels.map((channel) => channel.displayName).join(", ") ||
+                guestText.noChannels}
+            </p>
+          </div>
+          <button
+            ref={editChannels}
+            type="button"
+            className="form-action"
+            aria-disabled={!guestAllowed || !online || Boolean(working)}
+            onKeyDown={guardButtonActivation}
+            onClick={() => {
+              if (!guestAllowed || !online || operation.current) return;
+              discardUnavailableGuestChannels();
+              guestCatalog.setQuery("");
+              guestCatalog.policies.retry();
+              recheckSelectedPublicChannels();
+              setChoosingChannels(true);
+            }}
+          >
+            {guestChannels.length ? guestText.change : guestText.choose}
+          </button>
+        </div>
+      )}
+      {!invitingGuests && showLink && (
+        <div className="invite-people-dialog__link">
+          <div>
+            <strong>{linkText.link}</strong>
+            {link.shown.kind === "ready" ? (
+              <input
+                aria-label={linkText.link}
+                className="invite-people-dialog__link-address"
+                dir="ltr"
+                inputMode="none"
+                readOnly
+                spellCheck={false}
+                type="text"
+                value={link.shown.url}
+              />
+            ) : (
+              <p role="status">{linkText[link.shown.kind]}</p>
+            )}
+            <p role="status" aria-atomic="true">
+              {link.feedback && (
+                <span key={link.feedback.sequence}>
+                  {linkText[link.feedback.kind]}
+                </span>
               )}
-              <p role="status" aria-atomic="true">
-                {link.feedback && (
-                  <span key={link.feedback.sequence}>
-                    {linkText[link.feedback.kind]}
-                  </span>
-                )}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="form-action"
-              aria-label={
-                link.shown.kind === "failed"
-                  ? linkText.retry
-                  : linkText.copyLink
-              }
-              aria-disabled={!link.url && link.shown.kind !== "failed"}
-              onKeyDown={(event) =>
-                guardButtonActivation(
-                  event,
-                  !link.url && link.shown.kind !== "failed",
-                )
-              }
-              onClick={() =>
-                link.shown.kind === "failed"
-                  ? link.retry()
-                  : void link.copyLink()
-              }
-            >
-              {link.shown.kind === "failed" ? linkText.retry : linkText.copy}
-            </button>
+            </p>
+          </div>
+          <button
+            type="button"
+            className="form-action"
+            aria-label={
+              link.shown.kind === "failed" ? linkText.retry : linkText.copyLink
+            }
+            aria-disabled={!link.url && link.shown.kind !== "failed"}
+            onKeyDown={(event) =>
+              guardButtonActivation(
+                event,
+                !link.url && link.shown.kind !== "failed",
+              )
+            }
+            onClick={() =>
+              link.shown.kind === "failed" ? link.retry() : void link.copyLink()
+            }
+          >
+            {link.shown.kind === "failed" ? linkText.retry : linkText.copy}
+          </button>
+        </div>
+      )}
+      <label className="recipient-picker__search" hidden={memberLinkOnly}>
+        <SearchMark />
+        <input
+          ref={search}
+          type="search"
+          aria-label={invitingGuests ? guestText.placeholder : text.search}
+          placeholder={
+            invitingGuests
+              ? guestText.placeholder
+              : canSend
+                ? emailText.placeholder
+                : text.placeholder
+          }
+          autoCapitalize={emailMode ? "none" : undefined}
+          autoComplete={emailMode ? "off" : undefined}
+          spellCheck={emailMode ? false : undefined}
+          value={query}
+          inputMode={invitingGuests ? "email" : undefined}
+          readOnly={
+            Boolean(working) || (!canSend && (invitingGuests || !canAdd))
+          }
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Enter" ||
+              event.nativeEvent.isComposing ||
+              event.repeat ||
+              !typedEmail ||
+              !online ||
+              working
+            )
+              return;
+            if (
+              (atLimit && !pickedEmails.has(typedEmail)) ||
+              mailResults.get(typedEmail) === "accepted"
+            )
+              return;
+            event.preventDefault();
+            pickEmail(typedEmail, true);
+            setQuery("");
+          }}
+        />
+      </label>
+      {isMobile && !memberLinkOnly && status}
+      <div
+        className="recipient-picker__results"
+        hidden={memberLinkOnly}
+        aria-busy={controls.loading || undefined}
+      >
+        {!invitingGuests && canAdd && online && controls.headerStatus && (
+          <div className="context-panel-header__status">
+            {controls.headerStatus}
           </div>
         )}
-        <label className="recipient-picker__search">
-          <SearchMark />
-          <input
-            ref={search}
-            type="search"
-            aria-label={text.search}
-            placeholder={canSend ? emailText.placeholder : text.placeholder}
-            autoCapitalize={canSend ? "none" : undefined}
-            autoComplete={canSend ? "off" : undefined}
-            spellCheck={canSend ? false : undefined}
-            value={query}
-            readOnly={Boolean(working) || (!canAdd && !canSend)}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key !== "Enter" ||
-                event.nativeEvent.isComposing ||
-                event.repeat ||
-                !typedEmail ||
-                !online ||
-                working
-              )
-                return;
-              if (
-                (atLimit && !pickedEmails.has(typedEmail)) ||
-                mailResults.get(typedEmail) === "accepted"
-              )
-                return;
-              event.preventDefault();
-              pickEmail(typedEmail, true);
-              setQuery("");
-            }}
-          />
-        </label>
-        {isMobile && status}
-        <div
-          className="recipient-picker__results"
-          aria-busy={controls.loading || undefined}
-        >
-          {canAdd && online && controls.headerStatus && (
-            <div className="context-panel-header__status">
-              {controls.headerStatus}
-            </div>
-          )}
-          {[...emails].map((email) => {
-            const outcome = mailResults.get(email);
-            const picked = pickedEmails.has(email);
-            return (
-              <label key={email} className="recipient-picker__row">
-                <input
-                  type="checkbox"
-                  checked={picked}
-                  disabled={
-                    Boolean(working) ||
-                    !online ||
-                    outcome === "accepted" ||
-                    (!picked && (!canSend || atLimit))
-                  }
-                  onChange={(event) => pickEmail(email, event.target.checked)}
-                />
-                <span className="recipient-picker__avatar" aria-hidden="true">
-                  ✉
-                </span>
-                <span className="recipient-picker__person">
-                  <bdi>{email}</bdi>
-                  <small>{emailText.email}</small>
-                  {outcome && <small>{emailText[outcome]}</small>}
-                </span>
-              </label>
-            );
-          })}
-          {canAdd && online && controls.top}
-          {[...rows].map(([userId, profile]) => {
+        {[...emails].map((email) => {
+          const outcome = mailResults.get(email);
+          const picked = pickedEmails.has(email);
+          return (
+            <label key={email} className="recipient-picker__row">
+              <input
+                type="checkbox"
+                checked={picked}
+                disabled={
+                  Boolean(working) ||
+                  !online ||
+                  outcome === "accepted" ||
+                  (!picked && (!canSend || atLimit))
+                }
+                onChange={(event) => pickEmail(email, event.target.checked)}
+              />
+              <span className="recipient-picker__avatar" aria-hidden="true">
+                ✉
+              </span>
+              <span className="recipient-picker__person">
+                <bdi>{email}</bdi>
+                <small>
+                  {invitingGuests
+                    ? guestText.recipient(
+                        picked
+                          ? guestChannels.length
+                          : (guestRecipientChannels.get(email) ??
+                              guestChannels.length),
+                      )
+                    : emailText.email}
+                </small>
+                {outcome && <small>{emailText[outcome]}</small>}
+              </span>
+            </label>
+          );
+        })}
+        {!invitingGuests && canAdd && online && controls.top}
+        {!invitingGuests &&
+          [...rows].map(([userId, profile]) => {
             const person = teammateName(profile, nameFormat);
             const outcome = outcomes.get(userId);
             return (
@@ -894,21 +1416,256 @@ export function TeamInvitePeopleDialog({
               </label>
             );
           })}
-          <div role="status">
-            {notice && <p className="invite-people-dialog__status">{notice}</p>}
-          </div>
-          {!notice &&
-            (term
-              ? controls.bottom
-              : !rows.size &&
-                !emails.size && (
-                  <p className="invite-people-dialog__status" role="status">
-                    {canSend ? emailText.prompt : text.prompt}
-                  </p>
-                ))}
+        <div role="status">
+          {notice && <p className="invite-people-dialog__status">{notice}</p>}
         </div>
+        {!notice &&
+          !invitingGuests &&
+          (term
+            ? controls.bottom
+            : !rows.size &&
+              !emails.size && (
+                <p className="invite-people-dialog__status" role="status">
+                  {canSend ? emailText.prompt : text.prompt}
+                </p>
+              ))}
       </div>
-      {!isMobile && (
+    </div>
+  );
+  const picker = (
+    <WindowDialog
+      ref={dialog}
+      className="modal-layout invite-people-dialog recipient-picker"
+      presentation={isMobile ? "screen" : "popover"}
+      aria-labelledby={id}
+      aria-describedby={teamLabel}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onBackdropDismiss={dismiss}
+    >
+      <header className="invite-people-dialog__header">
+        {isMobile &&
+          (isAndroid ? (
+            <DialogCloseButton
+              className="channels-icon-action"
+              label={linkText.close}
+              onClick={dismiss}
+            />
+          ) : (
+            <button type="button" className="form-action" onClick={dismiss}>
+              {linkText.cancel}
+            </button>
+          ))}
+        <h2 ref={heading} tabIndex={-1}>
+          <span id={id}>{linkText.title}</span>
+          <small id={teamLabel}>
+            {showMembers ? name : `${guestText.guests} · ${name}`}
+          </small>
+        </h2>
+        {isMobile ? (
+          primary
+        ) : (
+          <DialogCloseButton
+            className="channels-icon-action"
+            label={linkText.close}
+            onClick={dismiss}
+          />
+        )}
+      </header>
+      {choosingChannels && guest ? (
+        <section className="modal-scroll recipient-picker__results">
+          <button
+            type="button"
+            className="form-action"
+            onKeyDown={guardButtonActivation}
+            onClick={closeChannels}
+          >
+            {guestText.back}
+          </button>
+          <h3
+            ref={channelsHeading}
+            className="invite-people-dialog__channels-heading"
+            tabIndex={-1}
+          >
+            {guestText.channels}
+          </h3>
+          <label className="recipient-picker__search">
+            <SearchMark />
+            <input
+              type="search"
+              aria-label={guestText.search}
+              placeholder={guestText.channelName}
+              value={guestCatalog.query}
+              disabled={!guestAllowed || !online}
+              onChange={(event) => guestCatalog.setQuery(event.target.value)}
+            />
+          </label>
+          {guestAllowed && online && checkingGuestSelection && (
+            <p className="invite-people-dialog__status" role="status">
+              {guestText.rechecking}
+            </p>
+          )}
+          {guestAllowed && online && guestChannelsFailed && (
+            <div className="invite-people-dialog__status" role="status">
+              <p>
+                {guestSelectionFailed
+                  ? guestText.recheckFailed
+                  : guestText.failed}
+              </p>
+              <button
+                type="button"
+                className="form-action"
+                onClick={() => {
+                  retryGuestChannels();
+                  channelsHeading.current?.focus({ preventScroll: true });
+                }}
+              >
+                {linkText.retry}
+              </button>
+            </div>
+          )}
+          {!guestAllowed ||
+          !online ||
+          guestPolicyState.status === "forbidden" ? (
+            <p className="invite-people-dialog__status" role="status">
+              {online ? guestText.denied : text.offline}
+            </p>
+          ) : !joinedGuestChannels.length &&
+            !publicChannelOptions.length &&
+            (guest.status === "loading" ||
+              guest.status === "refreshing" ||
+              guestPolicyState.status === "loading" ||
+              guestPolicyState.status === "refreshing") ? (
+            <p className="invite-people-dialog__status" role="status">
+              {guestText.loading}
+            </p>
+          ) : !joinedMatches.length &&
+            !publicChannelOptions.length &&
+            !channelQuery &&
+            !guestChannelsFailed ? (
+            <p className="invite-people-dialog__status" role="status">
+              {guestText.empty}
+            </p>
+          ) : (
+            <>
+              {joinedMatches.map((channel) =>
+                guestChannelChoice(channel, "joined"),
+              )}
+              {publicChannelOptions.length > 0 && (
+                <section aria-label={guestText.publicChannels}>
+                  <h4 className="invite-people-dialog__channels-heading">
+                    {guestText.publicChannels}
+                  </h4>
+                  {publicChannelOptions.map((channel) =>
+                    guestChannelChoice(channel, "public"),
+                  )}
+                </section>
+              )}
+              {guest.publicSearchAllowed &&
+                channelQuery &&
+                (publicSearch?.status === "loading" ||
+                  publicSearch?.status === "refreshing") && (
+                  <p className="invite-people-dialog__status" role="status">
+                    {guestText.loading}
+                  </p>
+                )}
+              {guest.publicSearchAllowed &&
+                channelQuery &&
+                (publicSearch?.status === "network" ||
+                  publicSearch?.status === "storage") && (
+                  <div className="invite-people-dialog__status" role="status">
+                    <p>{guestText.searchFailed}</p>
+                    <button
+                      className="form-action"
+                      type="button"
+                      onClick={() => {
+                        guestCatalog.retrySearch();
+                        channelsHeading.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      {linkText.retry}
+                    </button>
+                  </div>
+                )}
+              {channelQuery &&
+                !joinedMatches.length &&
+                !publicMatches.length &&
+                (!guest.publicSearchAllowed ||
+                  publicSearch?.status === "ready") && (
+                  <p className="invite-people-dialog__status" role="status">
+                    {guestText.noMatches}
+                  </p>
+                )}
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+          {showTabs && (
+            <div
+              ref={tabs}
+              role="tablist"
+              className="panel-tabs invite-people-dialog__tabs"
+              aria-label={linkText.title}
+              onKeyDown={(event) => {
+                if (
+                  working ||
+                  !["ArrowLeft", "ArrowRight", "Home", "End"].includes(
+                    event.key,
+                  )
+                )
+                  return;
+                event.preventDefault();
+                const next =
+                  event.key === "Home"
+                    ? "members"
+                    : event.key === "End"
+                      ? "guests"
+                      : invitingGuests
+                        ? "members"
+                        : "guests";
+                setMode(next);
+                tabs.current
+                  ?.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)
+                  ?.focus();
+              }}
+            >
+              {(["members", "guests"] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  id={`${id}-${value}`}
+                  role="tab"
+                  className="panel-tabs__tab"
+                  data-mode={value}
+                  tabIndex={mode === value ? 0 : -1}
+                  aria-selected={mode === value}
+                  aria-controls={`${id}-panel`}
+                  aria-disabled={Boolean(working)}
+                  onClick={() => {
+                    if (!operation.current) setMode(value);
+                  }}
+                >
+                  {guestText[value]}
+                </button>
+              ))}
+            </div>
+          )}
+          <div
+            className="invite-people-dialog__tabpanel"
+            id={`${id}-panel`}
+            {...(showTabs && {
+              role: "tabpanel",
+              "aria-labelledby": `${id}-${mode}`,
+            })}
+          >
+            {form}
+          </div>
+        </>
+      )}
+      {!isMobile && !memberLinkOnly && (
         <footer className="recipient-picker__footer">
           {status}
           {primary}
@@ -925,7 +1682,7 @@ export function TeamInvitePeopleDialog({
         close={closeResend}
         confirm={() => {
           closeResend();
-          void submit(false);
+          sendSelection();
         }}
       />
     </>

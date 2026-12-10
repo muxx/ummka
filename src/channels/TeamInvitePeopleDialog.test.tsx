@@ -33,6 +33,7 @@ function show() {
   const lifetime = new AbortController();
   const initialPolicy = {};
   const account = {
+    rid: 1,
     lifetime: lifetime.signal,
     readTeamInviteLink: vi.fn<WorkspaceConnection["readTeamInviteLink"]>(),
     searchTeamMemberCandidates: vi
@@ -40,6 +41,15 @@ function show() {
       .mockResolvedValue([anna, mark]),
     addTeamMembers: vi.fn<WorkspaceConnection["addTeamMembers"]>(),
     inviteTeamEmails: vi.fn<WorkspaceConnection["inviteTeamEmails"]>(),
+    inviteTeamGuests: vi.fn<WorkspaceConnection["inviteTeamGuests"]>(),
+    readGuestInviteChannelPolicies:
+      vi.fn<WorkspaceConnection["readGuestInviteChannelPolicies"]>(),
+    readGuestInvitePublicChannelEligibility: vi
+      .fn<WorkspaceConnection["readGuestInvitePublicChannelEligibility"]>()
+      .mockResolvedValue(true),
+    searchGuestInviteChannels: vi
+      .fn<WorkspaceConnection["searchGuestInviteChannels"]>()
+      .mockResolvedValue([]),
     readTeamInviteMemberships:
       vi.fn<WorkspaceConnection["readTeamInviteMemberships"]>(),
   };
@@ -55,10 +65,25 @@ function show() {
     report,
     sessionIssue,
     opener,
-    open(team = teamId, showLink = false, mail = false) {
+    open(
+      team = teamId,
+      showLink = false,
+      mail = false,
+      guest?: {
+        only?: boolean;
+        channels: { id: string; name: string; displayName: string }[];
+        currentChannel: string | null;
+        status: "ready" | "network" | "loading" | "refreshing";
+        retry: () => void;
+      },
+    ) {
       let online = true;
       let emailAllowed = mail;
       let confirmedEmailPolicy: object | undefined = initialPolicy;
+      let guestState = guest;
+      account.readGuestInviteChannelPolicies.mockImplementation(
+        async () => new Map(guestState?.channels.map(({ id }) => [id, false])),
+      );
       const picker = () => (
         <TeamInvitePeopleDialog
           account={account}
@@ -66,11 +91,13 @@ function show() {
           name="Winter"
           nameFormat="full_name"
           language="en"
-          allowed
+          allowed={!guest?.only}
           showLink={showLink}
           linkAllowed={showLink}
           emailAllowed={emailAllowed}
           confirmedEmailPolicy={confirmedEmailPolicy}
+          showMembers={!guest?.only}
+          guest={guestState && { ...guestState, allowed: true }}
           online={online}
           opener={opener}
           close={() => view.unmount()}
@@ -89,6 +116,15 @@ function show() {
         setEmailPolicy(allowed: boolean, confirmation?: object) {
           emailAllowed = allowed;
           confirmedEmailPolicy = confirmation;
+          view.rerender(picker());
+        },
+        setGuestChannels(
+          channels: { id: string; name: string; displayName: string }[],
+          status: "ready" | "network" = "ready",
+        ) {
+          if (!guestState)
+            throw new Error("This dialog has no guest invitation mode");
+          guestState = { ...guestState, channels, status };
           view.rerender(picker());
         },
       };
@@ -1367,4 +1403,274 @@ test("warns before resending an unconfirmed email and clears it on a fresh openi
   expect(
     reopened.queryByRole("checkbox", { name: /lin@example.test/ }),
   ).toBeNull();
+});
+
+test("sends a guest invitation only to the selected channels and restores focus from the channel picker", async () => {
+  const { open, account, opener, report } = show();
+  const channel = "p".repeat(26);
+  const other = "q".repeat(26);
+  const address = "guest@example.test";
+  account.inviteTeamGuests.mockResolvedValue({
+    kind: "results",
+    results: new Map([[address, "accepted"]]),
+  });
+  const dialog = open(teamId, false, false, {
+    only: true,
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+      { id: other, name: "support", displayName: "Support" },
+    ],
+    currentChannel: channel,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  expect(dialog.queryByRole("tablist")).toBeNull();
+  const change = await dialog.findByRole("button", { name: "Change" });
+  fireEvent.click(change);
+  const initial = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: "Town Square",
+  });
+  expect(initial.checked).toBe(true);
+  fireEvent.click(initial);
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await Promise.resolve();
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Choose" }),
+  );
+  const search = dialog.getByRole("searchbox", { name: "Guest email address" });
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const submit = dialog.getByRole("button", { name: "Invite" });
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(submit);
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Choose" }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await waitFor(() =>
+    expect(submit.getAttribute("aria-disabled")).toBe("false"),
+  );
+  fireEvent.click(submit);
+  await screen.findByRole("button", { name: "Team menu" });
+  expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [other],
+    [address],
+    expect.any(AbortSignal),
+  );
+  expect(account.searchTeamMemberCandidates).not.toHaveBeenCalled();
+  expect(account.inviteTeamEmails).not.toHaveBeenCalled();
+  expect(report).toHaveBeenCalledWith("Guest invitations accepted: 1.", true);
+  expect(document.activeElement).toBe(opener);
+});
+
+test("keeps the typed address and selected guests separate from member invitations", async () => {
+  const { open, account } = show();
+  const channel = "p".repeat(26);
+  const dialog = open(teamId, false, true, {
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+    ],
+    currentChannel: channel,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const guests = dialog.getByRole("tab", { name: "Guests" });
+  const members = dialog.getByRole("tab", { name: "Members" });
+  fireEvent.click(guests);
+  const search = dialog.getByRole("searchbox", { name: "Guest email address" });
+  fireEvent.change(search, { target: { value: "guest@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(members);
+  expect(
+    dialog.queryByRole("checkbox", { name: /guest@example.test/ }),
+  ).toBeNull();
+  fireEvent.click(guests);
+  const guest = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: /guest@example.test/,
+  });
+  expect(guest.checked).toBe(true);
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+});
+
+test("asks before sending a guest invitation to an address already invited as a member", async () => {
+  const { open, account } = show();
+  const channel = "p".repeat(26);
+  const address = "guest@example.test";
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "accepted"]]),
+  });
+  const dialog = open(teamId, false, true, {
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+    ],
+    currentChannel: channel,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const guests = dialog.getByRole("tab", { name: "Guests" });
+  const members = dialog.getByRole("tab", { name: "Members" });
+  const submit = dialog.getByRole("button", { name: "Invite" });
+  for (const tab of [guests, members]) {
+    fireEvent.click(tab);
+    const search = dialog.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: address } });
+    fireEvent.keyDown(search, { key: "Enter" });
+  }
+  fireEvent.click(submit);
+  await dialog.findByText("Accepted by server");
+  fireEvent.click(guests);
+  await dialog.findByRole("button", { name: "Change" });
+  fireEvent.click(submit);
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "Send another invitation?" }),
+  );
+  const cancel = confirmation.getByRole("button", { name: "Don’t send" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  await waitFor(() => expect(document.activeElement).toBe(submit));
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", {
+      name: /guest@example.test/,
+    }).checked,
+  ).toBe(true);
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+});
+
+test("keeps member invitations available after the guest license is refused", async () => {
+  const { open, account } = show();
+  const channel = "p".repeat(26);
+  const retry = vi.fn();
+  account.inviteTeamGuests.mockResolvedValueOnce({ kind: "disabled" });
+  const dialog = open(teamId, false, true, {
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+    ],
+    currentChannel: channel,
+    status: "ready",
+    retry,
+  });
+  fireEvent.click(dialog.getByRole("tab", { name: "Guests" }));
+  await dialog.findByRole("button", { name: "Change" });
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "guest@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const submit = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.click(submit);
+  await dialog.findByText("Guest invitations are unavailable for this team.");
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(retry).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("tab", { name: "Members" }));
+  const memberSearch = dialog.getByRole("searchbox");
+  fireEvent.change(memberSearch, { target: { value: "member@example.test" } });
+  fireEvent.keyDown(memberSearch, { key: "Enter" });
+  expect(submit.getAttribute("aria-disabled")).toBe("false");
+});
+
+test("waits for the initial guest channel and asks for a new selection if eligibility later changes", async () => {
+  const { open, account } = show();
+  const retry = vi.fn();
+  const channel = {
+    id: "p".repeat(26),
+    name: "town-square",
+    displayName: "Town Square",
+  };
+  const other = { id: "q".repeat(26), name: "support", displayName: "Support" };
+  const dialog = open(teamId, false, false, {
+    only: true,
+    channels: [],
+    currentChannel: channel.id,
+    status: "loading",
+    retry,
+  });
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "guest@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const submit = dialog.getByRole("button", { name: "Invite" });
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  dialog.setGuestChannels([channel, other]);
+  await dialog.findByText("Town Square", { exact: true });
+  expect(submit.getAttribute("aria-disabled")).toBe("false");
+  dialog.setGuestChannels([channel, other], "network");
+  fireEvent.click(dialog.getByRole("button", { name: "Change" }));
+  expect(dialog.getByText("Couldn’t load channels.")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: "Town Square" })
+      .checked,
+  ).toBe(true);
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  dialog.setGuestChannels([channel]);
+  await dialog.findByText(
+    "A selected channel is no longer available. Review your selection.",
+  );
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(submit);
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Change" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await waitFor(() =>
+    expect(submit.getAttribute("aria-disabled")).toBe("false"),
+  );
+});
+
+test("shows the currently selected channel count before resending a guest invitation", async () => {
+  const { open, account } = show();
+  const channel = {
+    id: "p".repeat(26),
+    name: "town-square",
+    displayName: "Town Square",
+  };
+  const other = { id: "q".repeat(26), name: "support", displayName: "Support" };
+  const address = "guest@example.test";
+  account.inviteTeamGuests.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "unconfirmed"]]),
+  });
+  const dialog = open(teamId, false, false, {
+    only: true,
+    channels: [channel, other],
+    currentChannel: channel.id,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const change = () =>
+    fireEvent.click(dialog.getByRole("button", { name: "Change" }));
+  const back = () =>
+    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await dialog.findByRole("button", { name: "Change" });
+  change();
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
+  back();
+  const search = dialog.getByRole("searchbox", { name: "Guest email address" });
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  await waitFor(() =>
+    expect(invite.getAttribute("aria-disabled")).toBe("false"),
+  );
+  fireEvent.click(invite);
+  const previousName = /guest@example.*channels: 2.*Result unconfirmed/;
+  await dialog.findByRole("checkbox", { name: previousName });
+  change();
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
+  back();
+  fireEvent.click(dialog.getByRole("checkbox", { name: previousName }));
+  expect(
+    dialog.getByRole("checkbox", { name: /guest@example.*channels: 1/ }),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(invite.getAttribute("aria-disabled")).toBe("false"),
+  );
+  fireEvent.click(invite);
+  const confirm = screen.getByRole("dialog", {
+    name: "Send another invitation?",
+  });
+  dialog.setGuestChannels([other]);
+  fireEvent.click(within(confirm).getByRole("button", { name: "Send again" }));
+  expect(account.inviteTeamGuests).toHaveBeenCalledOnce();
+  expect(invite.getAttribute("aria-disabled")).toBe("true");
 });

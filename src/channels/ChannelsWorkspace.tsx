@@ -314,6 +314,7 @@ type AccountOverlay =
       kind: "team-invite-people";
       opener: HTMLButtonElement;
       showLink: boolean;
+      showMembers: boolean;
     }
   | {
       kind:
@@ -939,6 +940,15 @@ export function ChannelsWorkspace({
     canInvite && canAddTeamMember && policy.server.value
       ? policy.server.value.emailInvitationsEnabled === true
       : undefined;
+  const hasGuestInvitePermission =
+    !directoryDenied &&
+    !team.groupConstrained &&
+    permission("team", "invite_guest") === "allowed";
+  const canInviteGuests =
+    hasGuestInvitePermission &&
+    policy.server.value?.guestInvitationsEnabled === true;
+  const guestInvitePolicyUnconfirmed =
+    hasGuestInvitePermission && policy.server.status !== "ready";
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6894,17 +6904,20 @@ export function ChannelsWorkspace({
               }
             />
           )}
-          {(canInvite || canAddTeamMember) && (
+          {(canInvite || canAddTeamMember || canInviteGuests) && (
             <SidebarMenuItem
               icon="send"
               label={teamInviteCopy[language].title}
               onClick={() =>
                 setAccountOverlay(
-                  canAddTeamMember
+                  canAddTeamMember ||
+                    canInviteGuests ||
+                    guestInvitePolicyUnconfirmed
                     ? {
                         kind: "team-invite-people",
                         opener: accountOverlay.opener,
                         showLink: canInvite,
+                        showMembers: canInvite || canAddTeamMember,
                       }
                     : { kind: "team-invite", opener: accountOverlay.opener },
                 )
@@ -6983,6 +6996,7 @@ export function ChannelsWorkspace({
       )}
       {accountOverlay?.kind === "team-invite-people" && (
         <TeamInvitePeopleDialog
+          key={`${connection.rid}:${team.id}`}
           account={connection}
           teamId={team.id}
           name={teamName}
@@ -6993,6 +7007,32 @@ export function ChannelsWorkspace({
           linkAllowed={canInvite}
           emailAllowed={canInviteByEmail}
           confirmedEmailPolicy={policy.confirmedServerPolicy}
+          showMembers={accountOverlay.showMembers}
+          guest={{
+            allowed: canInviteGuests,
+            channels: canInviteGuests
+              ? (stored?.data.channels
+                  .filter(
+                    (room) =>
+                      room.deleteAt === 0 &&
+                      (room.kind === "O" || room.kind === "P") &&
+                      permission(
+                        room,
+                        room.kind === "P"
+                          ? "manage_private_channel_members"
+                          : "manage_public_channel_members",
+                      ) === "allowed",
+                  )
+                  .sort((a, b) =>
+                    a.displayName.localeCompare(b.displayName, language),
+                  ) ?? [])
+              : [],
+            currentChannel: chosen,
+            publicSearchAllowed:
+              permission("team", "manage_public_channel_members") === "allowed",
+            status,
+            retry: storedDirectory.retry,
+          }}
           online={online}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
