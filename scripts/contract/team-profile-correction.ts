@@ -33,6 +33,7 @@ export function correctTeamProfile(source: Fields, newer: Fields) {
     type: "object",
     additionalProperties: false,
     minProperties: 1,
+    "x-typescript-fetch-nonempty-object": true,
     properties: {
       display_name: { type: "string", minLength: 1, maxLength: 64 },
       description: {

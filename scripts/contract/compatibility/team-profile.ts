@@ -21,6 +21,8 @@ export async function checkTeamProfile(
   const address = { teamId };
   const initial = await teams.getTeam(address);
   assert.equal(initial.id, teamId);
+  assert.equal(initial.name, "team-profile-contract");
+  assert.equal(initial.type, "I");
   assert.equal(typeof initial.displayName, "string");
   const initialDescription = initial.description;
   assert.ok(

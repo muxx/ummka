@@ -1,0 +1,84 @@
+--- a/modelGenericInterfaces.mustache
++++ b/modelGenericInterfaces.mustache
+@@ -4,7 +4,7 @@
+ {{^parentIsOneOf}}
+  * @interface {{classname}}
+  */
+-export interface {{classname}} {{#parent}}extends {{{.}}} {{/parent}}{
++{{#vendorExtensions.x-typescript-fetch-nonempty-object}}interface {{classname}}Fields{{/vendorExtensions.x-typescript-fetch-nonempty-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-object}}export interface {{classname}}{{/vendorExtensions.x-typescript-fetch-nonempty-object}} {{#parent}}extends {{{.}}} {{/parent}}{
+ {{/parentIsOneOf}}
+ {{#parentIsOneOf}}
+  */
+@@ -22,7 +22,13 @@
+      */
+     {{#isReadOnly}}readonly {{/isReadOnly}}{{name}}{{^required}}?{{/required}}: {{#vendorExtensions.x-typescript-boolean-literal}}{{.}}{{/vendorExtensions.x-typescript-boolean-literal}}{{^vendorExtensions.x-typescript-boolean-literal}}{{{datatypeWithEnum}}}{{/vendorExtensions.x-typescript-boolean-literal}}{{#isNullable}} | null{{/isNullable}};
+ {{/vars}}
+-}{{#parentIsOneOf}};{{/parentIsOneOf}}{{#hasEnums}}
++}{{#parentIsOneOf}};{{/parentIsOneOf}}
++{{#vendorExtensions.x-typescript-fetch-nonempty-object}}
++export type {{classname}} = {
++    [K in keyof {{classname}}Fields]-?: Required<Pick<{{classname}}Fields, K>> & {{classname}}Fields;
++}[keyof {{classname}}Fields];
++{{/vendorExtensions.x-typescript-fetch-nonempty-object}}
++{{#hasEnums}}
+
+ {{#vars}}
+ {{#isEnum}}
+--- a/modelGeneric.mustache
++++ b/modelGeneric.mustache
+@@ -56,7 +56,13 @@
+     if ({{{vendorExtensions.x-typescript-fetch-not-enum-comparison}}}) return false;
+     {{/vendorExtensions.x-typescript-fetch-not-enum-comparison}}
+     {{/vars}}
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
++    const fields = [{{#vars}}'{{name}}', {{/vars}}];
++    return value != null && fields.some(field => (value as Record<string, unknown>)[field] != null);
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
++    {{^vendorExtensions.x-typescript-fetch-nonempty-object}}
+     return true;
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
+ }
+
+ export function {{classname}}FromJSON(json: any): {{classname}} {
+@@ -97,7 +103,7 @@
+
+     }
+ {{/discriminator}}
+-    {{#vendorExtensions.x-typescript-fetch-wire-type}}const decoded = {{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}return {{/vendorExtensions.x-typescript-fetch-wire-type}}{
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}const decoded = {{/vendorExtensions.x-typescript-fetch-nonempty-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-object}}{{#vendorExtensions.x-typescript-fetch-wire-type}}const decoded = {{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}return {{/vendorExtensions.x-typescript-fetch-wire-type}}{{/vendorExtensions.x-typescript-fetch-nonempty-object}}{
+         {{#parent}}...{{{.}}}FromJSONTyped(json, true),{{/parent}}
+         {{#additionalPropertiesType}}
+             ...json,
+@@ -152,12 +158,20 @@
+         {{/isPrimitiveType}}
+         {{/vars}}
+     };
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
++    if (!instanceOf{{classname}}(decoded)) {
++        throw new TypeError('{{classname}} requires at least one field');
++    }
++    return decoded;
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
++    {{^vendorExtensions.x-typescript-fetch-nonempty-object}}
+     {{#vendorExtensions.x-typescript-fetch-wire-type}}
+     if (!instanceOf{{classname}}(decoded)) {
+         throw new TypeError('Invalid {{classname}} JSON');
+     }
+     return decoded;
+     {{/vendorExtensions.x-typescript-fetch-wire-type}}
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
+     {{/hasVars}}
+     {{^hasVars}}
+     return json;
+@@ -173,6 +187,11 @@
+     if (value == null) {
+         return value;
+     }
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
++    if (!instanceOf{{classname}}(value)) {
++        throw new TypeError('{{classname}} requires at least one field');
++    }
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
+     {{#discriminator}}
+
+     if (!ignoreDiscriminator) {

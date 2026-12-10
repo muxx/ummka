@@ -91,6 +91,8 @@ patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/boolean-literal.pa
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
 # Enforce the minimum length of selected REST body arrays.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/body-min-items.patch
+# Preserve and enforce a minimum of one field in a selected request model.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nonempty-object.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
 strict_tsc() {
@@ -396,6 +398,11 @@ const members = await channels.getChannelMembersForUser({ userId: "me", teamId: 
 import type { TeamsApi } from "./compiled/index.js";
 import { UpdateTeamMemberSchemeRolesRequestToJSON } from "./compiled/index.js";
 declare const teams: TeamsApi;
+await teams.patchTeam({ teamId: "team", patchTeamRequest: { displayName: "New name" } });
+await teams.patchTeam({ teamId: "team", patchTeamRequest: { description: "" } });
+await teams.patchTeam({ teamId: "team", patchTeamRequest: { displayName: "New name", description: "" } });
+// @ts-expect-error A team profile write needs at least one changed field.
+await teams.patchTeam({ teamId: "team", patchTeamRequest: {} });
 const teamMember = { teamId: "team", userId: "member" };
 teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: true, schemeUser: true } });
 teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: true, schemeUser: true, schemeGuest: false } });

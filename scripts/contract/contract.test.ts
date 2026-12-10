@@ -3003,6 +3003,38 @@ const {
   TeamMemberToJSON,
   UsersApi,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("generated team profile writes require a field before sending", async () => {
+  const bodies: unknown[] = [];
+  const teams = new TeamsApi(
+    new Configuration({
+      basePath: "https://example.test/mattermost",
+      fetchApi: async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ id: "team" });
+      },
+    }),
+  );
+  for (const patchTeamRequest of [{}, { description: undefined }]) {
+    await assert.rejects(
+      teams.patchTeam({ teamId: "team", patchTeamRequest }),
+      /PatchTeamRequest requires at least one field/,
+    );
+  }
+  assert.deepEqual(bodies, []);
+  for (const patchTeamRequest of [
+    { displayName: "New name" },
+    { description: "" },
+    { displayName: "New name", description: "" },
+  ]) {
+    await teams.patchTeam({ teamId: "team", patchTeamRequest });
+  }
+  assert.deepEqual(bodies, [
+    { display_name: "New name" },
+    { description: "" },
+    { display_name: "New name", description: "" },
+  ]);
+});
+
 test("the signed candidate client sends the last profile and offset on the continuation", async () => {
   const first = "a".repeat(26);
   const second = "b".repeat(26);
