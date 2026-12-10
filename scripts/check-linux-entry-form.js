@@ -138,6 +138,22 @@ function readPdf(name, online) {
   );
 }
 
+function availablePdfSave() {
+  return waitFor((node) => {
+    if (
+      node.get_role() !== Atspi.Role.PUSH_BUTTON ||
+      node.get_name() !== "Save file…"
+    )
+      return false;
+    const state = node.get_state_set();
+    return (
+      state.contains(Atspi.StateType.SHOWING) &&
+      state.contains(Atspi.StateType.SENSITIVE) &&
+      state.contains(Atspi.StateType.ENABLED)
+    );
+  }, "the available PDF save action");
+}
+
 function pdfZoom(percent) {
   return control(Atspi.Role.PUSH_BUTTON, `Zoom ${percent} %, Fit to width`);
 }
@@ -355,7 +371,7 @@ switch (ARGV[1]) {
     pdfZoom(100);
     key("ctrl+equal");
     pdfZoom(125);
-    control(Atspi.Role.PUSH_BUTTON, "Save file…").do_action(0);
+    availablePdfSave().do_action(0);
     const save = control(Atspi.Role.PUSH_BUTTON, "Save");
     const filename = waitFor(
       (node) => node.get_editable_text_iface() && hasText(node, "roadmap.pdf"),
@@ -370,9 +386,10 @@ switch (ARGV[1]) {
       () => GLib.file_test("/tmp/saved-roadmap.pdf", GLib.FileTest.IS_REGULAR),
       "saved original",
     );
-    control(Atspi.Role.PUSH_BUTTON, "Save file…").do_action(0);
+    availablePdfSave().do_action(0);
     control(Atspi.Role.PUSH_BUTTON, "Save");
     key("Escape");
+    availablePdfSave();
     pdfZoom(125);
     closePdf("roadmap.pdf");
     readPdf("roadmap.pdf", false);
