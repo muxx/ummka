@@ -155,18 +155,21 @@ export function canShowPicture(
 ) {
   if (local) return host.canReadImageOriginals && isPicture(file);
   if (!host.canReadImagePreviews || file.archived) return false;
-  // A published rendition may be readable even when its original format is not.
-  if (file.hasPreviewImage)
-    return !videoMime(file) && !isReadablePdf(file) && !textFormat(file);
-  if (!isPicture(file)) return false;
-  if (host.canReadImageOriginals) return true;
+  if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
+  if (file.hasPreviewImage) return true;
+  if (host.canReadImageOriginals && isPicture(file)) return true;
+
   // Upload sessions report decoded dimensions and omit the preview flag.
-  // For a GIF that omission keeps the original animation available for download.
+  // SVG dimensions describe a vector and a GIF rendition loses its animation.
+  const mime = file.mimeType?.toLowerCase();
   return (
     file.hasPreviewImage !== false &&
     (file.width ?? 0) > 0 &&
     (file.height ?? 0) > 0 &&
-    !isGif(file)
+    !isGif(file) &&
+    mime !== "image/svg+xml" &&
+    fileExtension(file) !== "svg" &&
+    (mime?.startsWith("image/") === true || isPicture(file))
   );
 }
 

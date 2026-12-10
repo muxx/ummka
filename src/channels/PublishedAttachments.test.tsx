@@ -2042,6 +2042,8 @@ test.each([
   ["camera.heic", {}],
   ["camera.heic", { hasPreviewImage: false }],
   ["scan.tiff", {}],
+  ["drawing.svg", { mimeType: "image/svg+xml", width: 48, height: 32 }],
+  ["design.psd", { mimeType: "image/vnd.adobe.photoshop", width: 48 }],
   ["unprocessed.png", { width: 48 }],
   ["declined.png", { width: 48, height: 32, hasPreviewImage: false }],
 ] as const)(
@@ -2084,59 +2086,62 @@ test.each([
   },
 );
 
-test("pictures from a Mattermost upload session open from the timeline without a preview flag", async () => {
-  setup(
-    [
-      message({
-        files: [
-          {
-            id: a,
-            name: "panels.jpg",
-            mimeType: "image/jpeg",
-            width: 48,
-            height: 32,
-          },
-          {
-            id: b,
-            name: "panorama.png",
-            mimeType: "image/png",
-            width: 4096,
-            height: 512,
-          },
-          {
-            id: c,
-            name: "design.psd",
-            mimeType: "image/vnd.adobe.photoshop",
-            hasPreviewImage: true,
-          },
-        ],
-      }),
-    ],
-    "en",
-    true,
-    {
-      canReadImagePreviews: true,
-      canReadImageOriginals: false,
-      canReadPdf: true,
-      observeOriginal: vi.fn(),
-      openCachedPdf: vi.fn(),
-    },
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: /Open attachment panels.jpg/ }),
-  );
-  expect(
-    await screen.findByRole("dialog", { name: "panels.jpg" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Next image" }));
-  expect(
-    await screen.findByRole("dialog", { name: "panorama.png" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Next image" }));
-  expect(
-    await screen.findByRole("dialog", { name: "design.psd" }),
-  ).toBeTruthy();
-});
+test.each([{ hasPreviewImage: true }, { width: 48, height: 32 }])(
+  "the gallery opens PSD with server metadata %j alongside upload-session photos",
+  async (metadata) => {
+    setup(
+      [
+        message({
+          files: [
+            {
+              id: a,
+              name: "panels.jpg",
+              mimeType: "image/jpeg",
+              width: 48,
+              height: 32,
+            },
+            {
+              id: b,
+              name: "panorama.png",
+              mimeType: "image/png",
+              width: 4096,
+              height: 512,
+            },
+            {
+              id: c,
+              name: "design.psd",
+              mimeType: "image/vnd.adobe.photoshop",
+              ...metadata,
+            },
+          ],
+        }),
+      ],
+      "en",
+      true,
+      {
+        canReadImagePreviews: true,
+        canReadImageOriginals: false,
+        canReadPdf: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open attachment panels.jpg/ }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "panels.jpg" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(
+      await screen.findByRole("dialog", { name: "panorama.png" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(
+      await screen.findByRole("dialog", { name: "design.psd" }),
+    ).toBeTruthy();
+  },
+);
 
 test("one photo reserves its scaled dimensions before pixel data arrives", () => {
   setup([
