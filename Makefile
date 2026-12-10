@@ -69,7 +69,7 @@ check-macos-fullscreen-pointer:
 
 check-scripts: .check-tools/installed
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck .github/workflows/*.yml
-	.check-tools/shellcheck scripts/*.sh
+	.check-tools/shellcheck scripts/*.sh vendor/libheif/build.sh
 
 check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-notification-filter .check-tools/macos-notification-presentation
 	.check-tools/macos-notification-presentation
