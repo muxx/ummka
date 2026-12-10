@@ -174,6 +174,14 @@ export function TeamProfileDialog({
           )
             conflict[field] = current[field];
         if (Object.keys(conflict).length) {
+          if (check.patch.displayName === current.displayName) {
+            const refreshed = await refresh(signal);
+            signal.throwIfAborted();
+            if (!refreshed) {
+              setMessage(text.checkRefreshFailed);
+              return;
+            }
+          }
           setEditor({
             initial: current,
             draft: { ...current, ...check.patch },
@@ -189,21 +197,27 @@ export function TeamProfileDialog({
   }
 
   function save(current: Editor) {
-    const displayName = current.draft.displayName.trim();
-    const { description } = current.draft;
-    if (!displayName || [...displayName].length > 64) {
+    const { displayName: typedName, description } = current.draft;
+    const displayName =
+      typedName === current.initial.displayName ? typedName : typedName.trim();
+    const nameChanged = displayName !== current.initial.displayName;
+    const descriptionChanged = description !== current.initial.description;
+    if (nameChanged && (!displayName || [...displayName].length > 64)) {
       setIssue("displayName");
       titleInput.current?.focus({ preventScroll: true });
       return;
     }
-    if (new TextEncoder().encode(description).length > 255) {
+    if (
+      descriptionChanged &&
+      new TextEncoder().encode(description).length > 255
+    ) {
       setIssue("description");
       descriptionInput.current?.focus({ preventScroll: true });
       return;
     }
     const patch: TeamProfilePatch = {
-      ...(displayName !== current.initial.displayName && { displayName }),
-      ...(description !== current.initial.description && { description }),
+      ...(nameChanged && { displayName }),
+      ...(descriptionChanged && { description }),
     };
     if (!Object.keys(patch).length) {
       finish();
@@ -215,7 +229,10 @@ export function TeamProfileDialog({
       if (result.kind === "applied") await publish(signal);
       else if (result.kind === "unconfirmed") {
         setPending({ kind: "verify", patch });
-        setEditor({ ...current, draft: { ...current.draft, displayName } });
+        setEditor({
+          initial: current.initial,
+          draft: { displayName, description },
+        });
         setMessage(text.unconfirmed);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
       else if (result.refusal.status === 403) setUnavailable(true);
