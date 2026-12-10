@@ -10,7 +10,10 @@ import {
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { TeamAccessVerification } from "../entry/team-settings-verifications.ts";
+import {
+  isClosingTeamAccess,
+  type TeamAccessVerification,
+} from "../entry/team-settings-verifications.ts";
 import type {
   TeamAccessSettings as StoredAccess,
   TeamAccessDraft,
@@ -41,8 +44,10 @@ export function TeamAccessSettings({
   language,
   online,
   blocked,
+  closingBlocked,
   scrollArea,
   onWorking,
+  observedInvitation,
   linkChanged,
   sessionIssue,
 }: {
@@ -52,9 +57,11 @@ export function TeamAccessSettings({
   language: EntryLanguage;
   online: boolean;
   blocked: boolean;
+  closingBlocked: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
   onWorking: (working: boolean) => void;
-  linkChanged: () => void;
+  observedInvitation: () => string | undefined;
+  linkChanged: (previous?: string) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const text = teamAccessSettingsCopy[language];
@@ -87,6 +94,13 @@ export function TeamAccessSettings({
     Boolean(working) ||
     unavailable ||
     Boolean(editor?.original.groupConstrained) ||
+    Boolean(
+      !pending &&
+        closingBlocked &&
+        editor?.original.allowOpenInvite &&
+        draft &&
+        !draft.allowOpenInvite,
+    ) ||
     Boolean(!pending && editor && draft && sameAccess(editor.original, draft));
 
   function refuse() {
@@ -95,7 +109,7 @@ export function TeamAccessSettings({
 
   async function run(
     stage: NonNullable<typeof working>,
-    execute: (signal: AbortSignal) => Promise<void | HTMLElement | null>,
+    execute: (signal: AbortSignal) => Promise<HTMLElement | null | undefined>,
     manual = true,
   ) {
     if (!online || request.current || (manual && disabled)) return;
@@ -104,7 +118,7 @@ export function TeamAccessSettings({
     setWorking(stage);
     if (manual) onWorking(true);
     const { signal } = active;
-    let focus: void | HTMLElement | null = undefined;
+    let focus: HTMLElement | null | undefined;
     try {
       focus = await execute(signal);
     } catch (error) {
@@ -126,29 +140,48 @@ export function TeamAccessSettings({
     }
   }
 
-  async function read(signal: AbortSignal) {
+  async function read(signal: AbortSignal): Promise<undefined> {
     const current = await account.readTeamAccess(teamId, signal);
     signal.throwIfAborted();
     if (!current) {
       refuse();
       return;
     }
-    const compared = pending && {
-      allowOpenInvite: current.policyEnforced
-        ? current.allowOpenInvite
-        : pending.draft.allowOpenInvite,
-      allowedDomains: pending.draft.allowedDomains,
-    };
-    const different = compared && !sameAccess(compared, current);
-    if (
-      (pending?.previouslyOpen ?? editor?.original.allowOpenInvite) &&
-      !current.allowOpenInvite
-    )
-      linkChanged();
-    setEditor({ original: current, draft: different ? compared : current });
+    let restored: TeamAccessDraft = current;
+    let feedback = "";
+    if (pending) {
+      if (isClosingTeamAccess(pending)) {
+        if (
+          current.allowOpenInvite &&
+          !current.policyEnforced &&
+          !current.groupConstrained
+        ) {
+          setMessage(text.checkAgain);
+          return;
+        }
+        if (!current.allowOpenInvite) linkChanged(pending.previousInvitation);
+      }
+      const { original, draft } = pending;
+      const changedOpen = original.allowOpenInvite !== draft.allowOpenInvite;
+      const changedDomains = original.allowedDomains !== draft.allowedDomains;
+      const different =
+        (changedOpen && draft.allowOpenInvite !== current.allowOpenInvite) ||
+        (changedDomains && draft.allowedDomains !== current.allowedDomains);
+      restored = {
+        allowOpenInvite:
+          changedOpen && !current.policyEnforced
+            ? draft.allowOpenInvite
+            : current.allowOpenInvite,
+        allowedDomains: changedDomains
+          ? draft.allowedDomains
+          : current.allowedDomains,
+      };
+      feedback = different ? text.different : text.saved;
+    }
+    setEditor({ original: current, draft: restored });
     verifications.delete(teamId);
     setPending(undefined);
-    setMessage(!pending ? "" : different ? text.different : text.saved);
+    setMessage(feedback);
   }
 
   const start = useEffectEvent(() => {
@@ -183,9 +216,12 @@ export function TeamAccessSettings({
       return;
     }
     void run("saving", async (signal) => {
-      const verification = {
+      const closesMembership =
+        editor.original.allowOpenInvite && !draft.allowOpenInvite;
+      const verification: TeamAccessVerification = {
+        original: editor.original,
         draft,
-        previouslyOpen: editor.original.allowOpenInvite,
+        previousInvitation: closesMembership ? observedInvitation() : undefined,
       };
       verifications.set(teamId, verification);
       const result = await account.patchTeamAccess(
@@ -208,8 +244,7 @@ export function TeamAccessSettings({
         setPending(verification);
         setMessage(text.unknown);
       } else {
-        if (editor.original.allowOpenInvite && !draft.allowOpenInvite)
-          linkChanged();
+        if (closesMembership) linkChanged(verification.previousInvitation);
         setEditor({ original: { ...editor.original, ...draft }, draft });
         setMessage(text.saved);
       }
@@ -244,7 +279,10 @@ export function TeamAccessSettings({
                   <input
                     type="checkbox"
                     checked={editor.draft.allowOpenInvite}
-                    disabled={immutable}
+                    disabled={
+                      immutable ||
+                      (closingBlocked && editor.original.allowOpenInvite)
+                    }
                     aria-describedby={
                       editor.original.allowOpenInvite ? `${id}-link` : undefined
                     }

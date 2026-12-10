@@ -141,6 +141,24 @@ test("keeps the copy button in place while reading and copies only after activat
   expect(screen.queryByText(url)).toBeNull();
 });
 
+test("withholds the loaded link while team access is being verified", async () => {
+  const { open, read, update, writeText } = show();
+  read.mockResolvedValue(url);
+  const dialog = open();
+  await dialog.findByText(url);
+  update({ accessClosure: true });
+  await dialog.findByText("Check team access to see the invitation link.");
+  expect(dialog.queryByText(url)).toBeNull();
+  const copy = copyButton(dialog);
+  expect(copy.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(copy);
+  expect(writeText).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledOnce();
+  update({ accessClosure: false, invalidatedUrls: new Set([url]) });
+  await dialog.findByRole("button", { name: "Retry" });
+  expect(dialog.queryByText(url)).toBeNull();
+});
+
 test("retry re-reads the exact team and a clipboard failure stays in the dialog", async () => {
   const { read, open, writeText } = show();
   const pending = deferredLink();

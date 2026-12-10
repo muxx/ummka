@@ -22,6 +22,7 @@ export const teamAccessSettingsCopy = {
     denied: "Team access settings are no longer available.",
     readFailed: "Couldn’t read access settings.",
     unknown: "No confirmation received. Check whether the settings were saved.",
+    checkAgain: "The server still shows open membership. Check again.",
     different:
       "The server has different access settings. Review your changes before saving again.",
     offline: "Connect to the internet to edit team access.",
@@ -48,6 +49,8 @@ export const teamAccessSettingsCopy = {
     denied: "Настройки доступа команды больше недоступны.",
     readFailed: "Не удалось прочитать настройки доступа.",
     unknown: "Нет ответа. Проверьте, сохранились ли настройки.",
+    checkAgain:
+      "Сервер пока показывает открытое вступление. Проверьте ещё раз.",
     different:
       "Настройки на сервере отличаются. Проверьте правку перед повторным сохранением.",
     offline: "Подключитесь к сети, чтобы изменить доступ команды.",

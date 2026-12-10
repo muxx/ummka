@@ -4,7 +4,15 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type LinkState =
-  | { kind: "loading" | "unavailable" | "denied" | "failed" | "offline" }
+  | {
+      kind:
+        | "loading"
+        | "unavailable"
+        | "denied"
+        | "failed"
+        | "offline"
+        | "checkingAccess";
+    }
   | { kind: "ready"; url: string };
 type CopyFeedback = { kind: "copied" | "copyFailed"; sequence: number };
 
@@ -13,6 +21,7 @@ export function useTeamInviteLink({
   teamId,
   allowed,
   online,
+  accessClosure = false,
   invalidatedUrls,
   unverifiedUrl,
   sessionIssue,
@@ -21,6 +30,7 @@ export function useTeamInviteLink({
   teamId: string;
   allowed: boolean;
   online: boolean;
+  accessClosure?: boolean;
   invalidatedUrls?: ReadonlySet<string>;
   unverifiedUrl?: string;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -35,14 +45,16 @@ export function useTeamInviteLink({
     ? { kind: "denied" }
     : !online
       ? { kind: "offline" }
-      : state;
+      : accessClosure
+        ? { kind: "checkingAccess" }
+        : state;
   const url = shown.kind === "ready" ? shown.url : null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a fresh signed read for the same team.
   useLayoutEffect(() => {
     setState({ kind: "loading" });
     setFeedback(null);
-    if (!allowed || !online) return;
+    if (!allowed || !online || accessClosure) return;
     const controller = new AbortController();
     read.current = controller;
     const { signal } = controller;
@@ -76,6 +88,7 @@ export function useTeamInviteLink({
     account,
     allowed,
     online,
+    accessClosure,
     teamId,
     attempt,
     invalidatedUrls,
@@ -107,7 +120,7 @@ export function useTeamInviteLink({
     shown,
     url,
     copyLink,
-    feedback: allowed && online ? feedback : null,
+    feedback: allowed && online && !accessClosure ? feedback : null,
     retry: () => setAttempt((value) => value + 1),
     cancel: () => read.current?.abort(),
   };

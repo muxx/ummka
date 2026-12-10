@@ -7,8 +7,9 @@ export type TeamIconVerification = {
 };
 export type TeamInviteVerification = { previous: string };
 export type TeamAccessVerification = {
+  original: TeamAccessDraft;
   draft: TeamAccessDraft;
-  previouslyOpen: boolean;
+  previousInvitation?: string;
 };
 export type TeamSettingsVerifications = {
   icons: Map<string, TeamIconVerification>;
@@ -16,6 +17,23 @@ export type TeamSettingsVerifications = {
   invalidatedInvitationLinks: Map<string, Set<string>>;
   access: Map<string, TeamAccessVerification>;
 };
+
+export function isClosingTeamAccess(verification?: TeamAccessVerification) {
+  return (
+    verification?.original.allowOpenInvite === true &&
+    !verification.draft.allowOpenInvite
+  );
+}
+
+export function invalidateTeamInvitation(
+  links: Map<string, Set<string>>,
+  teamId: string,
+  previous: string,
+) {
+  const invalidated = links.get(teamId);
+  if (invalidated) invalidated.add(previous);
+  else links.set(teamId, new Set([previous]));
+}
 
 export function emptyTeamSettingsVerifications(): TeamSettingsVerifications {
   return {

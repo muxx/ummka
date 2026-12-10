@@ -16,10 +16,12 @@ import {
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type {
-  TeamAccessVerification,
-  TeamIconVerification,
-  TeamInviteVerification,
+import {
+  invalidateTeamInvitation,
+  isClosingTeamAccess,
+  type TeamAccessVerification,
+  type TeamIconVerification,
+  type TeamInviteVerification,
 } from "../entry/team-settings-verifications.ts";
 import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
@@ -127,6 +129,8 @@ export function TeamProfileDialog({
   const [rotationWorking, setRotationWorking] = useState(false);
   const [accessWorking, setAccessWorking] = useState(false);
   const [linkRevision, setLinkRevision] = useState(0);
+  const invitation = useRef<string>(undefined);
+  const accessClosure = isClosingTeamAccess(access?.verifications.get(teamId));
   const teamActionWorking = iconWorking || rotationWorking || accessWorking;
   const locked = !allowed || unavailable;
   const profileBlocked = locked || !online || working !== null;
@@ -558,7 +562,11 @@ export function TeamProfileDialog({
               language={language}
               online={online}
               blocked={frozen || iconWorking || accessWorking}
+              accessClosure={accessClosure}
               scrollArea={fields}
+              onObservedLink={(link) => {
+                invitation.current = link;
+              }}
               onWorking={setRotationWorking}
               sessionIssue={sessionIssue}
             />
@@ -570,9 +578,21 @@ export function TeamProfileDialog({
               language={language}
               online={online}
               blocked={frozen || iconWorking || rotationWorking}
+              closingBlocked={
+                inviteRotation?.verifications.has(teamId) === true
+              }
               scrollArea={fields}
               onWorking={setAccessWorking}
-              linkChanged={() => setLinkRevision((revision) => revision + 1)}
+              observedInvitation={() => invitation.current}
+              linkChanged={(previous) => {
+                if (previous && inviteRotation)
+                  invalidateTeamInvitation(
+                    inviteRotation.invalidatedLinks,
+                    teamId,
+                    previous,
+                  );
+                setLinkRevision((revision) => revision + 1);
+              }}
               sessionIssue={sessionIssue}
             />
           )}

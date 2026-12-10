@@ -13,6 +13,7 @@ export const teamInviteRotationCopy = {
     denied: "You don’t have permission to change this team’s invitation link.",
     readFailed: "Couldn’t check the invitation link.",
     unknown: "No reply. Check whether the invitation link changed.",
+    checkAccess: "Check team access to see the invitation link.",
     offline: "Connect to the internet to check the invitation link.",
     confirmTitle: "Regenerate the invitation link?",
     confirmNote:
@@ -34,6 +35,7 @@ export const teamInviteRotationCopy = {
     denied: "У вас нет права менять ссылку-приглашение этой команды.",
     readFailed: "Не удалось проверить ссылку.",
     unknown: "Нет ответа. Проверьте, изменилась ли ссылка.",
+    checkAccess: "Сначала проверьте доступ команды.",
     offline: "Подключитесь к сети, чтобы проверить ссылку.",
     confirmTitle: "Перевыпустить ссылку?",
     confirmNote:

@@ -29,7 +29,10 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
-import type { TeamSettingsVerifications } from "../entry/team-settings-verifications.ts";
+import {
+  isClosingTeamAccess,
+  type TeamSettingsVerifications,
+} from "../entry/team-settings-verifications.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
@@ -652,6 +655,9 @@ export function ChannelsWorkspace({
   const unverifiedInvitationUrl = teamVerifications.invitationLinks.get(
     team.id,
   )?.previous;
+  const accessClosure = isClosingTeamAccess(
+    teamVerifications.access.get(team.id),
+  );
   useLayoutEffect(() => {
     if (!directoryOpen && restoreDirectoryFocus.current) {
       restoreDirectoryFocus.current = false;
@@ -7052,6 +7058,7 @@ export function ChannelsWorkspace({
           language={language}
           allowed={canInvite}
           online={online}
+          accessClosure={accessClosure}
           invalidatedUrls={invalidatedInvitationUrls}
           unverifiedUrl={unverifiedInvitationUrl}
           opener={accountOverlay.opener}
@@ -7070,6 +7077,7 @@ export function ChannelsWorkspace({
           allowed={canAddTeamMember}
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
+          accessClosure={accessClosure}
           invalidatedUrls={invalidatedInvitationUrls}
           unverifiedUrl={unverifiedInvitationUrl}
           emailAllowed={canInviteByEmail}
