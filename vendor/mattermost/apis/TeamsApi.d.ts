@@ -56,9 +56,16 @@ export interface PatchTeamOperationRequest {
     teamId: string;
     patchTeamRequest: PatchTeamRequest;
 }
+export interface RemoveTeamIconRequest {
+    teamId: string;
+}
 export interface RemoveTeamMemberRequest {
     teamId: string;
     userId: string;
+}
+export interface SetTeamIconRequest {
+    teamId: string;
+    image: Blob;
 }
 export interface UpdateTeamMemberSchemeRolesOperationRequest {
     teamId: string;
@@ -102,9 +109,15 @@ export declare class TeamsApi extends runtime.BaseAPI {
     patchTeamRequestOpts(requestParameters: PatchTeamOperationRequest): Promise<runtime.RequestOpts>;
     patchTeamRaw(requestParameters: PatchTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Team>>;
     patchTeam(requestParameters: PatchTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Team>;
+    removeTeamIconRequestOpts(requestParameters: RemoveTeamIconRequest): Promise<runtime.RequestOpts>;
+    removeTeamIconRaw(requestParameters: RemoveTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
+    removeTeamIcon(requestParameters: RemoveTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
     removeTeamMemberRequestOpts(requestParameters: RemoveTeamMemberRequest): Promise<runtime.RequestOpts>;
     removeTeamMemberRaw(requestParameters: RemoveTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     removeTeamMember(requestParameters: RemoveTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
+    setTeamIconRequestOpts(requestParameters: SetTeamIconRequest): Promise<runtime.RequestOpts>;
+    setTeamIconRaw(requestParameters: SetTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
+    setTeamIcon(requestParameters: SetTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
     updateTeamMemberSchemeRolesRequestOpts(requestParameters: UpdateTeamMemberSchemeRolesOperationRequest): Promise<runtime.RequestOpts>;
     updateTeamMemberSchemeRolesRaw(requestParameters: UpdateTeamMemberSchemeRolesOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     updateTeamMemberSchemeRoles(requestParameters: UpdateTeamMemberSchemeRolesOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;

@@ -437,6 +437,12 @@ teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRe
 teams.getTeamIcon({});
 // @ts-expect-error Icon versions are millisecond numbers.
 teams.getTeamIcon({ teamId: "team", u: "1577934245000" });
+(await teams.setTeamIcon({ teamId: "team", image: new Blob() })).status satisfies string | undefined;
+(await teams.removeTeamIcon({ teamId: "team" })).status satisfies string | undefined;
+// @ts-expect-error Uploads require an image.
+teams.setTeamIcon({ teamId: "team" });
+// @ts-expect-error Removal has no request body.
+teams.removeTeamIcon({ teamId: "team", image: new Blob() });
 (await teams.addTeamMember({teamId: "team", addTeamMemberRequest: {teamId: "team", userId: "user"}})).teamId satisfies string | undefined;
 (await teams.removeTeamMember({teamId: "team", userId: "user"})).status satisfies string | undefined;
 const addTeamMembers = {teamId: "team", addTeamMemberRequest: [{teamId: "team", userId: "user"}]};

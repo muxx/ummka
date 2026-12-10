@@ -95,14 +95,18 @@ impl From<TransportError> for FileUploadError {
 
 #[derive(Deserialize)]
 struct Route<'a> {
+    id: &'a str,
     method: &'a str,
     path: &'a str,
 }
-static ROUTE: LazyLock<[Route<'static>; 1]> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
+static ROUTE: LazyLock<Route<'static>> = LazyLock::new(|| {
+    serde_json::from_str::<Vec<Route<'static>>>(include_str!(
         "../../../contracts/mattermost/native-uploads.json"
     ))
     .expect("verified native upload contract")
+    .into_iter()
+    .find(|route| route.id == "UploadFile")
+    .expect("verified attachment upload route")
 });
 
 pub(crate) fn file_name(name: &str) -> bool {
@@ -201,19 +205,18 @@ impl RestConnection {
             .text("channel_id", file.channel_id.to_owned())
             .text("client_ids", client_id.clone())
             .part("files", part);
-        let route = &ROUTE[0];
         let mut url = self.base.clone();
         url.path_segments_mut()
             .expect("canonical installation")
             .pop_if_empty()
-            .extend(route.path.trim_start_matches('/').split('/'));
+            .extend(ROUTE.path.trim_start_matches('/').split('/'));
         if file.purpose == UploadPurpose::Bookmark {
             url.query_pairs_mut().append_pair("bookmark", "true");
         }
         let mut request = self
             .http
             .prepare(Request::new(
-                route.method.parse().expect("verified upload method"),
+                ROUTE.method.parse().expect("verified upload method"),
                 url,
             ))
             .multipart(form)
