@@ -31,7 +31,11 @@ import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import { startFixture } from "./fixture.ts";
 import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
-import { dockSnapshotVisits, respondToWorkspace } from "./workspace.ts";
+import {
+  dockSnapshotVisits,
+  releaseThreadTotalsVisit,
+  respondToWorkspace,
+} from "./workspace.ts";
 
 test("the signed WebView fixture distinguishes ID omission from exact refusal", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ummka-fixture-profile-batches-"));
@@ -301,7 +305,7 @@ test("the native system-link fixture binds the signed named channel and its exac
     assert.equal((await fetch(nameRoute, { headers })).status, 400);
 });
 
-test("the thread inbox serves exact signed channel and member reads for the Dock", async (t) => {
+test("the inbox window serves signed memberships and the created channel’s history", async (t) => {
   const unexpected = async () => {
     throw Error("Unexpected native input");
   };
@@ -315,11 +319,16 @@ test("the thread inbox serves exact signed channel and member reads for the Dock
   );
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (!(await serve(req, res, url))) res.writeHead(404).end();
+    try {
+      if (!(await serve(req, res, url))) res.writeHead(404).end();
+    } catch (error) {
+      res.writeHead(400).end(String(error));
+    }
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/inbox-window/api/v4`;
+  const basePath = `http://127.0.0.1:${(server.address() as AddressInfo).port}/inbox-window`;
+  const base = `${basePath}/api/v4`;
   const init = { headers: { Authorization: "Bearer fixture-browser-action" } };
   const id = "c".repeat(26);
   assert.equal(
@@ -331,6 +340,51 @@ test("the thread inbox serves exact signed channel and member reads for the Dock
   ).json();
   assert.equal(member.channel_id, id);
   assert.equal(member.user_id, "f".repeat(26));
+
+  const team = "Team0123456789012345678901";
+  const created = await fetch(`${base}/channels`, {
+    ...init,
+    method: "POST",
+    body: JSON.stringify({
+      team_id: team,
+      type: "P",
+      name: "release-rehearsal-2",
+      display_name: "Release rehearsal",
+      header: "Weekly status",
+      purpose: "Release team",
+    }),
+  });
+  assert.equal(created.status, 201);
+  const channel = (await created.json()).id;
+  const api = new Configuration({
+    basePath,
+    accessToken: "fixture-browser-action",
+  });
+  await loadTeamDirectory(api, member.user_id, team);
+  assert.equal(
+    (await fetch(`${base}/system/ping?step=directory-create-release`)).status,
+    204,
+  );
+  await loadTeamDirectory(api, member.user_id, team);
+  const posts = `${base}/channels/${channel}/posts`;
+  const delta = (since: number) =>
+    fetch(
+      `${posts}?since=${since}&skipFetchThreads=true&collapsedThreads=false&collapsedThreadsExtended=false`,
+      init,
+    );
+  const head = await fetch(
+    `${posts}?page=0&per_page=60&skipFetchThreads=false&collapsedThreads=true&collapsedThreadsExtended=false`,
+    init,
+  );
+  assert.equal(head.status, 200);
+  const latest = await head.json();
+  assert.equal(latest.order.length, 1);
+  const before = await delta(562);
+  assert.equal(before.status, 200);
+  assert.deepEqual(await before.json(), latest);
+  const at = await delta(563);
+  assert.equal(at.status, 200);
+  assert.deepEqual(await at.json(), { ...latest, order: [], posts: {} });
 });
 
 test("the Dock can read the other team advertised by the workspace Back fixture", async (t) => {
@@ -365,5 +419,17 @@ test("the Dock can read the other team advertised by the workspace Back fixture"
   assert.deepEqual(
     visits.sort(),
     [...dockSnapshotVisits, "background-thread-totals"].sort(),
+  );
+  const release = "b".repeat(26);
+  await loadTeamDirectory(api, who, release);
+  assert.equal(
+    visits.filter((name) => name === releaseThreadTotalsVisit).length,
+    1,
+  );
+  assert.equal(
+    visits.filter(
+      (name) => name === `browser-entry-users/me/teams/${release}/channels`,
+    ).length,
+    2,
   );
 });

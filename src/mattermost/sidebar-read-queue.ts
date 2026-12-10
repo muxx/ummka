@@ -76,10 +76,68 @@ export function createDirectoryReadQueue(foreground: "ordered" | "concurrent") {
   return { action, passive, reserve };
 }
 
-const accounts = new WeakMap<
-  AbortSignal,
-  Map<string, ReturnType<typeof createDirectoryReadQueue>>
+// Both foreground actions and directory reconciliation can interrupt history.
+// Within that group, actions still interrupt a refocus or event-driven read.
+function accountDirectoryQueue(foreground: "ordered" | "concurrent") {
+  const directory = createDirectoryReadQueue(foreground);
+  const history = createDirectoryReadQueue("concurrent");
+  function directoryTurn(method: "action" | "passive") {
+    return <T>(
+      signal: AbortSignal,
+      read: (active: AbortSignal) => Promise<T>,
+    ) => history.action(signal, (active) => directory[method](active, read));
+  }
+  return {
+    action: directoryTurn("action"),
+    passive: directoryTurn("passive"),
+    background: history.passive,
+    reserve: directory.reserve,
+  };
+}
+
+type DirectoryQueue = ReturnType<typeof accountDirectoryQueue>;
+type TeamQueues = Map<string, DirectoryQueue>;
+const accounts = new WeakMap<AbortSignal, TeamQueues>();
+const connections = new Map<
+  string,
+  {
+    teams: TeamQueues;
+    roster: DirectoryQueue;
+    count: number;
+  }
 >();
+
+// The history observer and the workspace can use separate native handles for
+// the same SQLite account. They must order their signed directory reads together.
+export function bindAccountDirectoryReads(
+  server: string,
+  user: string,
+  lifetime: AbortSignal,
+) {
+  lifetime.throwIfAborted();
+  const key = JSON.stringify([server, user]);
+  let scope = connections.get(key);
+  if (!scope) {
+    scope = {
+      teams: new Map(),
+      roster: accountDirectoryQueue("concurrent"),
+      count: 0,
+    };
+    connections.set(key, scope);
+  }
+  scope.count++;
+  accounts.set(lifetime, scope.teams);
+  const bound = scope;
+  lifetime.addEventListener(
+    "abort",
+    () => {
+      accounts.delete(lifetime);
+      if (--bound.count === 0) connections.delete(key);
+    },
+    { once: true },
+  );
+  return scope.roster;
+}
 
 export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
   let teams = accounts.get(lifetime);
@@ -89,7 +147,7 @@ export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
   }
   let reads = teams.get(team);
   if (!reads) {
-    reads = createDirectoryReadQueue("ordered");
+    reads = accountDirectoryQueue("ordered");
     teams.set(team, reads);
   }
   return reads;

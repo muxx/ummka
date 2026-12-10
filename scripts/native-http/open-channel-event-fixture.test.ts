@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createServer } from "node:http";
-import { type AddressInfo, connect } from "node:net";
+import { createServer, IncomingMessage } from "node:http";
+import { type AddressInfo, connect, Socket } from "node:net";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { readThreadPage } from "../../src/mattermost/thread-page.ts";
 import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
@@ -244,4 +245,86 @@ test("the minimized workspace serves the ordinary latest-first reply window", as
     [118],
   );
   assert.equal(down.next, null);
+});
+
+test("the foreground event fixture separates REST startup from the fresh socket sweep", async (t) => {
+  const fixture = openChannelEventFixture();
+  const writes: Buffer[] = [];
+  let writesAtDelta: number | undefined;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.searchParams.has("since")) writesAtDelta = writes.length;
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  const path = "/team/chat/secondary/api/v4";
+  const socket = new PassThrough();
+  const req = new IncomingMessage(new Socket());
+  socket.on("data", (chunk: Buffer) => writes.push(chunk));
+  t.after(() => {
+    socket.destroy();
+    req.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+  await fixture.control("event-window-begin");
+  req.url = `${path}/websocket`;
+  req.headers = {
+    authorization: "Bearer fixture-second-session",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  };
+  assert(fixture.upgrade(req, socket));
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].toString(), /^HTTP\/1\.1 101.*\r\n\r\n$/s);
+  const response = await fetch(
+    `http://127.0.0.1:${port}${path}/channels/${"j".repeat(26)}/posts?since=1`,
+    { headers: { Authorization: "Bearer fixture-second-session" } },
+  );
+  assert.equal(response.status, 200);
+  await response.json();
+  assert.equal(writesAtDelta, 1);
+  assert.equal(writes.length, 2);
+  assert.match(writes[1].toString(), /"event":"hello"/);
+});
+
+test("the unread head injects a 503 only after an Android Activity driver attaches", async (t) => {
+  let driver: ((visible: boolean) => Promise<void>) | undefined;
+  const fixture = openChannelEventFixture(() => driver);
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const head = () =>
+    fetch(
+      `http://127.0.0.1:${port}/team/chat/secondary/api/v4/channels/${"c".repeat(26)}/posts?collapsedThreads=false`,
+      {
+        headers: { Authorization: "Bearer fixture-second-session" },
+        signal: AbortSignal.timeout(2000),
+      },
+    );
+  for (const android of [false, true]) {
+    if (android) driver = async () => {};
+    await fixture.control("event-window-unread");
+    const held = fixture.control("event-window-unread-own");
+    if (android) {
+      const first = await head();
+      assert.equal(first.status, 503);
+      await first.json();
+    }
+    const accepted = head();
+    await held;
+    await fixture.control("event-window-unread-batch");
+    const response = await accepted;
+    assert.equal(response.status, 200);
+    await response.json();
+  }
 });

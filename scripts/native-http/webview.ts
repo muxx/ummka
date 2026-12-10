@@ -78,7 +78,7 @@ import { respondToThreadRead } from "./thread-read-state.ts";
 import { windowEventsFixture } from "./window-events.ts";
 import {
   dockSnapshotVisits,
-  releaseChannelsVisit,
+  releaseThreadTotalsVisit,
   respondToWorkspace,
   type WorkspaceFixtureState,
 } from "./workspace.ts";
@@ -988,10 +988,7 @@ export function webviewServers(
   }
   let pendingJoinRequest = false;
   let foregroundAndroid: AndroidForeground | undefined;
-  const eventWindow = openChannelEventFixture(async (visible) => {
-    assert(foregroundAndroid, "Missing Android Activity driver");
-    await foregroundAndroid(visible);
-  });
+  const eventWindow = openChannelEventFixture(() => foregroundAndroid);
   const originalRestartRequests: string[] = [];
   const originalRestartFile =
     "/original-restart/api/v4/files/CacheRestart01234567890123";
@@ -5376,8 +5373,9 @@ export function webviewServers(
       ];
       expected.push(...restoredDirectory, ...restoredDirectory);
       if (platform === "macos") {
-        // The Dock reads both team directories on each full snapshot, independently of navigation.
-        const snapshots = count(visits, releaseChannelsVisit);
+        // Both the Dock and background history read the Release team directory.
+        // Only a Dock snapshot requests its signed totalsOnly thread count.
+        const snapshots = count(visits, releaseThreadTotalsVisit);
         assert(
           snapshots > 0,
           "The Dock must include the unselected Release team",

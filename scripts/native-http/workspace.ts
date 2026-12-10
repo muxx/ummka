@@ -22,12 +22,13 @@ import {
 import { truncateStatusAcknowledgement } from "./own-status-write.ts";
 
 const releaseTeam = `browser-entry-users/me/teams/${"b".repeat(26)}`;
-export const releaseChannelsVisit = `${releaseTeam}/channels`;
+const releaseChannelsVisit = `${releaseTeam}/channels`;
+export const releaseThreadTotalsVisit = `${releaseTeam}/threads`;
 export const dockSnapshotVisits = [
   releaseChannelsVisit,
   `${releaseChannelsVisit}/members`,
   `${releaseChannelsVisit}/categories`,
-  `${releaseTeam}/threads`,
+  releaseThreadTotalsVisit,
   "browser-entry-users/me/preferences",
   "browser-entry-users/me/teams",
   "browser-entry-users/me/teams/members",
@@ -117,6 +118,35 @@ function latest(url: URL) {
   });
   assert.equal(url.searchParams.size, 5);
 }
+type FixtureChannelPage = {
+  order: string[];
+  posts: Record<string, { update_at: number; [key: string]: unknown }>;
+  [key: string]: unknown;
+};
+
+export function fixtureChannelPosts(url: URL, page: FixtureChannelPage) {
+  const since = url.searchParams.get("since");
+  if (since === null) {
+    latest(url);
+    return page;
+  }
+  assert.match(since, /^[1-9][0-9]*$/u);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    since,
+    skipFetchThreads: "true",
+    collapsedThreads: "false",
+    collapsedThreadsExtended: "false",
+  });
+  const order = page.order.filter(
+    (id) => page.posts[id].update_at > Number(since),
+  );
+  return {
+    ...page,
+    order,
+    posts: Object.fromEntries(order.map((id) => [id, page.posts[id]])),
+  };
+}
+
 function postList(
   channelId: string,
   userId: string,
@@ -1237,36 +1267,10 @@ export async function respondToWorkspace(
   assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
   assert.equal(req.headers.cookie, undefined);
   assert.equal(req.method, post ? "POST" : "GET");
-  function channelPage(
-    page: {
-      order: string[];
-      posts: Record<string, { update_at: number; [key: string]: unknown }>;
-      [key: string]: unknown;
-    },
-    label: string,
-  ) {
-    const since = url.searchParams.get("since");
-    if (since === null) {
-      latest(url);
-      return json(page, label);
-    }
-    assert.match(since, /^[1-9][0-9]*$/u);
-    assert.deepEqual(Object.fromEntries(url.searchParams), {
-      since,
-      skipFetchThreads: "true",
-      collapsedThreads: "false",
-      collapsedThreadsExtended: "false",
-    });
-    const order = page.order.filter(
-      (id) => page.posts[id].update_at > Number(since),
-    );
+  function channelPage(page: FixtureChannelPage, label: string) {
     return json(
-      {
-        ...page,
-        order,
-        posts: Object.fromEntries(order.map((id) => [id, page.posts[id]])),
-      },
-      "account-channel-delta",
+      fixtureChannelPosts(url, page),
+      url.searchParams.has("since") ? "account-channel-delta" : label,
     );
   }
   if (emptyRoomPosts || (groupPosts && systemLinks))

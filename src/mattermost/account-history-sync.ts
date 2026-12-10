@@ -27,6 +27,10 @@ type Catalog = {
   channels: Map<string, string>;
   threads: Map<string, ThreadHistoryAddress>;
 };
+type MembershipProbe = { signal: AbortSignal; accepted?: string };
+function rateLimitedResponse(error: unknown) {
+  return error instanceof ResponseError && error.response.status === 429;
+}
 type Work = HistoryPostAddress & { revision: string };
 type Boundary = {
   updated: number;
@@ -61,6 +65,11 @@ type Store = {
 };
 type Owner = {
   catalog(signal: AbortSignal): Promise<Catalog>;
+  isMember(
+    teamId: string,
+    channelId: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
   confirmAbsent(
     teamId: string,
     channelId: string,
@@ -106,6 +115,7 @@ export function accountHistorySync(
   let catalog: Catalog | undefined;
   let catalogRevision = 0;
   let journalQueued = false;
+  let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -390,15 +400,100 @@ export function accountHistorySync(
         .catch(() => {});
     }
   }
+  // The directory can be waiting for a visible sidebar on a different team.
+  // Keep one journal reader and recheck each prior membership before serving it.
+  async function readCatalogWithJournal(
+    signal: AbortSignal,
+    previous: Catalog,
+    readJournal: (active: AbortSignal, probe: MembershipProbe) => Promise<void>,
+  ) {
+    const controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    const request = owner.catalog(active);
+    const checking = new AbortController();
+    const probe: MembershipProbe = {
+      signal: AbortSignal.any([signal, checking.signal]),
+    };
+    const accepted = new AbortController();
+    const reading = AbortSignal.any([signal, accepted.signal]);
+    let resume: (() => void) | undefined;
+    const notify = () => resume?.();
+    function finish(next?: Catalog) {
+      if (
+        !next ||
+        next.collapsed !== previous.collapsed ||
+        (probe.accepted && !next.channels.has(probe.accepted))
+      )
+        accepted.abort();
+      checking.abort();
+      notify();
+    }
+    void request.then(finish, () => finish());
+    notifyCatalogWait = notify;
+    signal.addEventListener("abort", notify, { once: true });
+    try {
+      while (!checking.signal.aborted) {
+        signal.throwIfAborted();
+        if (journalQueued) await readJournal(reading, probe);
+        signal.throwIfAborted();
+        if (!checking.signal.aborted && !journalQueued)
+          await new Promise<void>((resolve) => {
+            resume = resolve;
+          });
+      }
+      return await request;
+    } catch (error) {
+      // The completed catalog owns the next pass over any unfinished rows.
+      if (
+        checking.signal.aborted &&
+        !signal.aborted &&
+        (error === probe.signal.reason || error === reading.reason)
+      )
+        return await request;
+      throw error;
+    } finally {
+      if (!checking.signal.aborted) controller.abort();
+      notifyCatalogWait = undefined;
+      signal.removeEventListener("abort", notify);
+    }
+  }
+  async function confirmJournalMembership(
+    team: string,
+    channel: string,
+    signal: AbortSignal,
+  ) {
+    try {
+      // The signed transport cancels a held request. Await its own result so a
+      // rate limit already received by the generated client reaches the scheduler.
+      return await owner.isMember(team, channel, signal);
+    } catch (error) {
+      if (rateLimitedResponse(error)) throw error;
+      signal.throwIfAborted();
+      const teamRefused =
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status);
+      if (!teamRefused && !temporaryHistoryFailure(error)) throw error;
+      if (error instanceof ResponseError) void releaseErrorBody(error);
+      return false;
+    }
+  }
   async function drain(signal: AbortSignal) {
     while (requested) {
       signal.throwIfAborted();
       requested = false;
       const checking = recover;
       recover = false;
+      let failure: { cause: unknown } | undefined;
+      const deferredChannels = new Set<string>();
+      const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
-        const state = await owner.catalog(signal);
+        const previous = catalog;
+        const state = previous
+          ? await readCatalogWithJournal(signal, previous, (active, probe) =>
+              drainJournal(previous, active, probe),
+            )
+          : await owner.catalog(signal);
         signal.throwIfAborted();
         if (revision !== catalogRevision) continue;
         if (catalog && state.collapsed) {
@@ -443,13 +538,17 @@ export function accountHistorySync(
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
       }
-      let failure: { cause: unknown } | undefined;
-      const deferredChannels = new Set<string>();
-      async function drainJournal() {
+      async function drainJournal(
+        state: Catalog,
+        signal: AbortSignal,
+        probe?: MembershipProbe,
+      ) {
+        const skipped = probe ? awaitingCatalog : deferredChannels;
         journalQueued = false;
         for (;;) {
           signal.throwIfAborted();
-          const pending = await store.pending([...deferredChannels]);
+          const pending = await store.pending([...skipped]);
+          signal.throwIfAborted();
           if (!pending.length) break;
           const channels = new Map<string, Work[]>();
           for (const row of pending) {
@@ -459,10 +558,30 @@ export function accountHistorySync(
           }
           for (const [channelId, rows] of channels) {
             try {
+              if (probe) {
+                if (probe.signal.aborted) return;
+                probe.accepted = undefined;
+                const team = state.channels.get(channelId);
+                if (
+                  !team ||
+                  !(await confirmJournalMembership(
+                    team,
+                    channelId,
+                    probe.signal,
+                  ))
+                ) {
+                  skipped.add(channelId);
+                  continue;
+                }
+                if (probe.signal.aborted) return;
+                probe.accepted = channelId;
+                signal.throwIfAborted();
+              }
               if (state.channels.has(channelId)) {
                 const written = await owner.post(channelId, rows, signal);
                 signal.throwIfAborted();
                 await registration;
+                signal.throwIfAborted();
                 let head: { collapsed: boolean; cutoff?: number } | undefined;
                 if (
                   state.channels.has(channelId) &&
@@ -511,6 +630,7 @@ export function accountHistorySync(
                     journalHead = undefined;
                   }
                 }
+                signal.throwIfAborted();
                 receipts.commit(rows, { ...written, head });
                 for (const id of new Set(
                   rows.map((r) => r.rootId ?? r.postId),
@@ -519,8 +639,10 @@ export function accountHistorySync(
                   if (
                     a &&
                     !rows.some((r) => r.postId === id && r.kind === "deleted")
-                  )
-                    prepare(a);
+                  ) {
+                    if (probe) refreshRoots.add(id);
+                    else prepare(a);
+                  }
                 }
               } else {
                 await registration;
@@ -534,12 +656,11 @@ export function accountHistorySync(
               signal.throwIfAborted();
               for (const row of rows) await store.finish(row);
             } catch (error) {
+              if (rateLimitedResponse(error)) throw error;
               signal.throwIfAborted();
-              if (
-                error instanceof ResponseError &&
-                error.response.status === 429
-              )
-                throw error;
+              if (probe?.signal.aborted && error === probe.signal.reason)
+                return;
+              skipped.add(channelId);
               deferredChannels.add(channelId);
               if (error instanceof ResponseError) void releaseErrorBody(error);
               failure ??= { cause: error };
@@ -547,9 +668,9 @@ export function accountHistorySync(
           }
         }
       }
-      await drainJournal();
+      await drainJournal(state, signal);
       async function yieldToJournal() {
-        if (journalQueued) await drainJournal();
+        if (journalQueued) await drainJournal(state, signal);
       }
       if (checking) {
         for (const channelId of state.channels.keys()) {
@@ -762,6 +883,7 @@ export function accountHistorySync(
         registration = saving.catch(() => {});
         await saving;
         journalQueued = true;
+        notifyCatalogWait?.();
         for (const r of changes)
           if (r.kind === "deleted" && !r.rootId) {
             interruptedVisits.delete(r.postId);

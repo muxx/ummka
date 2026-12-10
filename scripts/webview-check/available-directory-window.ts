@@ -7,7 +7,10 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 
-import { formerDirectoryChannel } from "./directory-departure.ts";
+import {
+  formerDirectoryChannel,
+  seedDirectoryDeparture,
+} from "./directory-departure.ts";
 
 export async function checkAvailableDirectoryWindow(
   host: HTMLElement,
@@ -27,6 +30,7 @@ async function checkDirectoryForAccount(
   port: string,
   account: Awaited<ReturnType<typeof openAccountRestConnection>>,
 ) {
+  await seedDirectoryDeparture(account);
   const channelId = formerDirectoryChannel;
   const before = await account.readDraft({ channelId });
   if (

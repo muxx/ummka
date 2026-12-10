@@ -1,4 +1,5 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   act,
   cleanup,
@@ -33,6 +34,7 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { accountEventConnections } from "../mattermost/account-event-connections.ts";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
+import * as historySync from "../mattermost/account-history-sync.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
@@ -51,11 +53,13 @@ import type {
   DraftLocation,
 } from "../mattermost/native-rest.ts";
 import * as accountRest from "../mattermost/native-rest.ts";
+import * as navigationData from "../mattermost/navigation-data.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
+import { bindAccountDirectoryReads } from "../mattermost/sidebar-read-queue.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import {
   channelReadReceipt,
@@ -6189,6 +6193,106 @@ test("global search returns to the same directory filter before leaving the cata
   );
   expect(draft.value).toBe("My pending message");
 });
+
+test.each([
+  ["mount", "history"],
+  ["mount", "workspace"],
+  ["refocus", "history"],
+] as const)(
+  "a team's sidebar takes priority across account handles on %s when %s starts first",
+  async (entry, first) => {
+    const server = "https://sidebar-order.example.test";
+    const view = mount(false, false);
+    bindAccountDirectoryReads(server, userId, view.lifetime);
+    const held = deferred<void>();
+    const started = deferred<void>();
+    const visible = deferred<boolean>();
+    const createSync = vi.spyOn(historySync, "accountHistorySync");
+    mockIPC(async (op) => {
+      switch (op) {
+        case "open_rest_connection":
+        case "begin_sidebar_load":
+          return 17;
+        case "read_joined_teams":
+          return { teams: [team] };
+        case "read_workspace_settings":
+          return { preferences: {}, server: { collapsedThreads: "disabled" } };
+        case "read_team_sidebar":
+          return { data: { channels: [], categories: [] } };
+        case "store_team_sidebar":
+          return true;
+      }
+    });
+    onTestFinished(clearMocks);
+    const observer = await accountRest.openAccountRestConnection(
+      server,
+      userId,
+    );
+    vi.spyOn(observer, "refreshJoinedTeams").mockResolvedValue(true);
+    const load = vi.spyOn(navigationData, "loadTeamDirectory");
+    let backgroundSignal: AbortSignal | undefined;
+    load.mockImplementation(async (_config, _user, teamId, signal) => {
+      if (!backgroundSignal) {
+        backgroundSignal = signal;
+        started.resolve();
+        await held.promise;
+      }
+      return { teamId, channels: [], categories: [] };
+    });
+    const catalog = () =>
+      createSync.mock.calls[0][1].catalog(observer.lifetime);
+    if (entry === "refocus") {
+      view.refreshTeamSidebar.mockResolvedValueOnce(true);
+      await act(async () => view.setOnline(true));
+      await waitFor(() =>
+        expect(view.refreshTeamSidebar).toHaveBeenCalledOnce(),
+      );
+      view.refreshTeamSidebar.mockClear();
+    }
+    view.refreshTeamSidebar.mockReturnValueOnce(visible.promise);
+    let sweep: ReturnType<typeof catalog> | undefined;
+    try {
+      if (first === "history") {
+        sweep = catalog();
+        await started.promise;
+      }
+      if (entry === "mount") await act(async () => view.setOnline(true));
+      else {
+        const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        fireEvent(window, new Event("blur"));
+        focus.mockReturnValue(true);
+        await act(async () => fireEvent(window, new Event("focus")));
+      }
+      await waitFor(() =>
+        expect(view.refreshTeamSidebar).toHaveBeenCalledOnce(),
+      );
+      if (first === "history") {
+        expect(backgroundSignal?.aborted).toBe(true);
+      } else {
+        sweep = catalog();
+        await vi.waitFor(() =>
+          expect(observer.refreshJoinedTeams).toHaveBeenCalled(),
+        );
+      }
+      held.resolve();
+      await act(async () => {});
+      expect(load).toHaveBeenCalledTimes(first === "history" ? 1 : 0);
+      await act(async () => visible.resolve(true));
+      await sweep;
+      expect(observer.refreshJoinedTeams).toHaveBeenCalledWith(
+        observer.lifetime,
+        "background",
+      );
+      expect(load).toHaveBeenCalledTimes(first === "history" ? 2 : 1);
+    } finally {
+      visible.resolve(true);
+      held.resolve();
+      await observer.close();
+      await sweep?.catch(() => {});
+      view.retire();
+    }
+  },
+);
 
 function fixtureClipboard() {
   const writeText = vi
