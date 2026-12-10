@@ -289,3 +289,20 @@ test("keeps the readable profile after a write permission refusal", async () => 
       .value,
   ).toBe(original.description);
 });
+
+test("focuses the invalid description and attaches its hint before sending a write", async () => {
+  const { account, open } = show();
+  account.readTeamProfile.mockResolvedValueOnce(original);
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  fireEvent.change(description, { target: { value: "é".repeat(128) } });
+  fireEvent.click(save);
+  expect(document.activeElement).toBe(description);
+  expect(description.getAttribute("aria-invalid")).toBe("true");
+  const hint = document.getElementById(
+    description.getAttribute("aria-describedby") ?? "",
+  );
+  expect(hint?.textContent).toBe("The description is too long.");
+  expect(account.patchTeamProfile).not.toHaveBeenCalled();
+});

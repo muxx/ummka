@@ -34,6 +34,23 @@ type Pending =
   | { kind: "verify"; patch: TeamProfilePatch; refreshName?: true }
   | { kind: "refresh" };
 
+function revealInForm(body: HTMLElement, target: HTMLElement, start = target) {
+  const viewport = body.getBoundingClientRect();
+  const targetBounds = target.getBoundingClientRect();
+  // Keep the preceding field visible as space permits. A long message starts
+  // at the top of the scroll area so its first line can still be read.
+  const top = Math.min(
+    targetBounds.top,
+    Math.max(
+      start.getBoundingClientRect().top,
+      targetBounds.bottom - viewport.height,
+    ),
+  );
+  const bottom = Math.min(targetBounds.bottom, top + viewport.height);
+  if (top < viewport.top) body.scrollTop += top - viewport.top;
+  else if (bottom > viewport.bottom) body.scrollTop += bottom - viewport.bottom;
+}
+
 export function TeamProfileDialog({
   account,
   teamId,
@@ -61,6 +78,8 @@ export function TeamProfileDialog({
   const heading = useRef<HTMLHeadingElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
+  const fields = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -69,7 +88,7 @@ export function TeamProfileDialog({
   >(null);
   const [pending, setPending] = useState<Pending>();
   const [message, setMessage] = useState("");
-  const [issue, setIssue] = useState<Field>();
+  const [issue, setIssue] = useState<{ field: Field }>();
   const [unavailable, setUnavailable] = useState(false);
   const locked = !allowed || unavailable;
   const blocked = locked || !online || working !== null;
@@ -84,6 +103,27 @@ export function TeamProfileDialog({
   useLayoutEffect(() => {
     if (pending) submitButton.current?.focus({ preventScroll: true });
   }, [pending]);
+  useLayoutEffect(() => {
+    if (!issue || !fields.current) return;
+    const input =
+      issue.field === "displayName"
+        ? titleInput.current
+        : descriptionInput.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    const hintId = input.getAttribute("aria-describedby");
+    const hint = hintId && input.ownerDocument.getElementById(hintId);
+    if (hint) revealInForm(fields.current, hint, input);
+  }, [issue]);
+  useLayoutEffect(() => {
+    if (
+      !working &&
+      (message || unavailable) &&
+      fields.current &&
+      feedback.current
+    )
+      revealInForm(fields.current, feedback.current);
+  }, [message, unavailable, working]);
 
   function finish() {
     dialog.current?.close();
@@ -220,16 +260,14 @@ export function TeamProfileDialog({
     const nameChanged = displayName !== current.initial.displayName;
     const descriptionChanged = description !== current.initial.description;
     if (nameChanged && (!displayName || [...displayName].length > 64)) {
-      setIssue("displayName");
-      titleInput.current?.focus({ preventScroll: true });
+      setIssue({ field: "displayName" });
       return;
     }
     if (
       descriptionChanged &&
       new TextEncoder().encode(description).length > 255
     ) {
-      setIssue("description");
-      descriptionInput.current?.focus({ preventScroll: true });
+      setIssue({ field: "description" });
       return;
     }
     const patch: TeamProfilePatch = {
@@ -259,7 +297,7 @@ export function TeamProfileDialog({
 
   function change(field: Field, value: string) {
     if (!editor) return;
-    if (issue === field) setIssue(undefined);
+    if (issue?.field === field) setIssue(undefined);
     setEditor({ ...editor, draft: { ...editor.draft, [field]: value } });
   }
 
@@ -288,7 +326,7 @@ export function TeamProfileDialog({
           ? text.save
           : text.retry;
   const hint = (field: Field) =>
-    issue === field
+    issue?.field === field
       ? field === "displayName"
         ? text.nameInvalid
         : text.descriptionInvalid
@@ -326,7 +364,7 @@ export function TeamProfileDialog({
           submit();
         }}
       >
-        <div className="create-channel-fields">
+        <div ref={fields} className="create-channel-fields">
           <div>
             <label>
               {text.name}
@@ -334,7 +372,7 @@ export function TeamProfileDialog({
                 ref={titleInput}
                 value={editor?.draft.displayName ?? ""}
                 readOnly={frozen}
-                aria-invalid={issue === "displayName" || undefined}
+                aria-invalid={issue?.field === "displayName" || undefined}
                 aria-describedby={nameHint ? `${id}-name-hint` : undefined}
                 onChange={(event) => change("displayName", event.target.value)}
                 onKeyDown={(event) => {
@@ -356,7 +394,7 @@ export function TeamProfileDialog({
                 ref={descriptionInput}
                 value={editor?.draft.description ?? ""}
                 readOnly={frozen}
-                aria-invalid={issue === "description" || undefined}
+                aria-invalid={issue?.field === "description" || undefined}
                 aria-describedby={
                   descriptionHint ? `${id}-description-hint` : undefined
                 }
@@ -372,7 +410,7 @@ export function TeamProfileDialog({
               </span>
             )}
           </div>
-          <p role="status" className="create-channel-status">
+          <p ref={feedback} role="status" className="create-channel-status">
             <StableActionLabel
               labels={[
                 text.reading,

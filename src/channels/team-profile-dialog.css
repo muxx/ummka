@@ -1,6 +1,10 @@
+.team-profile-dialog .create-channel-fields {
+  grid-auto-rows: max-content;
+}
 .team-profile-dialog .create-channel-status {
   min-block-size: 2lh;
   margin: 0;
+  line-height: 1.4;
 }
 .team-profile-dialog .create-channel-status > .stable-action-label {
   display: grid;
