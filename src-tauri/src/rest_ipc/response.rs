@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signed_memberships_project_only_confirmed_errors() {
+    async fn signed_mutations_and_membership_reads_project_only_confirmed_errors() {
         let sessions = crate::sessions::AccountSessions::default();
         let base = "https://chat.example.test/team";
         let user = "u".repeat(26);
@@ -185,6 +185,7 @@ mod tests {
         let member = format!("{members}/{user}");
         let team = "t".repeat(26);
         let team_member = format!("{base}/api/v4/teams/{team}/members/{user}");
+        let team_profile = format!("{base}/api/v4/teams/{team}/patch");
         for (method, url, json, status, id) in [
             (
                 reqwest::Method::GET,
@@ -234,6 +235,20 @@ mod tests {
                 Some(serde_json::json!({"scheme_user": true, "scheme_admin": false})),
                 403,
                 "api.context.permissions.app_error",
+            ),
+            (
+                reqwest::Method::PUT,
+                team_profile.clone(),
+                Some(serde_json::json!({"display_name": "New name"})),
+                403,
+                "api.context.permissions.app_error",
+            ),
+            (
+                reqwest::Method::PUT,
+                team_profile,
+                Some(serde_json::json!({"description": ""})),
+                408,
+                "api.context.request_timeout.app_error",
             ),
         ] {
             let mut request = reqwest::Request::new(method, reqwest::Url::parse(&url).unwrap());

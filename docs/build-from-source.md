@@ -102,6 +102,8 @@ When changing an HTTP cache policy, exercise mixed-case directives, expiry with 
 
 The caller owns each signed native REST response body, including the body on a generated `ResponseError`. Read it to EOF, pass ownership to a caller that needs the payload, or cancel it before returning. When propagating only an HTTP refusal status, await `releaseErrorBody(error)` and rethrow the original error to preserve its status.
 
+For signed writes that use `mutationFailure` to tell a confirmed refusal from an unknown outcome, set `errorBody` to `confirmMutationRefusal` in the operation catalog. Test the signed native projection with a Mattermost 4xx body whose status matches HTTP and with bodies that omit the status or return a different one.
+
 A successful Mattermost ID batch can omit a restricted profile. The native batch writer commits the returned profiles. When reconciling data for a mounted profile, check an omitted ID through the ordered exact-profile lookup. A confirmed refusal withdraws the profile data. A failed request leaves visibility unknown.
 
 To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contract`. It selects operations from the pinned Mattermost 10.10.1 sources, applies the verified history corrections, compares the generated files and tests requests against a local HTTP server. The native connection checks each request against `contracts/mattermost/operations.json`. The verified document is written to `artifacts/mattermost-v10.10.1.openapi.json`. When updating the contract, run `make generate-bindings` with rsync installed and review the generated changes. [History corrections](../scripts/contract/history-corrections.ts)

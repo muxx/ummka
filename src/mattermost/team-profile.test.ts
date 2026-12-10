@@ -68,6 +68,12 @@ test("keeps a write without an exact response unconfirmed and reports a signed r
         { status: 403 },
       ),
     )
+    .mockResolvedValueOnce(
+      Response.json(
+        { id: "api.context.request_timeout.app_error" },
+        { status: 408 },
+      ),
+    )
     .mockResolvedValueOnce(new Response(null, { status: 401 }));
   await expect(
     patchTeamProfile(api, id, { displayName: "Name" }, signal),
@@ -77,8 +83,11 @@ test("keeps a write without an exact response unconfirmed and reports a signed r
   ).resolves.toMatchObject({ kind: "refused", refusal: { status: 403 } });
   await expect(
     patchTeamProfile(api, id, { displayName: "Name" }, signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  await expect(
+    patchTeamProfile(api, id, { displayName: "Name" }, signal),
   ).resolves.toEqual({ kind: "unauthorized" });
-  expect(fetchApi).toHaveBeenCalledTimes(3);
+  expect(fetchApi).toHaveBeenCalledTimes(4);
 });
 
 test("rejects empty or oversized writes and cancelled requests before dispatch", async () => {
