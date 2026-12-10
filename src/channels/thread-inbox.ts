@@ -16,13 +16,19 @@ import type {
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
+type ReadPreview = { id: string; through: number; verifiedEnd?: true };
+
 export function hasThreadReadPreview(
-  previews: readonly { id: string; through: number }[],
+  previews: readonly ReadPreview[],
   rootId: string,
   lastReplyAt: number,
 ) {
   return previews.some(
-    (preview) => preview.id === rootId && preview.through >= lastReplyAt,
+    (preview) =>
+      preview.id === rootId &&
+      (lastReplyAt > 0
+        ? preview.through >= lastReplyAt
+        : preview.verifiedEnd === true),
   );
 }
 
@@ -166,7 +172,7 @@ export function openThreadInbox(
   let showing = false;
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
-  let previewReads: readonly { id: string; through: number }[] = [];
+  let previewReads: readonly ReadPreview[] = [];
   // Absolute team counts also include threads outside the loaded list.
   const pendingCoverage = new Set<{ id: string; through: number }>();
   const confirmedCoverage = new Map<string, number>();
@@ -685,7 +691,6 @@ export function openThreadInbox(
     return request;
   }
   function refreshTotals() {
-    const order = ++pageReadOrder;
     return run("totals", async (signal) => {
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
@@ -702,7 +707,7 @@ export function openThreadInbox(
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
         confirmedCoverage.clear();
-        totalsOrder = order;
+        totalsOrder = ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
         if (
@@ -989,6 +994,7 @@ export function openThreadInbox(
     );
   }
   return {
+    currentMembership,
     hasCurrentMembership(row: Row) {
       const current = currentMembership(row.id);
       return Boolean(current && sameRead(current, row));
@@ -997,19 +1003,22 @@ export function openThreadInbox(
       const order = ++pageReadOrder;
       return (mark: Read) => observeMembership(mark, order);
     },
-    previewReadRow(id: string, through: number, knownUnread = false) {
-      if (closed) return;
+    previewReadRow(id: string, through: number, unreadAtVerifiedEnd = false) {
+      const membership = currentMembership(id);
+      if (closed || !membership) return;
       const row =
         pages[tab].rows?.find((row) => row.id === id) ??
         pages[tab === "unread" ? "followed" : "unread"].rows?.find(
           (row) => row.id === id,
         );
-      const preview = { id, through };
-      const membership = currentMembership(id);
+      const preview: ReadPreview = {
+        id,
+        through,
+        ...(unreadAtVerifiedEnd && { verifiedEnd: true }),
+      };
       if (
-        membership &&
         membership.unreadReplies > 0 &&
-        (row ? row.lastReplyAt <= through : knownUnread)
+        (row ? row.lastReplyAt <= through : unreadAtVerifiedEnd)
       )
         pendingCoverage.add(preview);
       previewReads = [...previewReads, preview];

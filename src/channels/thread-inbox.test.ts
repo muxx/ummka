@@ -1466,6 +1466,7 @@ test("a local confirmation reissues the remote refresh for an adjacent thread", 
 test("project one local read per covered unread thread and roll it back independently", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  await view.refreshTotals();
   await view.show("followed");
   const count = () => view.getSnapshot().totals.value?.totalUnreadThreads;
   const first = view.previewReadRow(a.id, a.lastReplyAt);
@@ -1488,6 +1489,7 @@ test("project one local read per covered unread thread and roll it back independ
 test("settling a partial read preserves the queued read for the same thread", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
   await view.show("followed");
   const held = deferred<typeof totals>();
   account.readFollowedThreadTotals.mockReturnValue(held.promise);
@@ -1504,6 +1506,39 @@ test("settling a partial read preserves the queued read for the same thread", as
   view.close();
 });
 
+test.each(["total", "page"])(
+  "overlapping refreshes require a fresh read mark when %s arrives first",
+  async (first) => {
+    const { account, view } = setup();
+    const totalRead = deferred<typeof totals>();
+    const rowRead = deferred<Page>();
+    account.readFollowedThreadTotals.mockReturnValueOnce(totalRead.promise);
+    account.readFollowedThreads.mockReturnValueOnce(rowRead.promise);
+    const showing = view.show("followed");
+    await vi.waitFor(() =>
+      expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+    );
+    if (first === "page") {
+      rowRead.resolve(page([a, b]));
+      await vi.waitFor(() =>
+        expect(view.getSnapshot().page.status).toBe("ready"),
+      );
+      totalRead.resolve({ ...totals, totalUnreadThreads: 1 });
+    } else {
+      totalRead.resolve({ ...totals, totalUnreadThreads: 1 });
+      await vi.waitFor(() =>
+        expect(view.getSnapshot().totals.status).toBe("ready"),
+      );
+      rowRead.resolve(page([a, b]));
+    }
+    await showing;
+    expect(view.previewReadRow(a.id, a.lastReplyAt)).toBeUndefined();
+    expect(view.getSnapshot().previewReads).toEqual([]);
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+    view.close();
+  },
+);
+
 test("a signed total excludes stale rows until their membership is checked", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a, b]));
@@ -1511,6 +1546,7 @@ test("a signed total excludes stale rows until their membership is checked", asy
     ...totals,
     totalUnreadThreads: 2,
   });
+  await view.refreshTotals();
   await view.show("followed");
   account.readFollowedThreadTotals.mockResolvedValue({
     ...totals,
@@ -1535,6 +1571,7 @@ test("a signed total excludes stale rows until their membership is checked", asy
 test("a confirmed preview keeps the projected total until a newer team count includes another thread", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
   await view.show("followed");
   const signed = deferred<typeof totals>();
   account.readFollowedThreadTotals.mockReturnValueOnce(signed.promise);
@@ -1577,6 +1614,7 @@ test("first team total arriving during a covering read waits for a new signed ba
 test("manual unread supersedes a confirmed decrement before new team totals arrive", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
   await view.show("followed");
   const held = deferred<typeof totals>();
   account.readFollowedThreadTotals.mockReturnValue(held.promise);
@@ -1602,6 +1640,7 @@ test("manual unread supersedes a confirmed decrement before new team totals arri
 test("a newer preview can cover the same root after a confirmed read", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
   await view.show("followed");
   const held = deferred<typeof totals>();
   account.readFollowedThreadTotals.mockReturnValue(held.promise);
@@ -1633,6 +1672,7 @@ test("a newer preview can cover the same root after a confirmed read", async () 
 test("a bulk verification with an overlapping read requires an accepted team total", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
   await view.show("followed");
   const finish = view.previewReadRow(a.id, a.lastReplyAt);
   account.readFollowedThreads.mockResolvedValue(page([]));
@@ -1651,6 +1691,7 @@ test("a bulk verification with an overlapping read requires an accepted team tot
 test("a team refresh crossing a pending read waits for reconciliation without subtracting twice", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  await view.refreshTotals();
   await view.show("followed");
   const finish = view.previewReadRow(a.id, a.lastReplyAt);
   const remaining = {
@@ -1718,6 +1759,7 @@ test.each(["confirmed", "cancelled", "deselected"] as const)(
     account.readFollowedThreads
       .mockResolvedValueOnce(page([c, a, b]))
       .mockResolvedValue(page([c, b]));
+    await view.refreshTotals();
     await view.show("unread");
     view.select(a.id);
     const finish = view.previewReadRow(a.id, a.lastReplyAt);
@@ -1769,6 +1811,7 @@ test.each(["followed", "unread"] as const)(
     account.readFollowedThreads
       .mockResolvedValueOnce(page([a]))
       .mockResolvedValue(page([remote]));
+    await view.refreshTotals();
     await view.show(tab);
     view.select(a.id);
     const finish = view.previewReadRow(a.id, a.lastReplyAt);

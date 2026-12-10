@@ -216,6 +216,24 @@ export function useThreadPaneRead(
       return window;
     };
     try {
+      // History can take longer than a team refresh. Keep the opening scroll
+      // boundary, but check the contribution against the accepted total.
+      let membership = inbox.currentMembership(rootId);
+      while (!membership) {
+        const accept = inbox.beginMembershipRead();
+        const observed = await visit.observe(signal);
+        if (!observed || signal.aborted || !visit.isCurrent()) return;
+        accept(observed);
+        membership = inbox.currentMembership(rootId);
+      }
+      if (
+        !membership.unreadReplies &&
+        (!reply || reply.createAt <= membership.lastViewedAt)
+      ) {
+        setCommandMark(membership);
+        inbox.observeRead(membership);
+        return membership;
+      }
       const outcome = await visit.auto(signal, reply, prepareWindow);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
@@ -328,7 +346,7 @@ export function useThreadPaneRead(
     : (manual?.mark ??
       listed ??
       (typeof observation === "object" ? observation : undefined) ??
-      (!online ? cached : undefined));
+      (!online || visit?.getAutoReview() ? cached : undefined));
   const known = commandMark ?? mark;
   const action = known
     ? known.unreadReplies > 0

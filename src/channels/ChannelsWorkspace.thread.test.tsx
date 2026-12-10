@@ -20185,7 +20185,13 @@ test("reading the first page of an unlisted thread preserves the team count unti
   account.markFollowedThreadRead.mockReturnValue(pendingWrite.promise);
   account.readThreadPage.mockImplementation(async ({ direction }) => ({
     ...page,
-    root: { ...post, rootId: "", messageSource: undefined },
+    root: {
+      ...post,
+      rootId: "",
+      messageSource: undefined,
+      threadSummary: undefined,
+      lastReplyAt: undefined,
+    },
     replies: direction === "down" ? [first] : [],
     next:
       direction === "down" ? { id: first.id, createAt: first.createAt } : null,
@@ -20210,6 +20216,12 @@ test("reading the first page of an unlisted thread preserves the team count unti
     through: first.createAt,
   });
   expect(state?.totals.value?.totalUnreadThreads).toBe(1);
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Mark as unread" })).toBeNull();
   await act(async () =>
     pendingWrite.resolve({
       id: post.id,
@@ -20469,7 +20481,23 @@ test("opening a cached thread already read on another device preserves the other
   const model = opened.mock.results.at(-1)?.value;
   if (!model) throw Error("Missing mounted thread inbox");
   account.readFollowedThreadTotals.mockResolvedValue(remaining);
-  await act(async () => model.refreshTotals());
+  const refreshed = deferred<typeof remaining>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(refreshed.promise);
+  const pages = account.readFollowedThreads.mock.calls.length;
+  let refreshing!: Promise<void>;
+  await act(async () => {
+    refreshing = model.refreshReadState();
+  });
+  await waitFor(() => {
+    expect(account.readFollowedThreads.mock.calls.length).toBeGreaterThan(
+      pages,
+    );
+    expect(model.getSnapshot().page.status).toBe("ready");
+  });
+  await act(async () => {
+    refreshed.resolve(remaining);
+    await refreshing;
+  });
   const tab = screen.getByRole("tab", { name: /Unread/ });
   expect(tab.textContent).toBe("Unread1");
   fireEvent.click(row);
@@ -20491,6 +20519,73 @@ test("opening a cached thread already read on another device preserves the other
   );
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   expect(tab.textContent).toBe("Unread1");
+});
+
+test("a team total accepted during entry rechecks the thread before hiding its dot and decrementing", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const page = account.readThreadPage.getMockImplementation();
+  if (!page) throw Error("Missing signed page fixture");
+  const gate = deferred<void>();
+  account.readThreadPage.mockImplementation(async (...args) => {
+    await gate.promise;
+    return page(...args);
+  });
+  const result = {
+    total: 3,
+    totalUnreadThreads: 2,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue(result);
+  const membership =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(membership.promise);
+  const receipt =
+    deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+  account.markFollowedThreadRead.mockReturnValue(receipt.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(row);
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...result,
+    totalUnreadThreads: 1,
+  });
+  await act(async () => model.refreshTotals());
+  await act(async () => gate.resolve());
+  await screen.findByText("Unread proof");
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(screen.getByRole("tab", { name: /Unread/ }).textContent).toBe(
+    "Unread1",
+  );
+  const read = {
+    id: post.id,
+    following: true as const,
+    lastViewedAt: 200,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  };
+  await act(async () => membership.resolve(read));
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  expect(model.getSnapshot().previewReads).toContainEqual(
+    expect.objectContaining({ id: post.id }),
+  );
+  expect(screen.getByRole("tab", { name: /Unread/ }).textContent).toBe(
+    "Unread",
+  );
+  await act(async () =>
+    receipt.resolve({ ...read, lastViewedAt: 202, unreadReplies: 0 }),
+  );
 });
 
 test("retrying a failed opening page confirms the visible thread once", async () => {
@@ -25147,10 +25242,12 @@ test("a partial opening receipt keeps the optimistic total for a queued live rep
   await deliver(liveReply);
   await pane.findByText(arrival.message);
   await waitFor(() =>
-    expect(model.getSnapshot().previewReads).toContainEqual({
-      id: root.id,
-      through: arrival.createAt,
-    }),
+    expect(model.getSnapshot().previewReads).toContainEqual(
+      expect.objectContaining({
+        id: root.id,
+        through: arrival.createAt,
+      }),
+    ),
   );
   await act(async () =>
     initial.resolve({ ...mark, lastViewedAt: first.createAt + 1 }),
@@ -25610,6 +25707,10 @@ test.each([340, 360])(
       unreadMentions: 0,
       unreadReplies: through < arrival.createAt ? 1 : 0,
     };
+    account.readFollowedThreadState.mockResolvedValue({
+      ...read,
+      following: true,
+    });
     const held = deferred<typeof read>();
     account.markFollowedThreadRead
       .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
