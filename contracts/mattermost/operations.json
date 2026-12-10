@@ -74,7 +74,8 @@
     "method": "POST",
     "path": "/api/v4/teams/{team_id}/regenerate_invite_id",
     "id": "RegenerateTeamInviteId",
-    "noQuery": true
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "teams.yaml",

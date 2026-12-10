@@ -4863,6 +4863,11 @@ test("scopes special error handling to team settings, invitations, membership, o
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
       ["PUT", "/api/v4/teams/{team_id}/patch", "confirmMutationRefusal"],
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/regenerate_invite_id",
+        "confirmMutationRefusal",
+      ],
       ["DELETE", "/api/v4/teams/{team_id}/image", "confirmMutationRefusal"],
       [
         "POST",
