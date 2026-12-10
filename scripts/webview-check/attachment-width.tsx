@@ -155,7 +155,11 @@ async function checkSavedPhotoLayout() {
   const canvas = document.createElement("canvas");
   canvas.width = 8;
   canvas.height = 10;
-  const url = canvas.toDataURL();
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve),
+  );
+  if (!blob) throw Error("Could not encode the fixture photo");
+  const url = URL.createObjectURL(blob);
   const account = {
     ...connection,
     lifetime: controller.signal,
@@ -191,6 +195,7 @@ async function checkSavedPhotoLayout() {
     release();
     controller.abort();
     root.unmount();
+    URL.revokeObjectURL(url);
     host.remove();
   }
 }

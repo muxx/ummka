@@ -13,7 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{Resource, ResourceId, Runtime, Webview};
+use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize, Clone, Copy)]
@@ -193,7 +193,13 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
     pending.start()?;
     let result = while_active(
         &pending.cancel,
-        representation(&owner.http, &sessions, &request, &pending.cancel),
+        representation(
+            webview.app_handle(),
+            &owner.http,
+            &sessions,
+            &request,
+            &pending.cancel,
+        ),
     )
     .await
     .map(tauri::ipc::Response::new);
@@ -215,7 +221,8 @@ async fn while_active<T>(
     }
 }
 
-pub(super) async fn representation(
+pub(super) async fn representation<R: Runtime>(
+    #[allow(unused_variables)] app: &tauri::AppHandle<R>,
     http: &crate::rest::RestConnection,
     sessions: &AccountSessions,
     request: &ImageRequest,
@@ -244,14 +251,26 @@ pub(super) async fn representation(
     let width = request.max_width;
     let height = request.max_height;
     let bytes = if let Some(file) = file {
+        #[cfg(target_os = "linux")]
+        let resources = app.path().resource_dir().map_err(|_| ImageError::Storage)?;
         pdf::decode_image(cancel.clone(), move || {
+            #[cfg(target_os = "linux")]
+            {
+                pdf::image_pixels(&resources, file, width, height)
+            }
+            #[cfg(not(target_os = "linux"))]
             pdf::image_pixels(file, width, height)
         })
         .await?
     } else {
         Vec::new()
     };
+    #[cfg(all(test, target_os = "linux"))]
+    let _ = linux_tests::AFTER_DECODE.try_with(|action| action());
     // Check the exact durable history generation again, including replacement from a second process.
     cache.check_current_owner().await?;
     Ok(bytes)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests;

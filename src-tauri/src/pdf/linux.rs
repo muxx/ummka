@@ -1,4 +1,5 @@
 mod cpu;
+pub(super) mod image;
 #[cfg(test)]
 mod raster_tests;
 use super::{Page, PageSize, PdfError, Region};
@@ -162,6 +163,21 @@ async fn page_reply(
     }))
 }
 
+fn terminate_with_parent(worker: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let parent = rustix::process::getpid();
+    // SAFETY: only async-signal-safe Linux system calls run between fork and exec.
+    unsafe {
+        worker.pre_exec(move || {
+            rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
+            if rustix::process::getppid() != Some(parent) {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(())
+        });
+    }
+}
+
 impl Document {
     pub(crate) async fn open(
         file: File,
@@ -212,19 +228,7 @@ impl Document {
         file: File,
         limit: Duration,
     ) -> Result<Self, PdfError> {
-        let parent = rustix::process::getpid();
-        // SAFETY: only async-signal-safe Linux system calls run between fork and exec.
-        unsafe {
-            worker.pre_exec(move || {
-                rustix::process::set_parent_process_death_signal(Some(
-                    rustix::process::Signal::KILL,
-                ))?;
-                if rustix::process::getppid() != Some(parent) {
-                    return Err(io::ErrorKind::BrokenPipe.into());
-                }
-                Ok(())
-            });
-        }
+        terminate_with_parent(worker.as_std_mut());
         let (reader, writer) = UnixStream::pair().map_err(|_| PdfError::Storage)?;
         reader
             .set_nonblocking(true)

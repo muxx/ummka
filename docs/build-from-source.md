@@ -10,10 +10,12 @@ Run `make check-js` for Biome, Knip, and the platform-independent UI and REST te
 
 The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives, analyzes the Linux worker and its sandbox policy with GCC’s `-fanalyzer -Werror`, and opens the fixtures offline. Packaging uses the same verified archive. The deb installs the reader, PDFium and its license notices under `/usr/lib/Ummka/pdf`. The reader receives a read-only document and a private socket. It installs its seccomp policy before PDFium reads the first byte. With the test desktop disconnected from both networks, CI checks the installed reader against the same Unicode, rotated, scanned and text-limit pages used on Android. For both page rotations, it compares four rendered regions with the full page at 300% zoom. It also checks password-protected files, incomplete pixel transfers, and closing or signing out during an active read.
 
+The Linux attachment image reader decodes PNG with libpng and JPEG with libjpeg, then uses LittleCMS for embedded color profiles. It runs once per image under the PDF reader’s syscall filter. The Debian package records the codec library dependencies from the compiled executable. CI checks the installed reader offline with the shared attachment fixtures.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install gcc-13 libseccomp-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+sudo apt-get install gcc-13 dpkg-dev libseccomp-dev libpng-dev libjpeg-dev liblcms2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
 make check-linux
 ```
 

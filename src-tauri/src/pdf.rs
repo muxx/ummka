@@ -46,7 +46,7 @@ pub(crate) struct Page {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Document, PageClient};
+pub(crate) use linux::{Document, PageClient, image::image_pixels};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::{ON_READER_SPAWN, PAUSE_RASTER_AFTER_PIXEL};
 #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
@@ -68,7 +68,7 @@ impl Document {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 pub(crate) fn image_pixels(_: std::fs::File, _: i32, _: i32) -> Result<Vec<u8>, PdfError> {
     Err(PdfError::Unsupported)
 }

@@ -187,7 +187,9 @@ docker network disconnect "${project}_default" "$desktop"
 docker exec --user ubuntu "$desktop" sh -ec '
     pdf_profile=$(mktemp -d)
     export XDG_DATA_HOME="$pdf_profile/data" XDG_CONFIG_HOME="$pdf_profile/config" XDG_CACHE_HOME="$pdf_profile/cache"
-    for check in pdf::linux::raster_tests::installed_image_scan pdf::linux::raster_tests::installed_regions \
+    for check in pdf::linux::image::tests::installed_images \
+        rest_ipc::image_pixels::linux_tests::installed_account_image_lifetime \
+        pdf::linux::raster_tests::installed_image_scan pdf::linux::raster_tests::installed_regions \
         pdf::linux::tests::installed_document pdf::linux::tests::installed_pages \
         rest_ipc::pdf::lifecycle_tests::installed_close_and_logout_interrupt_raster_delivery \
         rest_ipc::pdf::lifecycle_tests::installed_reader_exit_releases_the_open_resource \
