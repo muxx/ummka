@@ -108,7 +108,10 @@ export async function checkTeamInviteLink(
     }
     await teams.patchTeam({
       teamId,
-      patchTeamRequest: { allowedDomains: "example.test" },
+      patchTeamRequest: {
+        allowOpenInvite: true,
+        allowedDomains: "example.test",
+      },
     });
     await setPermissions([...ordinary, "manage_team"]);
     for (const patchTeamRequest of [
@@ -123,6 +126,7 @@ export async function checkTeamInviteLink(
     }
     await setPermissions([...ordinary, "manage_team", "invite_user"]);
     const before = await memberTeams.getTeam({ teamId });
+    assert.equal(before.allowOpenInvite, true);
     assert.equal(before.allowedDomains, "example.test");
     assert.ok(
       before.inviteId === team.invite_id,
@@ -132,16 +136,19 @@ export async function checkTeamInviteLink(
       teamId,
       patchTeamRequest: { allowOpenInvite: false, allowedDomains: "" },
     });
-    assert.equal(savedAccess.id, teamId);
-    assert.equal(savedAccess.allowOpenInvite, false);
-    assert.equal(savedAccess.allowedDomains ?? "", "");
-    assert.equal(
-      (await memberTeams.getTeam({ teamId })).allowedDomains ?? "",
-      "",
-    );
+    const confirmedAccess = await memberTeams.getTeam({ teamId });
+    for (const access of [savedAccess, confirmedAccess]) {
+      assert.equal(access.id, teamId);
+      assert.equal(access.allowOpenInvite, false);
+      assert.equal(access.allowedDomains, "");
+    }
     assert.ok(
       savedAccess.inviteId && savedAccess.inviteId !== before.inviteId,
       "Saving both fields with the required permissions did not rotate the code",
+    );
+    assert.ok(
+      savedAccess.inviteId === confirmedAccess.inviteId,
+      "The combined write did not persist the new invite code",
     );
     const updated = await memberTeams.regenerateTeamInviteId({ teamId });
     const confirmed = await memberTeams.getTeam({ teamId });
