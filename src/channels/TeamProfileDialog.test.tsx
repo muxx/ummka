@@ -172,7 +172,11 @@ test.skipIf(!hasDocumentPicker)(
     const description = dialog.getByRole("textbox", { name: "Description" });
     const fields = description.closest<HTMLElement>(".create-channel-fields");
     if (!fields) throw new Error("Missing team profile scroll area");
-    fields.getBoundingClientRect = () => new DOMRect(0, 0, 500, 130);
+    let viewportHeight = 130;
+    Object.defineProperty(fields, "clientHeight", {
+      get: () => viewportHeight,
+    });
+    fields.getBoundingClientRect = () => new DOMRect(0, 0, 500, viewportHeight);
     description.getBoundingClientRect = () =>
       new DOMRect(0, 200 - fields.scrollTop, 400, 80);
     const observers = new Map<Element, () => void>();
@@ -206,6 +210,16 @@ test.skipIf(!hasDocumentPicker)(
       const check = await dialog.findByRole("button", { name: "Check" });
       expect(document.activeElement).toBe(check);
       expect(fields.scrollTop).toBe(0);
+
+      const section = within(dialog.getByRole("region", { name: "Team icon" }));
+      check.getBoundingClientRect = () =>
+        new DOMRect(50, 20 - fields.scrollTop, 60, 30);
+      section.getByRole("status").getBoundingClientRect = () =>
+        new DOMRect(0, 58 - fields.scrollTop, 400, 40);
+      viewportHeight = 120;
+      notifySize();
+      expect(fields.scrollTop).toBe(0);
+      expect(document.activeElement).toBe(check);
       expect(description.getAttribute("aria-invalid")).toBe("true");
       expect(account.patchTeamProfile).not.toHaveBeenCalled();
     } finally {

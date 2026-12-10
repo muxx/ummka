@@ -169,15 +169,24 @@ export function TeamProfileDialog({
       bodyWidth = width;
       targetHeight = feedbackHeight;
       const active = body.ownerDocument.activeElement;
-      // When the keyboard opens during an edit, keep the field in view.
       if (
         active !== input &&
         active instanceof HTMLElement &&
-        body.contains(active) &&
-        active.matches("input:not([readonly]), textarea:not([readonly])")
+        body.contains(active)
       ) {
-        if (resized) revealInForm(body, active);
-        return;
+        const actionStatus =
+          active instanceof HTMLButtonElement
+            ? active
+                .closest("section")
+                ?.querySelector<HTMLElement>('[role="status"]')
+            : null;
+        if (
+          actionStatus ||
+          active.matches("input:not([readonly]), textarea:not([readonly])")
+        ) {
+          if (resized) revealInForm(body, actionStatus ?? active, active);
+          return;
+        }
       }
       reveal();
     });
