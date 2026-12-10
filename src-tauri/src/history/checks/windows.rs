@@ -3776,7 +3776,7 @@ mod thread_evidence {
             panic!("old window lost")
         };
         assert_eq!(replies.len(), 1);
-        assert!(matches!(down, Edge::Remote { .. }));
+        assert!(matches!(down, Edge::PendingTail { cursor: Some(ref cursor) } if cursor.id == B));
         apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
         assert!(matches!(
             read(&mut db, json!({"kind":"latest"}), 3)?,
@@ -3785,6 +3785,31 @@ mod thread_evidence {
                 ..
             }
         ));
+        Ok(())
+    }
+    #[test]
+    fn first_reply_after_an_empty_thread_needs_a_tail_check() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[]))?;
+        let mut change = page(WindowSource::Since { since: 9 }, &[(C, 30)]);
+        let PostChange::Save(post) = &mut change.changes[0] else {
+            unreachable!()
+        };
+        post.root_id = Some(A.into());
+        apply(&mut db, &change)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 3)?,
+            Slice::Ready {
+                down: Edge::PendingTail { cursor: None },
+                ..
+            }
+        ));
+        apply(&mut db, &signed_page(&[(C, 30)]))?;
+        assert!(
+            matches!(read(&mut db,json!({"kind":"latest"}),3)?, Slice::Ready { down:Edge::End,replies,.. } if replies.len()==1)
+        );
         Ok(())
     }
     #[test]

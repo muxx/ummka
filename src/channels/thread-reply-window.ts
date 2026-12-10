@@ -108,6 +108,7 @@ interface ReplyWindow {
 }
 
 type RetainedEdge = {
+  pendingTail?: true;
   fromCreateAt?: number;
   local?: ReadLocalEdge;
   status: "ready" | "end" | "restricted";
@@ -128,6 +129,12 @@ type ReadLocalEdge = (
   cursor: Cursor,
 ) => Promise<import("../mattermost/local-history.ts").LocalThreadWindow>;
 function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
+  if (side.kind === "pendingTail")
+    return {
+      status: "ready",
+      pendingTail: true,
+      ...(side.cursor ? { cursor: side.cursor } : { fromCreateAt: 0 }),
+    };
   return side.kind === "end" || side.kind === "restricted"
     ? { status: side.kind }
     : {
@@ -758,7 +765,7 @@ export function openThreadReplyWindow(
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
           localEdges[direction] = localEdge(next, savedEdge.local);
-          cursors[direction] = "cursor" in next ? next.cursor : undefined;
+          cursors[direction] = localEdges[direction].cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
             rows.set(
@@ -1089,6 +1096,7 @@ export function openThreadReplyWindow(
     if (last && lacksOverlap(visible)) {
       // No overlap between the fresh end and the previous end. Leave the gap
       // on the existing forward control; the unread tail is not contiguous.
+      delete localEdges.down;
       cursors.down = { id: last.id, createAt: last.createAt };
       publish({
         ...state,
@@ -1340,6 +1348,10 @@ export function openThreadReplyWindow(
             : replies,
         });
     },
+    pendingTailCursor: () =>
+      localEdges.down?.pendingTail
+        ? (localEdges.down.cursor?.id ?? "")
+        : undefined,
     hasStoredWindow: Boolean(parked),
     hasLocalEdge: (direction: Direction) =>
       Boolean(localEdges[direction]?.local),

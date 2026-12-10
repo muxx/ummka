@@ -1299,6 +1299,7 @@ export function ChannelsWorkspace({
     const root = position?.readingReturn?.threadRoot;
     if (readingInbox && root && !inbox.model) return;
     inboxRoute.current = next;
+    inbox.cancelPreparation();
     if (readingInbox && root) {
       if (inbox.resume(root, readingInbox.list)) {
         inboxMain.current = readingInbox;
@@ -1955,6 +1956,7 @@ export function ChannelsWorkspace({
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
     workspace.messages.cancelPending();
+    inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
     function leaveSource() {
       dismissDrafts();
@@ -2845,15 +2847,19 @@ export function ChannelsWorkspace({
                 setPage("conversation");
                 return;
               }
-              dismissDrafts();
-              search.dismiss();
-              workspace.messages.clear();
-              collections.close(false);
-              setDirectoryOpen(false);
-              closeThread();
-              rememberInboxChannel();
-              setPage("conversation");
-              if (!inbox.show()) inboxList.current = undefined;
+              if (
+                !inbox.show(() => {
+                  dismissDrafts();
+                  search.dismiss();
+                  workspace.messages.clear();
+                  collections.close(false);
+                  setDirectoryOpen(false);
+                  closeThread();
+                  rememberInboxChannel();
+                  setPage("conversation");
+                })
+              )
+                inboxList.current = undefined;
             }}
           >
             <ThreadMark />
@@ -6449,6 +6455,7 @@ export function ChannelsWorkspace({
                     inboxWindow={
                       selection
                         ? {
+                            localOpening: selection.localOpening,
                             confirmedRoot: selection.confirmedRoot,
                             replyCount: selectionRow?.replyCount,
                             opening: selection.opening,

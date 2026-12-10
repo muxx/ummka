@@ -74,6 +74,7 @@ pub(crate) enum Edge {
     Restricted,
     Local { cursor: Cursor },
     Remote { cursor: Cursor },
+    PendingTail { cursor: Option<Cursor> },
     Time { from_create_at: i64 },
 }
 
@@ -419,10 +420,15 @@ impl Query {
                 bound.id,
                 w.end_observation
             ])? {
-                let Some(last) = last else {
-                    return Ok(Slice::Missing);
+                down = match last {
+                    Some(last) => match edge(tx, channel, root, last, false, w.observation)? {
+                        Edge::Remote { cursor } => Edge::PendingTail {
+                            cursor: Some(cursor),
+                        },
+                        boundary => boundary,
+                    },
+                    None => Edge::PendingTail { cursor: None },
                 };
-                down = edge(tx, channel, root, last, false, w.observation)?;
             }
         }
         let mut replies = Vec::new();

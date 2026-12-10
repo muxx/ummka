@@ -21,6 +21,10 @@ export type ThreadAddress = Pick<
 >;
 export type SavedThread = Extract<LocalThreadWindow, { kind: "ready" }>;
 
+export type ThreadOpeningResult =
+  | { result: Awaited<ReturnType<typeof readSavedThread>> }
+  | { error: unknown };
+
 export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
@@ -240,7 +244,7 @@ export function threadHistoryAccount(
           return;
         if (place.atEnd) {
           if (
-            keepPlace === "openingUnread" &&
+            (keepPlace === "openingUnread" || snapshot.down.kind === "local") &&
             !checkedLatest &&
             snapshot.down.kind !== "end"
           )
