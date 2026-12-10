@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { hasDocumentPicker } from "../build-platform.ts";
+import { hasDocumentPicker, isMobile } from "../build-platform.ts";
 import type { TeamIconEditorAccount } from "./TeamIconEditor.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -467,6 +467,31 @@ test("keeps the selected control focused when the team profile loads", async () 
   expect(document.activeElement).toBe(description);
 });
 
+test.skipIf(isMobile).each([true, false])(
+  "focuses the loaded team name only if it fits in the scroll area (%s)",
+  async (fits) => {
+    const { account, open } = show();
+    let resolveProfile!: (profile: typeof original) => void;
+    account.readTeamProfile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveProfile = resolve;
+      }),
+    );
+    const dialog = open();
+    const heading = dialog.getByRole("heading", { name: "Team settings" });
+    const name = dialog.getByRole("textbox", { name: "Team name" });
+    const fields = name.closest(".create-channel-fields");
+    if (!fields) throw new Error("Missing team profile scroll area");
+    fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 140);
+    name.getBoundingClientRect = () =>
+      new DOMRect(0, fits ? 145 : 190, 400, 35);
+    expect(document.activeElement).toBe(heading);
+    resolveProfile(original);
+    await dialog.findByRole("button", { name: "Save" });
+    expect(document.activeElement).toBe(fits ? name : heading);
+  },
+);
+
 test.each(["save", "check"])(
   "shows the confirmed profile and retries only the menu refresh after %s",
   async (confirmation) => {
@@ -696,7 +721,7 @@ test("saves only the remaining draft after a refresh-only retry", async () => {
   );
 });
 
-test("suppresses a held Enter in the name field after a refused save", async () => {
+test("reveals a refused save from the name field and suppresses a held Enter", async () => {
   const { account, open } = show();
   account.readTeamProfile.mockResolvedValueOnce(original);
   account.patchTeamProfile.mockResolvedValueOnce({
@@ -708,11 +733,18 @@ test("suppresses a held Enter in the name field after a refused save", async () 
   const name = dialog.getByRole<HTMLInputElement>("textbox", {
     name: "Team name",
   });
+  const fields = name.closest<HTMLElement>(".create-channel-fields");
+  if (!fields) throw new Error("Missing team profile scroll area");
+  const feedback = dialog.getByRole("status");
+  fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 130);
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 260 - fields.scrollTop, 400, 40);
   name.focus();
   fireEvent.change(name, { target: { value: "Snow" } });
   expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
   fireEvent.submit(name.form as HTMLFormElement);
   await dialog.findByText("Mattermost refused the change.");
+  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(190);
   expect(document.activeElement).toBe(name);
   expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);

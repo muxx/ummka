@@ -93,6 +93,7 @@ export function TeamProfileDialog({
   const [working, setWorking] = useState<
     "reading" | "saving" | "checking" | null
   >(null);
+  const previousWork = useRef(working);
   const [pending, setPending] = useState<Pending>();
   const [message, setMessage] = useState("");
   const [issue, setIssue] = useState<{ field: Field }>();
@@ -113,12 +114,20 @@ export function TeamProfileDialog({
   useDialogViewport(dialog);
   const hasEditor = editor !== null;
   useLayoutEffect(() => {
+    const name = titleInput.current;
+    const body = fields.current;
     if (
       hasEditor &&
       !isMobile &&
+      name &&
+      body &&
       heading.current?.ownerDocument.activeElement === heading.current
-    )
-      titleInput.current?.focus({ preventScroll: true });
+    ) {
+      const field = name.getBoundingClientRect();
+      const viewport = body.getBoundingClientRect();
+      if (field.top >= viewport.top && field.bottom <= viewport.bottom)
+        name.focus({ preventScroll: true });
+    }
   }, [hasEditor]);
   useLayoutEffect(() => {
     if (pending) submitButton.current?.focus({ preventScroll: true });
@@ -132,6 +141,8 @@ export function TeamProfileDialog({
     input?.focus({ preventScroll: true });
   }, [issue]);
   useLayoutEffect(() => {
+    const finishedWork = previousWork.current !== null && working === null;
+    previousWork.current = working;
     const body = fields.current;
     if (!body || working) return;
     const input =
@@ -146,11 +157,12 @@ export function TeamProfileDialog({
       : status
         ? feedback.current
         : null;
-    const reveal = (resized: boolean) => {
+    const reveal = (resized: boolean, preserveFocus = true) => {
       const { activeElement, body: documentBody } = body.ownerDocument;
       const active =
         activeElement === documentBody ? pointerAction.current : activeElement;
       if (
+        preserveFocus &&
         active !== input &&
         active instanceof HTMLElement &&
         body.contains(active)
@@ -171,7 +183,7 @@ export function TeamProfileDialog({
       }
       if (target) revealInForm(body, target, input ?? target);
     };
-    reveal(false);
+    reveal(false, !finishedWork);
     let bodyHeight = body.clientHeight;
     let bodyWidth = body.clientWidth;
     let targetHeight = target?.clientHeight;
