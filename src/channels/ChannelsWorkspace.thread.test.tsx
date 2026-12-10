@@ -4108,6 +4108,7 @@ test.each([
   "removed",
   "reselected",
   "restored",
+  "restored-in-chooser",
   "focused",
   "focus-moved",
 ] as const)(
@@ -4218,7 +4219,9 @@ test.each([
         fireEvent.click(selected);
         expect(selected.checked).toBe(true);
       }
-      if (publicResult === "restored") {
+      const restoringChannel =
+        publicResult === "restored" || publicResult === "restored-in-chooser";
+      if (restoringChannel) {
         const channelSearch = picker.getByRole("searchbox", {
           name: "Find a channel",
         });
@@ -4226,7 +4229,11 @@ test.each([
         searchPublic.mockReturnValueOnce(staleSearch.promise);
         fireEvent.change(channelSearch, { target: { value: "Support" } });
         await waitFor(() => expect(searchPublic).toHaveBeenCalledTimes(3));
-        fireEvent.click(picker.getByRole("checkbox", { name: "Support" }));
+        const retained = picker.getByRole<HTMLInputElement>("checkbox", {
+          name: "Support",
+        });
+        expect(retained.checked).toBe(true);
+        if (publicResult === "restored") fireEvent.click(retained);
         await act(async () => eligibility.resolve(false));
         await act(async () => staleSearch.resolve(foundSupport));
         await picker.findByText("No matching channels.");
@@ -4288,7 +4295,7 @@ test.each([
       fireEvent.click(picker.getByRole("button", { name: "Back" }));
       if (
         publicResult !== "removed" &&
-        publicResult !== "restored" &&
+        !restoringChannel &&
         !recheckInChooser
       ) {
         expect(invite.getAttribute("aria-disabled")).toBe("true");

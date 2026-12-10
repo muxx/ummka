@@ -326,6 +326,7 @@ export function TeamInvitePeopleDialog({
       : guest?.publicSearchAllowed === true &&
         publicChannelChecks.get(channel.id)?.status !== "lost",
   );
+  const selectedGuestChannelIds = new Set(guestChannels.map(({ id }) => id));
   const publicGuestChannels = guestChannels.filter(
     ({ id: channelId, source }) =>
       source === "public" && !guestPolicyState.value?.has(channelId),
@@ -364,17 +365,14 @@ export function TeamInvitePeopleDialog({
               !membershipGoverned &&
               !guestPolicyState.value?.has(channelId) &&
               (check?.status !== "lost" ||
-                (!pickedGuestChannels.has(channelId) &&
-                  searchRevision > check.blockedThrough))
+                searchRevision > check.blockedThrough)
             );
           },
         )
       : [];
   const publicChannelOptions = [
     ...publicGuestChannels,
-    ...publicMatches.filter(
-      ({ id: channelId }) => !pickedGuestChannels.has(channelId),
-    ),
+    ...publicMatches.filter(({ id }) => !selectedGuestChannelIds.has(id)),
   ];
   useLayoutEffect(() => {
     if (
@@ -704,7 +702,7 @@ export function TeamInvitePeopleDialog({
         <input
           ref={focusChooserOnRemoval}
           type="checkbox"
-          checked={pickedGuestChannels.has(channelId)}
+          checked={selectedGuestChannelIds.has(channelId)}
           onChange={(event) => {
             const checked = event.currentTarget.checked;
             if (
