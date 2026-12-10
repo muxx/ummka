@@ -249,14 +249,12 @@ pub(crate) fn serve<R: Runtime>(
         responder.respond(failure(StatusCode::FORBIDDEN));
         return;
     };
-    #[cfg(target_os = "macos")]
     let app = ctx.app_handle().clone();
     let sessions = ctx
         .app_handle()
         .state::<crate::sessions::AccountSessions>()
         .inner()
         .clone();
-    let cache_dir = ctx.app_handle().path().app_cache_dir().ok();
     tauri::async_runtime::spawn(async move {
         let request = grant.lifetime.child_token();
         let work = async {
@@ -265,9 +263,7 @@ pub(crate) fn serve<R: Runtime>(
                     .await
                     .map(|response| (response, None)),
                 Content::Raster(raster) => {
-                    raster
-                        .read(&owner.http, &sessions, &request, cache_dir.as_deref())
-                        .await
+                    raster.read(&app, &owner.http, &sessions, &request).await
                 }
             }
         };

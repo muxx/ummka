@@ -10,6 +10,7 @@
         "section": "net",
         "files": {
           "/usr/lib/Ummka/sounds/": "target/linux-notification-sounds/",
+          "/usr/lib/Ummka/image/": "target/linux-image/",
           "/usr/lib/Ummka/pdf/": "target/linux-pdf/"
         },
         "desktopTemplate": "linux/Ummka.desktop.hbs",

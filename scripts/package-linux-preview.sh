@@ -13,6 +13,7 @@ for input in public/sounds/notifications/*.mp3; do
     mpg123 -q -w "$sounds/$name.wav" "$input"
 done
 sh scripts/build-linux-pdf-worker.sh
+sh scripts/build-linux-image-reader.sh
 # The URI association belongs to the distribution package and its disposable runner.
 build_profile=debug
 case "${1:-}" in
@@ -21,10 +22,21 @@ case "${1:-}" in
     --release-with-links) register_links=true; build_profile=release ;;
     *) exit 2 ;;
 esac
-set --
-if "$register_links"; then
-    set -- --config '{"plugins":{"deep-link":{"desktop":{"schemes":["ummka"]}}}}'
-fi
+# Ubuntu and Debian ship different JPEG ABIs. Record the packages that supply this worker's SONAMEs.
+check=$(mktemp -d)
+trap 'rm -rf "$check"' EXIT
+mkdir -p "$check/debian/ummka/usr/lib/Ummka/image"
+touch "$check/debian/control"
+cp src-tauri/target/linux-image/ummka-image-reader "$check/debian/ummka/usr/lib/Ummka/image/"
+libs=$(cd "$check" && dpkg-shlibdeps -O -xlibc6 -xlibseccomp2 debian/ummka/usr/lib/Ummka/image/ummka-image-reader)
+config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" <<'JS'
+const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
+const config = { bundle: { linux: { deb: { depends: [...depends, ...process.argv[3].split(", ")] } } } };
+if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
+process.stdout.write(JSON.stringify(config));
+JS
+)
+set -- --config "$config"
 if [ "$build_profile" = debug ]; then
     set -- "$@" --debug
 fi
@@ -39,9 +51,9 @@ test "$(dpkg-deb -f "$package" Version)" = "$version"
 test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
 dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka" -
 # Compare every license and both native binaries with the verified build inputs.
-check=$(mktemp -d)
-trap 'rm -rf "$check"' EXIT
-dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf
+dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf usr/lib/Ummka/image
+diff -qr src-tauri/target/linux-image "$check/usr/lib/Ummka/image"
+test -x "$check/usr/lib/Ummka/image/ummka-image-reader"
 diff -qr src-tauri/target/linux-pdf "$check/usr/lib/Ummka/pdf"
 test -x "$check/usr/lib/Ummka/pdf/ummka-pdf-reader"
 launcher=$(dpkg-deb --fsys-tarfile "$package" | tar -xO usr/share/applications/Ummka.desktop)

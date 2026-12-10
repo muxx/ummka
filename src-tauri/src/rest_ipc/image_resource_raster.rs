@@ -177,28 +177,28 @@ fn card_image_status(error: crate::rest::card_image_sources::CardImageRasterErro
 }
 
 impl Raster {
-    pub(super) async fn read(
+    pub(super) async fn read<R: tauri::Runtime>(
         &self,
+        app: &tauri::AppHandle<R>,
         http: &RestConnection,
         sessions: &AccountSessions,
         cancel: &CancellationToken,
-        #[allow(unused_variables)] cache_dir: Option<&std::path::Path>,
     ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
         use StatusCode as S;
         let (width, height, pixels, info) = match self {
             #[cfg(any(target_os = "macos", target_os = "android"))]
             Self::Draft(source, preview) => {
-                let frame = super::draft_image::raster(
-                    source,
-                    cache_dir.ok_or(S::INTERNAL_SERVER_ERROR)?,
-                    cancel,
-                    *preview,
-                )
-                .await?;
+                use tauri::Manager;
+                let cache_dir = app
+                    .path()
+                    .app_cache_dir()
+                    .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
+                let frame =
+                    super::draft_image::raster(source, &cache_dir, cancel, *preview).await?;
                 (frame.0, frame.1, frame.2, None)
             }
             Self::Attachment(request) => {
-                let mut bytes = image_pixels::representation(http, sessions, request, cancel)
+                let mut bytes = image_pixels::representation(app, http, sessions, request, cancel)
                     .await
                     .map_err(attachment_status)?;
                 if bytes.is_empty() {

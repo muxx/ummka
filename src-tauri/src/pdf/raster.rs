@@ -1,11 +1,10 @@
 use super::PdfError;
 use serde::Deserialize;
 #[cfg(any(target_os = "macos", target_os = "android"))]
-use std::{
-    io::{self, Read},
-    os::fd::AsFd,
-    thread,
-};
+use std::{io, os::fd::AsFd, thread};
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+use std::io::Read;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,7 +42,7 @@ pub(super) fn receive(
     })
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 fn read_exact_body(
     reader: &mut impl Read,
     mut image: Vec<u8>,
@@ -66,23 +65,32 @@ pub(super) fn receive_image(
     render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
 ) -> Result<Vec<u8>, PdfError> {
     transfer(render, move |reader| {
-        let mut header = [0; 8];
-        reader
-            .read_exact(&mut header)
-            .map_err(|_| PdfError::Storage)?;
-        let width = i32::from_le_bytes(header[..4].try_into().unwrap());
-        let height = i32::from_le_bytes(header[4..].try_into().unwrap());
-        let pixels = i64::from(width) * i64::from(height);
-        if !(1..=max_width).contains(&width)
-            || !(1..=max_height).contains(&height)
-            || pixels > 1_048_576
-        {
-            return Err(PdfError::RasterBounds);
-        }
-        let mut image = vec![0; 8 + 4 * pixels as usize];
-        image[..8].copy_from_slice(&header);
-        read_exact_body(reader, image, 8)
+        read_image(reader, max_width, max_height)
     })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+pub(super) fn read_image(
+    reader: &mut impl Read,
+    max_width: i32,
+    max_height: i32,
+) -> Result<Vec<u8>, PdfError> {
+    let mut header = [0; 8];
+    reader
+        .read_exact(&mut header)
+        .map_err(|_| PdfError::Storage)?;
+    let width = i32::from_le_bytes(header[..4].try_into().unwrap());
+    let height = i32::from_le_bytes(header[4..].try_into().unwrap());
+    let pixels = i64::from(width) * i64::from(height);
+    if !(1..=max_width).contains(&width)
+        || !(1..=max_height).contains(&height)
+        || pixels > 1_048_576
+    {
+        return Err(PdfError::RasterBounds);
+    }
+    let mut image = vec![0; 8 + 4 * pixels as usize];
+    image[..8].copy_from_slice(&header);
+    read_exact_body(reader, image, 8)
 }
 
 #[cfg(any(target_os = "macos", target_os = "android"))]

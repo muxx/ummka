@@ -1,0 +1,43 @@
+#ifndef UMMKA_LINUX_IMAGE_H
+#define UMMKA_LINUX_IMAGE_H
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <lcms2.h>
+
+// One request per process. No bytes are published before the decoder validates the end.
+enum { INVALID = 1, BOUNDS = 2, STORAGE = 3 };
+enum { INPUT_PIXELS = 33177600, OUTPUT_PIXELS = 1048576 };
+
+typedef struct {
+    unsigned width, height;
+    unsigned char *pixels;
+} Image;
+
+static inline void check_dimensions(unsigned width, unsigned height) {
+    if (!width || !height || (uint64_t)width * height > INPUT_PIXELS) _exit(BOUNDS);
+}
+
+static inline void *allocate(size_t size) {
+    void *result = malloc(size);
+    if (!result) _exit(STORAGE);
+    return result;
+}
+
+static inline cmsHTRANSFORM to_srgb(const unsigned char *icc, unsigned size,
+                                   cmsUInt32Number input, cmsUInt32Number output,
+                                   cmsUInt32Number flags) {
+    cmsHPROFILE source = cmsOpenProfileFromMem(icc, size);
+    cmsHPROFILE target = cmsCreate_sRGBProfile();
+    if (!source || !target) _exit(INVALID);
+    cmsHTRANSFORM transform = cmsCreateTransform(source, input, target, output,
+                                                  INTENT_RELATIVE_COLORIMETRIC, flags);
+    if (!transform) _exit(INVALID);
+    cmsCloseProfile(source);
+    cmsCloseProfile(target);
+    return transform;
+}
+
+Image read_png(void);
+Image read_jpeg(void);
+#endif
