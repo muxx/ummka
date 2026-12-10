@@ -1,6 +1,10 @@
 #!/bin/sh
 # Verify the native Linux PDFium archive before extracting any build input.
 set -eu
+if [ "$(gcc-13 -dumpfullversion)" != "13.3.0" ]; then
+    echo "The Linux PDFium build requires GCC 13.3.0 (gcc-13)." >&2
+    exit 1
+fi
 supply=vendor/pdfium-android
 lock=$supply/release.properties
 case $(uname -m) in

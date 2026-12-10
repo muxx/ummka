@@ -3,12 +3,7 @@ set -eu
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 sh scripts/prepare-linux-pdfium.sh "$stage"
-compiler=gcc-13
-if [ "$("$compiler" -dumpfullversion)" != "13.3.0" ]; then
-    echo "The Linux PDFium check requires GCC 13.3.0 (gcc-13)." >&2
-    exit 1
-fi
-"$compiler" -std=c11 -Wall -Wextra -Wconversion -Werror -I "$stage/include" -I src-tauri/native/pdf \
+gcc-13 -std=c11 -Wall -Wextra -Wconversion -Werror -I "$stage/include" -I src-tauri/native/pdf \
     scripts/check-linux-pdf-source.c -Wl,--wrap=FPDF_LoadCustomDocument,--wrap=FPDF_CloseDocument \
     -L "$stage/lib" -lpdfium -o "$stage/check"
 fixtures=scripts/native-http/fixtures
