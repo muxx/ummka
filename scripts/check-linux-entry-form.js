@@ -243,20 +243,21 @@ switch (ARGV[1]) {
       "Ummka can’t open this type of link yet",
     ];
     function notice(withQueue, expected) {
-      return waitFor(
-        (node) =>
-          node.get_role() === Atspi.Role.STATUS_BAR &&
-          Boolean(find(node, waiting)) === withQueue &&
-          expected.some((title) =>
-            find(node, (child) => hasText(child, title)),
-          ),
-        "a distinct startup link notice",
-      );
+      let received;
+      waitFor((node) => {
+        if (
+          node.get_role() !== Atspi.Role.STATUS_BAR ||
+          Boolean(find(node, waiting)) !== withQueue
+        )
+          return false;
+        received = expected.find((title) =>
+          find(node, (child) => hasText(child, title)),
+        );
+        return Boolean(received);
+      }, "a distinct startup link notice");
+      return received;
     }
-    const first = notice(true, titles);
-    const received = titles.find((title) =>
-      find(first, (child) => hasText(child, title)),
-    );
+    const received = notice(true, titles);
     if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
       throw new Error("Cannot close the first link notice");
     notice(
