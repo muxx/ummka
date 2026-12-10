@@ -90,6 +90,10 @@
   clip-path: inset(50%);
   white-space: pre-wrap;
 }
+.pdf-paper > p {
+  margin: 0;
+  white-space: pre;
+}
 .pdf-surface {
   position: absolute;
   inset: 0 auto auto 0;

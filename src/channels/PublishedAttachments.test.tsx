@@ -1911,6 +1911,8 @@ test.skipIf(import.meta.env.UMMKA_PLATFORM !== "linux")(
     const card = screen.getByRole("button", { name: /Open attachment/ });
     fireEvent.click(card);
     const pages = await screen.findByRole("document", { name: /Guide.pdf/ });
+    const pageText = await within(pages).findByText("Sample");
+    expect(pageText.tagName).toBe("P");
     expect(reader.connection.openCachedPdf).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(pages, { key: "=", metaKey: true });
     expect(
