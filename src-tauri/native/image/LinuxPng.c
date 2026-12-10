@@ -18,19 +18,29 @@ static void image_warning(png_structp png, png_const_charp message) {
     png_failure(png, message);
 }
 
-// Ubuntu 24.04's libpng exposes cICP through its ordinary unknown-chunk API.
-static const unsigned char *cicp_tag(png_structp png, png_infop info) {
+// Read these small color tags independently of libpng's older profile precedence.
+typedef struct {
+    const unsigned char *cicp;
+    const unsigned char *srgb;
+} ColorTags;
+
+static ColorTags color_tags(png_structp png, png_infop info) {
     png_unknown_chunkp chunks;
     int count = png_get_unknown_chunks(png, info, &chunks);
-    const unsigned char *tag = NULL;
+    ColorTags tags = {0};
     for (int i = 0; i < count; i++) {
-        if (memcmp(chunks[i].name, "cICP", 4) != 0) continue;
-        if (tag || chunks[i].size != 4 || chunks[i].location != PNG_HAVE_IHDR)
-            _exit(INVALID);
-        tag = chunks[i].data;
-        if (tag[2] != 0 || tag[3] > 1) _exit(INVALID);
+        const png_unknown_chunk *chunk = &chunks[i];
+        if (memcmp(chunk->name, "cICP", 4) == 0) {
+            if (tags.cicp || chunk->location != PNG_HAVE_IHDR || chunk->size != 4 ||
+                chunk->data[2] != 0 || chunk->data[3] > 1) _exit(INVALID);
+            tags.cicp = chunk->data;
+        } else if (memcmp(chunk->name, "sRGB", 4) == 0) {
+            if (tags.srgb || chunk->location != PNG_HAVE_IHDR || chunk->size != 1 ||
+                chunk->data[0] > 3) _exit(INVALID);
+            tags.srgb = chunk->data;
+        }
     }
-    return tag;
+    return tags;
 }
 
 static cmsHPROFILE make_profile(int gray, cmsCIExyY white, cmsCIExyYTRIPLE primaries, double gamma) {
@@ -57,7 +67,9 @@ static cmsHPROFILE make_profile(int gray, cmsCIExyY white, cmsCIExyYTRIPLE prima
 static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
     cmsCIExyY white = {0.3127, 0.3290, 1};
     cmsCIExyYTRIPLE primaries = {{0.64, 0.33, 1}, {0.30, 0.60, 1}, {0.15, 0.06, 1}};
-    const unsigned char *tag = cicp_tag(png, info);
+    ColorTags tags = color_tags(png, info);
+    const unsigned char *tag = tags.cicp;
+    if (!tag && tags.srgb && png_get_valid(png, info, PNG_INFO_iCCP)) _exit(INVALID);
     if (tag && tag[3] == 1 && (tag[1] == 13 || tag[1] == 8) &&
         (tag[0] == 1 || tag[0] == 12)) {
         // Full-range BT.709 or Display P3 primaries, with an sRGB or linear curve.
@@ -75,7 +87,7 @@ static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
         if (!profile) _exit(INVALID);
         return profile;
     }
-    if (png_get_valid(png, info, PNG_INFO_sRGB)) return NULL;
+    if (tags.srgb) return NULL;
     double gamma = 0.0;
     int has_gamma = png_get_gAMA(png, info, &gamma) != 0;
     int has_primaries = png_get_cHRM(png, info, &white.x, &white.y,
@@ -98,7 +110,7 @@ Image read_png(void) {
     png_set_benign_errors(png, 1);
     png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
     png_set_user_limits(png, PNG_UINT_31_MAX, PNG_UINT_31_MAX);
-    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_ALWAYS, (png_const_bytep)"cICP", 1);
+    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_ALWAYS, (png_const_bytep)"cICP\0sRGB", 2);
     png_read_info(png, info);
     unsigned width = png_get_image_width(png, info), height = png_get_image_height(png, info);
     check_dimensions(width, height);
@@ -138,7 +150,7 @@ Image read_png(void) {
             png_read_row(png, pixels + (size_t)y * stride, NULL);
     // Supplying the info struct also validates chunk types and ordering after IDAT.
     png_read_end(png, info);
-    (void)cicp_tag(png, info); // Reject duplicate or late color descriptions.
+    (void)color_tags(png, info); // Reject duplicate or late color descriptions.
     require_eof();
     if (transform) {
         unsigned char *converted = allocate(output_stride);

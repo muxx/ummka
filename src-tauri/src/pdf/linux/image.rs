@@ -124,6 +124,7 @@ mod tests {
             rgba(fixture!("padded-gray.png"), 1, 1, [1, 1]),
             [188, 188, 188, 128]
         );
+        // The P3 cICP tag takes precedence over both embedded sRGB descriptions.
         assert_eq!(rgba(fixture!("p3-cicp.png"), 1, 1, [1, 1]), p3);
         // Unsupported HDR without another understood description must not look like sRGB.
         let mut hdr = Vec::new();
