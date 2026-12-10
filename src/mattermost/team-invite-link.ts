@@ -62,7 +62,7 @@ export async function regenerateTeamInviteLink(
     }
     const team = await reply.value();
     signal.throwIfAborted();
-    return team?.id === teamId
+    return team?.id === teamId && isMattermostId(team.inviteId)
       ? ({ kind: "applied" } as const)
       : ({ kind: "unconfirmed" } as const);
   } catch (error) {

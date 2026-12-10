@@ -6457,18 +6457,21 @@ test("the signed account rotates an invite once and preserves uncertain outcomes
     "https://chat.example.test/install",
     "u".repeat(26),
   );
-  const reply = (id: string) => ({
+  const inviteId = "i".repeat(26);
+  const reply = (id: string, inviteId?: string) => ({
     raw: new Response(null),
     async value() {
-      return { id };
+      return { id, inviteId };
     },
   });
   const replyError = (status: number, id = "fixture.error") =>
     new ResponseError(Response.json({ id, status_code: status }, { status }));
   const write = vi
     .spyOn(TeamsApi.prototype, "regenerateTeamInviteIdRaw")
+    .mockResolvedValueOnce(reply(teamId, inviteId))
+    .mockResolvedValueOnce(reply("x".repeat(26), inviteId))
     .mockResolvedValueOnce(reply(teamId))
-    .mockResolvedValueOnce(reply("x".repeat(26)))
+    .mockResolvedValueOnce(reply(teamId, "invalid-code"))
     .mockRejectedValueOnce(replyError(503))
     .mockRejectedValueOnce(replyError(400))
     .mockRejectedValueOnce(replyError(403))
@@ -6479,7 +6482,7 @@ test("the signed account rotates an invite once and preserves uncertain outcomes
     await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
       kind: "applied",
     });
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
         kind: "unconfirmed",
       });
@@ -6492,7 +6495,7 @@ test("the signed account rotates an invite once and preserves uncertain outcomes
     await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
       kind: "unauthorized",
     });
-    expect(write).toHaveBeenCalledTimes(8);
+    expect(write).toHaveBeenCalledTimes(10);
     expect(ipc.mock.calls.map(([command]) => command)).toEqual([
       "open_rest_connection",
     ]);
@@ -6502,12 +6505,12 @@ test("the signed account rotates an invite once and preserves uncertain outcomes
     const pending = account.regenerateTeamInviteLink(teamId, caller.signal);
     const reason = new Error("Account switched");
     caller.abort(reason);
-    respond(reply(teamId));
+    respond(reply(teamId, inviteId));
     await expect(pending).rejects.toBe(reason);
     await expect(
       account.regenerateTeamInviteLink("invalid/id"),
     ).rejects.toThrow(TypeError);
-    expect(write).toHaveBeenCalledTimes(9);
+    expect(write).toHaveBeenCalledTimes(11);
     for (const [request, options] of write.mock.calls) {
       expect(request).toEqual({ teamId });
       expect(options).toEqual({ signal: expect.any(AbortSignal) });
