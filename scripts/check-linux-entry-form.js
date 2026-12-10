@@ -1,6 +1,7 @@
 // Run with GJS on the disposable desktop used for the installed package check.
 imports.gi.versions.Atspi = "2.0";
-const { Atspi, Gio, GLib } = imports.gi;
+imports.gi.versions.Gdk = "3.0";
+const { Atspi, Gdk, Gio, GLib } = imports.gi;
 
 function find(node, matches) {
   if (matches(node)) return node;
@@ -171,11 +172,17 @@ function pdfPage(page) {
   );
 }
 
-function checkRotatedPage() {
-  imports.gi.versions.Gdk = "3.0";
-  const { Gdk } = imports.gi;
-  Gdk.init([]);
+function pagePixelMatches(rect, across, down, red, green, blue) {
   const root = Gdk.get_default_root_window();
+  const x = Math.round(rect.x + rect.width * across);
+  const y = Math.round(rect.y + rect.height * down);
+  if (x < 0 || y < 0 || x >= root.get_width() || y >= root.get_height())
+    return false;
+  const pixel = Gdk.pixbuf_get_from_window(root, x, y, 1, 1)?.get_pixels();
+  return pixel && pixel[0] === red && pixel[1] === green && pixel[2] === blue;
+}
+
+function checkRotatedPage() {
   const sheet = (node) => node.get_name() === "Page 2 of 5";
   const page = waitFor(sheet, "the rotated sheet");
   const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
@@ -188,12 +195,7 @@ function checkRotatedPage() {
     const rect = bounds(node);
     if (rect.y >= before.y) return false;
     // The rotated 200 × 300 sheet has a blue square centered at (160, 110).
-    const x = Math.round(rect.x + (rect.width * 160) / 200);
-    const y = Math.round(rect.y + (rect.height * 110) / 300);
-    if (x < 0 || y < 0 || x >= root.get_width() || y >= root.get_height())
-      return false;
-    const pixel = Gdk.pixbuf_get_from_window(root, x, y, 1, 1)?.get_pixels();
-    return pixel && pixel[0] === 0 && pixel[1] === 0 && pixel[2] === 255;
+    return pagePixelMatches(rect, 160 / 200, 110 / 300, 0, 0, 255);
   }, "the blue marker on the scrolled, zoomed page");
 }
 
@@ -379,6 +381,7 @@ switch (ARGV[1]) {
     break;
   }
   case "pdf-card": {
+    Gdk.init([]);
     readPdf("roadmap.pdf", true);
     pdfZoom(100);
     control(Atspi.Role.PUSH_BUTTON, "Next page").do_action(0);
@@ -399,18 +402,27 @@ switch (ARGV[1]) {
     pdfZoom(125);
     checkRotatedPage();
     availablePdfSave().do_action(0);
-    const save = control(Atspi.Role.PUSH_BUTTON, "Save");
+    control(Atspi.Role.PUSH_BUTTON, "Save");
     const filename = waitFor(
       (node) => node.get_editable_text_iface() && hasText(node, "roadmap.pdf"),
       "the proposed GTK filename",
     );
-    Atspi.EditableText.prototype.set_text_contents.call(
-      filename,
-      "/tmp/saved-roadmap.pdf",
-    );
-    save.do_action(0);
+    const destination = "/tmp/saved-roadmap.pdf";
+    if (!filename.grab_focus())
+      throw new Error("Cannot focus the GTK filename");
+    key("ctrl+l");
+    key("ctrl+a");
+    Gio.Subprocess.new(
+      ["xdotool", "type", "--clearmodifiers", destination],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
     waitFor(
-      () => GLib.file_test("/tmp/saved-roadmap.pdf", GLib.FileTest.IS_REGULAR),
+      (node) => node.get_editable_text_iface() && hasText(node, destination),
+      "the selected destination",
+    );
+    key("Return");
+    waitFor(
+      () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
       "saved original",
     );
     availablePdfSave().do_action(0);
@@ -435,6 +447,15 @@ switch (ARGV[1]) {
       (node) => hasText(node, "This page has no text layer."),
       "scan description",
     );
+    waitFor((node) => {
+      if (node.get_name() !== "Page 1 of 1") return false;
+      const rect = node.get_extents(Atspi.CoordType.SCREEN);
+      // The top two quadrants of the scanned image have distinct gray levels.
+      return (
+        pagePixelMatches(rect, 0.25, 0.25, 40, 40, 40) &&
+        pagePixelMatches(rect, 0.75, 0.25, 90, 90, 90)
+      );
+    }, "the scanned image in the thread reply");
     closePdf("checklist.pdf");
     break;
   }
