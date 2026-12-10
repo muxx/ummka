@@ -5,6 +5,7 @@ import {
   BookmarksApi,
   type ChannelBookmarkWithFileInfo,
   ChannelsApi,
+  JSONApiResponse,
   type PostInfo,
   PostsApi,
   PreferencesApi,
@@ -13,6 +14,7 @@ import {
   ResponseError,
   StatusApi,
   SystemApi,
+  TeamFromJSON,
   TeamsApi,
   type User,
   UsersApi,
@@ -6536,12 +6538,6 @@ test("the signed account writes only changed access fields, including an explici
     "u".repeat(26),
   );
   const original = { allowOpenInvite: false, allowedDomains: "example.test" };
-  const current = {
-    ...original,
-    id: teamId,
-    deleteAt: 0,
-    groupConstrained: true,
-  };
   const rawTeam = {
     id: teamId,
     delete_at: 0,
@@ -6549,12 +6545,8 @@ test("the signed account writes only changed access fields, including an explici
     allowed_domains: "example.test",
     group_constrained: true,
   };
-  const reply = (raw: unknown) => ({
-    raw: Response.json(raw),
-    async value() {
-      return current;
-    },
-  });
+  const reply = (raw: unknown) =>
+    new JSONApiResponse(Response.json(raw), TeamFromJSON);
   const read = vi
     .spyOn(TeamsApi.prototype, "getTeamRaw")
     .mockResolvedValueOnce(reply(rawTeam))
@@ -6563,12 +6555,7 @@ test("the signed account writes only changed access fields, including an explici
     .mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: null }))
     .mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: undefined }))
     .mockResolvedValueOnce(reply({ ...rawTeam, policy_enforced: null }));
-  const write = vi.spyOn(TeamsApi.prototype, "patchTeamRaw").mockResolvedValue({
-    raw: new Response(null),
-    async value() {
-      return current;
-    },
-  });
+  const write = vi.spyOn(TeamsApi.prototype, "patchTeamRaw");
   try {
     await expect(account.readTeamAccess(teamId)).resolves.toEqual({
       ...original,
@@ -6592,27 +6579,53 @@ test("the signed account writes only changed access fields, including an explici
       account.patchTeamAccess(teamId, original, original),
     ).resolves.toEqual({ kind: "unchanged" });
     expect(write).not.toHaveBeenCalled();
+    write.mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: "" }));
     await expect(
       account.patchTeamAccess(teamId, original, {
         ...original,
         allowedDomains: "",
       }),
     ).resolves.toEqual({ kind: "applied" });
+    const open = { ...original, allowOpenInvite: true };
+    write.mockResolvedValueOnce(reply({ ...rawTeam, allow_open_invite: true }));
     await expect(
-      account.patchTeamAccess(teamId, original, {
-        ...original,
-        allowOpenInvite: true,
-      }),
+      account.patchTeamAccess(teamId, original, open),
+    ).resolves.toEqual({ kind: "applied" });
+    const cleared = { allowOpenInvite: false, allowedDomains: "" };
+    const receipt = {
+      ...rawTeam,
+      allow_open_invite: false,
+      allowed_domains: "",
+    };
+    write.mockResolvedValueOnce(reply(receipt));
+    await expect(
+      account.patchTeamAccess(teamId, open, cleared),
     ).resolves.toEqual({ kind: "applied" });
     expect(write.mock.calls.map(([request]) => request)).toEqual([
       { teamId, patchTeamRequest: { allowedDomains: "" } },
       { teamId, patchTeamRequest: { allowOpenInvite: true } },
+      {
+        teamId,
+        patchTeamRequest: { allowOpenInvite: false, allowedDomains: "" },
+      },
     ]);
     await expect(
       account.patchTeamAccess(teamId, original, original, AbortSignal.abort()),
     ).rejects.toMatchObject({ name: "AbortError" });
-    expect(write).toHaveBeenCalledTimes(2);
-    const draft = { ...original, allowOpenInvite: true };
+    expect(write).toHaveBeenCalledTimes(3);
+    for (const invalid of [
+      { ...receipt, allow_open_invite: true },
+      rawTeam,
+      { ...receipt, allow_open_invite: undefined },
+      { ...receipt, allowed_domains: undefined },
+      { ...receipt, id: "x".repeat(26) },
+      { ...receipt, delete_at: 1 },
+    ]) {
+      write.mockResolvedValueOnce(reply(invalid));
+      await expect(
+        account.patchTeamAccess(teamId, open, cleared),
+      ).resolves.toEqual({ kind: "unconfirmed" });
+    }
     for (const [status, code] of [
       [403, "api.context.permissions.app_error"],
       [404, "app.team.get.find.app_error"],
@@ -6624,7 +6637,7 @@ test("the signed account writes only changed access fields, including an explici
         ),
       );
       await expect(
-        account.patchTeamAccess(teamId, original, draft),
+        account.patchTeamAccess(teamId, original, open),
       ).resolves.toMatchObject({
         kind: "refused",
         refusal: { status, code },
@@ -6642,7 +6655,7 @@ test("the signed account writes only changed access fields, including an explici
       ),
     );
     await expect(
-      account.patchTeamAccess(teamId, original, draft),
+      account.patchTeamAccess(teamId, original, open),
     ).resolves.toEqual({ kind: "invalid-domains" });
     write.mockRejectedValueOnce(
       new ResponseError(
@@ -6653,7 +6666,7 @@ test("the signed account writes only changed access fields, including an explici
       ),
     );
     await expect(
-      account.patchTeamAccess(teamId, original, draft),
+      account.patchTeamAccess(teamId, original, open),
     ).resolves.toEqual({
       kind: "unconfirmed",
     });

@@ -95,7 +95,10 @@ export async function patchTeamAccess(
     }
     const team = await result.value();
     signal.throwIfAborted();
-    return team?.id === teamId
+    return team?.id === teamId &&
+      team.deleteAt === 0 &&
+      (!openInviteChanged || team.allowOpenInvite === allowOpenInvite) &&
+      (!domainsChanged || team.allowedDomains === allowedDomains)
       ? ({ kind: "applied" } as const)
       : ({ kind: "unconfirmed" } as const);
   } catch (error) {
