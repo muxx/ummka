@@ -510,6 +510,8 @@ export function accountHistorySync(
     }
   }
   async function drain(signal: AbortSignal) {
+    // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
+    const work = new Map<string, number | undefined>();
     while (requested) {
       signal.throwIfAborted();
       requested = false;
@@ -518,8 +520,6 @@ export function accountHistorySync(
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
       const awaitingCatalog = new Set<string>();
-      // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
-      const work = new Map<string, number | undefined>();
       if (!catalog || checking) {
         const revision = catalogRevision;
         const previous = catalog;
@@ -666,18 +666,8 @@ export function accountHistorySync(
                 }
                 signal.throwIfAborted();
                 receipts.commit(rows, { ...written, head });
-                if (head) {
-                  const visit = state.visits.get(channelId);
-                  if (visit) {
-                    visit.unread = true;
-                    // A signed head can replace the window that supplied the queued timestamp.
-                    if (
-                      !work.has(channelId) ||
-                      work.get(channelId) !== undefined
-                    )
-                      work.set(channelId, Infinity);
-                  }
-                }
+                // A signed head can replace the window that supplied the queued timestamp.
+                if (head) work.set(channelId, Infinity);
                 for (const id of new Set(
                   rows.map((r) => r.rootId ?? r.postId),
                 )) {
@@ -714,8 +704,10 @@ export function accountHistorySync(
           }
         }
       }
-      if (checking)
-        for (const id of state.channels.keys()) work.set(id, undefined);
+      const heads = new Set(checking ? state.channels.keys() : []);
+      for (const id of heads)
+        if (!work.has(id))
+          work.set(id, state.visits.get(id)?.unread ? Infinity : undefined);
       await drainJournal(state, signal);
       async function yieldToJournal() {
         if (journalQueued) await drainJournal(state, signal);
@@ -729,17 +721,13 @@ export function accountHistorySync(
         activeChannel = { id: channelId, controller };
         try {
           const active = AbortSignal.any([signal, controller.signal]);
-          if (previousOldest === undefined)
+          if (heads.delete(channelId))
             await refreshChannel(channelId, state, active, yieldToJournal);
-          if (
-            previousOldest === undefined &&
-            !state.visits.get(channelId)?.unread
-          )
-            continue;
+          if (previousOldest === undefined) continue;
           const next = await extendUnreadWindow(
             channelId,
             state,
-            previousOldest ?? Infinity,
+            previousOldest,
             active,
           );
           if (next !== undefined) work.set(channelId, next);

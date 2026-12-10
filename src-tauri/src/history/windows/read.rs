@@ -37,7 +37,7 @@ pub(in crate::history) const FIRST_UNREAD: &str = "SELECT m.post_id,m.window_id,
 
 type Anchor = (String, i64, i64, i64);
 
-pub(in crate::history) const UNREAD_START_KNOWN: &str = concat!("SELECT coalesce((", include_str!("older_hint.sql"), ")='',0) OR EXISTS (
+pub(in crate::history) const UNREAD_START_KNOWN: &str = concat!("SELECT coalesce((", include_str!("older_hint.sql"), ")='',0) OR o.covered_from BETWEEN 1 AND ?2 OR EXISTS (
                      SELECT 1 FROM history_window_post WHERE window_id=?1 AND created<=?2
                  ) FROM history_window o LEFT JOIN history_access a ON a.channel_id=o.channel_id AND a.thread_id='' WHERE o.id=?1");
 
@@ -170,6 +170,17 @@ fn slice(
     })
 }
 
+fn tail(tx: &Transaction<'_>, window: i64, limit: u16) -> rusqlite::Result<WindowSlice> {
+    let mut order = ids(tx, LATEST, params![window, u32::from(limit) + 1])?;
+    let older = continuation(&mut order, limit);
+    slice(tx, (window, window), order, None, older)
+}
+
+fn known_through(tx: &Transaction<'_>, window: i64, at: i64) -> rusqlite::Result<bool> {
+    tx.prepare_cached(UNREAD_START_KNOWN)?
+        .query_row(params![window, at], |row| row.get(0))
+}
+
 impl AccountHistory {
     pub fn read_latest_window(
         &mut self,
@@ -207,9 +218,7 @@ impl AccountHistory {
             let Some(window) = window else {
                 return Ok(None);
             };
-            let mut order = ids(tx, LATEST, params![window, u32::from(limit) + 1])?;
-            let older = continuation(&mut order, limit);
-            slice(tx, (window, window), order, None, older).map(Some)
+            tail(tx, window, limit).map(Some)
         })
     }
 
@@ -294,6 +303,17 @@ impl AccountHistory {
                 })
                 .optional()?;
             let Some(anchor) = anchor else {
+                // A prepared signed head can also prove that no unread peer post remains.
+                let head: Option<i64> = tx
+                    .prepare_cached(RECENT_ID)?
+                    .query_row(params![channel, collapsed], |row| row.get(0))
+                    .optional()?;
+                if let Some(window) = head
+                    && known_through(tx, window, last_viewed_at)?
+                {
+                    return tail(tx, window, newer.saturating_add(older).saturating_add(1))
+                        .map(Some);
+                }
                 return Ok(None);
             };
             let windows = tx
@@ -304,9 +324,7 @@ impl AccountHistory {
                 .collect::<rusqlite::Result<Vec<i64>>>()?;
             // The first saved peer post after the mark may belong to a newer,
             // disconnected window. Only its own window can prove the entry.
-            let known: bool = tx
-                .prepare_cached(UNREAD_START_KNOWN)?
-                .query_row(params![anchor.1, last_viewed_at], |row| row.get(0))?;
+            let known = known_through(tx, anchor.1, last_viewed_at)?;
             let mut page = visit_slice(tx, &windows, anchor, newer, older)?;
             page.unread_start_unverified = !known;
             Ok(Some(page))

@@ -1864,6 +1864,33 @@ test("a superseded unread entry keeps an unrelated saved channel end off screen"
   expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
 });
 
+test.each(["committed", "offline"] as const)(
+  "a superseded visit shows saved history when the last unread is gone (%s)",
+  async (change) => {
+    const native = account();
+    const saved = end({ ...old, createAt: 50 });
+    let confirmed = false;
+    native.readChannelWindow.mockImplementation(async (q) =>
+      q.kind === "latest" || (q.kind === "unread" && confirmed) ? saved : null,
+    );
+    native.refreshChannelHistory.mockResolvedValue({ kind: "superseded" });
+    const visit = { userId: "me", lastViewedAt: 100 };
+    const view = open(native, { visit, online: true });
+    await waitFor(() => expect(view.result.current.status).toBe("superseded"));
+    view.result.current.viewport.current = viewport([]);
+    if (change === "offline") view.rerender({ visit, online: false });
+    else {
+      confirmed = true;
+      await act(async () => native.notify(channelId));
+    }
+    await waitFor(() =>
+      expect(view.result.current.page?.posts).toEqual(saved.posts),
+    );
+    expect(view.result.current.initialUnreadId).toBeNull();
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  },
+);
+
 function visitedWindows(
   combined: LocalChannelWindow,
   windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow | null },

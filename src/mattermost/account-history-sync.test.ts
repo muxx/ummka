@@ -260,6 +260,42 @@ test("a live channel head prepares its unread span even when the channel was rea
   lifetime.abort();
 });
 
+test("a signed live head keeps its unread fill through an older catalog response", async () => {
+  const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+  const initial = await owner.catalog();
+  initial.visits.set(channelId, { at: 10, unread: false });
+  owner.catalog.mockResolvedValue(initial);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+  const held = pending<void>(),
+    entered = pending<void>();
+  owner.catalog.mockImplementationOnce(async () => {
+    const snapshot = {
+      ...initial,
+      visits: new Map([[channelId, { at: 10, unread: false }]]),
+    };
+    entered.resolve();
+    await held.promise;
+    return snapshot;
+  });
+  await sync.notice({ kind: "reconcile" });
+  await entered.promise;
+  store.unreadContinuation.mockResolvedValueOnce({
+    postId: "p".repeat(26),
+    oldest: 50,
+  });
+  await sync.notice({
+    kind: "posts",
+    changes: [{ ...created("3"), rootId: null }],
+  });
+  await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+  held.resolve();
+  await vi.waitFor(() =>
+    expect(owner.page.mock.calls.some(([q]) => q.kind === "before")).toBe(true),
+  );
+  lifetime.abort();
+});
+
 test("a live head replacing a queued unread window starts from the new continuation", async () => {
   const { sync, owner, store, channelId, teamId, created, lifetime } =
     fixture(100);

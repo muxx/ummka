@@ -22,7 +22,7 @@ pub(super) const UNREAD_CONTINUATION: &str = concat!("WITH edge AS MATERIALIZED 
     LEFT JOIN history_access a ON a.channel_id=o.channel_id AND a.thread_id=''
     CROSS JOIN history_window_post m ON m.window_id=o.id
     CROSS JOIN history_visible_post p ON p.id=m.post_id
-    WHERE o.channel_id=?1 AND o.collapsed=?2 AND o.recent=1 AND (", include_str!("windows/older_hint.sql"), ") IS NOT ''
+    WHERE o.channel_id=?1 AND o.collapsed=?2 AND o.recent=1 AND o.covered_from NOT BETWEEN 1 AND ?3 AND (", include_str!("windows/older_hint.sql"), ") IS NOT ''
     ORDER BY m.created,m.tie LIMIT 1
 ) SELECT m.post_id,(SELECT created FROM edge) FROM history_window_post m
     CROSS JOIN history_visible_post p ON p.id=m.post_id

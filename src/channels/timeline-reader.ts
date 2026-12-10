@@ -1047,7 +1047,12 @@ export function createTimelineReader(
           publish: ({ value, status }, confirmation) => {
             // An online unread visit has one landing. Keep the saved page for
             // offline/error reads, without painting a provisional channel end.
-            if (waitingForUnread && status === "refreshing" && !state.page)
+            if (
+              boundary &&
+              status === "refreshing" &&
+              !state.page &&
+              (waitingForUnread || !firstChannelUnread(value, boundary))
+            )
               value = null;
             if (
               waitingForUnread &&
@@ -1225,6 +1230,7 @@ export function createTimelineReader(
       if (
         first ||
         pending ||
+        (!next && !state.page && state.status === "superseded") ||
         state.notice === "offline" ||
         state.status === "offline"
       )

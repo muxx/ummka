@@ -700,9 +700,10 @@ fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
     assert_eq!(slice.newer, WindowEdge::More(A.into()));
     assert!(view.read_unread_window(CHANNEL, true, 0, 4, 4)?.is_none());
     assert!(view.read_unread_window(F, false, 0, 4, 4)?.is_none());
-    assert!(
-        view.read_unread_window(CHANNEL, false, 210, 4, 4)?
-            .is_none()
+    let prepared = view.read_unread_window(CHANNEL, false, 210, 4, 4)?.unwrap();
+    assert_eq!(
+        prepared,
+        view.read_latest_window(CHANNEL, false, 9)?.unwrap()
     );
     let disconnected = view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap();
     assert_eq!(ids(&disconnected), [ROOT, A, B, C, D]);
@@ -760,6 +761,49 @@ fn unread_backfill_resumes_at_the_oldest_member_of_the_recent_window() -> Result
     let mut view = AccountHistory::open(dir.path(), &owner)?;
     assert_eq!(cursor(&mut view, 10)?, Some((C.into(), 20)));
     assert_eq!(cursor(&mut view, 20)?, None);
+    Ok(())
+}
+
+#[test]
+fn deleted_boundary_keeps_the_prepared_unread_range() -> Result<(), HistoryError> {
+    use rusqlite::OptionalExtension;
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let mut head = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
+    head.prev_post_id = Some(D.into());
+    for change in &mut head.changes[..2] {
+        let PostChange::Save(post) = change else {
+            unreachable!()
+        };
+        post.user_id = BOB.into();
+    }
+    apply(&mut db, &head)?;
+    let mut deletion = page(WindowSource::Since { since: 1 }, &[]);
+    deletion.changes.push(PostChange::Remove {
+        id: C.into(),
+        channel_id: CHANNEL.into(),
+    });
+    apply(&mut db, &deletion)?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let unread = db.read_unread_window(CHANNEL, false, 90, 3, 3)?.unwrap();
+    assert_eq!(ids(&unread), [A, B]);
+    assert!(!unread.unread_start_unverified);
+    db.read(|tx| {
+        assert!(
+            tx.query_row(
+                crate::history::sync::UNREAD_CONTINUATION,
+                params![CHANNEL, false, 90],
+                |r| r.get::<_, String>(0)
+            )
+            .optional()?
+            .is_none()
+        );
+        Ok(())
+    })?;
+    let empty = db.read_unread_window(CHANNEL, false, 200, 3, 3)?.unwrap();
+    assert_eq!(ids(&empty), [A, B]);
     Ok(())
 }
 
