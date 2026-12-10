@@ -1872,13 +1872,13 @@ class ThreadFeed extends Component<FeedProps> {
     const pane = this.pane.current;
     const saved = this.readingPlace;
     if (pane && saved && !isReadingVisible(pane)) return saved;
-    if (
-      !pane ||
-      !saved ||
-      !this.lastViewport ||
-      !isTimelineScrollPosition(pane, this.lastViewport)
-    )
-      return this.capturePlace(preserveFirstReply);
+    if (!pane) return null;
+    const movement = observeTimelineOffset(pane);
+    const samePosition =
+      this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
+    // The browser may have applied the reader's scroll before dispatching its event.
+    if (movement && !samePosition) this.markUserScroll();
+    if (!saved || !samePosition) return this.capturePlace(preserveFirstReply);
     if (
       preserveFirstReply &&
       !saved.id &&
