@@ -988,7 +988,10 @@ mod tests {
         ))
         .unwrap();
         for route in routes.into_iter().chain(uploads) {
-            let path = route.path.replace("{file_id}", &"f".repeat(26));
+            let path = route
+                .path
+                .replace("{file_id}", &"f".repeat(26))
+                .replace("{team_id}", &"t".repeat(26));
             let url = Url::parse(&format!("{base}{path}")).unwrap();
             let request = Request::new(route.method.parse().unwrap(), url);
             assert_eq!(

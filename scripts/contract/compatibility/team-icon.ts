@@ -46,6 +46,7 @@ export async function checkTeamIcon(
   const base = admin.basePath;
   const prefix = "/mattermost/fixture";
   const wire: URL[] = [];
+  const iconPath = (teamId: string) => `/api/v4/teams/${teamId}/image`;
   const { id: teamId }: { id: string } = await (
     await create(
       "teams",
@@ -65,8 +66,16 @@ export async function checkTeamIcon(
         const url = new URL(String(input));
         assert.equal(url.origin, new URL(base).origin);
         assert.ok(url.pathname.startsWith(prefix + "/api/v4/"));
-        assert.equal(init?.method, "GET");
-        assert.equal(init?.body, undefined);
+        if (init?.method !== "GET") {
+          assert.equal(url.pathname, prefix + iconPath(teamId));
+          assert.ok(init?.method === "POST" || init?.method === "DELETE");
+        }
+        if (init?.method === "POST") {
+          assert.ok(init.body instanceof FormData);
+          assert.deepEqual([...init.body.keys()], ["image"]);
+        } else {
+          assert.equal(init?.body, undefined);
+        }
         assert.ok(
           new Headers(init?.headers).get("authorization") ===
             (token ? `Bearer ${token}` : null),
@@ -82,8 +91,9 @@ export async function checkTeamIcon(
   }
   const memberConfig = connection(member.token);
   const account = new TeamsApi(memberConfig);
-  const iconPath = `/api/v4/teams/${teamId}/image`;
-  const headers = { Authorization: `Bearer ${adminToken}` };
+  const writer = new TeamsApi(connection(adminToken));
+  const anonymous = new TeamsApi(connection());
+  const address = iconPath(teamId);
   function expectRequest(path: string, u?: number) {
     const url = wire.pop() ?? assert.fail("Missing signed team request");
     assert.equal(url.pathname, prefix + path);
@@ -106,23 +116,28 @@ export async function checkTeamIcon(
     assert.ok(team);
     return team.lastTeamIconUpdate;
   }
-  async function upload(png: string) {
-    const body = new FormData();
-    body.set(
-      "image",
-      new Blob([Buffer.from(png, "base64")], { type: "image/png" }),
-      "icon.png",
-    );
-    const response = await fetch(base + iconPath, {
-      method: "POST",
-      headers,
-      body,
+  function image(png: string) {
+    return new File([Buffer.from(png, "base64")], "icon.png", {
+      type: "image/png",
     });
-    assert.equal(response.status, 200);
+  }
+  async function upload(png: string) {
+    assert.deepEqual(await writer.setTeamIcon({ teamId, image: image(png) }), {
+      status: "OK",
+    });
+    expectRequest(address);
+  }
+  async function deniedWrite(write: Promise<unknown>, status: number) {
+    await assert.rejects(
+      write,
+      (error) =>
+        error instanceof ResponseError && error.response.status === status,
+    );
+    expectRequest(address);
   }
   async function icon(u: number, etag: number, color: number[]) {
     const result = await account.getTeamIconRaw({ teamId, u });
-    expectRequest(iconPath, u);
+    expectRequest(address, u);
     assert.equal(result.raw.status, 200);
     assert.equal(result.raw.headers.get("content-type"), "image/png");
     assert.equal(result.raw.headers.get("etag"), String(etag));
@@ -137,7 +152,7 @@ export async function checkTeamIcon(
       id: teamId,
       lastTeamIconUpdate: u,
     });
-    expectRequest(iconPath, u);
+    expectRequest(address, u);
     assert.equal(blob?.type, "image/png");
     const bytes = Buffer.from(await blob.arrayBuffer());
     assert.deepEqual(iconColor(bytes), color);
@@ -148,7 +163,7 @@ export async function checkTeamIcon(
       readTeamImage(memberConfig, { id: teamId, lastTeamIconUpdate: u }),
       /team icon version changed/,
     );
-    expectRequest(iconPath, u);
+    expectRequest(address, u);
   }
   async function denied(config: Configuration, status: number, u: number) {
     await assert.rejects(
@@ -156,13 +171,15 @@ export async function checkTeamIcon(
       (error) =>
         error instanceof ResponseError && error.response.status === status,
     );
-    expectRequest(iconPath, u);
+    expectRequest(address, u);
   }
 
   assert.equal(await iconVersion(), undefined);
   assert.equal(await readTeamImage(memberConfig, { id: teamId }), null);
   assert.equal(wire.length, 0);
   await denied(memberConfig, 404, 1);
+  await deniedWrite(anonymous.setTeamIcon({ teamId, image: image(blue) }), 401);
+  await deniedWrite(account.setTeamIcon({ teamId, image: image(blue) }), 403);
   await upload(blue);
   const first = await iconVersion();
   assert.ok(first && Number.isSafeInteger(first) && first > 0);
@@ -179,8 +196,11 @@ export async function checkTeamIcon(
   assert.deepEqual(await icon(first, next, [188, 58, 78]), replacement);
   await changed(first);
 
-  const removed = await fetch(base + iconPath, { method: "DELETE", headers });
-  assert.equal(removed.status, 200);
+  await deniedWrite(anonymous.removeTeamIcon({ teamId }), 401);
+  await deniedWrite(account.removeTeamIcon({ teamId }), 403);
+  assert.equal(await iconVersion(), next);
+  assert.deepEqual(await writer.removeTeamIcon({ teamId }), { status: "OK" });
+  expectRequest(address);
   assert.equal(await iconVersion(), undefined);
   // The server clears the revision and leaves the last file on disk.
   assert.deepEqual(await icon(next, 0, [188, 58, 78]), replacement);
@@ -191,6 +211,6 @@ export async function checkTeamIcon(
   );
   assert.equal(wire.length, 0);
   console.log(
-    `Mattermost ${version} verified account-scoped 128×128 PNG pixels, dedicated signed read accepts only the matching ETag, absent version does not request, replacement and removal discard stale ETags, and HTTP 401/403/404.`,
+    `Mattermost ${version} verified signed team icon upload, replacement and removal, 128×128 PNG pixels, matching ETags, absent versions, and HTTP 401/403/404.`,
   );
 }

@@ -1,0 +1,459 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import "./workspace-dom.test-utils.ts";
+
+const teamId = "t".repeat(26);
+const original = { displayName: "Winter", description: "Current description" };
+afterEach(cleanup);
+
+function show(menuName = original.displayName) {
+  const account = {
+    readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
+    patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
+  };
+  const refresh = vi
+    .fn<(signal: AbortSignal) => Promise<boolean>>()
+    .mockResolvedValue(true);
+  render(<button type="button">Team menu</button>);
+  const opener = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Team menu",
+  });
+  return {
+    account,
+    opener,
+    refresh,
+    open() {
+      const view = render(
+        <TeamProfileDialog
+          account={account}
+          teamId={teamId}
+          menuName={menuName}
+          allowed
+          online
+          language="en"
+          opener={opener}
+          refresh={refresh}
+          close={() => view.unmount()}
+          sessionIssue={vi.fn()}
+        />,
+      );
+      return within(screen.getByRole("dialog", { name: "Team settings" }));
+    },
+  };
+}
+
+test("checks an uncertain save without repeating it and refreshes the team menu", async () => {
+  const { account, open, opener, refresh } = show();
+  account.readTeamProfile
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce({
+      ...original,
+      displayName: "Snow",
+    });
+  account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  fireEvent.change(name, { target: { value: "Snow" } });
+  fireEvent.click(save);
+  const check = await dialog.findByRole("button", { name: "Check" });
+  expect(name.readOnly).toBe(true);
+  expect(document.activeElement).toBe(check);
+  fireEvent.click(check);
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Team settings" })).toBeNull();
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    { displayName: "Snow" },
+    expect.any(AbortSignal),
+  );
+  expect(account.readTeamProfile).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(opener);
+});
+
+test("accepts a signed multiline description without repeating an uncertain write", async () => {
+  const { account, open, opener } = show();
+  account.readTeamProfile
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce({
+      ...original,
+      description: "First line\r\nSecond line\rThird line",
+    });
+  account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+
+  const dialog = open();
+  const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Description",
+  });
+  await dialog.findByRole("button", { name: "Save" });
+  fireEvent.change(description, { target: { value: "My draft" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByRole("button", { name: "Save" });
+  expect(description.value).toBe("My draft");
+
+  fireEvent.change(description, {
+    target: { value: "First line\nSecond line\nThird line" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    { description: "My draft" },
+    expect.any(AbortSignal),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test("keeps the selected control focused when the team profile loads", async () => {
+  const { account, open } = show();
+  let resolveProfile!: (profile: typeof original) => void;
+  account.readTeamProfile.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveProfile = resolve;
+    }),
+  );
+  const dialog = open();
+  const loading = dialog.getByRole("button", { name: "Loading…" });
+  expect(loading.getAttribute("aria-disabled")).toBe("true");
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  description.focus();
+  resolveProfile(original);
+  await dialog.findByRole("button", { name: "Save" });
+  expect(document.activeElement).toBe(description);
+});
+
+test.each(["save", "check"])(
+  "shows the confirmed profile and retries only the menu refresh after %s",
+  async (confirmation) => {
+    const { account, open, refresh } = show();
+    const draft = "New\ndescription";
+    const confirmed = {
+      displayName: "Spring",
+      description:
+        confirmation === "save"
+          ? "Sanitized description"
+          : "New\r\ndescription",
+    };
+    account.readTeamProfile
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce(confirmed);
+    account.patchTeamProfile.mockResolvedValueOnce(
+      confirmation === "save"
+        ? { kind: "applied", profile: confirmed }
+        : { kind: "unconfirmed" },
+    );
+    refresh.mockResolvedValueOnce(false);
+
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    fireEvent.change(description, { target: { value: draft } });
+    fireEvent.click(save);
+    if (confirmation === "check")
+      fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    await dialog.findByText(
+      "Settings were saved. The team menu could not be refreshed.",
+    );
+    expect(name.value).toBe(confirmed.displayName);
+    expect(description.value).toBe(
+      confirmation === "save" ? confirmed.description : draft,
+    );
+    expect(name.readOnly && description.readOnly).toBe(true);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(account.readTeamProfile).toHaveBeenCalledTimes(
+      confirmation === "save" ? 1 : 2,
+    );
+    expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      { description: draft },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test("keeps the edited field when the server reports other values", async () => {
+  const { account, open, refresh } = show();
+  account.readTeamProfile
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce({
+      displayName: "Spring",
+      description: "Updated elsewhere",
+    });
+  account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  fireEvent.change(name, { target: { value: "Snow" } });
+  fireEvent.click(save);
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByText("The server value is “Spring”.");
+  expect(name.value).toBe("Snow");
+  expect(name.readOnly).toBe(false);
+  expect(
+    dialog.getByRole<HTMLTextAreaElement>("textbox", { name: "Description" })
+      .value,
+  ).toBe("Updated elsewhere");
+  expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+test.each(["Winter", "Snow"])(
+  "refreshes a stale menu name %s when Check observes a normalized rename",
+  async (menuName) => {
+    const { account, open, refresh, opener } = show(menuName);
+    account.readTeamProfile
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({ ...original, displayName: "Snow" });
+    account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const draft = "Sn\u202aow";
+    fireEvent.change(name, { target: { value: draft } });
+    fireEvent.click(save);
+    fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    await dialog.findByText("The server value is “Snow”.");
+    expect(refresh).toHaveBeenCalledTimes(menuName === "Winter" ? 1 : 0);
+    expect(name.value).toBe(draft);
+    fireEvent.change(name, { target: { value: "Snow" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      { displayName: draft },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test.each([" Winter ", "   "])(
+  "keeps the original name %j in a description-only edit",
+  async (displayName) => {
+    const { account, open } = show();
+    account.readTeamProfile.mockResolvedValueOnce({ ...original, displayName });
+    account.patchTeamProfile.mockResolvedValueOnce({
+      kind: "applied",
+      profile: { displayName, description: "Updated" },
+    });
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    fireEvent.change(dialog.getByRole("textbox", { name: "Description" }), {
+      target: { value: "Updated" },
+    });
+    fireEvent.click(save);
+    expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      { description: "Updated" },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test.each(["succeeded", "refused", "rejected"] as const)(
+  "refreshes the confirmed name while keeping a conflicted description open, first refresh %s",
+  async (firstRefresh) => {
+    const { account, open, opener, refresh } = show();
+    account.readTeamProfile.mockResolvedValueOnce(original).mockResolvedValue({
+      displayName: "Snow",
+      description: "Updated elsewhere",
+    });
+    if (firstRefresh === "rejected")
+      refresh.mockRejectedValueOnce(new TypeError("Network error"));
+    else refresh.mockResolvedValueOnce(firstRefresh === "succeeded");
+    account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    fireEvent.change(description, { target: { value: "My draft" } });
+    fireEvent.click(save);
+    fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    if (firstRefresh !== "succeeded") {
+      await dialog.findByText("Couldn’t update the team menu. Try again.");
+      expect(name.value).toBe("Snow");
+      expect(description.value).toBe("My draft");
+      expect(
+        dialog.getByText("The server value is “Updated elsewhere”."),
+      ).toBeTruthy();
+      expect(description.readOnly).toBe(true);
+      fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
+    }
+    await dialog.findByText("The server value is “Updated elsewhere”.");
+    expect(refresh).toHaveBeenCalledTimes(firstRefresh === "succeeded" ? 1 : 2);
+    expect(account.readTeamProfile).toHaveBeenCalledTimes(2);
+    expect(description.value).toBe("My draft");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(opener);
+    expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+  },
+);
+
+test("saves only the remaining draft after a refresh-only retry", async () => {
+  const { account, open, refresh } = show();
+  account.readTeamProfile
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce({
+      displayName: "Snow",
+      description: "Updated elsewhere",
+    })
+    .mockResolvedValueOnce({
+      displayName: "Spring",
+      description: "Updated elsewhere",
+    });
+  refresh.mockResolvedValueOnce(false);
+  account.patchTeamProfile
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({
+      kind: "applied",
+      profile: { displayName: "Spring", description: "My draft" },
+    });
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Description",
+  });
+  fireEvent.change(name, { target: { value: "Snow" } });
+  fireEvent.change(description, { target: { value: "My draft" } });
+  fireEvent.click(save);
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByText("Couldn’t update the team menu. Try again.");
+  fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
+  const saveDescription = await dialog.findByRole("button", { name: "Save" });
+  expect(name.value).toBe("Snow");
+  expect(description.value).toBe("My draft");
+  expect(account.readTeamProfile).toHaveBeenCalledTimes(2);
+  fireEvent.click(saveDescription);
+  expect(account.patchTeamProfile).toHaveBeenNthCalledWith(
+    2,
+    teamId,
+    { description: "My draft" },
+    expect.any(AbortSignal),
+  );
+});
+
+test("suppresses a held Enter in the name field after a refused save", async () => {
+  const { account, open } = show();
+  account.readTeamProfile.mockResolvedValueOnce(original);
+  account.patchTeamProfile.mockResolvedValueOnce({
+    kind: "refused",
+    refusal: { status: 400, code: "fixture.bad_request", message: "Refused" },
+  });
+  const dialog = open();
+  await dialog.findByRole("button", { name: "Save" });
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  name.focus();
+  fireEvent.change(name, { target: { value: "Snow" } });
+  expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
+  fireEvent.submit(name.form as HTMLFormElement);
+  await dialog.findByText("Mattermost refused the change.");
+  expect(document.activeElement).toBe(name);
+  expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);
+  expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+});
+
+test.each([null, 403, 404])(
+  "clears the previous team profile after a check loses read access (%s)",
+  async (status) => {
+    const { account, open, refresh } = show();
+    account.readTeamProfile
+      .mockResolvedValueOnce(original)
+      .mockImplementationOnce(async () => {
+        if (status === null) return null;
+        throw new ResponseError(new Response(null, { status }));
+      });
+    account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    fireEvent.change(name, { target: { value: "Snow" } });
+    fireEvent.click(save);
+    fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    await dialog.findByText("Team settings are unavailable.");
+    expect(name.value).toBe("");
+    expect(description.value).toBe("");
+    expect(name.readOnly).toBe(true);
+    expect(dialog.queryByRole("button", { name: "Check" })).toBeNull();
+    expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
+
+test("keeps the readable profile after a write permission refusal", async () => {
+  const { account, open } = show();
+  account.readTeamProfile.mockResolvedValueOnce(original);
+  account.patchTeamProfile.mockResolvedValueOnce({
+    kind: "refused",
+    refusal: { status: 403, code: "fixture.forbidden", message: "Refused" },
+  });
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  fireEvent.change(dialog.getByRole("textbox", { name: "Team name" }), {
+    target: { value: "Snow" },
+  });
+  fireEvent.click(save);
+  await dialog.findByText("Team settings are unavailable.");
+  expect(
+    dialog.getByRole<HTMLTextAreaElement>("textbox", { name: "Description" })
+      .value,
+  ).toBe(original.description);
+});
+
+test("focuses the invalid description and attaches its hint before sending a write", async () => {
+  const { account, open } = show();
+  account.readTeamProfile.mockResolvedValueOnce(original);
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  fireEvent.change(description, { target: { value: "é".repeat(128) } });
+  fireEvent.click(save);
+  expect(document.activeElement).toBe(description);
+  expect(description.getAttribute("aria-invalid")).toBe("true");
+  const hint = document.getElementById(
+    description.getAttribute("aria-describedby") ?? "",
+  );
+  expect(hint?.textContent).toBe("The description is too long.");
+  expect(account.patchTeamProfile).not.toHaveBeenCalled();
+});

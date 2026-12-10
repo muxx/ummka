@@ -68,3 +68,45 @@ export function correctTeamIcon(source: Fields, newer: Fields): Fields {
     },
   };
 }
+
+// Upload requires an image file. Both write handlers return StatusOK.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1716-L1796
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1977-L2057
+export function correctTeamIconWrite(source: Fields, newer: Fields): Fields {
+  const { operationId } = source;
+  const success = object(
+    object(source.responses, `${operationId} responses`)["200"],
+    `${operationId} success`,
+  );
+  if (
+    !isDeepStrictEqual(source, newer) ||
+    !isDeepStrictEqual(success.content, {
+      "application/json": { schema: { $ref: "#/components/schemas/StatusOK" } },
+    })
+  )
+    throw Error(`Review ${operationId} against both pinned sources`);
+
+  if (operationId === "RemoveTeamIcon") return source;
+  const body = object(source.requestBody, "SetTeamIcon request body");
+  if (
+    operationId !== "SetTeamIcon" ||
+    Object.hasOwn(body, "required") ||
+    !isDeepStrictEqual(body.content, {
+      "multipart/form-data": {
+        schema: {
+          type: "object",
+          properties: {
+            image: {
+              description: "The image to be uploaded",
+              type: "string",
+              format: "binary",
+            },
+          },
+          required: ["image"],
+        },
+      },
+    })
+  )
+    throw Error("Review SetTeamIcon multipart request");
+  return { ...source, requestBody: { ...body, required: true } };
+}
