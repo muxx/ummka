@@ -78,7 +78,8 @@ const attachmentOwner = {
   sessionIssue: vi.fn(),
   connection: {
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    canReadDraftImages: true,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),

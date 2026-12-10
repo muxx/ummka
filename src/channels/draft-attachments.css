@@ -155,6 +155,7 @@
   left: 9px;
   top: 9px;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   width: 34px;
   height: 34px;

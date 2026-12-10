@@ -2722,7 +2722,10 @@ test("opens a native account by installation and user ID", async () => {
   expect(connection.canReadImagePreviews).toBe(
     supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
   );
-  expect(connection.canReadImageOriginals).toBe(supportsMediaActions);
+  expect(connection.canReadDraftImages).toBe(
+    supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
+  );
+  expect(connection.canInferPublishedImagePreview).toBe(supportsMediaActions);
   expect(connection.canReadPdf).toBe(
     supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
   );
@@ -2733,7 +2736,8 @@ test("opens a native account by installation and user ID", async () => {
     "addTeamMembers",
     "applyChannelPostEvents",
     "basePath",
-    "canReadImageOriginals",
+    "canInferPublishedImagePreview",
+    "canReadDraftImages",
     "canReadImagePreviews",
     "canReadPdf",
     "changeChannelMember",

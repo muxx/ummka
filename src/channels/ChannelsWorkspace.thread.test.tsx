@@ -434,7 +434,8 @@ function mount(
       .fn<Connection["readPermalinkPost"]>()
       .mockResolvedValue(null),
     canReadImagePreviews: true,
-    canReadImageOriginals: buildPlatform.targetPlatform !== "linux",
+    canReadDraftImages: true,
+    canInferPublishedImagePreview: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
       .fn<Connection["observeChannelEvents"]>()

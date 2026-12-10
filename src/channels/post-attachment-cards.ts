@@ -142,7 +142,8 @@ export function videoMime(file: PublishedFile) {
 type PreviewHost = {
   openMessageVideo?: unknown;
   canReadImagePreviews: boolean;
-  canReadImageOriginals: boolean;
+  canReadDraftImages: boolean;
+  canInferPublishedImagePreview: boolean;
   canReadPdf: boolean;
   readMessageDocument?: unknown;
   saveMessageFile?: unknown;
@@ -150,14 +151,19 @@ type PreviewHost = {
 
 export function canShowPicture(
   file: PublishedFile,
-  host: Pick<PreviewHost, "canReadImagePreviews" | "canReadImageOriginals">,
+  host: Pick<
+    PreviewHost,
+    | "canReadImagePreviews"
+    | "canReadDraftImages"
+    | "canInferPublishedImagePreview"
+  >,
   local = false,
 ) {
-  if (local) return host.canReadImageOriginals && isPicture(file);
+  if (local) return host.canReadDraftImages && isPicture(file);
   if (!host.canReadImagePreviews || file.archived) return false;
   if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
   if (file.hasPreviewImage) return true;
-  if (host.canReadImageOriginals && isPicture(file)) return true;
+  if (host.canInferPublishedImagePreview && isPicture(file)) return true;
 
   // Upload sessions report decoded dimensions and omit the preview flag.
   // SVG dimensions describe a vector and a GIF rendition loses its animation.
@@ -195,7 +201,7 @@ export function canOpenAttachment(
       filePreview(file, host, local) ||
       (!file.mimeType &&
         !fileExtension(file) &&
-        ((local ? host.canReadImageOriginals : host.canReadImagePreviews) ||
+        ((local ? host.canReadDraftImages : host.canReadImagePreviews) ||
           host.canReadPdf ||
           host.readMessageDocument ||
           host.openMessageVideo)),

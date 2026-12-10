@@ -41,7 +41,8 @@ function fixture() {
     readPostFiles: vi.fn<WorkspaceConnection["readPostFiles"]>(),
     observeOriginal: vi.fn<WorkspaceConnection["observeOriginal"]>(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    canReadDraftImages: true,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn<WorkspaceConnection["openCachedPdf"]>(),
   };

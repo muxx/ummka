@@ -380,6 +380,140 @@ switch (ARGV[1]) {
       throw new Error("Cannot close the second link notice");
     break;
   }
+  case "draft-gallery": {
+    Gdk.init([]);
+    const name = "card-oriented.jpg";
+    const command = (...args) =>
+      Gio.Subprocess.new(args, Gio.SubprocessFlags.NONE).wait_check(null);
+    const uploaded = () => {
+      const file = Gio.File.new_for_path("/gate/uploads.log");
+      if (!file.query_exists(null)) return 0;
+      const [, body] = file.load_contents(null);
+      return new TextDecoder()
+        .decode(body)
+        .split("\n")
+        .filter((line) => /^2\d\d$/.test(line)).length;
+    };
+    const previous = uploaded();
+    const clip = control(Atspi.Role.PUSH_BUTTON, "Attach a file");
+    if (!clip.grab_focus()) throw new Error("Cannot focus the paperclip");
+    key("Return");
+    control(Atspi.Role.PUSH_BUTTON, "Open");
+    key("alt+Home");
+    const file = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.TABLE_CELL &&
+        node.get_name() === name &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING),
+      "the test photo in the GTK home folder",
+    );
+    GLib.file_set_contents("/gate/chooser-open", "");
+    waitFor(
+      () => GLib.file_test("/gate/upload-held", GLib.FileTest.EXISTS),
+      "the held upload",
+    );
+    const cell = file.get_extents(Atspi.CoordType.SCREEN);
+    command(
+      "xdotool",
+      "mousemove",
+      String(cell.x + 12),
+      String(cell.y + Math.floor(cell.height / 2)),
+      "click",
+      "--repeat",
+      "2",
+      "1",
+    );
+    const button = control(Atspi.Role.PUSH_BUTTON, name);
+    const root = Gdk.get_default_root_window();
+    // In the oriented fixture blue is above yellow and red is above green.
+    // Look for both pairs inside the same row of the tile or the central photo.
+    function hasPhoto(rect) {
+      const left = Math.max(0, rect.x),
+        top = Math.max(0, rect.y);
+      const width = Math.min(root.get_width() - left, rect.width);
+      const height = Math.min(root.get_height() - top, rect.height);
+      if (width <= 0 || height <= 0) return false;
+      const pix = Gdk.pixbuf_get_from_window(root, left, top, width, height);
+      if (!pix) return false;
+      const pixels = pix.get_pixels(),
+        stride = pix.get_rowstride(),
+        channels = pix.get_n_channels();
+      let upper = false;
+      for (let y = 0; y < height; y++) {
+        let blue = false,
+          yellow = false;
+        for (let x = 0; x < width; x++) {
+          const i = y * stride + x * channels;
+          const r = pixels[i],
+            g = pixels[i + 1],
+            b = pixels[i + 2];
+          if (r < 50 && g < 75 && b > 165) blue = true;
+          if (blue && r > 165 && g < 65 && b < 90) upper = true;
+          if (r > 190 && g > 180 && b < 145) yellow = true;
+          if (upper && yellow && r < 65 && g > 145 && b < 50) return true;
+        }
+      }
+      return false;
+    }
+    const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
+    waitFor(
+      () => hasPhoto(bounds(button.get_parent())),
+      "the oriented local thumbnail",
+    );
+    if (!button.grab_focus())
+      throw new Error("Cannot focus the selected photo");
+    key("Return");
+    function gallery(width, capture) {
+      const dialog = control(Atspi.Role.DIALOG, name);
+      command(
+        "xdotool",
+        "getactivewindow",
+        "windowmove",
+        "0",
+        "0",
+        "windowsize",
+        "--sync",
+        String(width),
+        "820",
+      );
+      waitFor(() => {
+        const r = bounds(dialog);
+        return (
+          Math.abs(r.width - width) <= 8 &&
+          hasPhoto({
+            x: r.x + Math.floor(r.width / 2) - 48,
+            y: r.y + Math.floor(r.height / 2) - 65,
+            width: 96,
+            height: 180,
+          })
+        );
+      }, `the oriented photo at width ${width}`);
+      if (!capture) return;
+      const r = bounds(dialog);
+      Gdk.pixbuf_get_from_window(root, r.x, r.y, r.width, r.height).savev(
+        `/gate/draft-gallery-${width}.png`,
+        "png",
+        [],
+        [],
+      );
+    }
+    gallery(1180, true);
+    GLib.file_set_contents("/gate/local-photo-visible", "");
+    waitFor(() => uploaded() > previous, "Mattermost accepting the upload");
+    gallery(400, true);
+    key("Escape");
+    waitFor(
+      (node) =>
+        node.get_name() === name &&
+        node.get_state_set().contains(Atspi.StateType.FOCUSED),
+      "focus on the uploaded file",
+    );
+    key("Return");
+    gallery(400, false);
+    key("Escape");
+    control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
+    break;
+  }
   case "photo-gallery":
   case "photo-offline": {
     Gdk.init([]);

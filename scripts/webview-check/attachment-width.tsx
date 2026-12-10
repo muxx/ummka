@@ -14,7 +14,8 @@ const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
   canReadImagePreviews: true,
-  canReadImageOriginals: true,
+  canReadDraftImages: true,
+  canInferPublishedImagePreview: true,
   canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
     return file === fileId
