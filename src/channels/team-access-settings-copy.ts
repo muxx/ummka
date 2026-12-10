@@ -7,6 +7,8 @@ export const teamAccessSettingsCopy = {
     domainsHint:
       "Separate domains with commas. Leave blank to remove the restriction.",
     domainsInvalid: "Use up to 500 bytes for the domain list.",
+    domainsNotAllowed:
+      "A listed domain isn't allowed by server settings. Edit or clear the list.",
     group: "Team membership is synced with linked groups.",
     policy:
       "Change open membership for teams with an access policy in Mattermost Web.",
@@ -16,6 +18,7 @@ export const teamAccessSettingsCopy = {
     reading: "Reading access settings…",
     saving: "Saving access…",
     saved: "Access saved.",
+    notSaved: "Access not saved.",
     denied: "Team access settings are no longer available.",
     readFailed: "Couldn’t read access settings.",
     unknown: "No confirmation received. Check whether the settings were saved.",
@@ -30,6 +33,8 @@ export const teamAccessSettingsCopy = {
     domains: "Разрешённые домены почты",
     domainsHint: "Через запятую. Пустое поле снимает ограничение по домену.",
     domainsInvalid: "Список доменов должен занимать до 500 байт.",
+    domainsNotAllowed:
+      "Домен из списка запрещён настройками сервера. Измените или очистите список.",
     group: "Состав команды синхронизируется со связанными группами.",
     policy:
       "Изменить открытость команды с политикой доступа можно в веб-версии Mattermost.",
@@ -39,6 +44,7 @@ export const teamAccessSettingsCopy = {
     reading: "Читаем настройки доступа…",
     saving: "Сохраняем доступ…",
     saved: "Доступ сохранён.",
+    notSaved: "Доступ не сохранён.",
     denied: "Настройки доступа команды больше недоступны.",
     readFailed: "Не удалось прочитать настройки доступа.",
     unknown: "Нет ответа. Проверьте, сохранились ли настройки.",

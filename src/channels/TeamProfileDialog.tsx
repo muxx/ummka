@@ -570,6 +570,7 @@ export function TeamProfileDialog({
               language={language}
               online={online}
               blocked={frozen || iconWorking || rotationWorking}
+              scrollArea={fields}
               onWorking={setAccessWorking}
               linkChanged={() => setLinkRevision((revision) => revision + 1)}
               sessionIssue={sessionIssue}

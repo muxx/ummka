@@ -192,6 +192,83 @@ test.each(["same dialog", "reopened", "reopened during the write"] as const)(
   },
 );
 
+test("keeps team access editable when the server rejects an existing domain", async () => {
+  const before = "https://chat.example.test/invite/before";
+  const after = "https://chat.example.test/invite/after";
+  const invite = {
+    readTeamInviteLink: vi
+      .fn<WorkspaceConnection["readTeamInviteLink"]>()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValue(after),
+    regenerateTeamInviteLink:
+      vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
+  };
+  const access = {
+    readTeamAccess: vi
+      .fn<WorkspaceConnection["readTeamAccess"]>()
+      .mockResolvedValue(openAccess),
+    patchTeamAccess: vi
+      .fn<WorkspaceConnection["patchTeamAccess"]>()
+      .mockResolvedValueOnce({ kind: "invalid-domains" })
+      .mockResolvedValue({ kind: "applied" }),
+  };
+  const { account, open } = show({ inviteRotation: invite, access });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const domains = await settings.findByRole<HTMLInputElement>("textbox", {
+    name: "Allowed email domains",
+  });
+  const checkbox = settings.getByRole<HTMLInputElement>("checkbox", {
+    name: "Allow open membership",
+  });
+  await dialog.findByText(before);
+  fireEvent.change(name, { target: { value: "Snow" } });
+  fireEvent.click(checkbox);
+  fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+
+  await settings.findByText("Access not saved.");
+  expect(document.activeElement).toBe(domains);
+  expect(domains.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(domains.getAttribute("aria-describedby") ?? "")
+      ?.textContent,
+  ).toMatch(/isn't allowed by server settings/);
+  expect(domains.value).toBe(openAccess.allowedDomains);
+  expect(checkbox.checked).toBe(false);
+  expect(dialog.getByText(before)).toBeTruthy();
+  expect(settings.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
+  expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    openAccess,
+    { allowOpenInvite: false, allowedDomains: openAccess.allowedDomains },
+    expect.any(AbortSignal),
+  );
+
+  fireEvent.click(checkbox);
+  fireEvent.click(checkbox);
+  expect(domains.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(domains, { target: { value: "company.test" } });
+  expect(domains.hasAttribute("aria-invalid")).toBe(false);
+  fireEvent.keyDown(domains, { key: "Enter" });
+  await settings.findByText("Access saved.");
+  await dialog.findByText(after);
+  expect(name.value).toBe("Snow");
+  expect(access.patchTeamAccess).toHaveBeenNthCalledWith(
+    2,
+    teamId,
+    openAccess,
+    { allowOpenInvite: false, allowedDomains: "company.test" },
+    expect.any(AbortSignal),
+  );
+  expect(access.readTeamAccess).toHaveBeenCalledOnce();
+  expect(account.patchTeamProfile).not.toHaveBeenCalled();
+});
+
 test.each(["policy", "group"] as const)(
   "keeps the openness control out of %s-managed settings",
   async (management) => {

@@ -149,6 +149,15 @@
 .team-access-settings > label > small {
   color: var(--muted);
 }
+.team-access-settings > label > small {
+  min-block-size: 2lh;
+}
+.team-access-settings input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.team-access-settings input[aria-invalid="true"] + small {
+  color: var(--danger);
+}
 .team-access-settings > label.team-access-settings__checkbox {
   display: flex;
   align-items: center;

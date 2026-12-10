@@ -1,4 +1,12 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -7,6 +15,7 @@ import type {
   TeamAccessSettings as StoredAccess,
   TeamAccessDraft,
 } from "../mattermost/team-access.ts";
+import { revealInForm } from "./reveal-in-form.ts";
 import { teamAccessSettingsCopy } from "./team-access-settings-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -32,6 +41,7 @@ export function TeamAccessSettings({
   language,
   online,
   blocked,
+  scrollArea,
   onWorking,
   linkChanged,
   sessionIssue,
@@ -42,6 +52,7 @@ export function TeamAccessSettings({
   language: EntryLanguage;
   online: boolean;
   blocked: boolean;
+  scrollArea: RefObject<HTMLDivElement | null>;
   onWorking: (working: boolean) => void;
   linkChanged: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -51,12 +62,15 @@ export function TeamAccessSettings({
   const request = useRef<AbortController | null>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const domainInput = useRef<HTMLInputElement>(null);
+  const domainHint = useRef<HTMLElement>(null);
   const [editor, setEditor] = useState<Editor>();
   const [pending, setPending] = useState(() => verifications.get(teamId));
   const [working, setWorking] = useState<"reading" | "saving">();
   const [message, setMessage] = useState(() => (pending ? text.unknown : ""));
   const [unavailable, setUnavailable] = useState(false);
-  const [invalidDomains, setInvalidDomains] = useState(false);
+  const [domainIssue, setDomainIssue] = useState<
+    "domainsInvalid" | "domainsNotAllowed"
+  >();
   const immutable = blocked || Boolean(working) || Boolean(pending) || !online;
   const draft = editor && {
     allowOpenInvite: editor.original.policyEnforced
@@ -81,7 +95,7 @@ export function TeamAccessSettings({
 
   async function run(
     stage: NonNullable<typeof working>,
-    execute: (signal: AbortSignal) => Promise<void>,
+    execute: (signal: AbortSignal) => Promise<void | HTMLElement | null>,
     manual = true,
   ) {
     if (!online || request.current || (manual && disabled)) return;
@@ -90,8 +104,9 @@ export function TeamAccessSettings({
     setWorking(stage);
     if (manual) onWorking(true);
     const { signal } = active;
+    let focus: void | HTMLElement | null = undefined;
     try {
-      await execute(signal);
+      focus = await execute(signal);
     } catch (error) {
       if (signal.aborted) return;
       const failure = workspaceFailure(error, "network");
@@ -105,7 +120,7 @@ export function TeamAccessSettings({
         setWorking(undefined);
         if (manual) {
           onWorking(false);
-          primary.current?.focus({ preventScroll: true });
+          (focus ?? primary.current)?.focus({ preventScroll: true });
         }
       }
     }
@@ -148,6 +163,13 @@ export function TeamAccessSettings({
       release();
     };
   }, []);
+  useLayoutEffect(() => {
+    const body = scrollArea.current;
+    const field = domainInput.current;
+    const hint = domainHint.current;
+    if (domainIssue && !working && body && field && hint)
+      revealInForm(body, hint, field);
+  }, [domainIssue, scrollArea, working]);
 
   function activate() {
     if (disabled) return;
@@ -156,7 +178,7 @@ export function TeamAccessSettings({
       return;
     }
     if (new TextEncoder().encode(draft.allowedDomains).length > 500) {
-      setInvalidDomains(true);
+      setDomainIssue("domainsInvalid");
       domainInput.current?.focus({ preventScroll: true });
       return;
     }
@@ -176,6 +198,10 @@ export function TeamAccessSettings({
       if (result.kind !== "unconfirmed") verifications.delete(teamId);
       if (result.kind === "unauthorized") {
         sessionIssue("unauthorized");
+      } else if (result.kind === "invalid-domains") {
+        setDomainIssue("domainsNotAllowed");
+        setMessage(text.notSaved);
+        return domainInput.current;
       } else if (result.kind === "refused") {
         refuse();
       } else if (result.kind === "unconfirmed") {
@@ -191,8 +217,10 @@ export function TeamAccessSettings({
   }
 
   function edit(changes: Partial<TeamAccessDraft>) {
-    setMessage("");
-    setInvalidDomains(false);
+    if (changes.allowedDomains !== undefined) {
+      setDomainIssue(undefined);
+      setMessage("");
+    } else if (!domainIssue) setMessage("");
     setEditor(
       (current) =>
         current && { ...current, draft: { ...current.draft, ...changes } },
@@ -245,7 +273,7 @@ export function TeamAccessSettings({
                 placeholder="example.test, company.test"
                 value={editor.draft.allowedDomains}
                 readOnly={immutable}
-                aria-invalid={invalidDomains || undefined}
+                aria-invalid={Boolean(domainIssue) || undefined}
                 aria-labelledby={`${id}-domains-label`}
                 aria-describedby={`${id}-domains`}
                 onChange={(event) =>
@@ -258,8 +286,8 @@ export function TeamAccessSettings({
                   if (!event.repeat) activate();
                 }}
               />
-              <small id={`${id}-domains`}>
-                {invalidDomains ? text.domainsInvalid : text.domainsHint}
+              <small ref={domainHint} id={`${id}-domains`}>
+                {domainIssue ? text[domainIssue] : text.domainsHint}
               </small>
             </label>
           </>
