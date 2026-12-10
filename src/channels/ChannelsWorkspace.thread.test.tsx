@@ -960,6 +960,21 @@ function mount(
         signedReadStartedAt,
       );
     },
+    commitRootSummary(
+      replyCount: number,
+      lastReplyAt: number,
+      participantIds: string[],
+    ) {
+      const index = rows.findIndex((row) => row.id === root.id);
+      const post = {
+        ...rows[index],
+        threadSummary: { replyCount, lastReplyAt, participantIds },
+      };
+      rows[index] = post;
+      changes.notify(general, new AbortController().signal, [
+        { ...post, kind: "save" },
+      ]);
+    },
     publishReaction(postId: string, reactions: Reaction[]) {
       const row = rows.find((row) => row.id === postId);
       if (row) rows[rows.indexOf(row)] = { ...row, reactions };
@@ -15864,26 +15879,14 @@ test.each([false, true])(
 );
 
 test("the channel updates its reply button while an inline edit keeps the unsaved body", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   await invokeOwnAction(root.message, "Edit");
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
   });
   fireEvent.change(field, { target: { value: "Keep this unsaved edit" } });
-  const change = {
-    ...localRoot(),
-    kind: "save" as const,
-    threadSummary: {
-      replyCount: 2,
-      lastReplyAt: 400,
-      participantIds: [foreign],
-    },
-  };
-  act(() =>
-    account.notifyChannelHistoryChanged(general, new AbortController().signal, [
-      change,
-    ]),
-  );
+  act(() => account.commitRootSummary(2, 400, [foreign]));
   const button = await screen.findByRole("button", {
     name: /Open thread, 2 replies/,
   });
@@ -15896,6 +15899,7 @@ test("the channel updates its reply button while an inline edit keeps the unsave
 });
 
 test("the mounted channel retains committed participant and last reply changes while a delete dialog is open", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   const account = mount(true, true, {
     rootAuthor: foreign,
     directoryPermissions: ["delete_others_posts"],
@@ -15904,23 +15908,9 @@ test("the mounted channel retains committed participant and last reply changes w
   const dialog = within(
     await screen.findByRole("dialog", { name: "Delete message?" }),
   );
-  const change = { ...localRoot(), userId: foreign, kind: "save" as const };
-  const notify = (lastReplyAt: number, participantIds: string[]) =>
-    act(() =>
-      account.notifyChannelHistoryChanged(
-        general,
-        new AbortController().signal,
-        [
-          {
-            ...change,
-            threadSummary: { replyCount: 2, lastReplyAt, participantIds },
-          },
-        ],
-      ),
-    );
-  notify(400, []);
+  act(() => account.commitRootSummary(2, 400, []));
   await dialog.findByText(/2 replies in the thread will be deleted/);
-  notify(3600400, [foreign]);
+  act(() => account.commitRootSummary(2, 3600400, [foreign]));
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   const summary = await screen.findByRole("button", {
     name: /Open thread, 2 replies/,
@@ -15930,6 +15920,31 @@ test("the mounted channel retains committed participant and last reply changes w
       new Date(3600400).toISOString(),
     ),
   );
+});
+
+test("returning to a moderated channel root uses its latest committed summary at the same post version", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["delete_others_posts"],
+  });
+  await invokeOwnAction(root.message, "Delete");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  act(() => account.commitRootSummary(2, 400, []));
+  await dialog.findByText(/2 replies in the thread will be deleted/);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await screen.findByRole("button", { name: /Open thread, 2 replies/ });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { name: "Design" });
+  act(() => account.commitRootSummary(3, 500, [foreign]));
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("button", { name: /Open thread, 3 replies/ });
+  await invokeOwnAction(root.message, "Delete");
+  await within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  ).findByText(/3 replies in the thread will be deleted/);
 });
 
 function flatModerationAnchor(replyCount: number) {

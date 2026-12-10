@@ -63,6 +63,21 @@ function sameThreadSummary(
   );
 }
 
+// A message action can keep an older body after leaving its channel. Summary
+// observations have their own order, independent of the body’s update time.
+function withStoredDiscussion(body: LocalPost, row: LocalPost) {
+  if (
+    body.threadSummary === row.threadSummary &&
+    body.hasSavedEventReply === row.hasSavedEventReply
+  )
+    return body;
+  return {
+    ...body,
+    threadSummary: row.threadSummary,
+    hasSavedEventReply: row.hasSavedEventReply,
+  };
+}
+
 export type PostSurface = "channel" | "thread";
 export type PostOpening = {
   post: LocalPost;
@@ -348,8 +363,10 @@ export function useOwnPublishedPost(settings: Settings) {
       current.current.notify("wait");
       return false;
     }
-    const post = availablePost(opening.post);
-    if (!post) return false;
+    const known = availablePost(opening.post);
+    if (!known) return false;
+    const post = withStoredDiscussion(known, opening.post);
+    if (post !== known) present(post.id, { kind: "post", post });
     const rights = controls(post);
     if (
       checks.current.has(opening.post.id) ||
@@ -1115,19 +1132,18 @@ export function timelinePostPresentation(
     (form.kind === "edit" || form.fromEdit)
       ? form
       : null;
-  const current: TimelineMessage =
-    !stored.outgoing &&
+  const body: TimelineMessage =
+    edit?.post ??
+    (!stored.outgoing &&
     reading?.kind === "post" &&
     reading.post.updateAt >= stored.updateAt
       ? mergePostChannelMentions(reading.post, reading.post, stored, false)
-      : stored;
-  const post: TimelineMessage = edit?.post ?? current;
-  return {
-    post,
-    discussion: current.outgoing ? undefined : current,
-    reading,
-    edit,
-  };
+      : stored);
+  const post: TimelineMessage =
+    !stored.outgoing && !body.outgoing
+      ? withStoredDiscussion(body, stored)
+      : body;
+  return { post, reading, edit };
 }
 
 export function retainPostRows(
