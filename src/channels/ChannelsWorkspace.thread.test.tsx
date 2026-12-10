@@ -21030,6 +21030,7 @@ test("thread navigation keeps the previous conversation until the latest selecti
   fireEvent.click(threads());
   expect(screen.getByRole("main", { name: "General" })).toBeTruthy();
   expect(screen.queryByText("Loading replies…")).toBeNull();
+  fireEvent.click(await screen.findByText(root.message));
   await act(async () => held.get(c.id)?.resolve());
   await shown(c.message);
   expect(

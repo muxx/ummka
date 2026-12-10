@@ -5427,7 +5427,16 @@ export function ChannelsWorkspace({
       ref={host}
       className="workspace-window"
       onFocusCapture={retainResultControl}
-      onClickCapture={inbox.visible ? undefined : inbox.cancelPreparation}
+      onClickCapture={(event) => {
+        if (
+          !inbox.visible &&
+          event.target instanceof Element &&
+          event.target.closest(
+            "button, a[href], input, textarea, select, label, summary, [contenteditable=true], [role=button], [role=option]",
+          )
+        )
+          inbox.cancelPreparation();
+      }}
     >
       <ChannelsFrame
         compact={compact}
