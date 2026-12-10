@@ -18,6 +18,11 @@ export async function checkAndroidPdfService(
     "pdf",
     readablePdfFixture().toString("base64"),
     "-e",
+    "unicodePdf",
+    readFileSync(
+      new URL("./fixtures/to-unicode.pdf", import.meta.url),
+    ).toString("base64"),
+    "-e",
     "image",
     readFileSync(
       new URL("./fixtures/attachment-images/thumbnail.png", import.meta.url),

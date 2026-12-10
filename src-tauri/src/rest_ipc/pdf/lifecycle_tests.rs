@@ -240,6 +240,20 @@ fn check_open_cancellation(scenario: Scenario) {
                 };
                 let ready = open().await.unwrap();
                 assert_eq!(ready.pages, 4);
+                let size = read_cached_pdf_page_size(view.clone(), rid, ready.document, 1)
+                    .await
+                    .unwrap()
+                    .page;
+                let page = read_cached_pdf_page(view.clone(), rid, ready.document, 1)
+                    .await
+                    .unwrap()
+                    .page;
+                assert_eq!((size.width, size.height), (320.0, 110.0));
+                assert_eq!(
+                    (page.size.width, page.size.height),
+                    (size.width, size.height)
+                );
+                assert_eq!(page.text, "𝄞Я\r\nxЯ𝄞");
                 close_cached_pdf(view.clone(), rid, ready.document)
                     .await
                     .unwrap();

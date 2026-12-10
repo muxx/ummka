@@ -234,12 +234,19 @@ async fn open_document<R: Runtime>(
     })
 }
 
-async fn at_page<R: Runtime, T: Send + 'static>(
+async fn at_page<
+    R: Runtime,
+    T: Send + 'static,
+    #[cfg(target_os = "linux")] F: Future<Output = Result<T, PdfError>>,
+>(
     webview: &Webview<R>,
     rid: ResourceId,
     document: ResourceId,
     number: i32,
-    operation: impl FnOnce(&Document) -> Result<T, PdfError> + Send + 'static,
+    #[cfg(target_os = "linux")] operation: impl FnOnce(crate::pdf::PageClient) -> F,
+    #[cfg(not(target_os = "linux"))] operation: impl FnOnce(&Document) -> Result<T, PdfError>
+    + Send
+    + 'static,
 ) -> Result<T, PdfError> {
     let owner = session(webview, rid)?;
     let doc = owner
@@ -251,19 +258,29 @@ async fn at_page<R: Runtime, T: Send + 'static>(
     }
     let sessions = webview.state::<AccountSessions>();
     doc.check(&owner, &sessions).await?;
-    let native = doc.native.clone();
-    let lifetime = doc.lifetime.clone();
-    let work = tauri::async_runtime::spawn_blocking(move || {
-        let guard = native.lock().unwrap();
-        if lifetime.is_cancelled() {
-            return Err(PdfError::Closed);
-        }
-        operation(guard.as_ref().ok_or(PdfError::Closed)?)
-    });
+    #[cfg(target_os = "linux")]
+    let work = {
+        let guard = doc.native.lock().unwrap();
+        operation(guard.as_ref().ok_or(PdfError::Closed)?.client.clone())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let work = async {
+        let native = doc.native.clone();
+        let lifetime = doc.lifetime.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = native.lock().unwrap();
+            if lifetime.is_cancelled() {
+                return Err(PdfError::Closed);
+            }
+            operation(guard.as_ref().ok_or(PdfError::Closed)?)
+        })
+        .await
+        .map_err(|_| PdfError::Closed)?
+    };
     let result = tokio::select! {
         biased;
         _ = doc.lifetime.cancelled() => return Err(PdfError::Closed),
-        result = work => result.map_err(|_| PdfError::Closed)?,
+        result = work => result,
     };
     doc.check(&owner, &sessions).await?;
     result

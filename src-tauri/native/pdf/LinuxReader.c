@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
-#include "PdfiumSource.h"
+#include "PdfiumPage.h"
 #include <arpa/inet.h>
 #include "LinuxReaderSandbox.h"
 #include <string.h>
@@ -9,7 +9,57 @@ static int32_t error_code(const char *error) {
     if (!strcmp(error, "invalid")) return -1;
     if (!strcmp(error, "password")) return -2;
     if (!strcmp(error, "size")) return -3;
+    if (!strcmp(error, "page")) return -5;
+    if (!strcmp(error, "textLimit")) return -6;
     return -4;
+}
+
+// The private socket carries big-endian integers, IEEE floats and UTF-16 units.
+static int receive(void *buffer, size_t length) {
+    unsigned char *cursor = buffer;
+    while (length) {
+        ssize_t got = read(STDOUT_FILENO, cursor, length);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return 0;
+        cursor += got;
+        length -= (size_t)got;
+    }
+    return 1;
+}
+
+static int send_bytes(const void *buffer, size_t length) {
+    const unsigned char *cursor = buffer;
+    while (length) {
+        ssize_t sent = write(STDOUT_FILENO, cursor, length);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) return 0;
+        cursor += sent;
+        length -= (size_t)sent;
+    }
+    return 1;
+}
+
+static int reply_page(OpenPdf *pdf, int include_text) {
+    uint32_t number;
+    if (!receive(&number, sizeof(number))) return 0;
+    UmmkaPdfPage page;
+    const char *error = ummka_pdf_page(pdf, (int32_t)ntohl(number), include_text, &page);
+    uint32_t status = htonl((uint32_t)(error ? error_code(error) : 0));
+    int ok = send_bytes(&status, sizeof(status));
+    if (error) return ok;
+    uint32_t dimensions[2];
+    _Static_assert(sizeof(dimensions) == sizeof(page.size), "32-bit page dimensions");
+    memcpy(dimensions, page.size, sizeof(dimensions));
+    dimensions[0] = htonl(dimensions[0]);
+    dimensions[1] = htonl(dimensions[1]);
+    ok = ok && send_bytes(dimensions, sizeof(dimensions));
+    if (ok && include_text) {
+        uint32_t units = htonl((uint32_t)page.units);
+        for (size_t i = 0; i < page.units; ++i) page.text[i] = htons(page.text[i]);
+        ok = send_bytes(&units, sizeof(units)) && send_bytes(page.text, page.units * sizeof(*page.text));
+    }
+    free(page.text);
+    return ok;
 }
 
 int main(int argc, char **argv) {
@@ -30,7 +80,7 @@ int main(int argc, char **argv) {
 
     // Wait for the parent to start this document before parsing it.
     char request;
-    if (read(STDOUT_FILENO, &request, 1) != 1 || request != 'O')
+    if (!receive(&request, 1) || request != 'O')
         return 1;
     FPDF_InitLibrary();
     OpenPdf *pdf = NULL;
@@ -39,12 +89,13 @@ int main(int argc, char **argv) {
         error = ummka_pdf_open_source(STDIN_FILENO, length, &pdf, &pages);
     close(STDIN_FILENO);
     uint32_t reply = htonl((uint32_t)(error ? error_code(error) : pages));
-    if (write(STDOUT_FILENO, &reply, sizeof(reply)) != (ssize_t)sizeof(reply))
+    if (!send_bytes(&reply, sizeof(reply)))
         return 1;
     if (pdf) {
         char command;
-        // The only operation following open in this protocol is close (EOF).
-        while (read(STDOUT_FILENO, &command, 1) < 0 && errno == EINTR) {}
+        while (receive(&command, 1) && (command == 'S' || command == 'T')) {
+            if (!reply_page(pdf, command == 'T')) break;
+        }
         ummka_pdf_close(pdf);
     }
     FPDF_DestroyLibrary();

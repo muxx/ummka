@@ -1,17 +1,21 @@
-use super::PdfError;
+use super::{Page, PageSize, PdfError, Region};
 use std::{
     fs::File,
+    io,
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
     process::Stdio,
+    sync::Arc,
     time::Duration,
 };
+#[cfg(test)]
+use tokio::sync::oneshot;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
-    sync::oneshot,
+    sync::Mutex,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 #[cfg(test)]
 tokio::task_local! {
@@ -19,11 +23,95 @@ tokio::task_local! {
 }
 
 pub(crate) struct Document {
-    control: tokio::net::UnixStream,
-    _stop: oneshot::Sender<()>,
+    pub(crate) client: PageClient,
+    _stop: DropGuard,
     pub(crate) exited: CancellationToken,
     #[cfg(test)]
     pub(crate) pid: rustix::process::Pid,
+}
+
+// A request borrows the socket independently of the document's process lifetime.
+// Dropping the document can therefore stop a worker in the middle of any reply.
+#[derive(Clone)]
+pub(crate) struct PageClient {
+    control: Arc<Mutex<tokio::net::UnixStream>>,
+    stop: CancellationToken,
+}
+
+impl PageClient {
+    pub(crate) async fn size(self, number: i32) -> Result<PageSize, PdfError> {
+        Ok(self.page(number, false).await?.size)
+    }
+
+    pub(crate) async fn read(self, number: i32) -> Result<Page, PdfError> {
+        self.page(number, true).await
+    }
+
+    pub(crate) async fn render(self, _: i32, region: Region) -> Result<Vec<u8>, PdfError> {
+        region.byte_length()?;
+        Err(PdfError::Unsupported)
+    }
+
+    async fn page(self, number: i32, text: bool) -> Result<Page, PdfError> {
+        let mut socket = self.control.lock().await;
+        if self.stop.is_cancelled() {
+            return Err(PdfError::Closed);
+        }
+        // Once a command starts, abandoning a partial frame must retire this socket.
+        let interrupted = self.stop.clone().drop_guard();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(15),
+            page_reply(&mut socket, number, text),
+        )
+        .await
+        .map_err(|_| PdfError::Storage)?
+        .map_err(|_| PdfError::Storage)?;
+        interrupted.disarm();
+        reply
+    }
+}
+
+async fn page_reply(
+    socket: &mut tokio::net::UnixStream,
+    number: i32,
+    text: bool,
+) -> io::Result<Result<Page, PdfError>> {
+    socket.write_u8(if text { b'T' } else { b'S' }).await?;
+    socket.write_i32(number).await?;
+    let status = socket.read_i32().await?;
+    match status {
+        0 => {}
+        -1 => return Ok(Err(PdfError::Invalid)),
+        -4 => return Ok(Err(PdfError::Storage)),
+        -5 => return Ok(Err(PdfError::Page)),
+        -6 => return Ok(Err(PdfError::TextLimit)),
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    }
+    let width = f64::from(socket.read_f32().await?);
+    let height = f64::from(socket.read_f32().await?);
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let content = if text {
+        let count = socket.read_u32().await?;
+        if count > 65_536 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; count as usize * 2];
+        socket.read_exact(&mut bytes).await?;
+        let units = bytes
+            .chunks_exact(2)
+            .map(|p| u16::from_be_bytes([p[0], p[1]]));
+        char::decode_utf16(units)
+            .collect::<Result<String, _>>()
+            .map_err(|_| io::ErrorKind::InvalidData)?
+    } else {
+        String::new()
+    };
+    Ok(Ok(Page {
+        size: PageSize { width, height },
+        text: content,
+    }))
 }
 
 impl Document {
@@ -42,7 +130,7 @@ impl Document {
     ) -> Result<(Self, i32), PdfError> {
         let open = async move {
             // exec can wait on storage. An abandoned launch result still owns
-            // the supervisor's stop sender, so a late child is killed and reaped.
+            // the supervisor's stop guard, so a late child is killed and reaped.
             let document = tokio::task::spawn_blocking(launch)
                 .await
                 .map_err(|_| PdfError::Storage)??;
@@ -73,14 +161,15 @@ impl Document {
         #[cfg(test)]
         let pid =
             rustix::process::Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap()).unwrap();
-        let (stop, closed) = oneshot::channel();
+        let stop = CancellationToken::new();
+        let closed = stop.clone();
         let exited = CancellationToken::new();
         let reaped = exited.clone();
         // One task owns the OS child until wait completes. Closing the document
-        // drops its socket and sender even if the kernel is still finishing I/O.
+        // signals the supervisor even if a page request still owns the socket.
         tokio::spawn(async move {
             tokio::select! {
-                _ = closed => {
+                _ = closed.cancelled() => {
                     let _ = child.start_kill();
                     let _ = child.wait().await;
                 }
@@ -89,26 +178,27 @@ impl Document {
             reaped.cancel();
         });
         Ok(Self {
-            control,
-            _stop: stop,
+            client: PageClient {
+                control: Arc::new(Mutex::new(control)),
+                stop: stop.clone(),
+            },
+            _stop: stop.drop_guard(),
             exited,
             #[cfg(test)]
             pid,
         })
     }
 
-    async fn read_pages(mut self) -> Result<(Self, i32), PdfError> {
+    async fn read_pages(self) -> Result<(Self, i32), PdfError> {
         #[cfg(test)]
         let _ = ON_READER_SPAWN.try_with(|notify| notify(self.pid));
-        self.control
+        let mut control = self.client.control.lock().await;
+        control
             .write_u8(b'O')
             .await
             .map_err(|_| PdfError::Storage)?;
-        let reply = self
-            .control
-            .read_i32()
-            .await
-            .map_err(|_| PdfError::Storage)?;
+        let reply = control.read_i32().await.map_err(|_| PdfError::Storage)?;
+        drop(control);
         match reply {
             1.. => Ok((self, reply)),
             -1 => Err(PdfError::Invalid),
@@ -131,6 +221,34 @@ mod tests {
     fn process(document: &Document) -> PathBuf {
         PathBuf::from(format!("/proc/{}", document.pid.as_raw_nonzero()))
     }
+    #[tokio::test]
+    async fn oversized_or_abandoned_reply_retires_the_socket() {
+        for oversized in [true, false] {
+            let (socket, mut worker) = tokio::net::UnixStream::pair().unwrap();
+            let client = PageClient {
+                control: Arc::new(Mutex::new(socket)),
+                stop: CancellationToken::new(),
+            };
+            let pending = tokio::spawn(client.clone().read(1));
+            assert_eq!(worker.read_u8().await.unwrap(), b'T');
+            assert_eq!(worker.read_i32().await.unwrap(), 1);
+            worker.write_i32(0).await.unwrap();
+            worker.write_f32(200.0).await.unwrap();
+            worker.write_f32(300.0).await.unwrap();
+            if oversized {
+                worker.write_u32(u32::MAX).await.unwrap();
+                assert_eq!(pending.await.unwrap().unwrap_err(), PdfError::Storage);
+            } else {
+                worker.write_u32(10).await.unwrap();
+                worker.write_u8(0).await.unwrap();
+                pending.abort();
+                assert!(pending.await.unwrap_err().is_cancelled());
+            }
+            assert!(client.stop.is_cancelled());
+            assert_eq!(client.size(1).await.unwrap_err(), PdfError::Closed);
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn cancellation_returns_before_worker_exit_and_eventually_reaps_it() {
         let lifetime = CancellationToken::new();
@@ -218,6 +336,21 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(count, 4);
+        let client = &doc.client;
+        assert_eq!(client.clone().read(1).await.unwrap().text, "𝄞Я\r\nxЯ𝄞");
+        assert_eq!(
+            client.clone().read(2).await.unwrap().text,
+            format!("{}𝄞Я", "x".repeat(1023))
+        );
+        assert_eq!(
+            client.clone().read(3).await.unwrap().text,
+            "𝄞".repeat(32768)
+        );
+        assert_eq!(
+            client.clone().read(4).await.unwrap_err(),
+            PdfError::TextLimit
+        );
+        assert!(client.clone().size(4).await.unwrap().width > 0.0);
         let pid = process(&doc);
         let status = std::fs::read_to_string(pid.join("status")).unwrap();
         assert!(status.lines().any(|line| line == "NoNewPrivs:\t1"));
@@ -250,5 +383,80 @@ mod tests {
                 Some(expected)
             );
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the installed Debian reader and the Android page fixtures"]
+    async fn installed_pages() {
+        let resources = Path::new("/usr/lib/Ummka");
+        let valid = include_bytes!("../../../scripts/native-http/fixtures/to-unicode.pdf");
+        let lifetime = CancellationToken::new();
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("attachment.pdf");
+        std::fs::copy("/tmp/ummka-fixture-pages.pdf", &path).unwrap();
+        let (reader, pages) = Document::open(File::open(&path).unwrap(), resources, &lifetime)
+            .await
+            .unwrap();
+        assert_eq!(pages, 5);
+        let replacement = profile.path().join("replacement.pdf");
+        std::fs::write(&replacement, valid).unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        let client = &reader.client;
+        let (size, text) = tokio::join!(client.clone().size(2), client.clone().read(2));
+        let size = size.unwrap();
+        let page = text.unwrap();
+        assert_eq!((size.width, size.height), (200.0, 300.0));
+        assert_eq!(
+            (page.size.width, page.size.height),
+            (size.width, size.height)
+        );
+        assert_eq!(page.text, "Polar page two");
+        assert_eq!(client.clone().read(3).await.unwrap().text, "");
+        assert_eq!(
+            client.clone().read(4).await.unwrap_err(),
+            PdfError::TextLimit
+        );
+        assert_eq!(
+            client.clone().read(5).await.unwrap().text,
+            "x".repeat(65536)
+        );
+        assert_eq!(client.clone().size(0).await.unwrap_err(), PdfError::Page);
+        assert_eq!(client.clone().read(6).await.unwrap_err(), PdfError::Page);
+        interrupted_read(reader, false).await;
+        let (reader, _) = Document::open(source(valid), resources, &lifetime)
+            .await
+            .unwrap();
+        interrupted_read(reader, true).await;
+    }
+
+    async fn interrupted_read(reader: Document, crash: bool) {
+        // A stopped child cannot answer. Closing the document must still interrupt
+        // the in-flight socket read and let the supervisor reap the process.
+        use rustix::process::{Signal, WaitOptions, kill_process, waitpid};
+        kill_process(reader.pid, Signal::STOP).unwrap();
+        assert!(
+            waitpid(Some(reader.pid), WaitOptions::UNTRACED)
+                .unwrap()
+                .unwrap()
+                .1
+                .stopped()
+        );
+        let client = reader.client.clone();
+        let pending = client.clone().read(1);
+        tokio::pin!(pending);
+        tokio::select! { biased; _ = &mut pending => panic!("stopped reader replied"), _ = std::future::ready(()) => {} }
+        assert!(client.control.try_lock().is_err());
+        let exited = reader.exited.clone();
+        if crash {
+            kill_process(reader.pid, Signal::KILL).unwrap();
+        } else {
+            drop(reader);
+        }
+        tokio::time::timeout(Duration::from_secs(3), async {
+            assert!(pending.await.is_err());
+            exited.cancelled().await;
+        })
+        .await
+        .unwrap();
     }
 }

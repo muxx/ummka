@@ -45,15 +45,14 @@ pub(crate) struct Page {
 
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-pub(crate) use linux::Document;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::ON_READER_SPAWN;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{Document, PageClient};
 #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 pub(crate) struct Document;
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 impl Document {
-    #[cfg(not(target_os = "linux"))]
     pub(crate) fn open(_: std::fs::File) -> Result<(Self, i32), PdfError> {
         Err(PdfError::Unsupported)
     }
