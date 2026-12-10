@@ -618,6 +618,7 @@ fn known_cutoff_requires_a_visible_root_or_a_confirmed_flat_reply() -> Result<()
         order: vec![],
         changes: vec![],
         prev_post_id: None,
+        older_end_unverified: false,
         next_post_id: None,
         first_inaccessible_post_time: Some(50),
     };
@@ -690,6 +691,7 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
             order: vec![],
             changes: vec![],
             prev_post_id: None,
+            older_end_unverified: false,
             next_post_id: None,
             first_inaccessible_post_time: Some(50),
         },

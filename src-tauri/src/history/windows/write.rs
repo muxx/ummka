@@ -12,12 +12,13 @@ struct Bounds {
     covered_from: i64,
     recent: bool,
     mode: bool,
+    older_pending: bool,
 }
 
 const BOUNDS: &str = "SELECT
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created DESC,tie DESC LIMIT 1),
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created,tie LIMIT 1),
-    newer,older,covered_from,recent,collapsed FROM history_window w WHERE id=?1";
+    newer,older,covered_from,recent,collapsed,older_pending FROM history_window w WHERE id=?1";
 
 fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
     tx.prepare_cached(BOUNDS)?.query_row([window], |r| {
@@ -29,6 +30,7 @@ fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
             covered_from: r.get(4)?,
             recent: r.get(5)?,
             mode: r.get(6)?,
+            older_pending: r.get(7)?,
         })
     })
 }
@@ -125,8 +127,15 @@ fn empty_page(
                 Some(id) => id,
                 None => create(tx, page)?,
             };
-            tx.prepare_cached("UPDATE history_window SET recent=1,newer=?2,older=?3 WHERE id=?1")?
-                .execute(params![window, page.next_post_id, page.prev_post_id])?;
+            tx.prepare_cached(
+                "UPDATE history_window SET recent=1,newer=?2,older=?3,older_pending=?4 WHERE id=?1",
+            )?
+            .execute(params![
+                window,
+                page.next_post_id,
+                page.prev_post_id,
+                page.older_end_unverified
+            ])?;
         }
         WindowSource::Before { post_id } | WindowSource::After { post_id } => {
             if let Some(window) = visible_member(tx, page, post_id)? {
@@ -153,9 +162,15 @@ fn empty_page(
                         page.prev_post_id.as_deref(),
                     )?;
                     tx.prepare_cached(
-                        "UPDATE history_window SET older=coalesce(?2,older) WHERE id=?1",
+                        "UPDATE history_window SET older_pending=CASE
+                            WHEN ?2='' AND ?3 AND older IS NOT '' THEN 1 ELSE older_pending END,
+                            older=coalesce(?2,older) WHERE id=?1",
                     )?
-                    .execute(params![window, page.prev_post_id])?;
+                    .execute(params![
+                        window,
+                        page.prev_post_id,
+                        page.older_end_unverified
+                    ])?;
                 } else {
                     if page.next_post_id.as_deref() == Some("") {
                         if !accept_recent(tx, page, observation)? {
@@ -488,19 +503,26 @@ pub(in crate::history) fn record(
     let prev = if at_bottom { older } else { None }
         .map(str::to_owned)
         .or_else(|| old_bottom.and_then(|b| b.older.clone()));
+    // A window with a verified start keeps it when the same head is replayed.
+    // Only evidence from a page reaching the actual lower edge can close it.
+    let old_start_proven =
+        old_bottom.is_some_and(|b| b.older.as_deref() == Some("") && !b.older_pending);
+    let page_proves_start = at_bottom && older == Some("") && !page.older_end_unverified;
+    let older_pending = prev.as_deref() == Some("") && !old_start_proven && !page_proves_start;
     if latest {
         demote_other_windows(tx, page, window)?;
     }
     let recent = latest || previous.iter().any(|b| b.recent);
     tx.prepare_cached(
-        "UPDATE history_window SET recent=?2,newer=?3,older=?4,covered_from=?5 WHERE id=?1",
+        "UPDATE history_window SET recent=?2,newer=?3,older=?4,covered_from=?5,older_pending=?6 WHERE id=?1",
     )?
     .execute(params![
         window,
         recent,
         outside(tx, window, page.collapsed_threads, next)?,
         outside(tx, window, page.collapsed_threads, prev)?,
-        covered_from
+        covered_from,
+        older_pending
     ])?;
     Ok(status)
 }

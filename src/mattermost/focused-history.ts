@@ -49,10 +49,11 @@ export async function readFocusedNeighbors(
     api.getPostsForChannel({ ...page, after: anchorId }, { signal }),
     api.getPostsForChannel({ ...page, before: anchorId }, { signal }),
   ]);
-  return { after, before };
+  return { after, before, olderLimit: perPage };
 }
 
 interface FocusedHistoryParts {
+  olderLimit?: number;
   parentId?: string;
   channelId: string;
   collapsedThreads: boolean;
@@ -64,6 +65,7 @@ interface FocusedHistoryParts {
 
 /** Build the channel timeline around a post, keeping extra thread replies available by ID. */
 export function assembleFocusedHistory({
+  olderLimit = 30,
   channelId,
   collapsedThreads,
   anchorId,
@@ -117,7 +119,11 @@ export function assembleFocusedHistory({
     }
   }
   return describeChannelHistoryPage(
-    request,
+    {
+      ...request,
+      olderEndVerified:
+        !!before.order.length && before.order.length < olderLimit,
+    },
     {
       order: missing ? [] : [...after.order, anchorId, ...before.order],
       nextPostId: missing ? "" : after.nextPostId,

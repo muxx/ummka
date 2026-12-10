@@ -51,6 +51,27 @@ it("keeps the server's visible order at equal timestamps, separately from the di
   }
 });
 
+it("an empty older cursor on a full page leaves its boundary unverified", () => {
+  const full = { ...response([a, b]), prevPostId: "" };
+  const same = { ...read, perPage: 2 };
+  for (const query of [same, { ...same, before: anchor }]) {
+    expect(channelHistoryPage(query, full).olderEndUnverified).toBe(true);
+    expect(
+      channelHistoryPage(query, { ...full, order: [a] }).olderEndUnverified,
+    ).toBeUndefined();
+  }
+  expect(
+    channelHistoryPage({ ...same, before: anchor }, { ...full, order: [] })
+      .olderEndUnverified,
+  ).toBe(true);
+  expect(
+    channelHistoryPage(
+      { ...read, userId: "me", limitBefore: 2, limitAfter: 2 },
+      full,
+    ).olderEndUnverified,
+  ).toBe(true);
+});
+
 it("identifies sparse updates even when their order contains a deletion", () => {
   const page = response([b, a]);
   if (!page.posts) throw Error("Missing fixture");

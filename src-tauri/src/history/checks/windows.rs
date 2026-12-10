@@ -61,6 +61,7 @@ pub(super) fn page(source: WindowSource, posts: &[(&str, i64)]) -> ChannelHistor
         order: posts.iter().map(|(id, _)| (*id).into()).collect(),
         changes: posts.iter().map(|&(id, time)| save(id, time)).collect(),
         prev_post_id: None,
+        older_end_unverified: false,
         next_post_id: None,
         first_inaccessible_post_time: None,
     }
@@ -804,6 +805,163 @@ fn deleted_boundary_keeps_the_prepared_unread_range() -> Result<(), HistoryError
     })?;
     let empty = db.read_unread_window(CHANNEL, false, 200, 3, 3)?.unwrap();
     assert_eq!(ids(&empty), [A, B]);
+    Ok(())
+}
+
+#[test]
+fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Result<(), HistoryError>
+{
+    use crate::history::schema::{self, Migration};
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91])?;
+    let token = old.restore(&owner)?;
+    old.write(&token, |tx| {
+        let w:i64=tx.query_row("INSERT INTO history_window(channel_id,collapsed,recent,older,newer,covered_from) VALUES(?1,0,1,'','',100) RETURNING id",[CHANNEL],|r|r.get(0))?;
+        for (id,at) in [(A,101),(B,100)] {
+            tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,?4,?4,0,'','cached','',0)",params![id,CHANNEL,BOB,at])?;
+            tx.execute("INSERT INTO history_window_post(post_id,collapsed,window_id,created,tie) VALUES(?1,0,?2,?3,0)",params![id,w,at])?;
+        }
+        Ok(())
+    })?;
+    drop(old);
+    let mut broken: Vec<_> = MIGRATIONS
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect();
+    broken[92].statements = &[
+        "UPDATE history_window SET older_pending=1",
+        "SELECT * FROM missing_boundary_state",
+    ];
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken),
+        Err(HistoryError::Storage)
+    ));
+    let old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91])?;
+    assert_eq!(schema::version(&old.connection)?, 91);
+    assert_eq!(
+        old.connection
+            .query_row("SELECT older FROM history_window", [], |r| r
+                .get::<_, String>(0))?,
+        ""
+    );
+    drop(old);
+    let mut upgraded = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(unread_pivot(&mut upgraded, 90)?.as_deref(), Some(A));
+    assert_eq!(
+        ids(&upgraded.read_latest_window(CHANNEL, false, 3)?.unwrap()),
+        [A, B]
+    );
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    Ok(())
+}
+
+fn unread_pivot(db: &mut AccountHistory, at: i64) -> Result<Option<String>, HistoryError> {
+    use rusqlite::OptionalExtension;
+    db.read(|tx| {
+        tx.query_row(
+            crate::history::sync::UNREAD_CONTINUATION,
+            params![CHANNEL, false, at],
+            |row| row.get(0),
+        )
+        .optional()
+    })
+}
+
+#[test]
+fn full_head_at_channel_start_needs_one_overlap_only_for_an_uncovered_visit()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let peers: Vec<_> = (0..61).map(|id| format!("{id:026}")).collect();
+    let rows: Vec<_> = peers
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, id)| (id.as_str(), 100 + i.saturating_sub(1) as i64))
+        .collect();
+    let mut head = page(WindowSource::Latest, &rows[..60]);
+    head.prev_post_id = Some(String::new());
+    head.next_post_id = Some(String::new());
+    head.older_end_unverified = true;
+    for change in &mut head.changes {
+        if let PostChange::Save(post) = change {
+            post.user_id = BOB.into();
+        }
+    }
+    apply(&mut db, &head)?;
+    let unread = db.read_unread_window(CHANNEL, false, 90, 4, 4)?.unwrap();
+    assert!(unread.unread_start_unverified);
+    assert_eq!(unread.older, WindowEdge::Unknown);
+    assert_eq!(unread_pivot(&mut db, 100)?, None);
+    let pivot = unread_pivot(&mut db, 90)?.unwrap();
+    assert_eq!(pivot, peers[2]);
+    let mut older = page(
+        WindowSource::Before {
+            post_id: pivot.clone(),
+        },
+        &rows[59..],
+    );
+    older.next_post_id = Some(pivot);
+    older.prev_post_id = Some(String::new());
+    for change in &mut older.changes {
+        if let PostChange::Save(post) = change {
+            post.user_id = BOB.into();
+        }
+    }
+    apply(&mut db, &older)?;
+    apply(&mut db, &head)?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(unread_pivot(&mut db, 90)?, None);
+    let unread = db.read_unread_window(CHANNEL, false, 90, 70, 70)?.unwrap();
+    assert!(!unread.unread_start_unverified);
+    assert_eq!(unread.posts.len(), 61);
+    assert_eq!(unread.older, WindowEdge::End);
+    Ok(())
+}
+
+#[test]
+fn a_full_single_timestamp_head_survives_reopen_without_an_invented_start()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let peers: Vec<_> = (0..60).map(|id| format!("{id:026}")).collect();
+    let rows: Vec<_> = peers.iter().map(|id| (id.as_str(), 200)).collect();
+    let mut head = page(WindowSource::Latest, &rows);
+    head.prev_post_id = Some(String::new());
+    head.next_post_id = Some(String::new());
+    head.older_end_unverified = true;
+    for change in &mut head.changes {
+        if let PostChange::Save(post) = change {
+            post.user_id = BOB.into();
+        }
+    }
+    apply(&mut db, &head)?;
+    let mut empty = page(
+        WindowSource::Before {
+            post_id: peers[59].clone(),
+        },
+        &[],
+    );
+    empty.prev_post_id = Some(String::new());
+    empty.older_end_unverified = true;
+    apply(&mut db, &empty)?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(unread_pivot(&mut db, 100)?, None);
+    let unread = db.read_unread_window(CHANNEL, false, 100, 65, 65)?.unwrap();
+    assert!(unread.unread_start_unverified);
+    assert_eq!(unread.older, WindowEdge::Unknown);
+    assert_eq!(unread.posts.len(), 60);
     Ok(())
 }
 

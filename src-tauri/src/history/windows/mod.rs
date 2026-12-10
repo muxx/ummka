@@ -49,6 +49,8 @@ pub struct ChannelHistoryPage {
     pub order: Vec<String>,
     pub changes: Vec<PostChange>,
     pub prev_post_id: Option<String>,
+    #[serde(default)]
+    pub older_end_unverified: bool,
     pub next_post_id: Option<String>,
     pub first_inaccessible_post_time: Option<i64>,
 }
