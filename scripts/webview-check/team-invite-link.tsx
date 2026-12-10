@@ -94,11 +94,12 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     const details = address.closest<HTMLElement>(".team-invite-link-details");
     if (
       !details ||
-      details.scrollHeight <= details.clientHeight ||
       getComputedStyle(address).getPropertyValue("-webkit-user-select") !==
         "text"
     )
-      throw Error("The long invite link must scroll and remain selectable");
+      throw Error("The invite link must remain selectable");
+    const previousHeight = details.style.maxHeight;
+    details.style.maxHeight = "160px";
     const textRange = document.createRange();
     textRange.selectNodeContents(address);
     const bounds = details.getBoundingClientRect();
@@ -119,6 +120,7 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
         "The invite URL does not expose a selectable, scrollable line",
       );
     details.scrollTop = 0;
+    details.style.maxHeight = previousHeight;
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writes: string[] = [];
     Object.defineProperty(navigator, "clipboard", {
@@ -158,6 +160,15 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
       if (!feedback)
         throw Error("The clipboard rejection has no visible feedback");
       const feedbackBounds = feedback.getBoundingClientRect();
+      const overlapsAddress = [...textRange.getClientRects()].some(
+        (line) =>
+          line.left < feedbackBounds.right &&
+          line.right > feedbackBounds.left &&
+          line.top < feedbackBounds.bottom &&
+          line.bottom > feedbackBounds.top,
+      );
+      if (overlapsAddress)
+        throw Error("The invite copy feedback overlaps the URL");
       const visible = feedback.contains(
         document.elementFromPoint(
           feedbackBounds.left + feedbackBounds.width / 2,

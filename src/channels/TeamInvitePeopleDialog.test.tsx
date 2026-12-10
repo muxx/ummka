@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -151,6 +152,22 @@ test("withholds the invitation link from the people picker while checking access
   expect(dialog.queryByText(url)).toBeNull();
   expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(account.readTeamInviteLink).toHaveBeenCalledOnce();
+});
+
+test("keeps keyboard focus in the people picker when retrying the invite link", async () => {
+  const { account, open } = show();
+  const url = "https://chat.example.test/invite/retried";
+  account.readTeamInviteLink
+    .mockRejectedValueOnce(new TypeError("Offline fixture"))
+    .mockResolvedValueOnce(url);
+  const dialog = open(teamId, true);
+  const retry = await dialog.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await dialog.findByText(url);
+  expect(document.activeElement).toBe(
+    dialog.getByRole("heading", { name: /^Invite people/ }),
+  );
 });
 
 test("keeps displayed results without restarting the same signed search", async () => {
@@ -700,6 +717,11 @@ test("the picker keeps the signed URL after a clipboard refusal and retry", asyn
     fireEvent.click(copy);
     await dialog.findByText("Link copied");
     expect(dialog.getByText(url)).toBe(address);
+    for (const key of ["Enter", " "]) {
+      const repeat = createEvent.keyDown(copy, { key, repeat: true });
+      fireEvent(copy, repeat);
+      expect(repeat.defaultPrevented).toBe(true);
+    }
     expect(writeText.mock.calls).toEqual([[url], [url]]);
   } finally {
     clipboardAllowed.mockRestore();

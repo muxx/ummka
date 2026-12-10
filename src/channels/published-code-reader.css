@@ -221,6 +221,19 @@
   inline-size: 44px;
   block-size: 44px;
 }
-[data-platform] .invitation-link-block pre {
-  min-height: 58px;
+.post-code-desktop.invitation-link-block > .post-code-copy {
+  position: static;
+  justify-self: end;
+  max-width: 100%;
+  align-items: flex-start;
+}
+.invitation-link-block .post-code-copy-feedback {
+  min-width: 0;
+  align-self: center;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.invitation-link-block .post-code-copy > .post-code-copy-button {
+  flex: none;
 }

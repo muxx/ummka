@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { readClipboardAllowed } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CopyMark } from "./CopyMark.tsx";
@@ -216,6 +217,7 @@ export function CodeCopy({
             aria-label={announcementCopy.action}
             aria-disabled={status === "writing" || undefined}
             data-tooltip={announcementCopy.action}
+            onKeyDown={guardButtonActivation}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => void write()}
           >

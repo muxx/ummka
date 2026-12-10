@@ -101,7 +101,8 @@
   border-radius: 4px;
   background: var(--surface);
 }
-:is(.published-post, .invitation-link-block) pre {
+.published-post pre,
+.invitation-link-block {
   box-sizing: border-box;
   margin-block: 4px;
   max-inline-size: 100%;
@@ -121,9 +122,20 @@
   white-space: pre;
   overflow-wrap: normal;
 }
+.invitation-link-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(9rem, 46%);
+  align-items: start;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 6px 6px 12px;
+}
+.invitation-link-block > section {
+  min-width: 0;
+  align-self: center;
+}
 .invitation-link-block pre {
   margin: 0;
-  padding-inline-end: min(9rem, 46%);
   user-select: text;
   -webkit-user-select: text;
 }

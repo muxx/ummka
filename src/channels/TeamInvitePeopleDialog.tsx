@@ -1252,7 +1252,10 @@ export function TeamInvitePeopleDialog({
               type="button"
               className="form-action"
               onKeyDown={guardButtonActivation}
-              onClick={link.retry}
+              onClick={() => {
+                heading.current?.focus({ preventScroll: true });
+                link.retry();
+              }}
             >
               {linkText.retry}
             </button>
