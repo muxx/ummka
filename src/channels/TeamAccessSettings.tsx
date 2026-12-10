@@ -232,9 +232,13 @@ export function TeamAccessSettings({
       return;
     }
     void run("saving", async (signal) => {
+      const changingOpenness =
+        editor.original.allowOpenInvite !== draft.allowOpenInvite;
+      const requestedClosure =
+        editor.original.allowOpenInvite && !draft.allowOpenInvite;
       let original = editor.original;
       let changes = draft;
-      if (original.allowOpenInvite !== draft.allowOpenInvite) {
+      if (changingOpenness) {
         const current = await account.readTeamAccess(teamId, signal);
         signal.throwIfAborted();
         if (!current) {
@@ -245,14 +249,6 @@ export function TeamAccessSettings({
           original.allowedDomains === draft.allowedDomains
             ? current.allowedDomains
             : draft.allowedDomains;
-        if (current.policyEnforced || current.groupConstrained) {
-          setEditor({
-            original: current,
-            draft: { allowOpenInvite: current.allowOpenInvite, allowedDomains },
-          });
-          setMessage(text.notSaved);
-          return;
-        }
         original = current;
         changes = { allowOpenInvite: draft.allowOpenInvite, allowedDomains };
       }
@@ -261,7 +257,7 @@ export function TeamAccessSettings({
       const verification: TeamAccessVerification = {
         original,
         draft: changes,
-        previousInvitations: closesMembership
+        previousInvitations: requestedClosure
           ? [
               editor.original.invitationUrl,
               original.invitationUrl,
@@ -270,6 +266,19 @@ export function TeamAccessSettings({
           : [],
         observedInvitations: new Set(),
       };
+      if (requestedClosure && !original.allowOpenInvite)
+        linkChanged(verification, original.invitationUrl);
+      if (
+        changingOpenness &&
+        (original.policyEnforced || original.groupConstrained)
+      ) {
+        setEditor({
+          original,
+          draft: { ...changes, allowOpenInvite: original.allowOpenInvite },
+        });
+        setMessage(text.notSaved);
+        return;
+      }
       verifications.set(teamId, verification);
       if (closesMembership) onWorking(true);
       const result = await account.patchTeamAccess(

@@ -299,6 +299,59 @@ test("checks newly attached policy before submitting a closure and keeps the dom
   expect(access.readTeamAccess).toHaveBeenCalledTimes(2);
 });
 
+test("refreshes the invitation when the preflight confirms an external closure", async () => {
+  const before = "https://chat.example.test/invite/before";
+  const after = "https://chat.example.test/invite/after";
+  const closed = {
+    ...openAccess,
+    allowOpenInvite: false,
+    invitationUrl: after,
+  };
+  const access = {
+    readTeamAccess: vi
+      .fn<WorkspaceConnection["readTeamAccess"]>()
+      .mockResolvedValueOnce({ ...openAccess, invitationUrl: before })
+      .mockResolvedValueOnce(closed),
+    patchTeamAccess: vi
+      .fn<WorkspaceConnection["patchTeamAccess"]>()
+      .mockResolvedValue({ kind: "unchanged" }),
+  };
+  const invite = {
+    readTeamInviteLink: vi
+      .fn<WorkspaceConnection["readTeamInviteLink"]>()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(before)
+      .mockResolvedValue(after),
+    regenerateTeamInviteLink:
+      vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
+  };
+  const { account, open, invalidatedLinks, expectedLinks } = show({
+    access,
+    inviteRotation: invite,
+  });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  await dialog.findByText(before);
+  fireEvent.click(
+    await settings.findByRole("checkbox", { name: "Allow open membership" }),
+  );
+  fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+  await settings.findByText("Access saved.");
+  await dialog.findByText(/Mattermost returned the previous link/);
+  expect(dialog.queryByText(before)).toBeNull();
+  expect(invalidatedLinks.get(teamId)).toEqual(new Set([before]));
+  expect(expectedLinks.get(teamId)).toBe(after);
+  expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    closed,
+    { allowOpenInvite: false, allowedDomains: closed.allowedDomains },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  await dialog.findByText(after);
+});
+
 test.each([
   "unanswered",
   "older link",
