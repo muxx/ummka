@@ -34,22 +34,30 @@ impl Drop for OpenDocument {
 }
 
 impl OpenDocument {
-    fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Self {
+    fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Result<Self, PdfError> {
+        #[cfg(target_os = "linux")]
+        let exit = document.exit_fd()?;
         let native = Arc::new(Mutex::new(Some(document)));
         let end = lifetime.clone();
         let retained = native.clone();
         tauri::async_runtime::spawn(async move {
+            #[cfg(target_os = "linux")]
+            tokio::select! {
+                _ = end.cancelled() => {},
+                _ = exit.readable() => end.cancel(),
+            }
+            #[cfg(not(target_os = "linux"))]
             end.cancelled().await;
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 retained.lock().unwrap().take();
             })
             .await;
         });
-        Self {
+        Ok(Self {
             pages,
             lifetime,
             native,
-        }
+        })
     }
 
     async fn check(&self, owner: &Session, sessions: &AccountSessions) -> Result<(), PdfError> {
@@ -105,11 +113,29 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     rid: ResourceId,
     file_id: String,
     workspace: Option<ResourceId>,
+    operation: Option<ResourceId>,
 ) -> Result<OpenResult, PdfError> {
     if workspace.is_none() && !is_mattermost_id(&file_id) {
         return Err(PdfError::Invalid);
     }
     let owner = session(&webview, rid)?;
+    let pending = match operation {
+        Some(id) => super::media::operation_lifetime(&owner, id).map_err(|_| PdfError::Closed)?,
+        None => owner.lifetime.clone(),
+    };
+    tokio::select! {
+        biased;
+        _ = pending.cancelled() => Err(PdfError::Closed),
+        result = open_document(&webview, &owner, file_id, workspace) => result,
+    }
+}
+
+async fn open_document<R: Runtime>(
+    webview: &Webview<R>,
+    owner: &Session,
+    file_id: String,
+    workspace: Option<ResourceId>,
+) -> Result<OpenResult, PdfError> {
     let sessions = webview.state::<AccountSessions>();
     #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
     let selected = workspace
@@ -130,7 +156,7 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
     let (file, lifetime) = if let Some((workspace, id)) = selected {
         let (doc, grant) =
-            super::media::selected_source(&owner, workspace, id).map_err(|_| PdfError::Missing)?;
+            super::media::selected_source(owner, workspace, id).map_err(|_| PdfError::Missing)?;
         let dir = webview
             .path()
             .app_cache_dir()
@@ -157,8 +183,8 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;
-    let document = OpenDocument::new(native, pages, lifetime);
-    document.check(&owner, &sessions).await?;
+    let document = OpenDocument::new(native, pages, lifetime)?;
+    document.check(owner, &sessions).await?;
     let id = owner.open_resources()?.add(document);
     Ok(OpenResult {
         document: id,
@@ -343,5 +369,98 @@ mod tests {
             Err(PdfError::Closed)
         ));
         assert!(document.lifetime.is_cancelled());
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod lifecycle_tests {
+    use super::*;
+    use crate::{
+        history::AccountHistory,
+        rest::RestConnection,
+        sessions::{Account, fixture},
+    };
+    use std::time::Duration;
+    use tauri::WebviewWindowBuilder;
+
+    #[test]
+    fn closing_a_pending_cached_open_keeps_the_account_active() {
+        let app = crate::build(tauri::test::mock_builder(), crate::context()).unwrap();
+        let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let view: &Webview<_> = window.as_ref();
+        tauri::async_runtime::block_on(async {
+            let storage = tempfile::tempdir().unwrap();
+            let site = "https://pdf.example.test";
+            let user = "a".repeat(26);
+            let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
+            sessions
+                .activate(site, &user, "fixture-token")
+                .await
+                .unwrap();
+            let signed = RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap();
+            let owner = Session::new(signed);
+            let account = owner.lifetime.clone();
+            let history = Arc::new(tokio::sync::Mutex::new(
+                AccountHistory::open(storage.path(), &Account::new(site, &user).unwrap()).unwrap(),
+            ));
+            assert!(owner.history.set(Arc::downgrade(&history)).is_ok());
+            let rid = view.resources_table().add(owner);
+            let operation = super::super::media::prepare_message_media(view.clone(), rid).unwrap();
+            // Pause the command before its file is available. The caller has no document ID.
+            let gate = history.lock().await;
+            let opening = open_cached_pdf(view.clone(), rid, "f".repeat(26), None, Some(operation));
+            tokio::pin!(opening);
+            tokio::select! { biased; _ = &mut opening => panic!("cached open must be pending"), () = async {} => {} }
+            super::super::media::close_message_media(view.clone(), rid, operation).unwrap();
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(2), opening)
+                    .await
+                    .unwrap(),
+                Err(PdfError::Closed)
+            ));
+            assert!(!account.is_cancelled());
+            drop(gate);
+        });
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "uses the installed Debian reader"]
+    async fn installed_reader_exit_releases_the_open_resource() {
+        use std::{io::Write, path::Path};
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(include_bytes!(
+            "../../../scripts/native-http/fixtures/to-unicode.pdf"
+        ))
+        .unwrap();
+        let account = CancellationToken::new();
+        let lifetime = account.child_token();
+        let (reader, pages) = Document::open(
+            std::fs::File::open(file.path()).unwrap(),
+            Path::new("/usr/lib/Ummka"),
+            &lifetime,
+        )
+        .await
+        .unwrap();
+        let pid = reader.process_id();
+        let resource = OpenDocument::new(reader, pages, lifetime).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        let proc = std::path::PathBuf::from(format!("/proc/{}", pid.as_raw_nonzero()));
+        tokio::time::timeout(Duration::from_secs(3), async {
+            resource.lifetime.cancelled().await;
+            while proc.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(resource.native.lock().unwrap().is_none());
+        assert!(!account.is_cancelled());
     }
 }

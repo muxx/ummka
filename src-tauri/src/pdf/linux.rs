@@ -44,6 +44,22 @@ impl Document {
         Ok(Self { child, control })
     }
 
+    pub(crate) fn process_id(&self) -> rustix::process::Pid {
+        rustix::process::Pid::from_child(&self.child)
+    }
+
+    pub(crate) fn exit_fd(&self) -> Result<tokio::io::unix::AsyncFd<OwnedFd>, PdfError> {
+        use rustix::process::{PidfdFlags, pidfd_open};
+        let pidfd =
+            pidfd_open(self.process_id(), PidfdFlags::empty()).map_err(|_| PdfError::Storage)?;
+        // SAFETY: AsyncFd exclusively owns this pidfd. Its raw descriptor stays
+        // open and stable until AsyncFd unregisters and drops it.
+        unsafe {
+            tokio::io::unix::AsyncFd::register_with_interest(pidfd, tokio::io::Interest::READABLE)
+        }
+        .map_err(|_| PdfError::Storage)
+    }
+
     async fn opened(mut self, lifetime: &CancellationToken) -> Result<(Self, i32), PdfError> {
         let reply = tokio::select! {
             biased;

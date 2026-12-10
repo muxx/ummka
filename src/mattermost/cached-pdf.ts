@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { withMessageMediaOperation } from "./message-media-operation.ts";
 import { isMattermostId } from "./model-fields.ts";
 
 const reasons = [
@@ -60,15 +61,21 @@ export async function openCachedPdf(
   fileId: string,
   whileOpen: <T>(operation: () => Promise<T>) => Promise<T>,
   workspace?: number,
+  signal?: AbortSignal,
 ) {
   if (workspace === undefined && !isMattermostId(fileId))
     throw new CachedPdfError("invalid");
-  const { document, pages } = await whileOpen(() =>
+  const open = (operation?: number) =>
     pdfCommand<{ document: number; pages: number }>("open_cached_pdf", {
       rid,
       fileId,
       workspace,
-    }),
+      operation,
+    });
+  const { document, pages } = await whileOpen(() =>
+    signal
+      ? withMessageMediaOperation(rid, signal, (owner) => open(owner.operation))
+      : open(),
   );
   let closing: Promise<void> | undefined;
   function checkPage(number: number) {

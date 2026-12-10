@@ -4456,8 +4456,8 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    openCachedPdf(fileId: string, workspace?: number) {
-      return openCachedPdf(rid, fileId, readWhileOpen, workspace);
+    openCachedPdf(fileId: string, workspace?: number, signal?: AbortSignal) {
+      return openCachedPdf(rid, fileId, readWhileOpen, workspace, signal);
     },
     async readPermalinkPost(
       channelId: string,

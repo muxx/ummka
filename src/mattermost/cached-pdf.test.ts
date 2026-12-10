@@ -18,7 +18,9 @@ async function account() {
   ipc.mockResolvedValueOnce(7);
   return openAccountRestConnection("https://chat.example", "u".repeat(26));
 }
-beforeEach(() => ipc.mockReset());
+beforeEach(() => {
+  ipc.mockReset();
+});
 
 test("the signed connection opens a file ID and addresses one exact page", async () => {
   const connection = await account();
@@ -207,4 +209,36 @@ test("size-only reads use the signed document even when page text exceeds its li
   await doc.close();
   pending.resolve(expected);
   await expect(result).rejects.toMatchObject({ reason: "closed" });
+});
+
+test("dismissing a pending cached open closes its operation before a document ID exists", async () => {
+  const connection = await account();
+  const controller = new AbortController();
+  let stopped!: (reason: unknown) => void;
+  ipc.mockImplementation(async (command) => {
+    if (command === "prepare_message_media") return 19;
+    if (command === "open_cached_pdf")
+      return new Promise((_resolve, reject) => {
+        stopped = reject;
+      });
+    if (command === "close_message_media") {
+      stopped("closed");
+      return null;
+    }
+    throw Error("Unexpected command");
+  });
+  const result = connection.openCachedPdf(file, undefined, controller.signal);
+  await vi.waitFor(() =>
+    expect(ipc).toHaveBeenCalledWith("open_cached_pdf", {
+      rid: 7,
+      fileId: file,
+      operation: 19,
+      workspace: undefined,
+    }),
+  );
+  controller.abort();
+  await expect(result).rejects.toMatchObject({ reason: "closed" });
+  expect(
+    ipc.mock.calls.filter(([method]) => method === "close_message_media"),
+  ).toEqual([["close_message_media", { rid: 7, operation: 19 }]]);
 });
