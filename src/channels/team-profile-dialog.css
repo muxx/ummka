@@ -2,6 +2,10 @@
   min-block-size: 2lh;
   margin: 0;
 }
+.team-profile-dialog .create-channel-status > .stable-action-label {
+  display: grid;
+  place-items: start stretch;
+}
 .team-profile-dialog textarea {
   resize: none;
 }

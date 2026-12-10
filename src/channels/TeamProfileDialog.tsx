@@ -373,7 +373,23 @@ export function TeamProfileDialog({
             )}
           </div>
           <p role="status" className="create-channel-status">
-            {status}
+            <StableActionLabel
+              labels={[
+                text.reading,
+                text.saving,
+                text.checking,
+                text.offline,
+                text.unavailable,
+                text.failed,
+                text.refused,
+                text.unconfirmed,
+                text.refreshFailed,
+                text.checkRefreshFailed,
+                text.different,
+              ]}
+            >
+              {status}
+            </StableActionLabel>
           </p>
         </div>
         <footer>
