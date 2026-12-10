@@ -10,7 +10,6 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { isAndroid, isMobile } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import { TeamInviteLinkDialog } from "./TeamInviteLinkDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -79,9 +78,7 @@ function show(
 }
 
 function copyButton(dialog: ReturnType<typeof within>) {
-  return dialog.getByRole("button", {
-    name: isMobile && !isAndroid ? "Copy" : "Copy link",
-  });
+  return dialog.getByRole("button", { name: "Copy link" });
 }
 
 afterEach(() => {
@@ -112,25 +109,21 @@ test.each([{ invalidatedUrls: new Set([url]) }, { unverifiedUrl: url }])(
   },
 );
 
-test("keeps the copy button in place while reading and copies only after activation", async () => {
+test("offers copying once the signed invitation is available", async () => {
   const { read, open, writeText, opener } = show();
   const pending = deferredLink();
   read.mockReturnValue(pending.promise);
   const dialog = open();
-  const copy = copyButton(dialog);
   expect(document.activeElement).toBe(
-    isMobile ? dialog.getByRole("heading", { level: 2 }) : copy,
+    dialog.getByRole("heading", { level: 2 }),
   );
-  expect(copy.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(copy);
+  expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(writeText).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledExactlyOnceWith(teamId, expect.any(AbortSignal));
   pending.resolve(url);
   await dialog.findByText(url);
-  expect(copyButton(dialog)).toBe(copy);
-  expect(copy.getAttribute("aria-disabled")).toBe("false");
   expect(writeText).not.toHaveBeenCalled();
-  fireEvent.click(copy);
+  fireEvent.click(copyButton(dialog));
   await dialog.findByText("Link copied");
   expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
   fireEvent(
@@ -149,9 +142,7 @@ test("withholds the loaded link while team access is being verified", async () =
   update({ accessClosure: true });
   await dialog.findByText("Check team access to see the invitation link.");
   expect(dialog.queryByText(url)).toBeNull();
-  const copy = copyButton(dialog);
-  expect(copy.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(copy);
+  expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(writeText).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledOnce();
   update({ accessClosure: false, invalidatedUrls: new Set([url]) });
@@ -184,20 +175,22 @@ test("retry re-reads the exact team and a clipboard failure stays in the dialog"
     .mockReturnValueOnce(pending.promise);
   writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
   const dialog = open();
-  const copy = copyButton(dialog);
   const retry = await dialog.findByRole<HTMLButtonElement>("button", {
     name: "Retry",
   });
   retry.focus();
   fireEvent.click(retry);
-  expect(document.activeElement).toBe(copy);
-  expect(copy.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(
+    dialog.getByRole("heading", { level: 2 }),
+  );
+  expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
   pending.resolve(url);
   await dialog.findByText(url);
   expect(read.mock.calls.map(([requested]) => requested)).toEqual([
     teamId,
     teamId,
   ]);
+  const copy = copyButton(dialog);
   fireEvent.click(copy);
   await within(dialog.getByRole("status")).findByText(
     "Couldn’t copy the link.",
@@ -252,7 +245,7 @@ test("drops the former team's reply and clears the current link on loss of permi
       "You don’t have permission to invite people to this team.",
     ),
   ).toBeTruthy();
-  fireEvent.click(copyButton(dialog));
+  expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(writeText).not.toHaveBeenCalled();
 });
 

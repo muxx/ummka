@@ -16,6 +16,7 @@
   opacity: 0;
   pointer-events: none;
 }
+.invitation-link-block .post-code-copy,
 .post-code-desktop:is(:hover, :has(:focus-visible)) .post-code-copy,
 .post-code-desktop .post-code-copy:not([data-state="ready"]) {
   opacity: 1;
@@ -97,6 +98,9 @@
     position: absolute;
     inset: -9px;
     content: "";
+  }
+  .invitation-link-block .post-code-copy-button::after {
+    content: none;
   }
 }
 .post-code-copy-status {
@@ -212,4 +216,11 @@
   white-space: pre;
   -webkit-user-select: none;
   user-select: none;
+}
+[data-platform] .invitation-link-block .post-code-copy-button {
+  inline-size: 44px;
+  block-size: 44px;
+}
+[data-platform] .invitation-link-block pre {
+  min-height: 58px;
 }

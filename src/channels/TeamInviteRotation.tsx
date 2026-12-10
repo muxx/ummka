@@ -16,6 +16,7 @@ import {
   invalidateTeamInvitation,
   type TeamInviteVerification,
 } from "../entry/team-settings-verifications.ts";
+import { InvitationLinkBlock } from "./InvitationLinkBlock.tsx";
 import { revealInForm } from "./reveal-in-form.ts";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -235,9 +236,7 @@ export function TeamInviteRotation({
         </button>
       )}
       {!pending && !accessClosure && url && (
-        <p dir="ltr" className="team-invite-rotation-link">
-          {url}
-        </p>
+        <InvitationLinkBlock url={url} language={language} />
       )}
       <p ref={feedback} className="team-invite-rotation-status" role="status">
         {!online ? text.offline : accessClosure ? text.checkAccess : message}

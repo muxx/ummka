@@ -1,5 +1,4 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { copyToClipboard } from "./post-action-scope.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -14,7 +13,6 @@ type LinkState =
         | "checkingAccess";
     }
   | { kind: "ready"; url: string };
-type CopyFeedback = { kind: "copied" | "copyFailed"; sequence: number };
 
 export function useTeamInviteLink({
   account,
@@ -36,10 +34,8 @@ export function useTeamInviteLink({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const read = useRef<AbortController | null>(null);
-  const copying = useRef<AbortSignal | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<LinkState>({ kind: "loading" });
-  const [feedback, setFeedback] = useState<CopyFeedback | null>(null);
   const onSessionIssue = useEffectEvent(sessionIssue);
   const shown: LinkState = !allowed
     ? { kind: "denied" }
@@ -48,12 +44,10 @@ export function useTeamInviteLink({
       : accessClosure
         ? { kind: "checkingAccess" }
         : state;
-  const url = shown.kind === "ready" ? shown.url : null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a fresh signed read for the same team.
   useLayoutEffect(() => {
     setState({ kind: "loading" });
-    setFeedback(null);
     if (!allowed || !online || accessClosure) return;
     const controller = new AbortController();
     read.current = controller;
@@ -95,32 +89,8 @@ export function useTeamInviteLink({
     unverifiedUrl,
   ]);
 
-  async function copyLink() {
-    const signal = read.current?.signal;
-    if (!url || !signal || copying.current === signal) return;
-    const current = () => !signal.aborted;
-    function announce(kind: CopyFeedback["kind"]) {
-      if (current())
-        setFeedback((previous) => ({
-          kind,
-          sequence: (previous?.sequence ?? 0) + 1,
-        }));
-    }
-    copying.current = signal;
-    try {
-      if (await copyToClipboard(url, current)) announce("copied");
-    } catch {
-      announce("copyFailed");
-    } finally {
-      if (copying.current === signal) copying.current = null;
-    }
-  }
-
   return {
     shown,
-    url,
-    copyLink,
-    feedback: allowed && online && !accessClosure ? feedback : null,
     retry: () => setAttempt((value) => value + 1),
     cancel: () => read.current?.abort(),
   };

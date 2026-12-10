@@ -68,7 +68,7 @@ export function TeamIconEditor({
   const releaseImage = useRef<() => void>(undefined);
   const primary = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
-  const feedback = useRef<HTMLSpanElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const startedWithoutFocus = useRef(false);
   const [working, setWorking] = useState<Action | "checking">();
   const [pending, setPending] = useState(() => verifications.get(teamId));
@@ -276,10 +276,8 @@ export function TeamIconEditor({
           {text.remove}
         </button>
       </div>
-      <p className="team-icon-editor__status">
-        <span ref={feedback} role="status">
-          {message}
-        </span>
+      <p ref={feedback} className="team-icon-editor__status" role="status">
+        {message}
       </p>
     </section>
   );

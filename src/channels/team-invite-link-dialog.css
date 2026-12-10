@@ -47,11 +47,10 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  padding: 8px 16px 0;
+  padding: 8px 16px 16px;
   font-size: 0.83rem;
 }
 .team-invite-link-details {
-  height: calc(44px + 2.4em);
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -62,42 +61,12 @@
   padding: 0;
   text-align: start;
 }
-.team-invite-link-dialog .team-invite-link-action {
-  display: inline-grid;
-  place-items: center;
+.team-invite-link-details > button {
+  margin-block-start: 8px;
 }
-.team-invite-link-dialog[data-platform] .team-invite-link-action {
-  min-inline-size: 44px;
-}
-.team-invite-link-action > span {
-  grid-area: 1 / 1;
-}
-.team-invite-link-action > [aria-hidden="true"] {
-  visibility: hidden;
-}
-.team-invite-link-address {
-  margin: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--strong-divider);
-  border-radius: 6px;
-  overflow-wrap: anywhere;
-  user-select: text;
-  -webkit-user-select: text;
-}
-.team-invite-link-feedback {
-  display: grid;
-  flex: none;
-  color: var(--muted);
-  line-height: 1.4;
-}
-.team-invite-link-feedback > span {
-  grid-area: 1 / 1;
-}
-.team-invite-link-feedback > [aria-hidden="true"] {
-  visibility: hidden;
-}
-.team-invite-link-feedback[data-error] {
-  color: var(--error);
+.team-invite-link-dialog[data-platform] .team-invite-link-details > button {
+  min-width: 44px;
+  min-height: 44px;
 }
 .team-invite-link-dialog > .window-dialog__actions {
   display: flex;
@@ -140,9 +109,6 @@
 .team-invite-link-dialog[data-platform="android"] > .window-dialog__actions {
   padding-block: 8px;
 }
-.team-invite-link-dialog[data-platform="ios"] > .team-invite-link-content {
-  padding-block-end: 16px;
-}
 .window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
   > .window-dialog__heading[data-confirmation-toolbar] {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -165,11 +131,4 @@
   > button:first-child {
   grid-area: 2 / 1;
   justify-self: start;
-}
-.window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
-  > .window-dialog__heading[data-confirmation-toolbar]
-  > h2
-  + button {
-  grid-area: 2 / 2;
-  justify-self: end;
 }
