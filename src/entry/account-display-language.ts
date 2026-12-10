@@ -106,13 +106,13 @@ function accountLanguageStore() {
   }
 
   async function start(active: Connection) {
-    const request = revision;
     if (snapshot.locale === null) {
       try {
         const locale = await active.readCachedAccountDisplayLanguage();
         if (
           locale !== null &&
-          request === revision &&
+          snapshot.locale === null &&
+          connection === active &&
           !signal.aborted &&
           !active.lifetime.aborted
         )
@@ -123,7 +123,9 @@ function accountLanguageStore() {
     }
     if (connection === active) {
       initialized = true;
-      await refresh(true);
+      if (resumeVerification) resumeVerification();
+      else if (snapshot.phase) refreshAfterWrite = true;
+      else await refresh(true);
     }
   }
 

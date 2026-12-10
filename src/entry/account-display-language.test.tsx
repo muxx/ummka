@@ -64,6 +64,45 @@ test("keeps the initial confirmed language when focus and a failed refresh arriv
   expect(apply).toHaveBeenLastCalledWith("ru");
 });
 
+test("keeps the delayed cached language and starts the signed read after a refused save", async () => {
+  let resolveCache!: (locale: string) => void;
+  let rejectWrite!: (cause: Error) => void;
+  const cached = new Promise<string>((resolve) => {
+    resolveCache = resolve;
+  });
+  const pendingWrite = new Promise<string>((_, reject) => {
+    rejectWrite = reject;
+  });
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(() => cached),
+    refreshAccountDisplayLanguage: vi.fn().mockResolvedValue("ru"),
+    updateAccountDisplayLanguage: vi.fn(() => pendingWrite),
+  };
+  const apply = vi.fn();
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(
+      connection,
+      { online: true, ...confirmedPolicy },
+      apply,
+    ),
+  );
+  let completion!: Promise<boolean>;
+  act(() => {
+    completion = result.current.change("en");
+  });
+  await act(async () => resolveCache("ru"));
+  expect(result.current.locale).toBe("ru");
+  expect(apply).toHaveBeenLastCalledWith("ru");
+  expect(connection.refreshAccountDisplayLanguage).not.toHaveBeenCalled();
+  await act(async () => {
+    rejectWrite(new ResponseError(new Response(null, { status: 403 })));
+    await expect(completion).resolves.toBe(false);
+  });
+  expect(result.current.locale).toBe("ru");
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
+});
+
 test("reads back an applied language when the write reply was lost", async () => {
   let server = "en";
   const connection = {
