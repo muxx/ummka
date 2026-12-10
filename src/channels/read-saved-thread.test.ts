@@ -876,3 +876,42 @@ test.each([
     postId: reply.id,
   });
 });
+
+test("a missing confirmed unread boundary opens with the root even when the parked replies are cached", async () => {
+  const account = {
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) =>
+        position.kind === "unread"
+          ? { kind: "missing" }
+          : {
+              kind: "ready",
+              root,
+              replies: [reply],
+              up: { kind: "end" },
+              down: { kind: "end" },
+            },
+    ),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(),
+    readPostDestination: vi.fn(),
+  };
+  const place = {
+    id: reply.id,
+    top: 123,
+    atEnd: false,
+    markAtLeave: { unreadReplies: 0, lastViewedAt: 120 },
+  };
+  const result = await readSavedThread(
+    account,
+    { ...scope, teamId: "t".repeat(26) },
+    place,
+    undefined,
+    { unreadReplies: 81, lastViewedAt: 39 },
+    new AbortController().signal,
+    "prepare",
+  );
+  expect(result).toEqual({ snapshot: { kind: "missing" } });
+  expect(account.readThreadWindow.mock.calls.map(([q]) => q.position)).toEqual([
+    { kind: "unread", lastViewedAt: 39 },
+  ]);
+});
