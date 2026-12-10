@@ -10,6 +10,7 @@ import { hasDocumentPicker } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
 import { prepareAccountImage } from "../mattermost/account-image-sources.ts";
 import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import { revealInForm } from "./reveal-in-form.ts";
@@ -23,32 +24,9 @@ export type TeamIconEditorAccount = TeamIconSource["account"] &
     WorkspaceConnection,
     "readTeamIconVersion" | "chooseTeamIcon" | "removeTeamIcon"
   >;
-type Action = "upload" | "removal";
-type Verification = { action: Action; applied: boolean };
+type Action = TeamIconVerification["action"];
 
-const verifications = new WeakMap<AbortSignal, Map<string, Verification>>();
 let iconVerificationRevision = 0;
-
-function rememberVerification(
-  lifetime: AbortSignal,
-  teamId: string,
-  verification?: Verification,
-) {
-  if (lifetime.aborted) return;
-  if (!verification) {
-    verifications.get(lifetime)?.delete(teamId);
-    return;
-  }
-  let teams = verifications.get(lifetime);
-  if (!teams) {
-    teams = new Map();
-    verifications.set(lifetime, teams);
-    lifetime.addEventListener("abort", () => verifications.delete(lifetime), {
-      once: true,
-    });
-  }
-  teams.set(teamId, verification);
-}
 
 export function TeamIconEditor({
   account,
@@ -56,6 +34,7 @@ export function TeamIconEditor({
   name,
   version,
   revision,
+  verifications,
   language,
   online,
   scrollArea,
@@ -70,6 +49,7 @@ export function TeamIconEditor({
   name: string;
   version?: number;
   revision?: number;
+  verifications: Map<string, TeamIconVerification>;
   language: EntryLanguage;
   online: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
@@ -91,9 +71,7 @@ export function TeamIconEditor({
   const feedback = useRef<HTMLSpanElement>(null);
   const startedWithoutFocus = useRef(false);
   const [working, setWorking] = useState<Action | "checking">();
-  const [pending, setPending] = useState(() =>
-    verifications.get(account.lifetime)?.get(teamId),
-  );
+  const [pending, setPending] = useState(() => verifications.get(teamId));
   const [status, setStatus] = useState("");
   const disabled = !online || blocked || working !== undefined;
   const message = working
@@ -132,7 +110,10 @@ export function TeamIconEditor({
     }
   }, [message, pointerAction, scrollArea, working]);
 
-  async function check(verification: Verification, signal: AbortSignal) {
+  async function check(
+    verification: TeamIconVerification,
+    signal: AbortSignal,
+  ) {
     setStatus("");
     let prepared: Awaited<ReturnType<typeof prepareAccountImage>> | undefined;
     try {
@@ -159,7 +140,7 @@ export function TeamIconEditor({
       releaseImage.current?.();
       releaseImage.current = prepared?.release;
       prepared = undefined;
-      rememberVerification(account.lifetime, teamId);
+      verifications.delete(teamId);
       setPending(undefined);
       setStatus(
         latest === 0
@@ -235,7 +216,7 @@ export function TeamIconEditor({
         case "applied":
         case "unconfirmed": {
           const verification = { action, applied: result.kind === "applied" };
-          rememberVerification(account.lifetime, teamId, verification);
+          verifications.set(teamId, verification);
           setPending(verification);
           setStatus("");
           if (verification.applied) await check(verification, signal);

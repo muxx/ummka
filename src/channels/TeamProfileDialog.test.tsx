@@ -26,6 +26,7 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
   const refresh = vi
     .fn<(signal: AbortSignal) => Promise<boolean>>()
     .mockResolvedValue(true);
+  const verifications = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -43,7 +44,14 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
           allowed
           online={online}
           language="en"
-          icon={icon && { account: icon, name: original.displayName, version }}
+          icon={
+            icon && {
+              account: icon,
+              name: original.displayName,
+              version,
+              verifications,
+            }
+          }
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}

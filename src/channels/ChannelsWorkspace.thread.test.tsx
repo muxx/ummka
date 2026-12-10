@@ -201,6 +201,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const iconVerifications = new Map();
+
 type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
 
 function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
@@ -216,7 +218,11 @@ function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
   );
   return (
     <ChannelEventTargetContext.Provider value={events}>
-      <ChannelsWorkspace workspace={workspace} language="en" />
+      <ChannelsWorkspace
+        iconVerifications={iconVerifications}
+        workspace={workspace}
+        language="en"
+      />
     </ChannelEventTargetContext.Provider>
   );
 }
@@ -883,7 +889,11 @@ function mount(
     if (options.accountEvents)
       return <ObservedWorkspace workspace={{ ...workspace, online }} />;
     const content = (
-      <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
+      <ChannelsWorkspace
+        iconVerifications={iconVerifications}
+        workspace={{ ...workspace, online }}
+        language="en"
+      />
     );
     if (options.privateReplies)
       return (
@@ -928,6 +938,7 @@ function mount(
     confirmQuickReactions(value?: boolean) {
       view.rerender(
         <ChannelsWorkspace
+          iconVerifications={iconVerifications}
           language="en"
           workspace={{
             ...workspace,
@@ -968,6 +979,7 @@ function mount(
       const next = { ...connection, rid } as unknown as Connection;
       view.rerender(
         <ChannelsWorkspace
+          iconVerifications={iconVerifications}
           workspace={{
             ...workspace,
             connection: next,
@@ -985,6 +997,7 @@ function mount(
     ) {
       view.rerender(
         <ChannelsWorkspace
+          iconVerifications={iconVerifications}
           workspace={{
             ...workspace,
             messages: {
@@ -1002,6 +1015,7 @@ function mount(
     disableThreads() {
       view.rerender(
         <ChannelsWorkspace
+          iconVerifications={iconVerifications}
           language="en"
           workspace={{
             ...workspace,
@@ -1022,6 +1036,7 @@ function mount(
     setDirectoryScope(scope: { rid?: number; teamId?: string }) {
       view.rerender(
         <ChannelsWorkspace
+          iconVerifications={iconVerifications}
           workspace={{
             ...workspace,
             connection: {
@@ -1043,6 +1058,7 @@ function mount(
     ) {
       view.rerender(
         <ChannelsWorkspace
+          iconVerifications={iconVerifications}
           language="en"
           workspace={{
             ...workspace,

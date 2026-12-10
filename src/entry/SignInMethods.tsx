@@ -38,6 +38,7 @@ export type SignedInPresentation = {
   serverUrl: string;
   userId: string;
   siteName: string;
+  sessionReplaced?: true;
   restored?: Extract<
     Awaited<ReturnType<typeof getDeviceLaunchContext>>,
     { status: "ready" }
@@ -247,6 +248,7 @@ export function SignInMethods({
           userId: result.user_id,
           serverUrl: profile.serverUrl,
           siteName: profile.siteName.trim(),
+          sessionReplaced: true,
         });
       } else if (result.status === "superseded") {
         if (!result.revocation_confirmed) setMessage(labels.resetRevoke);
@@ -457,6 +459,7 @@ export function SignInMethods({
         userId,
         serverUrl: profile.serverUrl,
         siteName: profile.siteName.trim(),
+        sessionReplaced: true,
       });
     }
   }

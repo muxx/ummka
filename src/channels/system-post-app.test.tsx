@@ -5393,6 +5393,88 @@ test("the language save result waits while another settings picker is open", asy
 }, 8000);
 
 test.skipIf(!isAndroid)(
+  "keeps the team icon check with the signed-in account across saved-server switches",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = boot();
+    account.readSavedTeamRoles.mockResolvedValue({
+      systemRoles: "",
+      definitions: [{ name: "writer", permissions: ["manage_team"] }],
+    });
+    const original = new AbortController();
+    const choose = vi.fn().mockResolvedValue({ kind: "unconfirmed" });
+    const readIcon = vi.fn().mockResolvedValue(0);
+    const first = {
+      ...account,
+      readTeamProfile: vi.fn().mockResolvedValue({
+        displayName: "Winter",
+        description: "",
+      }),
+      chooseTeamIcon: choose,
+      readTeamIconVersion: readIcon,
+      lifetime: original.signal,
+      close: vi.fn(async () => original.abort()),
+    };
+    const returning = {
+      ...first,
+      rid: 14,
+      lifetime: new AbortController().signal,
+    };
+    const other = { ...returning, rid: 15 };
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    vi.mocked(openAccountRestConnection).mockImplementation(
+      async (url) =>
+        (url === nested
+          ? other
+          : original.signal.aborted
+            ? returning
+            : first) as unknown as Connection,
+    );
+
+    async function teamSettings() {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Team menu, Winter" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Team settings" }),
+      );
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Team settings" }),
+      );
+      await dialog.findByRole("button", { name: "Save" });
+      return dialog;
+    }
+
+    async function switchSaved(url: string) {
+      const picker = vi.mocked(useSystemPermalink).mock.results.at(-1)?.value;
+      if (!picker) throw Error("Missing saved server selection");
+      await act(async () => picker.selectSaved(url));
+      await screen.findByRole("button", { name: "Settings" });
+    }
+
+    const initial = await teamSettings();
+    fireEvent.click(initial.getByRole("button", { name: "Choose image" }));
+    await initial.findByRole("button", { name: "Check" });
+    fireEvent.click(initial.getByRole("button", { name: "Cancel" }));
+    await switchSaved(nested);
+    expect(first.close).toHaveBeenCalledOnce();
+    const different = await teamSettings();
+    expect(
+      different.getByRole("button", { name: "Choose image" }),
+    ).toBeTruthy();
+    fireEvent.click(different.getByRole("button", { name: "Cancel" }));
+    await switchSaved(base);
+    const resumed = await teamSettings();
+    fireEvent.click(await resumed.findByRole("button", { name: "Check" }));
+    await resumed.findByText("This team has no icon.");
+    expect(choose).toHaveBeenCalledOnce();
+    expect(readIcon).toHaveBeenCalledOnce();
+  },
+);
+
+test.skipIf(!isAndroid)(
   "an Android saved server resumes language confirmation on a new connection",
   async () => {
     vi.stubGlobal("matchMedia", () =>

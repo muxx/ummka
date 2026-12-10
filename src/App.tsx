@@ -18,6 +18,10 @@ import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { deviceStorageIssue, sessionText } from "./entry/session-text";
+import {
+  createTeamIconVerifications,
+  type TeamIconVerification,
+} from "./entry/team-icon-verifications.ts";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
 import {
@@ -39,6 +43,7 @@ type Launch =
   | Exclude<DeviceLaunch, { status: "ready" }>
   | (Extract<DeviceLaunch, { status: "ready" }> & {
       claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
+      iconVerifications: Map<string, TeamIconVerification>;
     });
 
 type AccountConnections = ReturnType<typeof accountEventConnections>;
@@ -103,14 +108,19 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
   }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [displayLanguages] = useState(createAccountDisplayLanguages);
+  const [teamIcons] = useState(createTeamIconVerifications);
   useEffect(() => () => displayLanguages.close(), [displayLanguages]);
   const [entry, setEntry] = useState<{
     attempt: number;
     signedIn?: SignedInPresentation;
   }>({ attempt: 0 });
-  const reopen = useCallback((signedIn?: SignedInPresentation) => {
-    setEntry(({ attempt }) => ({ attempt: attempt + 1, signedIn }));
-  }, []);
+  const reopen = useCallback(
+    (signedIn?: SignedInPresentation) => {
+      if (signedIn?.sessionReplaced) teamIcons.retire(signedIn.serverUrl);
+      setEntry(({ attempt }) => ({ attempt: attempt + 1, signedIn }));
+    },
+    [teamIcons],
+  );
   const recheckPrepared = useCallback(() => {
     setEntry((current) =>
       current === entry
@@ -139,6 +149,7 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
         signedIn={entry.signedIn}
         threadReads={threadReads}
         displayLanguages={displayLanguages}
+        teamIcons={teamIcons}
       />
     </AppUpdates>
   );
@@ -154,6 +165,7 @@ function EntryRoute({
   signedIn,
   threadReads,
   displayLanguages,
+  teamIcons,
 }: {
   accounts: AccountConnections | null;
   registerReading?: RegisterNotificationReading;
@@ -165,6 +177,7 @@ function EntryRoute({
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
   displayLanguages: AccountDisplayLanguages;
+  teamIcons: ReturnType<typeof createTeamIconVerifications>;
 }) {
   const [requestAtStart] = useState(inbox.request);
   const [preparingServer, setPreparingServer] = useState<string | null>();
@@ -198,12 +211,21 @@ function EntryRoute({
             accounts,
           );
           setPrepared({
-            launch: { ...result, claimConnection: preparation.claim },
+            launch: {
+              ...result,
+              claimConnection: preparation.claim,
+              iconVerifications: teamIcons.bind(
+                result.serverUrl,
+                result.userId,
+              ),
+            },
             routed: false,
           });
         } else {
-          if (result.status === "sign_in_required")
+          if (result.status === "sign_in_required") {
             displayLanguages.retire(result.serverUrl);
+            teamIcons.retire(result.serverUrl);
+          }
           setPrepared({ launch: result, routed: false });
         }
       },
@@ -217,7 +239,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, [accounts, displayLanguages, signedIn]);
+  }, [accounts, displayLanguages, signedIn, teamIcons]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -373,6 +395,7 @@ function EntryRoute({
             displayLanguages={displayLanguages}
             onSessionEnded={(connection) => {
               displayLanguages.retire(launch.serverUrl, launch.userId);
+              teamIcons.retire(launch.serverUrl, launch.userId);
               if (connection)
                 accounts?.retire(launch.serverUrl, connection.rid);
               reopen();
@@ -396,6 +419,7 @@ function EntryRoute({
                   workspace.team.id,
                 ])}
                 workspace={workspace}
+                iconVerifications={launch.iconVerifications}
                 language={language}
               />
             )}

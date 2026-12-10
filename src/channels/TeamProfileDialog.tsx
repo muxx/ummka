@@ -16,6 +16,7 @@ import {
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
 import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
 import { revealInForm } from "./reveal-in-form.ts";
@@ -69,6 +70,7 @@ export function TeamProfileDialog({
     name: string;
     version?: number;
     revision?: number;
+    verifications: Map<string, TeamIconVerification>;
   };
   opener: HTMLButtonElement;
   refresh: (
