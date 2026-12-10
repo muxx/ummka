@@ -34,10 +34,21 @@ export type ThreadOpeningResult =
     }
   | { error: unknown };
 
+export function savedThreadPosition(
+  place: ThreadReadingPlace | undefined,
+  mark: ThreadOpeningMark | undefined,
+  confirmed: boolean,
+) {
+  return {
+    place: confirmed && hasNewThreadUnread(place, mark) ? undefined : place,
+    lastViewedAt: mark?.unreadReplies ? mark.lastViewedAt : undefined,
+  };
+}
+
 export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
-  place: ThreadReadingPlace | undefined,
+  retained: ThreadReadingPlace | undefined,
   replyId: string | undefined,
   mark: ThreadOpeningMark | undefined,
   signal: AbortSignal,
@@ -107,13 +118,11 @@ export async function readSavedThread(
   }
   if (replyId)
     return { snapshot: await read({ kind: "around", postId: replyId }) };
-  const lastViewedAt = mark?.unreadReplies ? mark.lastViewedAt : undefined;
-  if (
-    confirmed &&
-    hasNewThreadUnread(place, mark) &&
-    lastViewedAt !== undefined
-  )
-    return { snapshot: await read({ kind: "unread", lastViewedAt }) };
+  const { place, lastViewedAt } = savedThreadPosition(
+    retained,
+    mark,
+    confirmed,
+  );
   if (place?.pendingUnread)
     return {
       snapshot: await read(

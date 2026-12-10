@@ -27116,9 +27116,14 @@ test("an offline thread can page back after a local continuation trims its older
   expect(account.readThreadPage).not.toHaveBeenCalled();
 });
 
-test.each(["closed", "open"])(
-  "a channel thread opens the edited root and requests its known unread boundary with the pane %s",
-  async (paneState) => {
+test.each([
+  ["closed", "root"],
+  ["open", "root"],
+  ["closed", "mark"],
+])(
+  "a channel thread opens with the pane %s and a newer %s during the SQLite read",
+  async (paneState, change) => {
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
     const account = mount(true, true, { second: true });
     const destination = { ...secondRoot, rootId: null, messageSource: null };
     const item = { ...inboxItem(destination), lastViewedAt: 190 };
@@ -27165,23 +27170,38 @@ test.each(["closed", "open"])(
       updateAt: secondRoot.updateAt + 1,
     };
     await act(async () => {
-      account.notifyChannelHistoryChanged(general, undefined, [
-        channelPostChange(general, edited.id, edited),
-      ]);
+      if (change === "root") {
+        account.notifyChannelHistoryChanged(general, undefined, [
+          channelPostChange(general, edited.id, edited),
+        ]);
+      } else {
+        const model = opened.mock.results.at(-1)?.value;
+        if (!model) throw Error("Missing mounted thread inbox");
+        model.beginMembershipRead()({ ...item, lastViewedAt: 195 });
+      }
       held.resolve({ kind: "missing" });
     });
     const selected = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
-    await selected.findByText(edited.message);
-    expect(selected.queryByText(secondRoot.message)).toBeNull();
+    if (change === "root") {
+      await selected.findByText(edited.message);
+      expect(selected.queryByText(secondRoot.message)).toBeNull();
+    } else {
+      await selected.findByText(secondRoot.message);
+      expect(account.readThreadWindow).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          position: { kind: "unread", lastViewedAt: 195 },
+        }),
+      );
+    }
     await waitFor(() =>
       expect(
         account.readThreadPage.mock.calls.some(
           ([query]) =>
             query.rootId === destination.id &&
             query.direction === "down" &&
-            query.fromCreateAt === 190,
+            query.fromCreateAt === (change === "mark" ? 195 : 190),
         ),
       ).toBe(true),
     );

@@ -14,6 +14,7 @@ import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
   readSavedThread,
+  savedThreadPosition,
   type ThreadOpeningResult,
 } from "./read-saved-thread.ts";
 import {
@@ -643,8 +644,8 @@ export function useWorkspaceThreadInbox(
         changed = false;
         touched.clear();
         opening = undefined;
+        const membership = inbox?.currentMembership(rootId);
         try {
-          const membership = inbox?.currentMembership(rootId);
           const result = await readSavedThread(
             connection,
             { channelId, rootId, teamId, collapsedThreads: !!collapsedThreads },
@@ -655,6 +656,16 @@ export function useWorkspaceThreadInbox(
             "prepare",
             !!membership,
           );
+          const current = inbox?.currentMembership(rootId);
+          if (current !== membership) {
+            const position = (mark: typeof membership) =>
+              savedThreadPosition(parked?.place, mark ?? cached, !!mark);
+            const before = position(membership);
+            const after = position(current);
+            changed ||=
+              before.place !== after.place ||
+              before.lastViewedAt !== after.lastViewedAt;
+          }
           changed ||=
             touched.has(rootId) ||
             (result.snapshot.kind === "ready" &&
@@ -665,7 +676,7 @@ export function useWorkspaceThreadInbox(
           )
             opening = {
               result,
-              ...(membership && { confirmedMark: membership }),
+              ...(current && { confirmedMark: current }),
               ...(result.snapshot.kind === "missing" &&
                 updatedRoot && { updatedRoot }),
             };
