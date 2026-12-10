@@ -556,7 +556,7 @@ test("a read confirmation must reach the newest reply known in either tab", asyn
     unreadMentions: 1,
   };
   await view.confirmRead(partial);
-  expect(view.getSnapshot().page.rows).toEqual([{ ...a, ...partial }]);
+  expect(view.getSnapshot().page.rows).toEqual([{ ...newer, ...partial }]);
   await view.confirmRead({ ...partial, lastViewedAt: newer.lastReplyAt });
   expect(view.getSnapshot().page.rows).toEqual([]);
 });
@@ -1026,12 +1026,12 @@ test.each([true, false])(
     }
     expect(view.getSnapshot().page.rows).toEqual([missing]);
     await view.show("followed");
-    expect(view.getSnapshot().page.rows).toEqual([a]);
+    expect(view.getSnapshot().page.rows).toEqual([missing]);
     expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
   },
 );
 
-test("a duplicate on a later page clears only the root without replacing its ordered row", async () => {
+test("a duplicate on a later page updates the root and read state in the original slot", async () => {
   const { account, view } = setup();
   account.readFollowedThreads
     .mockResolvedValueOnce(page([visibleA, b], true))
@@ -1041,7 +1041,7 @@ test("a duplicate on a later page clears only the root without replacing its ord
   await view.loadMore();
   expect(view.getSnapshot().page).toEqual({
     status: "ready",
-    rows: [a, b, c],
+    rows: [{ ...a, unreadReplies: 0 }, b, c],
     nextBefore: c.id,
   });
   await view.loadMore();
@@ -1743,7 +1743,11 @@ test("a signed read-to-unread transition adds to the team total including off-pa
   signed.resolve(totals);
   await refresh;
   expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  const finalTotal = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(finalTotal.promise);
   release?.();
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(5);
+  finalTotal.resolve({ ...totals, totalUnreadThreads: 5 });
   view.close();
 });
 
@@ -1787,6 +1791,30 @@ test.each([3, 4])(
     view.close();
   },
 );
+
+test("a delayed list publishes the winning point membership with its original pagination cursor", async () => {
+  const { account, view } = setup();
+  const response = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(response.promise);
+  const showing = view.show("followed");
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+  );
+  const newer = { ...a, lastReplyAt: 300, unreadReplies: 2 };
+  view.beginMembershipRead()(newer);
+  const old = { ...a, lastReplyAt: 202, unreadReplies: 0, lastViewedAt: 202 };
+  response.resolve(page([old], true));
+  await showing;
+  expect(view.getSnapshot().page.rows?.[0]).toMatchObject({
+    lastReplyAt: 300,
+    unreadReplies: 2,
+  });
+  expect(view.getSnapshot().page.nextBefore).toBe(a.id);
+  account.readFollowedThreads.mockResolvedValueOnce(page([b]));
+  await view.loadMore(true);
+  expect(account.readFollowedThreads.mock.lastCall?.[0].before).toBe(a.id);
+  view.close();
+});
 
 test("a partial opening receipt preserves the signed reply beyond the next queued preview", async () => {
   const { account, view } = setup();

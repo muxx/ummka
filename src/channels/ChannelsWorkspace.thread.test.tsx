@@ -20710,6 +20710,58 @@ test("a superseded point read cannot rewind a newer signed list row or the heade
   await act(async () => held.resolve({ items: [advanced], nextBefore: null }));
 });
 
+test("a late list keeps the membership from a newer point request in both the row and header", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const rowMark = inboxItem(post);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  const list =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  account.readFollowedThreads.mockReturnValueOnce(list.promise);
+  const before = account.readFollowedThreads.mock.calls.length;
+  let refresh!: Promise<void>;
+  await act(async () => {
+    refresh = model.refreshReadState();
+  });
+  await waitFor(() =>
+    expect(account.readFollowedThreads.mock.calls.length).toBeGreaterThan(
+      before,
+    ),
+  );
+  account.readFollowedThreadState.mockResolvedValue({
+    ...rowMark,
+    following: true,
+    lastReplyAt: 300,
+    unreadReplies: 2,
+  });
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(model.latestMembership(post.id)?.lastReplyAt).toBe(300),
+  );
+  await act(async () => {
+    list.resolve({
+      items: [{ ...rowMark, lastViewedAt: 202, unreadReplies: 0 }],
+      nextBefore: null,
+    });
+    await refresh;
+  });
+  expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  expect(model.getSnapshot().page.rows?.[0]?.lastReplyAt).toBe(300);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+});
+
 test("retrying a failed opening page confirms the visible thread once", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true);

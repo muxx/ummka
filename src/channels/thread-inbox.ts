@@ -105,6 +105,23 @@ function sameRead(a: Read, b: Read) {
   );
 }
 
+function withMembership(row: Row, mark: Read | undefined): Row {
+  if (
+    !mark ||
+    mark === row ||
+    (sameRead(row, mark) &&
+      (mark.lastReplyAt === undefined || row.lastReplyAt === mark.lastReplyAt))
+  )
+    return row;
+  return {
+    ...row,
+    lastReplyAt: mark.lastReplyAt ?? row.lastReplyAt,
+    lastViewedAt: mark.lastViewedAt,
+    unreadReplies: mark.unreadReplies,
+    unreadMentions: mark.unreadMentions,
+  };
+}
+
 function withKnownFileNames(post: Root, prior?: Root | null): Root {
   const files = post.attachments;
   if (
@@ -250,10 +267,9 @@ export function openThreadInbox(
     { request: Promise<void>; cancel: () => void }
   >();
   const listeners = new Set<() => void>();
-  const noUnreads = () => counts.value?.totalUnreadThreads === 0;
+  const noUnreads = () => projectedTotals().value?.totalUnreadThreads === 0;
   function projectedTotals(): Counts {
-    if (!counts.value || (!pendingCoverage.size && !confirmedCoverage.size))
-      return counts;
+    if (!counts.value) return counts;
     const boundaries = new Map(confirmedCoverage);
     for (const { id, through } of pendingCoverage)
       boundaries.set(id, Math.max(through, boundaries.get(id) ?? -1));
@@ -293,6 +309,7 @@ export function openThreadInbox(
         if (!initiallyUnread) gainedUnread++;
       }
     }
+    if (!boundaries.size && !gainedUnread) return counts;
     return {
       ...counts,
       value: {
@@ -365,9 +382,21 @@ export function openThreadInbox(
         continue;
       }
       const root = roots.get(row.id);
-      if (!root || root.post === row.post) continue;
+      const retained =
+        filter === "unread" && retainedRead?.id === row.id
+          ? retainedRead.mark
+          : undefined;
+      const signed = withMembership(
+        row,
+        retained ?? memberships.get(row.id)?.mark,
+      );
+      const next =
+        root && root.post !== signed.post
+          ? { ...signed, post: root.post }
+          : signed;
+      if (next === row) continue;
       if (current === rows) current = rows.slice();
-      current[index] = { ...row, post: root.post };
+      current[index] = next;
     }
     const missing = [...removedRoots.values()].flatMap((removed) => {
       const index = removed?.positions[filter];
@@ -857,11 +886,14 @@ export function openThreadInbox(
         return () => {
           const previous = pages[filter].rows ?? [];
           const ids = new Set(previous.map((row) => row.id));
-          for (const { id } of previewReads) {
-            const row = observed.get(id);
-            if (row) observedDuringPreview.set(id, row);
-          }
-          const items = [...observed.values()];
+          // A point read can settle between receiving the page and publishing
+          // its rows. Pagination above always uses the original server page.
+          const items = Array.from(observed.values(), (row) =>
+            withMembership(row, memberships.get(row.id)?.mark),
+          );
+          for (const row of items)
+            if (previewReads.some(({ id }) => id === row.id))
+              observedDuringPreview.set(row.id, row);
           const rows = before
             ? previous.concat(items.filter((row) => !ids.has(row.id)))
             : items;
@@ -881,7 +913,7 @@ export function openThreadInbox(
                   index,
                   0,
                   retainedRead?.mark
-                    ? { ...selected, ...retainedRead.mark }
+                    ? withMembership(selected, retainedRead.mark)
                     : selected,
                 );
                 retainedRead ??= { id };
@@ -1006,7 +1038,7 @@ export function openThreadInbox(
           retainedRead = { id: mark.id, mark };
         } else if (retainedRead?.id === mark.id) retainedRead = null;
       }
-      return { ...row, ...mark };
+      return withMembership(row, mark);
     });
   }
   function refreshReadState(delivery?: AbortSignal) {
