@@ -7,6 +7,12 @@ import {
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
 
+function permissionRefused(error: unknown) {
+  if (!(error instanceof ResponseError)) return false;
+  void error.response.body?.cancel().catch(() => {});
+  return error.response.status === 403;
+}
+
 export async function checkTeamInviteLink(
   admin: Configuration,
   member: Configuration,
@@ -95,12 +101,19 @@ export async function checkTeamInviteLink(
       await setPermissions([...ordinary, grant]);
       await assert.rejects(
         memberTeams.regenerateTeamInviteId({ teamId }),
-        (error) => {
-          if (!(error instanceof ResponseError)) return false;
-          void error.response.body?.cancel().catch(() => {});
-          return error.response.status === 403;
-        },
+        permissionRefused,
         `A member with only ${grant} could regenerate the invite code`,
+      );
+    }
+    await setPermissions([...ordinary, "manage_team"]);
+    for (const patchTeamRequest of [
+      { allowOpenInvite: false },
+      { allowedDomains: "" },
+    ] satisfies PatchTeamRequest[]) {
+      await assert.rejects(
+        memberTeams.patchTeam({ teamId, patchTeamRequest }),
+        permissionRefused,
+        "A member without invite_user could save team access",
       );
     }
     await setPermissions([...ordinary, "manage_team", "invite_user"]);
@@ -109,12 +122,23 @@ export async function checkTeamInviteLink(
       before.inviteId === team.invite_id,
       "A refused write changed the invite code",
     );
+    const savedAccess = await memberTeams.patchTeam({
+      teamId,
+      patchTeamRequest: { allowOpenInvite: false, allowedDomains: "" },
+    });
+    assert.equal(savedAccess.id, teamId);
+    assert.equal(savedAccess.allowOpenInvite, false);
+    assert.equal(savedAccess.allowedDomains ?? "", "");
+    assert.ok(
+      savedAccess.inviteId && savedAccess.inviteId !== before.inviteId,
+      "Saving both fields with the required permissions did not rotate the code",
+    );
     const updated = await memberTeams.regenerateTeamInviteId({ teamId });
     const confirmed = await memberTeams.getTeam({ teamId });
     assert.equal(updated.id, teamId);
     assert.equal(confirmed.id, teamId);
     assert.ok(
-      confirmed.inviteId && confirmed.inviteId !== before.inviteId,
+      confirmed.inviteId && confirmed.inviteId !== savedAccess.inviteId,
       "The signed write did not regenerate the invite code",
     );
     assert.ok(
@@ -174,11 +198,10 @@ export async function checkTeamInviteLink(
   const anonymous = await fetch(path);
   assert.equal(anonymous.status, 401);
   await anonymous.body?.cancel();
-  await assert.rejects(new TeamsApi(outsider).getTeam({ teamId }), (error) => {
-    if (!(error instanceof ResponseError)) return false;
-    void error.response.body?.cancel().catch(() => {});
-    return error.response.status === 403;
-  });
+  await assert.rejects(
+    new TeamsApi(outsider).getTeam({ teamId }),
+    permissionRefused,
+  );
   console.log(
     `Mattermost ${version} verified team invite-code reads and rotation under signed team grants.`,
   );

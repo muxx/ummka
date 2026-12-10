@@ -29,7 +29,7 @@ export function correctTeamSettingsPatch(source: Fields, newer: Fields) {
     throw Error("Review the pinned PatchTeam contract on both servers");
 
   result.description =
-    "Updates the team profile or access settings. Omitted fields keep their values. Requires the `manage_team` permission for the team. Changing open invitations or allowed domains also requires `invite_user`.";
+    "Applies the supplied team profile or access settings. Requires the `manage_team` permission for the team. Changing open invitations or allowed domains also requires `invite_user`.";
   body.description = "Changes to the team profile or access settings.";
   media.schema = {
     type: "object",
@@ -45,8 +45,16 @@ export function correctTeamSettingsPatch(source: Fields, newer: Fields) {
         description:
           "At most 255 UTF-8 bytes. An empty string clears the description.",
       },
-      allow_open_invite: { type: "boolean" },
-      allowed_domains: { type: "string" },
+      allow_open_invite: {
+        type: "boolean",
+        description:
+          "Every accepted explicit false regenerates the invite code, including for a team that is already closed. Omit this field when changing only allowed domains.",
+      },
+      allowed_domains: {
+        type: "string",
+        description:
+          "Comma-separated domains. An empty string clears the restriction.",
+      },
     },
   };
   const responses = object(result.responses, operation);
