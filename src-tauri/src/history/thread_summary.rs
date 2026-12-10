@@ -1,4 +1,4 @@
-use super::HistoryError;
+use super::{HistoryError, posts::reserve_observation};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params, types::Type};
 use serde::{Deserialize, Serialize};
@@ -86,12 +86,16 @@ impl ThreadSummary {
         channel: &str,
         root: &str,
     ) -> rusqlite::Result<bool> {
-        tx.prepare_cached(
-            "DELETE FROM history_thread_summary WHERE post_id=?1 AND EXISTS (
+        let removed = tx
+            .prepare_cached(
+                "DELETE FROM history_thread_summary WHERE post_id=?1 AND EXISTS (
                SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2
                AND type GLOB 'system_*' AND type<>'system_auto_responder')",
-        )?
-        .execute(params![root, channel])?;
+            )?
+            .execute(params![root, channel])?;
+        if removed > 0 {
+            reserve_observation(tx)?;
+        }
         tx.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1 AND channel_id=?2
              AND type GLOB 'system_*' AND type<>'system_auto_responder')",
@@ -181,6 +185,10 @@ impl ThreadSummary {
             next.metadata_dispatch,
             (next.count != next.full.reply_count).then_some(next.count),
         ])?;
+        // Advance the same SQLite snapshot clock used for a missing summary.
+        if !unchanged {
+            reserve_observation(tx)?;
+        }
         Ok(!unchanged)
     }
 }

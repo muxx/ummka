@@ -1050,10 +1050,12 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let mut first = AccountHistory::open(&root, &alice)?;
     for change in &changes {
         if let PostChange::Save(expected) = change {
+            let mut stored = first.read_post(&expected.id)?.unwrap();
             assert_eq!(
-                first.read_post(&expected.id)?.as_ref(),
-                Some(expected.as_ref())
+                stored.thread_summary_observation.take().is_some(),
+                expected.root_id.is_none()
             );
+            assert_eq!(&stored, expected.as_ref());
         }
     }
     apply(&mut first, CHANNEL, &[])?;

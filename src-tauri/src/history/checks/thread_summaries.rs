@@ -385,9 +385,14 @@ fn check_removed_event_reply(
     assert!(store.read_post(OTHER)?.is_none());
     let saved = store.read_post(ROOT)?.unwrap();
     assert!(saved.thread_summary.is_none());
-    assert_eq!(
-        saved.thread_summary_observation.as_ref(),
-        Some(&previous_revision)
+    assert!(
+        saved
+            .thread_summary_observation
+            .as_ref()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+            > previous_revision.parse::<i64>().unwrap()
     );
     assert_eq!(saved.has_saved_event_reply, remaining.then_some(true));
     if remaining {

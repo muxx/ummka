@@ -522,13 +522,6 @@ pub(super) const THREAD_PREVIEW_LIMIT: &str =
     "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
      OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
-// Deleting a summary leaves SQLite's AUTOINCREMENT sequence at the last
-// committed revision. An absent row at that revision supersedes its old value.
-macro_rules! summary_revision {
-    () => {
-        "CAST(COALESCE(s.observation,(SELECT seq FROM sqlite_sequence WHERE name='history_thread_summary'),0) AS TEXT)"
-    };
-}
 macro_rules! post_projection {
     ($predicate:literal) => { concat!("SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
@@ -542,8 +535,7 @@ macro_rules! post_projection {
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
-              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count,
-              CASE WHEN p.root_id IS NULL THEN ", summary_revision!(), " END
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -657,7 +649,11 @@ impl StoredPost {
                 .transpose()?,
             channel_mentions: read_channel_mentions(row, 31)?,
             channel_mentions_observation: row.get(32)?,
-            thread_summary_observation: row.get(34)?,
+            thread_summary_observation: if row.get::<_, Option<String>>(3)?.is_none() {
+                row.get(22)?
+            } else {
+                None
+            },
             id,
             channel_id,
             user_id: row.get(2)?,
@@ -2021,11 +2017,10 @@ fn confirmed_thread_summary_snapshots(
 ) -> rusqlite::Result<HashMap<String, StoredThreadSummary>> {
     let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
     let mut snapshots = HashMap::new();
-    let mut read = tx.prepare_cached(concat!(
-        "SELECT s.reply_count,s.last_reply_at,s.participant_ids,s.point_reply_count,",
-        summary_revision!(),
-        " FROM (SELECT ?1 AS id) p LEFT JOIN history_thread_summary s ON s.post_id=p.id"
-    ))?;
+    let mut read = tx.prepare_cached(
+        "SELECT s.reply_count,s.last_reply_at,s.participant_ids,s.point_reply_count,CAST(clock.priority AS TEXT)
+         FROM history_post_observation clock LEFT JOIN history_thread_summary s ON s.post_id=?1 WHERE clock.owner=1",
+    )?;
     for change in changes {
         if let PostChange::Save(post) = change
             && post.thread_summary.is_some()
