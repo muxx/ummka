@@ -114,6 +114,7 @@ impl Fixture {
 
     fn append_ready(&self, letter: &str) -> Uuid {
         self.append(EntryState::Ready(UploadedFile {
+            image: Default::default(),
             id: letter.repeat(26),
             name: "accepted.txt".into(),
             size: 9,
