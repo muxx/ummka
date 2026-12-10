@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { openDirectorySearch } from "./open-directory-search.ts";
 import {
   useWorkspaceRead,
@@ -13,7 +19,9 @@ type Account = Pick<
 type PublicChannel = Awaited<
   ReturnType<Account["searchGuestInviteChannels"]>
 >[number];
-type Search = ReturnType<typeof openDirectorySearch<PublicChannel>>;
+type Search = ReturnType<
+  typeof openDirectorySearch<PublicChannel & { searchRevision: number }>
+>;
 const emptySearch = () => null;
 const noSearch = () => () => {};
 
@@ -65,9 +73,21 @@ export function useGuestInviteChannelCatalog({
   );
   const [query, setQuery] = useState("");
   const [model, setModel] = useState<Search | null>(null);
+  const startedSearchRevision = useRef(0);
   useEffect(() => {
     const search = openDirectorySearch(
-      { searchChannelDirectory: account.searchGuestInviteChannels },
+      {
+        async searchChannelDirectory(id, query, signal) {
+          // A response from a search already in flight cannot undo a later denial.
+          const searchRevision = ++startedSearchRevision.current;
+          const channels = await account.searchGuestInviteChannels(
+            id,
+            query,
+            signal,
+          );
+          return channels.map((channel) => ({ ...channel, searchRevision }));
+        },
+      },
       teamId,
     );
     setModel(search);
@@ -98,6 +118,7 @@ export function useGuestInviteChannelCatalog({
   return {
     policies,
     search,
+    startedSearchRevision,
     query,
     setQuery,
     retrySearch: () => void model?.retry(),

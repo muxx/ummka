@@ -122,7 +122,9 @@ type Connection = Pick<
 
 type GuestChannel = { id: string; displayName: string };
 type GuestChannelChoice = GuestChannel & { source: "joined" | "public" };
-type PublicGuestChannelCheck = "checking" | "failed" | "lost";
+type PublicGuestChannelCheck =
+  | { status: "checking" | "failed" }
+  | { status: "lost"; blockedThrough: number };
 type GuestInvite = {
   allowed: boolean;
   channels: readonly (GuestChannel & { name: string })[];
@@ -320,17 +322,19 @@ export function TeamInvitePeopleDialog({
           ({ id: channelId }) => channelId === channel.id,
         )
       : guest?.publicSearchAllowed === true &&
-        publicChannelChecks.get(channel.id) !== "lost",
+        publicChannelChecks.get(channel.id)?.status !== "lost",
   );
   const publicGuestChannels = guestChannels.filter(
     ({ id: channelId, source }) =>
       source === "public" && !guestPolicyState.value?.has(channelId),
   );
   const checkingGuestSelection = publicGuestChannels.some(
-    ({ id: channelId }) => publicChannelChecks.get(channelId) === "checking",
+    ({ id: channelId }) =>
+      publicChannelChecks.get(channelId)?.status === "checking",
   );
   const guestSelectionFailed = publicGuestChannels.some(
-    ({ id: channelId }) => publicChannelChecks.get(channelId) === "failed",
+    ({ id: channelId }) =>
+      publicChannelChecks.get(channelId)?.status === "failed",
   );
   const guestChannelsFailed =
     guestSelectionFailed ||
@@ -345,14 +349,20 @@ export function TeamInvitePeopleDialog({
       displayName.toLocaleLowerCase(language).includes(channelQuery) ||
       name.toLocaleLowerCase(language).includes(channelQuery),
   );
-  const publicSearch = guestCatalog.search;
+  const { search: publicSearch, startedSearchRevision } = guestCatalog;
   const publicMatches =
     guest?.publicSearchAllowed && publicSearch?.query === channelQueryText
       ? publicSearch.items.filter(
-          ({ id: channelId, membershipGoverned }) =>
-            !membershipGoverned &&
-            !guestPolicyState.value?.has(channelId) &&
-            publicChannelChecks.get(channelId) !== "lost",
+          ({ id: channelId, membershipGoverned, searchRevision }) => {
+            const check = publicChannelChecks.get(channelId);
+            return (
+              !membershipGoverned &&
+              !guestPolicyState.value?.has(channelId) &&
+              (check?.status !== "lost" ||
+                (!pickedGuestChannels.has(channelId) &&
+                  searchRevision > check.blockedThrough))
+            );
+          },
         )
       : [];
   const publicChannelOptions = [
@@ -368,21 +378,28 @@ export function TeamInvitePeopleDialog({
       publicSearch.query !== channelQueryText
     )
       return;
+    const blockedThrough = startedSearchRevision.current;
     setPublicChannelChecks((checks) => {
       let next: Map<string, PublicGuestChannelCheck> | undefined;
       for (const { id: channelId, membershipGoverned } of publicSearch.items) {
         if (
           !membershipGoverned ||
           pickedGuestChannels.get(channelId)?.source !== "public" ||
-          checks.get(channelId) === "lost"
+          checks.get(channelId)?.status === "lost"
         )
           continue;
         next ??= new Map(checks);
-        next.set(channelId, "lost");
+        next.set(channelId, { status: "lost", blockedThrough });
       }
       return next ?? checks;
     });
-  }, [publicSearchActive, publicSearch, channelQueryText, pickedGuestChannels]);
+  }, [
+    publicSearchActive,
+    publicSearch,
+    channelQueryText,
+    pickedGuestChannels,
+    startedSearchRevision,
+  ]);
   const canSend = invitingGuests ? guestAllowed : canSendAsMember;
   const emailMode = invitingGuests || canSend;
   const missingChannels = pickedGuestChannels.size > guestChannels.length;
@@ -634,16 +651,17 @@ export function TeamInvitePeopleDialog({
     const abort = new AbortController();
     const { signal } = abort;
     requests.set(channelId, abort);
-    const update = (status?: PublicGuestChannelCheck) =>
+    setPublicChannelChecks((checks) =>
+      new Map(checks).set(channelId, { status: "checking" }),
+    );
+    const finishCheck = (result?: PublicGuestChannelCheck) =>
       setPublicChannelChecks((checks) => {
-        const previous = checks.get(channelId);
-        if (previous === "lost" || previous === status) return checks;
+        if (checks.get(channelId)?.status !== "checking") return checks;
         const next = new Map(checks);
-        if (status) next.set(channelId, status);
+        if (result) next.set(channelId, result);
         else next.delete(channelId);
         return next;
       });
-    update("checking");
     try {
       const eligible = await account.readGuestInvitePublicChannelEligibility(
         teamId,
@@ -651,12 +669,16 @@ export function TeamInvitePeopleDialog({
         signal,
       );
       signal.throwIfAborted();
-      update(eligible ? undefined : "lost");
+      finishCheck(
+        eligible
+          ? undefined
+          : { status: "lost", blockedThrough: startedSearchRevision.current },
+      );
     } catch (reason) {
       if (signal.aborted) return;
       const issue = workspaceFailure(reason, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      update("failed");
+      finishCheck({ status: "failed" });
     } finally {
       if (requests.get(channelId) === abort) requests.delete(channelId);
     }
@@ -686,6 +708,19 @@ export function TeamInvitePeopleDialog({
               !publicMatches.some(({ id }) => id === channelId)
             )
               channelsHeading.current?.focus({ preventScroll: true });
+            if (
+              checked &&
+              publicChannelChecks.get(channelId)?.status === "lost"
+            ) {
+              const requests = publicChannelRequests.current;
+              requests.get(channelId)?.abort();
+              requests.delete(channelId);
+              setPublicChannelChecks((checks) => {
+                const next = new Map(checks);
+                next.delete(channelId);
+                return next;
+              });
+            }
             setPickedGuestChannels((picked) => {
               const next = new Map(picked);
               if (checked)

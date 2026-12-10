@@ -3981,6 +3981,7 @@ test.each([
   "network",
   "removed",
   "reselected",
+  "restored",
 ] as const)(
   "the guest chooser keeps eligible selections after public search (%s)",
   async (publicResult) => {
@@ -4088,6 +4089,29 @@ test.each([
         fireEvent.click(selected);
         expect(selected.checked).toBe(true);
       }
+      if (publicResult === "restored") {
+        const channelSearch = picker.getByRole("searchbox", {
+          name: "Find a channel",
+        });
+        const staleSearch = deferred<typeof foundSupport>();
+        searchPublic.mockReturnValueOnce(staleSearch.promise);
+        fireEvent.change(channelSearch, { target: { value: "Support" } });
+        await waitFor(() => expect(searchPublic).toHaveBeenCalledTimes(3));
+        fireEvent.click(picker.getByRole("checkbox", { name: "Support" }));
+        await act(async () => eligibility.resolve(false));
+        await act(async () => staleSearch.resolve(foundSupport));
+        await picker.findByText("No matching channels.");
+        expect(picker.queryByRole("checkbox", { name: "Support" })).toBeNull();
+
+        searchPublic.mockResolvedValueOnce(foundSupport);
+        fireEvent.change(channelSearch, { target: { value: "support" } });
+        const restored = await picker.findByRole<HTMLInputElement>("checkbox", {
+          name: "Support",
+        });
+        expect(restored.checked).toBe(false);
+        fireEvent.click(restored);
+        expect(restored.checked).toBe(true);
+      }
       if (publicResult === "removed") {
         await act(async () => eligibility.resolve(true));
         searchPublic.mockRejectedValueOnce(new Error("network"));
@@ -4108,7 +4132,7 @@ test.each([
         );
       }
       fireEvent.click(picker.getByRole("button", { name: "Back" }));
-      if (publicResult !== "removed") {
+      if (publicResult !== "removed" && publicResult !== "restored") {
         expect(invite.getAttribute("aria-disabled")).toBe("true");
         fireEvent.click(invite);
         expect(account.inviteTeamGuests).not.toHaveBeenCalled();
