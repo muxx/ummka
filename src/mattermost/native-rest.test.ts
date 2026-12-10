@@ -6542,10 +6542,27 @@ test("the signed account writes only changed access fields, including an explici
     deleteAt: 0,
     groupConstrained: true,
   };
+  const rawTeam = {
+    id: teamId,
+    delete_at: 0,
+    allow_open_invite: false,
+    allowed_domains: "example.test",
+    group_constrained: true,
+  };
+  const reply = (raw: unknown) => ({
+    raw: Response.json(raw),
+    async value() {
+      return current;
+    },
+  });
   const read = vi
-    .spyOn(TeamsApi.prototype, "getTeam")
-    .mockResolvedValueOnce(current)
-    .mockResolvedValueOnce({ ...current, policyEnforced: true });
+    .spyOn(TeamsApi.prototype, "getTeamRaw")
+    .mockResolvedValueOnce(reply(rawTeam))
+    .mockResolvedValueOnce(reply({ ...rawTeam, policy_enforced: true }))
+    .mockResolvedValueOnce(reply({ ...rawTeam, group_constrained: null }))
+    .mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: null }))
+    .mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: undefined }))
+    .mockResolvedValueOnce(reply({ ...rawTeam, policy_enforced: null }));
   const write = vi.spyOn(TeamsApi.prototype, "patchTeamRaw").mockResolvedValue({
     raw: new Response(null),
     async value() {
@@ -6563,6 +6580,14 @@ test("the signed account writes only changed access fields, including an explici
       groupConstrained: true,
       policyEnforced: true,
     });
+    await expect(account.readTeamAccess(teamId)).resolves.toEqual({
+      ...original,
+      groupConstrained: false,
+      policyEnforced: false,
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expect(account.readTeamAccess(teamId)).rejects.toThrow(TypeError);
+    }
     await expect(
       account.patchTeamAccess(teamId, original, original),
     ).resolves.toEqual({ kind: "unchanged" });
@@ -6619,10 +6644,11 @@ test("the signed account writes only changed access fields, including an explici
     ).resolves.toEqual({
       kind: "unconfirmed",
     });
-    expect(read.mock.calls).toEqual([
-      [{ teamId }, { signal: expect.any(AbortSignal) }],
-      [{ teamId }, { signal: expect.any(AbortSignal) }],
-    ]);
+    expect(read).toHaveBeenCalledTimes(6);
+    for (const [request, options] of read.mock.calls) {
+      expect(request).toEqual({ teamId });
+      expect(options).toEqual({ signal: expect.any(AbortSignal) });
+    }
   } finally {
     read.mockRestore();
     write.mockRestore();

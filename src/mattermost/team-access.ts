@@ -1,5 +1,6 @@
 import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
+import { readClientObject } from "./installation-profile.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -23,27 +24,33 @@ export async function readTeamAccess(
   if (!isMattermostId(teamId))
     throw new TypeError("Invalid Mattermost team ID.");
   try {
-    const team = await teams.getTeam({ teamId }, { signal });
+    const reply = await teams.getTeamRaw({ teamId }, { signal });
+    const {
+      id,
+      delete_at: deleted,
+      allow_open_invite: allowOpenInvite,
+      allowed_domains: allowedDomains,
+      group_constrained: groupConstrained,
+      policy_enforced: policyEnforced = false,
+    } = await readClientObject(reply);
     signal.throwIfAborted();
     if (
-      team?.id !== teamId ||
-      !isMattermostTime(team.deleteAt, 0) ||
-      typeof team.allowOpenInvite !== "boolean" ||
-      (team.allowedDomains != null &&
-        typeof team.allowedDomains !== "string") ||
-      (team.groupConstrained != null &&
-        typeof team.groupConstrained !== "boolean") ||
-      (team.policyEnforced !== undefined &&
-        typeof team.policyEnforced !== "boolean")
+      reply.raw.status !== 200 ||
+      id !== teamId ||
+      !isMattermostTime(deleted, 0) ||
+      typeof allowOpenInvite !== "boolean" ||
+      typeof allowedDomains !== "string" ||
+      (groupConstrained != null && typeof groupConstrained !== "boolean") ||
+      typeof policyEnforced !== "boolean"
     )
       throw new TypeError("Unexpected Mattermost team access settings.");
-    return team.deleteAt > 0
+    return deleted > 0
       ? null
       : {
-          allowOpenInvite: team.allowOpenInvite,
-          allowedDomains: team.allowedDomains ?? "",
-          groupConstrained: team.groupConstrained === true,
-          policyEnforced: team.policyEnforced === true,
+          allowOpenInvite,
+          allowedDomains,
+          groupConstrained: groupConstrained === true,
+          policyEnforced,
         };
   } catch (error) {
     if (error instanceof ResponseError) void releaseErrorBody(error);
