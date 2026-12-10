@@ -8,7 +8,7 @@ npm ci
 
 Run `make check-js` for Biome, Knip, and the platform-independent UI and REST tests. GitHub Actions runs this target on Ubuntu in parallel with the native jobs.
 
-The Linux reader check uses a C compiler and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. No GitHub login is required.
+The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. No GitHub login is required.
 
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 

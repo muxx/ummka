@@ -19,7 +19,8 @@ static void check_failure(int fd, const char *reason) {
     assert(fcntl(next_fd, F_GETFD) < 0 && errno == EBADF);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    assert(argc == 2);
     FPDF_InitLibrary();
 
     // The shell passes the same regular files used by the installed-app tests.
@@ -41,6 +42,15 @@ int main(void) {
     check_failure(6, "storage"); // An opened directory.
     check_failure(7, "invalid"); // PDFium parsed a nonempty invalid file.
     check_failure(8, "storage"); // PDFium attempted to read a write-only file.
+    // Distinguish an opened empty page tree from an unparseable file.
+    FPDF_DOCUMENT empty = FPDF_LoadDocument(argv[1], NULL);
+    assert(empty && FPDF_GetPageCount(empty) == 0);
+    FPDF_CloseDocument(empty);
+    int empty_fd = open(argv[1], O_RDONLY | O_CLOEXEC);
+    assert(empty_fd >= 0);
+    check_failure(empty_fd, "invalid");
+    assert(close(empty_fd) == 0);
+
     FPDF_DestroyLibrary();
     return 0;
 }
