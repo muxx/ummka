@@ -1,5 +1,13 @@
+.team-profile-dialog:not([data-presentation]) {
+  block-size: min(24rem, 82dvh);
+}
+.team-profile-dialog > form,
+.team-profile-dialog .create-channel-fields {
+  flex: 1;
+}
 .team-profile-dialog .create-channel-fields {
   grid-auto-rows: max-content;
+  align-content: start;
 }
 .team-profile-dialog .create-channel-status {
   min-block-size: 2lh;

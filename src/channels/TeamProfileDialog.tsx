@@ -137,8 +137,9 @@ export function TeamProfileDialog({
       : status
         ? feedback.current
         : null;
-    if (!target) return;
-    const reveal = () => revealInForm(body, target, input ?? target);
+    const reveal = () => {
+      if (target) revealInForm(body, target, input ?? target);
+    };
     reveal();
     let bodyHeight = body.clientHeight;
     const resize = new ResizeObserver(() => {
@@ -159,7 +160,7 @@ export function TeamProfileDialog({
       reveal();
     });
     resize.observe(body);
-    resize.observe(target);
+    if (target) resize.observe(target);
     return () => resize.disconnect();
   }, [blocked, issue, status, working]);
 
