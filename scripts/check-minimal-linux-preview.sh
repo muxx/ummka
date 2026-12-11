@@ -65,7 +65,7 @@ mmctl team users add preview preview
 mmctl team create --name local --display-name "Local team"
 mmctl team users add local preview
 
-mmctl channel create --team preview --name dev-test-group --display-name "Link checks"
+mmctl channel create --private --team preview --name dev-test-group --display-name "Link checks"
 mmctl channel users add preview:dev-test-group preview
 as_preview() { compose exec -T -e SSL_CERT_FILE=/tls/ca.crt mattermost /mattermost/bin/mmctl --config /tmp/link-check/config "$@"; }
 printf '%s' "$password" | as_preview auth login https://lan:8065 --name preview --username preview --password-file /dev/stdin
@@ -184,8 +184,8 @@ for stage in $PREVIEW_STAGES; do
         kill "$pid"
         wait "$pid" || test "$?" -eq 143
     fi
-    if [ "$stage" = pdf-card ]; then
-        cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf
+    if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
+    if [ "$stage" = pdf-card ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -231,6 +231,7 @@ docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline
 
 docker network connect "${project}_default" "$desktop"
+docker network connect bridge "$desktop"
 # Exercise the integration’s normal entry point with two real files in this private channel.
 gallery_post=$(as_preview post list preview:dev-test-group --number 12 --json | jq -ce --arg id "$photo_post" '.[] | select(.id == $id)')
 hook=$(mmctl webhook create-incoming --user "$(echo "$gallery_post" | jq -er .user_id)" \
@@ -245,6 +246,12 @@ publish_card() {
 }
 card_post=$(publish_card "Build report" "")
 card_reply=$(publish_card "Reply report" "$card_post")
-run_stages card-image card-image-thread
+run_stages card-image card-image-thread &
+card_check=$!
+# The timeout child receives the marker and process ID as positional arguments.
+# shellcheck disable=SC2016
+timeout 150 sh -ec 'until test -f "$1"; do kill -0 "$2"; sleep .1; done' sh "$fixture/gate/card-view-open" "$card_check"
+mmctl channel users remove preview:dev-test-group preview
+wait "$card_check"
 docker cp "$desktop:/tmp/saved-card-original.jpg" "$fixture/card-original.jpg"
 cmp "$fixture/card-original.jpg" scripts/native-http/fixtures/attachment-images/preview.jpg
