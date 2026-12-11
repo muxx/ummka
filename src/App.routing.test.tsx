@@ -1392,6 +1392,13 @@ function allowTeamSettings(
   });
 }
 
+function openTeamAccess(settings: ReturnType<typeof within>) {
+  fireEvent.click(
+    settings.queryByRole("tab", { name: "Access" }) ??
+      settings.getByRole("button", { name: "Access" }),
+  );
+}
+
 test("keeps an invalidated link out of Invite people after replacement readback", async () => {
   const { team, connection } = offlineWorkspace();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -1416,6 +1423,7 @@ test("keeps an invalidated link out of Invite people after replacement readback"
   const settings = within(
     await screen.findByRole("dialog", { name: "Team settings" }),
   );
+  openTeamAccess(settings);
   await settings.findByText(before);
   fireEvent.click(settings.getByRole("button", { name: "Regenerate link" }));
   fireEvent.click(
@@ -1425,7 +1433,7 @@ test("keeps an invalidated link out of Invite people after replacement readback"
   );
   await settings.findByText(after);
   expect(readTeamInviteLink).toHaveBeenCalledOnce();
-  fireEvent.click(settings.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(settings.getByRole("button", { name: "Close" }));
   fireEvent.click(menu);
   fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
   const invite = within(
@@ -1517,6 +1525,7 @@ test("keeps invitation verification when a system permalink switches servers dur
     const dialog = within(
       await screen.findByRole("dialog", { name: "Team settings" }),
     );
+    openTeamAccess(dialog);
     return within(
       await dialog.findByRole("region", { name: "Invitation link" }),
     );

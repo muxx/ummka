@@ -26,11 +26,13 @@ function show({
   version,
   inviteRotation,
   access,
+  compact = false,
 }: {
   icon?: TeamIconEditorAccount;
   version?: number;
   inviteRotation?: TeamInviteRotationAccount;
   access?: TeamAccessAccount;
+  compact?: boolean;
 } = {}) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
@@ -59,6 +61,7 @@ function show({
           teamId={teamId}
           menuName={menuName}
           allowed
+          compact={compact}
           online={online}
           language="en"
           icon={
@@ -90,13 +93,34 @@ function show({
         />
       );
       const view = render(dialog(true));
+      const window = screen.getByRole("dialog", { name: "Team settings" });
+      const queries = within(window);
       return {
-        ...within(screen.getByRole("dialog", { name: "Team settings" })),
+        ...queries,
+        window,
+        section(name: "Info" | "Access") {
+          fireEvent.click(
+            queries.getByRole(compact ? "button" : "tab", { name }),
+          );
+          return within(
+            compact ? window : queries.getByRole("tabpanel", { name }),
+          );
+        },
         setOnline: (online: boolean) => view.rerender(dialog(online)),
         unmount: view.unmount,
       };
     },
   };
+}
+
+function discard(dialog: ReturnType<ReturnType<typeof show>["open"]>) {
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Unsaved changes" })).getByRole(
+      "button",
+      { name: "Discard" },
+    ),
+  );
 }
 
 const openAccess = {
@@ -105,6 +129,106 @@ const openAccess = {
   groupConstrained: false,
   policyEnforced: false,
 };
+
+test("saves each section separately and returns to a draft on Keep editing", async () => {
+  const access = {
+    readTeamAccess: vi.fn().mockResolvedValue(openAccess),
+    patchTeamAccess: vi.fn().mockResolvedValue({ kind: "applied" }),
+  };
+  const { account, open, opener } = show({ access });
+  account.readTeamProfile.mockResolvedValue(original);
+  account.patchTeamProfile.mockResolvedValue({
+    kind: "applied",
+    profile: { ...original, description: "New description" },
+  });
+  const dialog = open();
+  const infoTab = dialog.getByRole("tab", { name: "Info" });
+  fireEvent.keyDown(infoTab, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    dialog.getByRole("tab", { name: "Access" }),
+  );
+  const checkbox = await dialog.findByRole<HTMLInputElement>("checkbox", {
+    name: "Allow open membership",
+  });
+  fireEvent.click(checkbox);
+  const info = dialog.section("Info");
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+  fireEvent.change(info.getByRole("textbox", { name: "Description" }), {
+    target: { value: "New description" },
+  });
+  fireEvent.click(info.getByRole("button", { name: "Save" }));
+  await info.findByText("Team details saved.");
+  expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    { description: "New description" },
+    expect.any(AbortSignal),
+  );
+  expect(access.patchTeamAccess).not.toHaveBeenCalled();
+
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  const confirm = within(
+    screen.getByRole("dialog", { name: "Unsaved changes" }),
+  );
+  expect(confirm.getByText(/changes in “Access”/)).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: "Keep editing" }));
+  expect(
+    dialog.getByRole("tab", { name: "Access", selected: true }),
+  ).toBeTruthy();
+  expect(checkbox.checked).toBe(false);
+  expect(document.activeElement).toBe(checkbox);
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await dialog.findByText("Access saved.");
+  expect(access.patchTeamAccess).toHaveBeenCalledOnce();
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(dialog.window.isConnected).toBe(false);
+  expect(document.activeElement).toBe(opener);
+});
+
+test("uses a compact section list and keeps both drafts until explicitly discarded", async () => {
+  const access = {
+    readTeamAccess: vi.fn().mockResolvedValue(openAccess),
+    patchTeamAccess: vi.fn(),
+  };
+  const { account, open, opener } = show({ access, compact: true });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  expect(dialog.queryByRole("button", { name: "Save" })).toBeNull();
+  const info = dialog.section("Info");
+  const description = await info.findByDisplayValue(original.description);
+  fireEvent.change(description, { target: { value: "New draft" } });
+  fireEvent.click(info.getByRole("button", { name: "Back to team settings" }));
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Info" }),
+  );
+  const settings = dialog.section("Access");
+  const membership = await settings.findByRole("checkbox", {
+    name: "Allow open membership",
+  });
+  fireEvent.click(membership);
+  fireEvent(dialog.window, new Event("cancel", { cancelable: true }));
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Access" }),
+  );
+  expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).toBeNull();
+  expect(
+    dialog.section("Info").getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    }).value,
+  ).toBe("New draft");
+  fireEvent.click(
+    dialog.getByRole("button", { name: "Back to team settings" }),
+  );
+  fireEvent(dialog.window, new Event("cancel", { cancelable: true }));
+  const confirm = within(
+    screen.getByRole("dialog", { name: "Unsaved changes" }),
+  );
+  expect(confirm.getByText(/changes in “Info” and “Access”/)).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: "Discard" }));
+  expect(dialog.window.isConnected).toBe(false);
+  expect(document.activeElement).toBe(opener);
+  expect(account.patchTeamProfile).not.toHaveBeenCalled();
+  expect(access.patchTeamAccess).not.toHaveBeenCalled();
+});
 
 test.each([
   "same dialog",
@@ -156,23 +280,21 @@ test.each([
     const { account, open } = show({ inviteRotation: invite, access });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
-    const name = dialog.getByRole<HTMLInputElement>("textbox", {
-      name: "Team name",
-    });
-    const settings = within(
-      dialog.getByRole("region", { name: "Team access" }),
+    const name = await dialog.findByDisplayValue<HTMLInputElement>(
+      original.displayName,
     );
+    fireEvent.change(name, { target: { value: "Snow" } });
+    const settings = dialog.section("Access");
     const checkbox = await settings.findByRole("checkbox", {
       name: "Allow open membership",
     });
     await dialog.findByText(before);
-    fireEvent.change(name, { target: { value: "Snow" } });
     fireEvent.click(checkbox);
     expect(settings.getByText(/invalidates the previous link/).hidden).toBe(
       false,
     );
 
-    const save = settings.getByRole("button", { name: "Save access" });
+    const save = settings.getByRole("button", { name: "Save" });
     fireEvent.click(save);
     if (scenario !== "reopened during the write") {
       const check = await settings.findByRole("button", { name: "Check" });
@@ -189,12 +311,9 @@ test.each([
         );
         dialog.unmount();
         expect(access.patchTeamAccess.mock.calls[0][3]?.aborted).toBe(true);
-      } else fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      } else discard(dialog);
       openDialog = open();
-      await openDialog.findByRole("button", { name: "Save details" });
-      verifying = within(
-        openDialog.getByRole("region", { name: "Team access" }),
-      );
+      verifying = within(openDialog.getByRole("tabpanel", { name: "Access" }));
       expect(access.readTeamAccess).toHaveBeenCalledTimes(2);
       expect(verifying.queryByRole("textbox")).toBeNull();
     }
@@ -204,9 +323,7 @@ test.each([
         "The server still shows open membership. Check again.",
       );
       expect(openDialog.queryByText(before)).toBeNull();
-      expect(
-        verifying.queryByRole("button", { name: "Save access" }),
-      ).toBeNull();
+      expect(verifying.queryByRole("button", { name: "Save" })).toBeNull();
       fireEvent.click(verifying.getByRole("button", { name: "Check" }));
     }
     await verifying.findByText("Access saved.");
@@ -243,11 +360,11 @@ test("reports an unconfirmed closure when a new team policy keeps membership ope
   const { account, open } = show({ access });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const settings = dialog.section("Access");
   fireEvent.click(
     await settings.findByRole("checkbox", { name: "Allow open membership" }),
   );
-  fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+  fireEvent.click(settings.getByRole("button", { name: "Save" }));
   fireEvent.click(await settings.findByRole("button", { name: "Check" }));
   await settings.findByText(/The server has different access settings/);
   expect(settings.getByText(/in Mattermost Web/)).toBeTruthy();
@@ -270,7 +387,7 @@ test("checks newly attached policy before submitting a closure and keeps the dom
   const { account, open } = show({ access });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const settings = dialog.section("Access");
   const domains = await settings.findByRole<HTMLInputElement>("textbox", {
     name: "Allowed email domains",
   });
@@ -278,7 +395,7 @@ test("checks newly attached policy before submitting a closure and keeps the dom
   fireEvent.click(
     settings.getByRole("checkbox", { name: "Allow open membership" }),
   );
-  const save = settings.getByRole("button", { name: "Save access" });
+  const save = settings.getByRole("button", { name: "Save" });
   fireEvent.click(save);
   await settings.findByText("Access not saved.");
   expect(settings.getByText(/in Mattermost Web/)).toBeTruthy();
@@ -328,12 +445,12 @@ test("refreshes the invitation when the preflight confirms an external closure",
   });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const settings = dialog.section("Access");
   await dialog.findByText(before);
   fireEvent.click(
     await settings.findByRole("checkbox", { name: "Allow open membership" }),
   );
-  fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+  fireEvent.click(settings.getByRole("button", { name: "Save" }));
   await settings.findByText("Access saved.");
   await dialog.findByText(/Mattermost returned the previous link/);
   expect(dialog.queryByText(before)).toBeNull();
@@ -406,9 +523,7 @@ test.each([
     });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
-    const settings = within(
-      dialog.getByRole("region", { name: "Team access" }),
-    );
+    const settings = dialog.section("Access");
     fireEvent.click(
       await settings.findByRole("checkbox", { name: "Allow open membership" }),
     );
@@ -417,7 +532,7 @@ test.each([
       resolveLink(later);
       await dialog.findByText(later);
     }
-    fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+    fireEvent.click(settings.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(access.patchTeamAccess).toHaveBeenCalledOnce());
     if (initial === "replacement link" || regenerated) {
       const observed = regenerated ? later : after;
@@ -432,10 +547,10 @@ test.each([
     let settled = dialog;
     if (reopen) {
       await settings.findByRole("button", { name: "Check" });
-      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Close" }));
       settled = open();
       const checking = within(
-        settled.getByRole("region", { name: "Team access" }),
+        settled.getByRole("tabpanel", { name: "Access" }),
       );
       fireEvent.click(await checking.findByRole("button", { name: "Check" }));
     }
@@ -472,30 +587,25 @@ test("reveals the focused Check action and feedback after Enter in a short form"
   const { account, open } = show({ access });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const settings = dialog.section("Access");
   const domains = await settings.findByRole("textbox", {
     name: "Allowed email domains",
   });
   const body = domains.closest<HTMLDivElement>(".create-channel-fields");
   if (!body) throw new Error("Missing access scroll area");
-  const action = settings.getByRole("button", { name: "Save access" });
+  const action = settings.getByRole("button", { name: "Save" });
   vi.spyOn(body, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 100, 540, 150),
   );
-  vi.spyOn(action, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 290, 100, 32),
-  );
-  vi.spyOn(
-    settings.getByRole("status"),
-    "getBoundingClientRect",
-  ).mockReturnValue(new DOMRect(0, 250, 300, 24));
+  expect(action.closest("footer")?.parentElement).toBe(body.parentElement);
+  expect(body.contains(settings.getByRole("status"))).toBe(false);
   body.scrollTop = 350;
   domains.focus();
   fireEvent.change(domains, { target: { value: "" } });
   fireEvent.keyDown(domains, { key: "Enter" });
   const check = await settings.findByRole("button", { name: "Check" });
   expect(document.activeElement).toBe(check);
-  expect(body.scrollTop).toBe(422);
+  expect(body.scrollTop).toBe(350);
 });
 
 test("keeps team access editable when the server rejects an existing domain", async () => {
@@ -522,10 +632,11 @@ test("keeps team access editable when the server rejects an existing domain", as
   const { account, open } = show({ inviteRotation: invite, access });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
-  const name = dialog.getByRole<HTMLInputElement>("textbox", {
-    name: "Team name",
-  });
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const name = await dialog.findByDisplayValue<HTMLInputElement>(
+    original.displayName,
+  );
+  fireEvent.change(name, { target: { value: "Snow" } });
+  const settings = dialog.section("Access");
   const domains = await settings.findByRole<HTMLInputElement>("textbox", {
     name: "Allowed email domains",
   });
@@ -533,9 +644,8 @@ test("keeps team access editable when the server rejects an existing domain", as
     name: "Allow open membership",
   });
   await dialog.findByText(before);
-  fireEvent.change(name, { target: { value: "Snow" } });
   fireEvent.click(checkbox);
-  fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+  fireEvent.click(settings.getByRole("button", { name: "Save" }));
 
   await settings.findByText("Access not saved.");
   expect(document.activeElement).toBe(domains);
@@ -598,9 +708,7 @@ test.each(["policy", "group"] as const)(
     const { account, open } = show({ access });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
-    const settings = within(
-      dialog.getByRole("region", { name: "Team access" }),
-    );
+    const settings = dialog.section("Access");
     if (management === "group") {
       await settings.findByText(/synced with linked groups/);
       expect(settings.queryByRole("textbox")).toBeNull();
@@ -645,14 +753,14 @@ test.each([false, true])(
     const { account, open, refresh } = show({ inviteRotation: invite });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
-    const name = dialog.getByRole<HTMLInputElement>("textbox", {
-      name: "Team name",
-    });
+    const name = await dialog.findByDisplayValue<HTMLInputElement>(
+      original.displayName,
+    );
+    fireEvent.change(name, { target: { value: "Snow" } });
     const region = within(
-      dialog.getByRole("region", { name: "Invitation link" }),
+      dialog.section("Access").getByRole("region", { name: "Invitation link" }),
     );
     await region.findByText(before);
-    fireEvent.change(name, { target: { value: "Snow" } });
     const rotate = region.getByRole("button", { name: "Regenerate link" });
     fireEvent.click(rotate);
     const confirmation = within(
@@ -675,11 +783,12 @@ test.each([false, true])(
     expect(region.queryByText(before)).toBeNull();
     let verifying = region;
     if (reopen) {
-      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      discard(dialog);
       const reopened = open();
-      await reopened.findByRole("button", { name: "Save" });
       verifying = within(
-        reopened.getByRole("region", { name: "Invitation link" }),
+        reopened
+          .section("Access")
+          .getByRole("region", { name: "Invitation link" }),
       );
       expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
       expect(verifying.queryByText(before)).toBeNull();
@@ -739,14 +848,14 @@ test.each([
     });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
-    const name = dialog.getByRole<HTMLInputElement>("textbox", {
-      name: "Team name",
-    });
+    const name = await dialog.findByDisplayValue<HTMLInputElement>(
+      original.displayName,
+    );
+    fireEvent.change(name, { target: { value: "Snow" } });
     const invitation = within(
-      dialog.getByRole("region", { name: "Invitation link" }),
+      dialog.section("Access").getByRole("region", { name: "Invitation link" }),
     );
     await invitation.findByText(before);
-    fireEvent.change(name, { target: { value: "Snow" } });
     fireEvent.click(
       invitation.getByRole("button", { name: "Regenerate link" }),
     );
@@ -785,7 +894,9 @@ test("reveals the invitation result while keeping Check visible in a short dialo
     inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
   });
   account.readTeamProfile.mockResolvedValue(original);
-  const region = open().getByRole("region", { name: "Invitation link" });
+  const region = open()
+    .section("Access")
+    .getByRole("region", { name: "Invitation link" });
   const invitation = within(region);
   await invitation.findByText(before);
   const rotate = invitation.getByRole("button", { name: "Regenerate link" });
@@ -831,7 +942,7 @@ test("displays the confirmed invitation without reading a lagging replica", asyn
   });
   account.readTeamProfile.mockResolvedValue(original);
   const invitation = within(
-    open().getByRole("region", { name: "Invitation link" }),
+    open().section("Access").getByRole("region", { name: "Invitation link" }),
   );
   await invitation.findByText(before);
   fireEvent.click(invitation.getByRole("button", { name: "Regenerate link" }));
@@ -995,7 +1106,7 @@ test.skipIf(!hasDocumentPicker)(
     await dialog.findByRole("button", { name: "Check" });
     expect(document.activeElement).toBe(description);
     expect(description.value).toBe("Keep typing here");
-    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    discard(dialog);
 
     const reopened = open();
     const check = await reopened.findByRole("button", { name: "Check" });
@@ -1005,7 +1116,7 @@ test.skipIf(!hasDocumentPicker)(
     expect(icon.chooseTeamIcon).toHaveBeenCalledOnce();
     expect(icon.readTeamIconVersion).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
-    fireEvent.click(reopened.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(reopened.getByRole("button", { name: "Close" }));
     const verified = open();
     await verified.findByRole("button", { name: "Choose image" });
     expect(verified.queryByRole("button", { name: "Check" })).toBeNull();
@@ -1190,9 +1301,8 @@ test("checks an uncertain save without repeating it and refreshes the team menu"
   expect(name.readOnly).toBe(true);
   expect(document.activeElement).toBe(check);
   fireEvent.click(check);
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog", { name: "Team settings" })).toBeNull();
-  });
+  await dialog.findByText("Team details saved.");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   expect(refresh).toHaveBeenCalledOnce();
   expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
     teamId,
@@ -1233,7 +1343,10 @@ test("accepts a signed multiline description without repeating an uncertain writ
     { description: "My draft" },
     expect.any(AbortSignal),
   );
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    dialog.getByRole("button", { name: "Save" }).getAttribute("aria-disabled"),
+  ).toBe("true");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   expect(document.activeElement).toBe(opener);
 });
 
@@ -1324,7 +1437,7 @@ test.each(["save", "check"])(
     expect(name.readOnly && description.readOnly).toBe(true);
 
     fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await dialog.findByText("Team details saved.");
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(account.readTeamProfile).toHaveBeenCalledTimes(
       confirmation === "save" ? 1 : 2,
@@ -1387,7 +1500,12 @@ test.each(["Winter", "Snow"])(
     expect(name.value).toBe(draft);
     fireEvent.change(name, { target: { value: "Snow" } });
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      dialog
+        .getByRole("button", { name: "Save" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
     expect(document.activeElement).toBe(opener);
     expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
       teamId,
@@ -1457,7 +1575,7 @@ test.each(["succeeded", "refused", "rejected"] as const)(
     expect(refresh).toHaveBeenCalledTimes(firstRefresh === "succeeded" ? 1 : 2);
     expect(account.readTeamProfile).toHaveBeenCalledTimes(2);
     expect(description.value).toBe("My draft");
-    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    discard(dialog);
     expect(document.activeElement).toBe(opener);
     expect(account.patchTeamProfile).toHaveBeenCalledOnce();
   },
@@ -1524,15 +1642,13 @@ test("reveals a refused save from the name field and suppresses a held Enter", a
   const fields = name.closest<HTMLElement>(".create-channel-fields");
   if (!fields) throw new Error("Missing team profile scroll area");
   const feedback = dialog.getByRole("status");
-  fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 130);
-  feedback.getBoundingClientRect = () =>
-    new DOMRect(0, 260 - fields.scrollTop, 400, 40);
   name.focus();
   fireEvent.change(name, { target: { value: "Snow" } });
   expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
   fireEvent.submit(name.form as HTMLFormElement);
   await dialog.findByText("Mattermost refused the change.");
-  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(190);
+  expect(feedback.closest("footer")?.parentElement).toBe(name.form);
+  expect(fields.contains(feedback)).toBe(false);
   expect(document.activeElement).toBe(name);
   expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);

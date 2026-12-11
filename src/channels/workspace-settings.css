@@ -37,7 +37,7 @@
 }
 
 /* Section tabs; on a phone, the section list */
-.workspace-settings__body nav {
+.settings-navigation {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -46,13 +46,13 @@
   background: var(--surface);
   border-inline-end: 1px solid var(--divider);
 }
-.workspace-settings__body[data-compact] nav {
+[data-compact] > .settings-navigation {
   gap: 0;
   padding: 4px 5px 8px;
   border: 0;
   background: var(--canvas);
 }
-.workspace-settings .settings-tab {
+.settings-navigation .settings-tab {
   position: relative;
   flex: none;
   display: flex;
@@ -60,13 +60,16 @@
   gap: 10px;
   width: 100%;
   min-height: 34px;
+  appearance: none;
   padding: 6px 10px;
+  border: 0;
   border-radius: 7px;
+  background: transparent;
   color: var(--text);
   text-align: start;
   font-size: 0.86rem;
 }
-.workspace-settings__body[data-compact] .settings-tab {
+[data-compact] > .settings-navigation .settings-tab {
   min-height: 44px;
   padding: 7px 10px;
   border-radius: 6px;
@@ -74,11 +77,11 @@
   font-weight: 510;
 }
 @media (hover: hover) {
-  .workspace-settings .settings-tab:hover {
+  .settings-navigation .settings-tab:hover {
     background: var(--row-hover);
   }
 }
-.workspace-settings .settings-tab[aria-selected="true"] {
+.settings-navigation .settings-tab[aria-selected="true"] {
   background: var(--accent-tint);
   color: var(--accent);
   font-weight: 620;
@@ -108,7 +111,7 @@
   flex: none;
   color: var(--muted);
 }
-.workspace-settings .settings-tab[aria-selected="true"] > svg {
+.settings-navigation .settings-tab[aria-selected="true"] > svg {
   color: var(--accent);
 }
 .settings-tab > span {

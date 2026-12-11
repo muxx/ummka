@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   type RefObject,
   useEffect,
   useEffectEvent,
@@ -46,6 +47,8 @@ export function TeamAccessSettings({
   blocked,
   closingBlocked,
   scrollArea,
+  children,
+  onDirty,
   onWorking,
   observedInvitation,
   linkChanged,
@@ -59,6 +62,8 @@ export function TeamAccessSettings({
   blocked: boolean;
   closingBlocked: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+  onDirty: (dirty: boolean) => void;
   onWorking: (working: boolean) => void;
   observedInvitation: () => string | undefined;
   linkChanged: (
@@ -73,7 +78,6 @@ export function TeamAccessSettings({
   const primary = useRef<HTMLButtonElement>(null);
   const domainInput = useRef<HTMLInputElement>(null);
   const domainHint = useRef<HTMLElement>(null);
-  const status = useRef<HTMLParagraphElement>(null);
   const [editor, setEditor] = useState<Editor>();
   const [pending, setPending] = useState(() => verifications.get(teamId));
   const [working, setWorking] = useState<"reading" | "saving">();
@@ -92,6 +96,15 @@ export function TeamAccessSettings({
         ? editor.original.allowedDomains
         : editor.draft.allowedDomains.trim(),
   };
+  const dirty = Boolean(
+    !pending &&
+      !unavailable &&
+      editor &&
+      !editor.original.groupConstrained &&
+      draft &&
+      !sameAccess(editor.original, draft),
+  );
+  useLayoutEffect(() => onDirty(dirty), [dirty, onDirty]);
   const disabled =
     !online ||
     blocked ||
@@ -105,7 +118,7 @@ export function TeamAccessSettings({
         draft &&
         !draft.allowOpenInvite,
     ) ||
-    Boolean(!pending && editor && draft && sameAccess(editor.original, draft));
+    Boolean(!pending && editor && !dirty);
 
   function refuse() {
     setUnavailable(true);
@@ -206,19 +219,10 @@ export function TeamAccessSettings({
     if (working || !body) return;
     const field = domainInput.current;
     const hint = domainHint.current;
-    const action = primary.current;
-    const feedback = status.current;
     if (domainIssue && field && hint) {
       revealInForm(body, hint, field);
-    } else if (
-      message &&
-      action === body.ownerDocument.activeElement &&
-      action &&
-      feedback
-    ) {
-      revealInForm(body, action, feedback);
     }
-  }, [domainIssue, message, scrollArea, working]);
+  }, [domainIssue, scrollArea, working]);
 
   function activate() {
     if (disabled) return;
@@ -327,97 +331,118 @@ export function TeamAccessSettings({
   }
 
   return (
-    <section className="team-access-settings" aria-labelledby={id}>
-      <h3 id={id}>{text.heading}</h3>
-      {!unavailable &&
-        editor &&
-        (editor.original.groupConstrained ? (
-          <p>{text.group}</p>
-        ) : (
-          <>
-            {editor.original.policyEnforced ? (
-              <p>{text.policy}</p>
+    <>
+      <div ref={scrollArea} className="create-channel-fields">
+        {children}
+        <section className="team-access-settings" aria-labelledby={id}>
+          <h3 id={id}>{text.heading}</h3>
+          {!unavailable &&
+            editor &&
+            (editor.original.groupConstrained ? (
+              <p>{text.group}</p>
             ) : (
               <>
-                <label className="team-access-settings__checkbox">
-                  <input
-                    type="checkbox"
-                    checked={editor.draft.allowOpenInvite}
-                    disabled={
-                      immutable ||
-                      (closingBlocked && editor.original.allowOpenInvite)
-                    }
-                    aria-describedby={
-                      editor.original.allowOpenInvite ? `${id}-link` : undefined
-                    }
-                    onChange={(event) =>
-                      edit({ allowOpenInvite: event.target.checked })
-                    }
-                  />
-                  {text.open}
-                </label>
-                {editor.original.allowOpenInvite && (
-                  <p id={`${id}-link`} hidden={editor.draft.allowOpenInvite}>
-                    {text.linkWarning}
-                  </p>
+                {editor.original.policyEnforced ? (
+                  <p>{text.policy}</p>
+                ) : (
+                  <>
+                    <label className="team-access-settings__checkbox">
+                      <input
+                        type="checkbox"
+                        checked={editor.draft.allowOpenInvite}
+                        disabled={
+                          immutable ||
+                          (closingBlocked && editor.original.allowOpenInvite)
+                        }
+                        aria-describedby={
+                          editor.original.allowOpenInvite
+                            ? `${id}-link`
+                            : undefined
+                        }
+                        onChange={(event) =>
+                          edit({ allowOpenInvite: event.target.checked })
+                        }
+                      />
+                      {text.open}
+                    </label>
+                    {editor.original.allowOpenInvite && (
+                      <p
+                        className="team-access-settings__link-warning"
+                        id={`${id}-link`}
+                        hidden={editor.draft.allowOpenInvite}
+                      >
+                        {text.linkWarning}
+                      </p>
+                    )}
+                  </>
                 )}
+                <label>
+                  <span id={`${id}-domains-label`}>{text.domains}</span>
+                  <input
+                    ref={domainInput}
+                    dir="ltr"
+                    type="text"
+                    inputMode="email"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    placeholder="example.test, company.test"
+                    value={editor.draft.allowedDomains}
+                    readOnly={immutable}
+                    aria-invalid={Boolean(domainIssue) || undefined}
+                    aria-labelledby={`${id}-domains-label`}
+                    aria-describedby={`${id}-domains`}
+                    onChange={(event) =>
+                      edit({ allowedDomains: event.target.value })
+                    }
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Enter" ||
+                        event.nativeEvent.isComposing
+                      )
+                        return;
+                      event.preventDefault();
+                      if (!event.repeat) activate();
+                    }}
+                  />
+                  <small ref={domainHint} id={`${id}-domains`}>
+                    {domainIssue ? text[domainIssue] : text.domainsHint}
+                  </small>
+                </label>
               </>
-            )}
-            <label>
-              <span id={`${id}-domains-label`}>{text.domains}</span>
-              <input
-                ref={domainInput}
-                dir="ltr"
-                type="text"
-                inputMode="email"
-                autoCapitalize="off"
-                spellCheck={false}
-                placeholder="example.test, company.test"
-                value={editor.draft.allowedDomains}
-                readOnly={immutable}
-                aria-invalid={Boolean(domainIssue) || undefined}
-                aria-labelledby={`${id}-domains-label`}
-                aria-describedby={`${id}-domains`}
-                onChange={(event) =>
-                  edit({ allowedDomains: event.target.value })
-                }
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.nativeEvent.isComposing)
-                    return;
-                  event.preventDefault();
-                  if (!event.repeat) activate();
-                }}
-              />
-              <small ref={domainHint} id={`${id}-domains`}>
-                {domainIssue ? text[domainIssue] : text.domainsHint}
-              </small>
-            </label>
-          </>
-        ))}
-      <p ref={status} className="team-access-settings__status" role="status">
-        {unavailable
-          ? text.denied
-          : !online
-            ? text.offline
-            : working
-              ? text[working]
-              : message}
-      </p>
-      {!unavailable && !editor?.original.groupConstrained && (
-        <button
-          ref={primary}
-          type="button"
-          className="form-action"
-          aria-disabled={disabled}
-          aria-busy={Boolean(working) || undefined}
-          onClick={activate}
-          onKeyDown={(event) => guardButtonActivation(event, disabled)}
-        >
-          <StableActionLabel labels={[text.save, text.check, text.retry]}>
-            {pending ? text.check : editor ? text.save : text.retry}
-          </StableActionLabel>
-        </button>
-      )}
-    </section>
+            ))}
+        </section>
+      </div>
+      <footer>
+        <p className="team-access-settings__status" role="status">
+          {unavailable
+            ? text.denied
+            : !online
+              ? text.offline
+              : working
+                ? text[working]
+                : message}
+        </p>
+        {!unavailable && !editor?.original.groupConstrained && (
+          <button
+            ref={primary}
+            type="button"
+            className="form-action"
+            data-tone="primary"
+            aria-disabled={disabled}
+            aria-busy={Boolean(working) || undefined}
+            onClick={activate}
+            onKeyDown={(event) => guardButtonActivation(event, disabled)}
+          >
+            <StableActionLabel labels={[text.save, text.check, text.retry]}>
+              {pending
+                ? text.check
+                : editor || working
+                  ? text.save
+                  : text.retry}
+            </StableActionLabel>
+          </button>
+        )}
+      </footer>
+    </>
   );
 }

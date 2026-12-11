@@ -1,6 +1,63 @@
 .team-profile-dialog:not([data-presentation]) {
   max-height: calc(100dvh - 32px);
 }
+.team-profile-dialog:not([data-presentation]):has(
+  [data-sections]:not([data-compact])
+) {
+  --dialog-inset: 24px;
+  width: min(820px, calc(100vw - 32px));
+}
+.team-profile-layout {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.team-profile-layout[data-sections]:not([data-compact]) {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+}
+.team-profile-panels {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  grid-template-areas: "panel";
+}
+.team-profile-dialog .team-profile-panel {
+  grid-area: panel;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.team-profile-panel:not([data-active]) {
+  visibility: hidden;
+}
+.team-profile-panels[hidden],
+.team-profile-layout[data-compact] .team-profile-panel:not([data-active]) {
+  display: none;
+}
+.team-profile-panel-heading {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.team-profile-dialog .team-profile-panel > footer {
+  border-top: 1px solid var(--divider);
+  padding: 10px var(--dialog-inset) 12px;
+}
+.team-profile-panel > footer > .form-action {
+  min-inline-size: 92px;
+}
+.team-profile-panel > footer:not(:has(button, p:not(:empty))) {
+  display: none;
+}
+.team-profile-panel > footer > [role="status"] {
+  flex: 1 1 12rem;
+  margin: 0;
+  color: var(--muted);
+}
 .team-profile-dialog[data-platform="android"][data-presentation="screen"] {
   --window-dialog-safe-bottom: var(
     --android-navigation-bottom,
@@ -15,7 +72,6 @@
     env(safe-area-inset-right)
   );
 }
-.team-profile-dialog > form,
 .team-profile-dialog .create-channel-fields {
   flex: 1 1 auto;
 }
@@ -23,6 +79,7 @@
   gap: 12px;
   grid-auto-rows: max-content;
   align-content: start;
+  padding-block: 16px 18px;
 }
 .team-profile-dialog .create-channel-status {
   min-block-size: 2lh;
@@ -117,21 +174,21 @@
 .team-profile-dialog[data-platform] .team-invite-rotation__action {
   justify-self: stretch;
 }
-.team-invite-rotation-confirm {
+.team-settings-confirmation {
   padding: 16px;
   border: 1px solid var(--strong-divider);
   border-radius: 12px;
   background: var(--canvas);
   color: var(--text);
 }
-.team-invite-rotation-confirm h2 {
+.team-settings-confirmation h2 {
   margin: 0;
   font-size: 1rem;
 }
-.team-invite-rotation-confirm p {
+.team-settings-confirmation p {
   margin: 8px 0;
 }
-.team-invite-rotation-confirm .window-dialog__actions {
+.team-settings-confirmation .window-dialog__actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -164,11 +221,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  font-weight: 400;
+}
+.team-access-settings__link-warning[hidden] {
+  display: block;
+  visibility: hidden;
 }
 .team-access-settings__checkbox > input[type="checkbox"] {
   min-width: auto;
   min-height: auto;
   width: auto;
+  accent-color: var(--accent);
   margin: 0;
   padding: 0;
 }
@@ -183,9 +246,6 @@
   .team-access-settings__status {
     min-height: 1.25em;
   }
-}
-.team-access-settings > .form-action {
-  justify-self: start;
 }
 .team-profile-dialog[data-platform] .team-access-settings__checkbox {
   min-height: 44px;

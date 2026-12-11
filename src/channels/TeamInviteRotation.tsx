@@ -7,10 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
-import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   invalidateTeamInvitation,
@@ -18,6 +16,7 @@ import {
 } from "../entry/team-settings-verifications.ts";
 import { InvitationLinkBlock } from "./InvitationLinkBlock.tsx";
 import { revealInForm } from "./reveal-in-form.ts";
+import { TeamSettingsConfirmation } from "./TeamSettingsConfirmation.tsx";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -248,8 +247,11 @@ export function TeamInviteRotation({
         {!online ? text.offline : accessClosure ? text.checkAccess : message}
       </p>
       {confirmation && url && (
-        <RotationConfirmation
-          text={text}
+        <TeamSettingsConfirmation
+          titleText={text.confirmTitle}
+          description={text.confirmNote}
+          cancelLabel={text.cancel}
+          confirmLabel={text.confirm}
           close={closeConfirmation}
           confirm={() => {
             closeConfirmation();
@@ -258,66 +260,5 @@ export function TeamInviteRotation({
         />
       )}
     </section>
-  );
-}
-
-function RotationConfirmation({
-  text,
-  close,
-  confirm,
-}: {
-  text: (typeof teamInviteRotationCopy)[EntryLanguage];
-  close: () => void;
-  confirm: () => void;
-}) {
-  const title = useId();
-  const note = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useModalDialog(dialog, cancel);
-  function finish(next: () => void) {
-    dialog.current?.close();
-    next();
-  }
-  return createPortal(
-    <PromptDialog
-      ref={dialog}
-      presentation="alert"
-      className="team-invite-rotation-confirm"
-      aria-labelledby={title}
-      aria-describedby={note}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        finish(close);
-      }}
-      onBackdropDismiss={() => finish(close)}
-      heading={<h2 id={title}>{text.confirmTitle}</h2>}
-      cancel={
-        <button
-          ref={cancel}
-          type="button"
-          className="form-action"
-          onClick={() => finish(close)}
-        >
-          {text.cancel}
-        </button>
-      }
-      action={
-        <button
-          type="button"
-          className="form-action"
-          data-tone="danger"
-          onClick={() => finish(confirm)}
-        >
-          {text.confirm}
-        </button>
-      }
-    >
-      <div className="modal-scroll">
-        <p id={note}>{text.confirmNote}</p>
-      </div>
-    </PromptDialog>,
-    document.body,
   );
 }

@@ -40,6 +40,7 @@ import {
 } from "./registry.ts";
 import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import { checkTeamInviteLinkLayouts } from "./team-invite-link.tsx";
+import { checkTeamSettingsSections } from "./team-settings.tsx";
 import { checkThreadInboxWindow } from "./thread-inbox-window.tsx";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
@@ -264,6 +265,7 @@ async function checkResources() {
     await androidFixtureStep("destination-consent", checkDestinationConsent);
     await androidFixtureStep("attachment-width", checkAttachmentWidth);
     await fixtureStep("team-invite-link-layout", checkTeamInviteLinkLayouts);
+    await fixtureStep("team-settings-sections", checkTeamSettingsSections);
     await androidFixtureStep("clipboard-policy", () =>
       checkClipboardPolicy(ports[1]),
     );

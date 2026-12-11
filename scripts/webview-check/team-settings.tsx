@@ -1,0 +1,143 @@
+import { fireEvent, within } from "@testing-library/dom";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { isMobile } from "../../src/build-platform.ts";
+import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
+import { TeamProfileDialog } from "../../src/channels/TeamProfileDialog.tsx";
+import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
+import "../../src/channels/channel-directory.css";
+
+export async function checkTeamSettingsSections() {
+  const host = document.createElement("div");
+  const opener = document.createElement("button");
+  opener.type = "button";
+  document.body.append(opener, host);
+  const root = createRoot(host);
+  const ui = within(host);
+  const compact =
+    isMobile || workspaceWidthClass(window.innerWidth) === "compact";
+  const teamId = "t".repeat(26);
+  const original = {
+    displayName: "Север",
+    description: "Общие каналы команды.",
+  };
+  let profile = original;
+  let membership = {
+    allowOpenInvite: true,
+    allowedDomains: "example.test",
+    groupConstrained: false,
+    policyEnforced: false,
+  };
+  let accessWrites = 0;
+  let profileWrites = 0;
+  const account = {
+    async readTeamProfile() {
+      return profile;
+    },
+    async patchTeamProfile(_teamId, changes) {
+      profile = { ...profile, ...changes };
+      profileWrites++;
+      return { kind: "applied", profile };
+    },
+    async readTeamAccess() {
+      return membership;
+    },
+    async patchTeamAccess(_teamId, _original, draft) {
+      membership = { ...membership, ...draft };
+      accessWrites++;
+      return { kind: "applied" };
+    },
+  } satisfies Pick<
+    WorkspaceConnection,
+    | "readTeamProfile"
+    | "patchTeamProfile"
+    | "readTeamAccess"
+    | "patchTeamAccess"
+  >;
+  const open = () =>
+    flushSync(() =>
+      root.render(
+        <TeamProfileDialog
+          teamId={teamId}
+          account={account}
+          menuName={original.displayName}
+          language="ru"
+          allowed
+          compact={compact}
+          online
+          access={{
+            account,
+            verifications: new Map(),
+            invalidatedLinks: new Map(),
+          }}
+          refresh={async () => true}
+          opener={opener}
+          close={() => root.render(null)}
+          sessionIssue={() => {
+            throw Error("Unexpected settings session error");
+          }}
+        />,
+      ),
+    );
+  function section(name: string) {
+    if (compact) {
+      const back = ui.queryByRole("button", {
+        name: "Назад к разделам настроек команды",
+      });
+      if (back) flushSync(() => back.click());
+    }
+    const option = ui.getByRole(compact ? "button" : "tab", { name });
+    flushSync(() => option.click());
+  }
+  try {
+    open();
+    const dialog = ui.getByRole("dialog");
+    if (compact && ui.queryByRole("button", { name: "Сохранить" }))
+      throw Error("The section list has a save action");
+    section("Доступ");
+    const checkbox = await ui.findByRole<HTMLInputElement>("checkbox", {
+      name: "Разрешить открытое вступление",
+    });
+    checkbox.click();
+    section("О команде");
+    const description = await ui.findByDisplayValue(original.description);
+    fireEvent.input(description, { target: { value: "Новое описание." } });
+    ui.getByRole("button", { name: "Сохранить" }).click();
+    await ui.findByText("Сведения сохранены.");
+    if (accessWrites > 0 || profileWrites !== 1)
+      throw Error("Saving the profile sent a write for another section");
+
+    section("Доступ");
+    const save = ui.getByRole("button", { name: "Сохранить" });
+    if (checkbox.checked || !checkbox.isConnected)
+      throw Error("Changing sections lost the membership draft");
+    const originalHeight = dialog.getBoundingClientRect().height;
+    // Keep the footer in view when space is limited by the window or keyboard.
+    dialog.style.height = "min(225px, 100dvh)";
+    const sheet = dialog.getBoundingClientRect();
+    const action = save.getBoundingClientRect();
+    if (
+      action.height < (isMobile ? 44 : 1) ||
+      action.top < sheet.top ||
+      action.bottom > sheet.bottom
+    )
+      throw Error("The access save action is clipped in a short dialog");
+    if (originalHeight > 225 && sheet.height >= originalHeight)
+      throw Error("The short settings layout was not exercised");
+    dialog.style.removeProperty("height");
+    save.click();
+    await ui.findByText("Доступ сохранён.");
+    if (membership.allowOpenInvite || accessWrites !== 1)
+      throw Error("Saving access did not commit the membership change");
+    flushSync(() => ui.getByRole("button", { name: "Закрыть" }).click());
+    open();
+    section("Доступ");
+    const stored = await ui.findByRole<HTMLInputElement>("checkbox");
+    if (stored.checked)
+      throw Error("Reopening settings lost the saved membership");
+  } finally {
+    root.unmount();
+    opener.remove();
+    host.remove();
+  }
+}
