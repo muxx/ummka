@@ -160,7 +160,7 @@ export function threadHistorySeed(
     cardRevisions: new Map(),
   };
 }
-const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
+const cursorFor = ({ id, createAt }: Cursor): Cursor => ({ id, createAt });
 
 type ThreadPost = Post & {
   id: string;
@@ -352,11 +352,12 @@ export function openThreadReplyWindow(
     | "archived"
     | "limited"
     | undefined;
-  const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
+  const hasAccess = (post: Pick<LocalPost, "id" | "createAt">) =>
     (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
-    !deleted.has(post.id) &&
     !withheld.has(post.id) &&
     !awaitingBody.has(post.id);
+  const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
+    hasAccess(post) && !deleted.has(post.id);
 
   function preparePageAuthors(
     root: LocalPost,
@@ -767,12 +768,18 @@ export function openThreadReplyWindow(
           // A new access observation can cut the page while saved author data loads.
           const adjacent =
             direction === "up" ? [...part.replies].reverse() : part.replies;
-          const blocked = adjacent.findIndex((row) => !canShow(row));
-          const visibleRows =
-            blocked < 0 ? adjacent : adjacent.slice(0, blocked);
+          const blocked = adjacent.findIndex((row) => !hasAccess(row));
+          const visibleRows = (
+            blocked < 0 ? adjacent : adjacent.slice(0, blocked)
+          ).filter((row) => !deleted.has(row.id));
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
-          localEdges[direction] = localEdge(next, savedEdge.local);
+          // A deleted boundary can no longer anchor a SQLite or signed read.
+          // Continue from the farthest surviving reply on this page.
+          const edge = localEdge(next, savedEdge.local);
+          if (edge.cursor && deleted.has(edge.cursor.id))
+            edge.cursor = cursorFor(visibleRows.at(-1) ?? cursor);
+          localEdges[direction] = edge;
           cursors[direction] = localEdges[direction].cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {

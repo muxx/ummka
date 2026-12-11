@@ -916,7 +916,7 @@ export function createTimelineReader(
           // displayed window now follows the ordinary live reading position.
           if (savedWasShown || page.gapsBefore?.includes(postId))
             changed = true;
-          else clearPage("unavailable");
+          else clearPage(target ? "unavailable" : "positionLost");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }

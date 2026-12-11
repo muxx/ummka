@@ -2280,6 +2280,81 @@ test("paging backward and returning across stored replies keeps only a bounded v
   reader.close();
 });
 
+test.each([
+  ["up", "near"],
+  ["up", "far"],
+  ["down", "near"],
+  ["down", "far"],
+] as const)(
+  "a deletion inside a saved %s page at its %s side keeps accessible replies and the next cursor",
+  async (direction, side) => {
+    const sign = direction === "up" ? -1 : 1;
+    const anchor = local("a", 130);
+    const nearer = local("n", 130 + sign);
+    const farther = local("f", 130 + sign * 2);
+    const last = local("l", 130 + sign * 3);
+    const parent = { ...local("r", 100), rootId: null };
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
+      async (_dir, at) => {
+        await hold;
+        const first = at.id === anchor.id;
+        return {
+          kind: "ready",
+          root: parent,
+          replies: first
+            ? direction === "up"
+              ? [farther, nearer]
+              : [nearer, farther]
+            : [last],
+          up: { kind: "end" },
+          down: { kind: "end" },
+          [direction]: first
+            ? { kind: "local", cursor: farther }
+            : { kind: "end" },
+        };
+      },
+    );
+    const reader = openThreadReplyWindow(
+      { readThreadPage: vi.fn() },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [anchor],
+        cardRevisions: new Map(),
+        up: { status: "end" },
+        down: { status: "end" },
+        [direction]: { status: "ready", local: read, cursor: anchor },
+      },
+    );
+    const pending = reader.more(direction);
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(1);
+    const [removed, remaining] =
+      side === "near" ? [nearer, farther] : [farther, nearer];
+    reader.confirmBodies([{ kind: "remove", channelId, id: removed.id }]);
+    release();
+    await pending;
+    expect(
+      reader
+        .getSnapshot()
+        .replies.map((r) => r.id)
+        .sort(),
+    ).toEqual([anchor.id, remaining.id].sort());
+    expect(reader.getSnapshot()[direction].status).toBe("ready");
+    await reader.more(direction);
+    expect(read.mock.calls[1][1].id).toBe(remaining.id);
+    expect(reader.getSnapshot().replies.map((r) => r.id)).toContain(last.id);
+    expect(reader.getSnapshot()[direction].status).toBe("end");
+    reader.close();
+  },
+);
+
 test("losing a refreshed reply cursor keeps the root live for a later signed deletion", async () => {
   const hidden = local("p", 130);
   const older = local("o", 129);

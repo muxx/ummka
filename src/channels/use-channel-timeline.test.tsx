@@ -2310,6 +2310,51 @@ test("the saved jump can reach a newer historical SQLite block while offline wit
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test("losing a paging cursor after a latest jump preserves the linked thread", async () => {
+  const native = account();
+  const refresh = deferred<void>();
+  let removed = false;
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "latest") return removed ? end(newer) : end(newer, old);
+    if (q.kind === "around" && q.postId === old.id)
+      return removed ? null : end(newer, old);
+    return page(root);
+  });
+  const view = open(native, { request: focus(reply) });
+  await waitFor(() =>
+    expect(view.result.current.focus?.focusedReply).toBe(reply),
+  );
+  await act(async () => {
+    await view.result.current.loadLatest(new AbortController().signal);
+  });
+  native.refreshChannelHistory.mockImplementationOnce(async () => {
+    await refresh.promise;
+    return { kind: "applied" };
+  });
+  let loading: Promise<void> | undefined;
+  act(() => {
+    loading = view.result.current.loadEdge("older", old.id);
+  });
+  await waitFor(() =>
+    expect(native.refreshChannelHistory.mock.calls.at(-1)?.[0].kind).toBe(
+      "before",
+    ),
+  );
+  removed = true;
+  await act(async () => {
+    native.notify(channelId, undefined, [
+      { kind: "remove", channelId, id: old.id },
+    ]);
+    refresh.resolve();
+    await loading;
+  });
+  expect(view.result.current.status).toBe("positionLost");
+  expect(view.result.current.focus?.focusedReply).toBe(reply);
+  await act(async () => view.result.current.showLatest());
+  expect(view.result.current.page?.posts).toEqual([newer]);
+  expect(view.result.current.focus?.focusedReply).toBe(reply);
+});
+
 test.each(["storage", "network"] as const)(
   "losing a channel anchor and retrying after %s preserves the independent linked thread",
   async (failure) => {
