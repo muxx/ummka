@@ -622,6 +622,7 @@ switch (ARGV[1]) {
     if (!control(Atspi.Role.PUSH_BUTTON, back).do_action(0))
       throw new Error("Cannot return to the movie");
     control(Atspi.Role.COMBO_BOX, "Playback speed");
+    frame(0);
     closeAttachment("clip.mp4");
     break;
   }
