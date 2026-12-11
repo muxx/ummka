@@ -167,7 +167,17 @@ export async function checkMacNotifications(
     const beforeArchive = await unread.read(delta, signal);
     assert.equal(beforeArchive.mentions, final.mentions + 1);
     await channels.deleteChannel({ channelId });
-    assert.equal((await unread.read(delta, signal)).mentions, final.mentions);
+    // A server read started before archival can repopulate its channel-by-ID
+    // cache. Use the signed team snapshot to verify archived membership.
+    const archived = (
+      await signed.getChannelsForTeamForUser({
+        userId: "me",
+        teamId,
+        includeDeleted: true,
+      })
+    ).find((row) => row.id === channelId);
+    assert.ok(archived?.deleteAt && archived.deleteAt > 0);
+    assert.equal((await unread.read(null, signal)).mentions, final.mentions);
     const preferences = new PreferencesApi(reader);
     const me = { userId: "me" };
     const mode = {
