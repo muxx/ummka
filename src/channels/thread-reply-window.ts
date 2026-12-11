@@ -1398,11 +1398,11 @@ export function openThreadReplyWindow(
         if (change.kind === "remove") {
           if (
             change.channelId === channelId &&
-            !deleted.has(change.id) &&
-            (seen.has(change.id) || change.id === anchor?.id)
+            change.id !== rootId &&
+            !deleted.has(change.id)
           ) {
             removeReply(change.id);
-            removed = true;
+            removed ||= seen.has(change.id);
           }
           continue;
         }

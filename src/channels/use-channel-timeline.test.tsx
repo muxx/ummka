@@ -2310,34 +2310,50 @@ test("the saved jump can reach a newer historical SQLite block while offline wit
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test("losing a channel anchor and reopening latest preserves the independent linked thread", async () => {
-  const native = account();
-  let removed = false;
-  native.readChannelWindow.mockImplementation(async (q) => {
-    if (q.kind === "latest") return removed ? end(newer) : end(newer, old);
-    if (q.kind === "around" && q.postId === old.id && removed) return null;
-    return page(root);
-  });
-  const view = open(native, { request: focus(reply) });
-  await waitFor(() =>
-    expect(view.result.current.focus?.focusedReply).toBe(reply),
-  );
-  await act(async () => {
-    await view.result.current.loadLatest(new AbortController().signal);
-  });
-  view.result.current.viewport.current = viewport([old.id]);
-  removed = true;
-  await act(async () =>
-    native.notify(channelId, undefined, [
-      { kind: "remove", channelId, id: old.id },
-    ]),
-  );
-  await waitFor(() => expect(view.result.current.status).toBe("positionLost"));
-  expect(view.result.current.focus?.focusedReply).toBe(reply);
-  await act(async () => view.result.current.showLatest());
-  expect(view.result.current.page?.posts).toEqual([newer]);
-  expect(view.result.current.focus?.focusedReply).toBe(reply);
-});
+test.each(["storage", "network"] as const)(
+  "losing a channel anchor and retrying after %s preserves the independent linked thread",
+  async (failure) => {
+    const native = account();
+    let removed = false;
+    native.readChannelWindow.mockImplementation(async (q) => {
+      if (q.kind === "latest") return removed ? end(newer) : end(newer, old);
+      if (q.kind === "around" && q.postId === old.id && removed) return null;
+      return page(root);
+    });
+    const view = open(native, { request: focus(reply) });
+    await waitFor(() =>
+      expect(view.result.current.focus?.focusedReply).toBe(reply),
+    );
+    await act(async () => {
+      await view.result.current.loadLatest(new AbortController().signal);
+    });
+    view.result.current.viewport.current = viewport([old.id]);
+    removed = true;
+    await act(async () =>
+      native.notify(channelId, undefined, [
+        { kind: "remove", channelId, id: old.id },
+      ]),
+    );
+    await waitFor(() =>
+      expect(view.result.current.status).toBe("positionLost"),
+    );
+    expect(view.result.current.focus?.focusedReply).toBe(reply);
+    if (failure === "storage")
+      native.readChannelWindow.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    else {
+      native.readChannelWindow.mockResolvedValueOnce(null);
+      native.refreshChannelHistory.mockRejectedValueOnce(denied(503));
+    }
+    await act(async () => view.result.current.showLatest());
+    expect(view.result.current.status).toBe(failure);
+    expect(view.result.current.focus?.focusedReply).toBe(reply);
+    await act(async () => view.result.current.retry());
+    expect(view.result.current.page?.posts).toEqual([newer]);
+    expect(view.result.current.focus?.focusedReply).toBe(reply);
+  },
+);
 
 test.each(["cutoff", "body", "unavailable"] as const)(
   "a %s restriction retires a linked thread after jumping away from its root",

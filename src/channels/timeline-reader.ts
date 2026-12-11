@@ -646,9 +646,17 @@ export function createTimelineReader(
     if (
       detached &&
       !next.focus &&
-      ["positionLost", "loading", "refreshing", "ready", "offline"].includes(
-        next.status,
-      )
+      [
+        "positionLost",
+        "loading",
+        "refreshing",
+        "ready",
+        "offline",
+        "network",
+        "storage",
+        "superseded",
+      ].includes(next.status) &&
+      next.notice !== "forbidden"
     )
       next = { ...next, focus: detached };
     // A page read dispatched before a durable reaction update can arrive later.

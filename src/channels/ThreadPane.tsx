@@ -288,6 +288,7 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
+    takeRemovals?: () => { kind: "remove"; channelId: string; id: string }[];
   }>();
   const [openingFailure, setOpeningFailure] = useState<
     "storage" | "forbidden"
@@ -323,6 +324,24 @@ export function ThreadPane(props: Props) {
       setOpening({ post: removedRoot ?? initial.post });
       return;
     }
+    // A saved window can resolve before its reader mounts. Carry committed
+    // removals across that handoff so the older snapshot cannot restore a reply.
+    const removed = new Set<string>();
+    const unwatch = connection.subscribeToChannelHistory(
+      initial.post.channelId,
+      (_source, changes) => {
+        for (const change of changes ?? [])
+          if (change.kind === "remove") removed.add(change.id);
+      },
+    );
+    const takeRemovals = () => {
+      unwatch();
+      return Array.from(removed, (id) => ({
+        kind: "remove" as const,
+        channelId: initial.post.channelId,
+        id,
+      }));
+    };
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
       { snapshot, place }: Awaited<ReturnType<typeof readSavedThread>>,
@@ -330,12 +349,14 @@ export function ThreadPane(props: Props) {
     ) => {
       if (controller.signal.aborted) return;
       if (snapshot.kind === "unavailable") {
+        unwatch();
         if (snapshot.reason !== "reply") rejectLocalRead();
         setOpeningFailure("forbidden");
         return;
       }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
+        takeRemovals,
         post:
           updatedRoot && !("deleted" in initial.post) && !initial.post.rootId
             ? mergePostObservation(initial.post, updatedRoot, "refresh")
@@ -352,7 +373,10 @@ export function ThreadPane(props: Props) {
     const local = !readAttempt && initial.localOpening;
     if (local) {
       if ("result" in local) opened(local.result, local.updatedRoot);
-      else openingError(local.error);
+      else {
+        unwatch();
+        openingError(local.error);
+      }
     } else {
       void readSavedThread(
         connection,
@@ -364,10 +388,14 @@ export function ThreadPane(props: Props) {
         "open",
         initial.confirmed,
       ).then(opened, (error) => {
+        unwatch();
         if (!controller.signal.aborted) openingError(error);
       });
     }
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      unwatch();
+    };
   }, [
     connection,
     teamId,
@@ -419,6 +447,15 @@ export function ThreadPane(props: Props) {
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
       );
+    const removed = opening.takeRemovals?.();
+    if (removed?.some((row) => row.id === rootId))
+      reader.deleteRoot({
+        kind: "deleted",
+        channelId,
+        postId: rootId,
+        rootId: null,
+      });
+    else if (removed?.length) reader.confirmBodies(removed);
     const follow = (current: Reader) =>
       collapsedThreads
         ? openThreadFollowControl(

@@ -1393,6 +1393,28 @@ test.each([false, true])(
   },
 );
 
+test("a committed removal invalidates an adjacent page still preparing its first author labels", async () => {
+  const reply = { ...local("a", 100), userId: diskAuthor };
+  const labels = pendingPage<typeof savedProfiles>();
+  const recheckAccess = vi.fn(async () => page([]));
+  const readSavedProfiles = vi.fn(() => labels.promise);
+  const reader = openThreadReplyWindow(
+    {
+      readThreadPage: async () => ({ ...page([reply]), recheckAccess }),
+      readSavedProfiles,
+    },
+    scope,
+  );
+  const opening = reader.open();
+  await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalledOnce());
+  reader.confirmBodies([{ kind: "remove", id: reply.id, channelId }]);
+  labels.resolve(savedProfiles);
+  await opening;
+  expect(recheckAccess).toHaveBeenCalledOnce();
+  expect(reader.getSnapshot().replies).toEqual([]);
+  reader.close();
+});
+
 test.each([false, true])(
   "keeps a signed edit while a reply waits for its author (initial link=%s)",
   async (linked) => {

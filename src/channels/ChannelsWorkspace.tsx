@@ -230,7 +230,10 @@ import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
-import type { openThreadReplyWindow } from "./thread-reply-window.ts";
+import type {
+  openThreadReplyWindow,
+  RemovedThreadRoot,
+} from "./thread-reply-window.ts";
 import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
@@ -878,6 +881,7 @@ export function ChannelsWorkspace({
   const [deletedAddress, setDeletedAddress] = useState<{
     requestId: number;
     post: LocalPost;
+    removedRoot?: RemovedThreadRoot;
   } | null>(null);
   const [choiceFailed, setChoiceFailed] = useState<{
     exclude?: string;
@@ -3595,7 +3599,7 @@ export function ChannelsWorkspace({
     },
   );
   const showDeletedRoot = useEffectEvent(
-    (eventChannel: string, rootId: string) => {
+    (eventChannel: string, rootId: string, removedRoot?: RemovedThreadRoot) => {
       const focus = timeline.focus;
       if (selection && panePost?.id === rootId)
         inbox.removeOpenedRoot({
@@ -3614,6 +3618,7 @@ export function ChannelsWorkspace({
         setDeletedAddress({
           requestId: focus.requestId,
           post: panePost,
+          removedRoot,
         });
       if (eventChannel === chosen)
         timeline.restrictHistory({
@@ -3627,11 +3632,33 @@ export function ChannelsWorkspace({
       const reader = eventThread.current?.reader;
       if (
         connection.lifetime.aborted ||
-        !reader ||
-        reader.channelId !== channelId ||
-        reader.rootId !== eventRoot
+        channelId !== panePost?.channelId ||
+        postId !== eventRoot
       )
         return;
+      if (
+        !reader ||
+        reader.channelId !== channelId ||
+        reader.rootId !== postId
+      ) {
+        const focus = timeline.focus;
+        const created =
+          focus?.detachedRootAt ??
+          timeline.page?.posts.find((row) => row.id === postId)?.createAt;
+        if (
+          focus?.focusedReply &&
+          focus.anchorId === postId &&
+          created !== undefined
+        )
+          showDeletedRoot(channelId, postId, {
+            id: postId,
+            channelId,
+            rootId: null,
+            createAt: created,
+            deleted: true,
+          });
+        return;
+      }
       if (
         reader.deleteRoot({ kind: "deleted", channelId, postId, rootId: null })
       )
@@ -6506,11 +6533,15 @@ export function ChannelsWorkspace({
                     ])}
                     connection={connection}
                     userId={userId}
-                    post={panePost}
+                    post={(!selection && keptAddress?.removedRoot) || panePost}
                     teamId={team.id}
                     controlsHost={threadControls}
                     confirmFollowing={inbox.confirmFollowing}
-                    prepared={visibleLinkPlacement?.thread}
+                    prepared={
+                      keptAddress?.removedRoot && !selection
+                        ? undefined
+                        : visibleLinkPlacement?.thread
+                    }
                     preparedRoot={visibleLinkPlacement?.threadRoot}
                     returningToLink={Boolean(visibleLinkPlacement)}
                     arrivalRequest={

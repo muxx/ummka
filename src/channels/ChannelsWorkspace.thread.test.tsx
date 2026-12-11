@@ -1164,7 +1164,7 @@ test("updates an addressed reply in place and opens a new window for a different
   expect(open.mock.lastCall?.[2]).toMatchObject({ id: later.id });
 });
 
-test.each(["root", "reply"] as const)(
+test.each(["root", "reply", "opening root", "opening reply"] as const)(
   "jumping to latest keeps the linked thread and observes a committed %s removal",
   async (removed) => {
     const account = mount(true, true, { rootAuthor: foreign });
@@ -1197,6 +1197,16 @@ test.each(["root", "reply"] as const)(
       firstInaccessiblePostTime: 0,
     }));
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const opening = deferred<void>();
+    if (removed.startsWith("opening")) {
+      const read = account.readThreadWindow.getMockImplementation();
+      if (!read) throw Error("Missing saved thread");
+      account.readThreadWindow.mockImplementationOnce(async (...args) => {
+        const result = await read(...args);
+        await opening.promise;
+        return result;
+      });
+    }
     account.setPosition({
       request: {
         kind: "focus",
@@ -1208,13 +1218,18 @@ test.each(["root", "reply"] as const)(
       membership: "",
     });
     const thread = await screen.findByRole("complementary", { name: "Thread" });
-    const addressed = await within(thread).findByText(reply.message);
+    const addressed = removed.startsWith("opening")
+      ? undefined
+      : await within(thread).findByText(reply.message);
+    if (!addressed)
+      await waitFor(() => expect(account.readThreadWindow).toHaveBeenCalled());
     account.readChannelWindow.mockClear();
     fireEvent.click(
       screen.getByRole("button", { name: "Jump to latest message" }),
     );
     await screen.findByText(last.message);
-    expect(within(thread).getByText(reply.message)).toBe(addressed);
+    if (addressed)
+      expect(within(thread).getByText(reply.message)).toBe(addressed);
     expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
     expect(account.readChannelWindow.mock.calls.map(([q]) => q.kind)).toEqual([
       "latest",
@@ -1231,14 +1246,16 @@ test.each(["root", "reply"] as const)(
         {
           kind: "remove",
           channelId: general,
-          id: removed === "root" ? root.id : reply.id,
+          id: removed.endsWith("reply") ? reply.id : root.id,
         },
       ]),
     );
+    await act(async () => opening.resolve());
     expect(screen.getByText(last.message)).toBeTruthy();
     expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
     expect(within(thread).queryByText(reply.message)).toBeNull();
-    if (removed === "root") {
+    if (removed.endsWith("root")) {
+      expect(await within(thread).findByText("Message deleted")).toBeTruthy();
       expect(within(thread).queryByText(root.message)).toBeNull();
     } else expect(within(thread).getByText(root.message)).toBeTruthy();
   },
