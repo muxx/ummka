@@ -47,6 +47,8 @@ export function useComposerFormatting(formattingKey: FormattingBarContext) {
 }
 
 export function useComposerTools({
+  attach,
+  unreadable,
   field,
   message,
   change,
@@ -59,6 +61,8 @@ export function useComposerTools({
   linkLabel,
   submit,
 }: {
+  attach: (images: File[]) => void;
+  unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
@@ -80,6 +84,10 @@ export function useComposerTools({
     formattingBusy ||
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
+  const pasteHandlers = useRef({ attach, unreadable });
+  useLayoutEffect(() => {
+    pasteHandlers.current = { attach, unreadable };
+  }, [attach, unreadable]);
   const history = useRef<{ rows: readonly string[]; index: number } | null>(
     null,
   );
@@ -231,11 +239,7 @@ export function useComposerTools({
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
   }
-  function paste(
-    event: ClipboardEvent<HTMLTextAreaElement>,
-    attach?: (images: File[]) => void,
-    unreadable?: () => void,
-  ) {
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     if (disabled || preview || plainPaste.current || event.defaultPrevented)
       return;
     const input = event.currentTarget;
@@ -254,16 +258,17 @@ export function useComposerTools({
         field.current === input &&
         document.activeElement === input &&
         !input.disabled &&
-        !input.readOnly &&
-        input.value === original &&
-        input.selectionStart === start &&
-        input.selectionEnd === end;
+        !input.readOnly;
       void readClipboardPaste().then(
         (data) => {
           if (!current()) return;
           if (data.images) {
-            attach?.(data.images);
-          } else {
+            pasteHandlers.current.attach(data.images);
+          } else if (
+            input.value === original &&
+            input.selectionStart === start &&
+            input.selectionEnd === end
+          ) {
             const value =
               composerPasteText(data, original, start, end) ??
               data.getData("text/plain");
@@ -271,7 +276,7 @@ export function useComposerTools({
           }
         },
         () => {
-          if (current()) unreadable?.();
+          if (current()) pasteHandlers.current.unreadable();
         },
       );
       return;
@@ -285,7 +290,7 @@ export function useComposerTools({
       );
       if (images.length) {
         event.preventDefault();
-        attach?.(images);
+        attach(images);
         return;
       }
     }

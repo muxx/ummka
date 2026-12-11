@@ -323,6 +323,13 @@ export function OwnPostInlineEditor({
     ),
   ];
   const tools = useComposerTools({
+    attach: (images) => {
+      if (files && upload.kind === "allowed" && canPasteImage) {
+        setPasteError("");
+        void files.choose(upload, { images });
+      } else setPasteError(pasteBlock);
+    },
+    unreadable: () => setPasteError(fileText.badSource),
     field,
     message,
     change: changeMessage,
@@ -451,18 +458,7 @@ export function OwnPostInlineEditor({
         ref={field}
         hidden={previewing}
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
-        onPaste={(event) =>
-          tools.paste(
-            event,
-            (images) => {
-              if (files && upload.kind === "allowed" && canPasteImage) {
-                setPasteError("");
-                void files.choose(upload, { images });
-              } else setPasteError(pasteBlock);
-            },
-            () => setPasteError(fileText.badSource),
-          )
-        }
+        onPaste={tools.paste}
         onKeyUp={tools.endPlainPaste}
         onBlurCapture={tools.endPlainPaste}
         value={message}

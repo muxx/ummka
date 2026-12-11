@@ -515,6 +515,8 @@ function DraftField({
     Boolean(pending) ||
     state.conflict;
   const tools = useComposerTools({
+    attach: (images) => chooseFiles({ images }),
+    unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,
     message: state.message,
     change: changeMessage,
@@ -989,13 +991,7 @@ function DraftField({
               .filter(Boolean)
               .join(" ") || undefined
           }
-          onPaste={(event) =>
-            tools.paste(
-              event,
-              (images) => chooseFiles({ images }),
-              () => setPasteError(fileCopy.badSource),
-            )
-          }
+          onPaste={tools.paste}
           onKeyUp={tools.endPlainPaste}
           value={state.message}
           onKeyDown={(event) => {
