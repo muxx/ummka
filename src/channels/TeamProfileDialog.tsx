@@ -732,76 +732,87 @@ export function TeamProfileDialog({
             }}
           >
             <div ref={fields} className="create-channel-fields">
-              {panelHeading("info")}
-              <div>
-                <label>
-                  {text.name}
-                  <input
-                    ref={titleInput}
-                    value={editor?.draft.displayName ?? ""}
-                    readOnly={frozen || rotationWorking || accessWorking}
-                    aria-invalid={issue?.field === "displayName" || undefined}
-                    aria-describedby={nameHint ? `${id}-name-hint` : undefined}
-                    onChange={(event) =>
-                      change("displayName", event.target.value)
-                    }
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === "Enter" &&
-                        !event.nativeEvent.isComposing
-                      )
-                        guardButtonActivation(event);
-                    }}
+              <div className="team-profile-fields">
+                {panelHeading("info")}
+                <div>
+                  <label>
+                    {text.name}
+                    <input
+                      ref={titleInput}
+                      value={editor?.draft.displayName ?? ""}
+                      readOnly={frozen || rotationWorking || accessWorking}
+                      aria-invalid={issue?.field === "displayName" || undefined}
+                      aria-describedby={
+                        nameHint ? `${id}-name-hint` : undefined
+                      }
+                      onChange={(event) =>
+                        change("displayName", event.target.value)
+                      }
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          !event.nativeEvent.isComposing
+                        )
+                          guardButtonActivation(event);
+                      }}
+                    />
+                  </label>
+                  {nameHint && (
+                    <span
+                      id={`${id}-name-hint`}
+                      className="create-channel-hint"
+                    >
+                      {nameHint}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <label>
+                    {text.description}
+                    <textarea
+                      ref={descriptionInput}
+                      value={editor?.draft.description ?? ""}
+                      readOnly={frozen || rotationWorking || accessWorking}
+                      aria-invalid={issue?.field === "description" || undefined}
+                      aria-describedby={
+                        descriptionHint ? `${id}-description-hint` : undefined
+                      }
+                      onChange={(event) =>
+                        change("description", event.target.value)
+                      }
+                    />
+                  </label>
+                  {descriptionHint && (
+                    <span
+                      id={`${id}-description-hint`}
+                      className="create-channel-hint"
+                    >
+                      {descriptionHint}
+                    </span>
+                  )}
+                </div>
+                {icon && (
+                  <TeamIconEditor
+                    {...icon}
+                    teamId={teamId}
+                    language={language}
+                    online={online}
+                    scrollArea={fields}
+                    pointerAction={pointerAction}
+                    blocked={frozen || rotationWorking || accessWorking}
+                    refresh={refresh}
+                    onWorking={setIconWorking}
+                    sessionIssue={sessionIssue}
                   />
-                </label>
-                {nameHint && (
-                  <span id={`${id}-name-hint`} className="create-channel-hint">
-                    {nameHint}
-                  </span>
                 )}
+                <p
+                  ref={feedback}
+                  role="status"
+                  className="create-channel-status"
+                >
+                  {status}
+                </p>
               </div>
-              <div>
-                <label>
-                  {text.description}
-                  <textarea
-                    ref={descriptionInput}
-                    value={editor?.draft.description ?? ""}
-                    readOnly={frozen || rotationWorking || accessWorking}
-                    aria-invalid={issue?.field === "description" || undefined}
-                    aria-describedby={
-                      descriptionHint ? `${id}-description-hint` : undefined
-                    }
-                    onChange={(event) =>
-                      change("description", event.target.value)
-                    }
-                  />
-                </label>
-                {descriptionHint && (
-                  <span
-                    id={`${id}-description-hint`}
-                    className="create-channel-hint"
-                  >
-                    {descriptionHint}
-                  </span>
-                )}
-              </div>
-              {icon && (
-                <TeamIconEditor
-                  {...icon}
-                  teamId={teamId}
-                  language={language}
-                  online={online}
-                  scrollArea={fields}
-                  pointerAction={pointerAction}
-                  blocked={frozen || rotationWorking || accessWorking}
-                  refresh={refresh}
-                  onWorking={setIconWorking}
-                  sessionIssue={sessionIssue}
-                />
-              )}
-              <p ref={feedback} role="status" className="create-channel-status">
-                {status}
-              </p>
             </div>
             <footer>
               <button
@@ -844,6 +855,7 @@ export function TeamProfileDialog({
                     inviteRotation?.verifications.has(teamId) === true
                   }
                   scrollArea={accessFields}
+                  visible={active === "access"}
                   onDirty={(dirty) => {
                     accessDirty.current = dirty;
                   }}
@@ -872,8 +884,10 @@ export function TeamProfileDialog({
                 </TeamAccessSettings>
               ) : (
                 <div ref={accessFields} className="create-channel-fields">
-                  {panelHeading("access")}
-                  {invitationEditor}
+                  <div className="team-profile-fields">
+                    {panelHeading("access")}
+                    {invitationEditor}
+                  </div>
                 </div>
               )}
             </section>

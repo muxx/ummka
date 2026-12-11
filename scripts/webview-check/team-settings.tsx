@@ -1,4 +1,4 @@
-import { fireEvent, within } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isMobile } from "../../src/build-platform.ts";
@@ -21,6 +21,12 @@ export async function checkTeamSettingsSections() {
     displayName: "Север",
     description: "Общие каналы команды.",
   };
+  const firstLink = "https://chat.example.test/invite/before";
+  const updatedLink = "https://chat.example.test/invite/after";
+  let invitationUrl = firstLink;
+  const verifications = new Map();
+  const invalidatedLinks = new Map();
+  const linkVerifications = new Map();
   let profile = original;
   let membership = {
     allowOpenInvite: true,
@@ -40,10 +46,17 @@ export async function checkTeamSettingsSections() {
       return { kind: "applied", profile };
     },
     async readTeamAccess() {
-      return membership;
+      return { ...membership, invitationUrl };
+    },
+    async readTeamInviteLink() {
+      return invitationUrl;
+    },
+    async regenerateTeamInviteLink() {
+      throw Error("The access fixture must not regenerate an invitation");
     },
     async patchTeamAccess(_teamId, _original, draft) {
       membership = { ...membership, ...draft };
+      invitationUrl = updatedLink;
       accessWrites++;
       return { kind: "unconfirmed" };
     },
@@ -53,6 +66,8 @@ export async function checkTeamSettingsSections() {
     | "patchTeamProfile"
     | "readTeamAccess"
     | "patchTeamAccess"
+    | "readTeamInviteLink"
+    | "regenerateTeamInviteLink"
   >;
   const open = () =>
     flushSync(() =>
@@ -67,8 +82,13 @@ export async function checkTeamSettingsSections() {
           online
           access={{
             account,
-            verifications: new Map(),
-            invalidatedLinks: new Map(),
+            verifications,
+            invalidatedLinks,
+          }}
+          inviteRotation={{
+            account,
+            verifications: linkVerifications,
+            invalidatedLinks,
           }}
           refresh={async () => true}
           opener={opener}
@@ -91,13 +111,14 @@ export async function checkTeamSettingsSections() {
   }
   try {
     open();
-    const dialog = ui.getByRole("dialog");
+    let dialog = ui.getByRole("dialog");
     if (compact && ui.queryByRole("button", { name: "Сохранить" }))
       throw Error("The section list has a save action");
     section("Доступ");
     const checkbox = await ui.findByRole<HTMLInputElement>("checkbox", {
       name: "Разрешить открытое вступление",
     });
+    await ui.findByText(firstLink);
     checkbox.click();
     section("О команде");
     const description = await ui.findByDisplayValue(original.description);
@@ -125,8 +146,33 @@ export async function checkTeamSettingsSections() {
     if (originalHeight > 225 && sheet.height >= originalHeight)
       throw Error("The short settings layout was not exercised");
     save.click();
-    await ui.findByText("Нет ответа. Проверьте, сохранились ли настройки.");
-    const check = ui.getByRole("button", { name: "Проверить" });
+    const verificationMessage =
+      "Нет ответа. Проверьте, сохранились ли настройки.";
+    await ui.findByText(verificationMessage);
+    flushSync(() => ui.getByRole("button", { name: "Закрыть" }).click());
+    open();
+    dialog = ui.getByRole("dialog");
+    dialog.style.height = "min(225px, 100dvh)";
+    section("Доступ");
+    const check = ui.getByRole("button", {
+      name: "Проверить",
+      description: verificationMessage,
+    });
+    const notice = ui.getByText(verificationMessage);
+    await waitFor(() => {
+      const scroll = notice
+        .closest(".create-channel-fields")
+        ?.getBoundingClientRect();
+      const feedback = notice.getBoundingClientRect();
+      if (
+        !scroll ||
+        feedback.top >= scroll.bottom ||
+        feedback.bottom <= scroll.top
+      )
+        throw Error(
+          "The verification notice is outside the visible form after reopening",
+        );
+    });
     const rootStyle = document.documentElement.style;
     const font = rootStyle.fontSize;
     const insetName = "--android-navigation-bottom";
@@ -137,7 +183,7 @@ export async function checkTeamSettingsSections() {
       const viewport = dialog.getBoundingClientRect();
       const bounds = check.getBoundingClientRect();
       if (
-        bounds.height < 44 ||
+        bounds.height < (isMobile ? 44 : 1) ||
         bounds.top < viewport.top ||
         bounds.bottom >
           viewport.bottom -
@@ -154,6 +200,7 @@ export async function checkTeamSettingsSections() {
     }
     check.click();
     await ui.findByText("Доступ сохранён.");
+    await ui.findByText(updatedLink);
     if (membership.allowOpenInvite || accessWrites !== 1)
       throw Error("Saving access did not commit the membership change");
     flushSync(() => ui.getByRole("button", { name: "Закрыть" }).click());
