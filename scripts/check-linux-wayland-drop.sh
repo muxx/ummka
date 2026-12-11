@@ -40,13 +40,23 @@ for kind in files web; do
         until test -e "$work/web.requested"; do sleep .05; done
         xdotool mousemove 625 615
         # The source holds its URI reply. Read only the second offer's motion events.
-        awk -v start="$start" 'NR <= start { next }
-             /\.enter\(/ { entered=1 }
-             entered && /\.set_actions\(/ { actions++; if ($0 !~ /set_actions\(0, 0\)/) copy=1 }
-             END { exit !(actions && !copy) }' "$work/actions" || {
-            echo 'Expected no native drag action while the web URI reply is pending.' >&2
-            exit 1
-        }
+        attempts=0
+        while :; do
+            if awk -v start="$start" 'NR <= start { next }
+                 /\.enter\(/ { entered=1 }
+                 entered && /\.set_actions\(/ { actions++; if ($0 !~ /set_actions\(0, 0\)/) copy=1 }
+                 END { exit (copy ? 1 : actions ? 0 : 2) }' "$work/actions"; then
+                break
+            else
+                status=$?
+            fi
+            if [ "$status" -ne 2 ] || [ "$attempts" -ge 100 ]; then
+                echo 'Expected no native drag action while the web URI reply is pending.' >&2
+                exit 1
+            fi
+            attempts=$((attempts + 1))
+            sleep .05
+        done
         test ! -f "$work/web"
         touch "$work/web.reply"
     fi
