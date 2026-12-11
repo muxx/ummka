@@ -1,0 +1,60 @@
+#!/bin/sh
+# Runs inside the installed-package fixture on its private Xvfb display.
+set -eu
+work=$(mktemp -d)
+cat > "$work/sway.conf" <<'SWAY'
+output * scale 1.25
+default_border none
+default_floating_border none
+for_window [title="Test file selection"] floating enable, move position 30 55, resize set width 180 height 80
+SWAY
+WLR_BACKENDS=x11 WLR_RENDERER=pixman sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
+wm=$!
+trap 'kill "$wm" 2>/dev/null || true; rm -rf "$work"' EXIT
+while :; do
+    set -- "$XDG_RUNTIME_DIR"/wayland-*
+    if test -S "$1"; then break; fi
+    if ! kill -0 "$wm" 2>/dev/null; then cat "$work/sway.log"; exit 1; fi
+    sleep .1
+done
+WAYLAND_DISPLAY=${1##*/}
+set -- "$XDG_RUNTIME_DIR"/sway-ipc.*.sock
+export WAYLAND_DISPLAY SWAYSOCK="$1" GDK_BACKEND=wayland
+
+# Keep only the negotiated drag actions from the disposable client's protocol trace.
+mkfifo "$work/protocol"
+grep --line-buffered -E 'wl_data_(device@.*\.enter\(|offer@.*\.set_actions\()' "$work/protocol" >"$work/actions" &
+WAYLAND_DEBUG=client /usr/bin/ummka 2>"$work/protocol" &
+app=$!
+timeout 45 gjs /tmp/check-entry.js "$app" restore
+echo file > "$work/local.txt"
+for kind in files web; do
+    start=$(wc -l < "$work/actions")
+    gjs /tmp/check-entry.js 0 file-source "$kind" "$work/$kind" "$work/local.txt" &
+    source_pid=$!
+    timeout 15 sh -c 'until swaymsg -t get_tree | grep -q "Test file selection"; do sleep .1; done'
+    xdotool mousemove 125 110 mousedown 1 mousemove 155 115 sleep .1 mousemove 520 545 sleep .1 mousemove 620 615
+    if [ "$kind" = files ]; then
+        until grep -Eq 'set_actions\([1-9][0-9]*, 1\)' "$work/actions"; do sleep .05; done
+    else
+        until test -e "$work/web.requested"; do sleep .05; done
+        xdotool mousemove 625 615
+        # The source holds its URI reply. Read only the second offer's motion events.
+        awk -v start="$start" 'NR <= start { next }
+             /\.enter\(/ { entered=1 }
+             entered && /\.set_actions\(/ { actions++; if ($0 !~ /set_actions\(0, 0\)/) copy=1 }
+             END { exit !(actions && !copy) }' "$work/actions" || {
+            echo 'Expected no native drag action while the web URI reply is pending.' >&2
+            exit 1
+        }
+        test ! -f "$work/web"
+        touch "$work/web.reply"
+    fi
+    xdotool mousemove 125 110 sleep .1 mouseup 1
+    kill "$source_pid"
+    wait "$source_pid" || test "$?" -eq 143
+    timeout 10 sh -c 'while swaymsg -t get_tree | grep -q "Test file selection"; do sleep .1; done'
+done
+kill "$app"
+wait "$app" || test "$?" -eq 143
+echo 'Wayland offered copy for the file and no action while classifying the next link.'

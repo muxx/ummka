@@ -66,6 +66,8 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
                         &hover_app,
                         hover_app.state::<FileDrop>().hover(x.into(), y.into()),
                     );
+                } else {
+                    ctx.drag_status(gdk::DragAction::empty(), time);
                 }
                 return true;
             }
@@ -77,6 +79,8 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
                 files: None,
             });
             drop(active);
+            // Wayland can reuse the previous drag context, including its selected action.
+            ctx.drag_status(gdk::DragAction::empty(), time);
             // Request this drag's selection; this is distinct from the user's copy/paste clipboard.
             let selection =
                 gtk::Clipboard::for_display(&widget.display(), &ctx.drag_get_selection());
