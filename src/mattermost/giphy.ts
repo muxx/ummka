@@ -53,6 +53,50 @@ export function readGifPage(
   );
 }
 
+export type GiphyLink =
+  | { kind: "gif"; id: string }
+  /** A giphy.com address that names no GIF, such as a profile or a clip. */
+  | { kind: "unrecognized" };
+
+function lastSegmentId(segment: string) {
+  return segment.slice(segment.lastIndexOf("-") + 1);
+}
+
+/**
+ * The GIF ID in a pasted giphy.com address, or null for any other text. Only
+ * the address text is read: the page is never loaded and redirects never
+ * followed, so short links such as gph.is are not supported.
+ */
+export function giphyLink(text: string): GiphyLink | null {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    (host !== "giphy.com" && !host.endsWith(".giphy.com"))
+  )
+    return null;
+  const segments = url.pathname.split("/").filter(Boolean);
+  const [first] = segments;
+  const file = segments.at(-1) ?? "";
+  let id: string | undefined;
+  if ((first === "gifs" || first === "stickers") && segments.length === 2)
+    // /gifs/<slug>-<ID> or /gifs/<ID>
+    id = lastSegmentId(file);
+  else if (first === "embed" && segments.length === 2) id = file;
+  else if (first === "media" && segments.length >= 3 && file.includes("."))
+    // /media/<ID>/giphy.gif or /media/v1.<token>/<ID>/200.gif
+    id = segments.at(-2);
+  else if (segments.length === 1 && /^[^.]+\.[a-z0-9]+$/i.test(file))
+    // i.giphy.com/<ID>.gif
+    id = file.slice(0, file.indexOf("."));
+  return isGifId(id) ? { kind: "gif", id } : { kind: "unrecognized" };
+}
+
 /** Favorites read again by ID, in the order of `ids`. Removed GIFs are absent. */
 export function readGifsById(
   key: string,

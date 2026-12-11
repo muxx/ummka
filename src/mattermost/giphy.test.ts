@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
-import { isGifId, readGifPage, readGifPreview, readGifsById } from "./giphy.ts";
+import {
+  giphyLink,
+  isGifId,
+  readGifPage,
+  readGifPreview,
+  readGifsById,
+} from "./giphy.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -95,4 +101,60 @@ test("recognizes the GIPHY IDs the host accepts", () => {
     expect(isGifId(id)).toBe(true);
   for (const id of ["", "a-b", "a,b", "../x", "ид", "Z".repeat(65), 7, null])
     expect(isGifId(id)).toBe(false);
+});
+
+test("finds the GIF ID in each kind of pasted GIPHY address", () => {
+  const id = "xT4uQulxzV39haRFjG";
+  for (const address of [
+    `https://giphy.com/gifs/funny-cat-dance-${id}`,
+    `https://giphy.com/gifs/${id}`,
+    `https://giphy.com/gifs/${id}/`,
+    `https://www.giphy.com/gifs/my-own-upload-${id}?utm_source=share#top`,
+    `http://giphy.com/gifs/cat-${id}`,
+    `https://giphy.com/stickers/hello-wave-${id}`,
+    `https://giphy.com/stickers/${id}`,
+    `https://giphy.com/embed/${id}`,
+    `https://giphy.com/embed/${id}?video=0`,
+    `https://media.giphy.com/media/${id}/giphy.gif`,
+    `https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/${id}/200.gif?cid=a&rid=200.gif&ct=g`,
+    `https://media4.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/${id}/giphy.webp#x`,
+    `https://i.giphy.com/${id}.gif`,
+    `https://i.giphy.com/${id}.webp?x=1`,
+    `https://i.giphy.com/media/${id}/giphy.gif`,
+    `  https://GIPHY.com/gifs/cat-${id}  `,
+  ])
+    expect(giphyLink(address), address).toEqual({ kind: "gif", id });
+});
+
+test("a giphy.com address without a GIF ID is recognized as unusable", () => {
+  for (const address of [
+    "https://giphy.com",
+    "https://giphy.com/",
+    "https://giphy.com/clips/some-clip-abc123",
+    "https://giphy.com/someaccount",
+    "https://giphy.com/channel/someaccount",
+    "https://giphy.com/search/cats",
+    "https://giphy.com/gifs/",
+    "https://giphy.com/gifs/cat-bad_id",
+    "https://giphy.com/gifs/a/b",
+    "https://media.giphy.com/media/giphy.gif",
+    `https://i.giphy.com/${"a".repeat(65)}.gif`,
+  ])
+    expect(giphyLink(address), address).toEqual({ kind: "unrecognized" });
+});
+
+test("other text stays a search", () => {
+  for (const text of [
+    "",
+    "cat",
+    "xT4uQulxzV39haRFjG",
+    "@giphy happy",
+    "giphy.com/gifs/cat-xT4uQulxzV39haRFjG",
+    "https://giphy.com.example.test/gifs/cat-xT4uQulxzV39haRFjG",
+    "https://notgiphy.com/gifs/cat-xT4uQulxzV39haRFjG",
+    "https://gph.is/g/abc",
+    "ftp://giphy.com/gifs/cat-xT4uQulxzV39haRFjG",
+    "https://tenor.com/view/cat-123",
+  ])
+    expect(giphyLink(text), text).toBeNull();
 });

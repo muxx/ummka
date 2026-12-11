@@ -12,7 +12,9 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  type GifPage,
   type GifResult,
+  giphyLink,
   readGifPage,
   readGifPreview,
   readGifsById,
@@ -47,6 +49,10 @@ const labels = {
     empty: "No GIFs found",
     emptyFor: (term: string) => `Nothing matches “${term}”. Try another word.`,
     attribution: "Powered by GIPHY",
+    linkUnavailable: "This GIF isn’t available",
+    linkUnavailableHelp: "It may be private or removed.",
+    linkUnrecognized: "This GIPHY link doesn’t point to a GIF",
+    linkHelp: "Paste the address of a GIF page, an embed or a GIF file.",
     tabs: "GIF source",
     giphy: "GIPHY",
     favorites: "Favorites",
@@ -80,6 +86,10 @@ const labels = {
     emptyFor: (term: string) =>
       `По запросу «${term}» ничего нет. Попробуйте другое слово.`,
     attribution: "Powered by GIPHY",
+    linkUnavailable: "Этот GIF недоступен",
+    linkUnavailableHelp: "Возможно, он закрыт или удалён.",
+    linkUnrecognized: "Эта ссылка GIPHY не ведёт на GIF",
+    linkHelp: "Вставьте адрес страницы GIF, встраивания или файла GIF.",
     tabs: "Источник GIF",
     giphy: "GIPHY",
     favorites: "Избранное",
@@ -501,7 +511,20 @@ export function ComposerGifPicker({
         ? { term: source, items: [], next: 0, status: "loading" }
         : { ...shown, status: "loading" },
     );
-    readGifPage(gifKey, source, offset, read.signal).then(
+    // A pasted GIPHY link reads that one GIF by ID instead of searching.
+    const link = giphyLink(source);
+    if (link?.kind === "unrecognized") {
+      setFeed({ term: source, items: [], next: null, status: "ready" });
+      return;
+    }
+    const reader: Promise<GifPage> =
+      link?.kind === "gif"
+        ? readGifsById(gifKey, [link.id], read.signal).then((results) => ({
+            results,
+            nextOffset: null,
+          }))
+        : readGifPage(gifKey, source, offset, read.signal);
+    reader.then(
       (page) => {
         if (read.signal.aborted) return;
         setFeed((shown) => {
@@ -704,6 +727,7 @@ export function ComposerGifPicker({
 
   const shownTerm = feed.term;
   const first = !feed.items.length;
+  const shownLink = giphyLink(shownTerm);
   const state =
     first &&
     firstState({
@@ -715,8 +739,14 @@ export function ComposerGifPicker({
       retryLabel: text.retry,
       offline: text.offline,
       offlineHelp: text.offlineHelp,
-      empty: text.empty,
-      emptyHelp: shownTerm ? text.emptyFor(shownTerm) : undefined,
+      ...(shownLink?.kind === "gif"
+        ? { empty: text.linkUnavailable, emptyHelp: text.linkUnavailableHelp }
+        : shownLink
+          ? { empty: text.linkUnrecognized, emptyHelp: text.linkHelp }
+          : {
+              empty: text.empty,
+              emptyHelp: shownTerm ? text.emptyFor(shownTerm) : undefined,
+            }),
     });
   const pageFailed = !first && feed.status === "failed";
   const pageLoading = !first && feed.status === "loading";

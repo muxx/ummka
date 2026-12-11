@@ -18,7 +18,9 @@ import { ComposerToolButtons } from "./ComposerTools.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import "./workspace-dom.test-utils.ts";
 
-vi.mock("../mattermost/giphy.ts", () => ({
+vi.mock("../mattermost/giphy.ts", async (original) => ({
+  // The pure link parser stays real; host reads are mocked.
+  ...(await original<typeof import("../mattermost/giphy.ts")>()),
   readGifPage: vi.fn(),
   readGifPreview: vi.fn(),
   readGifsById: vi.fn(),

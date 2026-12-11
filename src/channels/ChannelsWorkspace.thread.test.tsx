@@ -124,7 +124,9 @@ function mockPointerHit(hit: () => Element) {
   });
 }
 
-vi.mock("../mattermost/giphy.ts", () => ({
+vi.mock("../mattermost/giphy.ts", async (original) => ({
+  // The pure link parser stays real; host reads are mocked.
+  ...(await original<typeof import("../mattermost/giphy.ts")>()),
   readGifPage: vi.fn(),
   readGifPreview: vi.fn(),
 }));

@@ -18,7 +18,9 @@ import {
 import { ComposerGifPicker } from "./ComposerGifPicker.tsx";
 import "./workspace-dom.test-utils.ts";
 
-vi.mock("../mattermost/giphy.ts", () => ({
+vi.mock("../mattermost/giphy.ts", async (original) => ({
+  // The pure link parser stays real; host reads are mocked.
+  ...(await original<typeof import("../mattermost/giphy.ts")>()),
   readGifPage: vi.fn(),
   readGifPreview: vi.fn(),
   readGifsById: vi.fn(),
@@ -750,4 +752,159 @@ test("a GIF starred on the GIPHY tab appears first among favorites", async () =>
     ["a", "f1"],
     expect.any(AbortSignal),
   );
+});
+
+const pastedId = "xT4uQulxzV39haRFjG";
+
+async function paste(dialog: () => ReturnType<typeof within>, text: string) {
+  fireEvent.change(dialog().getByRole("searchbox"), {
+    target: { value: text },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+}
+
+test("a pasted GIPHY link shows that GIF alone, ready to star or insert", async () => {
+  pages.mockResolvedValue(page(["a"], 10));
+  const account = favoritesAccount();
+  const { dialog, close } = show({ account });
+  await dialog().findByRole("button", { name: "Title a" });
+  await paste(dialog, `  https://giphy.com/gifs/my-upload-${pastedId}?ref=1  `);
+  const tile = await dialog().findByRole("button", {
+    name: `Title ${pastedId}`,
+  });
+  expect(byId).toHaveBeenCalledExactlyOnceWith(
+    "key",
+    [pastedId],
+    expect.any(AbortSignal),
+  );
+  // No search was sent for the address.
+  expect(pages).toHaveBeenCalledTimes(1);
+  expect(titles(panel(dialog, "GIPHY"))).toEqual([`Title ${pastedId}`]);
+  const star = starOf(panel(dialog, "GIPHY"), `Title ${pastedId}`);
+  fireEvent.click(star);
+  await waitFor(() =>
+    expect(account.addGifFavorite).toHaveBeenCalledExactlyOnceWith(pastedId),
+  );
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  await panel(dialog, "Favorites").findByRole("button", {
+    name: `Title ${pastedId}`,
+  });
+  fireEvent.click(dialog().getByRole("tab", { name: "GIPHY" }));
+  fireEvent.click(tile);
+  expect(close).toHaveBeenCalledWith(
+    `![Title ${pastedId}](https://media.giphy.com/media/${pastedId}/200.gif)`,
+  );
+});
+
+test("a GIPHY link that names no GIF shows its own state without a request", async () => {
+  pages.mockResolvedValue(page(["a"]));
+  const { dialog } = show();
+  await dialog().findByRole("button", { name: "Title a" });
+  await paste(dialog, "https://giphy.com/clips/some-clip-abc123");
+  await dialog().findByText("This GIPHY link doesn’t point to a GIF");
+  expect(pages).toHaveBeenCalledTimes(1);
+  expect(byId).not.toHaveBeenCalled();
+});
+
+test("a pasted GIF that GIPHY does not return is reported unavailable", async () => {
+  pages.mockResolvedValue(page([]));
+  byId.mockResolvedValueOnce([]);
+  const { dialog } = show();
+  await dialog().findByText("No GIFs found");
+  await paste(
+    dialog,
+    `https://media2.giphy.com/media/v1.abc/${pastedId}/200.gif`,
+  );
+  await dialog().findByText("This GIF isn’t available");
+  dialog().getByText("It may be private or removed.");
+  expect(byId).toHaveBeenCalledExactlyOnceWith(
+    "key",
+    [pastedId],
+    expect.any(AbortSignal),
+  );
+});
+
+test("a pasted link uses the shared failure, Retry and offline states", async () => {
+  pages.mockResolvedValue(page([]));
+  byId.mockRejectedValueOnce("network");
+  const { dialog, view, anchor, close, account } = show();
+  await dialog().findByText("No GIFs found");
+  await paste(dialog, `https://i.giphy.com/${pastedId}.gif`);
+  const failure = await dialog().findByRole("alert");
+  within(failure).getByText("Couldn’t load GIFs");
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await dialog().findByRole("button", { name: `Title ${pastedId}` });
+  expect(byId).toHaveBeenCalledTimes(2);
+  expect(pages).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <ComposerGifPicker
+      gifKey="key"
+      account={account}
+      anchor={anchor}
+      keyboard
+      language="en"
+      online={false}
+      close={close}
+    />,
+  );
+  // Offline, a new link waits like a search and reads when the connection returns.
+  await paste(dialog, `https://giphy.com/embed/${pastedId}x`);
+  expect(byId).toHaveBeenCalledTimes(2);
+  view.rerender(
+    <ComposerGifPicker
+      gifKey="key"
+      account={account}
+      anchor={anchor}
+      keyboard
+      language="en"
+      online
+      close={close}
+    />,
+  );
+  await dialog().findByRole("button", { name: `Title ${pastedId}x` });
+  expect(byId).toHaveBeenLastCalledWith(
+    "key",
+    [`${pastedId}x`],
+    expect.any(AbortSignal),
+  );
+});
+
+test("a link pasted while offline from the start shows the offline state", async () => {
+  const { dialog } = show({ online: false });
+  await paste(dialog, `https://giphy.com/gifs/${pastedId}`);
+  dialog().getByText("GIFs can’t load offline");
+  expect(byId).not.toHaveBeenCalled();
+  expect(pages).not.toHaveBeenCalled();
+});
+
+test("other addresses and bare IDs are searched as typed", async () => {
+  pages.mockResolvedValue(page(["a"]));
+  const { dialog } = show();
+  await dialog().findByRole("button", { name: "Title a" });
+  for (const text of [pastedId, `https://tenor.com/view/${pastedId}`]) {
+    await paste(dialog, text);
+    await waitFor(() =>
+      expect(pages).toHaveBeenLastCalledWith(
+        "key",
+        text,
+        0,
+        expect.any(AbortSignal),
+      ),
+    );
+  }
+  expect(byId).not.toHaveBeenCalled();
+});
+
+test("Russian labels for pasted links", async () => {
+  pages.mockResolvedValue(page([]));
+  byId.mockResolvedValueOnce([]);
+  show({ language: "ru" });
+  const dialog = () =>
+    within(screen.getByRole("dialog", { name: "Вставить GIF" }));
+  await dialog().findByText("GIF не найдены");
+  await paste(dialog, "https://giphy.com/");
+  await dialog().findByText("Эта ссылка GIPHY не ведёт на GIF");
+  await paste(dialog, `https://giphy.com/gifs/${pastedId}`);
+  await dialog().findByText("Этот GIF недоступен");
+  dialog().getByText("Возможно, он закрыт или удалён.");
 });
