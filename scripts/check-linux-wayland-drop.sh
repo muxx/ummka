@@ -24,9 +24,9 @@ export WAYLAND_DISPLAY SWAYSOCK="$1" GDK_BACKEND=wayland
 # Keep only the negotiated drag actions from the disposable client's protocol trace.
 mkfifo "$work/protocol"
 grep --line-buffered -E 'wl_data_(device@.*\.enter\(|offer@.*\.set_actions\()' "$work/protocol" >"$work/actions" &
-WAYLAND_DEBUG=client /usr/bin/ummka 2>"$work/protocol" &
+WAYLAND_DEBUG=client /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_LINK_POST" 2>"$work/protocol" &
 app=$!
-timeout 45 gjs /tmp/check-entry.js "$app" restore
+timeout 45 gjs /tmp/check-entry.js "$app" external-links
 echo file > "$work/local.txt"
 for kind in files web; do
     start=$(wc -l < "$work/actions")
