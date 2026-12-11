@@ -20,9 +20,11 @@ use std::{
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview, ipc::Response as IpcResponse};
 use tokio_util::sync::CancellationToken;
 
-const API: &str = "https://api.giphy.com/v1/gifs/";
+const API: &str = "https://api.giphy.com/v1/gifs";
 // @giphy/js-fetch-api 5.1.0 as used by Mattermost 10.10.1: limit 10 and a pg-13 rating.
 const PAGE_SIZE: &str = "10";
+// GIPHY's Get GIFs by ID accepts at most 100 IDs.
+const MAX_IDS: usize = 100;
 const RATING: &str = "pg-13";
 // GIPHY rejects larger offsets.
 const MAX_OFFSET: u32 = 4999;
@@ -60,21 +62,38 @@ pub(crate) fn is_gif_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-/// A source of result pages. Each one shares the response checks and reduction.
+fn is_key(key: &str) -> bool {
+    (1..=128).contains(&key.len())
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// A source of results. Each one shares the response checks and reduction.
 enum Source<'a> {
     Trending,
     Search(&'a str),
+    /// Favorites, read again by ID. The answer has no continuation.
+    Ids(&'a [String]),
 }
 
 impl Source<'_> {
     fn url(&self, key: &str, offset: u32) -> Url {
+        let mut url = Url::parse(API).unwrap();
+        // Same parameters and order as the SDK, without its pingback analytics ID.
         let (path, term) = match self {
             Self::Trending => ("trending", None),
             Self::Search(term) => ("search", Some(*term)),
+            Self::Ids(ids) => {
+                // `GiphyFetch.gifs(ids)` sends only the joined IDs and the key.
+                url.query_pairs_mut()
+                    .append_pair("ids", &ids.join(","))
+                    .append_pair("api_key", key);
+                return url;
+            }
         };
-        let mut url = Url::parse(API).and_then(|api| api.join(path)).unwrap();
+        url.path_segments_mut().unwrap().push(path);
         {
-            // Same parameters and order as the SDK, without its pingback analytics ID.
             let mut query = url.query_pairs_mut();
             query
                 .append_pair("rating", RATING)
@@ -99,12 +118,7 @@ pub(crate) struct GiphyQuery {
 
 impl GiphyQuery {
     fn checked(&self) -> Result<(&str, Source<'_>, u32), GiphyError> {
-        let key_valid = (1..=128).contains(&self.key.len())
-            && self
-                .key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
-        if !key_valid
+        if !is_key(&self.key)
             || self.offset > MAX_OFFSET
             || self.term.chars().count() > MAX_TERM_CHARS
             || self.term.chars().any(char::is_control)
@@ -118,6 +132,29 @@ impl GiphyQuery {
             Source::Search(&self.term)
         };
         Ok((&self.key, source, self.offset))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct GiphyIdsQuery {
+    key: String,
+    ids: Vec<String>,
+}
+
+impl GiphyIdsQuery {
+    fn checked(&self) -> Result<(&str, Source<'_>), GiphyError> {
+        let mut seen = std::collections::HashSet::new();
+        if !is_key(&self.key)
+            || !(1..=MAX_IDS).contains(&self.ids.len())
+            || !self
+                .ids
+                .iter()
+                .all(|id| is_gif_id(id) && seen.insert(id.as_str()))
+        {
+            return Err(GiphyError::InvalidRequest);
+        }
+        Ok((&self.key, Source::Ids(&self.ids)))
     }
 }
 
@@ -217,18 +254,25 @@ fn count(pagination: &Value, field: &str) -> Option<u64> {
     pagination.get(field)?.as_u64()
 }
 
-/// Reduce a GIPHY page to the picker's fields. Results that fail a check are
-/// skipped; an answer without data, pagination or a response ID is refused.
-fn reduce(document: &[u8]) -> Result<GiphyPage, GiphyError> {
-    let page: Value = serde_json::from_slice(document).map_err(|_| GiphyError::InvalidResponse)?;
-    // The SDK treats a missing response ID as a synthetic response.
+/// The results of a GIPHY answer. The SDK treats a missing response ID as a
+/// synthetic response, so an answer without data or a response ID is refused.
+fn results(page: &Value) -> Result<&Vec<Value>, GiphyError> {
     let response_id = page
         .get("meta")
         .and_then(|meta| meta.get("response_id"))
         .and_then(Value::as_str);
-    let data = page.get("data").and_then(Value::as_array);
-    let pagination = page.get("pagination");
-    let (Some(data), Some(pagination), Some(id)) = (data, pagination, response_id) else {
+    match (page.get("data").and_then(Value::as_array), response_id) {
+        (Some(data), Some(id)) if !id.is_empty() => Ok(data),
+        _ => Err(GiphyError::InvalidResponse),
+    }
+}
+
+/// Reduce a GIPHY page to the picker's fields. Results that fail a check are
+/// skipped; an answer without data, pagination or a response ID is refused.
+fn reduce(document: &[u8]) -> Result<GiphyPage, GiphyError> {
+    let page: Value = serde_json::from_slice(document).map_err(|_| GiphyError::InvalidResponse)?;
+    let data = results(&page)?;
+    let Some(pagination) = page.get("pagination") else {
         return Err(GiphyError::InvalidResponse);
     };
     let (Some(total), Some(returned), Some(offset)) = (
@@ -238,9 +282,6 @@ fn reduce(document: &[u8]) -> Result<GiphyPage, GiphyError> {
     ) else {
         return Err(GiphyError::InvalidResponse);
     };
-    if id.is_empty() {
-        return Err(GiphyError::InvalidResponse);
-    }
     // Like the SDK paginator, continue from offset + count until the total.
     let next = offset.saturating_add(returned);
     let next_offset =
@@ -249,6 +290,18 @@ fn reduce(document: &[u8]) -> Result<GiphyPage, GiphyError> {
         results: data.iter().filter_map(gif).collect(),
         next_offset,
     })
+}
+
+/// Reduce an answer by ID to the requested GIFs in the requested order. Pagination
+/// is optional here; GIFs that GIPHY no longer returns are simply absent.
+fn reduce_ids(document: &[u8], ids: &[String]) -> Result<Vec<GiphyGif>, GiphyError> {
+    let page: Value = serde_json::from_slice(document).map_err(|_| GiphyError::InvalidResponse)?;
+    let mut found: std::collections::HashMap<String, GiphyGif> = results(&page)?
+        .iter()
+        .filter_map(gif)
+        .map(|gif| (gif.id.clone(), gif))
+        .collect();
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }
 
 fn status(response: &Response) -> Result<(), GiphyError> {
@@ -276,6 +329,15 @@ async fn read_page(http: &NativeHttp, query: &GiphyQuery) -> Result<GiphyPage, G
         .await?;
     status(&response)?;
     reduce(&body(response, MAX_PAGE_BYTES).await?)
+}
+
+async fn read_ids(http: &NativeHttp, query: &GiphyIdsQuery) -> Result<Vec<GiphyGif>, GiphyError> {
+    let (key, source) = query.checked()?;
+    let response = http
+        .send(Request::new(Method::GET, source.url(key, 0)))
+        .await?;
+    status(&response)?;
+    reduce_ids(&body(response, MAX_PAGE_BYTES).await?, &query.ids)
 }
 
 fn image_signature(bytes: &[u8]) -> bool {
@@ -377,6 +439,18 @@ pub(crate) async fn read_giphy_page<R: Runtime>(
 ) -> Result<GiphyPage, GiphyError> {
     run(&webview, operation, async {
         read_page(client()?, &query).await
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn read_giphy_gifs<R: Runtime>(
+    webview: Webview<R>,
+    operation: ResourceId,
+    query: GiphyIdsQuery,
+) -> Result<Vec<GiphyGif>, GiphyError> {
+    run(&webview, operation, async {
+        read_ids(client()?, &query).await
     })
     .await
 }

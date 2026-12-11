@@ -97,6 +97,7 @@ fn main() {
         "prepare_giphy_request",
         "cancel_giphy_request",
         "read_giphy_page",
+        "read_giphy_gifs",
         "read_giphy_preview",
         "pending_channels_link",
         "acknowledge_channels_link",

@@ -163,6 +163,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             giphy::prepare_giphy_request,
             giphy::cancel_giphy_request,
             giphy::read_giphy_page,
+            giphy::read_giphy_gifs,
             giphy::read_giphy_preview,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,

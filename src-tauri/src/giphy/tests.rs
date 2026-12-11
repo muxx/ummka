@@ -62,6 +62,90 @@ fn builds_the_sdk_trending_and_search_addresses_without_analytics() {
     assert!(matches!(blank.checked().unwrap().1, Source::Search(" ")));
 }
 
+fn ids_query(ids: &[&str]) -> GiphyIdsQuery {
+    GiphyIdsQuery {
+        key: KEY.into(),
+        ids: ids.iter().map(|&id| id.into()).collect(),
+    }
+}
+
+#[test]
+fn builds_the_sdk_address_for_gifs_by_id() {
+    let favorites = ids_query(&["xT4uQulxzV39haRFjG", "3og0IPxMM0erATueVW"]);
+    let (key, source) = favorites.checked().unwrap();
+    // `GiphyFetch.gifs(ids)` joins the IDs with commas; qs encodes them as %2C.
+    assert_eq!(
+        source.url(key, 0).as_str(),
+        "https://api.giphy.com/v1/gifs?ids=xT4uQulxzV39haRFjG%2C3og0IPxMM0erATueVW&api_key=giphy-fixture-key"
+    );
+    let hundred: Vec<String> = (0..MAX_IDS).map(|n| format!("id{n}")).collect();
+    let refs: Vec<&str> = hundred.iter().map(String::as_str).collect();
+    assert!(ids_query(&refs).checked().is_ok());
+    let over: Vec<String> = (0..=MAX_IDS).map(|n| format!("id{n}")).collect();
+    let over: Vec<&str> = over.iter().map(String::as_str).collect();
+    let long = "a".repeat(65);
+    for invalid in [
+        ids_query(&[]),
+        ids_query(&over),
+        ids_query(&["ok", ""]),
+        ids_query(&["ok", "a,b"]),
+        ids_query(&["ok", "../x"]),
+        ids_query(&["ok", "a&api_key=x"]),
+        ids_query(&["ok", &long]),
+        ids_query(&["same", "same"]),
+        GiphyIdsQuery {
+            key: "a b".into(),
+            ids: vec!["ok".into()],
+        },
+    ] {
+        assert_eq!(invalid.checked().err(), Some(GiphyError::InvalidRequest));
+    }
+}
+
+#[test]
+fn reduces_gifs_by_id_in_the_requested_order_without_pagination() {
+    let requested: Vec<String> = ["c", "removed", "a", "b", "bad"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let mut bad = item("bad", "Bad");
+    bad["images"]["fixed_height"]["url"] = json!("https://example.test/bad.gif");
+    // GIPHY may answer in any order, omit a removed GIF and include an extra one.
+    let document = serde_json::to_vec(&json!({
+        "data": [item("a", "A"), item("b", "B"), item("extra", "Extra"), bad, item("c", "C"), item("a", "Again")],
+        "meta": { "status": 200, "msg": "OK", "response_id": "fixture" },
+    }))
+    .unwrap();
+    let reduced = reduce_ids(&document, &requested).unwrap();
+    assert_eq!(
+        reduced
+            .iter()
+            .map(|gif| (gif.id.as_str(), gif.title.as_str()))
+            .collect::<Vec<_>>(),
+        [("c", "C"), ("a", "Again"), ("b", "B")]
+    );
+    // Pagination may be present too.
+    let paged = page(vec![item("a", "A")], 1, 1, 0);
+    assert_eq!(reduce_ids(&paged, &requested).unwrap().len(), 1);
+    for refused in [
+        b"<html>".to_vec(),
+        serde_json::to_vec(&json!({ "data": [item("a", "A")] })).unwrap(),
+        serde_json::to_vec(&json!({ "data": [], "meta": { "response_id": "" } })).unwrap(),
+        serde_json::to_vec(&json!({ "data": {}, "meta": { "response_id": "x" } })).unwrap(),
+    ] {
+        assert_eq!(
+            reduce_ids(&refused, &requested),
+            Err(GiphyError::InvalidResponse)
+        );
+    }
+    // Trending and search still require pagination.
+    let unpaged = serde_json::to_vec(&json!({
+        "data": [], "meta": { "response_id": "x" },
+    }))
+    .unwrap();
+    assert_eq!(reduce(&unpaged), Err(GiphyError::InvalidResponse));
+}
+
 #[test]
 fn rejects_unusable_queries_before_sending() {
     for invalid in [
@@ -444,6 +528,50 @@ mod network {
     }
 
     #[tokio::test]
+    async fn reads_favorites_by_id_from_the_fixed_api() {
+        let answer = serde_json::to_vec(&json!({
+            "data": [item("b2", "B"), item("a1", "A")],
+            "meta": { "status": 200, "msg": "OK", "response_id": "fixture" },
+        }))
+        .unwrap();
+        let (http, server) = serve(vec![
+            reply("200 OK", "application/json", answer),
+            reply("403 Forbidden", "application/json", b"{}".to_vec()),
+        ])
+        .await;
+        let found = read_ids(&http, &ids_query(&["a1", "gone", "b2"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            found.iter().map(|gif| gif.id.as_str()).collect::<Vec<_>>(),
+            ["a1", "b2"]
+        );
+        assert_eq!(
+            read_ids(&http, &ids_query(&["a1"])).await,
+            Err(GiphyError::Refused)
+        );
+        // An invalid ID never opens a connection.
+        assert_eq!(
+            read_ids(&http, &ids_query(&["a,1"])).await,
+            Err(GiphyError::InvalidRequest)
+        );
+        let heads = server.await.unwrap();
+        assert_eq!(heads.len(), 2);
+        assert!(
+            heads[0].starts_with(
+                "GET /v1/gifs?ids=a1%2Cgone%2Cb2&api_key=giphy-fixture-key HTTP/1.1\r\n"
+            )
+        );
+        for head in &heads {
+            assert!(
+                head.to_ascii_lowercase()
+                    .contains("host: api.giphy.com\r\n")
+            );
+            assert_anonymous(head);
+        }
+    }
+
+    #[tokio::test]
     async fn reads_bounded_preview_images_from_giphy_hosts_only() {
         let gif = b"GIF89a\x01\x00\x01\x00fixture".to_vec();
         let (http, server) = serve(vec![
@@ -500,6 +628,7 @@ fn only_the_local_main_webview_can_read_giphy() {
         "prepare_giphy_request",
         "cancel_giphy_request",
         "read_giphy_page",
+        "read_giphy_gifs",
         "read_giphy_preview",
     ] {
         for (view, origin) in [(&other, LOCAL), (main, "https://remote.example.test")] {
@@ -529,4 +658,17 @@ fn only_the_local_main_webview_can_read_giphy() {
     )
     .unwrap_err();
     assert_eq!(error, "cancelled");
+    let operation = invoke(main, "prepare_giphy_request", LOCAL, json!({})).unwrap();
+    let tauri::ipc::InvokeResponseBody::Json(operation) = operation else {
+        panic!("operation ID")
+    };
+    let operation: u32 = serde_json::from_str(&operation).unwrap();
+    let error = invoke(
+        main,
+        "read_giphy_gifs",
+        LOCAL,
+        json!({ "operation": operation, "query": { "key": KEY, "ids": ["a,b"] } }),
+    )
+    .unwrap_err();
+    assert_eq!(error, "invalid_request");
 }
