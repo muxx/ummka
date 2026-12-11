@@ -484,7 +484,10 @@ impl RestConnection {
         let (mut request, file) = match target {
             Target::File(representation, id) => {
                 let read = self.begin_file_read(&id, &self.owner).await?;
-                (representation.request(&self.base, &id)?, Some(read))
+                (
+                    representation.request(&self.base, &id)?,
+                    Some((read, representation)),
+                )
             }
             Target::Plugin {
                 url,
@@ -513,7 +516,7 @@ impl RestConnection {
                     token.authorize(&mut request);
                 }
                 let response = self.http.send(request).await?;
-                if let Some(read) = file {
+                if let Some((read, representation)) = file {
                     let status = response.status();
                     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
                         && let Some(cleaned) = read.refuse()
@@ -527,10 +530,13 @@ impl RestConnection {
                             .map_err(|_| TransportError::OperationInterrupted)?;
                     }
                     return Ok(image_bytes(response).await.and_then(|bytes| {
-                        if !self.confirm_external_image(read, history.clone()) {
+                        let image = DeliveredImage::from(bytes);
+                        let rendition = (representation != FileRepresentation::Original)
+                            .then(|| (representation, image.bytes.clone()));
+                        if !self.confirm_external_image(read, history.clone(), rendition) {
                             return Err(CardImageDeliveryError::Cancelled);
                         }
-                        Ok(bytes.into())
+                        Ok(image)
                     }));
                 }
                 Ok(image_bytes(response).await.map(Into::into))

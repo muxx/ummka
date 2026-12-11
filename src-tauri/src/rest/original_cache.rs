@@ -5,7 +5,7 @@ use super::{RestConnection, TransportError, is_mattermost_id};
 use crate::history::{AccountHistory, HistoryError, originals::OriginalStart};
 use crate::sessions::{AccountSessions, file_observations::FileRead};
 use std::{fmt, fs::File, io, sync::Arc};
-use tokio::sync::Mutex;
+use tokio::{io::AsyncWriteExt, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
@@ -55,6 +55,7 @@ enum TransferQueue<'a> {
     Wait,
     ReportBusy,
     Recovery(&'a FileRead),
+    Card(&'a FileRead, &'a [u8]),
 }
 
 /// Bound to the generation captured when the native consumer opened its signed cache.
@@ -102,12 +103,13 @@ impl RestConnection {
         self: &Arc<Self>,
         read: FileRead,
         history: Arc<Mutex<AccountHistory>>,
+        rendition: Option<(FileRepresentation, Arc<Vec<u8>>)>,
     ) -> bool {
         use crate::sessions::file_observations::Confirmation;
         match read.confirm(None) {
             Confirmation::Outdated => false,
             Confirmation::Available => true,
-            Confirmation::RequestThumbnail => {
+            Confirmation::NeedsRendition => {
                 let Some(connection) = self.for_login_work() else {
                     return false;
                 };
@@ -117,15 +119,15 @@ impl RestConnection {
                         history,
                     };
                     let cancel = connection.lifetime();
-                    let _ = cache
-                        .obtain_with_progress(
-                            &read.id,
+                    let (variant, source) = match &rendition {
+                        Some((variant, bytes)) => (*variant, TransferQueue::Card(&read, bytes)),
+                        None => (
                             FileRepresentation::Thumbnail,
-                            &cancel,
-                            None,
                             TransferQueue::Recovery(&read),
-                            |_, _| {},
-                        )
+                        ),
+                    };
+                    let _ = cache
+                        .obtain_with_progress(&read.id, variant, &cancel, None, source, |_, _| {})
                         .await;
                 });
                 true
@@ -299,15 +301,23 @@ impl<'a> OriginalCache<'a> {
         let turn = match queue {
             // Explicit acquisition exposes a Busy state to other observers.
             TransferQueue::ReportBusy => lock.try_lock_owned().map_err(|_| OriginalError::Busy)?,
-            TransferQueue::Wait | TransferQueue::Recovery(_) => tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
-                _ = owner.cancelled() => return Err(OriginalError::Cancelled),
-                turn = lock.lock_owned() => turn,
-            },
+            TransferQueue::Wait | TransferQueue::Recovery(_) | TransferQueue::Card(_, _) => {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
+                    _ = owner.cancelled() => return Err(OriginalError::Cancelled),
+                    turn = lock.lock_owned() => turn,
+                }
+            }
         };
         active(&owner, cancel)?;
         let read = match queue {
+            TransferQueue::Card(read, _) => {
+                if !read.rendition_is_wanted() || read.publication_guard().is_none() {
+                    return Err(OriginalError::Cancelled);
+                }
+                read.clone()
+            }
             TransferQueue::Recovery(read) => {
                 read.begin_thumbnail().ok_or(OriginalError::Cancelled)?
             }
@@ -317,9 +327,10 @@ impl<'a> OriginalCache<'a> {
                 .await
                 .map_err(OriginalError::Transport)?,
         };
+        let replace = matches!(queue, TransferQueue::Card(_, _));
         let start = self
             .local(move |history| {
-                let mut start = history.start_original(&key)?;
+                let mut start = history.stage_representation(&key, replace)?;
                 if let OriginalStart::Write(attempt, _) = &mut start {
                     attempt.transfer_turn = Some(turn);
                 }
@@ -342,16 +353,17 @@ impl<'a> OriginalCache<'a> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let (file, bytes) = self
-            .write_to(
-                &read,
-                representation,
-                tokio::fs::File::from_std(file),
-                cancel,
-                max_bytes,
-                progress,
-            )
-            .await?;
+        let mut file = tokio::fs::File::from_std(file);
+        let (file, bytes) = match queue {
+            TransferQueue::Card(_, bytes) => {
+                file.write_all(bytes).await?;
+                (file, bytes.len() as u64)
+            }
+            _ => {
+                self.write_to(&read, representation, file, cancel, max_bytes, progress)
+                    .await?
+            }
+        };
         if bytes == 0 && representation != FileRepresentation::Original && read.needs_rendition() {
             return Err(OriginalError::Cancelled);
         }

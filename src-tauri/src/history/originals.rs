@@ -287,9 +287,17 @@ impl AccountHistory {
     }
 
     pub(crate) fn start_original(&mut self, key: &str) -> Result<OriginalStart, OriginalError> {
+        self.stage_representation(key, false)
+    }
+
+    pub(crate) fn stage_representation(
+        &mut self,
+        key: &str,
+        replace: bool,
+    ) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(key);
-            if let Some(file) = cached(&ready)? {
+            if !replace && let Some(file) = cached(&ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
             // Only an original's next publication can invalidate its old viewer URL.
