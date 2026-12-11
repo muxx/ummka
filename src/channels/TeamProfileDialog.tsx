@@ -124,7 +124,12 @@ export function TeamProfileDialog({
   const focusAfterNavigation = useRef<"navigation" | "edit" | null>(null);
   const returning = useRef<Section>("info");
   const [selected, select] = useState<Section | null>(() =>
-    !compact && access?.verifications.has(teamId) ? "access" : null,
+    compact
+      ? null
+      : access?.verifications.has(teamId) ||
+          inviteRotation?.verifications.has(teamId)
+        ? "access"
+        : "info",
   );
   const [discard, setDiscard] = useState<Section[]>();
   const titleInput = useRef<HTMLInputElement>(null);
@@ -154,8 +159,8 @@ export function TeamProfileDialog({
   const locked = !allowed || unavailable;
   const hasAccess = !locked && Boolean(access || inviteRotation);
   const active = hasAccess ? (selected ?? (compact ? null : "info")) : "info";
-  const canDismiss =
-    !teamActionWorking && working !== "saving" && working !== "checking";
+  const profileWriting = working === "saving" || working === "checking";
+  const canDismiss = !teamActionWorking && !profileWriting;
   const profileDirty = Boolean(
     editor &&
       (editor.initial.displayName !== editor.draft.displayName ||
@@ -173,6 +178,9 @@ export function TeamProfileDialog({
 
   useModalDialog(dialog, heading, { preventScroll: true });
   useDialogViewport(dialog);
+  useLayoutEffect(() => {
+    if (!compact && selected === null) select("info");
+  }, [compact, selected]);
   useLayoutEffect(() => {
     const destination = focusAfterNavigation.current;
     if (!destination) return;
@@ -309,6 +317,7 @@ export function TeamProfileDialog({
     section: Section | null,
     focus: "navigation" | "edit" = "navigation",
   ) {
+    if (focus === "navigation" && section === active) return;
     if (section) returning.current = section;
     focusAfterNavigation.current = focus;
     select(section);
@@ -322,10 +331,13 @@ export function TeamProfileDialog({
     } else dismiss();
   }
 
+  function dismissDiscard() {
+    setDiscard(undefined);
+  }
+
   function keepEditing() {
     if (discard?.length === 1) navigate(discard[0], "edit");
-    else navigate(active);
-    setDiscard(undefined);
+    dismissDiscard();
   }
 
   function saved() {
@@ -549,7 +561,7 @@ export function TeamProfileDialog({
         teamId={teamId}
         language={language}
         online={online}
-        blocked={frozen || iconWorking || accessWorking}
+        blocked={profileWriting || iconWorking || accessWorking}
         accessClosure={accessClosure}
         scrollArea={accessFields}
         dialogHeading={heading}
@@ -596,6 +608,7 @@ export function TeamProfileDialog({
             aria-label={text.back}
             disabled={!canDismiss}
             onClick={back}
+            onKeyDown={(event) => guardButtonActivation(event, !canDismiss)}
           >
             <SidebarActionIcon name="back" />
           </button>
@@ -643,6 +656,7 @@ export function TeamProfileDialog({
                   : {})}
                 onClick={() => navigate(section)}
                 onKeyDown={(event) => {
+                  guardButtonActivation(event, !canDismiss);
                   if (compact) return;
                   const to = {
                     ArrowDown: 1 - index,
@@ -791,7 +805,7 @@ export function TeamProfileDialog({
                   teamId={teamId}
                   language={language}
                   online={online}
-                  blocked={frozen || iconWorking || rotationWorking}
+                  blocked={profileWriting || iconWorking || rotationWorking}
                   closingBlocked={
                     inviteRotation?.verifications.has(teamId) === true
                   }
@@ -843,6 +857,7 @@ export function TeamProfileDialog({
           cancelLabel={text.keepEditing}
           confirmLabel={text.discard}
           close={keepEditing}
+          onDismiss={dismissDiscard}
           confirm={finish}
         />
       )}

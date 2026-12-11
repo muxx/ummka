@@ -55,13 +55,13 @@ function show({
     refresh,
     invalidatedLinks,
     open(menuName = original.displayName) {
-      const dialog = (online: boolean) => (
+      const dialog = (online: boolean, narrow = compact) => (
         <TeamProfileDialog
           account={account}
           teamId={teamId}
           menuName={menuName}
           allowed
-          compact={compact}
+          compact={narrow}
           online={online}
           language="en"
           icon={
@@ -107,6 +107,7 @@ function show({
           );
         },
         setOnline: (online: boolean) => view.rerender(dialog(online)),
+        setCompact: (narrow: boolean) => view.rerender(dialog(true, narrow)),
         unmount: view.unmount,
       };
     },
@@ -153,9 +154,11 @@ test("saves each section separately and returns to a draft on Keep editing", asy
   fireEvent.click(checkbox);
   const info = dialog.section("Info");
   expect(dialog.queryByRole("checkbox")).toBeNull();
-  fireEvent.change(info.getByRole("textbox", { name: "Description" }), {
-    target: { value: "New description" },
-  });
+  fireEvent.click(infoTab);
+  const description = info.getByRole("textbox", { name: "Description" });
+  description.focus();
+  fireEvent.change(description, { target: { value: "New description" } });
+  expect(document.activeElement).toBe(description);
   fireEvent.click(info.getByRole("button", { name: "Save" }));
   await info.findByText("Team details saved.");
   expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
@@ -230,16 +233,70 @@ test("uses a compact section list and keeps both drafts until explicitly discard
   expect(access.patchTeamAccess).not.toHaveBeenCalled();
 });
 
+test("preserves the focused Info draft when the desktop window narrows", async () => {
+  const access = {
+    readTeamAccess: vi.fn().mockResolvedValue(openAccess),
+    patchTeamAccess: vi.fn(),
+  };
+  const { account, open } = show({ access });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const description = await dialog.findByDisplayValue<HTMLTextAreaElement>(
+    original.description,
+  );
+  description.focus();
+  fireEvent.change(description, { target: { value: "My draft" } });
+  dialog.setCompact(true);
+  expect(dialog.getByRole("textbox", { name: "Description" })).toBe(
+    description,
+  );
+  expect(document.activeElement).toBe(description);
+  expect(description.value).toBe("My draft");
+});
+
+test("consumes held navigation keys and lets Back dismiss only the discard prompt", async () => {
+  const access = {
+    readTeamAccess: vi.fn().mockResolvedValue(openAccess),
+    patchTeamAccess: vi.fn(),
+  };
+  const { account, open } = show({ access, compact: true });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const accessLink = dialog.getByRole("button", { name: "Access" });
+  accessLink.focus();
+  expect(fireEvent.keyDown(accessLink, { key: "Enter" })).toBe(true);
+  const settings = dialog.section("Access");
+  const back = settings.getByRole("button", { name: "Back to team settings" });
+  expect(document.activeElement).toBe(back);
+  expect(fireEvent.keyDown(back, { key: "Enter", repeat: true })).toBe(false);
+  fireEvent.click(await settings.findByRole("checkbox"));
+  fireEvent.click(back);
+  const returned = dialog.getByRole("button", { name: "Access" });
+  expect(document.activeElement).toBe(returned);
+  expect(fireEvent.keyDown(returned, { key: " ", repeat: true })).toBe(false);
+
+  fireEvent(dialog.window, new Event("cancel", { cancelable: true }));
+  const confirm = screen.getByRole("dialog", { name: "Unsaved changes" });
+  fireEvent(confirm, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).toBeNull();
+  expect(dialog.getByRole("button", { name: "Access" })).toBe(returned);
+  const checkbox = dialog
+    .section("Access")
+    .getByRole<HTMLInputElement>("checkbox");
+  expect(checkbox.checked).toBe(false);
+  expect(access.patchTeamAccess).not.toHaveBeenCalled();
+});
+
 test.each([
   "same dialog",
   "reopened",
+  "reopened with an Info read failure",
   "reopened during the write",
   "stale reads",
 ] as const)(
   "checks an uncertain access change and refreshes the link (%s)",
   async (scenario) => {
-    const reopen =
-      scenario === "reopened" || scenario === "reopened during the write";
+    const reopen = scenario.startsWith("reopened");
     const stale = scenario === "stale reads";
     const before = "https://chat.example.test/invite/before";
     const after = "https://chat.example.test/invite/after";
@@ -279,6 +336,11 @@ test.each([
     }
     const { account, open } = show({ inviteRotation: invite, access });
     account.readTeamProfile.mockResolvedValue(original);
+    if (scenario === "reopened with an Info read failure") {
+      account.readTeamProfile
+        .mockResolvedValueOnce(original)
+        .mockRejectedValueOnce(new Error("Cannot read Info"));
+    }
     const dialog = open();
     const name = await dialog.findByDisplayValue<HTMLInputElement>(
       original.displayName,
@@ -317,7 +379,9 @@ test.each([
       expect(access.readTeamAccess).toHaveBeenCalledTimes(2);
       expect(verifying.queryByRole("textbox")).toBeNull();
     }
-    fireEvent.click(await verifying.findByRole("button", { name: "Check" }));
+    const check = await verifying.findByRole("button", { name: "Check" });
+    expect(check.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(check);
     if (stale) {
       await verifying.findByText(
         "The server still shows open membership. Check again.",
@@ -786,9 +850,7 @@ test.each([false, true])(
       discard(dialog);
       const reopened = open();
       verifying = within(
-        reopened
-          .section("Access")
-          .getByRole("region", { name: "Invitation link" }),
+        reopened.getByRole("region", { name: "Invitation link" }),
       );
       expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
       expect(verifying.queryByText(before)).toBeNull();

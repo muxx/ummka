@@ -8,6 +8,7 @@ export function TeamSettingsConfirmation({
   cancelLabel,
   confirmLabel,
   close,
+  onDismiss = close,
   confirm,
 }: {
   titleText: string;
@@ -15,6 +16,7 @@ export function TeamSettingsConfirmation({
   cancelLabel: string;
   confirmLabel: string;
   close: () => void;
+  onDismiss?: () => void;
   confirm: () => void;
 }) {
   const title = useId();
@@ -36,9 +38,9 @@ export function TeamSettingsConfirmation({
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        finish(close);
+        finish(onDismiss);
       }}
-      onBackdropDismiss={() => finish(close)}
+      onBackdropDismiss={() => finish(onDismiss)}
       heading={<h2 id={title}>{titleText}</h2>}
       cancel={
         <button
