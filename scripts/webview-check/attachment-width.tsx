@@ -7,6 +7,7 @@ import {
   PublishedAttachments,
   useAttachmentWindow,
 } from "../../src/channels/PublishedAttachments.tsx";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
@@ -145,7 +146,7 @@ function SavedPhoto({
 // The timeline must reserve the slot from SQLite metadata before image bytes arrive.
 async function checkSavedPhotoLayout() {
   const host = document.createElement("div");
-  host.style.width = "320px";
+  host.style.cssText = "position:fixed;top:0;left:0;width:320px";
   document.body.append(host);
   const root = createRoot(host);
   const controller = new AbortController();
@@ -186,10 +187,18 @@ async function checkSavedPhotoLayout() {
     )
       throw Error("Saved photo dimensions did not reserve the portrait");
     release();
-    await waitFor(() => {
-      if (!box.querySelector("img")?.naturalWidth)
-        throw Error("Photo did not decode");
-    });
+    const image = await waitFor(
+      () => {
+        const element = box.querySelector("img");
+        if (!element)
+          throw Error("The visible photo did not request its image");
+        return element;
+      },
+      { container: host, timeout: 5000 },
+    );
+    await image.decode();
+    if (image.naturalWidth !== 8 || image.naturalHeight !== 10)
+      throw Error("The decoded dimensions did not match the fixture photo");
     if (Math.abs(next.getBoundingClientRect().top - top) > 1)
       throw Error("Decoding a photo moved the next message");
   } finally {
@@ -201,7 +210,7 @@ async function checkSavedPhotoLayout() {
   }
 }
 export async function checkAttachmentWidth() {
-  await checkSavedPhotoLayout();
+  await withVisibleTestWindow(checkSavedPhotoLayout);
   const host = document.createElement("div");
   host.style.width = "320px";
   host.style.height = "260px";
