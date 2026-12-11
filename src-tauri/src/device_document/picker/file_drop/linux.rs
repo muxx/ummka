@@ -14,6 +14,22 @@ struct Offer {
     files: Option<Vec<PathBuf>>,
 }
 
+// A release consumes the offer even when GTK has not delivered its URIs yet.
+fn release(
+    active: &mut Option<Offer>,
+    matches: impl FnOnce(&Offer) -> bool,
+) -> Option<Vec<PathBuf>> {
+    active
+        .take_if(|offer| matches(offer))
+        .and_then(|offer| offer.files)
+}
+
+fn receiving(active: &mut Option<Offer>, id: Uuid) -> Option<&mut Offer> {
+    active
+        .as_mut()
+        .filter(|offer| offer.id == id && offer.position.is_some())
+}
+
 fn local_path(uri: &str) -> Option<PathBuf> {
     let (path, host) = glib::filename_from_uri(uri).ok()?;
     (path.is_absolute() && host.is_none_or(|name| name.eq_ignore_ascii_case("localhost")))
@@ -64,11 +80,11 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
             // Request this drag's selection; this is distinct from the user's copy/paste clipboard.
             let selection =
                 gtk::Clipboard::for_display(&widget.display(), &ctx.drag_get_selection());
-            let receiving = motion.clone();
+            let offered = motion.clone();
             let app = hover_app.clone();
             selection.request_uris(move |_, uris| {
-                let mut active = receiving.borrow_mut();
-                let Some(current) = active.as_mut().filter(|offer| offer.id == id) else {
+                let mut active = offered.borrow_mut();
+                let Some(current) = receiving(&mut active, id) else {
                     return;
                 };
                 let (Some((x, y)), Some(ctx)) = (current.position, current.context.upgrade())
@@ -112,10 +128,9 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
         let dropped = offer.clone();
         let drop_app = app.clone();
         view.connect_drag_drop(move |_, ctx, x, y, time| {
-            let paths = dropped
-                .borrow_mut()
-                .take_if(|offer| offer.context.upgrade().as_ref() == Some(ctx))
-                .and_then(|offer| offer.files);
+            let paths = release(&mut dropped.borrow_mut(), |offer| {
+                offer.context.upgrade().as_ref() == Some(ctx)
+            });
             let Some(paths) = paths.filter(|paths| !paths.is_empty()) else {
                 return false;
             };
@@ -132,6 +147,27 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
+    #[test]
+    fn release_precedes_the_delayed_selection_reply() {
+        let start = || Offer {
+            id: Uuid::new_v4(),
+            context: glib::WeakRef::new(),
+            position: Some((20, 40)),
+            files: None,
+        };
+        let mut active = Some(start());
+        let first = active.as_ref().unwrap().id;
+        assert!(release(&mut active, |_| true).is_none());
+        assert!(receiving(&mut active, first).is_none());
+
+        active = Some(start());
+        let second = active.as_ref().unwrap().id;
+        assert!(receiving(&mut active, first).is_none());
+        let selected = vec![PathBuf::from("reply.txt")];
+        receiving(&mut active, second).unwrap().files = Some(selected.clone());
+        assert_eq!(release(&mut active, |_| true), Some(selected));
+    }
+
     #[test]
     fn local_uris_preserve_filename_bytes() {
         let path = local_path("file:///tmp/first%20%FF.jpg").unwrap();

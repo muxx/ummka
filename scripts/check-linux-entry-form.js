@@ -387,22 +387,32 @@ switch (ARGV[1]) {
     );
     const [mode, marker, ...paths] = ARGV.slice(2);
     button.connect("drag-data-get", (_widget, _context, selection) => {
-      if (mode === "slow") GLib.usleep(900_000);
       if (mode === "web") {
         GLib.file_set_contents(marker + ".requested", "waiting");
+        // Dispatch input while the synthetic selection owner is waiting for its reply.
+        const loop = GLib.MainLoop.new(null, false);
         const deadline = GLib.get_monotonic_time() + 8_000_000;
-        while (
-          !GLib.file_test(marker + ".reply", GLib.FileTest.EXISTS) &&
-          GLib.get_monotonic_time() < deadline
-        )
-          GLib.usleep(10_000);
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 10, () => {
+          if (
+            !GLib.file_test(marker + ".reply", GLib.FileTest.EXISTS) &&
+            GLib.get_monotonic_time() < deadline
+          )
+            return GLib.SOURCE_CONTINUE;
+          loop.quit();
+          return GLib.SOURCE_REMOVE;
+        });
+        loop.run();
       }
       selection.set_uris(
         mode === "web"
           ? ["https://example.test/guide"]
           : paths.map((path) => Gio.File.new_for_path(path).get_uri()),
       );
-      GLib.file_set_contents(marker, "delivered");
+      GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        Gdk.Display.get_default().sync();
+        GLib.file_set_contents(marker, "delivered");
+        return GLib.SOURCE_REMOVE;
+      });
     });
     window.move(15, 75);
     window.show_all();
@@ -450,7 +460,6 @@ switch (ARGV[1]) {
     for (const path of paths)
       GLib.file_set_contents(path, "Selected from the test desktop.");
     const marker = directory + "/selection";
-    const unexpected = directory + "/discarded.txt";
     Gdk.init([]);
     const background = (rect) =>
       Array.from(
@@ -463,6 +472,8 @@ switch (ARGV[1]) {
         ).get_pixels(),
       ).join();
     const drag = (mode, files) => {
+      for (const suffix of ["", ".requested", ".reply"])
+        GLib.unlink(marker + suffix);
       const source = Gio.Subprocess.new(
         [
           "gjs",
@@ -513,7 +524,7 @@ switch (ARGV[1]) {
           x,
           y,
           "sleep",
-          mode === "slow" ? "0.05" : "0.25",
+          "0.25",
         );
         if (mode === "web") {
           waitFor(
@@ -546,18 +557,10 @@ switch (ARGV[1]) {
       } finally {
         source.force_exit();
         source.wait(null);
-        GLib.unlink(marker);
       }
     };
     try {
-      if (other) {
-        GLib.file_set_contents(
-          unexpected,
-          "Only accepted if release waits for the source.",
-        );
-        drag("web", []);
-        drag("slow", [unexpected]);
-      }
+      if (other) drag("web", []);
       drag("files", paths);
       for (const name of names) {
         const remove = (node) =>
@@ -590,23 +593,12 @@ switch (ARGV[1]) {
         "focus in the receiving editor",
       );
       if (
-        find(
-          field.get_application(),
-          (node) => node.get_name() === "Remove discarded.txt",
-        )
-      )
-        throw new Error("A selection received after release attached a file");
-      if (
         Atspi.Text.prototype.get_text.call(field, 0, -1) !== "Keep this draft"
       )
         throw new Error("Dropping files replaced the draft");
     } finally {
-      for (const path of [
-        ...paths,
-        unexpected,
-        marker + ".requested",
-        marker + ".reply",
-      ])
+      GLib.unlink(marker);
+      for (const path of [...paths, marker + ".requested", marker + ".reply"])
         GLib.unlink(path);
       GLib.rmdir(directory);
     }
