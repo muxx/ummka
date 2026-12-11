@@ -1,9 +1,7 @@
 use super::{Error, MediaAction, selected_source};
-#[cfg(any(target_os = "macos", target_os = "android"))]
 use crate::rest_ipc::image_resource;
 use crate::rest_ipc::session;
 use serde::Deserialize;
-#[cfg(any(target_os = "macos", target_os = "android"))]
 use std::io::Cursor;
 #[cfg(target_os = "android")]
 use tauri::Manager;
@@ -26,8 +24,9 @@ pub(crate) enum Source {
         workspace: ResourceId,
         file: uuid::Uuid,
     },
-    #[cfg(any(target_os = "macos", target_os = "android"))]
-    Image { path: String },
+    Image {
+        path: String,
+    },
     #[cfg(target_os = "android")]
     Attachment {
         file_id: String,
@@ -78,7 +77,6 @@ pub(crate) async fn save_message_media<R: Runtime>(
                 grant,
             )
         }
-        #[cfg(any(target_os = "macos", target_os = "android"))]
         Source::Image { path } => {
             let (bytes, format, lifetime) = tokio::select! { biased; _ = cancel.cancelled() => return Err(Error::Cancelled), result = image_resource::original_for_save(&webview, &owner, &path) => result.ok_or(Error::Unavailable)? };
             let (extension, mime) = match format {

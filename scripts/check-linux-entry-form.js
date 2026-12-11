@@ -116,6 +116,65 @@ function attachmentCard(name) {
   );
 }
 
+function showsCardPanels(root, node) {
+  const r = node.get_extents(Atspi.CoordType.SCREEN);
+  if (r.width < 2 || r.height < 2) return false;
+  const column = Gdk.pixbuf_get_from_window(
+    root,
+    r.x + Math.floor(r.width / 2),
+    r.y,
+    1,
+    r.height,
+  );
+  if (!column) return false;
+  const pixels = column.get_pixels(),
+    stride = column.get_rowstride();
+  const top = Math.floor(r.height / 4) * stride,
+    bottom = Math.floor((r.height * 3) / 4) * stride;
+  return (
+    pixels[top] > 200 &&
+    pixels[top + 2] < 60 &&
+    pixels[bottom] < 60 &&
+    pixels[bottom + 2] > 195
+  );
+}
+
+function showsCardThumbnail(root, tile) {
+  let article = tile.get_parent();
+  while (article && article.get_role() !== Atspi.Role.ARTICLE)
+    article = article.get_parent();
+  if (!article) return false;
+  const post = article.get_extents(Atspi.CoordType.SCREEN);
+  const image = tile.get_extents(Atspi.CoordType.SCREEN);
+  const x = image.x + image.width,
+    y = Math.max(0, post.y);
+  const width = post.x + post.width - x,
+    height = image.y - y;
+  if (width <= 0 || height <= 0) return false;
+  const area = Gdk.pixbuf_get_from_window(root, x, y, width, height);
+  if (!area) return false;
+  const data = area.get_pixels(),
+    channels = area.get_n_channels(),
+    stride = area.get_rowstride();
+  // The wide red/blue striped PNG is purple when fitted into the right thumbnail.
+  for (let row = 0; row < area.height; row++) {
+    let run = 0;
+    for (let col = 0; col < area.width; col++) {
+      const i = row * stride + col * channels;
+      run =
+        data[i] > 90 &&
+        data[i] < 165 &&
+        data[i + 1] < 40 &&
+        data[i + 2] > 90 &&
+        data[i + 2] < 165
+          ? run + 1
+          : 0;
+      if (run >= 20) return true;
+    }
+  }
+  return false;
+}
+
 function readPdf(name, online) {
   const tile = attachmentCard(name);
   if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
@@ -518,6 +577,66 @@ switch (ARGV[1]) {
     );
     if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
       throw new Error("Cannot close the second link notice");
+    break;
+  }
+  case "card-image":
+  case "card-image-thread": {
+    Gdk.init([]);
+    const thread = ARGV[1] === "card-image-thread";
+    const name = thread ? "Reply report" : "Build report";
+    const tile = control(Atspi.Role.PUSH_BUTTON, `Open image: ${name}`);
+    const root = Gdk.get_default_root_window();
+    waitFor(
+      () => showsCardPanels(root, tile) && showsCardThumbnail(root, tile),
+      "the inline JPEG panels and the separate striped PNG thumbnail",
+    );
+    if (!tile.grab_focus()) throw new Error("Cannot focus the card image");
+    key("Return");
+    const dialog = control(Atspi.Role.DIALOG, name);
+    const photo = control(Atspi.Role.IMAGE, name);
+    waitFor(
+      () => showsCardPanels(root, photo),
+      "the red and blue panels of the card image",
+    );
+    const r = dialog.get_extents(Atspi.CoordType.SCREEN);
+    Gdk.pixbuf_get_from_window(root, r.x, r.y, r.width, r.height).savev(
+      `/gate/card-view-${thread ? "thread" : "channel"}.png`,
+      "png",
+      [],
+      [],
+    );
+    if (thread)
+      saveOriginal(
+        "image.jpg",
+        "/tmp/saved-card-original.jpg",
+        `Download ${name}`,
+      );
+    key("Escape");
+    waitFor(
+      (node) =>
+        node.get_name() === `Open image: ${name}` &&
+        node.get_state_set().contains(Atspi.StateType.FOCUSED),
+      "focus on the card image",
+    );
+    if (thread) {
+      // Remove channel membership only after the installed viewer presents the image again.
+      key("Return");
+      control(Atspi.Role.IMAGE, name);
+      GLib.file_set_contents("/gate/card-view-open", "open");
+      waitFor((node) => {
+        if (node.get_role() !== Atspi.Role.DOCUMENT_WEB) return false;
+        return !find(
+          node,
+          (child) =>
+            child.get_state_set().contains(Atspi.StateType.SHOWING) &&
+            (child.get_name() === `Open image: ${name}` ||
+              (child.get_name() === name &&
+                [Atspi.Role.DIALOG, Atspi.Role.IMAGE].includes(
+                  child.get_role(),
+                ))),
+        );
+      }, "the open workspace after the private card and its viewer were removed");
+    }
     break;
   }
   case "photo-gallery":

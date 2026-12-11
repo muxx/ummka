@@ -15,7 +15,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
-use tauri::{Resource, ResourceId, ResourceTable, Runtime, Webview, ipc::Response};
+use tauri::{Manager, Resource, ResourceId, ResourceTable, Runtime, Webview, ipc::Response};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 struct CardImageView {
@@ -183,6 +183,7 @@ pub(crate) async fn read_card_image_frame<R: Runtime>(
             request.max_width,
             request.max_height,
             &pending.operation.cancel,
+            crate::pdf::card_reader(webview.app_handle()),
         )
         .await
         .map(|frame| Response::new(frame.map_or_else(Vec::new, encode_frame)));

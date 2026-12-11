@@ -18,9 +18,21 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Document, card_image_pixels, image_pixels};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-pub(crate) use raster::CardFrame;
-#[cfg(any(target_os = "macos", target_os = "android"))]
-pub(crate) use raster::CardImageFormat;
+pub(crate) use raster::{CardFrame, CardImageFormat};
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+pub(crate) fn card_reader<R: tauri::Runtime>(
+    _app: &tauri::AppHandle<R>,
+) -> impl FnOnce(std::fs::File, i32, i32) -> Result<CardFrame, PdfError> + Send + 'static {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Manager;
+        let resources = _app.path().resource_dir().map_err(|_| PdfError::Storage);
+        move |file, w, h| card_image_pixels(&resources?, file, w, h)
+    }
+    #[cfg(not(target_os = "linux"))]
+    card_image_pixels
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

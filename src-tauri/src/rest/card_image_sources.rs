@@ -20,11 +20,11 @@ use std::{
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 mod raster;
 #[cfg(test)]
 mod tests;
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 pub use raster::{CardImageRaster, CardImageRasterError};
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
