@@ -143,12 +143,24 @@ export function useImageAddress(
       // Error UI may unmount the image before the native status arrives.
       // Keep the address alive just until that status has been read.
       const reader = new AbortController();
+      const events = renditionEvents.get(sources);
+      // A load observed after this error settles the file before its status lookup returns.
+      events?.addEventListener(
+        source.request.fileId,
+        (event) => {
+          if ((event as CustomEvent<boolean>).detail) reader.abort();
+        },
+        { signal: reader.signal },
+      );
       try {
         const active = AbortSignal.any([reader.signal, lifetime]);
         const held = await sources.acquire(source, active);
         if (held !== address) return;
         const result = await held.result(active);
-        if (result?.status === 401 || result?.status === 403)
+        if (
+          !active.aborted &&
+          (result?.status === 401 || result?.status === 403)
+        )
           renditionEvents
             .get(sources)
             ?.dispatchEvent(

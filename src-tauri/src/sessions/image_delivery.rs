@@ -2,38 +2,61 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::RwLock;
 
-/// Only active image reads keep an entry alive. All windows of this login share the registry.
+struct TrackedFile {
+    active: Weak<RwLock<bool>>,
+    cleanups: usize,
+}
+
+/// Only active image reads or outstanding cleanups keep a file lifetime alive.
 #[derive(Default)]
-pub(crate) struct ImageDeliveries(Mutex<HashMap<String, Weak<RwLock<bool>>>>);
+pub(crate) struct ImageDeliveries(Mutex<HashMap<String, TrackedFile>>);
 
 pub(crate) struct ImageDelivery(Arc<RwLock<bool>>);
 
 impl ImageDeliveries {
     pub(crate) fn observe(&self, file: &str) -> ImageDelivery {
+        self.track(file, false)
+    }
+
+    fn track(&self, file: &str, cleanup: bool) -> ImageDelivery {
         let mut files = self.0.lock().unwrap();
-        if let Some(active) = files.get(file).and_then(Weak::upgrade) {
+        if let Some(entry) = files.get_mut(file)
+            && let Some(active) = entry.active.upgrade()
+        {
+            entry.cleanups += usize::from(cleanup);
             return ImageDelivery(active);
         }
-        files.retain(|_, entry| entry.strong_count() > 0);
+        files.retain(|_, entry| entry.active.strong_count() > 0);
         let active = Arc::new(RwLock::new(false));
-        files.insert(file.to_owned(), Arc::downgrade(&active));
+        files.insert(
+            file.to_owned(),
+            TrackedFile {
+                active: Arc::downgrade(&active),
+                cleanups: usize::from(cleanup),
+            },
+        );
         ImageDelivery(active)
     }
 
-    /// Called off the window thread. An already started native handoff finishes first.
     pub(crate) fn withdraw(&self, file: &str) {
-        let active = self.0.lock().unwrap().get(file).and_then(Weak::upgrade);
-        if let Some(active) = active {
-            // New observers share this entry until the previous handoff finishes.
-            *active.blocking_write() = true;
-            let mut files = self.0.lock().unwrap();
-            if files
-                .get(file)
-                .is_some_and(|entry| entry.as_ptr() == Arc::as_ptr(&active))
-            {
-                files.remove(file);
-            }
+        self.withdraw_with(file, || ());
+    }
+
+    /// The window can still deliver other files while a worker finishes this file's cleanup.
+    pub(crate) fn withdraw_with<T>(&self, file: &str, cleanup: impl FnOnce() -> T) -> T {
+        let active = self.track(file, true);
+        let mut withdrawn = active.0.blocking_write();
+        *withdrawn = true;
+        let result = cleanup();
+        let mut files = self.0.lock().unwrap();
+        let entry = files
+            .get_mut(file)
+            .expect("outstanding cleanup owns the entry");
+        entry.cleanups -= 1;
+        if entry.cleanups == 0 {
+            files.remove(file);
         }
+        result
     }
 }
 
@@ -121,6 +144,31 @@ mod tests {
                     .is_some()
             );
         });
+    }
+
+    #[test]
+    fn one_file_stays_busy_through_its_cleanup_while_another_remains_available() {
+        let files = ImageDeliveries::default();
+        files.withdraw_with("photo", || {
+            assert!(
+                files
+                    .observe("photo")
+                    .hold_response(&mut tauri::http::Response::new(()))
+                    .is_none()
+            );
+            assert!(
+                files
+                    .observe("other")
+                    .hold_response(&mut tauri::http::Response::new(()))
+                    .is_some()
+            );
+        });
+        assert!(
+            files
+                .observe("photo")
+                .hold_response(&mut tauri::http::Response::new(()))
+                .is_some()
+        );
     }
 
     #[test]

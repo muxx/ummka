@@ -84,10 +84,9 @@ pub enum FileTransferError {
     Destination(io::Error),
 }
 
-impl FileTransferError {
-    pub(super) fn withdraws_file(&self) -> bool {
-        matches!(self, Self::Server { error, .. } if matches!(error.status_code, 401 | 403))
-    }
+pub(super) enum TransferEvent {
+    Refused,
+    Progress(u64, Option<u64>),
 }
 
 impl fmt::Display for FileTransferError {
@@ -124,16 +123,24 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
     ) -> Result<(W, u64), FileTransferError> {
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        let mut cleanup = None;
         let result = self
-            .write_observed_attachment(id, representation, destination, cancel, None, |_, _| {})
+            .write_observed_attachment(id, representation, destination, cancel, None, |event| {
+                if let TransferEvent::Refused = event {
+                    let session = account.clone();
+                    let id = id.to_owned();
+                    cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
+                        session.image_deliveries.withdraw(&id)
+                    }));
+                }
+            })
             .await;
-        if result.as_ref().is_err_and(|error| error.withdraws_file()) {
-            let session = self
-                .account
-                .clone()
-                .ok_or(TransportError::SessionUnavailable)?;
-            let id = id.to_owned();
-            tauri::async_runtime::spawn_blocking(move || session.image_deliveries.withdraw(&id))
+        if let Some(cleanup) = cleanup {
+            cleanup
                 .await
                 .map_err(|_| TransportError::OperationInterrupted)?;
         }
@@ -147,7 +154,7 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
-        progress: impl FnMut(u64, Option<u64>),
+        mut observe: impl FnMut(TransferEvent),
     ) -> Result<(W, u64), FileTransferError> {
         let account = self
             .account
@@ -163,7 +170,10 @@ impl RestConnection {
                     result = async {
                         token.authorize(&mut request);
                         let response = self.http.send(request).await?;
-                        write_response(response, &token, destination, max_bytes, progress).await
+                        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                            observe(TransferEvent::Refused);
+                        }
+                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await
                     } => Ok(result),
                 }
             })

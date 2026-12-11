@@ -1,5 +1,5 @@
 //! Account-owned native attachment representations. Paths and files stay outside the WebView.
-use super::file_transfer::{FileRepresentation, FileTransferError};
+use super::file_transfer::{FileRepresentation, FileTransferError, TransferEvent};
 use super::mobile_file_policy::MobileFilePolicyError;
 use super::{RestConnection, TransportError, is_mattermost_id};
 use crate::history::{AccountHistory, HistoryError, originals::OriginalStart};
@@ -315,33 +315,46 @@ impl<'a> OriginalCache<'a> {
         destination: W,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
-        progress: impl FnMut(u64, Option<u64>),
+        mut progress: impl FnMut(u64, Option<u64>),
     ) -> Result<(W, u64), OriginalError> {
+        let session = self
+            .connection
+            .account
+            .as_ref()
+            .ok_or(OriginalError::Cancelled)?;
+        let mut cleanup = None;
         let transfer = self
             .connection
-            .write_observed_attachment(id, representation, destination, cancel, max_bytes, progress)
+            .write_observed_attachment(
+                id,
+                representation,
+                destination,
+                cancel,
+                max_bytes,
+                |event| match event {
+                    TransferEvent::Progress(written, expected) => progress(written, expected),
+                    TransferEvent::Refused => {
+                        let session = session.clone();
+                        let history = self.history.clone();
+                        let id = id.to_owned();
+                        // The status owns this work even if its body or the viewer is cancelled.
+                        cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
+                            session.image_deliveries.withdraw_with(&id, || {
+                                let keys = [
+                                    cache_key(&id, FileRepresentation::Thumbnail)?,
+                                    cache_key(&id, FileRepresentation::Preview)?,
+                                ];
+                                history.blocking_lock().withdraw_representations(&keys)
+                            })
+                        }));
+                    }
+                },
+            )
             .await;
-        if transfer.as_ref().is_err_and(|error| error.withdraws_file()) {
-            let keys = [
-                cache_key(id, FileRepresentation::Thumbnail)?,
-                cache_key(id, FileRepresentation::Preview)?,
-            ];
-            let session = self
-                .connection
-                .account
-                .clone()
-                .ok_or(OriginalError::Cancelled)?;
-            let id = id.to_owned();
-            // Once the server has answered, closing the viewer must not cancel the cleanup.
-            // Queue it before yielding. The history write checks its captured owner generation.
-            let history = self.history.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let storage = history.blocking_lock().withdraw_representations(&keys);
-                session.image_deliveries.withdraw(&id);
-                storage
-            })
-            .await
-            .map_err(|_| OriginalError::History(HistoryError::Storage))??;
+        if let Some(cleanup) = cleanup {
+            cleanup
+                .await
+                .map_err(|_| OriginalError::History(HistoryError::Storage))??;
         }
         transfer.map_err(OriginalError::Transfer)
     }
