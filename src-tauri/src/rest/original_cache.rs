@@ -186,17 +186,19 @@ impl<'a> OriginalCache<'a> {
             .connection
             .file_access(file_id)
             .and_then(|state| state.borrow().ready);
-        let source = fresh
-            .filter(|source| *source != representation)
-            .or_else(|| {
-                (representation == FileRepresentation::Preview)
-                    .then_some(FileRepresentation::Thumbnail)
-            });
-        if let Some(source) = source {
+        if let Some(fresh) = fresh.filter(|fresh| *fresh != representation)
+            && let Some(file) = self.open_representation(file_id, fresh).await?
+        {
+            return Ok(Some((fresh, file)));
+        }
+        if representation == FileRepresentation::Preview
+            && fresh != Some(FileRepresentation::Thumbnail)
+        {
+            let thumbnail = FileRepresentation::Thumbnail;
             return Ok(self
-                .open_representation(file_id, source)
+                .open_representation(file_id, thumbnail)
                 .await?
-                .map(|file| (source, file)));
+                .map(|file| (thumbnail, file)));
         }
         Ok(None)
     }

@@ -326,7 +326,7 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, unavailable, access, checkingAccess } =
+  const { target, address, pendingAddress, unavailable, access, signal } =
     useImageAddress(
       window &&
         (workspace === undefined
@@ -354,18 +354,23 @@ function FileImage({
     !access || access.denied || window?.connection.lifetime?.aborted
       ? undefined
       : paintedUrl;
-
+  const [paintedReader, setPaintedReader] = useState<AbortSignal>();
+  // Keep the existing img loading, hidden, until it either fails or a fresh
+  // native decision replaces it. A granted URL is not a painted frame.
+  const checkingAccess = obtain && (!signal || paintedReader !== signal);
   const failedRequest =
     (access?.denied && !checkingAccess) ||
     unavailable ||
-    (failed?.source === source && failed.url === address?.url) ||
+    (failed?.source === source && failed.url === pendingAddress?.url) ||
     Boolean(onPresent && !window?.connection.imageSources);
   const retainOfflineFrame = !obtain && Boolean(previous);
   const failedPreview = failedRequest && !retainOfflineFrame;
   useLayoutEffect(() => {
     if (failedPreview) onPresent?.(true);
   }, [failedPreview, onPresent]);
-  const incoming = failedRequest ? undefined : address?.url;
+  const incoming = failedRequest
+    ? undefined
+    : (address ?? (checkingAccess ? pendingAddress : undefined))?.url;
   const tile = compact && !inlinePhoto && variant === "thumbnail";
   const imageUrls =
     previous && previous !== incoming ? [previous, incoming] : [incoming];
@@ -396,12 +401,12 @@ function FileImage({
                 key={url}
                 draggable={false}
                 alt=""
-                hidden={Boolean(previous && previous !== url)}
+                hidden={access?.denied || Boolean(previous && previous !== url)}
                 src={url}
                 onLoad={() => {
-                  if (url === incoming) {
-                    onPresent?.();
-                  }
+                  if (access?.denied) return;
+                  if (url === incoming) setPaintedReader(signal);
+                  if (url === incoming) onPresent?.();
                   if (
                     (tile ||
                       (variant === "preview" && workspace === undefined)) &&

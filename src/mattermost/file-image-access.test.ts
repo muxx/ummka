@@ -52,3 +52,41 @@ test("the first subscriber installs one stream and an older initial snapshot can
     subscription: 7,
   });
 });
+
+test.each(["initial", "change"] as const)(
+  "an allowed %s snapshot distinguishes reopening from live recovery",
+  async (first) => {
+    let reply!: (
+      value: [number, { revision: number; denied: boolean }],
+    ) => void;
+    vi.mocked(invoke)
+      .mockClear()
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+      );
+    const file = fileImageAccess(3, new AbortController().signal)("photo");
+    const close = file.subscribe(() => {});
+    const args = vi.mocked(invoke).mock.calls[0][1];
+    if (!args || !("changes" in args)) throw new Error("Missing file channel");
+    const stream = args.changes as Channel<{
+      revision: number;
+      denied: boolean;
+    }>;
+    if (first === "change") stream.onmessage({ revision: 4, denied: false });
+    reply([
+      3,
+      first === "initial"
+        ? { revision: 4, denied: false }
+        : { revision: 2, denied: true },
+    ]);
+    await Promise.resolve();
+    expect(file.getSnapshot()).toEqual({
+      revision: 4,
+      denied: false,
+      recovery: first === "change" ? 4 : 0,
+    });
+    close();
+  },
+);

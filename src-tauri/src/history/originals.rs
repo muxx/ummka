@@ -290,9 +290,12 @@ impl AccountHistory {
     }
 
     // Simulate OS eviction without exposing private cache paths over IPC.
-    #[cfg(all(
-        feature = "webview-check",
-        any(target_os = "android", target_os = "macos")
+    #[cfg(any(
+        test,
+        all(
+            feature = "webview-check",
+            any(target_os = "android", target_os = "macos")
+        )
     ))]
     pub(crate) fn evict_original_for_check(&mut self, id: &str) -> Result<(), OriginalError> {
         self.with_originals(|paths, _| Ok(fs::remove_file(paths.ready(id))?))
