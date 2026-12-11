@@ -14,6 +14,7 @@ import { createChannelMembershipChanges } from "../mattermost/channel-membership
 import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import { pictureFormats } from "../mattermost/picture-formats.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import type {
   SidebarSelection,
@@ -255,7 +256,8 @@ export function fixture({
   });
   const account = {
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     getSavedPostPresentation: savedPosts.getPresentation,
     getSavedPostState: savedPosts.get,

@@ -278,6 +278,7 @@ fn exact_receipt_keeps_a_revised_file_selection_and_publishes_the_original_compl
         .unwrap();
     let selected = [Uuid::new_v4(), Uuid::new_v4()];
     let uploaded = [FILE.to_owned(), AUTHOR.to_owned()].map(|id| UploadedFile {
+        image: Default::default(),
         id,
         name: "same.txt".into(),
         size: 1,

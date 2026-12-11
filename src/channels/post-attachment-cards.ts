@@ -1,5 +1,6 @@
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { pictureFormats } from "../mattermost/picture-formats.ts";
 
 type Observation = NonNullable<LocalPost["attachments"]>;
 export type PublishedFile = NonNullable<Observation["files"]>[number];
@@ -96,15 +97,19 @@ function isGif(file: PublishedFile) {
   );
 }
 
-export function isPicture(file: PublishedFile) {
+export function isPicture(
+  file: PublishedFile,
+  formats: readonly string[] = pictureFormats,
+) {
   if (file.archived) return false;
+  if (isGif(file)) return formats.includes("gif");
+  if (file.hasPreviewImage === false) return false;
   const type = file.mimeType?.toLowerCase();
   const ext = fileExtension(file);
-  if (isGif(file)) return true;
-  return (
-    file.hasPreviewImage !== false &&
-    (/^(png|jpe?g|webp|avif|heic|heif|bmp|tiff?)$/.test(ext ?? "") ||
-      /^image\/(png|jpeg|webp|avif|heic|heif|bmp|tiff)$/.test(type ?? ""))
+  const suffix = ext === "jpg" ? "jpeg" : ext === "tif" ? "tiff" : ext;
+  return Boolean(
+    (suffix && formats.includes(suffix)) ||
+      (type?.startsWith("image/") && formats.includes(type.slice(6))),
   );
 }
 
@@ -142,7 +147,8 @@ export function videoMime(file: PublishedFile) {
 type PreviewHost = {
   openMessageVideo?: unknown;
   canReadImagePreviews: boolean;
-  canReadImageOriginals: boolean;
+  draftImageFormats: readonly string[];
+  canInferPublishedImagePreview: boolean;
   canReadPdf: boolean;
   readMessageDocument?: unknown;
   saveMessageFile?: unknown;
@@ -150,14 +156,19 @@ type PreviewHost = {
 
 export function canShowPicture(
   file: PublishedFile,
-  host: Pick<PreviewHost, "canReadImagePreviews" | "canReadImageOriginals">,
+  host: Pick<
+    PreviewHost,
+    | "canReadImagePreviews"
+    | "draftImageFormats"
+    | "canInferPublishedImagePreview"
+  >,
   local = false,
 ) {
-  if (local) return host.canReadImageOriginals && isPicture(file);
+  if (local) return isPicture(file, host.draftImageFormats);
   if (!host.canReadImagePreviews || file.archived) return false;
   if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
   if (file.hasPreviewImage) return true;
-  if (host.canReadImageOriginals && isPicture(file)) return true;
+  if (host.canInferPublishedImagePreview && isPicture(file)) return true;
 
   // Upload sessions report decoded dimensions and omit the preview flag.
   // SVG dimensions describe a vector and a GIF rendition loses its animation.
@@ -195,7 +206,7 @@ export function canOpenAttachment(
       filePreview(file, host, local) ||
       (!file.mimeType &&
         !fileExtension(file) &&
-        ((local ? host.canReadImageOriginals : host.canReadImagePreviews) ||
+        ((local ? host.draftImageFormats.length : host.canReadImagePreviews) ||
           host.canReadPdf ||
           host.readMessageDocument ||
           host.openMessageVideo)),

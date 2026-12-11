@@ -60,6 +60,7 @@ fn seed_outgoing_files(view: &mut AccountHistory) -> Result<(), crate::history::
         let files: Vec<_> = ids
             .chars()
             .map(|id| UploadedFile {
+                image: Default::default(),
                 id: id.to_string().repeat(26),
                 name: format!("{id}.txt"),
                 size: 3,

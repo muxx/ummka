@@ -375,7 +375,11 @@ async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
                     )
                     .await;
                 });
-                let (mut preview, _) = selected.unwrap().unwrap();
+                let ((variant, mut preview), _) = selected.unwrap().unwrap();
+                assert_eq!(
+                    variant,
+                    crate::rest::file_transfer::FileRepresentation::Preview
+                );
                 let mut bytes = String::new();
                 preview.read_to_string(&mut bytes).unwrap();
                 assert_eq!(bytes, "detailed preview");
@@ -568,12 +572,13 @@ async fn queued_preview_readers_receive_confirmed_bytes_and_an_empty_thumbnail_l
                 .unwrap()
                 .is_none()
         );
-        let mut displayed = cache
+        let (variant, mut displayed) = cache
             .open_display_representation(FILE, Thumbnail)
             .await
             .unwrap()
             .unwrap();
         let mut bytes = String::new();
+        assert_eq!(variant, Preview);
         displayed.read_to_string(&mut bytes).unwrap();
         assert_eq!(bytes, "shared preview");
     })
@@ -624,11 +629,12 @@ async fn offline_preview_uses_the_retained_thumbnail_after_original_eviction() {
             .unwrap()
             .evict_original_for_check(FILE)
             .unwrap();
-        let mut file = cache
+        let (variant, mut file) = cache
             .open_display_representation(FILE, Preview)
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(variant, Thumbnail);
         let mut bytes = String::new();
         file.read_to_string(&mut bytes).unwrap();
         assert_eq!(bytes, "small photo");

@@ -20,6 +20,7 @@ const PEER: &str = "https://pending-files.example.test/peer";
 
 fn uploaded(id: char, size: u64) -> UploadedFile {
     UploadedFile {
+        image: Default::default(),
         id: id.to_string().repeat(26),
         name: "same name.txt".into(),
         size,

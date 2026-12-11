@@ -161,6 +161,8 @@ enum Transfer {
         failure: Failure,
     },
     Ready {
+        #[serde(flatten)]
+        image: crate::rest::file_upload::UploadImageInfo,
         id: String,
         name: String,
         size: String,
@@ -189,6 +191,7 @@ impl From<DraftFile> for FileSnapshot {
                 failure: failure.into(),
             },
             UploadState::Ready(file) => Transfer::Ready {
+                image: file.image,
                 id: file.id,
                 name: file.name,
                 size: file.size.to_string(),

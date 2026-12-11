@@ -3,6 +3,7 @@ import type { StagePost } from "./account-delivery.ts";
 import type { accountScheduleAttempts } from "./account-schedule-attempts.ts";
 import type { SyncedServerDraft } from "./account-synced-drafts.ts";
 import type { ComposerDraft, DraftLocation } from "./native-rest.ts";
+import type { ReceivedFile } from "./received-file.ts";
 import type { StoredSyncedDrafts } from "./stored-synced-drafts.ts";
 import type { TeamSidebar } from "./team-sidebar.ts";
 
@@ -41,7 +42,10 @@ type Transfer =
   | { kind: "reading"; bytesRead: string; length: string | null }
   | { kind: "processing"; bytesRead: string }
   | { kind: "failed"; failure: Failure }
-  | { kind: "ready"; id: string; name: string; size: string };
+  | ({ kind: "ready"; id: string; name: string; size: string } & Pick<
+      ReceivedFile,
+      "mimeType" | "width" | "height" | "hasPreviewImage" | "archived"
+    >);
 type DraftFile = {
   workspace?: number;
   id: string;

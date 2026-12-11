@@ -286,6 +286,7 @@ import {
   type OwnProfilePatch,
   patchOwnProfileFields,
 } from "./own-profile-fields.ts";
+import { pictureFormats, standardPictureFormats } from "./picture-formats.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
 import { accountCollectionActions } from "./post-collection-actions.ts";
@@ -2646,7 +2647,13 @@ export async function openAccountRestConnection(
     acquireOriginal,
     canReadImagePreviews:
       isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
-    canReadImageOriginals: isAndroid || targetPlatform === "darwin",
+    draftImageFormats:
+      targetPlatform === "linux"
+        ? standardPictureFormats
+        : isAndroid || targetPlatform === "darwin"
+          ? pictureFormats
+          : [],
+    canInferPublishedImagePreview: isAndroid || targetPlatform === "darwin",
     canReadPdf:
       isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
     async openDraftPreview(

@@ -64,6 +64,26 @@ pub struct OriginalCache<'a> {
     history: Arc<Mutex<AccountHistory>>,
 }
 
+/// Keep the opened file alive through decoding and encoding so its identity cannot be reused.
+pub(crate) struct DisplayRead<'a> {
+    cache: OriginalCache<'a>,
+    source: Option<(String, File)>,
+}
+
+impl DisplayRead<'_> {
+    pub(crate) async fn confirm(self) -> Result<(), OriginalError> {
+        self.cache
+            .local(move |history| match self.source {
+                Some((key, file)) => history
+                    .if_current_original(&key, &file, || ())
+                    .map_err(OriginalError::History)?
+                    .ok_or(OriginalError::Cancelled),
+                None => history.read(|_| Ok(())).map_err(OriginalError::History),
+            })
+            .await
+    }
+}
+
 impl RestConnection {
     pub async fn original_cache<'a>(
         &'a self,
@@ -116,7 +136,7 @@ impl RestConnection {
     }
 }
 
-impl OriginalCache<'_> {
+impl<'a> OriginalCache<'a> {
     // Queue outside the blocking pool. The worker holds this guard only for a short local operation.
     async fn local<T: Send + 'static>(
         &self,
@@ -134,9 +154,18 @@ impl OriginalCache<'_> {
         .map_err(|_| OriginalError::History(HistoryError::Storage))?
     }
 
-    pub(crate) async fn check_current_owner(&self) -> Result<(), OriginalError> {
-        self.local(|history| history.read(|_| Ok(())).map_err(OriginalError::History))
-            .await
+    pub(crate) fn display_read(
+        self,
+        file_id: &str,
+        source: Option<(FileRepresentation, File)>,
+    ) -> Result<DisplayRead<'a>, OriginalError> {
+        let source = source
+            .map(|(variant, file)| Ok::<_, OriginalError>((cache_key(file_id, variant)?, file)))
+            .transpose()?;
+        Ok(DisplayRead {
+            cache: self,
+            source,
+        })
     }
 
     /// Open a finished original without a network request. The consumer releases the file on logout.
@@ -149,9 +178,9 @@ impl OriginalCache<'_> {
         &self,
         file_id: &str,
         representation: FileRepresentation,
-    ) -> Result<Option<File>, OriginalError> {
+    ) -> Result<Option<(FileRepresentation, File)>, OriginalError> {
         if let Some(file) = self.open_representation(file_id, representation).await? {
-            return Ok(Some(file));
+            return Ok(Some((representation, file)));
         }
         let fresh = self
             .connection
@@ -160,14 +189,16 @@ impl OriginalCache<'_> {
         if let Some(fresh) = fresh.filter(|fresh| *fresh != representation)
             && let Some(file) = self.open_representation(file_id, fresh).await?
         {
-            return Ok(Some(file));
+            return Ok(Some((fresh, file)));
         }
         if representation == FileRepresentation::Preview
             && fresh != Some(FileRepresentation::Thumbnail)
         {
-            return self
-                .open_representation(file_id, FileRepresentation::Thumbnail)
-                .await;
+            let thumbnail = FileRepresentation::Thumbnail;
+            return Ok(self
+                .open_representation(file_id, thumbnail)
+                .await?
+                .map(|file| (thumbnail, file)));
         }
         Ok(None)
     }

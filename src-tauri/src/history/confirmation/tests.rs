@@ -152,6 +152,7 @@ fn posted_and_http_can_arrive_in_either_order_and_survive_restart() {
     let path = tempdir().unwrap();
     let mut view = open(path.path());
     let file = UploadedFile {
+        image: Default::default(),
         id: "f".repeat(26),
         name: "sent.txt".into(),
         size: 5,

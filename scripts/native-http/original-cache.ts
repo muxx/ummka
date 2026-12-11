@@ -133,6 +133,7 @@ export function originalCacheFixture() {
       "Cache/b/thumbnail",
       "Cache/d/preview",
       "Cache/d/thumbnail",
+      "Cache/d/thumbnail",
       "Cache/e/preview",
       "Cache/n/preview",
       "Cache/n/thumbnail",

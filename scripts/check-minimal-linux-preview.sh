@@ -99,6 +99,7 @@ docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tm
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
     -v "$PWD/scripts/native-http/fixtures/attachment-images/camera-size.heic:/tmp/ummka-camera-size.heic:ro" \
+    -v "$PWD/scripts/native-http/fixtures/attachment-images/card-oriented.jpg:/home/ubuntu/card-oriented.jpg:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-wayland-drop.sh:/tmp/check-wayland-drop.sh:ro" \
@@ -172,7 +173,7 @@ for stage in $PREVIEW_STAGES; do
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
     elif [ "$stage" = clipboard-thread ] || [ "$stage" = clipboard-edit ] || [ "$stage" = file-drop-thread ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PDF_POST" &
-    elif [ "$stage" = pdf-card ]; then
+    elif [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ]; then
         openbox --sm-disable >/tmp/pdf-wm.log 2>&1 &
         wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PDF_POST" &
@@ -217,7 +218,7 @@ for stage in $PREVIEW_STAGES; do
         wait "$pid" || test "$?" -eq 143
     fi
     if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
-    if [ "$stage" = pdf-card ] || [ "$stage" = documents ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
+    if [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -278,6 +279,31 @@ run_stages video
 # Only the explicit control request reached the proxy during playback and seeking.
 test "$(cat "$fixture/gate/media-proxy.log")" = 502
 run_stages file-drop file-drop-thread photo-gallery pdf-card
+# Hold the private ingress only while choosing the file and reading its local pixels.
+# The desktop signals each transition, so the test also works on a slow runner.
+run_stages draft-gallery &
+gallery=$!
+wait_for_gallery() {
+    attempts=0
+    while [ ! -f "$fixture/gate/$1" ]; do
+        kill -0 "$gallery" || return 1
+        [ "$attempts" -lt 90 ] || return 1
+        sleep 1
+        attempts=$((attempts + 1))
+    done
+}
+wait_for_gallery chooser-open
+compose pause lan
+touch "$fixture/gate/upload-held"
+if ! wait_for_gallery local-photo-visible; then
+    compose unpause lan
+    wait "$gallery" || true
+    exit 1
+fi
+compose unpause lan
+wait "$gallery"
+mkdir -p artifacts/draft-gallery
+cp "$fixture"/gate/draft-gallery-*.png artifacts/draft-gallery/
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline

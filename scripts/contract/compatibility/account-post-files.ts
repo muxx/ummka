@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import type { PendingPost } from "../../../src/mattermost/account-delivery.ts";
 import { readChannelFile } from "../../../src/mattermost/message-anchors.ts";
 import { readPostFiles } from "../../../src/mattermost/post-attachments.ts";
@@ -159,6 +160,28 @@ export async function checkAccountPostFiles(
     assert.equal(record.size, file.size);
     assert.equal(record.userId, bookmark ? "bookmark" : readerId);
     assert.ok(!record.postId);
+  }
+  for (const [name, mimeType, width, height, preview] of [
+    ["card-oriented.jpg", "image/jpeg", 24, 48, true],
+    ["static.gif", "image/gif", 48, 24, undefined],
+  ] as const) {
+    const bytes = await readFile(
+      new URL(
+        `../../native-http/fixtures/attachment-images/${name}`,
+        import.meta.url,
+      ),
+    );
+    const reply = await uploader.uploadFile({
+      channelId,
+      clientIds: name,
+      files: new File([bytes], name, { type: mimeType }),
+    });
+    const [info] = reply.fileInfos ?? [];
+    assert.ok(info);
+    assert.deepEqual(
+      [info.mimeType, info.width, info.height, info.hasPreviewImage],
+      [mimeType, width, height, preview],
+    );
   }
   await assert.rejects(
     new FilesApi(new Configuration({ basePath })).uploadFile(upload),

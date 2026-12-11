@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { pictureFormats } from "../mattermost/picture-formats.ts";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import type { BookmarkReading } from "./channel-list-reading.ts";
@@ -41,7 +42,8 @@ function fixture() {
     readPostFiles: vi.fn<WorkspaceConnection["readPostFiles"]>(),
     observeOriginal: vi.fn<WorkspaceConnection["observeOriginal"]>(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn<WorkspaceConnection["openCachedPdf"]>(),
   };

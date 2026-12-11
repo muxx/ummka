@@ -66,7 +66,8 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
   connection: Pick<
     TeamWorkspace["connection"],
     | "readPostFiles"
-    | "canReadImageOriginals"
+    | "draftImageFormats"
+    | "canInferPublishedImagePreview"
     | "canReadImagePreviews"
     | "canReadPdf"
   > &
@@ -332,14 +333,17 @@ function FileImage({
       window &&
         (workspace === undefined
           ? window.connection.canReadImagePreviews
-          : window.connection.canReadImageOriginals)
+          : window.connection.draftImageFormats.length)
         ? window.connection.imageSources
         : undefined,
       source,
       window?.connection.lifetime,
       Boolean(onPresent),
     );
-  const [failed, setFailed] = useState<typeof source>();
+  const [failed, setFailed] = useState<{
+    source: typeof source;
+    url: string;
+  }>();
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
   useLayoutEffect(() => {
@@ -359,7 +363,7 @@ function FileImage({
   const failedRequest =
     (access?.denied && !checkingAccess) ||
     unavailable ||
-    failed === source ||
+    (failed?.source === source && failed.url === pendingAddress?.url) ||
     Boolean(onPresent && !window?.connection.imageSources);
   const retainOfflineFrame = !obtain && Boolean(previous);
   const failedPreview = failedRequest && !retainOfflineFrame;
@@ -421,7 +425,7 @@ function FileImage({
                   }
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
-                  setFailed(source);
+                  setFailed({ source, url });
                 }}
               />
             ),
@@ -490,6 +494,7 @@ export function AttachmentPreview({
   postId,
   previewContext,
   waitForContent = false,
+  cacheDenied = false,
   workspace,
   read,
   showMessage,
@@ -505,6 +510,7 @@ export function AttachmentPreview({
   postId?: string | null;
   previewContext?: string;
   waitForContent?: boolean;
+  cacheDenied?: boolean;
   workspace?: number;
   read: (
     signal: AbortSignal,
@@ -560,6 +566,7 @@ export function AttachmentPreview({
     !online &&
     !known &&
     !cachedDescriptor &&
+    !cacheDenied &&
     !cachedAccessRevoked &&
     (state.kind === "loading" || state.kind === "failure") &&
     !file.archived &&
@@ -611,17 +618,21 @@ export function AttachmentPreview({
     };
   }, [known, attempt, online, cachedDescriptor]);
   const heldDescriptor =
+    !cacheDenied &&
     !cachedAccessRevoked &&
     (state.kind === "loading" || state.kind === "failure")
       ? cachedDescriptor
       : null;
   const checkingAccess = online && !!heldDescriptor;
-  const descriptor = state.kind === "ready" ? state : heldDescriptor;
+  const descriptor =
+    !cacheDenied && state.kind === "ready" ? state : heldDescriptor;
   const displayed = known ? file : descriptor?.file;
   const name = displayed?.name?.trim() || fallback;
   const inThread = Boolean(selection.button.closest(".thread-feed"));
   const status = !online
-    ? "offline"
+    ? cacheDenied
+      ? "denied"
+      : "offline"
     : !attempt && !cachedDescriptor
       ? state.kind === "idle"
         ? "idle"
