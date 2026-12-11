@@ -1,4 +1,7 @@
 //! Revocable media URLs. The player gets bounded byte ranges, never a path or a bearer token.
+#[cfg(target_os = "linux")]
+mod loopback;
+
 use super::{
     AttachmentOperation, Document, Error, MediaAction, authorize_attachment, selected_source,
 };
@@ -14,7 +17,7 @@ use std::sync::{
 };
 use tauri::{
     Manager, ResourceId, Runtime, Webview,
-    http::{Request, Response, StatusCode as S, header},
+    http::{Response, StatusCode as S, header},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::OnceCell;
@@ -178,11 +181,17 @@ impl Video {
         })
     }
 
-    async fn load_block(&self, owner: &Session, start: u64) -> Result<VideoBlock, S> {
+    async fn load_block(
+        &self,
+        owner: &Session,
+        accounts: &AccountSessions,
+        start: u64,
+    ) -> Result<VideoBlock, S> {
         let size = BLOCK.min(self.size - start) as usize;
         let bytes = match &self.source {
             Source::Remote(id) => {
                 let _reading = self.remote_reads.read().await;
+                self.check_access(owner, accounts).await?;
                 return owner.http.video_block(id, start).await.map_err(|error| {
                     let _ = self.failure.set(error.into());
                     S::BAD_GATEWAY
@@ -208,6 +217,7 @@ impl Video {
         })
     }
 
+    #[cfg(any(test, not(target_os = "linux")))]
     pub(super) async fn read(
         &self,
         owner: &Session,
@@ -234,34 +244,68 @@ impl Video {
         } else {
             end.min(start.saturating_add(BLOCK - 1))
         };
-        let len = end - start + 1;
+        let bytes = self.read_bytes(owner, accounts, start, end, head).await?;
+        Ok(self
+            .headers(start, end, requested.is_some())
+            .body(bytes)
+            .unwrap())
+    }
+
+    async fn read_bytes(
+        &self,
+        owner: &Session,
+        accounts: &AccountSessions,
+        start: u64,
+        end: u64,
+        head: bool,
+    ) -> Result<Vec<u8>, S> {
+        let result = if head {
+            Ok(Vec::new())
+        } else {
+            self.read_interval(owner, accounts, start, end).await
+        };
+        // A pending transfer can fail while the message changes. Confirm access
+        // before reporting either its bytes or its transport error.
+        self.check_access(owner, accounts).await?;
+        result
+    }
+
+    async fn read_interval(
+        &self,
+        owner: &Session,
+        accounts: &AccountSessions,
+        start: u64,
+        end: u64,
+    ) -> Result<Vec<u8>, S> {
         let mut bytes = Vec::new();
-        if !head {
-            let mut cursor = start;
-            while cursor <= end {
-                let base = cursor / BLOCK * BLOCK;
-                let data = {
-                    let mut slot = self.block.lock().await;
-                    if slot.start != base {
-                        *slot = BlockSlot {
-                            start: base,
-                            ..BlockSlot::default()
-                        };
-                    }
-                    slot.data.clone()
-                };
-                let block = data
-                    .get_or_try_init(|| self.load_block(owner, base))
-                    .await?;
-                if block.total != self.size {
-                    return Err(S::CONFLICT);
+        let mut cursor = start;
+        while cursor <= end {
+            let base = cursor / BLOCK * BLOCK;
+            let data = {
+                let mut slot = self.block.lock().await;
+                if slot.start != base {
+                    *slot = BlockSlot {
+                        start: base,
+                        ..BlockSlot::default()
+                    };
                 }
-                let offset = (cursor - base) as usize;
-                let count = (end - cursor + 1).min((block.bytes.len() - offset) as u64) as usize;
-                bytes.extend_from_slice(&block.bytes[offset..offset + count]);
-                cursor += count as u64;
+                slot.data.clone()
+            };
+            let block = data
+                .get_or_try_init(|| self.load_block(owner, accounts, base))
+                .await?;
+            if block.total != self.size {
+                return Err(S::CONFLICT);
             }
+            let offset = (cursor - base) as usize;
+            let count = (end - cursor + 1).min((block.bytes.len() - offset) as u64) as usize;
+            bytes.extend_from_slice(&block.bytes[offset..offset + count]);
+            cursor += count as u64;
         }
+        Ok(bytes)
+    }
+
+    async fn check_access(&self, owner: &Session, accounts: &AccountSessions) -> Result<(), S> {
         if let Some((request, access)) = &self.access {
             let request = request.clone();
             let grant = access.clone();
@@ -275,19 +319,23 @@ impl Video {
                 return Err(S::FORBIDDEN);
             }
         }
+        Ok(())
+    }
+
+    fn headers(&self, start: u64, end: u64, partial: bool) -> tauri::http::response::Builder {
         let mut response = Response::builder()
             .header(header::CONTENT_TYPE, self.mime.mime())
             .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, len)
+            .header(header::CONTENT_LENGTH, end - start + 1)
             .header(header::CACHE_CONTROL, "no-store")
             .header("X-Content-Type-Options", "nosniff");
-        if requested.is_some() {
+        if partial {
             response = response.status(S::PARTIAL_CONTENT).header(
                 header::CONTENT_RANGE,
                 format!("bytes {start}-{end}/{}", self.size),
             );
         }
-        Ok(response.body(bytes).unwrap())
+        response
     }
 }
 
@@ -323,7 +371,7 @@ pub(crate) struct VideoFile {
 
 #[derive(serde::Serialize)]
 pub(crate) struct VideoGrant {
-    path: String,
+    pub(super) url: String,
     local: bool,
 }
 
@@ -404,12 +452,25 @@ pub(super) async fn open_video<R: Runtime>(
         _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
         result = tokio::time::timeout(budget, prepare) => result.map_err(|_| if reading_range.load(Ordering::Relaxed) { Error::Video(VideoFailure::Network) } else { Error::Unavailable })??,
     };
-    let grant = VideoGrant {
-        path: format!("{rid}/{operation}/{}", video.key),
-        local: !matches!(video.source, Source::Remote(_)),
-    };
+    let local = !matches!(video.source, Source::Remote(_));
+    let path = format!("/{rid}/{operation}/{}", video.key);
+    #[cfg(target_os = "linux")]
+    let listener = loopback::Listener::bind()
+        .await
+        .map_err(|_| Error::Unavailable)?;
     action.video.set(video).map_err(|_| Error::Unavailable)?;
-    Ok(grant)
+    #[cfg(target_os = "linux")]
+    let url = listener.serve(
+        path,
+        owner,
+        action,
+        webview.state::<AccountSessions>().inner().clone(),
+    );
+    #[cfg(target_os = "android")]
+    let url = format!("http://ummka-video.localhost{path}");
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    let url = format!("ummka-video://localhost{path}");
+    Ok(VideoGrant { url, local })
 }
 
 fn fail(status: S) -> Response<Vec<u8>> {
@@ -420,9 +481,10 @@ fn fail(status: S) -> Response<Vec<u8>> {
         .unwrap()
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn serve<R: Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
-    request: Request<Vec<u8>>,
+    request: tauri::http::Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
     let target = (|| {

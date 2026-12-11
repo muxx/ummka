@@ -91,6 +91,10 @@ compose cp "$PWD/scripts/native-http/fixtures/attachment-images/gallery-stripes.
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/panels.jpg
 as_preview post create preview:dev-test-group --message "Gallery check" --file /tmp/panorama.png --file /tmp/panels.jpg
 photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Gallery check').id")
+compose cp "$PWD/scripts/native-http/fixtures/video-seek.mp4" mattermost:/tmp/clip.mp4
+compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/video-neighbor.jpg
+as_preview post create preview:dev-test-group --message "Video playback check" --file /tmp/clip.mp4 --file /tmp/video-neighbor.jpg
+video_post=$(as_preview post list preview:dev-test-group --number 5 --json | jq -er '.[] | select(.message == "Video playback check") | .id')
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
@@ -112,7 +116,7 @@ docker network connect "${project}_default" "$desktop"
 card_post=
 card_reply=
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_CARD_POST="$card_post" -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_CARD_POST="$card_post" -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_VIDEO_POST="$video_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -151,6 +155,17 @@ for stage in $PREVIEW_STAGES; do
         openbox --sm-disable >/tmp/documents-wm.log 2>&1 &
         wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_DOCUMENT_POST" &
+    elif [ "$stage" = video ]; then
+        # A manual HTTP proxy with no exceptions would receive localhost traffic from a default WebView.
+        export XDG_CURRENT_DESKTOP=GNOME GIO_USE_PROXY_RESOLVER=gnome GSETTINGS_BACKEND=keyfile
+        gsettings set org.gnome.system.proxy.http host lan
+        gsettings set org.gnome.system.proxy.http port 18080
+        gsettings set org.gnome.system.proxy use-same-proxy false
+        gsettings set org.gnome.system.proxy ignore-hosts "[]"
+        gsettings set org.gnome.system.proxy mode manual
+        gjs -c 'const proxy = imports.gi.Gio.ProxyResolver.get_default().lookup("http://127.0.0.1:12345/", null); if (proxy[0] !== "http://lan:18080") throw Error("Manual HTTP proxy is inactive");'
+        test "$(curl --noproxy "" --proxy http://lan:18080 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/test-proxy)" = 502
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_VIDEO_POST" &
     elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
     elif [ "$stage" = clipboard-thread ] || [ "$stage" = clipboard-edit ]; then
@@ -254,7 +269,11 @@ for name in quarter.csv guide.md; do
     docker cp "$desktop:/tmp/saved-$name" "$fixture/saved-$name"
     cmp "$documents/$name" "$fixture/saved-$name"
 done
-run_stages clipboard-edit clipboard clipboard-thread photo-gallery pdf-card
+run_stages clipboard-edit clipboard clipboard-thread
+run_stages video
+# Only the explicit control request reached the proxy during playback and seeking.
+test "$(cat "$fixture/gate/media-proxy.log")" = 502
+run_stages photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline
