@@ -272,6 +272,7 @@ pub(crate) async fn read_draft_files<R: Runtime>(
         &webview.state::<AccountSessions>(),
         workspace,
         draft,
+        None,
         |_, state, draft, _, slots| {
             Ok(Snapshot {
                 available_slots: slots,

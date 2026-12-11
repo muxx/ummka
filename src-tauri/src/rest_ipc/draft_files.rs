@@ -367,11 +367,17 @@ fn with_workspace<T>(
     }
 }
 
+#[derive(Clone, serde::Deserialize)]
+struct PasteReceiver {
+    revision: Option<String>,
+}
+
 async fn with_current_draft<T: Send + 'static>(
     account: &Arc<Session>,
     sessions: &AccountSessions,
     workspace: ResourceId,
     draft: DraftAddress,
+    receiver: Option<PasteReceiver>,
     operation: impl FnOnce(
         &Arc<Workspace>,
         &mut WorkspaceState,
@@ -400,7 +406,17 @@ async fn with_current_draft<T: Send + 'static>(
         .with_history(sessions, move |history| {
             match with_workspace(&connection, workspace, |owner| {
                 let mut state = owner.state.lock().unwrap();
-                history.read(|tx| {
+                let check = |tx: &rusqlite::Transaction<'_>| {
+                    if let Some(expected) = &receiver {
+                        let current = crate::history::read_composer_draft(
+                            tx,
+                            &draft.channel_id,
+                            draft.root_id.as_deref().unwrap_or(""),
+                        )?;
+                        if current.revision != expected.revision {
+                            return Ok(Err(DraftFilesError::Cancelled));
+                        }
+                    }
                     let membership = draft_membership(tx, &draft.channel_id)?;
                     state.discard_stale_selection(&draft, &membership);
                     let retained = adopted_file_ids(
@@ -410,7 +426,13 @@ async fn with_current_draft<T: Send + 'static>(
                     )?;
                     let slots = state.remaining_slots(&draft, &retained);
                     Ok(operation(owner, &mut state, &draft, membership, slots))
-                })
+                };
+                if receiver.is_some() {
+                    // Serialize the short publication with a draft write in another window.
+                    history.write(check)
+                } else {
+                    history.read(check)
+                }
             }) {
                 Ok(result) => result,
                 Err(error) => Ok(Err(error)),

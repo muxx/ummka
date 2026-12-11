@@ -62,7 +62,7 @@ export function useComposerTools({
   linkLabel,
   submit,
 }: {
-  attach: (images: File[]) => void;
+  attach: (images: File[]) => void | Promise<void>;
   unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
   draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
@@ -297,7 +297,7 @@ export function useComposerTools({
               if (!current()) return;
             }
             if (data.images) {
-              pasteHandlers.current.attach(data.images);
+              await pasteHandlers.current.attach(data.images);
             } else if (
               document.activeElement === input &&
               input.value === original &&

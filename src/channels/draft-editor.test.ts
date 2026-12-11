@@ -18,6 +18,30 @@ function storage(initial: ComposerDraft = empty) {
 }
 afterEach(() => vi.useRealTimers());
 
+test("typing during clipboard staging saves after the receiver revision is checked", async () => {
+  const store = storage({ message: "first", revision: "r1" });
+  const editor = await openDraftEditor(store, channel);
+  let finish!: (added: boolean) => void;
+  const choose = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = editor.attachImages(choose);
+  expect(choose).toHaveBeenCalledExactlyOnceWith("r1");
+  editor.edit("still typing");
+  const save = editor.flush();
+  expect(store.saveDraft).not.toHaveBeenCalled();
+  finish(true);
+  await Promise.all([pending, save]);
+  expect(store.saveDraft).toHaveBeenCalledExactlyOnceWith({
+    channelId: channel.channelId,
+    expectedRevision: "r1",
+    message: "still typing",
+  });
+});
+
 test("a file-only draft with no text row reaches staging with a null revision", async () => {
   const store = storage();
   const editor = await openDraftEditor(store, channel);

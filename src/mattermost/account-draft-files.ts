@@ -12,7 +12,7 @@ type UploadPolicy =
 
 export type ComposerFileSource =
   | string
-  | { images: File[] }
+  | { images: File[]; receiver?: { revision: string | null } }
   | { media: { kind: "camera" | "gallery" } };
 
 type Document = { name: string; size: string | null; mimeType: string | null };
@@ -269,6 +269,7 @@ export async function openDraftFileWorkspace(
               rid,
               workspace,
               draft,
+              receiver: source.receiver,
               policy: uploadPolicy(policy),
               name,
               mimeType: file.type,

@@ -515,7 +515,10 @@ function DraftField({
     Boolean(pending) ||
     state.conflict;
   const tools = useComposerTools({
-    attach: (images) => chooseFiles({ images }),
+    attach: (images) =>
+      editor.attachImages((revision) =>
+        chooseFiles({ images, receiver: { revision } }),
+      ),
     unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,
     draft: editor,
@@ -584,7 +587,7 @@ function DraftField({
     }
     setPasteError("");
     setFileAnnouncement(null);
-    void attachments.choose(upload, source, onSelected);
+    return attachments.choose(upload, source, onSelected);
   }
   const drop = useComposerFileDrop(attachEnabled, (token) => {
     if (tools.preview) tools.togglePreview();

@@ -189,6 +189,36 @@ fn seed_collection(history: &mut AccountHistory) {
 }
 
 #[tokio::test]
+async fn clipboard_publication_uses_the_receiving_draft_revision() {
+    use super::super::{PasteReceiver, with_current_draft};
+    let fixture = Fixture::new().await;
+    let owner = fixture.owner();
+    let mut other = fixture.reopen().await;
+    let DraftSave::Saved(latest) = other
+        .save_draft(CHANNEL, None, None, "updated draft")
+        .unwrap()
+    else {
+        panic!("initial draft should save");
+    };
+    for (revision, current) in [(None, false), (latest.revision, true)] {
+        let result = with_current_draft(
+            &owner,
+            &fixture.sessions,
+            fixture.workspace,
+            fixture.draft.clone(),
+            Some(PasteReceiver { revision }),
+            |_, _, _, _, _| Ok(()),
+        )
+        .await;
+        if current {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(DraftFilesError::Cancelled)));
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_collection_combines_only_current_member_drafts_and_keeps_literal_text() {
     let fixture = Fixture::new().await;
     let mut history = fixture.reopen().await;

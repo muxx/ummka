@@ -38,7 +38,8 @@ pub use directory::{DirectoryTeam, TeamDirectory, TeamDirectoryLoad};
 mod drafts;
 pub use drafts::{ComposerDraft, DraftCommandAction, DraftSave, TextDraftListEntry};
 pub(crate) use drafts::{
-    DraftMembership, adopted_file_ids, draft_membership, file_draft_channels, text_drafts,
+    DraftMembership, adopted_file_ids, draft as read_composer_draft, draft_membership,
+    file_draft_channels, text_drafts,
 };
 mod confirmation;
 mod lifecycle;

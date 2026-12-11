@@ -428,6 +428,21 @@ export async function openDraftEditor(
   return {
     location: key,
     pendingInput: () => pendingInput.signal,
+    async attachImages(
+      choose: (revision: string | null) => Promise<boolean> | undefined,
+    ) {
+      const receiver = pendingInput.signal;
+      while (active) {
+        try {
+          await active.done;
+        } catch {
+          return;
+        }
+      }
+      if (receiver.aborted || state.conflict || state.submitting) return;
+      // Keystrokes remain editable. Autosave waits until native staging checks this revision.
+      await start("files", async () => choose(state.stored.revision));
+    },
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
