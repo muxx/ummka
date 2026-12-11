@@ -387,6 +387,7 @@ export function ThreadPane(props: Props) {
         controller.signal,
         "open",
         initial.confirmed,
+        removed,
       ).then(opened, (error) => {
         unwatch();
         if (!controller.signal.aborted) openingError(error);
@@ -415,12 +416,13 @@ export function ThreadPane(props: Props) {
     const published = "deleted" in initialPost ? undefined : initialPost;
     const scope = { channelId, rootId, collapsedThreads };
     const account = threadHistoryAccount(connection, teamId);
+    const removed = opening.takeRemovals?.();
     let reader =
       prepared ??
       openThreadReplyWindow(
         account,
         scope,
-        published?.rootId
+        published?.rootId && !removed?.some((row) => row.id === published.id)
           ? published
           : snapshot && lastViewedAt !== undefined
             ? { lastViewedAt, userId }
@@ -447,7 +449,6 @@ export function ThreadPane(props: Props) {
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
       );
-    const removed = opening.takeRemovals?.();
     if (removed?.some((row) => row.id === rootId))
       reader.deleteRoot({
         kind: "deleted",

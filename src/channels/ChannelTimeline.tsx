@@ -1163,7 +1163,7 @@ export function ChannelTimeline({
   const showEndJump =
     visible && (fresh || jumping || (onLoadLatest && page?.posts.length));
   async function jumpToLatest() {
-    if (atLatest || (offline && !savedNewer)) {
+    if (!address && (atLatest || (offline && !savedNewer))) {
       scroller.current?.jumpToEnd(
         document.activeElement === jumpButton.current,
       );

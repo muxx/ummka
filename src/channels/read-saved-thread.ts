@@ -59,6 +59,7 @@ export async function readSavedThread(
   signal: AbortSignal,
   phase: "prepare" | "open" = "open",
   confirmed = true,
+  removedDuringOpen?: ReadonlySet<string>,
 ) {
   let rechecked = false;
   async function read(
@@ -72,7 +73,8 @@ export async function readSavedThread(
     if (
       result.kind !== "unavailable" ||
       result.reason === "deleted" ||
-      (savedPlace && result.reason === "reply") ||
+      (result.reason === "reply" &&
+        (savedPlace || (replyId && removedDuringOpen?.has(replyId)))) ||
       phase === "prepare" ||
       rechecked ||
       navigator.onLine === false
@@ -121,8 +123,18 @@ export async function readSavedThread(
       throw error;
     }
   }
-  if (replyId)
-    return { snapshot: await read({ kind: "around", postId: replyId }) };
+  if (replyId) {
+    const snapshot = await read({ kind: "around", postId: replyId });
+    if (
+      snapshot.kind !== "unavailable" ||
+      snapshot.reason !== "reply" ||
+      !removedDuringOpen?.has(replyId)
+    )
+      return { snapshot };
+    // The target was deleted during this visit. Establish the root's own
+    // readable window before opening the surviving discussion.
+    retained = undefined;
+  }
   const { place, lastViewedAt } = savedThreadPosition(
     retained,
     mark,

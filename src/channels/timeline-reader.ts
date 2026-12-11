@@ -1177,7 +1177,8 @@ export function createTimelineReader(
                 (state.page.posts.some(
                   (post) => post.id === change.id || post.rootId === change.id,
                 ) ||
-                  reply?.id === change.id ||
+                  (state.focus?.detachedRootAt === undefined &&
+                    reply?.id === change.id) ||
                   reply?.rootId === change.id)
               )
                 removedWhileHidden.add(change.id);

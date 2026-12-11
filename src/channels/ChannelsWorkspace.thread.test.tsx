@@ -1164,7 +1164,14 @@ test("updates an addressed reply in place and opens a new window for a different
   expect(open.mock.lastCall?.[2]).toMatchObject({ id: later.id });
 });
 
-test.each(["root", "reply", "opening root", "opening reply"] as const)(
+test.each([
+  "root",
+  "reply",
+  "opening root",
+  "opening reply",
+  "opening denied reply",
+  "hidden reply",
+] as const)(
   "jumping to latest keeps the linked thread and observes a committed %s removal",
   async (removed) => {
     const account = mount(true, true, { rootAuthor: foreign });
@@ -1204,7 +1211,9 @@ test.each(["root", "reply", "opening root", "opening reply"] as const)(
       account.readThreadWindow.mockImplementationOnce(async (...args) => {
         const result = await read(...args);
         await opening.promise;
-        return result;
+        return removed === "opening denied reply"
+          ? { kind: "unavailable", reason: "reply" }
+          : result;
       });
     }
     account.setPosition({
@@ -1239,7 +1248,7 @@ test.each(["root", "reply", "opening root", "opening reply"] as const)(
     });
     Object.defineProperty(channelPane, "clientHeight", {
       configurable: true,
-      value: 300,
+      value: removed === "hidden reply" ? 0 : 300,
     });
     await act(async () =>
       account.notifyChannelHistoryChanged(general, undefined, [

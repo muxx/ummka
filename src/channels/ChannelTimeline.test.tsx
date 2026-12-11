@@ -2611,6 +2611,33 @@ test.each([
   },
 );
 
+test("a reply permalink at the channel end still opens the bounded latest page", async () => {
+  const posts = Array.from({ length: 61 }, (_, i) =>
+    post(String(61 - i), 61 - i),
+  );
+  const load = vi.fn(async () => posts[0].id);
+  render(
+    <ChannelTimeline
+      {...base}
+      page={page(...posts)}
+      address={{ requestId: 1, anchorId: posts[30].id, threadContext: true }}
+      onLoadLatest={load}
+    />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 300 },
+  });
+  setTimelineScrollTop(pane, 50);
+  fireEvent.scroll(pane);
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    ),
+  );
+  expect(load).toHaveBeenCalledOnce();
+});
 test("the neutral jump focuses the latest row and hides at the end", () => {
   const load = vi.fn<(signal: AbortSignal) => Promise<string | null>>();
   render(
