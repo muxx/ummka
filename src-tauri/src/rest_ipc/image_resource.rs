@@ -316,15 +316,21 @@ pub(crate) fn serve<R: Runtime>(
         .inner()
         .clone();
     tauri::async_runtime::spawn(async move {
-        let (file, access) = match &grant.content {
-            Content::Raster(Raster::Attachment(request)) => (
-                owner.http.observe_file_image(&request.file_id),
-                owner.http.file_access(&request.file_id),
-            ),
-            _ => (None, None),
-        };
+        let mut file = None;
+        let mut access = None;
         let request = grant.lifetime.child_token();
         let work = async {
+            if let Content::Raster(Raster::Attachment(image)) = &grant.content {
+                // Capture the handoff after previous cleanup and before reading any bytes.
+                let start = owner
+                    .http
+                    .begin_file_read(&image.file_id, &request)
+                    .await
+                    .map_err(|_| StatusCode::FORBIDDEN)?;
+                let _current = start.publication_guard().ok_or(StatusCode::FORBIDDEN)?;
+                file = owner.http.observe_file_image(&image.file_id);
+                access = owner.http.file_access(&image.file_id);
+            }
             match &grant.content {
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
