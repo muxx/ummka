@@ -177,6 +177,35 @@ pub(crate) struct ImageRequest {
     pub(super) max_height: i32,
 }
 
+impl ImageRequest {
+    pub(super) async fn open(
+        &self,
+        http: &crate::rest::RestConnection,
+        cache: &crate::rest::original_cache::OriginalCache<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(std::fs::File, crate::sessions::file_observations::FileRead)>, ImageError>
+    {
+        let variant = self.variant.into();
+        match self.access {
+            Access::Cache => {
+                let read = http
+                    .begin_file_read(&self.file_id, cancel)
+                    .await
+                    .map_err(|cause| ImageError::Transport { cause })?;
+                Ok(cache
+                    .open_display_representation(&self.file_id, variant)
+                    .await?
+                    .map(|file| (file, read)))
+            }
+            Access::Obtain => Ok(Some(
+                cache
+                    .obtain_image_read(&self.file_id, variant, cancel)
+                    .await?,
+            )),
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn read_attachment_image<R: Runtime>(
     webview: Webview<R>,
@@ -248,27 +277,7 @@ pub(super) async fn representation<R: Runtime>(
         return Ok((Vec::new(), None));
     }
     let cache = http.original_cache(sessions).await?;
-    let variant = request.variant.into();
-    let cached = if matches!(request.access, Access::Cache) || initial.ready.is_some() {
-        let read = http
-            .begin_file_read(&request.file_id, cancel)
-            .await
-            .map_err(|cause| ImageError::Transport { cause })?;
-        cache
-            .open_display_representation(&request.file_id, variant)
-            .await?
-            .map(|file| (file, read))
-    } else {
-        None
-    };
-    let selected = match (cached, request.access) {
-        (None, Access::Obtain) => Some(
-            cache
-                .obtain_image_read(&request.file_id, variant, cancel)
-                .await?,
-        ),
-        (cached, _) => cached,
-    };
+    let selected = request.open(http, &cache, cancel).await?;
     let (file, delivery) = match selected {
         Some((file, read)) => {
             let _current = read.publication_guard().ok_or(ImageError::Closed)?;
