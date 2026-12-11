@@ -981,16 +981,27 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
             // WebKit can seek with an open-ended range. Both upstream blocks are cold.
             let start = 4 * BLOCK + 13;
             let player = reqwest::Client::builder().no_proxy().build().unwrap();
+            let (received, first_part) = tokio::sync::oneshot::channel();
             let seek = async {
-                let response = player.get(&_grant.url)
+                let mut response = player.get(&_grant.url)
                     .header(header::RANGE, format!("bytes={start}-")).send().await.unwrap();
                 assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
                 assert_eq!(response.headers()[header::CONTENT_RANGE], format!("bytes {start}-{}/{size}", size - 1));
                 assert_eq!(response.content_length(), Some(size - start));
-                response.bytes().await.unwrap()
+                let mut body = Vec::new();
+                while body.len() < (BLOCK - 13) as usize {
+                    body.extend_from_slice(&response.chunk().await.unwrap().expect("first upstream block"));
+                }
+                assert_eq!(body.len(), (BLOCK - 13) as usize);
+                received.send(()).unwrap();
+                while let Some(chunk) = response.chunk().await.unwrap() {
+                    body.extend_from_slice(&chunk);
+                }
+                body
             };
             let (body, ()) = tokio::join!(seek, async {
                 serve(4 * BLOCK, b'E').await;
+                first_part.await.unwrap();
                 serve(5 * BLOCK, b'Z').await;
             });
             assert_eq!(body.len() as u64, size - start);

@@ -81,6 +81,11 @@ fn empty() -> Body {
     Empty::new().map_err(|never| match never {}).boxed_unsync()
 }
 
+// A seek may start inside an upstream block. Send its remaining bytes before asking for the next block.
+fn block_end(start: u64, end: u64) -> u64 {
+    end.min(start.saturating_add(super::BLOCK - 1 - start % super::BLOCK))
+}
+
 fn validate_target<B>(request: &Request<B>, path: &str, authority: &str) -> Result<(), S> {
     let host = request
         .headers()
@@ -153,7 +158,7 @@ impl Player {
                 .unwrap());
         };
         // A regular GET may cover the whole movie. Feed GStreamer one bounded read at a time.
-        let first_end = end.min(start.saturating_add(super::BLOCK - 1));
+        let first_end = block_end(start, end);
         let first = self.read(start, first_end, head).await?;
         if !self.live() {
             return Err(S::FORBIDDEN);
@@ -169,7 +174,7 @@ impl Player {
                         let (bytes, next) = if let Some(bytes) = first {
                             (bytes, cursor)
                         } else if cursor <= end {
-                            let last = end.min(cursor.saturating_add(super::BLOCK - 1));
+                            let last = block_end(cursor, end);
                             let bytes = player
                                 .read(cursor, last, false)
                                 .await
