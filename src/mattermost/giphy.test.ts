@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
-import { readGifPage, readGifPreview } from "./giphy.ts";
+import { isGifId, readGifPage, readGifPreview } from "./giphy.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -73,4 +73,11 @@ test("labels preview bytes by their image signature", async () => {
     operation: 1,
     url: "https://media.giphy.com/a.gif",
   });
+});
+
+test("recognizes the GIPHY IDs the host accepts", () => {
+  for (const id of ["a", "xT4uQulxzV39haRFjG", "Z".repeat(64)])
+    expect(isGifId(id)).toBe(true);
+  for (const id of ["", "a-b", "a,b", "../x", "ид", "Z".repeat(65), 7, null])
+    expect(isGifId(id)).toBe(false);
 });

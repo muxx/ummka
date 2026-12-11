@@ -55,6 +55,11 @@ impl From<TransportError> for GiphyError {
     }
 }
 
+/// A GIPHY result ID: ASCII letters and digits, 1 to 64 bytes.
+pub(crate) fn is_gif_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
 /// A source of result pages. Each one shares the response checks and reduction.
 enum Source<'a> {
     Trending,
@@ -190,7 +195,7 @@ fn title(value: Option<&Value>) -> String {
 
 fn gif(item: &Value) -> Option<GiphyGif> {
     let id = item.get("id")?.as_str()?;
-    if !(1..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    if !is_gif_id(id) {
         return None;
     }
     let images = item.get("images")?;

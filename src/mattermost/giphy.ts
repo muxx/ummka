@@ -11,6 +11,11 @@ export type GifResult = {
 
 export type GifPage = { results: GifResult[]; nextOffset: number | null };
 
+/** A GIPHY ID as the host accepts it: 1 to 64 ASCII letters and digits. */
+export function isGifId(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9A-Za-z]{1,64}$/.test(id);
+}
+
 async function withOperation<T>(
   signal: AbortSignal,
   read: (operation: number) => Promise<T>,
