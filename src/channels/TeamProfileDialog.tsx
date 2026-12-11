@@ -190,21 +190,21 @@ export function TeamProfileDialog({
     const destination = focusAfterNavigation.current;
     if (!destination && !(resized && navigationFocused.current)) return;
     focusAfterNavigation.current = null;
-    const edit =
-      destination === "edit" &&
-      (active === "info"
-        ? titleInput.current
-        : accessFields.current?.querySelector<HTMLElement>(
-            "input:not(:disabled)",
-          ));
+    if (destination === "edit") {
+      const body = active === "info" ? fields.current : accessFields.current;
+      const edit = body?.querySelector<HTMLElement>("input:not(:disabled)");
+      if (body && edit) {
+        revealInForm(body, edit);
+        edit.focus({ preventScroll: true });
+        return;
+      }
+    }
     const target =
-      edit ||
       (compact && active
         ? backButton.current
         : nav.current?.querySelector<HTMLElement>(
             `[data-section="${active ?? returning.current}"]`,
-          )) ||
-      heading.current;
+          )) || heading.current;
     target?.focus({ preventScroll: true });
   });
   const hasEditor = editor !== null;

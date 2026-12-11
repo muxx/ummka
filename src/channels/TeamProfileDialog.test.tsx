@@ -173,7 +173,13 @@ test("saves each section separately and returns to a draft on Keep editing", asy
     screen.getByRole("dialog", { name: "Unsaved changes" }),
   );
   expect(confirm.getByText(/changes in “Access”/)).toBeTruthy();
+  const body = checkbox.closest<HTMLElement>(".create-channel-fields");
+  if (!body) throw new Error("Missing access scroll area");
+  body.getBoundingClientRect = () => new DOMRect(0, 68, 400, 90);
+  checkbox.getBoundingClientRect = () =>
+    new DOMRect(0, 250 - body.scrollTop, 13, 13);
   fireEvent.click(confirm.getByRole("button", { name: "Keep editing" }));
+  expect(checkbox.getBoundingClientRect().bottom).toBeLessThanOrEqual(158);
   expect(
     dialog.getByRole("tab", { name: "Access", selected: true }),
   ).toBeTruthy();
