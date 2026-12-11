@@ -138,7 +138,7 @@ export async function checkTeamSettingsSections() {
     const sheet = dialog.getBoundingClientRect();
     const action = save.getBoundingClientRect();
     if (
-      action.height < (isMobile ? 44 : 1) ||
+      action.height < (compact ? 44 : 1) ||
       action.top < sheet.top ||
       action.bottom > sheet.bottom
     )
@@ -183,7 +183,7 @@ export async function checkTeamSettingsSections() {
       const viewport = dialog.getBoundingClientRect();
       const bounds = check.getBoundingClientRect();
       if (
-        bounds.height < (isMobile ? 44 : 1) ||
+        bounds.height < (compact ? 44 : 1) ||
         bounds.top < viewport.top ||
         bounds.bottom >
           viewport.bottom -

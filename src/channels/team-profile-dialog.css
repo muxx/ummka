@@ -50,6 +50,9 @@
 .team-profile-panel > footer > .form-action {
   min-inline-size: 92px;
 }
+.team-profile-layout[data-compact] .team-profile-panel > footer > .form-action {
+  min-block-size: 44px;
+}
 .team-profile-dialog[data-platform="android"][data-presentation="screen"] {
   --window-dialog-safe-bottom: var(
     --android-navigation-bottom,

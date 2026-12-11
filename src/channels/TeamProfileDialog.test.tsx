@@ -526,6 +526,36 @@ test.each([
   },
 );
 
+test("keeps the invitation in view when the background membership read fails", async () => {
+  let failRead!: (error: Error) => void;
+  const reading = new Promise<never>((_, reject) => {
+    failRead = reject;
+  });
+  const access = {
+    readTeamAccess: vi.fn().mockReturnValue(reading),
+    patchTeamAccess: vi.fn(),
+  };
+  const url = "https://chat.example.test/invite/before";
+  const inviteRotation = {
+    readTeamInviteLink: vi.fn().mockResolvedValue(url),
+    regenerateTeamInviteLink: vi.fn(),
+  };
+  const { account, open } = show({ access, inviteRotation, compact: true });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const settings = dialog.section("Access");
+  const invitation = await settings.findByText(url);
+  const body = invitation.closest<HTMLElement>(".create-channel-fields");
+  if (!body) throw new Error("Missing access scroll area");
+  body.getBoundingClientRect = () => new DOMRect(0, 68, 400, 90);
+  const feedback = within(body).getByText("Reading access settings…");
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 240 - body.scrollTop, 400, 44);
+  failRead(new Error("Cannot read membership"));
+  await settings.findByText("Couldn’t read access settings.");
+  expect(body.scrollTop).toBe(0);
+});
+
 test("reports an unconfirmed closure when a new team policy keeps membership open", async () => {
   const access = {
     readTeamAccess: vi

@@ -77,6 +77,7 @@ export function TeamAccessSettings({
   const text = teamAccessSettingsCopy[language];
   const id = useId();
   const request = useRef<AbortController | null>(null);
+  const revealResult = useRef(false);
   const primary = useRef<HTMLButtonElement>(null);
   const domainInput = useRef<HTMLInputElement>(null);
   const domainHint = useRef<HTMLElement>(null);
@@ -158,6 +159,7 @@ export function TeamAccessSettings({
     } finally {
       if (request.current === active) request.current = null;
       if (!signal.aborted) {
+        revealResult.current = manual;
         setWorking(undefined);
         if (manual) {
           onWorking(false);
@@ -230,8 +232,10 @@ export function TeamAccessSettings({
     const field = domainInput.current;
     const hint = domainIssue ? domainHint.current : null;
     const notice = status ? feedback.current : null;
+    const shouldReveal = revealResult.current || pending;
+    revealResult.current = false;
     if (hint && field) revealInForm(body, hint, field);
-    else if (notice) revealInForm(body, notice);
+    else if (notice && shouldReveal) revealInForm(body, notice);
     const resize = new ResizeObserver(() => {
       const focused = body.ownerDocument.activeElement;
       if (focused instanceof HTMLElement && body.contains(focused))
