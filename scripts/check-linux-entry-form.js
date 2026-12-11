@@ -385,10 +385,15 @@ switch (ARGV[1]) {
       [Gtk.TargetEntry.new("text/uri-list", 0, 1)],
       Gdk.DragAction.COPY,
     );
+    const [mode, marker, ...paths] = ARGV.slice(2);
     button.connect("drag-data-get", (_widget, _context, selection) => {
+      if (mode === "slow") GLib.usleep(900_000);
       selection.set_uris(
-        ARGV.slice(2).map((path) => Gio.File.new_for_path(path).get_uri()),
+        mode === "web"
+          ? ["https://example.test/guide"]
+          : paths.map((path) => Gio.File.new_for_path(path).get_uri()),
       );
+      GLib.file_set_contents(marker, "delivered");
     });
     window.move(15, 75);
     window.show_all();
@@ -435,51 +440,100 @@ switch (ARGV[1]) {
     const paths = names.map((name) => `${directory}/${name}`);
     for (const path of paths)
       GLib.file_set_contents(path, "Selected from the test desktop.");
-    const source = Gio.Subprocess.new(
-      ["gjs", imports.system.programPath, "0", "file-source", ...paths],
-      Gio.SubprocessFlags.NONE,
-    );
-    try {
-      const search = Gio.Subprocess.new(
+    const marker = directory + "/selection";
+    const drag = (mode, files) => {
+      const source = Gio.Subprocess.new(
         [
-          "xdotool",
-          "search",
-          "--sync",
-          "--onlyvisible",
-          "--pid",
-          source.get_identifier(),
-          "--name",
-          "^Test file selection$",
+          "gjs",
+          imports.system.programPath,
+          "0",
+          "file-source",
+          mode,
+          marker,
+          ...files,
         ],
-        Gio.SubprocessFlags.STDOUT_PIPE,
+        Gio.SubprocessFlags.NONE,
       );
-      const [, id] = search.communicate_utf8(null, null);
-      const rect = field.get_extents(Atspi.CoordType.SCREEN);
-      const x = String(rect.x + Math.floor(rect.width / 2));
-      const y = String(rect.y + Math.floor(rect.height / 2));
-      run(
-        "mousemove",
-        "--window",
-        id.trim(),
-        "60",
-        "30",
-        "mousedown",
-        "1",
-        "mousemove",
-        "--window",
-        id.trim(),
-        "85",
-        "30",
-        "sleep",
-        "0.15",
-        "mousemove",
-        x,
-        y,
-        "sleep",
-        "0.15",
-        "mouseup",
-        "1",
-      );
+      try {
+        const search = Gio.Subprocess.new(
+          [
+            "xdotool",
+            "search",
+            "--sync",
+            "--onlyvisible",
+            "--pid",
+            source.get_identifier(),
+            "--name",
+            "^Test file selection$",
+          ],
+          Gio.SubprocessFlags.STDOUT_PIPE,
+        );
+        const [, id] = search.communicate_utf8(null, null);
+        const rect = field.get_extents(Atspi.CoordType.SCREEN);
+        const x = String(rect.x + Math.floor(rect.width / 2));
+        const y = String(rect.y + Math.floor(rect.height / 2));
+        run(
+          "mousemove",
+          "--window",
+          id.trim(),
+          "60",
+          "30",
+          "mousedown",
+          "1",
+          "mousemove",
+          "--window",
+          id.trim(),
+          "85",
+          "30",
+          "sleep",
+          "0.15",
+          "mousemove",
+          x,
+          y,
+          "sleep",
+          mode === "slow" ? "0.05" : "0.25",
+        );
+        if (mode === "web") {
+          waitFor(
+            () => GLib.file_test(marker, GLib.FileTest.EXISTS),
+            "classification of the link before release",
+          );
+        }
+        run("mouseup", "1");
+        waitFor(
+          () => GLib.file_test(marker, GLib.FileTest.EXISTS),
+          "the drag source selection",
+        );
+      } finally {
+        source.force_exit();
+        source.wait(null);
+        GLib.unlink(marker);
+      }
+    };
+    try {
+      if (other) {
+        const unexpected = directory + "/discarded.txt";
+        GLib.file_set_contents(
+          unexpected,
+          "Only accepted if release waits for the source.",
+        );
+        try {
+          drag("web", []);
+          drag("slow", [unexpected]);
+          if (
+            find(
+              field.get_application(),
+              (node) => node.get_name() === "Remove discarded.txt",
+            )
+          )
+            throw new Error(
+              "A selection received after release attached a file",
+            );
+        } finally {
+          GLib.unlink(unexpected);
+        }
+      }
+      drag("files", paths);
       for (const name of names) {
         const remove = (node) =>
           node.get_role() === Atspi.Role.PUSH_BUTTON &&
@@ -515,8 +569,6 @@ switch (ARGV[1]) {
       )
         throw new Error("Dropping files replaced the draft");
     } finally {
-      source.force_exit();
-      source.wait(null);
       for (const path of paths) GLib.unlink(path);
       GLib.rmdir(directory);
     }

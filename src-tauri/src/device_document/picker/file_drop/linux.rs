@@ -1,9 +1,15 @@
 //! GTK supplies widget-local logical coordinates and local file URIs from the desktop.
-use super::{FileDrop, Gesture, Update, emit};
+use super::{FileDrop, emit};
 use gtk::{gdk, glib, prelude::*};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use tauri::{Manager, Runtime, WebviewWindow};
-use uuid::Uuid;
+// GTK may send drag-leave immediately before drag-drop on the same context.
+struct Offer {
+    context: glib::WeakRef<gdk::DragContext>,
+    position: Option<(i32, i32)>,
+    // None until the source answers. An empty list means it did not offer local files.
+    files: Option<Vec<PathBuf>>,
+}
 
 fn local_path(uri: &str) -> Option<PathBuf> {
     let (path, host) = glib::filename_from_uri(uri).ok()?;
@@ -19,59 +25,91 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
         let accepts = move |ctx: &gdk::DragContext| {
             ctx.actions().contains(gdk::DragAction::COPY) && ctx.list_targets().contains(&uri_list)
         };
+        let offer: Rc<RefCell<Option<Offer>>> = Rc::default();
+        let motion = offer.clone();
         let hover_app = app.clone();
-        view.connect_drag_motion(move |_, ctx, x, y, time| {
+        view.connect_drag_motion(move |widget, ctx, x, y, time| {
             if !accepts(ctx) {
                 return false;
             }
-            ctx.drag_status(gdk::DragAction::COPY, time);
-            emit(
-                &hover_app,
-                hover_app.state::<FileDrop>().hover(x.into(), y.into()),
-            );
+            let mut active = motion.borrow_mut();
+            if let Some(current) = active.as_mut()
+                && current.context.upgrade().as_ref() == Some(ctx)
+            {
+                current.position = Some((x, y));
+                if let Some(paths) = &current.files {
+                    if paths.is_empty() {
+                        return false;
+                    }
+                    ctx.drag_status(gdk::DragAction::COPY, time);
+                    emit(
+                        &hover_app,
+                        hover_app.state::<FileDrop>().hover(x.into(), y.into()),
+                    );
+                }
+                return true;
+            }
+            *active = Some(Offer {
+                context: ctx.downgrade(),
+                position: Some((x, y)),
+                files: None,
+            });
+            drop(active);
+            widget.drag_get_data(ctx, &uri_list, time);
             true
         });
         let leave_app = app.clone();
-        view.connect_drag_leave(move |_, _, _| {
+        let leaving = offer.clone();
+        view.connect_drag_leave(move |_, ctx, _| {
+            if let Some(current) = leaving.borrow_mut().as_mut()
+                && current.context.upgrade().as_ref() == Some(ctx)
+            {
+                current.position = None;
+            }
             emit(&leave_app, leave_app.state::<FileDrop>().leave());
         });
-        let pending = Rc::new(RefCell::new(None));
-        let waiting = pending.clone();
+        let dropped = offer.clone();
         let drop_app = app.clone();
-        view.connect_drag_drop(move |widget, ctx, x, y, time| {
-            if !accepts(ctx) {
+        view.connect_drag_drop(move |_, ctx, x, y, time| {
+            let paths = dropped
+                .borrow_mut()
+                .take_if(|offer| offer.context.upgrade().as_ref() == Some(ctx))
+                .and_then(|offer| offer.files);
+            let Some(paths) = paths.filter(|paths| !paths.is_empty()) else {
                 return false;
-            }
-            let id = Uuid::new_v4();
-            *drop_app.state::<FileDrop>().0.lock().unwrap() = Gesture::Receiving(id);
-            waiting.replace(Some((ctx.clone(), id, x, y)));
-            widget.drag_get_data(ctx, &uri_list, time);
+            };
+            let state = drop_app.state::<FileDrop>();
+            let update = FileDrop::drop_at(&mut state.0.lock().unwrap(), paths, x.into(), y.into());
+            emit(&drop_app, update);
+            ctx.drag_finish(true, false, time);
             true
         });
         view.connect_drag_data_received(move |widget, ctx, _, _, data, _, time| {
             if data.target() != uri_list {
                 return;
             }
-            let Some((_, id, x, y)) = pending.borrow_mut().take_if(|(source, ..)| source == ctx)
-            else {
+            let mut active = offer.borrow_mut();
+            let Some(current) = active.as_mut().filter(|offer| {
+                offer.context.upgrade().as_ref() == Some(ctx) && offer.files.is_none()
+            }) else {
                 return;
             };
             widget.stop_signal_emission_by_name("drag-data-received");
-            let paths = data
+            let files = data
                 .uris()
                 .iter()
                 .map(|uri| local_path(uri))
-                .collect::<Option<Vec<_>>>();
-            let state = app.state::<FileDrop>();
-            let mut gesture = state.0.lock().unwrap();
-            let update =
-                matches!(*gesture, Gesture::Receiving(waiting) if id == waiting).then(|| {
-                    FileDrop::drop_at(&mut gesture, paths.unwrap_or_default(), x.into(), y.into())
-                });
-            drop(gesture);
-            ctx.drag_finish(matches!(update, Some(Update::Drop { .. })), false, time);
-            if let Some(update) = update {
-                emit(&app, update);
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default();
+            let accepted = !files.is_empty();
+            current.files = Some(files);
+            if let Some((x, y)) = current.position {
+                if accepted {
+                    ctx.drag_status(gdk::DragAction::COPY, time);
+                    emit(&app, app.state::<FileDrop>().hover(x.into(), y.into()));
+                } else {
+                    ctx.drag_status(gdk::DragAction::empty(), time);
+                }
             }
         });
     })

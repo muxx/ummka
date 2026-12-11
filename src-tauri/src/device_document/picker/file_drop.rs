@@ -22,8 +22,6 @@ enum Gesture {
     #[default]
     Idle,
     Hovering,
-    #[cfg(target_os = "linux")]
-    Receiving(Uuid),
     Dropped {
         id: Uuid,
         at: Instant,
