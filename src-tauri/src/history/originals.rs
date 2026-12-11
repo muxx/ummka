@@ -286,19 +286,10 @@ impl AccountHistory {
         self.with_originals(|paths, _| Ok(fs::remove_file(paths.ready(id))?))
     }
 
-    #[cfg(test)]
     pub(crate) fn start_original(&mut self, key: &str) -> Result<OriginalStart, OriginalError> {
-        self.start_representation(key, false)
-    }
-
-    pub(crate) fn start_representation(
-        &mut self,
-        key: &str,
-        refresh: bool,
-    ) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(key);
-            if !refresh && let Some(file) = cached(&ready)? {
+            if let Some(file) = cached(&ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
             // Only an original's next publication can invalidate its old viewer URL.

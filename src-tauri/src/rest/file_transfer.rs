@@ -85,7 +85,7 @@ pub enum FileTransferError {
 }
 
 pub(super) enum TransferEvent {
-    Refused,
+    Refused(tokio_util::sync::DropGuard),
     Progress(u64, Option<u64>),
 }
 
@@ -130,11 +130,12 @@ impl RestConnection {
         let mut cleanup = None;
         let result = self
             .write_observed_attachment(id, representation, destination, cancel, None, |event| {
-                if let TransferEvent::Refused = event {
+                if let TransferEvent::Refused(cleaned) = event {
                     let session = account.clone();
                     let id = id.to_owned();
                     cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
-                        session.image_deliveries.withdraw(&id)
+                        session.image_deliveries.withdraw(&id);
+                        drop(cleaned);
                     }));
                 }
             })
@@ -144,7 +145,11 @@ impl RestConnection {
                 .await
                 .map_err(|_| TransportError::OperationInterrupted)?;
         }
-        result
+        let (file, bytes, started) = result?;
+        if bytes > 0 && !account.file_observations.publish(id, started, None) {
+            return Err(TransportError::OperationInterrupted.into());
+        }
+        Ok((file, bytes))
     }
 
     pub(super) async fn write_observed_attachment<W: AsyncWrite + Unpin>(
@@ -155,7 +160,7 @@ impl RestConnection {
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
         mut observe: impl FnMut(TransferEvent),
-    ) -> Result<(W, u64), FileTransferError> {
+    ) -> Result<(W, u64, u64), FileTransferError> {
         let account = self
             .account
             .as_ref()
@@ -172,17 +177,10 @@ impl RestConnection {
                         let started = account.file_observations.begin(id);
                         let response = self.http.send(request).await?;
                         if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
-                            && account.file_observations.confirm(id, started, true)
-                        {
-                            observe(TransferEvent::Refused);
+                            && let Some(cleaned) = account.file_observations.refuse(id, started) {
+                            observe(TransferEvent::Refused(cleaned));
                         }
-                        let result = write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await;
-                        if result.as_ref().is_ok_and(|(_, bytes)| *bytes > 0)
-                            && !account.file_observations.confirm(id, started, false)
-                        {
-                            return Err(TransportError::OperationInterrupted.into());
-                        }
-                        result
+                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await.map(|(file, bytes)| (file, bytes, started))
                     } => Ok(result),
                 }
             })

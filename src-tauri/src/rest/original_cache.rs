@@ -144,12 +144,21 @@ impl<'a> OriginalCache<'a> {
         if let Some(file) = self.open_representation(file_id, representation).await? {
             return Ok(Some((representation, file)));
         }
-        if representation == FileRepresentation::Preview {
-            let thumb = FileRepresentation::Thumbnail;
+        let fresh = self
+            .connection
+            .file_access(file_id)
+            .and_then(|state| state.borrow().ready);
+        let source = fresh
+            .filter(|source| *source != representation)
+            .or_else(|| {
+                (representation == FileRepresentation::Preview)
+                    .then_some(FileRepresentation::Thumbnail)
+            });
+        if let Some(source) = source {
             return Ok(self
-                .open_representation(file_id, thumb)
+                .open_representation(file_id, source)
                 .await?
-                .map(|file| (thumb, file)));
+                .map(|file| (source, file)));
         }
         Ok(None)
     }
@@ -262,10 +271,15 @@ impl<'a> OriginalCache<'a> {
             },
         };
         active(&owner, cancel)?;
-        let access = session.file_observations.subscribe(file_id);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
+            _ = owner.cancelled() => return Err(OriginalError::Cancelled),
+            _ = session.file_observations.after_cleanup(file_id) => {}
+        }
         let start = self
             .local(move |history| {
-                let mut start = history.start_representation(&key, access.borrow().denied)?;
+                let mut start = history.start_original(&key)?;
                 if let OriginalStart::Write(attempt, _) = &mut start {
                     attempt.transfer_turn = Some(turn);
                 }
@@ -288,7 +302,7 @@ impl<'a> OriginalCache<'a> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let (file, _) = self
+        let (file, bytes, started) = self
             .write_to(
                 file_id,
                 representation,
@@ -300,8 +314,17 @@ impl<'a> OriginalCache<'a> {
             .await?;
         file.sync_all().await?;
         let cancel = cancel.clone();
-        self.local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
-            .await
+        let ready = self
+            .local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
+            .await?;
+        if bytes > 0
+            && !session
+                .file_observations
+                .publish(file_id, started, Some(representation))
+        {
+            return Err(OriginalError::Cancelled);
+        }
+        Ok(ready)
     }
 
     /// Final export publication reuses this opened history and its account generation.
@@ -317,7 +340,7 @@ impl<'a> OriginalCache<'a> {
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
         mut progress: impl FnMut(u64, Option<u64>),
-    ) -> Result<(W, u64), OriginalError> {
+    ) -> Result<(W, u64, u64), OriginalError> {
         let session = self
             .connection
             .account
@@ -334,12 +357,13 @@ impl<'a> OriginalCache<'a> {
                 max_bytes,
                 |event| match event {
                     TransferEvent::Progress(written, expected) => progress(written, expected),
-                    TransferEvent::Refused => {
+                    TransferEvent::Refused(cleaned) => {
                         let session = session.clone();
                         let history = self.history.clone();
                         let id = id.to_owned();
                         // The status owns this work even if its body or the viewer is cancelled.
                         cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
+                            let _finished = cleaned;
                             session.image_deliveries.withdraw_with(&id, || {
                                 let keys = [
                                     cache_key(&id, FileRepresentation::Thumbnail)?,

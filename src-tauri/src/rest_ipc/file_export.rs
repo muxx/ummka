@@ -253,7 +253,7 @@ async fn save_with_picker<R: Runtime>(
             }
             Some(input.into_std().await)
         } else {
-            cache
+            let (_, bytes, started) = cache
                 .write_to(
                     &request.file,
                     FileRepresentation::Original,
@@ -263,6 +263,9 @@ async fn save_with_picker<R: Runtime>(
                     |_, _| {},
                 )
                 .await?;
+            if bytes > 0 && !account.http.publish_file_bytes(&request.file, started) {
+                return Ok(SaveResult::Cancelled);
+            }
             None
         };
         let mut history = cache.into_history().await;

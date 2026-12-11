@@ -325,3 +325,33 @@ fn a_staged_export_checks_its_generation_and_the_same_ready_file_before_publicat
     );
     assert_eq!(std::fs::read(&output).unwrap(), b"new destination");
 }
+
+#[test]
+fn replacing_a_files_renditions_leaves_other_files_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = history(dir.path(), &account(URL));
+    let variants = ["thumbnail:photo".to_owned(), "preview:photo".to_owned()];
+    for key in ["thumbnail:photo", "preview:photo", "thumbnail:cover"] {
+        let attempt = write(&mut store, key, b"initial");
+        store.publish_original(attempt, || Ok(())).unwrap();
+    }
+    store.withdraw_representations(&variants).unwrap();
+    for key in &variants {
+        assert!(store.open_original(key).unwrap().is_none());
+    }
+    let refreshed = write(&mut store, &variants[1], b"new preview");
+    store.publish_original(refreshed, || Ok(())).unwrap();
+    for (key, expected) in [
+        ("preview:photo", "new preview"),
+        ("thumbnail:cover", "initial"),
+    ] {
+        let mut contents = String::new();
+        store
+            .open_original(key)
+            .unwrap()
+            .unwrap()
+            .read_to_string(&mut contents)
+            .unwrap();
+        assert_eq!(contents, expected);
+    }
+}
