@@ -326,18 +326,25 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, pendingAddress, unavailable, access, signal } =
-    useImageAddress(
-      window &&
-        (workspace === undefined
-          ? window.connection.canReadImagePreviews
-          : window.connection.draftImageFormats.length)
-        ? window.connection.imageSources
-        : undefined,
-      source,
-      window?.connection.lifetime,
-      Boolean(onPresent),
-    );
+  const {
+    target,
+    address,
+    pendingAddress,
+    unavailable,
+    access,
+    signal,
+    superseded,
+  } = useImageAddress(
+    window &&
+      (workspace === undefined
+        ? window.connection.canReadImagePreviews
+        : window.connection.draftImageFormats.length)
+      ? window.connection.imageSources
+      : undefined,
+    source,
+    window?.connection.lifetime,
+    Boolean(onPresent),
+  );
   const [failed, setFailed] = useState<{
     source: typeof source;
     url: string;
@@ -415,6 +422,7 @@ function FileImage({
                     setPaintedUrl(url);
                 }}
                 onError={() => {
+                  if (superseded) return;
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
                   setFailed({ source, url });
@@ -681,13 +689,16 @@ export function AttachmentPreview({
     waitForContent &&
     selection === window.selected &&
     opening === "pending" &&
-    !displayed &&
-    status === "loading";
+    ((!displayed && status === "loading") || picture);
   const expireOpening = useEffectEvent(() => {
+    if (picture) {
+      setOpening("failed");
+      return;
+    }
     descriptorRequest.current?.abort();
     setState({ kind: "failure" });
   });
-  // Keep the same budget as the file list moves from lookup to video metadata.
+  // The Files deadline includes metadata lookup and the first presentable frame.
   useEffect(() => {
     if (!waitingForFile) return;
     const timer = setTimeout(
@@ -928,6 +939,7 @@ export function AttachmentPreview({
             type="button"
             onClick={() => {
               selection.button.focus({ preventScroll: true });
+              setOpeningDeadline(Date.now() + MEDIA_OPEN_TIMEOUT_MS);
               setOpening("pending");
             }}
           >

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -949,7 +950,8 @@ async function pendingPreviewRecovery(
   if (when !== "before initial reply") {
     expect(granted.isConnected).toBe(true);
     expect(granted.hidden).toBe(true);
-    fireEvent.load(granted);
+    if (when === "after grant") fireEvent.error(granted);
+    else fireEvent.load(granted);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(first?.aborted).toBe(false);
     await publish(false);
@@ -970,6 +972,144 @@ async function pendingPreviewRecovery(
   );
   expect(previewAccess).toEqual([...mounted, "obtain"]);
 }
+
+test("the Files photo opening deadline offers a fresh retry after a stale load", async () => {
+  const life = new AbortController().signal;
+  const address = {
+    url: "ummka-image://localhost/deadline-photo",
+    result: async () => null,
+  };
+  let snapshot = { revision: 0, denied: false, recovery: 0 };
+  const listeners = new Set<() => void>();
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: b })}
+      connection={{
+        lifetime: life,
+        readPostFiles: vi.fn(),
+        observeOriginal: vi.fn(),
+        canReadImagePreviews: true,
+        draftImageFormats: pictureFormats,
+        canInferPublishedImagePreview: true,
+        canReadPdf: true,
+        openCachedPdf: vi.fn(),
+        imageSources: {
+          peek: () => address,
+          acquire: async () => address,
+          fileAccess: () => ({
+            getSnapshot: () => snapshot,
+            subscribe: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+          }),
+        },
+      }}
+    />,
+  );
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: /Open attachment sky.png/ }),
+      ),
+    );
+    const photo = document.querySelector("dialog .file-image-preview img");
+    if (!photo) throw new Error("Missing pending photo");
+    await act(async () => {
+      snapshot = { revision: 2, denied: true, recovery: 0 };
+      for (const listener of listeners) listener();
+    });
+    fireEvent.load(photo);
+    await act(() => vi.advanceTimersByTimeAsync(29_999));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Try again" })),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    const retry = document.querySelector(
+      "dialog .file-image-preview img[hidden]",
+    );
+    if (!retry) throw new Error("Missing fresh photo attempt");
+    fireEvent.error(retry);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("a pending channel photo remains hidden in the timeline layout", async () => {
+  const url = {
+    url: "ummka-image://localhost/picture",
+    result: async () => null,
+  };
+  let snapshot = { revision: 0, denied: false, recovery: 0 };
+  const listeners = new Set<() => void>();
+  const styles = ["published-attachments.css", "media-viewer.css"].map((name) =>
+    readFileSync(new URL(name, import.meta.url), "utf8"),
+  );
+  render(<style>{styles.join("\n")}</style>);
+  setup(
+    [
+      message({
+        files: [
+          {
+            id: a,
+            name: "sky.png",
+            mimeType: "image/png",
+            hasPreviewImage: true,
+          },
+        ],
+      }),
+    ],
+    "en",
+    true,
+    {
+      lifetime: new AbortController().signal,
+      observeOriginal: vi.fn(),
+      canReadImagePreviews: true,
+      draftImageFormats: pictureFormats,
+      canInferPublishedImagePreview: true,
+      canReadPdf: true,
+      openCachedPdf: vi.fn(),
+      imageSources: {
+        peek: () => url,
+        acquire: async () => url,
+        fileAccess: () => ({
+          getSnapshot: () => snapshot,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        }),
+      },
+    },
+  );
+  const button = screen.getByRole("button", {
+    name: /Open attachment sky.png/,
+  });
+  const img = await waitFor(() => {
+    const photo = button.querySelector("img");
+    if (!photo) throw new Error("Missing photo");
+    return photo;
+  });
+  expect(getComputedStyle(img).display).toBe("block");
+  await act(async () => {
+    snapshot = { revision: 2, denied: true, recovery: 0 };
+    for (const listener of listeners) listener();
+  });
+  fireEvent.load(img);
+  expect(img.hidden).toBe(true);
+  expect(getComputedStyle(img).display).toBe("none");
+});
 
 test("opening an offline image in channel Files reads the cached preview", async () => {
   const address = {
