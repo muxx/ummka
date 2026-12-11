@@ -2543,7 +2543,7 @@ test("video opening shares a deadline with the signed post refresh and retains s
     if (command === "prepare_message_media") return ++operation;
     if (command === "open_message_video") {
       if (refresh) throw { refreshPost: channel };
-      return { path: "video-path", local: true };
+      return { url: "http://127.0.0.1:12345/video-path", local: true };
     }
     if (command === "begin_channel_history_load") return 12;
   });
@@ -2577,7 +2577,10 @@ test("video opening shares a deadline with the signed post refresh and retains s
       operation: 1,
     });
     refresh = false;
-    await expect(open()).resolves.toMatchObject({ local: true });
+    await expect(open()).resolves.toMatchObject({
+      url: "http://127.0.0.1:12345/video-path",
+      local: true,
+    });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(ipc).not.toHaveBeenCalledWith("close_message_media", {
       rid: 9,

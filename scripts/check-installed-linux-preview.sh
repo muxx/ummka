@@ -2,6 +2,7 @@
 # Run in a disposable D-Bus and X11 session after installing the package.
 set -eu
 
+profile_id=${1:-io.github.muxx.ummka.dev}
 fixture=$(mktemp -d)
 cleanup() {
     for pid in ${standalone_pid:-} ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
@@ -96,7 +97,7 @@ test "$(visible_windows | wc -l)" -eq 2
 echo "Both profile launchers restored their original windows."
 
 # Preserve an ordinary launch when the previous owner exits during the handoff.
-profile_id=$(node -p "require('./src-tauri/tauri.conf.json').identifier")
+test -d "$XDG_DATA_HOME/$profile_id"
 closing="$fixture/closing"
 mkdir -p "$closing/$profile_id"
 key=$(printf %s "$(realpath "$closing/$profile_id")" | sha256sum | cut -d' ' -f1)

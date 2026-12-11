@@ -2699,7 +2699,7 @@ export async function openAccountRestConnection(
             active.throwIfAborted();
             clearTimeout(timer);
             try {
-              return await invoke<{ path: string; local: boolean }>(
+              return await invoke<{ url: string; local: boolean }>(
                 "open_message_video",
                 {
                   ...lease.owner,
@@ -2724,10 +2724,7 @@ export async function openAccountRestConnection(
         );
         active.throwIfAborted();
         return {
-          url:
-            (isAndroid
-              ? "http://ummka-video.localhost/"
-              : "ummka-video://localhost/") + grant.path,
+          url: grant.url,
           local: grant.local,
           failure: async (expired = false) => {
             const status = await lease.close();
