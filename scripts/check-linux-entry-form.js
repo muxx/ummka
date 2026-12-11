@@ -490,7 +490,7 @@ switch (ARGV[1]) {
       neighbor.get_name() === "Next file" ? "Previous file" : "Next file";
     if (!neighbor.do_action(0))
       throw new Error("Cannot open the adjacent photo");
-    control(Atspi.Role.DIALOG, "panels.jpg");
+    control(Atspi.Role.DIALOG, "video-neighbor.jpg");
     if (!control(Atspi.Role.PUSH_BUTTON, back).do_action(0))
       throw new Error("Cannot return to the movie");
     control(Atspi.Role.COMBO_BOX, "Playback speed");

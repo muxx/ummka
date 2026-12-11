@@ -89,7 +89,8 @@ compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mat
 as_preview post create preview:dev-test-group --message "Gallery check" --file /tmp/panorama.png --file /tmp/panels.jpg
 photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Gallery check').id")
 compose cp "$PWD/scripts/native-http/fixtures/video-seek.mp4" mattermost:/tmp/clip.mp4
-as_preview post create preview:dev-test-group --message "Video playback check" --file /tmp/clip.mp4 --file /tmp/panels.jpg
+compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/video-neighbor.jpg
+as_preview post create preview:dev-test-group --message "Video playback check" --file /tmp/clip.mp4 --file /tmp/video-neighbor.jpg
 video_post=$(as_preview post list preview:dev-test-group --number 5 --json | jq -er '.[] | select(.message == "Video playback check") | .id')
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
