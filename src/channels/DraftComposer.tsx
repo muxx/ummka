@@ -518,6 +518,7 @@ function DraftField({
     attach: (images) => chooseFiles({ images }),
     unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,
+    lastSubmission: editor.lastSubmission,
     message: state.message,
     change: changeMessage,
     emojiAccount,

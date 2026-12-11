@@ -199,65 +199,81 @@ const field = () =>
     name: "Написать сообщение…",
   });
 
-test("Enter keeps the current draft while the Linux clipboard read is pending", async () => {
-  const linux = vi
-    .spyOn(platform, "targetPlatform", "get")
-    .mockReturnValue("linux");
-  const read = vi.spyOn(clipboard, "readClipboardPaste");
-  const realTools = composerTools.useComposerTools;
-  // jsdom cannot dispatch a trusted browser event. Keep the actual composer and clipboard path.
-  const tools = vi
-    .spyOn(composerTools, "useComposerTools")
-    .mockImplementation((props) => {
-      const current = realTools(props);
-      return {
-        ...current,
-        paste: (event) =>
-          current.paste({
-            ...event,
-            nativeEvent: { ...event.nativeEvent, isTrusted: true },
-            preventDefault: () => event.preventDefault(),
+test.each(["same draft", "sent in another window"])(
+  "Enter waits for Linux paste and attaches only to the same draft: %s",
+  async (scenario) => {
+    const linux = vi
+      .spyOn(platform, "targetPlatform", "get")
+      .mockReturnValue("linux");
+    const read = vi.spyOn(clipboard, "readClipboardPaste");
+    const attach = vi.fn();
+    const realTools = composerTools.useComposerTools;
+    // jsdom cannot dispatch a trusted browser event. Keep the actual composer and clipboard path.
+    const tools = vi
+      .spyOn(composerTools, "useComposerTools")
+      .mockImplementation((props) => {
+        const current = realTools({ ...props, attach });
+        return {
+          ...current,
+          paste: (event) =>
+            current.paste({
+              ...event,
+              nativeEvent: { ...event.nativeEvent, isTrusted: true },
+              preventDefault: () => event.preventDefault(),
+            }),
+        };
+      });
+    try {
+      let finish!: (
+        value: Awaited<ReturnType<typeof clipboard.readClipboardPaste>>,
+      ) => void;
+      read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
           }),
-      };
-    });
-  try {
-    let finish!: (
-      value: Awaited<ReturnType<typeof clipboard.readClipboardPaste>>,
-    ) => void;
-    read.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
+      );
+      const { connection, rows } = storage();
+      rows.set("A/", { message: "Ready to send", revision: "1" });
+      const props = inputs(connection);
+      render(<DraftComposer {...props} online />);
+      const message = await field();
+      message.focus();
+      fireEvent.paste(message, { clipboardData: { types: [] } });
+      expect(read).toHaveBeenCalledOnce();
+      fireEvent.keyDown(message, { key: "Enter" });
+      expect(message.value).toBe("Ready to send");
+      expect(props.sendContext.route).not.toHaveBeenCalled();
+      const send = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Отправить сообщение",
+      });
+      expect(send.disabled).toBe(true);
+      if (scenario === "sent in another window") {
+        rows.set("A/", {
+          message: "",
+          revision: "sent",
+          clearedBySubmission: true,
+        });
+        fireEvent(window, new Event("focus"));
+        await waitFor(() => expect(message.value).toBe(""));
+        fireEvent.change(message, { target: { value: "Next draft" } });
+        await waitFor(() => expect(send.disabled).toBe(false));
+      }
+      await act(async () =>
+        finish({
+          images: [new File(["png"], "photo.png", { type: "image/png" })],
         }),
-    );
-    const { connection, rows } = storage();
-    rows.set("A/", { message: "Ready to send", revision: "1" });
-    const props = inputs(connection);
-    render(<DraftComposer {...props} online />);
-    const message = await field();
-    message.focus();
-    fireEvent.paste(message, { clipboardData: { types: [] } });
-    expect(read).toHaveBeenCalledOnce();
-    fireEvent.keyDown(message, { key: "Enter" });
-    expect(message.value).toBe("Ready to send");
-    expect(props.sendContext.route).not.toHaveBeenCalled();
-    const send = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Отправить сообщение",
-    });
-    expect(send.disabled).toBe(true);
-    await act(async () =>
-      finish({
-        images: [new File(["png"], "photo.png", { type: "image/png" })],
-      }),
-    );
-    expect(send.disabled).toBe(false);
-    expect(connection.submitDraft).not.toHaveBeenCalled();
-  } finally {
-    tools.mockRestore();
-    read.mockRestore();
-    linux.mockRestore();
-  }
-});
+      );
+      expect(attach).toHaveBeenCalledTimes(scenario === "same draft" ? 1 : 0);
+      expect(send.disabled).toBe(false);
+      expect(connection.submitDraft).not.toHaveBeenCalled();
+    } finally {
+      tools.mockRestore();
+      read.mockRestore();
+      linux.mockRestore();
+    }
+  },
+);
 
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();

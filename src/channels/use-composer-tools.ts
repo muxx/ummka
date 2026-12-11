@@ -50,6 +50,7 @@ export function useComposerTools({
   attach,
   unreadable,
   field,
+  lastSubmission,
   message,
   change,
   emojiAccount,
@@ -64,6 +65,7 @@ export function useComposerTools({
   attach: (images: File[]) => void;
   unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
+  lastSubmission?: () => string | null;
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
@@ -84,7 +86,10 @@ export function useComposerTools({
     formattingBusy ||
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
-  const [clipboardReads, setClipboardReads] = useState(0);
+  const [clipboardReads, setClipboardReads] = useState({
+    submission: lastSubmission?.(),
+    count: 0,
+  });
   const pasteHandlers = useRef({ attach, unreadable });
   useLayoutEffect(() => {
     pasteHandlers.current = { attach, unreadable };
@@ -255,12 +260,19 @@ export function useComposerTools({
       event.preventDefault();
       const original = input.value;
       const [start, end] = readSelection(input);
+      const submission = lastSubmission?.();
+      const receiver = input.closest("form, .draft-wrap");
       const current = () =>
         field.current === input &&
-        document.activeElement === input &&
+        lastSubmission?.() === submission &&
+        (document.activeElement === input ||
+          receiver?.contains(document.activeElement)) &&
         !input.disabled &&
         !input.readOnly;
-      setClipboardReads((count) => count + 1);
+      setClipboardReads((reads) => ({
+        submission,
+        count: reads.submission === submission ? reads.count + 1 : 1,
+      }));
       void readClipboardPaste()
         .then(
           (data) => {
@@ -268,6 +280,7 @@ export function useComposerTools({
             if (data.images) {
               pasteHandlers.current.attach(data.images);
             } else if (
+              document.activeElement === input &&
               input.value === original &&
               input.selectionStart === start &&
               input.selectionEnd === end
@@ -282,7 +295,13 @@ export function useComposerTools({
             if (current()) pasteHandlers.current.unreadable();
           },
         )
-        .finally(() => setClipboardReads((count) => count - 1));
+        .finally(() =>
+          setClipboardReads((reads) =>
+            reads.submission === submission
+              ? { submission, count: reads.count - 1 }
+              : reads,
+          ),
+        );
       return;
     }
     if (
@@ -396,7 +415,9 @@ export function useComposerTools({
     }
   }
   return {
-    readingPaste: clipboardReads > 0,
+    readingPaste:
+      clipboardReads.submission === lastSubmission?.() &&
+      clipboardReads.count > 0,
     paste,
     endPlainPaste: () => {
       plainPaste.current = false;

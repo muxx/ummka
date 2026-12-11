@@ -10,12 +10,23 @@ vi.mock("../build-platform.ts", () => ({
 }));
 vi.mock("./read-clipboard-paste.ts", () => ({ readClipboardPaste: vi.fn() }));
 
-test.each(["switch", "move caret"])(
+test.each([
+  "switch",
+  "move caret",
+  "focus Save",
+  "focus another editor",
+  "close edit",
+  "text after Tab",
+])(
   "settles a delayed image against the current composer and policy: %s",
   async (action) => {
     const first = document.createElement("textarea");
     const second = document.createElement("textarea");
-    document.body.append(first, second);
+    const form = document.createElement("form");
+    const save = document.createElement("button");
+    save.type = "submit";
+    form.append(first, save);
+    document.body.append(form, second);
     try {
       first.focus();
       const field = { current: first };
@@ -62,25 +73,39 @@ test.each(["switch", "move caret"])(
       if (action === "switch") {
         field.current = second;
         second.focus();
+      } else if (action === "focus Save" || action === "text after Tab") {
+        save.focus();
+      } else if (action === "focus another editor") {
+        second.focus();
+      } else if (action === "close edit") {
+        form.remove();
       } else {
         first.value = "Still editing";
         first.setSelectionRange(2, 5);
       }
+      const getData = vi.fn(() => "sample");
       await act(async () => {
-        deliver({
-          images: [new File(["png"], "image.png", { type: "image/png" })],
-        });
+        deliver(
+          action === "text after Tab"
+            ? { files: [], getData }
+            : {
+                images: [new File(["png"], "image.png", { type: "image/png" })],
+              },
+        );
         await pending;
       });
       expect(result.current.readingPaste).toBe(false);
       expect(initialAttach).not.toHaveBeenCalled();
-      expect(latestAttach).toHaveBeenCalledTimes(action === "switch" ? 0 : 1);
+      expect(getData).not.toHaveBeenCalled();
+      expect(latestAttach).toHaveBeenCalledTimes(
+        ["focus Save", "move caret"].includes(action) ? 1 : 0,
+      );
       if (action === "move caret") {
         expect(first.value).toBe("Still editing");
         expect([first.selectionStart, first.selectionEnd]).toEqual([2, 5]);
       }
     } finally {
-      first.remove();
+      form.remove();
       second.remove();
     }
   },

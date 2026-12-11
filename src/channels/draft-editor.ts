@@ -47,6 +47,7 @@ export async function openDraftEditor(
     error: null,
   };
   let editGeneration = 0;
+  let lastSubmission = stored.clearedBySubmission ? stored.revision : null;
   const listeners = new Set<() => void>();
   // An IPC failure can hide a committed SQLite write. Only a subsequent device result settles it.
   let writeUnconfirmed = false;
@@ -61,6 +62,7 @@ export async function openDraftEditor(
     | undefined;
 
   function publish(next: EditorState) {
+    if (next.stored.clearedBySubmission) lastSubmission = next.stored.revision;
     if (next.message !== state.message || (next.conflict && !state.conflict))
       editGeneration++;
     if (next.recalled !== next.message || next.conflict) delete next.recalled;
@@ -418,6 +420,7 @@ export async function openDraftEditor(
 
   return {
     location: key,
+    lastSubmission: () => lastSubmission,
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
