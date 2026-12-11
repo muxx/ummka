@@ -21,9 +21,9 @@ WAYLAND_DISPLAY=${1##*/}
 set -- "$XDG_RUNTIME_DIR"/sway-ipc.*.sock
 export WAYLAND_DISPLAY SWAYSOCK="$1" GDK_BACKEND=wayland
 
-# Keep only the negotiated drag actions from the disposable client's protocol trace.
+# Keep only drag positions and negotiated actions from the disposable client's protocol trace.
 mkfifo "$work/protocol"
-grep --line-buffered -E 'wl_data_(device@.*\.enter\(|offer@.*\.set_actions\()' "$work/protocol" >"$work/actions" &
+grep --line-buffered -E 'wl_data_(device@.*\.(enter|motion)\(|offer@.*\.set_actions\()' "$work/protocol" >"$work/actions" &
 WAYLAND_DEBUG=client /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_LINK_POST" 2>"$work/protocol" &
 app=$!
 timeout 45 gjs /tmp/check-entry.js "$app" external-links
@@ -33,19 +33,32 @@ for kind in files web; do
     gjs /tmp/check-entry.js 0 file-source "$kind" "$work/$kind" "$work/local.txt" &
     source_pid=$!
     timeout 15 sh -c 'until swaymsg -t get_tree | grep -q "Test file selection"; do sleep .1; done'
-    xdotool mousemove 125 110 mousedown 1 mousemove 155 115 sleep .1 mousemove 520 545 sleep .1 mousemove 620 615
+    xdotool mousemove 125 110 mousedown 1 mousemove 155 115 sleep .1 mousemove 520 545
     if [ "$kind" = files ]; then
+        xdotool mousemove 620 615
         until grep -Eq 'set_actions\([1-9][0-9]*, 1\)' "$work/actions"; do sleep .05; done
     else
         until test -e "$work/web.requested"; do sleep .05; done
-        xdotool mousemove 625 615
+        xdotool mousemove 525 545
         # The source holds its URI reply. Read only the second offer's motion events.
         attempts=0
         while :; do
             if awk -v start="$start" 'NR <= start { next }
-                 /\.enter\(/ { entered=1 }
-                 entered && /\.set_actions\(/ { actions++; if ($0 !~ /set_actions\(0, 0\)/) copy=1 }
-                 END { exit (copy ? 1 : actions ? 0 : 2) }' "$work/actions"; then
+                 /\.enter\(/ {
+                     sub(/^.*\.enter\(/, ""); split($0, args, /, /)
+                     x=args[3]+0; y=args[4]+0; offer=args[5]; sub(/\).*/, "", offer)
+                 }
+                 /\.motion\(/ && offer {
+                     sub(/^.*\.motion\(/, ""); split($0, args, /, /)
+                     # Five display pixels at 125% are four surface coordinates.
+                     dx=args[2]-x; dy=args[3]-y
+                     moved=(dx > 3 && dx < 5 && dy > -1 && dy < 1)
+                 }
+                 offer && index($0, offer ".set_actions(") {
+                     if ($0 !~ /set_actions\(0, 0\)/) copy=1
+                     if (moved) confirmed=1
+                 }
+                 END { exit (copy ? 1 : confirmed ? 0 : 2) }' "$work/actions"; then
                 break
             else
                 status=$?
