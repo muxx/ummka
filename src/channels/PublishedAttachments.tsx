@@ -326,7 +326,7 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, unavailable, withdrawn, imageFailed } =
+  const { target, address, unavailable, withdrawn, imageFailed, imageLoaded } =
     useImageAddress(
       window &&
         (workspace === undefined
@@ -338,7 +338,10 @@ function FileImage({
       window?.connection.lifetime,
       Boolean(onPresent),
     );
-  const [failed, setFailed] = useState<typeof source>();
+  const [failed, setFailed] = useState<{
+    source: typeof source;
+    url: string;
+  }>();
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
   useLayoutEffect(() => {
@@ -349,7 +352,7 @@ function FileImage({
   const failedRequest =
     unavailable ||
     withdrawn ||
-    failed === source ||
+    (failed?.source === source && failed.url === address?.url) ||
     Boolean(onPresent && !window?.connection.imageSources);
   const retainOfflineFrame = !obtain && Boolean(previous);
   const failedPreview = failedRequest && !retainOfflineFrame;
@@ -390,7 +393,10 @@ function FileImage({
                 hidden={Boolean(previous && previous !== url)}
                 src={url}
                 onLoad={() => {
-                  if (url === incoming) onPresent?.();
+                  if (url === incoming) {
+                    imageLoaded();
+                    onPresent?.();
+                  }
                   if (
                     (tile ||
                       (variant === "preview" && workspace === undefined)) &&
@@ -402,7 +408,7 @@ function FileImage({
                   if (url === incoming) void imageFailed();
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
-                  setFailed(source);
+                  setFailed({ source, url });
                 }}
               />
             ),

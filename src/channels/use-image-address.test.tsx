@@ -64,7 +64,7 @@ function Photo({
   source: ImageTarget;
   lifetime: AbortSignal;
 }) {
-  const { target, address, imageFailed } = useImageAddress(
+  const { target, address, imageFailed, imageLoaded } = useImageAddress(
     sources,
     source,
     lifetime,
@@ -73,7 +73,12 @@ function Photo({
   return (
     <span ref={target}>
       {address && (
-        <img alt="" src={address.url} onError={() => void imageFailed()} />
+        <img
+          alt=""
+          src={address.url}
+          onLoad={imageLoaded}
+          onError={() => void imageFailed()}
+        />
       )}
     </span>
   );
@@ -98,13 +103,15 @@ test("a signed image refusal withdraws both mounted sizes for the same account a
   const account = { peek: () => image, acquire: async () => image };
   const thumb = target("thumbnail"),
     preview = target("preview");
-  const view = render(
+  const otherAccount = { ...account };
+  const photos = (image: ImageTarget) => (
     <>
       <Photo lifetime={life} sources={account} source={thumb} />
-      <Photo lifetime={life} sources={account} source={preview} />
-      <Photo lifetime={life} sources={{ ...account }} source={thumb} />
-    </>,
+      <Photo lifetime={life} sources={account} source={image} />
+      <Photo lifetime={life} sources={otherAccount} source={thumb} />
+    </>
   );
+  const view = render(photos(preview));
   try {
     const before = Array.from(view.container.querySelectorAll("img"));
     expect(before).toHaveLength(3);
@@ -112,6 +119,12 @@ test("a signed image refusal withdraws both mounted sizes for the same account a
     expect(Array.from(view.container.querySelectorAll("img"))).toEqual([
       before[2],
     ]);
+    view.rerender(photos(target("preview")));
+    expect(view.container.querySelectorAll("img")).toHaveLength(2);
+    await act(async () =>
+      fireEvent.load(view.container.querySelectorAll("img")[0]),
+    );
+    expect(view.container.querySelectorAll("img")).toHaveLength(3);
   } finally {
     view.unmount();
   }

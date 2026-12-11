@@ -6,7 +6,7 @@ import type {
 } from "../mattermost/account-image-sources.ts";
 
 // A signed refusal also withdraws already painted copies in the same account.
-const withdrawals = new WeakMap<ImageSources, EventTarget>();
+const renditionEvents = new WeakMap<ImageSources, EventTarget>();
 
 export function useImageAddress(
   sources: ImageSources | undefined,
@@ -23,12 +23,32 @@ export function useImageAddress(
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
   const [withdrawn, setWithdrawn] = useState<ImageTarget>();
+  useLayoutEffect(() => {
+    if (!sources || source?.kind !== "attachment") return;
+    const events = renditionEvents.get(sources) ?? new EventTarget();
+    renditionEvents.set(sources, events);
+    const changed = (event: Event) => {
+      const available = (event as CustomEvent<boolean>).detail;
+      setWithdrawn(available ? undefined : source);
+      if (!available) setShown(undefined);
+    };
+    events.addEventListener(source.request.fileId, changed);
+    return () => events.removeEventListener(source.request.fileId, changed);
+  }, [sources, source]);
   const previousRevision = useRef(revision);
   useLayoutEffect(() => {
     const revisionChanged = previousRevision.current !== revision;
     previousRevision.current = revision;
     const cell = target.current;
-    if (!source || !sources || !lifetime || lifetime.aborted || !cell) return;
+    if (
+      !source ||
+      withdrawn === source ||
+      !sources ||
+      !lifetime ||
+      lifetime.aborted ||
+      !cell
+    )
+      return;
     const request =
       source.kind === "team" && revision !== undefined
         ? { ...source, revision }
@@ -57,16 +77,6 @@ export function useImageAddress(
         },
       );
     };
-    let events: EventTarget | undefined;
-    const withdraw = () => {
-      retire();
-      setWithdrawn(source);
-    };
-    if (source.kind === "attachment") {
-      events = withdrawals.get(sources) ?? new EventTarget();
-      withdrawals.set(sources, events);
-      events.addEventListener(source.request.fileId, withdraw);
-    }
     let observer: IntersectionObserver | undefined;
     if (
       requested ||
@@ -92,11 +102,9 @@ export function useImageAddress(
     return () => {
       observer?.disconnect();
       owner.abort();
-      if (source.kind === "attachment")
-        events?.removeEventListener(source.request.fileId, withdraw);
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested, revision]);
+  }, [sources, source, lifetime, requested, revision, withdrawn]);
   const address =
     shown &&
     shown.target === source &&
@@ -108,6 +116,21 @@ export function useImageAddress(
     target,
     address,
     withdrawn: Boolean(source && withdrawn === source),
+    imageLoaded() {
+      if (
+        sources &&
+        source?.kind === "attachment" &&
+        source.request.access === "obtain" &&
+        shown?.target === source &&
+        !shown.signal.aborted &&
+        !lifetime?.aborted
+      )
+        renditionEvents
+          .get(sources)
+          ?.dispatchEvent(
+            new CustomEvent(source.request.fileId, { detail: true }),
+          );
+    },
     async imageFailed() {
       if (
         !sources ||
@@ -126,9 +149,11 @@ export function useImageAddress(
         if (held !== address) return;
         const result = await held.result(active);
         if (result?.status === 401 || result?.status === 403)
-          withdrawals
+          renditionEvents
             .get(sources)
-            ?.dispatchEvent(new Event(source.request.fileId));
+            ?.dispatchEvent(
+              new CustomEvent(source.request.fileId, { detail: false }),
+            );
       } catch {
         // Closing the account or the view can retire the native address.
       } finally {
