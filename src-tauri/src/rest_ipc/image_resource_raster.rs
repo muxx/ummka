@@ -3,7 +3,7 @@ use super::{
     image_pixels::{self, ImageRequest},
 };
 use crate::rest::RestConnection;
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 use crate::rest::card_image_sources::{CardImageObservation, CardImagePlace, CardImageRole};
 use crate::sessions::AccountSessions;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ pub(crate) enum RasterSource {
     Attachment {
         request: ImageRequest,
     },
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Card {
         view: u32,
         update_at: i64,
@@ -44,7 +44,7 @@ pub(super) enum Raster {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Draft(Arc<crate::device_document::SelectedDocument>, bool),
     Attachment(ImageRequest),
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Card {
         observation: Arc<CardImageObservation>,
         place: CardImagePlace,
@@ -83,7 +83,7 @@ impl RasterSource {
                 }
                 Ok((Raster::Attachment(request), owner.lifetime.child_token()))
             }
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Card {
                 view,
                 update_at,
@@ -139,12 +139,12 @@ fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
         E::Busy => S::SERVICE_UNAVAILABLE,
         E::Transport { .. } | E::UnexpectedStatus { .. } => S::BAD_GATEWAY,
         E::Closed => S::GONE,
-        #[cfg(any(target_os = "macos", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
         E::Cancelled | E::Superseded | E::Unavailable => S::GONE,
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 fn card_image_status(error: crate::rest::card_image_sources::CardImageRasterError) -> StatusCode {
     use crate::rest::{
         TransportError,
@@ -193,16 +193,7 @@ impl Raster {
                     .path()
                     .app_cache_dir()
                     .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
-                #[cfg(target_os = "linux")]
-                let render = {
-                    let resources = app
-                        .path()
-                        .resource_dir()
-                        .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
-                    move |file, w, h| crate::pdf::card_image_pixels(&resources, file, w, h)
-                };
-                #[cfg(not(target_os = "linux"))]
-                let render = crate::pdf::card_image_pixels;
+                let render = crate::pdf::card_reader(app);
                 let frame =
                     super::draft_image::raster(source, &cache_dir, cancel, *preview, render)
                         .await?;
@@ -220,7 +211,7 @@ impl Raster {
                 let h = u32::from_le_bytes(header[4..].try_into().unwrap());
                 (w, h, bytes.split_off(8), None)
             }
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Card {
                 observation,
                 place,
@@ -228,7 +219,13 @@ impl Raster {
                 height,
             } => {
                 let frame = observation
-                    .raster(*place, *width, *height, cancel)
+                    .raster(
+                        *place,
+                        *width,
+                        *height,
+                        cancel,
+                        crate::pdf::card_reader(app),
+                    )
                     .await
                     .map_err(card_image_status)?
                     .ok_or(S::NO_CONTENT)?;
@@ -255,7 +252,7 @@ impl Raster {
                 .check_current_owner()
                 .await
                 .map_err(|error| attachment_status(error.into()))?,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Card {
                 observation, place, ..
             } => {
@@ -304,7 +301,7 @@ fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, StatusCode> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     #[test]
     fn card_image_confirmation_distinguishes_network_from_lost_access() {
         use super::{StatusCode, card_image_status};
