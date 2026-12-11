@@ -272,6 +272,32 @@ test("preserves the focused Info draft when the desktop window narrows", async (
   );
 });
 
+test("restores compact navigation focus after dismissing a prompt opened at desktop width", async () => {
+  const access = {
+    readTeamAccess: vi.fn().mockResolvedValue(openAccess),
+    patchTeamAccess: vi.fn(),
+  };
+  const { account, open } = show({ access });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const settings = dialog.section("Access");
+  const checkbox = await settings.findByRole<HTMLInputElement>("checkbox");
+  fireEvent.click(checkbox);
+  const tab = dialog.getByRole("tab", { name: "Access" });
+  tab.focus();
+  fireEvent(dialog.window, new Event("cancel", { cancelable: true }));
+  const confirm = screen.getByRole("dialog", { name: "Unsaved changes" });
+  dialog.setCompact(true);
+  expect(tab.isConnected).toBe(false);
+  fireEvent(confirm, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).toBeNull();
+  expect(dialog.getByRole("checkbox")).toBe(checkbox);
+  expect(checkbox.checked).toBe(false);
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Back to team settings" }),
+  );
+});
+
 test("consumes held navigation keys and lets Back dismiss only the discard prompt", async () => {
   const access = {
     readTeamAccess: vi.fn().mockResolvedValue(openAccess),

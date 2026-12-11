@@ -123,6 +123,7 @@ export function TeamProfileDialog({
   const accessDirty = useRef(false);
   const previousCompact = useRef(compact);
   const navigationFocused = useRef(false);
+  const discardNavigationOrigin = useRef<Element | null>(null);
   const focusAfterNavigation = useRef<"navigation" | "edit" | null>(null);
   const returning = useRef<Section>("info");
   const [selected, select] = useState<Section | null>(() =>
@@ -310,6 +311,9 @@ export function TeamProfileDialog({
       section === "info" ? profileDirty : hasAccess && accessDirty.current,
     );
     if (changed.length) {
+      discardNavigationOrigin.current = navigationFocused.current
+        ? (dialog.current?.ownerDocument.activeElement ?? null)
+        : null;
       setDiscard(changed);
       return;
     }
@@ -336,6 +340,9 @@ export function TeamProfileDialog({
   }
 
   function dismissDiscard() {
+    if (discardNavigationOrigin.current?.isConnected === false)
+      focusAfterNavigation.current ??= "navigation";
+    discardNavigationOrigin.current = null;
     setDiscard(undefined);
   }
 
