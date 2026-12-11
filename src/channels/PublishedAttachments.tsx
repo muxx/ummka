@@ -326,25 +326,18 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const {
-    target,
-    address,
-    pendingAddress,
-    unavailable,
-    access,
-    signal,
-    superseded,
-  } = useImageAddress(
-    window &&
-      (workspace === undefined
-        ? window.connection.canReadImagePreviews
-        : window.connection.draftImageFormats.length)
-      ? window.connection.imageSources
-      : undefined,
-    source,
-    window?.connection.lifetime,
-    Boolean(onPresent),
-  );
+  const { target, address, pendingAddress, unavailable, access, signal } =
+    useImageAddress(
+      window &&
+        (workspace === undefined
+          ? window.connection.canReadImagePreviews
+          : window.connection.draftImageFormats.length)
+        ? window.connection.imageSources
+        : undefined,
+      source,
+      window?.connection.lifetime,
+      Boolean(onPresent),
+    );
   const [failed, setFailed] = useState<{
     source: typeof source;
     url: string;
@@ -354,7 +347,7 @@ function FileImage({
   useLayoutEffect(() => {
     if (access?.revision) {
       setPaintedUrl(undefined);
-      setFailed(undefined);
+      if (!access.denied) setFailed(undefined);
     }
   }, [access]);
   const previous =
@@ -421,8 +414,13 @@ function FileImage({
                   )
                     setPaintedUrl(url);
                 }}
-                onError={() => {
-                  if (superseded) return;
+                onError={async () => {
+                  if (onPresent && obtain && pendingAddress && signal) {
+                    const result = await pendingAddress
+                      .result(signal)
+                      .catch(() => null);
+                    if (signal.aborted || result?.withdrawn) return;
+                  }
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
                   setFailed({ source, url });

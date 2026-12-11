@@ -46,7 +46,6 @@ export function useImageAddress(
     address: ImageAddress;
     signal: AbortSignal;
     recovery: number;
-    revision: number;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
   const previousRevision = useRef(revision);
@@ -92,7 +91,6 @@ export function useImageAddress(
           address,
           signal: owner.signal,
           recovery,
-          revision: decision?.revision ?? 0,
         });
       };
       if (warm) show(warm);
@@ -158,7 +156,6 @@ export function useImageAddress(
     target,
     address: access?.denied ? undefined : address,
     pendingAddress: address,
-    superseded: Boolean(access?.denied && access.revision !== shown?.revision),
     access,
     unavailable: Boolean(
       source &&

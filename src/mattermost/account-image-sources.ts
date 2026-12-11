@@ -23,6 +23,7 @@ export type ImageTarget =
     };
 export type ImageResult = {
   status: number;
+  withdrawn?: boolean;
   picture: {
     sourceWidth: number;
     sourceHeight: number;
