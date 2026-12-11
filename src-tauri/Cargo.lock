@@ -1892,6 +1892,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -5287,8 +5288,11 @@ dependencies = [
  "futures-util",
  "gdkx11",
  "gtk",
+ "http-body-util",
  "http-cache-semantics",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "jni 0.22.4",
  "libc",
  "mime",
@@ -5320,6 +5324,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

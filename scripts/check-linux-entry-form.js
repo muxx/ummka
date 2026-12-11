@@ -221,6 +221,15 @@ function saveOriginal(name, destination, action = "Save file…") {
     () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
     "saved original",
   );
+  // The file can appear before the window manager returns keyboard input to Ummka.
+  waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.FRAME &&
+      node.get_name() === "Ummka" &&
+      node.get_state_set().contains(Atspi.StateType.ACTIVE),
+    "the active Ummka window after saving",
+  );
+  availableFileSave(action);
 }
 
 function availableFileSave(action = "Save file…") {
@@ -292,6 +301,52 @@ function closeAttachment(name) {
       node.get_state_set().contains(Atspi.StateType.FOCUSED),
     `return to card for ${name}`,
   );
+}
+
+function renderedPhoto(name) {
+  waitFor((node) => {
+    if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
+      return false;
+    const rect = node.get_extents(Atspi.CoordType.SCREEN);
+    const sample = Gdk.pixbuf_get_from_window(
+      Gdk.get_default_root_window(),
+      rect.x + Math.floor(rect.width / 2) - 48,
+      rect.y + Math.floor(rect.height / 2) - 80,
+      96,
+      200,
+    );
+    if (!sample) return false;
+    const pixels = sample.get_pixels(),
+      stride = sample.get_rowstride(),
+      channels = sample.get_n_channels();
+    let redBand = false;
+    for (let y = 0; y < sample.get_height(); y++) {
+      const row = y * stride;
+      if (name === "panorama.png") {
+        // The preview retains these stripes. The 120px thumbnail blends them into purple.
+        let stripes = 0;
+        for (let x = 0; x < sample.get_width(); x++) {
+          const i = row + x * channels;
+          const red = pixels[i] > 200 && pixels[i + 2] < 60;
+          const blue = pixels[i + 2] > 200 && pixels[i] < 60;
+          if (stripes % 2 === 0 ? red : blue) stripes++;
+          if (stripes === 4) return true;
+        }
+      } else {
+        const i = row + 48 * channels;
+        if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 60)
+          redBand = true;
+        if (
+          redBand &&
+          pixels[i] < 50 &&
+          pixels[i + 1] < 70 &&
+          pixels[i + 2] > 195
+        )
+          return true;
+      }
+    }
+    return false;
+  }, `the pixels of ${name}`);
 }
 
 switch (ARGV[1]) {
@@ -635,6 +690,122 @@ switch (ARGV[1]) {
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;
   }
+  case "video": {
+    const tile = attachmentCard("clip.mp4");
+    if (!tile.grab_focus()) throw new Error("Cannot focus the video card");
+    key("Return");
+    control(Atspi.Role.COMBO_BOX, "Playback speed");
+    Gdk.init([]);
+    // The six-second H.264 fixture shows red, green and blue for two seconds each.
+    function frame(channel) {
+      return waitFor((node) => {
+        if (
+          node.get_role() !== Atspi.Role.VIDEO ||
+          node.get_name() !== "clip.mp4"
+        )
+          return false;
+        const rect = node.get_extents(Atspi.CoordType.SCREEN);
+        const sample = Gdk.pixbuf_get_from_window(
+          Gdk.get_default_root_window(),
+          rect.x + Math.floor(rect.width / 4),
+          rect.y + Math.floor(rect.height / 4),
+          1,
+          1,
+        );
+        const rgb = sample?.get_pixels();
+        return (
+          rgb &&
+          rgb[channel] > 170 &&
+          rgb[(channel + 1) % 3] < 80 &&
+          rgb[(channel + 2) % 3] < 80
+        );
+      }, [
+        "red video frame",
+        "green frame during playback",
+        "blue frame after seeking",
+      ][channel]);
+    }
+    const rect = frame(0).get_extents(Atspi.CoordType.SCREEN);
+    const hover = () =>
+      Gio.Subprocess.new(
+        [
+          "xdotool",
+          "mousemove",
+          String(rect.x + Math.floor(rect.width / 2)),
+          String(rect.y + rect.height - 18),
+        ],
+        Gio.SubprocessFlags.NONE,
+      ).wait_check(null);
+    hover();
+    if (!control(Atspi.Role.PUSH_BUTTON, "Play").do_action(0))
+      throw new Error("Cannot start the movie");
+    frame(1);
+    hover();
+    if (!control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0))
+      throw new Error("Cannot pause the movie");
+    control(Atspi.Role.PUSH_BUTTON, "Play");
+    frame(1);
+    const slider = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.SLIDER &&
+        node.get_extents(Atspi.CoordType.SCREEN).width > 100,
+      "the horizontal seek control",
+    );
+    const timeline = slider.get_extents(Atspi.CoordType.SCREEN);
+    Gio.Subprocess.new(
+      [
+        "xdotool",
+        "mousemove",
+        String(timeline.x + Math.floor(timeline.width * 0.83)),
+        String(timeline.y + Math.floor(timeline.height / 2)),
+        "click",
+        "1",
+      ],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    frame(2);
+    const pausedAtTarget = () => {
+      const current = slider.get_current_value();
+      const fraction =
+        (current - slider.get_minimum_value()) /
+        (slider.get_maximum_value() - slider.get_minimum_value());
+      const play = find(
+        slider.get_application(),
+        (n) =>
+          n.get_role() === Atspi.Role.PUSH_BUTTON &&
+          n.get_name() === "Play" &&
+          n.get_state_set().contains(Atspi.StateType.SHOWING),
+      );
+      if (!play || !(fraction > 0.75 && fraction < 0.92))
+        throw new Error(
+          "Seeking must keep the movie paused at the selected blue frame: " +
+            fraction,
+        );
+      return current;
+    };
+    const position = pausedAtTarget();
+    GLib.usleep(750_000);
+    if (pausedAtTarget() !== position)
+      throw new Error("Playback advanced after a paused seek");
+    const neighbor = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.PUSH_BUTTON &&
+        ["Previous file", "Next file"].includes(node.get_name()) &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING),
+      "the adjacent attachment",
+    );
+    const back =
+      neighbor.get_name() === "Next file" ? "Previous file" : "Next file";
+    if (!neighbor.do_action(0))
+      throw new Error("Cannot open the adjacent photo");
+    renderedPhoto("video-neighbor.jpg");
+    if (!control(Atspi.Role.PUSH_BUTTON, back).do_action(0))
+      throw new Error("Cannot return to the movie");
+    control(Atspi.Role.COMBO_BOX, "Playback speed");
+    frame(0);
+    closeAttachment("clip.mp4");
+    break;
+  }
   case "card-image":
   case "card-image-thread": {
     Gdk.init([]);
@@ -710,58 +881,14 @@ switch (ARGV[1]) {
     );
     const first = names.find((name) => tile.get_name().includes(name));
     const second = names.find((name) => name !== first);
-    function rendered(name) {
-      waitFor((node) => {
-        if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
-          return false;
-        const rect = node.get_extents(Atspi.CoordType.SCREEN);
-        const sample = Gdk.pixbuf_get_from_window(
-          Gdk.get_default_root_window(),
-          rect.x + Math.floor(rect.width / 2) - 48,
-          rect.y + Math.floor(rect.height / 2) - 80,
-          96,
-          200,
-        );
-        if (!sample) return false;
-        const pixels = sample.get_pixels(),
-          stride = sample.get_rowstride(),
-          channels = sample.get_n_channels();
-        let redBand = false;
-        for (let y = 0; y < sample.get_height(); y++) {
-          const row = y * stride;
-          if (name === "panorama.png") {
-            // The preview retains these stripes. The 120px thumbnail blends them into purple.
-            let stripes = 0;
-            for (let x = 0; x < sample.get_width(); x++) {
-              const i = row + x * channels;
-              const red = pixels[i] > 200 && pixels[i + 2] < 60;
-              const blue = pixels[i + 2] > 200 && pixels[i] < 60;
-              if (stripes % 2 === 0 ? red : blue) stripes++;
-              if (stripes === 4) return true;
-            }
-          } else {
-            const i = row + 48 * channels;
-            if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 60)
-              redBand = true;
-            if (
-              redBand &&
-              pixels[i] < 50 &&
-              pixels[i + 1] < 70 &&
-              pixels[i + 2] > 195
-            )
-              return true;
-          }
-        }
-        return false;
-      }, `the pixels of ${name}`);
-    }
+
     if (!tile.grab_focus()) throw new Error("Cannot focus the gallery tile");
     key("Return");
-    rendered(first);
+    renderedPhoto(first);
     control(Atspi.Role.PUSH_BUTTON, "Next image").do_action(0);
-    rendered(second);
+    renderedPhoto(second);
     control(Atspi.Role.PUSH_BUTTON, "Previous image").do_action(0);
-    rendered(first);
+    renderedPhoto(first);
     closeAttachment(first);
     break;
   }

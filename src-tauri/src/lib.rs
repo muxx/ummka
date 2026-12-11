@@ -89,8 +89,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     #[cfg(target_os = "macos")]
     let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder
+        .register_asynchronous_uri_scheme_protocol("ummka-video", rest_ipc::media::video::serve);
     builder
-        .register_asynchronous_uri_scheme_protocol("ummka-video", rest_ipc::media::video::serve)
         .register_asynchronous_uri_scheme_protocol("ummka-image", rest_ipc::image_resource::serve)
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -525,7 +527,32 @@ pub fn run() {
     let startup_id = std::env::var("XDG_ACTIVATION_TOKEN")
         .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
         .unwrap_or_default();
-    let app = build(Builder::default(), config).expect("could not start ummka");
+    let builder = Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = if tauri::is_dev() {
+        builder
+    } else {
+        builder.plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("local-linux-window")
+                .on_navigation(|_, url| {
+                    url.scheme() == "tauri" && url.host_str() == Some("localhost")
+                })
+                .on_webview_ready(|view| {
+                    use webkit2gtk::{NetworkProxyMode, WebViewExt, WebsiteDataManagerExt};
+                    // Signed server requests use Rust. The packaged WebView only loads local resources.
+                    view.with_webview(|native| {
+                        native
+                            .inner()
+                            .website_data_manager()
+                            .expect("missing WebKit data manager")
+                            .set_network_proxy_settings(NetworkProxyMode::NoProxy, None);
+                    })
+                    .expect("could not configure the local Linux window");
+                })
+                .build(),
+        )
+    };
+    let app = build(builder, config).expect("could not start ummka");
     #[cfg(target_os = "macos")]
     if std::env::current_exe().ok().is_some_and(|path| {
         path.ancestors()

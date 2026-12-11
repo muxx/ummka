@@ -33,7 +33,7 @@ libs=$(cd "$check" && image=debian/ummka/usr/lib/Ummka/image && \
     dpkg-shlibdeps -O -xlibseccomp2 -xummka -l"$image" "$image"/ummka-*-reader "$image/libheif.so.1")
 config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
-const config = { bundle: { linux: { deb: { depends: [...depends, ...process.argv[3].split(", ")] } } } };
+const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...process.argv[3].split(", ")] } } } };
 if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
 process.stdout.write(JSON.stringify(config));
 JS
@@ -66,4 +66,8 @@ elif printf '%s\n' "$launcher" | grep -q '^MimeType='; then
     exit 1
 fi
 mkdir -p artifacts
-cp "$package" "artifacts/ummka-linux-preview-$arch.deb"
+if [ "$build_profile" = release ]; then
+    cp "$package" "artifacts/ummka-linux-candidate-$arch.deb"
+else
+    cp "$package" "artifacts/ummka-linux-preview-$arch.deb"
+fi
