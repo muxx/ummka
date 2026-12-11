@@ -340,7 +340,11 @@ export function TeamProfileDialog({
   }
 
   function dismissDiscard() {
-    if (discardNavigationOrigin.current?.isConnected === false)
+    const origin = discardNavigationOrigin.current;
+    if (
+      origin &&
+      (!origin.isConnected || origin.getAttribute("aria-selected") === "false")
+    )
       focusAfterNavigation.current ??= "navigation";
     discardNavigationOrigin.current = null;
     setDiscard(undefined);
@@ -604,6 +608,10 @@ export function TeamProfileDialog({
       className="directory-join-dialog create-channel-dialog team-profile-dialog"
       data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
+      onKeyDownCapture={(event) => {
+        if (event.target instanceof HTMLButtonElement)
+          guardButtonActivation(event);
+      }}
       onFocusCapture={(event) => {
         navigationFocused.current =
           backButton.current?.contains(event.target) === true ||
@@ -624,7 +632,6 @@ export function TeamProfileDialog({
             aria-label={text.back}
             disabled={!canDismiss}
             onClick={back}
-            onKeyDown={(event) => guardButtonActivation(event, !canDismiss)}
           >
             <SidebarActionIcon name="back" />
           </button>
@@ -672,7 +679,6 @@ export function TeamProfileDialog({
                   : {})}
                 onClick={() => navigate(section)}
                 onKeyDown={(event) => {
-                  guardButtonActivation(event, !canDismiss);
                   if (compact) return;
                   const to = {
                     ArrowDown: 1 - index,

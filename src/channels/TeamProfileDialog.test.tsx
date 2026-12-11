@@ -230,7 +230,16 @@ test("uses a compact section list and keeps both drafts until explicitly discard
     screen.getByRole("dialog", { name: "Unsaved changes" }),
   );
   expect(confirm.getByText(/changes in “Info” and “Access”/)).toBeTruthy();
-  fireEvent.click(confirm.getByRole("button", { name: "Discard" }));
+  fireEvent.click(confirm.getByRole("button", { name: "Keep editing" }));
+  const close = dialog.getByRole("button", { name: "Close" });
+  close.focus();
+  expect(fireEvent.keyDown(close, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(close, { key: "Enter" })).toBe(true);
+  fireEvent.click(close);
+  const reopened = within(
+    screen.getByRole("dialog", { name: "Unsaved changes" }),
+  );
+  fireEvent.click(reopened.getByRole("button", { name: "Discard" }));
   expect(dialog.window.isConnected).toBe(false);
   expect(document.activeElement).toBe(opener);
   expect(account.patchTeamProfile).not.toHaveBeenCalled();
@@ -296,6 +305,35 @@ test("restores compact navigation focus after dismissing a prompt opened at desk
   expect(document.activeElement).toBe(
     dialog.getByRole("button", { name: "Back to team settings" }),
   );
+});
+
+test("restores focus to the selected tab when the list widens under the discard prompt", async () => {
+  const access = {
+    readTeamAccess: vi.fn().mockResolvedValue(openAccess),
+    patchTeamAccess: vi.fn(),
+  };
+  const { account, open } = show({ access, compact: true });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const settings = dialog.section("Access");
+  const checkbox = await settings.findByRole<HTMLInputElement>("checkbox");
+  fireEvent.click(checkbox);
+  fireEvent.click(
+    settings.getByRole("button", { name: "Back to team settings" }),
+  );
+  const origin = dialog.getByRole("button", { name: "Access" });
+  expect(document.activeElement).toBe(origin);
+  fireEvent(dialog.window, new Event("cancel", { cancelable: true }));
+  const confirm = screen.getByRole("dialog", { name: "Unsaved changes" });
+  dialog.setCompact(false);
+  expect(origin.isConnected).toBe(true);
+  expect(origin.getAttribute("aria-selected")).toBe("false");
+  fireEvent(confirm, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).toBeNull();
+  expect(document.activeElement).toBe(
+    dialog.getByRole("tab", { name: "Info", selected: true }),
+  );
+  expect(checkbox.checked).toBe(false);
 });
 
 test("consumes held navigation keys and lets Back dismiss only the discard prompt", async () => {
