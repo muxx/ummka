@@ -88,7 +88,9 @@ impl RestConnection {
             Confirmation::Outdated => false,
             Confirmation::Available => true,
             Confirmation::RequestThumbnail => {
-                let connection = self.clone();
+                let Some(connection) = self.for_login_work() else {
+                    return false;
+                };
                 tauri::async_runtime::spawn(async move {
                     let cache = OriginalCache {
                         connection: &connection,
@@ -274,10 +276,7 @@ impl OriginalCache<'_> {
         active(&owner, cancel)?;
         let read = match queue {
             TransferQueue::Recovery(read) => {
-                if !read.thumbnail_is_wanted() || read.publication_guard().is_none() {
-                    return Err(OriginalError::Cancelled);
-                }
-                read.clone()
+                read.begin_thumbnail().ok_or(OriginalError::Cancelled)?
             }
             TransferQueue::Wait | TransferQueue::ReportBusy => self
                 .connection

@@ -82,7 +82,7 @@ export function useImageAddress(
         // A newly opened online view can request fresh bytes while the old picture stays hidden.
         if (attempt) {
           probe = new Image();
-          probe.onload = probe.onerror = () => {
+          probe.onerror = () => {
             if (!owner.signal.aborted) setFinishedAttempt(attempt);
           };
           probe.src = address.url;

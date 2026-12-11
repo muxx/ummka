@@ -268,7 +268,7 @@ async fn save_with_picker<R: Runtime>(
                     |_, _| {},
                 )
                 .await?;
-            server_read = (bytes > 0).then_some(read);
+            server_read = Some((read, bytes));
             None
         };
         let history = cache.into_history();
@@ -291,7 +291,7 @@ async fn save_with_picker<R: Runtime>(
                         return Ok(SaveResult::Cancelled);
                     };
                     let _file = match publication.as_ref() {
-                        Some(read) => match read.publication_guard() {
+                        Some((read, _)) => match read.publication_guard() {
                             Some(guard) => Some(guard),
                             None => return Ok(SaveResult::Cancelled),
                         },
@@ -306,7 +306,8 @@ async fn save_with_picker<R: Runtime>(
         .await
         .map_err(|_| ExportError::Destination)??;
         if matches!(saved, SaveResult::Saved)
-            && let Some(read) = server_read
+            && let Some((read, bytes)) = server_read
+            && bytes > 0
         {
             account.http.confirm_external_image(read, history);
         }

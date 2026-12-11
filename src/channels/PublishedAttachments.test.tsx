@@ -825,6 +825,11 @@ test("Files keeps the pending online preview mounted until its fresh image becom
     url: "ummka-image://localhost/fresh-preview",
     result: async () => null,
   };
+  let probe: HTMLImageElement | undefined;
+  vi.stubGlobal("Image", function () {
+    probe = document.createElement("img");
+    return probe;
+  });
   let snapshot = { revision: 2, recovery: 0, denied: true };
   const listeners = new Set<() => void>();
   let announce!: () => void;
@@ -888,6 +893,8 @@ test("Files keeps the pending online preview mounted until its fresh image becom
     announce();
     await grant;
   });
+  expect(probe).toBeDefined();
+  fireEvent.load(probe!);
   expect(first?.aborted).toBe(false);
   await act(async () => {
     snapshot = { revision: 4, recovery: 4, denied: false };

@@ -110,7 +110,21 @@ impl FileRead {
         state.revision > 0 && state.ready.is_none()
     }
 
-    pub(crate) fn thumbnail_is_wanted(&self) -> bool {
+    /// Called after acquiring the thumbnail transfer slot. The original proves demand;
+    /// the thumbnail HTTP request observes responses in its own start order.
+    pub(crate) fn begin_thumbnail(&self) -> Option<Self> {
+        let mut order = self.file.order.lock().unwrap();
+        if self.started <= order.last_refusal || !self.thumbnail_is_wanted() {
+            return None;
+        }
+        order.sequence += 1;
+        Some(Self {
+            started: order.sequence,
+            ..self.clone()
+        })
+    }
+
+    fn thumbnail_is_wanted(&self) -> bool {
         self.file.state.borrow().denied && self.file.state.receiver_count() > 0
     }
 
