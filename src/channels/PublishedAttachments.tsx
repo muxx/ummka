@@ -326,17 +326,18 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, unavailable, access } = useImageAddress(
-    window &&
-      (workspace === undefined
-        ? window.connection.canReadImagePreviews
-        : window.connection.draftImageFormats.length)
-      ? window.connection.imageSources
-      : undefined,
-    source,
-    window?.connection.lifetime,
-    Boolean(onPresent),
-  );
+  const { target, address, unavailable, access, checkingAccess } =
+    useImageAddress(
+      window &&
+        (workspace === undefined
+          ? window.connection.canReadImagePreviews
+          : window.connection.draftImageFormats.length)
+        ? window.connection.imageSources
+        : undefined,
+      source,
+      window?.connection.lifetime,
+      Boolean(onPresent),
+    );
   const [failed, setFailed] = useState<{
     source: typeof source;
     url: string;
@@ -355,7 +356,7 @@ function FileImage({
       : paintedUrl;
 
   const failedRequest =
-    access?.denied ||
+    (access?.denied && !checkingAccess) ||
     unavailable ||
     (failed?.source === source && failed.url === address?.url) ||
     Boolean(onPresent && !window?.connection.imageSources);

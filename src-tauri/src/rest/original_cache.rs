@@ -271,12 +271,11 @@ impl<'a> OriginalCache<'a> {
             },
         };
         active(&owner, cancel)?;
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
-            _ = owner.cancelled() => return Err(OriginalError::Cancelled),
-            _ = session.file_observations.after_cleanup(file_id) => {}
-        }
+        let read = self
+            .connection
+            .begin_file_read(file_id, cancel)
+            .await
+            .map_err(OriginalError::Transport)?;
         let start = self
             .local(move |history| {
                 let mut start = history.start_original(&key)?;
@@ -302,9 +301,9 @@ impl<'a> OriginalCache<'a> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let (file, bytes, started) = self
+        let (file, bytes) = self
             .write_to(
-                file_id,
+                &read,
                 representation,
                 tokio::fs::File::from_std(file),
                 cancel,
@@ -314,14 +313,18 @@ impl<'a> OriginalCache<'a> {
             .await?;
         file.sync_all().await?;
         let cancel = cancel.clone();
+        let publication = read.clone();
         let ready = self
-            .local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
+            .local(move |history| {
+                history.publish_original(attempt, || {
+                    active(&owner, &cancel)?;
+                    publication
+                        .publication_guard()
+                        .ok_or(OriginalError::Cancelled)
+                })
+            })
             .await?;
-        if bytes > 0
-            && !session
-                .file_observations
-                .publish(file_id, started, Some(representation))
-        {
+        if bytes > 0 && !read.publish(Some(representation)) {
             return Err(OriginalError::Cancelled);
         }
         Ok(ready)
@@ -334,13 +337,13 @@ impl<'a> OriginalCache<'a> {
 
     pub(crate) async fn write_to<W: tokio::io::AsyncWrite + Unpin>(
         &self,
-        id: &str,
+        read: &crate::sessions::file_observations::FileRead,
         representation: FileRepresentation,
         destination: W,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
         mut progress: impl FnMut(u64, Option<u64>),
-    ) -> Result<(W, u64, u64), OriginalError> {
+    ) -> Result<(W, u64), OriginalError> {
         let session = self
             .connection
             .account
@@ -350,7 +353,7 @@ impl<'a> OriginalCache<'a> {
         let transfer = self
             .connection
             .write_observed_attachment(
-                id,
+                read,
                 representation,
                 destination,
                 cancel,
@@ -360,7 +363,7 @@ impl<'a> OriginalCache<'a> {
                     TransferEvent::Refused(cleaned) => {
                         let session = session.clone();
                         let history = self.history.clone();
-                        let id = id.to_owned();
+                        let id = read.id.clone();
                         // The status owns this work even if its body or the viewer is cancelled.
                         cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
                             let _finished = cleaned;
