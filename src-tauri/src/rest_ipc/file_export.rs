@@ -20,6 +20,7 @@ use crate::{
         TransportError,
         file_transfer::{FileRepresentation, FileTransferError},
         is_mattermost_id,
+        original_cache::OriginalError,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,15 @@ impl From<ExchangeError> for ExportError {
 impl From<TransportError> for ExportError {
     fn from(cause: TransportError) -> Self {
         Self::Transport { cause }
+    }
+}
+impl From<OriginalError> for ExportError {
+    fn from(error: OriginalError) -> Self {
+        match error {
+            OriginalError::Transport(cause) => cause.into(),
+            OriginalError::Transfer(cause) => cause.into(),
+            _ => Self::Unavailable,
+        }
     }
 }
 impl From<FileTransferError> for ExportError {
@@ -216,17 +226,9 @@ async fn save_with_picker<R: Runtime>(
             super::media::Error::RefreshPost(channel) => ExportError::RefreshPost { channel },
             _ => ExportError::Unavailable,
         })?;
-        let mut history = account.http.open_history(&sessions).await?;
+        let cache = account.http.original_cache(&sessions).await?;
         let cached = if matches!(source, Source::Cache) {
-            let file = request.file.clone();
-            let (returned_history, input) = tokio::task::spawn_blocking(move || {
-                let input = history.open_original(&file);
-                (history, input)
-            })
-            .await
-            .map_err(|_| ExportError::Unavailable)?;
-            history = returned_history;
-            let Some(file) = input.map_err(|_| ExportError::Unavailable)? else {
+            let Some(file) = cache.open(&request.file).await? else {
                 return Ok(SaveResult::Missing);
             };
             Some(file)
@@ -251,17 +253,22 @@ async fn save_with_picker<R: Runtime>(
             }
             Some(input.into_std().await)
         } else {
-            account
-                .http
-                .write_attachment(
+            let (_, bytes, started) = cache
+                .write_to(
                     &request.file,
                     FileRepresentation::Original,
                     output.staging_stream(),
                     &request.access.cancel,
+                    None,
+                    |_, _| {},
                 )
                 .await?;
+            if bytes > 0 && !account.http.publish_file_bytes(&request.file, started) {
+                return Ok(SaveResult::Cancelled);
+            }
             None
         };
+        let mut history = cache.into_history().await;
         let owner = account.clone();
         let pending = request.clone();
         tokio::task::spawn_blocking(move || {

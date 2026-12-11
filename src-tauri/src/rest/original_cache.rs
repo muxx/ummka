@@ -1,5 +1,5 @@
 //! Account-owned native attachment representations. Paths and files stay outside the WebView.
-use super::file_transfer::{FileRepresentation, FileTransferError};
+use super::file_transfer::{FileRepresentation, FileTransferError, TransferEvent};
 use super::mobile_file_policy::MobileFilePolicyError;
 use super::{RestConnection, TransportError, is_mattermost_id};
 use crate::history::{AccountHistory, HistoryError, originals::OriginalStart};
@@ -113,6 +113,15 @@ impl OriginalCache<'_> {
         representation: FileRepresentation,
     ) -> Result<Option<File>, OriginalError> {
         let file = self.open_representation(file_id, representation).await?;
+        if file.is_none()
+            && let Some(fresh) = self
+                .connection
+                .file_access(file_id)
+                .and_then(|state| state.borrow().ready)
+            && fresh != representation
+        {
+            return self.open_representation(file_id, fresh).await;
+        }
         if file.is_none() && representation == FileRepresentation::Preview {
             return self
                 .open_representation(file_id, FileRepresentation::Thumbnail)
@@ -229,10 +238,15 @@ impl OriginalCache<'_> {
             },
         };
         active(&owner, cancel)?;
-        let access = session.file_observations.subscribe(file_id);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
+            _ = owner.cancelled() => return Err(OriginalError::Cancelled),
+            _ = session.file_observations.after_cleanup(file_id) => {}
+        }
         let start = self
             .local(move |history| {
-                let mut start = history.start_representation(&key, access.borrow().denied)?;
+                let mut start = history.start_original(&key)?;
                 if let OriginalStart::Write(attempt, _) = &mut start {
                     attempt.transfer_turn = Some(turn);
                 }
@@ -255,9 +269,8 @@ impl OriginalCache<'_> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let (file, _) = self
-            .connection
-            .write_observed_attachment(
+        let (file, bytes, started) = self
+            .write_to(
                 file_id,
                 representation,
                 tokio::fs::File::from_std(file),
@@ -265,12 +278,77 @@ impl OriginalCache<'_> {
                 max_bytes,
                 progress,
             )
-            .await
-            .map_err(OriginalError::Transfer)?;
+            .await?;
         file.sync_all().await?;
         let cancel = cancel.clone();
-        self.local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
-            .await
+        let ready = self
+            .local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
+            .await?;
+        if bytes > 0
+            && !session
+                .file_observations
+                .publish(file_id, started, Some(representation))
+        {
+            return Err(OriginalError::Cancelled);
+        }
+        Ok(ready)
+    }
+
+    /// Final export publication reuses this opened history and its account generation.
+    pub(crate) async fn into_history(self) -> tokio::sync::OwnedMutexGuard<AccountHistory> {
+        self.history.lock_owned().await
+    }
+
+    pub(crate) async fn write_to<W: tokio::io::AsyncWrite + Unpin>(
+        &self,
+        id: &str,
+        representation: FileRepresentation,
+        destination: W,
+        cancel: &CancellationToken,
+        max_bytes: Option<u64>,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<(W, u64, u64), OriginalError> {
+        let session = self
+            .connection
+            .account
+            .as_ref()
+            .ok_or(OriginalError::Cancelled)?;
+        let mut cleanup = None;
+        let transfer = self
+            .connection
+            .write_observed_attachment(
+                id,
+                representation,
+                destination,
+                cancel,
+                max_bytes,
+                |event| match event {
+                    TransferEvent::Progress(written, expected) => progress(written, expected),
+                    TransferEvent::Refused(cleaned) => {
+                        let session = session.clone();
+                        let history = self.history.clone();
+                        let id = id.to_owned();
+                        // The status owns this work even if its body or the viewer is cancelled.
+                        cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
+                            let _finished = cleaned;
+                            session.image_deliveries.withdraw_with(&id, || {
+                                let keys = [
+                                    cache_key(&id, FileRepresentation::Thumbnail)?,
+                                    cache_key(&id, FileRepresentation::Preview)?,
+                                ];
+                                history.blocking_lock().withdraw_representations(&keys)
+                            })
+                        }));
+                    }
+                },
+            )
+            .await;
+        if let Some(cleanup) = cleanup {
+            cleanup
+                .await
+                .map_err(|_| OriginalError::History(HistoryError::Storage))??;
+        }
+        transfer.map_err(OriginalError::Transfer)
     }
 }
 

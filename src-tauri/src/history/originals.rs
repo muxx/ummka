@@ -88,6 +88,10 @@ impl OriginalLocations {
             .join(hex(&Sha256::digest(id.as_bytes())))
     }
 
+    fn writer_name(generation: &[u8; 16], key: &str) -> String {
+        format!("{}-{}", hex(generation), hex(key.as_bytes()))
+    }
+
     fn ready(&self, key: &str) -> PathBuf {
         // Mattermost IDs can differ only in case, including on a case-insensitive filesystem.
         self.cache.join("ready").join(hex(key.as_bytes()))
@@ -174,6 +178,30 @@ impl AccountHistory {
         self.with_originals(|paths, _| Ok(cached(&paths.ready(key))?))
     }
 
+    pub(crate) fn withdraw_representations(
+        &mut self,
+        keys: &[String],
+    ) -> Result<(), OriginalError> {
+        self.with_originals(|paths, generation| {
+            for key in keys {
+                let pending = paths
+                    .cache
+                    .join("pending")
+                    .join(OriginalLocations::writer_name(generation, key));
+                // Publication renames this exact partial under the same owner guard.
+                // Keep its reservation until the writer drops the open descriptor.
+                for path in [pending, paths.ready(key)] {
+                    if let Err(error) = fs::remove_file(path)
+                        && error.kind() != ErrorKind::NotFound
+                    {
+                        return Err(error.into());
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Inspect current ready bytes under the same owner guard as a native reader.
     pub(crate) fn has_cached_original(&mut self, id: &str) -> Result<bool, HistoryError> {
         match self.open_original(id) {
@@ -257,19 +285,10 @@ impl AccountHistory {
         self.with_originals(|paths, _| Ok(fs::remove_file(paths.ready(id))?))
     }
 
-    #[cfg(test)]
     pub(crate) fn start_original(&mut self, key: &str) -> Result<OriginalStart, OriginalError> {
-        self.start_representation(key, false)
-    }
-
-    pub(crate) fn start_representation(
-        &mut self,
-        key: &str,
-        refresh: bool,
-    ) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(key);
-            if !refresh && let Some(file) = cached(&ready)? {
+            if let Some(file) = cached(&ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
             // Only an original's next publication can invalidate its old viewer URL.
@@ -284,7 +303,7 @@ impl AccountHistory {
             directory(&pending)?;
             directory(&paths.cache.join("ready"))?;
             directory(&paths.locks)?;
-            let name = format!("{}-{}", hex(generation), hex(key.as_bytes()));
+            let name = OriginalLocations::writer_name(generation, key);
             let lock = paths.locks.join(&name);
             let guard = private_file().create(true).truncate(false).open(&lock)?;
             reserve_named(&guard, &lock)?;

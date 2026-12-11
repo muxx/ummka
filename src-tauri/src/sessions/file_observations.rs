@@ -1,18 +1,24 @@
 //! A signed byte transfer and every window reading that file share one login's observations.
+use crate::rest::file_transfer::FileRepresentation;
 use serde::Serialize;
 use std::{collections::HashMap, sync::Mutex};
 use tokio::sync::watch;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize)]
 pub(crate) struct FileAccess {
     pub(crate) revision: u64,
     pub(crate) denied: bool,
+    #[serde(skip)]
+    pub(crate) ready: Option<FileRepresentation>,
 }
 
 #[derive(Default)]
 struct File {
     sequence: u64,
     last_decision: u64,
+    last_refusal: u64,
+    cleanups: Vec<CancellationToken>,
     state: watch::Sender<FileAccess>,
 }
 
@@ -37,22 +43,59 @@ impl FileObservations {
         file.sequence
     }
 
-    pub(crate) fn confirm(&self, id: &str, started: u64, denied: bool) -> bool {
+    pub(crate) async fn after_cleanup(&self, id: &str) {
+        let pending = self
+            .0
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|file| file.cleanups.clone())
+            .unwrap_or_default();
+        for cleanup in pending {
+            cleanup.cancelled().await;
+        }
+    }
+
+    pub(crate) fn refuse(&self, id: &str, started: u64) -> Option<DropGuard> {
         let mut files = self.0.lock().unwrap();
         let file = files.get_mut(id).expect("a signed file transfer has begun");
-        let current = *file.state.borrow();
-        if started < file.last_decision
-            || (!denied && current.denied && started <= current.revision)
-        {
-            return false;
+        if started < file.last_decision {
+            return None;
         }
         file.last_decision = started;
-        // A second refusal also invalidates transfers begun before its headers arrived.
-        if denied || current.denied {
+        file.sequence += 1;
+        file.last_refusal = file.sequence;
+        let cleanup = CancellationToken::new();
+        file.cleanups.retain(|pending| !pending.is_cancelled());
+        file.cleanups.push(cleanup.clone());
+        file.state.send_replace(FileAccess {
+            revision: file.sequence,
+            denied: true,
+            ready: None,
+        });
+        Some(cleanup.drop_guard())
+    }
+
+    pub(crate) fn publish(
+        &self,
+        id: &str,
+        started: u64,
+        ready: Option<FileRepresentation>,
+    ) -> bool {
+        let mut files = self.0.lock().unwrap();
+        let file = files.get_mut(id).expect("a signed file transfer has begun");
+        if started <= file.last_refusal {
+            return false;
+        }
+        file.last_decision = file.last_decision.max(started);
+        let previous = *file.state.borrow();
+        if previous.denied || (previous.revision > 0 && previous.ready.is_none() && ready.is_some())
+        {
             file.sequence += 1;
             file.state.send_replace(FileAccess {
                 revision: file.sequence,
-                denied,
+                denied: false,
+                ready,
             });
         }
         true
@@ -70,20 +113,35 @@ mod tests {
         let other = files.subscribe("cover");
         let refused = files.begin("photo");
         let overlapping = files.begin("photo");
-        assert!(files.confirm("photo", refused, true));
+        drop(files.refuse("photo", refused).unwrap());
         assert!(first.borrow_and_update().denied);
         drop(first);
         assert!(second.borrow().denied);
         assert!(files.subscribe("photo").borrow().denied);
-        assert!(!files.confirm("photo", overlapping, false));
+        assert!(!files.publish("photo", overlapping, None));
         let fresh = files.begin("photo");
-        assert!(files.confirm("photo", fresh, false));
+        assert!(files.publish("photo", fresh, Some(FileRepresentation::Preview)));
         assert!(!second.borrow().denied);
-        assert!(!files.confirm("photo", refused, true));
+        assert_eq!(second.borrow().ready, Some(FileRepresentation::Preview));
+        assert!(files.refuse("photo", refused).is_none());
         assert_eq!(*other.borrow(), FileAccess::default());
         assert_eq!(
             *FileObservations::default().subscribe("photo").borrow(),
             FileAccess::default()
         );
+    }
+    #[tokio::test]
+    async fn concurrent_successes_keep_both_results_and_new_cache_writers_wait_for_cleanup() {
+        let files = FileObservations::default();
+        let first = files.begin("photo");
+        let second = files.begin("photo");
+        assert!(files.publish("photo", second, None));
+        assert!(files.publish("photo", first, None));
+        let cleanup = files.refuse("photo", files.begin("photo")).unwrap();
+        let wait = files.after_cleanup("photo");
+        tokio::pin!(wait);
+        tokio::select! { biased; _ = &mut wait => panic!("cleanup is pending"), _ = std::future::ready(()) => {} }
+        drop(cleanup);
+        wait.await;
     }
 }

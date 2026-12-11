@@ -342,6 +342,12 @@ impl RestConnection {
         Ok(crate::realtime::AccountEvents::new(self))
     }
 
+    pub(crate) fn publish_file_bytes(&self, id: &str, started: u64) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|session| session.file_observations.publish(id, started, None))
+    }
+
     pub(crate) fn file_access(
         &self,
         id: &str,

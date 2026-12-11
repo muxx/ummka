@@ -84,6 +84,11 @@ pub enum FileTransferError {
     Destination(io::Error),
 }
 
+pub(super) enum TransferEvent {
+    Refused(tokio_util::sync::DropGuard),
+    Progress(u64, Option<u64>),
+}
+
 impl fmt::Display for FileTransferError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -118,8 +123,33 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
     ) -> Result<(W, u64), FileTransferError> {
-        self.write_observed_attachment(id, representation, destination, cancel, None, |_, _| {})
-            .await
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        let mut cleanup = None;
+        let result = self
+            .write_observed_attachment(id, representation, destination, cancel, None, |event| {
+                if let TransferEvent::Refused(cleaned) = event {
+                    let session = account.clone();
+                    let id = id.to_owned();
+                    cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
+                        session.image_deliveries.withdraw(&id);
+                        drop(cleaned);
+                    }));
+                }
+            })
+            .await;
+        if let Some(cleanup) = cleanup {
+            cleanup
+                .await
+                .map_err(|_| TransportError::OperationInterrupted)?;
+        }
+        let (file, bytes, started) = result?;
+        if bytes > 0 && !account.file_observations.publish(id, started, None) {
+            return Err(TransportError::OperationInterrupted.into());
+        }
+        Ok((file, bytes))
     }
 
     pub(super) async fn write_observed_attachment<W: AsyncWrite + Unpin>(
@@ -129,8 +159,8 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
-        progress: impl FnMut(u64, Option<u64>),
-    ) -> Result<(W, u64), FileTransferError> {
+        mut observe: impl FnMut(TransferEvent),
+    ) -> Result<(W, u64, u64), FileTransferError> {
         let account = self
             .account
             .as_ref()
@@ -147,21 +177,10 @@ impl RestConnection {
                         let started = account.file_observations.begin(id);
                         let response = self.http.send(request).await?;
                         if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
-                            && account.file_observations.confirm(id, started, true)
-                        {
-                            let account = account.clone();
-                            let file = id.to_owned();
-                            // Scheduling at headers lets an already observed refusal outlive the caller.
-                            tauri::async_runtime::spawn_blocking(move || account.image_deliveries.withdraw(&file))
-                                .await.map_err(|_| TransportError::OperationInterrupted)?;
+                            && let Some(cleaned) = account.file_observations.refuse(id, started) {
+                            observe(TransferEvent::Refused(cleaned));
                         }
-                        let result = write_response(response, &token, destination, max_bytes, progress).await;
-                        if result.as_ref().is_ok_and(|(_, bytes)| *bytes > 0)
-                            && !account.file_observations.confirm(id, started, false)
-                        {
-                            return Err(TransportError::OperationInterrupted.into());
-                        }
-                        result
+                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await.map(|(file, bytes)| (file, bytes, started))
                     } => Ok(result),
                 }
             })
