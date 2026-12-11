@@ -460,12 +460,13 @@ switch (ARGV[1]) {
       throw new Error("Cannot pause the movie");
     control(Atspi.Role.PUSH_BUTTON, "Play");
     frame(1);
-    const timeline = waitFor(
+    const slider = waitFor(
       (node) =>
         node.get_role() === Atspi.Role.SLIDER &&
         node.get_extents(Atspi.CoordType.SCREEN).width > 100,
       "the horizontal seek control",
-    ).get_extents(Atspi.CoordType.SCREEN);
+    );
+    const timeline = slider.get_extents(Atspi.CoordType.SCREEN);
     Gio.Subprocess.new(
       [
         "xdotool",
@@ -478,7 +479,29 @@ switch (ARGV[1]) {
       Gio.SubprocessFlags.NONE,
     ).wait_check(null);
     frame(2);
-    control(Atspi.Role.PUSH_BUTTON, "Play");
+    const pausedAtTarget = () => {
+      const current = slider.get_current_value();
+      const fraction =
+        (current - slider.get_minimum_value()) /
+        (slider.get_maximum_value() - slider.get_minimum_value());
+      const play = find(
+        slider.get_application(),
+        (n) =>
+          n.get_role() === Atspi.Role.PUSH_BUTTON &&
+          n.get_name() === "Play" &&
+          n.get_state_set().contains(Atspi.StateType.SHOWING),
+      );
+      if (!play || !(fraction > 0.75 && fraction < 0.92))
+        throw new Error(
+          "Seeking must keep the movie paused at the selected blue frame: " +
+            fraction,
+        );
+      return current;
+    };
+    const position = pausedAtTarget();
+    GLib.usleep(750_000);
+    if (pausedAtTarget() !== position)
+      throw new Error("Playback advanced after a paused seek");
     const neighbor = waitFor(
       (node) =>
         node.get_role() === Atspi.Role.PUSH_BUTTON &&

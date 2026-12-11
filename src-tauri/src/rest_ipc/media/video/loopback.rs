@@ -81,6 +81,21 @@ fn empty() -> Body {
     Empty::new().map_err(|never| match never {}).boxed_unsync()
 }
 
+fn validate_target<B>(request: &Request<B>, path: &str, authority: &str) -> Result<(), S> {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    if request.uri().authority().is_none()
+        && request.uri().path_and_query().map(|pq| pq.as_str()) == Some(path)
+        && host == Some(authority)
+    {
+        Ok(())
+    } else {
+        Err(S::FORBIDDEN)
+    }
+}
+
 impl Player {
     fn video(&self) -> &Video {
         self.action
@@ -119,16 +134,7 @@ impl Player {
     }
 
     async fn response(self: &Arc<Self>, request: Request<Incoming>) -> Result<Response<Body>, S> {
-        if request.uri().authority().is_some()
-            || request.uri().path_and_query().map(|pq| pq.as_str()) != Some(&self.path)
-            || request
-                .headers()
-                .get(header::HOST)
-                .and_then(|v| v.to_str().ok())
-                != Some(&self.authority)
-        {
-            return Err(S::FORBIDDEN);
-        }
+        validate_target(&request, &self.path, &self.authority)?;
         let head = match *request.method() {
             Method::HEAD => true,
             Method::GET => false,
@@ -184,5 +190,30 @@ impl Player {
             .headers(start, end, range.is_some())
             .body(body)
             .unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_player_route_and_authority_match() {
+        let target = |path, host| {
+            Request::builder()
+                .uri(path)
+                .header(header::HOST, host)
+                .body(())
+                .unwrap()
+        };
+        let validate = |request| validate_target(&request, "/player", "localhost:8080");
+        assert_eq!(
+            validate(target("/poster", "localhost:8080")),
+            Err(S::FORBIDDEN)
+        );
+        assert_eq!(
+            validate(target("/player", "localhost:8081")),
+            Err(S::FORBIDDEN)
+        );
+        assert_eq!(validate(target("/player", "localhost:8080")), Ok(()));
     }
 }
