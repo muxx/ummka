@@ -180,6 +180,62 @@ mod tests {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "uses the disposable private Mattermost channel and installed Debian reader"]
+    async fn installed_private_card_access() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::authentication::NativeAuthentication;
+        use crate::rest::{RestConnection, card_image_sources::CardImageRole};
+        use crate::sessions::fixture::{TestVault, using};
+        use std::{env, sync::Arc};
+
+        let base = "https://lan:8065";
+        let directory = tempfile::tempdir()?;
+        let sessions = using(Arc::new(TestVault::with_history(
+            directory.path().to_owned(),
+        )));
+        let login = serde_json::from_value(serde_json::json!({
+            "login_id": "preview", "password": env::var("PREVIEW_PASSWORD")?,
+        }))?;
+        let user = NativeAuthentication::new(base)?
+            .sign_in(&sessions, login)
+            .await?;
+        let connection = Arc::new(
+            RestConnection::new(base)?
+                .for_account(&sessions, user.user_id())
+                .await?,
+        );
+        let window = connection
+            .card_image_window(
+                &sessions,
+                &env::var("PREVIEW_CARD_CHANNEL")?,
+                &env::var("PREVIEW_CARD_REPLY")?,
+            )
+            .await?;
+        let observation = window.observe(env::var("PREVIEW_CARD_VERSION")?.parse()?)?;
+        let result = observation
+            .raster(
+                CardImagePlace {
+                    card: 0,
+                    role: CardImageRole::Image,
+                },
+                64,
+                64,
+                &CancellationToken::new(),
+                |file, w, h| pdf::card_image_pixels(Path::new("/usr/lib/Ummka"), file, w, h),
+            )
+            .await;
+        match env::var("PREVIEW_CARD_ACCESS")?.as_str() {
+            "allowed" => {
+                let frame = result?.expect("fixture has a primary image");
+                assert_eq!((frame.width, frame.height), (48, 32));
+            }
+            "denied" => assert_eq!(result.map(|_| ()), Err(CardImageError::Unavailable.into())),
+            other => panic!("unexpected fixture state {other}"),
+        }
+        Ok(())
+    }
+
     #[test]
     fn descriptor_is_read_only_and_source_bytes_have_no_name() {
         let scratch = tempfile::tempdir().unwrap();

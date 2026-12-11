@@ -59,7 +59,10 @@ chmod 1777 "$fixture/gate"
 compose up -d --wait --wait-timeout 180 lan
 password="Aa1!$(openssl rand -hex 20)"
 mmctl() { compose exec -T mattermost /mattermost/bin/mmctl --local "$@"; }
+# Mattermost promotes its first user. Exercise the desktop as an ordinary member.
+mmctl user create --email fixture-admin@example.test --username fixture-admin --password "Aa1!$(openssl rand -hex 20)" --email-verified
 mmctl user create --email preview@example.test --username preview --password "$password" --email-verified
+mmctl user search preview --json | jq -e '.roles == "system_user"' >/dev/null
 mmctl team create --name preview --display-name Preview
 mmctl team users add preview preview
 mmctl team create --name local --display-name "Local team"
@@ -246,6 +249,18 @@ publish_card() {
 }
 card_post=$(publish_card "Build report" "")
 card_reply=$(publish_card "Reply report" "$card_post")
+card_channel=$(echo "$gallery_post" | jq -er .channel_id)
+card_version=$(as_preview post list preview:dev-test-group --number 12 --json |
+    jq -er --arg id "$card_reply" '.[] | select(.id == $id) | .update_at')
+check_card_read() {
+    docker exec --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_CARD_CHANNEL="$card_channel" \
+        -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_CARD_VERSION="$card_version" \
+        -e PREVIEW_CARD_ACCESS="$1" "$desktop" sh -ec '
+        /tmp/gtk-test rest::card_image_sources::raster::tests::installed_private_card_access --exact --ignored >/tmp/card-access.log || { cat /tmp/card-access.log; exit 1; }
+        grep -F "1 passed; 0 failed" /tmp/card-access.log || { cat /tmp/card-access.log; exit 1; }
+    '
+}
+check_card_read allowed
 run_stages card-image card-image-thread &
 card_check=$!
 # The timeout child receives the marker and process ID as positional arguments.
@@ -253,5 +268,6 @@ card_check=$!
 timeout 150 sh -ec 'until test -f "$1"; do kill -0 "$2"; sleep .1; done' sh "$fixture/gate/card-view-open" "$card_check"
 mmctl channel users remove preview:dev-test-group preview
 wait "$card_check"
+check_card_read denied
 docker cp "$desktop:/tmp/saved-card-original.jpg" "$fixture/card-original.jpg"
 cmp "$fixture/card-original.jpg" scripts/native-http/fixtures/attachment-images/preview.jpg
