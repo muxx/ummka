@@ -1299,9 +1299,16 @@ async function checkLiveUnread(
     );
     if (Math.abs(readOffset() - before) > 1 || !anchor.isConnected)
       throw Error("The visible line changed before the explicit jump");
-    if (room.queryByText(message))
+    const seen = room.queryByText(message)?.closest("article");
+    const viewport = pane.getBoundingClientRect();
+    const seenBounds = seen?.getBoundingClientRect();
+    if (
+      seenBounds &&
+      (operation === "unread-gap" ||
+        (seenBounds.bottom > viewport.top && seenBounds.top < viewport.bottom))
+    )
       throw Error(
-        "A post outside the current local window appeared before the jump",
+        `${operation}: a new post appeared in the reading viewport or across the saved gap before the jump`,
       );
     fireEvent.click(action);
     const destination = await room.findByText(message, {}, options);
