@@ -661,6 +661,76 @@ switch (ARGV[1]) {
     closeAttachment("roadmap.pdf");
     break;
   }
+  case "documents": {
+    function openDocument(name) {
+      const tile = attachmentCard(name);
+      if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
+      key("Return");
+      return control(Atspi.Role.DIALOG, name);
+    }
+    const csv = openDocument("quarter.csv");
+    function cellWithText(node, value) {
+      return (
+        node.get_role() === Atspi.Role.TABLE_CELL &&
+        find(node, (child) => hasText(child, value))
+      );
+    }
+    waitFor(
+      () => find(csv, (node) => cellWithText(node, "paid, in full")),
+      "quoted CSV field",
+    );
+    waitFor(
+      () => find(csv, (node) => cellWithText(node, "first line\nsecond line")),
+      "multiline CSV field",
+    );
+    const source = waitFor(
+      (node) =>
+        node.get_name() === "Source" &&
+        node.get_action_iface() &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING),
+      "CSV source button",
+    );
+    if (!source.do_action(0))
+      throw new Error("Cannot switch to the CSV source");
+    waitFor(
+      () =>
+        find(
+          csv,
+          (node) =>
+            node.get_text_iface() &&
+            Atspi.Text.prototype.get_text
+              .call(node, 0, -1)
+              .includes('"paid, in full"'),
+        ),
+      "quoted CSV source",
+    );
+    saveOriginal(
+      "quarter.csv",
+      "/tmp/saved-quarter.csv",
+      "Download quarter.csv",
+    );
+    closeAttachment("quarter.csv");
+
+    const markdown = openDocument("guide.md");
+    waitFor(
+      () =>
+        find(
+          markdown,
+          (node) =>
+            node.get_role() === Atspi.Role.HEADING &&
+            hasText(node, "Release guide"),
+        ),
+      "rendered Markdown heading",
+    );
+    waitFor(
+      () => find(markdown, (node) => cellWithText(node, "Desktop")),
+      "rendered Markdown table",
+    );
+    control(Atspi.Role.LINK, "Project guide");
+    saveOriginal("guide.md", "/tmp/saved-guide.md", "Download guide.md");
+    closeAttachment("guide.md");
+    break;
+  }
   case "external-links": {
     control(Atspi.Role.LANDMARK, "Link checks");
     waitFor(

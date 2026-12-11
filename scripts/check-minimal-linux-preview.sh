@@ -72,6 +72,11 @@ mmctl channel create --private --team preview --name dev-test-group --display-na
 mmctl channel users add preview:dev-test-group preview
 as_preview() { compose exec -T -e SSL_CERT_FILE=/tls/ca.crt mattermost /mattermost/bin/mmctl --config /tmp/link-check/config "$@"; }
 printf '%s' "$password" | as_preview auth login https://lan:8065 --name preview --username preview --password-file /dev/stdin
+documents="$PWD/scripts/native-http/fixtures/documents"
+compose cp "$documents/quarter.csv" mattermost:/tmp/quarter.csv
+compose cp "$documents/guide.md" mattermost:/tmp/guide.md
+as_preview post create preview:dev-test-group --message "Document reading check" --file /tmp/quarter.csv --file /tmp/guide.md
+document_post=$(as_preview post list preview:dev-test-group --number 5 --json | jq -er '.[] | select(.message == "Document reading check") | .id')
 as_preview post create preview:dev-test-group --message "Link arrival text"
 link_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Link arrival text').id")
 
@@ -89,12 +94,13 @@ photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | nod
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
+    -v "$PWD/scripts/native-http/fixtures/attachment-images/camera-size.heic:/tmp/ummka-camera-size.heic:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
 '
 docker exec --user ubuntu "$desktop" sh -ec '
@@ -106,7 +112,7 @@ docker network connect "${project}_default" "$desktop"
 card_post=
 card_reply=
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_CARD_POST="$card_post" -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_CARD_POST="$card_post" -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -141,6 +147,10 @@ for stage in $PREVIEW_STAGES; do
         target=$PREVIEW_CARD_POST
         if [ "$stage" = card-image-thread ]; then target=$PREVIEW_CARD_REPLY; fi
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$target" &
+    elif [ "$stage" = documents ]; then
+        openbox --sm-disable >/tmp/documents-wm.log 2>&1 &
+        wm=$!
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_DOCUMENT_POST" &
     elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
     elif [ "$stage" = pdf-card ]; then
@@ -188,7 +198,7 @@ for stage in $PREVIEW_STAGES; do
         wait "$pid" || test "$?" -eq 143
     fi
     if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
-    if [ "$stage" = pdf-card ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
+    if [ "$stage" = pdf-card ] || [ "$stage" = documents ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -204,10 +214,19 @@ docker network disconnect "${project}_default" "$desktop"
 docker exec --user ubuntu "$desktop" sh -ec '
     pdf_profile=$(mktemp -d)
     export XDG_DATA_HOME="$pdf_profile/data" XDG_CONFIG_HOME="$pdf_profile/config" XDG_CACHE_HOME="$pdf_profile/cache"
-    for check in pdf::linux::image::tests::installed_apng_posters \
+    export UMMKA_HEIF_TEST_PHOTO="$pdf_profile/example.heic"
+    tar -xOzf /usr/lib/Ummka/image/libheif-source/libheif-*.tar.gz --wildcards "*/examples/example.heic" > "$UMMKA_HEIF_TEST_PHOTO"
+    tar -xOzf /usr/lib/Ummka/image/libheif-source/libheif-*.tar.gz --wildcards "*/tests/data/lightning_mini.heif" > "$pdf_profile/compact.heic"
+    for photo in "$UMMKA_HEIF_TEST_PHOTO" "$pdf_profile/compact.heic" /tmp/ummka-camera-size.heic; do
+        /usr/bin/time -f "HEIC ${photo##*/}: %e s, %M KiB peak RSS" \
+            /usr/lib/Ummka/image/ummka-heif-reader 128 128 original < "$photo" > /dev/null
+    done
+    for check in pdf::linux::image::tests::installed_heic_photos \
+        pdf::linux::image::tests::installed_apng_posters \
         pdf::linux::image::tests::installed_gif_frames \
         pdf::linux::image::tests::installed_webp_frames \
         pdf::linux::image::tests::installed_original_images pdf::linux::image::tests::installed_images \
+        rest_ipc::image_resource::linux_tests::installed_failed_heic_preview_keeps_upload_bytes \
         rest_ipc::image_resource::linux_tests::installed_selected_draft_revokes_active_frame \
         rest_ipc::image_pixels::linux_tests::installed_account_image_lifetime \
         pdf::linux::raster_tests::installed_image_scan pdf::linux::raster_tests::installed_regions \
@@ -228,6 +247,11 @@ docker network connect bridge "$desktop"
 run_stages choose-team restore history-reset-close history-handoff-close history-reset
 echo 'The installed package read teams over the LAN, restored them offline, and reopened Town Square.'
 run_stages external-links
+run_stages documents
+for name in quarter.csv guide.md; do
+    docker cp "$desktop:/tmp/saved-$name" "$fixture/saved-$name"
+    cmp "$documents/$name" "$fixture/saved-$name"
+done
 run_stages photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"

@@ -12,10 +12,12 @@ The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downl
 
 The Linux attachment image reader decodes PNG with libpng and JPEG with libjpeg, then uses LittleCMS for embedded color profiles. For original JPEGs it reads orientation with libexif. For original WebP files, Android and Linux share the first-frame renderer. Linux links system libwebp and libwebpdemux and converts embedded profiles with LittleCMS. Server thumbnails and previews retain their delivered orientation. It runs once per image under the PDF reader’s syscall filter. The Debian package records the codec library dependencies from the compiled executable. CI checks the installed reader offline with the shared attachment fixtures.
 
+The Linux image reader builds libheif 1.23.7 from the pinned release archive with its built-in FFmpeg decoder. The deb includes the replaceable shared library, upstream license, corresponding source and the color metadata patch in `/usr/lib/Ummka/image`. Ubuntu supplies libavcodec and libavutil. The reader decodes local HEIC originals on the existing image queue. The release manifest supplies the version for the build and the NVD check in `make check-linux`.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install gcc-13 dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+sudo apt-get install jq patch gcc-13 g++ cmake ninja-build libavcodec-dev libavutil-dev dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
 make check-linux
 ```
 

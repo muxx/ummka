@@ -1,6 +1,7 @@
 use super::super::{PdfError, raster};
 use std::{
     fs::File,
+    os::unix::fs::FileExt,
     path::Path,
     process::{ChildStdout, Command, Stdio},
 };
@@ -40,7 +41,24 @@ fn run<T>(
     original: bool,
     read: impl FnOnce(&mut ChildStdout, i32, i32) -> Result<T, PdfError>,
 ) -> Result<T, PdfError> {
-    let mut command = Command::new(resources.join("image/ummka-image-reader"));
+    // Load the HEIF/FFmpeg libraries only for container originals. Decoding and
+    // format validation stay in the restricted child, using the same open file.
+    let mut header = [0; 8];
+    if original {
+        file.read_exact_at(&mut header, 0).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                PdfError::Invalid
+            } else {
+                PdfError::Storage
+            }
+        })?;
+    }
+    let worker = if &header[4..] == b"ftyp" {
+        "image/ummka-heif-reader"
+    } else {
+        "image/ummka-image-reader"
+    };
+    let mut command = Command::new(resources.join(worker));
     super::terminate_with_parent(&mut command);
     command.args([width.to_string(), height.to_string()]);
     if original {
@@ -86,6 +104,118 @@ mod tests {
 
     fn decode(data: &[u8], width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
         image_pixels(Path::new("/usr/lib/Ummka"), readonly(data), width, height)
+    }
+
+    #[test]
+    #[ignore = "reads HEIC originals through the installed Debian reader"]
+    fn installed_heic_photos() {
+        let resources = Path::new("/usr/lib/Ummka");
+        let photo = fixture!("card-oriented.heic");
+        let frame = card_image_pixels(resources, readonly(photo), 12, 12).unwrap();
+        assert_eq!(frame.format, raster::CardImageFormat::Heif);
+        assert_eq!((frame.source_width, frame.source_height), (24, 48));
+        assert_eq!((frame.width, frame.height), (6, 12));
+        // Compare the interiors of the rotated color blocks with ImageIO's sRGB output.
+        for (x, y, expected) in [
+            (1, 2, [5, 30, 209, 255]),
+            (4, 2, [197, 21, 40, 255]),
+            (1, 9, [235, 231, 100, 255]),
+            (4, 9, [20, 179, 8, 255]),
+        ] {
+            let rgba = &frame.rgba[4 * (y * 6 + x)..][..4];
+            assert!(rgba.iter().zip(expected).all(|(&c, e)| c.abs_diff(e) <= 3));
+        }
+        let mut structural = photo.to_vec();
+        structural[8..12].copy_from_slice(b"mif2");
+        let mif2 = card_image_pixels(resources, readonly(&structural), 12, 12).unwrap();
+        assert_eq!(mif2.rgba, frame.rgba);
+        let profile = card_image_pixels(resources, readonly(fixture!("p3.heic")), 8, 8).unwrap();
+        let [r, g, b, a] = profile.rgba[..] else {
+            panic!("expected one pixel")
+        };
+        assert!(r.abs_diff(211) <= 1 && g.abs_diff(87) <= 1 && b.abs_diff(52) <= 1);
+        assert_eq!(a, 123);
+        let sample = |frame: &raster::CardFrame, x: usize, y: usize| {
+            let at = (y * frame.width as usize + x) * 4;
+            <[u8; 4]>::try_from(&frame.rgba[at..at + 4]).unwrap()
+        };
+        let near = |pixel: [u8; 4], reference: [u8; 4], tolerance: u8| {
+            assert!(
+                pixel
+                    .into_iter()
+                    .zip(reference)
+                    .all(|(c, e)| c.abs_diff(e) <= tolerance),
+                "pixel {pixel:?} differs from {reference:?}"
+            );
+        };
+        // A container colr box and HEVC VUI alone describe the same Display P3 photo.
+        for bytes in [
+            fixture!("nclx-p3.heic").as_slice(),
+            fixture!("vui-p3.heic").as_slice(),
+        ] {
+            let nclx = card_image_pixels(resources, readonly(bytes), 24, 48).unwrap();
+            near(sample(&nclx, 6, 12), [0, 31, 219, 255], 1);
+            near(sample(&nclx, 18, 12), [218, 0, 30, 255], 1);
+            near(sample(&nclx, 6, 36), [236, 230, 70, 255], 1);
+            near(sample(&nclx, 18, 36), [0, 183, 0, 255], 1);
+        }
+        let gray =
+            card_image_pixels(resources, readonly(fixture!("gray-linear.heic")), 32, 32).unwrap();
+        near(sample(&gray, 8, 8), [137, 137, 137, 255], 1);
+        near(sample(&gray, 24, 8), [188, 188, 188, 255], 1);
+
+        let identity =
+            card_image_pixels(resources, readonly(fixture!("gray-identity.heic")), 32, 32).unwrap();
+        assert_eq!(identity.rgba, gray.rgba);
+
+        let shadows =
+            card_image_pixels(resources, readonly(fixture!("linear10.heic")), 32, 32).unwrap();
+        for (x, level) in [(2, 3), (10, 6), (18, 10), (26, 15)] {
+            near(sample(&shadows, x, 8), [level, level, level, 255], 1);
+        }
+        let alpha =
+            card_image_pixels(resources, readonly(fixture!("alpha-offset.heic")), 32, 32).unwrap();
+        assert_eq!(sample(&alpha, 2, 8), [0; 4]);
+        assert_eq!(sample(&alpha, 26, 8)[3], 255);
+
+        let limited =
+            card_image_pixels(resources, readonly(fixture!("gray-limited.heic")), 32, 32).unwrap();
+        // ImageIO renders this monochrome HEIC at its coded levels, including the limited-range tag.
+        near(sample(&limited, 8, 8), [64, 64, 64, 255], 1);
+        near(sample(&limited, 24, 8), [128, 128, 128, 255], 1);
+
+        // Both valid file type box headers occupy 36 bytes, preserving media offsets.
+        let mut extended = fixture!("card-oriented.heic").to_vec();
+        extended[..36].copy_from_slice(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x24heic\0\0\0\0mif1miafheic");
+        let portrait = card_image_pixels(resources, readonly(&extended), 6, 12).unwrap();
+        assert_eq!(
+            (portrait.width, portrait.height),
+            (frame.width, frame.height)
+        );
+        assert_eq!(portrait.rgba, frame.rgba);
+
+        // A camera-sized input and the upstream two-photo collection exercise
+        // full-resolution decoding and selection of the primary photo.
+        let high =
+            card_image_pixels(resources, readonly(fixture!("camera-size.heic")), 128, 128).unwrap();
+        assert_eq!((high.source_width, high.source_height), (3024, 4032));
+        assert_eq!((high.width, high.height), (96, 128));
+        near(sample(&high, 24, 32), [5, 30, 209, 255], 2);
+        near(sample(&high, 72, 96), [20, 180, 6, 255], 2);
+        let collection = File::open(std::env::var_os("UMMKA_HEIF_TEST_PHOTO").unwrap()).unwrap();
+        let primary = card_image_pixels(resources, collection, 128, 128).unwrap();
+        assert_eq!((primary.source_width, primary.source_height), (1280, 854));
+        assert_eq!((primary.width, primary.height), (128, 85));
+        // ImageIO and the Linux area average use different sampling kernels.
+        near(sample(&primary, 32, 21), [187, 223, 253, 255], 12);
+        near(sample(&primary, 96, 63), [31, 41, 46, 255], 12);
+        let alpha =
+            card_image_pixels(resources, readonly(fixture!("thumbnail.heic")), 8, 8).unwrap();
+        assert_eq!((alpha.width, alpha.height), (4, 2));
+        assert_eq!(alpha.rgba[7], 128);
+        assert_eq!(alpha.rgba[8..12], [0; 4]);
+        assert!(card_image_pixels(resources, readonly(&photo[..32]), 12, 12).is_err());
+        assert!(decode(photo, 12, 12).is_err());
     }
 
     #[test]

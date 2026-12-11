@@ -27,8 +27,10 @@ check=$(mktemp -d)
 trap 'rm -rf "$check"' EXIT
 mkdir -p "$check/debian/ummka/usr/lib/Ummka/image"
 touch "$check/debian/control"
-cp src-tauri/target/linux-image/ummka-image-reader "$check/debian/ummka/usr/lib/Ummka/image/"
-libs=$(cd "$check" && dpkg-shlibdeps -O -xlibseccomp2 debian/ummka/usr/lib/Ummka/image/ummka-image-reader)
+cp src-tauri/target/linux-image/ummka-*-reader src-tauri/target/linux-image/libheif.so.1 "$check/debian/ummka/usr/lib/Ummka/image/"
+echo 'libheif 1 ummka' > "$check/debian/shlibs.local"
+libs=$(cd "$check" && image=debian/ummka/usr/lib/Ummka/image && \
+    dpkg-shlibdeps -O -xlibseccomp2 -xummka -l"$image" "$image"/ummka-*-reader "$image/libheif.so.1")
 config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
 const config = { bundle: { linux: { deb: { depends: [...depends, ...process.argv[3].split(", ")] } } } };

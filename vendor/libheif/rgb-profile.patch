@@ -1,0 +1,21 @@
+--- a/libheif/context.cc
++++ b/libheif/context.cc
+@@ -1646,6 +1646,15 @@
+-    return convert_colorspace(img, target_colorspace, target_chroma, output_profile, converted_output_bpp,
+-                                         options.color_conversion_options, options.color_conversion_options_ext,
+-                                         get_security_limits());
++    auto result = convert_colorspace(img, target_colorspace, target_chroma, output_profile, converted_output_bpp,
++                                     options.color_conversion_options, options.color_conversion_options_ext,
++                                     get_security_limits());
++    if (result && nclx_passthrough && target_colorspace == heif_colorspace_RGB) {
++      // Interleaving can discard the source tags. RGB samples retain the
++      // source primaries and transfer after matrix conversion to full range.
++      auto profile = img->get_color_profile_nclx();
++      profile.set_matrix_coefficients(heif_matrix_coefficients_RGB_GBR);
++      profile.set_full_range_flag(true);
++      (*result)->set_color_profile_nclx(profile);
++    }
++    return result;
+   }
+   else {
+     return img;
