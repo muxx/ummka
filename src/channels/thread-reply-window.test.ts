@@ -2355,6 +2355,95 @@ test.each([
   },
 );
 
+test.each([
+  ["up", "captured"],
+  ["down", "captured"],
+  ["up", "denied"],
+  ["down", "denied"],
+  ["up", "empty"],
+  ["down", "empty"],
+] as const)(
+  "deleting the request cursor on a saved %s page (%s)",
+  async (direction, snapshot) => {
+    const sign = direction === "up" ? -1 : 1;
+    const anchor = local("a", 130);
+    const neighbor = local("b", 130 - sign);
+    const adjacent = local("c", 130 + sign);
+    const parent = { ...local("r", 100), rootId: null };
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
+      async (_dir, at) => {
+        await hold;
+        if (at.id === anchor.id && snapshot !== "captured")
+          return { kind: "unavailable", reason: "reply" };
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [adjacent],
+          up: { kind: "end" },
+          down: { kind: "end" },
+          [direction]: { kind: "local", cursor: adjacent },
+        };
+      },
+    );
+    const remote = vi.fn(async () => page([adjacent]));
+    const reader = openThreadReplyWindow(
+      { readThreadPage: remote },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies:
+          snapshot === "empty"
+            ? [anchor]
+            : direction === "up"
+              ? [anchor, neighbor]
+              : [neighbor, anchor],
+        cardRevisions: new Map(),
+        up: { status: "end" },
+        down: { status: "end" },
+        [direction]: { status: "ready", local: read, cursor: anchor },
+      },
+    );
+    const pending = reader.more(direction);
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(1);
+    reader.confirmBodies([{ kind: "remove", channelId, id: anchor.id }]);
+    release();
+    await pending;
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toContain(
+      adjacent.id,
+    );
+    expect(reader.getSnapshot().replies.map((row) => row.id)).not.toContain(
+      anchor.id,
+    );
+    if (snapshot === "empty") {
+      expect(remote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          direction,
+          fromCreateAt: anchor.createAt - sign,
+        }),
+        expect.any(AbortSignal),
+        false,
+      );
+      expect(reader.getSnapshot()[direction].status).toBe("end");
+    } else {
+      expect(remote).not.toHaveBeenCalled();
+      expect(read.mock.calls.map(([, at]) => at.id)).toEqual(
+        snapshot === "captured" ? [anchor.id] : [anchor.id, neighbor.id],
+      );
+      expect(reader.getSnapshot()[direction].status).toBe("ready");
+      await reader.more(direction);
+      expect(read.mock.calls.at(-1)?.[1].id).toBe(adjacent.id);
+    }
+    reader.close();
+  },
+);
+
 test("losing a refreshed reply cursor keeps the root live for a later signed deletion", async () => {
   const hidden = local("p", 130);
   const older = local("o", 129);

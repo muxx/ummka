@@ -734,11 +734,35 @@ export function openThreadReplyWindow(
     function discardLocal() {
       if (!pendingLocal.has(direction)) return false;
       if (localEdges[direction] === savedEdge) {
-        if (!cursor || canShow(cursor)) return false;
+        if (!cursor || hasAccess(cursor)) return false;
         restrictReply(direction, cursor);
       }
       finish(direction);
       return true;
+    }
+    function installLocalEdge(
+      edge: RetainedEdge,
+      adjacent: readonly LocalPost[] = [],
+    ) {
+      if (edge.cursor && deleted.has(edge.cursor.id)) {
+        const boundary =
+          direction === "up" ? state.replies[0] : state.replies.at(-1);
+        const row = adjacent.at(-1) ?? boundary;
+        if (row && canShow(row)) edge = { ...edge, cursor: cursorFor(row) };
+        else {
+          // No mounted reply survives. A strict time bound includes other
+          // replies posted in the same millisecond without naming the deleted ID.
+          const time = edge.cursor.createAt + (direction === "up" ? 1 : -1);
+          edge = {
+            status: "ready",
+            fromCreateAt:
+              Number.isSafeInteger(time) && time > 0 ? time : undefined,
+          };
+        }
+      }
+      localEdges[direction] = edge;
+      cursors[direction] = edge.cursor;
+      return edge;
     }
     try {
       signal.throwIfAborted();
@@ -753,6 +777,14 @@ export function openThreadReplyWindow(
           discardLocal()
         )
           return;
+        if (
+          deleted.has(cursor.id) &&
+          (part.kind === "missing" ||
+            (part.kind === "unavailable" && part.reason === "reply"))
+        ) {
+          installLocalEdge(savedEdge);
+          return read(signal, direction, kind);
+        }
         if (part.kind === "unavailable") {
           if (part.reason === "reply") {
             restrictReply(direction, cursor);
@@ -774,13 +806,10 @@ export function openThreadReplyWindow(
           ).filter((row) => !deleted.has(row.id));
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
-          // A deleted boundary can no longer anchor a SQLite or signed read.
-          // Continue from the farthest surviving reply on this page.
-          const edge = localEdge(next, savedEdge.local);
-          if (edge.cursor && deleted.has(edge.cursor.id))
-            edge.cursor = cursorFor(visibleRows.at(-1) ?? cursor);
-          localEdges[direction] = edge;
-          cursors[direction] = localEdges[direction].cursor;
+          const edge = installLocalEdge(
+            localEdge(next, savedEdge.local),
+            visibleRows,
+          );
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
             rows.set(
@@ -813,7 +842,7 @@ export function openThreadReplyWindow(
             replies,
             savedAuthorsPrepared: true,
             ...(trimmed && { [opposite]: { status: "ready" } }),
-            [direction]: { status: localEdges[direction].status },
+            [direction]: { status: edge.status },
           });
           return;
         }
@@ -1352,7 +1381,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       for (const direction of ["up", "down"] as const) {
         const cursor = cursors[direction];
-        if (localEdges[direction]?.local && cursor && !canShow(cursor))
+        if (localEdges[direction]?.local && cursor && !hasAccess(cursor))
           restrictReply(direction, cursor);
       }
       const replies = state.replies.filter(canShow);
