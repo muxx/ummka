@@ -199,3 +199,50 @@ async fn installed_failed_heic_preview_keeps_upload_bytes() {
         .unwrap();
     assert_eq!(upload, incomplete);
 }
+
+#[tokio::test]
+async fn closing_card_view_cancels_both_registered_renditions() {
+    use crate::{rest_ipc::card_image, sessions::AccountSessions};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let site = "https://cards.example.test";
+    let user = "a".repeat(26);
+    let accounts = fixture::using(Arc::new(fixture::TestVault::with_history(
+        dir.path().into(),
+    )));
+    accounts.activate(site, &user, "test-login").await.unwrap();
+    let signed = RestConnection::new(site)
+        .unwrap()
+        .for_account(&accounts, &user)
+        .await
+        .unwrap();
+    let app = tauri::test::mock_app();
+    app.manage(accounts);
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let view: &Webview<_> = window.as_ref();
+    let rid = view.resources_table().add(Session::new(signed));
+    let target =
+        serde_json::from_value(json!({"channelId":"c".repeat(26),"postId":"p".repeat(26)}))
+            .unwrap();
+    let open =
+        card_image::open_card_image_view(view.clone(), rid, target, app.state::<AccountSessions>())
+            .await
+            .unwrap();
+    let register = |role| {
+        let source = serde_json::from_value(json!({"kind":"card", "view":open, "updateAt":1,
+            "card":0,"role":role,"maxWidth":64,"maxHeight":64}))
+        .unwrap();
+        let path = grant_image_source(view.clone(), rid, source).unwrap();
+        let (_, grant) = resolve(view, &path).unwrap();
+        assert!(!grant.lifetime.is_cancelled());
+        grant.lifetime.child_token()
+    };
+    let primary = register("image");
+    let thumbnail = register("thumbnail");
+    card_image::close_card_image_view(view.clone(), rid, open).unwrap();
+    assert!(primary.is_cancelled());
+    assert!(thumbnail.is_cancelled());
+    assert!(!session(view, rid).unwrap().lifetime.is_cancelled());
+}
