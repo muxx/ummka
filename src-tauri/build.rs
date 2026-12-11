@@ -98,6 +98,8 @@ fn main() {
         "acknowledge_channels_link",
         "update_own_notification",
         "open_rest_connection",
+        "watch_file_image",
+        "unwatch_file_image",
         "grant_image_source",
         "image_source_result",
         "revoke_image_source",

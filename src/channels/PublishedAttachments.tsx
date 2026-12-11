@@ -326,18 +326,17 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, unavailable, withdrawn, imageFailed, imageLoaded } =
-    useImageAddress(
-      window &&
-        (workspace === undefined
-          ? window.connection.canReadImagePreviews
-          : window.connection.draftImageFormats.length)
-        ? window.connection.imageSources
-        : undefined,
-      source,
-      window?.connection.lifetime,
-      Boolean(onPresent),
-    );
+  const { target, address, unavailable, access } = useImageAddress(
+    window &&
+      (workspace === undefined
+        ? window.connection.canReadImagePreviews
+        : window.connection.draftImageFormats.length)
+      ? window.connection.imageSources
+      : undefined,
+    source,
+    window?.connection.lifetime,
+    Boolean(onPresent),
+  );
   const [failed, setFailed] = useState<{
     source: typeof source;
     url: string;
@@ -345,13 +344,19 @@ function FileImage({
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
   useLayoutEffect(() => {
-    if (withdrawn) setPaintedUrl(undefined);
-  }, [withdrawn]);
+    if (access?.revision) {
+      setPaintedUrl(undefined);
+      setFailed(undefined);
+    }
+  }, [access]);
   const previous =
-    withdrawn || window?.connection.lifetime?.aborted ? undefined : paintedUrl;
+    !access || access.denied || window?.connection.lifetime?.aborted
+      ? undefined
+      : paintedUrl;
+
   const failedRequest =
+    access?.denied ||
     unavailable ||
-    withdrawn ||
     (failed?.source === source && failed.url === address?.url) ||
     Boolean(onPresent && !window?.connection.imageSources);
   const retainOfflineFrame = !obtain && Boolean(previous);
@@ -394,7 +399,6 @@ function FileImage({
                 src={url}
                 onLoad={() => {
                   if (url === incoming) {
-                    imageLoaded();
                     onPresent?.();
                   }
                   if (
@@ -405,7 +409,6 @@ function FileImage({
                     setPaintedUrl(url);
                 }}
                 onError={() => {
-                  if (url === incoming) void imageFailed();
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
                   setFailed({ source, url });

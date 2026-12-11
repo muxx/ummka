@@ -1,12 +1,21 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   ImageAddress,
   ImageSources,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
 
-// A signed refusal also withdraws already painted copies in the same account.
-const renditionEvents = new WeakMap<ImageSources, EventTarget>();
+const unobserved = { revision: 0, denied: false, recovery: 0 };
+const noSubscription = {
+  subscribe: () => () => {},
+  getSnapshot: () => unobserved,
+};
 
 export function useImageAddress(
   sources: ImageSources | undefined,
@@ -15,57 +24,61 @@ export function useImageAddress(
   requested = false,
   revision?: number,
 ) {
+  const file =
+    source?.kind === "attachment" ? source.request.fileId : undefined;
+  const store = useMemo(
+    () => (file && sources?.fileAccess?.(file)) || noSubscription,
+    [sources, file],
+  );
+  const access = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const ready = Boolean(access);
+  const recovery = access?.recovery ?? 0;
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
     target: ImageTarget;
     address: ImageAddress;
     signal: AbortSignal;
+    recovery: number;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
-  const [withdrawn, setWithdrawn] = useState<ImageTarget>();
-  useLayoutEffect(() => {
-    if (!sources || source?.kind !== "attachment") return;
-    const events = renditionEvents.get(sources) ?? new EventTarget();
-    renditionEvents.set(sources, events);
-    const changed = (event: Event) => {
-      const available = (event as CustomEvent<boolean>).detail;
-      setWithdrawn(available ? undefined : source);
-      if (!available) setShown(undefined);
-    };
-    events.addEventListener(source.request.fileId, changed);
-    return () => events.removeEventListener(source.request.fileId, changed);
-  }, [sources, source]);
   const previousRevision = useRef(revision);
   useLayoutEffect(() => {
-    const revisionChanged = previousRevision.current !== revision;
+    const revisionChanged =
+      previousRevision.current !== revision || recovery > 0;
     previousRevision.current = revision;
     const cell = target.current;
-    if (
-      !source ||
-      withdrawn === source ||
-      !sources ||
-      !lifetime ||
-      lifetime.aborted ||
-      !cell
-    )
+    if (!ready || !source || !sources || !lifetime || lifetime.aborted || !cell)
       return;
     const request =
       source.kind === "team" && revision !== undefined
         ? { ...source, revision }
-        : source;
+        : source.kind === "attachment"
+          ? { ...source, revision: store.getSnapshot()?.revision || undefined }
+          : source;
     const owner = new AbortController();
     const retire = () => {
       owner.abort();
       setShown(undefined);
     };
+    let probe: HTMLImageElement | undefined;
     const load = () => {
+      const probeOnOpen =
+        source.kind === "attachment" &&
+        source.request.access === "obtain" &&
+        store.getSnapshot()?.denied;
       const pending = sources.acquire(request, owner.signal);
       // A render-time peek can belong to a row that releases its URL during
       // this commit. Acquire our own reader before exposing even a warm URL.
       const warm = sources.peek(request);
       const show = (address: ImageAddress) => {
-        if (!owner.signal.aborted)
-          setShown({ target: source, address, signal: owner.signal });
+        if (owner.signal.aborted) return;
+        // A newly opened online view can request fresh bytes while the old picture stays hidden.
+        if (probeOnOpen) {
+          probe = new Image();
+          probe.src = address.url;
+        }
+        setUnavailable(undefined);
+        setShown({ target: source, address, signal: owner.signal, recovery });
       };
       if (warm) show(warm);
       void pending.then(
@@ -101,13 +114,17 @@ export function useImageAddress(
     lifetime.addEventListener("abort", retire, { once: true });
     return () => {
       observer?.disconnect();
+      probe?.removeAttribute("src");
       owner.abort();
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested, revision, withdrawn]);
+  }, [sources, source, lifetime, requested, revision, store, ready, recovery]);
   const address =
+    access &&
+    !access.denied &&
     shown &&
     shown.target === source &&
+    shown.recovery === recovery &&
     !shown.signal.aborted &&
     !lifetime?.aborted
       ? shown.address
@@ -115,65 +132,11 @@ export function useImageAddress(
   return {
     target,
     address,
-    withdrawn: Boolean(source && withdrawn === source),
-    imageLoaded() {
-      if (
-        sources &&
-        source?.kind === "attachment" &&
-        source.request.access === "obtain" &&
-        shown?.target === source &&
-        !shown.signal.aborted &&
-        !lifetime?.aborted
-      )
-        renditionEvents
-          .get(sources)
-          ?.dispatchEvent(
-            new CustomEvent(source.request.fileId, { detail: true }),
-          );
-    },
-    async imageFailed() {
-      if (
-        !sources ||
-        source?.kind !== "attachment" ||
-        source.request.access !== "obtain" ||
-        !address ||
-        !lifetime
-      )
-        return;
-      // Error UI may unmount the image before the native status arrives.
-      // Keep the address alive just until that status has been read.
-      const reader = new AbortController();
-      const events = renditionEvents.get(sources);
-      // A load observed after this error settles the file before its status lookup returns.
-      events?.addEventListener(
-        source.request.fileId,
-        (event) => {
-          if ((event as CustomEvent<boolean>).detail) reader.abort();
-        },
-        { signal: reader.signal },
-      );
-      try {
-        const active = AbortSignal.any([reader.signal, lifetime]);
-        const held = await sources.acquire(source, active);
-        if (held !== address) return;
-        const result = await held.result(active);
-        if (
-          !active.aborted &&
-          (result?.status === 401 || result?.status === 403)
-        )
-          renditionEvents
-            .get(sources)
-            ?.dispatchEvent(
-              new CustomEvent(source.request.fileId, { detail: false }),
-            );
-      } catch {
-        // Closing the account or the view can retire the native address.
-      } finally {
-        reader.abort();
-      }
-    },
+    access,
     unavailable: Boolean(
-      source && unavailable === source && !lifetime?.aborted,
+      source &&
+        (access === null || unavailable === source) &&
+        !lifetime?.aborted,
     ),
     signal: shown?.target === source ? shown?.signal : undefined,
   };

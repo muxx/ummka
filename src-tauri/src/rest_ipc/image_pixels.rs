@@ -236,7 +236,14 @@ pub(super) async fn representation<'a, R: Runtime>(
     if request.max_width <= 0 || request.max_height <= 0 {
         return Err(ImageError::Bounds);
     }
+    let access = http
+        .file_access(&request.file_id)
+        .ok_or(ImageError::Closed)?;
+    let initial = *access.borrow();
     let cache = http.original_cache(sessions).await?;
+    if initial.denied && matches!(request.access, Access::Cache) {
+        return Ok((Vec::new(), cache.display_read(&request.file_id, None)?));
+    }
     let variant = request.variant.into();
     let file = match request.access {
         Access::Cache => {
@@ -271,6 +278,12 @@ pub(super) async fn representation<'a, R: Runtime>(
     };
     #[cfg(all(test, target_os = "linux"))]
     let _ = linux_tests::AFTER_DECODE.try_with(|action| action());
+    let observed = *access.borrow();
+    if observed.denied
+        || (matches!(request.access, Access::Cache) && observed.revision != initial.revision)
+    {
+        return Err(ImageError::Closed);
+    }
     Ok((bytes, cache.display_read(&request.file_id, file)?))
 }
 

@@ -68,6 +68,7 @@ import {
 import { accountHistorySync } from "./account-history-sync.ts";
 import {
   accountImageSources,
+  type ImageSources,
   prepareProfileImage,
 } from "./account-image-sources.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
@@ -520,7 +521,7 @@ export async function openAccountRestConnection(
     permalinkMembership.set(key, check);
     return check;
   }
-  const { retireEmoji, ...imageSources } = accountImageSources(
+  const { retireEmoji, ...nativeImages } = accountImageSources(
     rid,
     accountLifetime.signal,
     (id): void => {
@@ -528,6 +529,7 @@ export async function openAccountRestConnection(
       publishedEmoji.missingImage(id);
     },
   );
+  const imageSources: ImageSources = nativeImages;
   const incomingTyping = createEditorTyping(accountLifetime.signal);
   let retired:
     | "unknown_connection"

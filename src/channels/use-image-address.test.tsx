@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type {
   ImageSources,
@@ -10,11 +10,20 @@ const source = { kind: "emoji", id: "a".repeat(26) } as const;
 function Tile({
   sources,
   lifetime,
+  image = source,
+  requested = false,
 }: {
   sources: ImageSources;
   lifetime: AbortSignal;
+  image?: ImageTarget;
+  requested?: boolean;
 }) {
-  const { target, address } = useImageAddress(sources, source, lifetime);
+  const { target, address } = useImageAddress(
+    sources,
+    image,
+    lifetime,
+    requested,
+  );
   return (
     <span ref={target}>{address && <img alt="" src={address.url} />}</span>
   );
@@ -55,77 +64,65 @@ test("a retained picker image waits for its own tile to intersect", async () => 
   }
 });
 
-function Photo({
-  sources,
-  source,
-  lifetime,
-}: {
-  sources: ImageSources;
-  source: ImageTarget;
-  lifetime: AbortSignal;
-}) {
-  const { target, address, imageFailed, imageLoaded } = useImageAddress(
-    sources,
-    source,
-    lifetime,
-    true,
-  );
-  return (
-    <span ref={target}>
-      {address && (
-        <img
-          alt=""
-          src={address.url}
-          onLoad={imageLoaded}
-          onError={() => void imageFailed()}
-        />
-      )}
-    </span>
-  );
-}
-
-test("a signed image refusal withdraws both mounted sizes for the same account and file", async () => {
-  const life = new AbortController().signal;
-  const target = (variant: "preview" | "thumbnail"): ImageTarget => ({
+test("two open views renew their image URLs after the file becomes available again", async () => {
+  const request = {
     kind: "attachment",
     request: {
       fileId: "a".repeat(26),
-      variant,
-      access: "obtain",
-      maxWidth: 128,
-      maxHeight: 128,
+      variant: "thumbnail",
+      access: "cache",
+      maxWidth: 80,
+      maxHeight: 80,
     },
-  });
-  const image = {
-    url: "test-image",
-    result: async () => ({ status: 403, picture: null }),
+  } as const;
+  type Access = { revision: number; denied: boolean; recovery: number };
+  let snapshot: Access | undefined;
+  const listeners = new Set<() => void>();
+  const sources: ImageSources = {
+    fileAccess: () => ({
+      getSnapshot: () => snapshot,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    }),
+    peek: () => undefined,
+    acquire: async (target) => ({
+      url:
+        "https://example.test/" +
+        (target.kind === "attachment" ? (target.revision ?? 0) : 0),
+      result: async () => null,
+    }),
   };
-  const account = { peek: () => image, acquire: async () => image };
-  const thumb = target("thumbnail"),
-    preview = target("preview");
-  const otherAccount = { ...account };
-  const photos = (image: ImageTarget) => (
-    <>
-      <Photo lifetime={life} sources={account} source={thumb} />
-      <Photo lifetime={life} sources={account} source={image} />
-      <Photo lifetime={life} sources={otherAccount} source={thumb} />
-    </>
+  const life = new AbortController().signal;
+  const photo = (
+    <Tile sources={sources} image={request} lifetime={life} requested />
   );
-  const view = render(photos(preview));
-  try {
-    const before = Array.from(view.container.querySelectorAll("img"));
-    expect(before).toHaveLength(3);
-    await act(async () => fireEvent.error(before[1]));
-    expect(Array.from(view.container.querySelectorAll("img"))).toEqual([
-      before[2],
-    ]);
-    view.rerender(photos(target("preview")));
-    expect(view.container.querySelectorAll("img")).toHaveLength(2);
-    await act(async () =>
-      fireEvent.load(view.container.querySelectorAll("img")[0]),
-    );
-    expect(view.container.querySelectorAll("img")).toHaveLength(3);
-  } finally {
-    view.unmount();
+  async function send(next: Access) {
+    await act(async () => {
+      snapshot = next;
+      for (const listener of listeners) listener();
+    });
   }
+  const tile = render(photo),
+    gallery = render(photo);
+  expect(tile.container.querySelector("img")).toBeNull();
+  await send({ revision: 0, denied: false, recovery: 0 });
+  for (const view of [tile, gallery])
+    expect(view.container.querySelector("img")?.src).toBe(
+      "https://example.test/0",
+    );
+  await send({ revision: 2, denied: true, recovery: 0 });
+  for (const view of [tile, gallery])
+    expect(view.container.querySelector("img")).toBeNull();
+  gallery.unmount();
+  const secondTile = render(photo);
+  expect(secondTile.container.querySelector("img")).toBeNull();
+  await send({ revision: 4, denied: false, recovery: 4 });
+  for (const view of [tile, secondTile])
+    expect(view.container.querySelector("img")?.src).toBe(
+      "https://example.test/4",
+    );
 });

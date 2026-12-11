@@ -102,9 +102,11 @@ impl SessionToken {
     }
 }
 
+pub(crate) mod file_observations;
 pub(crate) mod image_delivery;
 
 pub(crate) struct AccountSession {
+    pub(crate) file_observations: file_observations::FileObservations,
     pub(crate) image_deliveries: image_delivery::ImageDeliveries,
     pub(crate) profile_writes: Arc<tokio::sync::Mutex<()>>,
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
@@ -212,6 +214,7 @@ impl AccountSession {
             account,
             profile_writes: Default::default(),
             representation_transfers: Mutex::default(),
+            file_observations: Default::default(),
             image_deliveries: Default::default(),
             history_generation: token.history_generation,
             token: RwLock::new(Some(token)),

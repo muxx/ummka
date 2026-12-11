@@ -170,6 +170,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::media::save::save_message_media,
             rest_ipc::media::video::open_message_video,
             rest_ipc::media::read_message_document,
+            rest_ipc::image_resource::watch_file_image,
+            rest_ipc::image_resource::unwatch_file_image,
             rest_ipc::image_resource::grant_image_source,
             rest_ipc::image_resource::image_source_result,
             rest_ipc::image_resource::revoke_image_source,

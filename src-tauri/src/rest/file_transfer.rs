@@ -169,11 +169,20 @@ impl RestConnection {
                     _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
                     result = async {
                         token.authorize(&mut request);
+                        let started = account.file_observations.begin(id);
                         let response = self.http.send(request).await?;
-                        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+                            && account.file_observations.confirm(id, started, true)
+                        {
                             observe(TransferEvent::Refused);
                         }
-                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await
+                        let result = write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await;
+                        if result.as_ref().is_ok_and(|(_, bytes)| *bytes > 0)
+                            && !account.file_observations.confirm(id, started, false)
+                        {
+                            return Err(TransportError::OperationInterrupted.into());
+                        }
+                        result
                     } => Ok(result),
                 }
             })

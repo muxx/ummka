@@ -135,7 +135,7 @@ function DraftThumbnail({
       },
     };
   }, [local, workspace, id, access]);
-  const { target, address, imageFailed, imageLoaded } = useImageAddress(
+  const { target, address } = useImageAddress(
     account.imageSources,
     source,
     account.lifetime,
@@ -147,9 +147,7 @@ function DraftThumbnail({
         <img
           src={address.url}
           alt=""
-          onLoad={imageLoaded}
           onError={() => {
-            void imageFailed();
             setFailed(address.url);
           }}
         />
