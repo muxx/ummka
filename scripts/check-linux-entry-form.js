@@ -235,6 +235,52 @@ function closeAttachment(name) {
   );
 }
 
+function renderedPhoto(name) {
+  waitFor((node) => {
+    if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
+      return false;
+    const rect = node.get_extents(Atspi.CoordType.SCREEN);
+    const sample = Gdk.pixbuf_get_from_window(
+      Gdk.get_default_root_window(),
+      rect.x + Math.floor(rect.width / 2) - 48,
+      rect.y + Math.floor(rect.height / 2) - 80,
+      96,
+      200,
+    );
+    if (!sample) return false;
+    const pixels = sample.get_pixels(),
+      stride = sample.get_rowstride(),
+      channels = sample.get_n_channels();
+    let redBand = false;
+    for (let y = 0; y < sample.get_height(); y++) {
+      const row = y * stride;
+      if (name === "panorama.png") {
+        // The preview retains these stripes. The 120px thumbnail blends them into purple.
+        let stripes = 0;
+        for (let x = 0; x < sample.get_width(); x++) {
+          const i = row + x * channels;
+          const red = pixels[i] > 200 && pixels[i + 2] < 60;
+          const blue = pixels[i + 2] > 200 && pixels[i] < 60;
+          if (stripes % 2 === 0 ? red : blue) stripes++;
+          if (stripes === 4) return true;
+        }
+      } else {
+        const i = row + 48 * channels;
+        if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 60)
+          redBand = true;
+        if (
+          redBand &&
+          pixels[i] < 50 &&
+          pixels[i + 1] < 70 &&
+          pixels[i + 2] > 195
+        )
+          return true;
+      }
+    }
+    return false;
+  }, `the pixels of ${name}`);
+}
+
 switch (ARGV[1]) {
   case undefined:
     waitFor(
@@ -513,7 +559,7 @@ switch (ARGV[1]) {
       neighbor.get_name() === "Next file" ? "Previous file" : "Next file";
     if (!neighbor.do_action(0))
       throw new Error("Cannot open the adjacent photo");
-    control(Atspi.Role.DIALOG, "video-neighbor.jpg");
+    renderedPhoto("video-neighbor.jpg");
     if (!control(Atspi.Role.PUSH_BUTTON, back).do_action(0))
       throw new Error("Cannot return to the movie");
     control(Atspi.Role.COMBO_BOX, "Playback speed");
@@ -535,58 +581,14 @@ switch (ARGV[1]) {
     );
     const first = names.find((name) => tile.get_name().includes(name));
     const second = names.find((name) => name !== first);
-    function rendered(name) {
-      waitFor((node) => {
-        if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
-          return false;
-        const rect = node.get_extents(Atspi.CoordType.SCREEN);
-        const sample = Gdk.pixbuf_get_from_window(
-          Gdk.get_default_root_window(),
-          rect.x + Math.floor(rect.width / 2) - 48,
-          rect.y + Math.floor(rect.height / 2) - 80,
-          96,
-          200,
-        );
-        if (!sample) return false;
-        const pixels = sample.get_pixels(),
-          stride = sample.get_rowstride(),
-          channels = sample.get_n_channels();
-        let redBand = false;
-        for (let y = 0; y < sample.get_height(); y++) {
-          const row = y * stride;
-          if (name === "panorama.png") {
-            // The preview retains these stripes. The 120px thumbnail blends them into purple.
-            let stripes = 0;
-            for (let x = 0; x < sample.get_width(); x++) {
-              const i = row + x * channels;
-              const red = pixels[i] > 200 && pixels[i + 2] < 60;
-              const blue = pixels[i + 2] > 200 && pixels[i] < 60;
-              if (stripes % 2 === 0 ? red : blue) stripes++;
-              if (stripes === 4) return true;
-            }
-          } else {
-            const i = row + 48 * channels;
-            if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 60)
-              redBand = true;
-            if (
-              redBand &&
-              pixels[i] < 50 &&
-              pixels[i + 1] < 70 &&
-              pixels[i + 2] > 195
-            )
-              return true;
-          }
-        }
-        return false;
-      }, `the pixels of ${name}`);
-    }
+
     if (!tile.grab_focus()) throw new Error("Cannot focus the gallery tile");
     key("Return");
-    rendered(first);
+    renderedPhoto(first);
     control(Atspi.Role.PUSH_BUTTON, "Next image").do_action(0);
-    rendered(second);
+    renderedPhoto(second);
     control(Atspi.Role.PUSH_BUTTON, "Previous image").do_action(0);
-    rendered(first);
+    renderedPhoto(first);
     closeAttachment(first);
     break;
   }
