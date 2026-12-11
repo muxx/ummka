@@ -140,6 +140,9 @@ function storage(rid = 1) {
     rememberRecentEmoji: vi
       .fn<ComposerEmojiAccount["rememberRecentEmoji"]>()
       .mockResolvedValue(),
+    readGifFavorites: vi.fn().mockResolvedValue([]),
+    addGifFavorite: vi.fn().mockResolvedValue(undefined),
+    removeGifFavorite: vi.fn().mockResolvedValue(undefined),
     readCustomEmojiPage: vi
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),

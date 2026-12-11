@@ -1417,6 +1417,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: SUMMARY_DISPATCH_OBJECTS,
     },
+    Migration {
+        statements: &[GIF_FAVORITE],
+        objects: GIF_FAVORITE_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1577,6 +1581,8 @@ const WINDOW_PROOF_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V93, ACCOUNT
 
 const SUMMARY_DISPATCH_OBJECTS: &[&str] =
     history_sync_objects!(WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE);
+const GIF_FAVORITE: &str = include_str!("migrations/0096_gif_favorite.sql");
+const GIF_FAVORITE_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, GIF_FAVORITE);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

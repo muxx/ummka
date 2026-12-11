@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   type ImageSources,
+  type ImageTarget,
   waitForImageRead,
 } from "./account-image-sources.ts";
 import {
@@ -20,13 +21,20 @@ export interface CardImageTarget {
 
 type CardImageRole = "authorIcon" | "thumbnail" | "image" | "footerIcon";
 
-interface CardImageRequest {
+// A card role, or a Markdown image named by its exact authored destination.
+// The host resolves either place from its own signed read of the post.
+export type CardImagePlace =
+  | { card: number; role: CardImageRole }
+  | { url: string };
+
+type CardImageRequest = CardImagePlace & {
   updateAt: number;
-  card: number;
-  role: CardImageRole;
   maxWidth: number;
   maxHeight: number;
-}
+};
+
+// Matches the host's bound on a message image destination.
+const maxMessageImageUrl = 8 * 1024;
 
 const roles = new Set<CardImageRole>([
   "authorIcon",
@@ -45,6 +53,69 @@ const cardFormats = [
   "image/avif",
 ] as const;
 
+// Any other fields are ignored. A role always selects a card place.
+function isCardPlace(
+  place: CardImagePlace,
+): place is Extract<CardImagePlace, { role: CardImageRole }> {
+  return "role" in place;
+}
+
+function validPlace(place: CardImagePlace) {
+  if (!isCardPlace(place))
+    return (
+      typeof place.url === "string" &&
+      place.url.length > 0 &&
+      new TextEncoder().encode(place.url).length <= maxMessageImageUrl
+    );
+  const { card, role } = place;
+  return (
+    Number.isInteger(card) && card >= 0 && card <= 0xffffffff && roles.has(role)
+  );
+}
+
+function imageTarget(view: number, request: CardImageRequest): ImageTarget {
+  const { updateAt, maxWidth, maxHeight } = request;
+  return isCardPlace(request)
+    ? {
+        kind: "card",
+        view,
+        updateAt,
+        card: request.card,
+        role: request.role,
+        maxWidth,
+        maxHeight,
+      }
+    : {
+        kind: "messageImage",
+        view,
+        updateAt,
+        url: request.url,
+        maxWidth,
+        maxHeight,
+      };
+}
+
+async function decodeAnimation(
+  sources: ImageSources,
+  animation: ImageTarget,
+  signals: AbortSignal[],
+) {
+  const failed = new AbortController();
+  const active = AbortSignal.any([...signals, failed.signal]);
+  try {
+    const address = await sources.acquire(animation, active);
+    active.throwIfAborted();
+    const image = new Image();
+    image.src = address.url;
+    await waitForImageRead(image.decode(), active);
+    active.throwIfAborted();
+    return image;
+  } catch (error) {
+    failed.abort();
+    throw error;
+  }
+}
+
 // Reopen explicitly after a failed signed post read to begin a new confirmation.
 export async function openCardImageView(
   rid: number,
@@ -61,20 +132,12 @@ export async function openCardImageView(
   });
   const lifetime = new AbortController();
   let revision: { updateAt: number; controller: AbortController } | undefined;
-  function revisionSignal({
-    updateAt,
-    card,
-    role,
-    maxWidth,
-    maxHeight,
-  }: CardImageRequest) {
+  function revisionSignal(request: CardImageRequest) {
+    const { updateAt, maxWidth, maxHeight } = request;
     if (
       !Number.isSafeInteger(updateAt) ||
       updateAt <= 0 ||
-      !Number.isInteger(card) ||
-      card < 0 ||
-      card > 0xffffffff ||
-      !roles.has(role)
+      !validPlace(request)
     )
       throw new TypeError("Invalid card image place");
     if (!positiveDimension(maxWidth) || !positiveDimension(maxHeight))
@@ -119,11 +182,7 @@ export async function openCardImageView(
           attempt.signal,
           revisionSignal(place),
         ]);
-        const { updateAt, card, role, maxWidth, maxHeight } = place;
-        const address = await sources.acquire(
-          { kind: "card", view, updateAt, card, role, maxWidth, maxHeight },
-          active,
-        );
+        const address = await sources.acquire(imageTarget(view, place), active);
         active.throwIfAborted();
         const image = new Image();
         image.src = address.url;
@@ -152,11 +211,17 @@ export async function openCardImageView(
         if (!decoded || result?.status !== 200 || !meta || !format)
           throw new Error("Card image unavailable");
         retained = true;
+        const animation = meta.animated ? address.animation : undefined;
         return {
           url: address.url,
           image,
           originalDigest: meta.originalDigest.join(","),
           ...(address.saveOriginal && { saveOriginal: address.saveOriginal }),
+          ...(animation && {
+            // Holds the animated grant until the signal ends or decoding fails.
+            animate: (signal: AbortSignal) =>
+              decodeAnimation(sources, animation, [signal, lifetime.signal]),
+          }),
           format,
           sourceWidth: meta.sourceWidth,
           sourceHeight: meta.sourceHeight,
@@ -167,7 +232,7 @@ export async function openCardImageView(
     },
     close,
     async readFrame(place: CardImageRequest, caller?: AbortSignal) {
-      const { updateAt, card, role, maxWidth, maxHeight } = place;
+      const { updateAt, maxWidth, maxHeight } = place;
       const callerLifetime = caller
         ? AbortSignal.any([lifetime.signal, caller])
         : lifetime.signal;
@@ -184,7 +249,9 @@ export async function openCardImageView(
               rid,
               view,
               operation,
-              request: { card, role, maxWidth, maxHeight },
+              request: isCardPlace(place)
+                ? { card: place.card, role: place.role, maxWidth, maxHeight }
+                : { url: place.url, maxWidth, maxHeight },
             }),
           cancel: (operation) =>
             invoke<void>("cancel_card_image_frame", { rid, view, operation }),

@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   createContext,
+  type ReactNode,
   type RefObject,
   useContext,
   useEffect,
@@ -15,6 +16,7 @@ import { createPortal } from "react-dom";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  type CardImagePlace,
   CardImagePostUnavailable,
   CardImageTemporarilyUnavailable,
 } from "../mattermost/card-image-frame.ts";
@@ -39,7 +41,7 @@ type Connection = Pick<WorkspaceConnection, "openCardImageView">;
 type NativeView = Awaited<ReturnType<Connection["openCardImageView"]>>;
 type ReadRequest = Parameters<NativeView["readImage"]>[0];
 type Frame = NonNullable<Awaited<ReturnType<NativeView["readImage"]>>>;
-type Role = ReadRequest["role"];
+type Bounds = Pick<ReadRequest, "maxWidth" | "maxHeight">;
 type Target = Pick<LocalPost, "channelId" | "id" | "updateAt">;
 type Size = { width: number; height: number };
 
@@ -49,14 +51,19 @@ export const CardImageConnection = createContext<{
 } | null>(null);
 
 function orderedImagePlaces(cards: readonly IntegrationCard[]) {
-  return JSON.stringify(
-    cards.map((card) => [
-      card.authorIcon?.url,
-      card.thumbnail?.url,
-      card.image?.url,
-      card.footerIcon?.url,
-    ]),
-  );
+  return cards.some(
+    (card) =>
+      card.authorIcon || card.thumbnail || card.image || card.footerIcon,
+  )
+    ? JSON.stringify(
+        cards.map((card) => [
+          card.authorIcon?.url,
+          card.thumbnail?.url,
+          card.image?.url,
+          card.footerIcon?.url,
+        ]),
+      )
+    : null;
 }
 
 // A post can be visible in the timeline and the thread pane at the same time.
@@ -84,7 +91,7 @@ function openObservation(
       }
     | undefined;
   return async (
-    place: Omit<ReadRequest, "updateAt">,
+    place: CardImagePlace & Bounds,
     signal: AbortSignal,
     retry: boolean,
   ) => {
@@ -134,16 +141,21 @@ export function useVisibleCardImages(
   target: Target | undefined,
   cards: readonly IntegrationCard[],
 ) {
+  const order = useMemo(() => orderedImagePlaces(cards), [cards]);
+  return useVisiblePostImages(root, target, order);
+}
+
+// Images of one post share a native view while its root is near the viewport.
+// `order` names the ordered places; a change opens a new signed reader.
+export function useVisiblePostImages(
+  root: RefObject<HTMLElement | null>,
+  target: Target | undefined,
+  order: string | null,
+) {
   const account = useContext(CardImageConnection);
   const enabled = Boolean(
-    account?.connection.openCardImageView &&
-      target &&
-      cards.some(
-        (card) =>
-          card.authorIcon || card.thumbnail || card.image || card.footerIcon,
-      ),
+    account?.connection.openCardImageView && target && order !== null,
   );
-  const order = useMemo(() => orderedImagePlaces(cards), [cards]);
   const { channelId, id, updateAt } = target ?? {};
   const postKey = JSON.stringify([channelId, id]);
   const connection = account?.connection;
@@ -239,10 +251,20 @@ const copy = {
   },
 };
 
-function imageBounds(role: Role) {
+function prefersReducedMotion() {
+  return Boolean(
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+  );
+}
+
+function isLarge(place: CardImagePlace) {
+  return !("role" in place) || place.role === "image";
+}
+
+function imageBounds(place: CardImagePlace): Bounds {
   const scale = window.devicePixelRatio || 1;
-  if (role !== "image") {
-    const size = Math.ceil((role === "thumbnail" ? 56 : 16) * scale);
+  if ("role" in place && place.role !== "image") {
+    const size = Math.ceil((place.role === "thumbnail" ? 56 : 16) * scale);
     return { maxWidth: size, maxHeight: size };
   }
   return {
@@ -253,8 +275,9 @@ function imageBounds(role: Role) {
 
 function CardImageViewer({
   frame,
+  motion,
   read,
-  card,
+  place,
   onUnavailable,
   origin,
   close,
@@ -262,8 +285,10 @@ function CardImageViewer({
   locale,
 }: {
   frame: Extract<ImageState, { kind: "ready" }>;
+  // An animation already decoded for the message text.
+  motion?: HTMLImageElement;
   read: ReadFrame;
-  card: number;
+  place: CardImagePlace;
   onUnavailable: (kind: "failure" | "absent") => void;
   origin: HTMLButtonElement;
   close: () => void;
@@ -281,11 +306,7 @@ function CardImageViewer({
   useEffect(() => {
     if (read === frame.read) return;
     const request = new AbortController();
-    void read(
-      { card, role: "image", ...imageBounds("image") },
-      request.signal,
-      attempt > 0,
-    )
+    void read({ ...place, ...imageBounds(place) }, request.signal, attempt > 0)
       .then((current) => {
         if (request.signal.aborted) return;
         if (!current) unavailable("absent");
@@ -300,7 +321,7 @@ function CardImageViewer({
         else unavailable("failure");
       });
     return () => request.abort();
-  }, [read, frame, attempt, card]);
+  }, [read, frame, attempt, place]);
   const confirmed =
     read === frame.read
       ? { save: frame.save, issue: undefined }
@@ -311,10 +332,31 @@ function CardImageViewer({
   const downloads = useContext(MediaDownloads);
   const imageHost = useRef<HTMLDivElement>(null);
   const imageFailed = useEffectEvent(() => onUnavailable("failure"));
+  // Opening the image shows its animation, even with reduced motion in text.
+  const [animation, setAnimation] = useState<{
+    frame: typeof frame;
+    image: HTMLImageElement;
+  }>();
+  const { animate } = frame;
+  useEffect(() => {
+    if (!animate || motion) return;
+    const request = new AbortController();
+    animate(request.signal).then(
+      (image) => {
+        if (!request.signal.aborted) setAnimation({ frame, image });
+      },
+      () => {},
+    );
+    return () => request.abort();
+  }, [frame, animate, motion]);
+  const shown =
+    motion ??
+    (animation?.frame === frame ? animation.image : undefined) ??
+    frame.image;
   useLayoutEffect(() => {
     // Reuse the element decoded by the signed read. A new src assignment can
     // request the old revision again even when its grant is still alive.
-    const image = frame.image;
+    const image = shown;
     const host = imageHost.current;
     if (!host) return;
     image.draggable = false;
@@ -325,10 +367,10 @@ function CardImageViewer({
       image.remove();
       image.style.removeProperty("transform");
     };
-  }, [frame.image]);
+  }, [shown]);
   useLayoutEffect(() => {
-    frame.image.alt = label;
-  }, [frame.image, label]);
+    shown.alt = label;
+  }, [shown, label]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const summary = useId();
@@ -425,29 +467,40 @@ type ImageState =
       originalDigest: string;
       image: HTMLImageElement;
       save?: (signal: AbortSignal) => Promise<void>;
+      animate?: Frame["animate"];
       format: Frame["format"];
     };
 
 export function PublishedCardImage({
   images,
-  card,
-  role,
+  place: requested,
   hint,
   site,
   label,
   locale,
+  fallback,
+  onFallback,
 }: {
   images: CardImages;
-  card: number;
-  role: Role;
+  place: CardImagePlace;
   hint?: Size;
   site?: string;
   label: string;
   locale: EntryLanguage;
+  // Flows within text and replaces an absent or unsupported image.
+  fallback?: ReactNode;
+  onFallback?: () => void;
 }) {
   const text = copy[locale];
-  const large = role === "image";
-  const box = useRef<HTMLDivElement>(null);
+  // Callers describe the place inline. Keep its identity while its value holds.
+  const placeKey = JSON.stringify(requested);
+  const place = useMemo(
+    () => JSON.parse(placeKey) as CardImagePlace,
+    [placeKey],
+  );
+  const large = isLarge(place);
+  const inline = fallback !== undefined;
+  const box = useRef<HTMLElement>(null);
   const scroll = useRef<{
     pane: HTMLElement;
     before: number;
@@ -489,7 +542,7 @@ export function PublishedCardImage({
       if (status.kind !== "ready") open(undefined);
       setState(status);
     };
-    void read({ card, role, ...imageBounds(role) }, request.signal, deliberate)
+    void read({ ...place, ...imageBounds(place) }, request.signal, deliberate)
       .then((frame) => {
         if (request.signal.aborted) return;
         if (!frame) {
@@ -507,16 +560,20 @@ export function PublishedCardImage({
           originalDigest: frame.originalDigest,
           image: frame.image,
           save: frame.saveOriginal,
+          animate: frame.animate,
         });
       })
-      .catch(() => {
+      .catch((cause) => {
         if (request.signal.aborted) return;
-        commit({ kind: "failure", read });
+        // Text keeps the link unless a retry could still bring the image.
+        const final =
+          inline && !(cause instanceof CardImageTemporarilyUnavailable);
+        commit({ kind: final ? "absent" : "failure", read });
       });
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, visible, owner]);
+  }, [read, scope, retry, place, large, inline, settled, visible, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -527,19 +584,50 @@ export function PublishedCardImage({
     if (delta) setTimelineScrollTop(anchor.pane, anchor.pane.scrollTop + delta);
   });
 
+  // Swap to the animation only once it has decoded. The still stays otherwise.
+  const [motion, setMotion] = useState<{
+    frame: ImageState;
+    image: HTMLImageElement;
+  }>();
+  const reducedMotion = prefersReducedMotion();
+  const animate = ready ? state.animate : undefined;
+  useEffect(() => {
+    if (!animate || reducedMotion) return;
+    const frame = state;
+    const request = new AbortController();
+    animate(request.signal).then(
+      (image) => {
+        if (!request.signal.aborted) setMotion({ frame, image });
+      },
+      () => {},
+    );
+    return () => request.abort();
+  }, [animate, reducedMotion, state]);
+  const moving =
+    ready && motion?.frame === state && !reducedMotion
+      ? motion.image
+      : undefined;
+
   function invalidate(kind: "failure" | "absent") {
     if (!read) return;
     painted.current?.abort();
     setState((current) => (current === state ? { kind, read } : current));
     open(undefined);
   }
-  if (state.kind === "absent") return null;
-  if (!large)
+  const absent = state.kind === "absent";
+  const reportFallback = useEffectEvent(() => onFallback?.());
+  useLayoutEffect(() => {
+    if (absent) reportFallback();
+  }, [absent]);
+  if (absent) return fallback ?? null;
+  if ("role" in place && !large)
     return (
       <span
-        className={`published-card-decoration published-card-${role}`}
-        data-card-role={role}
-        data-published-card-part={role === "thumbnail" ? role : undefined}
+        className={`published-card-decoration published-card-${place.role}`}
+        data-card-role={place.role}
+        data-published-card-part={
+          place.role === "thumbnail" ? place.role : undefined
+        }
         data-ready={ready || undefined}
         aria-hidden="true"
       >
@@ -557,12 +645,17 @@ export function PublishedCardImage({
         "--card-image-natural": `${Math.min(size.width, (320 * size.width) / size.height)}px`,
       } as CSSProperties)
     : undefined;
+  const Box = inline ? "span" : "div";
   return (
-    <div
-      ref={box}
-      className="published-card-image"
-      data-card-role="image"
-      data-published-card-part="image"
+    <Box
+      ref={box as RefObject<HTMLDivElement>}
+      className={
+        inline
+          ? "published-card-image published-card-image--inline"
+          : "published-card-image"
+      }
+      data-card-role={inline ? undefined : "image"}
+      data-published-card-part={inline ? undefined : "image"}
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
       data-reserve-error={holdFailure || undefined}
       style={style}
@@ -605,15 +698,27 @@ export function PublishedCardImage({
         >
           {failed && text.retry}
           {ready && (
-            <img src={state.url} alt="" onError={() => invalidate("failure")} />
+            <img
+              src={moving?.src ?? state.url}
+              alt=""
+              onError={() =>
+                moving ? setMotion(undefined) : invalidate("failure")
+              }
+            />
           )}
         </button>
+      )}
+      {ready && state.animate && !moving && reducedMotion && (
+        <span className="published-card-image__badge" aria-hidden="true">
+          GIF
+        </span>
       )}
       {ready && viewer && read && (
         <CardImageViewer
           frame={state}
+          motion={moving}
           read={read}
-          card={card}
+          place={place}
           onUnavailable={invalidate}
           origin={viewer}
           close={() => open(undefined)}
@@ -621,6 +726,6 @@ export function PublishedCardImage({
           locale={locale}
         />
       )}
-    </div>
+    </Box>
   );
 }

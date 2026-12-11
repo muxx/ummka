@@ -318,3 +318,145 @@ test("a cancelled reader and a superseded revision settle while another decode o
     vi.unstubAllGlobals();
   }
 });
+
+test("a message image place names only its exact destination", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  const url = "https://chat.example.test/api/v4/image?url=a%20b";
+  const message = { updateAt: 4001, url, maxWidth: 10, maxHeight: 10 };
+  ipc.mockResolvedValueOnce(17).mockResolvedValueOnce(frame());
+  await view.readFrame({ ...message, label: "x" } as typeof message);
+  expect(ipc).toHaveBeenLastCalledWith("read_card_image_frame", {
+    rid: 2,
+    view: 9,
+    operation: 17,
+    request: { url, maxWidth: 10, maxHeight: 10 },
+  });
+  vi.stubGlobal(
+    "Image",
+    class {
+      decode = vi.fn().mockResolvedValue(undefined);
+    },
+  );
+  try {
+    ipc
+      .mockResolvedValueOnce("granted")
+      .mockResolvedValueOnce({ status: 204, picture: null })
+      .mockResolvedValue(undefined);
+    await expect(
+      view.readImage(message, new AbortController().signal),
+    ).resolves.toBeNull();
+    expect(ipc).toHaveBeenCalledWith("grant_image_source", {
+      rid: 2,
+      source: { kind: "messageImage", view: 9, ...message },
+    });
+    const calls = ipc.mock.calls.length;
+    for (const invalid of ["", `https://a.test/${"é".repeat(4096)}`])
+      await expect(
+        view.readImage(
+          { ...message, url: invalid },
+          new AbortController().signal,
+        ),
+      ).rejects.toBeInstanceOf(TypeError);
+    expect(ipc.mock.calls.length).toBe(calls);
+  } finally {
+    vi.unstubAllGlobals();
+    await view.close();
+  }
+});
+
+test("only an image the host marks animated derives an animation from its own grant", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  const decode = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "Image",
+    class {
+      decode = decode;
+      src = "";
+    },
+  );
+  const picture = (animated: boolean) => ({
+    status: 200,
+    picture: {
+      originalDigest: Array(32).fill(0),
+      format: 3,
+      sourceWidth: 10,
+      sourceHeight: 10,
+      animated,
+    },
+  });
+  const message = {
+    updateAt: 4001,
+    url: "https://media.test/a.gif",
+    maxWidth: 10,
+    maxHeight: 10,
+  };
+  try {
+    ipc.mockResolvedValueOnce("still/1").mockResolvedValueOnce(picture(false));
+    const still = await view.readImage(message, new AbortController().signal);
+    expect(still).not.toHaveProperty("animate");
+    ipc.mockResolvedValue(undefined);
+    // The host marks a card place animated only for an image link preview.
+    ipc.mockResolvedValueOnce("card/1").mockResolvedValueOnce(picture(false));
+    const card = await view.readImage(request, new AbortController().signal);
+    expect(card).not.toHaveProperty("animate");
+    ipc.mockResolvedValueOnce("card/2").mockResolvedValueOnce(picture(true));
+    const preview = await view.readImage(
+      { ...request, role: "image" },
+      new AbortController().signal,
+    );
+    ipc.mockResolvedValueOnce("moving/0");
+    const previewMotion = new AbortController();
+    await preview?.animate?.(previewMotion.signal);
+    expect(ipc).toHaveBeenCalledWith("grant_image_source", {
+      rid: 2,
+      source: { kind: "animation", poster: "card/2" },
+    });
+    previewMotion.abort();
+
+    const reader = new AbortController();
+    ipc
+      .mockResolvedValueOnce("gif/1")
+      .mockResolvedValueOnce(picture(true))
+      .mockResolvedValue(undefined);
+    const gif = await view.readImage(
+      { ...message, url: "https://media.test/b.gif" },
+      reader.signal,
+    );
+    if (!gif?.animate) throw Error("Expected an animation");
+    ipc.mockResolvedValueOnce("moving/1");
+    const playing = new AbortController();
+    const image = await gif.animate(playing.signal);
+    expect(ipc).toHaveBeenCalledWith("grant_image_source", {
+      rid: 2,
+      source: { kind: "animation", poster: "gif/1" },
+    });
+    expect(image.src).toMatch(/\/moving\/1$/);
+    expect(ipc).not.toHaveBeenCalledWith("revoke_image_source", {
+      path: "moving/1",
+    });
+    playing.abort();
+    expect(ipc).toHaveBeenCalledWith("revoke_image_source", {
+      path: "moving/1",
+    });
+
+    // A failed decode releases its grant while the still image stays.
+    ipc.mockResolvedValueOnce("moving/2");
+    decode.mockRejectedValueOnce(new Error("decode"));
+    await expect(gif.animate(new AbortController().signal)).rejects.toThrow(
+      "decode",
+    );
+    expect(ipc).toHaveBeenCalledWith("revoke_image_source", {
+      path: "moving/2",
+    });
+    expect(ipc).not.toHaveBeenCalledWith("revoke_image_source", {
+      path: "gif/1",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+    await view.close();
+  }
+});

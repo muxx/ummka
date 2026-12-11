@@ -689,3 +689,38 @@ test.each([
     typingFrom({ ...typingConfig, [String(field)]: value }),
   ).rejects.toThrow(TypeError);
 });
+
+test("offers GIPHY only with the enabled flag and a usable key from the server", async () => {
+  let settings: Record<string, unknown> = {};
+  const config = new Configuration({
+    basePath,
+    fetchApi: async (url) =>
+      Response.json(
+        String(url).includes("/config/") ? settings : { IsLicensed: "false" },
+      ),
+  });
+  const key = "s0glxvzVg9azvPipKxcPLpXVfixture";
+  for (const [fields, expected] of [
+    [{}, undefined],
+    [{ EnableGifPicker: "true", GiphySdkKey: key }, { key }],
+    [{ EnableGifPicker: "false", GiphySdkKey: key }, undefined],
+    [{ EnableGifPicker: "true", GiphySdkKey: "" }, undefined],
+    [{ EnableGifPicker: "true" }, undefined],
+    [{ GiphySdkKey: key }, undefined],
+    [{ EnableGifPicker: "true", GiphySdkKey: "key with space" }, undefined],
+    [{ EnableGifPicker: "true", GiphySdkKey: "k".repeat(129) }, undefined],
+  ] as const) {
+    settings = fields;
+    expect((await loadWorkspaceServerPolicy(config)).gifPicker).toEqual(
+      expected,
+    );
+  }
+  for (const fields of [
+    { EnableGifPicker: "TRUE", GiphySdkKey: key },
+    { EnableGifPicker: true, GiphySdkKey: key },
+    { EnableGifPicker: "true", GiphySdkKey: 7 },
+  ]) {
+    settings = fields;
+    await expect(loadWorkspaceServerPolicy(config)).rejects.toThrow(TypeError);
+  }
+});

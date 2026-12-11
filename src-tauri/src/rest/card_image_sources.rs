@@ -11,6 +11,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     fmt,
     sync::{
         Arc, Mutex,
@@ -28,6 +29,8 @@ mod tests;
 pub use raster::{CardImageRaster, CardImageRasterError};
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+/// Longest message image destination accepted as a place.
+pub const MAX_MESSAGE_IMAGE_URL: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -66,12 +69,29 @@ pub struct CardImageDimensions {
 pub struct CardImageSource {
     pub url: String,
     pub dimensions: Option<CardImageDimensions>,
+    /// The server counts GIF frames when it reads the image metadata.
+    pub frame_count: Option<u64>,
+    /// Only a Markdown image of the message or an image link preview may animate.
+    pub may_animate: bool,
+}
+
+impl CardImageSource {
+    fn signed(url: &str, image: &Value, may_animate: bool) -> Self {
+        Self {
+            url: url.to_owned(),
+            dimensions: dimensions(image),
+            frame_count: image["frame_count"].as_u64(),
+            may_animate,
+        }
+    }
 }
 
 impl fmt::Debug for CardImageSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CardImageSource")
             .field("dimensions", &self.dimensions)
+            .field("frame_count", &self.frame_count)
+            .field("may_animate", &self.may_animate)
             .finish_non_exhaustive()
     }
 }
@@ -82,11 +102,35 @@ pub struct CardImagePlace {
     pub role: CardImageRole,
 }
 
+/// A signed image place within one post.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PostImagePlace {
+    Card(CardImagePlace),
+    /// A Markdown image destination exactly as the message spells it. Mattermost
+    /// keys `metadata.images` by the same string, rewritten for its image proxy.
+    Message(String),
+}
+
+impl From<CardImagePlace> for PostImagePlace {
+    fn from(place: CardImagePlace) -> Self {
+        Self::Card(place)
+    }
+}
+
+impl PostImagePlace {
+    pub fn message(url: String) -> Option<Self> {
+        (!url.is_empty() && url.len() <= MAX_MESSAGE_IMAGE_URL).then_some(Self::Message(url))
+    }
+}
+
 type Card = [Option<CardImageSource>; CardImageRole::ALL.len()];
 
-// Each object in the projected attachment list reserves its position.
 #[derive(Clone, PartialEq, Eq)]
-struct SignedCardImages(Vec<Card>);
+struct SignedCardImages {
+    // Each object in the projected attachment list reserves its position.
+    cards: Vec<Card>,
+    message: HashMap<String, CardImageSource>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardImageError {
@@ -221,9 +265,9 @@ impl CardImageObservation {
     }
 
     /// Return sources in requested order using one GET for the entire observation.
-    pub async fn select(
+    pub async fn select<P: Clone + Into<PostImagePlace>>(
         &self,
-        places: &[CardImagePlace],
+        places: &[P],
     ) -> Result<Vec<Option<CardImageSource>>, CardImageError> {
         if places.is_empty() {
             return Ok(Vec::new());
@@ -233,7 +277,10 @@ impl CardImageObservation {
             _ = self.lifetime.cancelled() => Err(self.window.inactive()),
             result = self.confirmed_current() => {
                 let confirmed = result?;
-                Ok(places.iter().map(|place| confirmed.cards.at(*place).cloned()).collect())
+                Ok(places
+                    .iter()
+                    .map(|place| confirmed.cards.at(&place.clone().into()).cloned())
+                    .collect())
             },
         }
     }
@@ -241,7 +288,7 @@ impl CardImageObservation {
     /// Read one native image only while this signed observation still owns the place.
     pub async fn deliver(
         &self,
-        place: CardImagePlace,
+        place: impl Into<PostImagePlace>,
         cancel: &CancellationToken,
     ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
         self.deliver_with(place, cancel, anonymous_client).await
@@ -249,25 +296,28 @@ impl CardImageObservation {
 
     async fn deliver_with(
         &self,
-        place: CardImagePlace,
+        place: impl Into<PostImagePlace>,
         cancel: &CancellationToken,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
     ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
-        self.read_place(place, cancel, anonymous, None)
+        self.read_place(place.into(), cancel, anonymous, None)
             .await
-            .map(|place| place.map(|image| Arc::unwrap_or_clone(image.bytes)))
+            .map(|place| place.map(|(_, image)| Arc::unwrap_or_clone(image.bytes)))
     }
 
     async fn read_place(
         &self,
-        place: CardImagePlace,
+        place: PostImagePlace,
         cancel: &CancellationToken,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
         cache: Option<&super::card_image_delivery::CardImageCache>,
-    ) -> Result<Option<super::card_image_delivery::DeliveredImage>, CardImageDeliveryError> {
+    ) -> Result<
+        Option<(CardImageSource, super::card_image_delivery::DeliveredImage)>,
+        CardImageDeliveryError,
+    > {
         self.while_observed(cancel, CardImageDeliveryError::Cancelled, async {
             let confirmed = self.confirmed_current().await?;
-            let Some(source) = confirmed.cards.at(place) else {
+            let Some(source) = confirmed.cards.at(&place) else {
                 return Ok(None);
             };
             let result = self
@@ -276,7 +326,7 @@ impl CardImageObservation {
                 .read_selected_image(&source.url, anonymous, cache)
                 .await;
             self.confirmed_current().await?;
-            result.map(Some)
+            result.map(|image| Some((source.clone(), image)))
         })
         .await
     }
@@ -385,8 +435,15 @@ fn check_version(visibility: &CardImageVisibility, update_at: i64) -> Result<(),
 }
 
 impl SignedCardImages {
-    fn at(&self, place: CardImagePlace) -> Option<&CardImageSource> {
-        self.0.get(place.card)?.get(place.role as usize)?.as_ref()
+    fn at(&self, place: &PostImagePlace) -> Option<&CardImageSource> {
+        match place {
+            PostImagePlace::Card(place) => self
+                .cards
+                .get(place.card)?
+                .get(place.role as usize)?
+                .as_ref(),
+            PostImagePlace::Message(url) => self.message.get(url),
+        }
     }
 }
 
@@ -430,6 +487,15 @@ fn post_images(
         _ => return Err(CardImageError::UnexpectedPost),
     }
     let metadata = &post["metadata"];
+    // The server reads the destinations of message images into these keys.
+    // A place matches only the exact string, never a normalized URL.
+    let message = metadata["images"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(url, _)| !url.is_empty() && url.len() <= MAX_MESSAGE_IMAGE_URL)
+        .map(|(url, image)| (url.clone(), CardImageSource::signed(url, image, true)))
+        .collect();
     let mut cards = Vec::new();
     if metadata["embeds"][0]["type"].as_str() == Some("message_attachment")
         && let Some(attachments) = post["props"]["attachments"].as_array()
@@ -438,16 +504,15 @@ fn post_images(
         for card in attachments.iter().filter(|value| value.is_object()) {
             cards.push(CardImageRole::ALL.map(|role| {
                 let url = card[role.field()].as_str().filter(|url| !url.is_empty())?;
-                Some(CardImageSource {
-                    url: url.to_owned(),
-                    dimensions: dimensions(&images[url]),
-                })
+                Some(CardImageSource::signed(url, &images[url], false))
             }));
         }
     }
     if post["props"]["remove_link_preview"] != "true" {
         let embed = &metadata["embeds"][0];
         let images = &metadata["images"];
+        // The signed embed type, not the WebView, decides whether its image animates.
+        let image_link = embed["type"].as_str() == Some("image");
         let uri = match embed["type"].as_str() {
             Some("image") => embed["url"].as_str(),
             Some("opengraph") => embed["data"]["images"]
@@ -484,15 +549,12 @@ fn post_images(
             cards.push([
                 None,
                 None,
-                Some(CardImageSource {
-                    url: url.into(),
-                    dimensions: dimensions(&images[url]),
-                }),
+                Some(CardImageSource::signed(url, &images[url], image_link)),
                 None,
             ]);
         }
     }
-    Ok(SignedCardImages(cards))
+    Ok(SignedCardImages { cards, message })
 }
 
 impl RestConnection {

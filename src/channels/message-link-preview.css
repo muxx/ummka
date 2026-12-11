@@ -56,6 +56,7 @@
   font-weight: 400;
 }
 .post-image-disclosure {
+  display: block;
   position: relative;
   width: 100%;
   max-width: 100%;

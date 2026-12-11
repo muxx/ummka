@@ -32,6 +32,7 @@ const copy = {
       previous: "The formatting bar preference is unchanged",
     },
     emoji: "Insert emoji",
+    gif: "Insert GIF",
     preview: "Preview",
     edit: "Back to text",
     region: "Message preview",
@@ -69,6 +70,7 @@ const copy = {
       previous: "Вид панели прежний",
     },
     emoji: "Вставить эмодзи",
+    gif: "Вставить GIF",
     preview: "Предпросмотр",
     edit: "К тексту",
     region: "Предпросмотр сообщения",
@@ -102,6 +104,7 @@ const icons = {
     "M4 20l3 0M14 20l7 0M6.9 15l6.9 0M10.2 6.3l5.8 13.7M5 20l6 -16l2 0l7 16",
   emoji:
     "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-4-8a4 4 0 0 0 8 0M9 9h.01M15 9h.01",
+  gif: "M2 4h20v16H2zM10 8.5H6v7h4V12H8.5M12.5 8.5v7M15 15.5v-7h3.5M15 12h2.5",
   preview:
     "M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Zm13 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
   pencil: "M4 20l4-.8L20 7l-3-3L5 16zm10-13 3 3",
@@ -409,6 +412,21 @@ export function ComposerToolButtons({
           >
             <Icon name="emoji" />
           </button>
+          {tools?.gifAvailable && (
+            <button
+              type="button"
+              aria-label={text.gif}
+              data-tooltip={text.gif}
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(tools.gif)}
+              disabled={disabled}
+              onClick={(event) =>
+                tools.openGif(event.currentTarget, event.detail === 0)
+              }
+            >
+              <Icon name="gif" />
+            </button>
+          )}
         </>
       )}
       <button

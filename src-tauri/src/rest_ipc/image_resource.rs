@@ -45,16 +45,32 @@ impl ImageSource {
     }
 }
 
+/// A source derived from an image this WebView already holds.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum DerivedImage {
+    /// The original GIF behind a served still Markdown image, named by its grant path.
+    Animation { poster: String },
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum RequestedImage {
     Remote(ImageSource),
     Raster(RasterSource),
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+    Derived(DerivedImage),
 }
 
 enum Content {
-    Remote { route: String, source: ImageSource },
+    Remote {
+        route: String,
+        source: ImageSource,
+    },
     Raster(Raster),
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+    Animation(Arc<Grant>),
 }
 
 #[derive(Default, Serialize, Clone, Copy)]
@@ -125,6 +141,14 @@ pub(crate) fn grant_image_source<R: Runtime>(
             let (raster, lifetime) = source.bind(&owner)?;
             (Content::Raster(raster), lifetime)
         }
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+        RequestedImage::Derived(DerivedImage::Animation { poster }) => {
+            let poster = animation_poster(&webview, &owner, &poster)
+                .ok_or(ExchangeError::InvalidExchangeState)?;
+            // Revoking the still image also revokes its animation.
+            let lifetime = poster.lifetime.child_token();
+            (Content::Animation(poster), lifetime)
+        }
     };
     let nonce = Uuid::new_v4();
     let grant = owner.open_resources()?.add(Grant {
@@ -153,13 +177,93 @@ pub(super) async fn original_for_save<R: Runtime>(
         return None;
     };
     let picture = grant.result.lock().unwrap().result.picture?;
-    let bytes = observation.deliver(*place, &grant.lifetime).await.ok()??;
+    let bytes = observation
+        .deliver(place.clone(), &grant.lifetime)
+        .await
+        .ok()??;
     use sha2::{Digest, Sha256};
     if <[u8; 32]>::from(Sha256::digest(&bytes)) != picture.original_digest {
         return None;
     }
     Some((bytes, picture.format, grant.lifetime.clone()))
 }
+
+/// Accept a live still grant of the same session whose decoded original animates.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+fn animation_poster<R: Runtime>(
+    view: &Webview<R>,
+    owner: &Arc<Session>,
+    path: &str,
+) -> Option<Arc<Grant>> {
+    let (origin, grant) = resolve(view, path)?;
+    if !Arc::ptr_eq(&origin, owner) || grant.lifetime.is_cancelled() {
+        return None;
+    }
+    // `animated` already records that the signed post lets this place animate.
+    let Content::Raster(Raster::Card { .. }) = &grant.content else {
+        return None;
+    };
+    let served = grant.result.lock().unwrap().result;
+    (served.status == StatusCode::OK.as_u16()
+        && served.picture.is_some_and(|picture| picture.animated))
+    .then_some(grant)
+}
+
+/// Serve the exact original that produced the still image, never a newer copy.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+async fn read_animation(
+    poster: &Grant,
+    cancel: &CancellationToken,
+) -> Result<Response<Vec<u8>>, StatusCode> {
+    let Content::Raster(Raster::Card {
+        observation, place, ..
+    }) = &poster.content
+    else {
+        return Err(StatusCode::FORBIDDEN);
+    };
+    let picture = poster
+        .result
+        .lock()
+        .unwrap()
+        .result
+        .picture
+        .filter(|picture| picture.animated)
+        .ok_or(StatusCode::FORBIDDEN)?;
+    let bytes = observation
+        .original(place.clone(), cancel)
+        .await
+        .map_err(|error| super::image_resource_raster::card_image_status(error.into()))?
+        .ok_or(StatusCode::NO_CONTENT)?;
+    animation_response(Arc::unwrap_or_clone(bytes), &picture.original_digest)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+fn animation_response(bytes: Vec<u8>, digest: &[u8; 32]) -> Result<Response<Vec<u8>>, StatusCode> {
+    use sha2::{Digest, Sha256};
+    if <[u8; 32]>::from(Sha256::digest(&bytes)) != *digest {
+        return Err(StatusCode::CONFLICT);
+    }
+    // The digest already ties these bytes to the decoded GIF. Check the
+    // signature too, since the WebView decodes them under a declared type.
+    if bytes.len() > MAX_ANIMATION_BYTES
+        || !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"))
+    {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let response = Response::builder();
+    #[cfg(feature = "webview-check")]
+    let response = response.header("Access-Control-Allow-Origin", "*");
+    Ok(response
+        .header("Content-Type", "image/gif")
+        .header("Cache-Control", "private, no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "sandbox; default-src 'none'")
+        .body(bytes)
+        .unwrap())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+const MAX_ANIMATION_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) fn address(path: &str) -> Option<(ResourceId, ResourceId, Uuid)> {
     let mut parts = path.split('/');
@@ -271,6 +375,10 @@ pub(crate) fn serve<R: Runtime>(
                 Content::Raster(raster) => {
                     raster.read(&app, &owner.http, &sessions, &request).await
                 }
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+                Content::Animation(poster) => read_animation(poster, &request)
+                    .await
+                    .map(|response| (response, None)),
             }
         };
         #[cfg(target_os = "android")]
@@ -646,6 +754,148 @@ mod tests {
         assert!(active.lifetime.is_cancelled());
         assert!(resolve(main.as_ref(), &path).is_none());
     }
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+    #[test]
+    fn animation_serves_only_the_digested_gif_under_a_sandbox() {
+        use sha2::{Digest, Sha256};
+        let gif = include_bytes!(
+            "../../../scripts/native-http/fixtures/attachment-images/two-frames.gif"
+        )
+        .to_vec();
+        let digest = <[u8; 32]>::from(Sha256::digest(&gif));
+        let response = animation_response(gif.clone(), &digest).unwrap();
+        assert_eq!(response.body(), &gif);
+        let headers = response.headers();
+        assert_eq!(headers["content-type"], "image/gif");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(
+            headers["content-security-policy"],
+            "sandbox; default-src 'none'"
+        );
+        assert_eq!(headers["cache-control"], "private, no-store");
+        let mut replaced = gif.clone();
+        replaced.push(0);
+        assert_eq!(
+            animation_response(replaced, &digest).unwrap_err(),
+            StatusCode::CONFLICT
+        );
+        let mut png = gif;
+        png[..6].copy_from_slice(b"\x89PNG\r\n");
+        let digest = <[u8; 32]>::from(Sha256::digest(&png));
+        assert_eq!(
+            animation_response(png, &digest).unwrap_err(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+    }
+
+    #[cfg(all(desktop, any(target_os = "linux", target_os = "macos")))]
+    #[test]
+    fn animation_derives_from_a_live_animated_still_of_the_same_session() {
+        use crate::rest::card_image_sources::{CardImagePlace, CardImageRole, PostImagePlace};
+        use crate::sessions::fixture;
+        use tauri::WebviewWindowBuilder;
+        use tauri::async_runtime::block_on;
+        let app = crate::build(tauri::test::mock_builder(), crate::context()).unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let base = "https://chat.example.test";
+        let user = "a".repeat(26);
+        let directory = tempfile::tempdir().unwrap();
+        let sessions = fixture::using(Arc::new(fixture::TestVault::with_history(
+            directory.path().to_owned(),
+        )));
+        block_on(sessions.activate(base, &user, "fixture-token")).unwrap();
+        let signed = || {
+            block_on(
+                crate::rest::RestConnection::new(base)
+                    .unwrap()
+                    .for_account(&sessions, &user),
+            )
+            .unwrap()
+        };
+        let rid = main.resources_table().add(Session::new(signed()));
+        let peer = main.resources_table().add(Session::new(signed()));
+        let owner = session(main.as_ref(), rid).unwrap();
+        let window = block_on(owner.http.card_image_window(
+            &sessions,
+            &"c".repeat(26),
+            &"p".repeat(26),
+        ))
+        .unwrap();
+        let observation = Arc::new(window.observe(400).unwrap());
+        let gif = PostImagePlace::Message("https://media.test/a.gif".into());
+        let still = |place: PostImagePlace, status: u16, animated: bool| {
+            let nonce = Uuid::new_v4();
+            let grant = owner.open_resources().unwrap().add(Grant {
+                nonce,
+                content: Content::Raster(Raster::Card {
+                    observation: observation.clone(),
+                    place,
+                    width: 1,
+                    height: 1,
+                }),
+                lifetime: observation.lifetime(),
+                result: Mutex::new(ServedImage {
+                    result: ImageResult {
+                        status,
+                        picture: Some(PictureInfo {
+                            source_width: 2,
+                            source_height: 2,
+                            format: 3,
+                            original_digest: [7; 32],
+                            animated,
+                        }),
+                    },
+                    card_digest: None,
+                }),
+            });
+            format!("{rid}/{grant}/{nonce}")
+        };
+        let animation = |rid, poster: String| {
+            grant_image_source(
+                main.as_ref().clone(),
+                rid,
+                RequestedImage::Derived(DerivedImage::Animation { poster }),
+            )
+        };
+        let poster = still(gif.clone(), 200, true);
+        let path = animation(rid, poster.clone()).unwrap();
+        let (_, child) = resolve(main.as_ref(), &path).unwrap();
+        assert!(matches!(child.content, Content::Animation(_)));
+        // Another connection of the same window cannot borrow the still image.
+        assert!(animation(peer, poster.clone()).is_err());
+        revoke_image_source(main.as_ref().clone(), poster.clone()).unwrap();
+        assert!(child.lifetime.is_cancelled());
+        assert!(image_source_result(main.as_ref().clone(), path.clone()).is_none());
+        assert!(animation(rid, poster).is_err());
+        // An image link preview animates when its served still says so. A card
+        // place that the signed post keeps still never records `animated`.
+        let preview = PostImagePlace::Card(CardImagePlace {
+            card: 0,
+            role: CardImageRole::Image,
+        });
+        assert!(animation(rid, still(preview.clone(), 200, true)).is_ok());
+        for refused in [
+            still(gif.clone(), 200, false),
+            still(gif.clone(), 204, true),
+            still(preview, 200, false),
+            format!("{rid}/999/{}", Uuid::new_v4()),
+        ] {
+            assert!(animation(rid, refused).is_err());
+        }
+        let source: RequestedImage =
+            serde_json::from_value(serde_json::json!({"kind": "animation", "poster": path}))
+                .unwrap();
+        assert!(matches!(source, RequestedImage::Derived(_)));
+        assert!(
+            serde_json::from_value::<RequestedImage>(
+                serde_json::json!({"kind": "animation", "poster": path, "url": "https://x.test"})
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn checks_signature_and_limits_before_serving_a_profile_or_team_image() {
         let mut bytes = vec![0; 33];

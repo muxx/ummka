@@ -19,7 +19,17 @@ export type ImageTarget =
       role: "authorIcon" | "thumbnail" | "image" | "footerIcon";
       maxWidth: number;
       maxHeight: number;
-    };
+    }
+  | {
+      kind: "messageImage";
+      view: number;
+      updateAt: number;
+      url: string;
+      maxWidth: number;
+      maxHeight: number;
+    }
+  // The original GIF behind a served still image, derived by the host.
+  | { kind: "animation"; poster: string };
 export type ImageResult = {
   status: number;
   picture: {
@@ -27,10 +37,12 @@ export type ImageResult = {
     sourceHeight: number;
     format: number;
     originalDigest: number[];
+    animated: boolean;
   } | null;
 };
 export type ImageAddress = {
   saveOriginal?: (signal: AbortSignal) => Promise<void>;
+  animation?: ImageTarget;
   url: string;
   result: (signal: AbortSignal) => Promise<ImageResult | null>;
 };
@@ -84,9 +96,15 @@ export function accountImageSources(
         return { kind, id: source.id, version: source.version };
       case "emoji":
         return { kind, id: source.id };
+      case "animation":
+        return { kind, poster: source.poster };
       case "card": {
         const { view, updateAt, card, role, maxWidth, maxHeight } = source;
         return { kind, view, updateAt, card, role, maxWidth, maxHeight };
+      }
+      case "messageImage": {
+        const { view, updateAt, url, maxWidth, maxHeight } = source;
+        return { kind, view, updateAt, url, maxWidth, maxHeight };
       }
       case "attachment": {
         const { fileId, variant, access, maxWidth, maxHeight } = source.request;
@@ -148,7 +166,13 @@ export function accountImageSources(
             }
             const address = {
               url: `${origin}/${path}`,
-              ...(source.kind === "card" && {
+              // The host serves an animation only where the signed post allows one.
+              ...((source.kind === "messageImage" ||
+                source.kind === "card") && {
+                animation: { kind: "animation", poster: path } as const,
+              }),
+              ...((source.kind === "card" ||
+                source.kind === "messageImage") && {
                 saveOriginal: (signal: AbortSignal) =>
                   withAbortSignals(
                     [signal, lifetime, created.owner.signal],

@@ -27,6 +27,7 @@ export function PostImageDisclosure({
   addressed,
   eligible = true,
   retain = false,
+  inline = false,
   children,
 }: {
   postId: string;
@@ -36,6 +37,8 @@ export function PostImageDisclosure({
   addressed?: boolean;
   eligible?: boolean;
   retain?: boolean;
+  // Uses phrasing elements so the disclosure can sit within a paragraph.
+  inline?: boolean;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -54,6 +57,7 @@ export function PostImageDisclosure({
     if (retain && visible) setWasVisible(true);
   }, [retain, visible]);
   if (isMobile || !scope) return children;
+  const Box = inline ? "span" : "div";
   const action =
     language === "ru"
       ? expanded
@@ -63,7 +67,7 @@ export function PostImageDisclosure({
         ? "Collapse"
         : "Expand";
   return (
-    <div
+    <Box
       className={eligible ? "post-image-disclosure" : undefined}
       style={eligible ? undefined : { display: "contents" }}
     >
@@ -92,16 +96,16 @@ export function PostImageDisclosure({
         </button>
       )}
       {retain ? (
-        <div
+        <Box
           hidden={!visible}
           style={visible ? { display: "contents" } : undefined}
         >
           {(visible || wasVisible) && children}
-        </div>
+        </Box>
       ) : (
         visible && children
       )}
-    </div>
+    </Box>
   );
 }
 

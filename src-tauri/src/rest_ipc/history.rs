@@ -138,7 +138,9 @@ impl From<HistoryError> for ExchangeError {
             HistoryError::InvalidPost
             | HistoryError::InvalidInstallation
             | HistoryError::InvalidDraft
-            | HistoryError::InvalidRecentEmoji => ExchangeError::InvalidHistoryRequest,
+            | HistoryError::InvalidRecentEmoji
+            | HistoryError::InvalidGifFavorite => ExchangeError::InvalidHistoryRequest,
+            HistoryError::GifFavoriteLimit => ExchangeError::GifFavoriteLimit,
             HistoryError::InvalidDirectory => ExchangeError::InvalidDirectory,
             HistoryError::Cancelled => ExchangeError::Cancelled,
             HistoryError::StaleOwner | HistoryError::OwnerConflict => {

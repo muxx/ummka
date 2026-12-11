@@ -2330,6 +2330,9 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("readSavedComposerPreferences" in connection).toBe(false);
   expect("readRecentEmoji" in connection).toBe(false);
   expect("rememberRecentEmoji" in connection).toBe(false);
+  expect("readGifFavorites" in connection).toBe(false);
+  expect("addGifFavorite" in connection).toBe(false);
+  expect("removeGifFavorite" in connection).toBe(false);
   expect("updateEmojiTonePreference" in connection).toBe(false);
   expect("readRecentTeamSearches" in connection).toBe(false);
   expect("rememberTeamSearch" in connection).toBe(false);
@@ -2731,6 +2734,7 @@ test("opens a native account by installation and user ID", async () => {
   );
   expect(Object.keys(connection).sort()).toEqual([
     "acquireOriginal",
+    "addGifFavorite",
     "addOwnPostAcknowledgement",
     "addOwnReaction",
     "addTeamMembers",
@@ -2839,6 +2843,7 @@ test("opens a native account by installation and user ID", async () => {
     "readFollowedThreadState",
     "readFollowedThreadTotals",
     "readFollowedThreads",
+    "readGifFavorites",
     "readGroupLinkDestination",
     "readGuestInviteChannelPolicies",
     "readGuestInvitePublicChannelEligibility",
@@ -2931,6 +2936,7 @@ test("opens a native account by installation and user ID", async () => {
     "rememberRecentManualSchedule",
     "rememberTeamSearch",
     "removeCustomCategory",
+    "removeGifFavorite",
     "removeOwnPostAcknowledgement",
     "removeOwnReaction",
     "removeTeamIcon",
@@ -3085,6 +3091,44 @@ test("recent emoji IPC uses the exact canonical variant and the current account 
     );
   }
   expect(ipc).toHaveBeenCalledTimes(6);
+});
+
+test("GIF favorite IPC sends only a valid GIPHY ID with the current account handle", async () => {
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    "u".repeat(26),
+  );
+  await account.addGifFavorite("xT4uQulxzV39haRFjG");
+  expect(ipc).toHaveBeenLastCalledWith("add_gif_favorite", {
+    rid: 31,
+    id: "xT4uQulxzV39haRFjG",
+  });
+  await account.removeGifFavorite("xT4uQulxzV39haRFjG");
+  expect(ipc).toHaveBeenLastCalledWith("remove_gif_favorite", {
+    rid: 31,
+    id: "xT4uQulxzV39haRFjG",
+  });
+  ipc.mockResolvedValueOnce(["b", "a"]);
+  await expect(account.readGifFavorites()).resolves.toEqual(["b", "a"]);
+  expect(ipc).toHaveBeenLastCalledWith("read_gif_favorites", { rid: 31 });
+  for (const id of ["", "a,b", "../x", "a".repeat(65)]) {
+    await expect(account.addGifFavorite(id)).rejects.toThrow(
+      "Invalid GIPHY ID",
+    );
+    await expect(account.removeGifFavorite(id)).rejects.toThrow(
+      "Invalid GIPHY ID",
+    );
+  }
+  ipc.mockRejectedValueOnce("gif_favorite_limit");
+  await expect(account.addGifFavorite("full")).rejects.toBe(
+    "gif_favorite_limit",
+  );
+  expect(ipc).toHaveBeenCalledTimes(5);
+  await account.close();
+  await expect(account.addGifFavorite("late")).rejects.toBe(
+    "unknown_connection",
+  );
 });
 
 test("a late emoji selection cannot write through the retired account", async () => {
@@ -8083,5 +8127,56 @@ test("closing the inline edit during a clipboard read stops the batch before nat
     );
   } finally {
     await account.close();
+  }
+});
+
+test("keeps the GIPHY key in the live account policy and out of stored settings", async () => {
+  const stored: unknown[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 43;
+      case "begin_workspace_policy_load":
+        return 12;
+      case "store_workspace_policy":
+        stored.push((args as { server: unknown }).server);
+        return "sameInstallation";
+      case "read_workspace_settings":
+        return { server: stored.at(-1), preferences: null };
+      case "close_rest_connection":
+        return undefined;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+  const gifPicker = { key: "giphy-fixture-key" };
+  vi.spyOn(workspace, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      emojiPickerEnabled: true,
+      gifPicker,
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: null,
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/prefix",
+    "u".repeat(26),
+  );
+  try {
+    await expect(account.refreshWorkspaceServerPolicy()).resolves.toBe(true);
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored)).not.toContain(gifPicker.key);
+    expect(stored[0]).not.toHaveProperty("gifPicker");
+    expect((await account.readWorkspaceSettings()).server?.gifPicker).toEqual(
+      gifPicker,
+    );
+  } finally {
+    await account.close();
+    vi.restoreAllMocks();
   }
 });

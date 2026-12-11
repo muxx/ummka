@@ -13,6 +13,7 @@ mod check_thread_wheel;
 pub mod credentials;
 pub mod device_document;
 mod external_post_link;
+mod giphy;
 pub mod history;
 mod installation_url;
 #[cfg(all(test, desktop))]
@@ -159,6 +160,11 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::delivered_mac_recipients,
             external_post_link::open_external_post_link,
+            giphy::prepare_giphy_request,
+            giphy::cancel_giphy_request,
+            giphy::read_giphy_page,
+            giphy::read_giphy_gifs,
+            giphy::read_giphy_preview,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
             rest_ipc::update_own_notification,
@@ -295,6 +301,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::directory::read_joined_teams,
             rest_ipc::recent_emoji::read_recent_emoji,
             rest_ipc::recent_emoji::remember_recent_emoji,
+            rest_ipc::gif_favorites::read_gif_favorites,
+            rest_ipc::gif_favorites::add_gif_favorite,
+            rest_ipc::gif_favorites::remove_gif_favorite,
             rest_ipc::directory::read_recent_team_searches,
             rest_ipc::directory::remember_team_search,
             rest_ipc::directory::forget_team_search,
