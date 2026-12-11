@@ -46,6 +46,7 @@ export function useImageAddress(
     address: ImageAddress;
     signal: AbortSignal;
     recovery: number;
+    startedDenied: boolean;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
   const previousRevision = useRef(revision);
@@ -56,6 +57,7 @@ export function useImageAddress(
     const cell = target.current;
     if (!ready || !source || !sources || !lifetime || lifetime.aborted || !cell)
       return;
+    const decision = store.getSnapshot();
     const request =
       source.kind === "team" && revision !== undefined
         ? { ...source, revision }
@@ -65,7 +67,7 @@ export function useImageAddress(
               request: recovered
                 ? { ...source.request, access: "cache" as const }
                 : source.request,
-              revision: store.getSnapshot()?.revision || undefined,
+              revision: decision?.revision || undefined,
             }
           : source;
     const owner = new AbortController();
@@ -86,6 +88,7 @@ export function useImageAddress(
           address,
           signal: owner.signal,
           recovery,
+          startedDenied: Boolean(decision?.denied),
         });
       };
       if (warm) show(warm);
@@ -94,7 +97,10 @@ export function useImageAddress(
           if (address !== warm) show(address);
         },
         () => {
-          if (!owner.signal.aborted) {
+          if (
+            !owner.signal.aborted &&
+            (decision?.denied || !store.getSnapshot()?.denied)
+          ) {
             setUnavailable(source);
           }
         },
@@ -151,6 +157,7 @@ export function useImageAddress(
     target,
     address: access?.denied ? undefined : address,
     pendingAddress: address,
+    superseded: Boolean(access?.denied && !shown?.startedDenied),
     access,
     unavailable: Boolean(
       source &&
