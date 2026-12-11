@@ -285,7 +285,7 @@ export function useComposerTools({
       targetPlatform === "linux" &&
       event.nativeEvent.isTrusted &&
       (event.clipboardData.types.length === 0 ||
-        (!event.clipboardData.getData("text/plain").trim() &&
+        (!event.clipboardData.getData("text/plain") &&
           !Array.from(event.clipboardData.files).some((file) =>
             file.type.startsWith("image/"),
           )))

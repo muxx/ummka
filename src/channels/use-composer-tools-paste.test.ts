@@ -20,6 +20,7 @@ test.each([
   "text after Tab",
   "unmount during staging",
   "HTML table",
+  "plain whitespace",
   "direct image",
 ])(
   "settles a delayed image against the current composer and policy: %s",
@@ -57,6 +58,24 @@ test.each([
           }),
         { initialProps: { attach: initialAttach } },
       );
+      if (action === "plain whitespace") {
+        const preventDefault = vi.fn();
+        act(() =>
+          result.current.paste({
+            currentTarget: first,
+            nativeEvent: { isTrusted: true },
+            clipboardData: {
+              types: ["text/plain"],
+              files: [],
+              getData: (type: string) => (type === "text/plain" ? " \n " : ""),
+            },
+            preventDefault,
+          } as unknown as ClipboardEvent<HTMLTextAreaElement>),
+        );
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(readClipboardPaste).not.toHaveBeenCalled();
+        return;
+      }
       if (action === "direct image") {
         let complete!: () => void;
         initialAttach.mockImplementation(
