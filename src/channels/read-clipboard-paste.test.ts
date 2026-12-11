@@ -33,3 +33,16 @@ test("chooses one image representation per item and retains a supplied filename"
   expect(images?.map((file) => file.size)).toEqual([5, 6]);
   expect(first.getType).toHaveBeenCalledExactlyOnceWith("image/png");
 });
+
+test("retains the captured caption if the clipboard owner stops serving HTML", async () => {
+  const [, html] = clipboard([
+    { "text/plain": new Blob(["Caption"]) },
+    { "text/html": new Blob(["<b>Caption</b>"]) },
+  ]);
+  html.getType.mockRejectedValueOnce(
+    new DOMException("Unavailable", "NotAllowedError"),
+  );
+  const result = await readClipboardPaste();
+  expect(result.getData?.("text/plain")).toBe("Caption");
+  expect(result.getData?.("text/html")).toBe("");
+});

@@ -16,9 +16,15 @@ export async function readClipboardPaste() {
     if (images.length) return { images } as const;
   }
   const htmlItem = items.find((item) => item.types.includes("text/html"));
-  const html = htmlItem
-    ? await (await htmlItem.getType("text/html")).text()
-    : "";
+  let html = "";
+  if (htmlItem) {
+    try {
+      html = await (await htmlItem.getType("text/html")).text();
+    } catch (error) {
+      // The clipboard owner can disappear after supplying the plain text.
+      if (!text) throw error;
+    }
+  }
   return {
     files: [],
     getData(type: string) {
