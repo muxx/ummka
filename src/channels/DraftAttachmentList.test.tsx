@@ -340,6 +340,32 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
       expect.any(AbortSignal),
     ),
   );
+  view.rerender(
+    <DraftPreviewFixture
+      online={false}
+      connection={connection}
+      file={{ ...local, upload: remote }}
+    />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: remote.name }),
+  );
+  await waitFor(() =>
+    expect(acquire).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "attachment",
+        request: expect.objectContaining({
+          fileId: id,
+          variant: "preview",
+          access: "cache",
+        }),
+      }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.keyDown(await within(document.body).findByRole("dialog"), {
+    key: "Escape",
+  });
   for (const change of [
     { hasPreviewImage: false },
     { archived: true },

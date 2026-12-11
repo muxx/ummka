@@ -41,6 +41,31 @@ import "./draft-attachments.css";
 
 export { DraftFileIcon } from "./DraftFileIcon.tsx";
 
+function draftDescriptor(
+  file: DraftAttachment,
+  id: string,
+  local: boolean,
+): PublishedFile {
+  if (!("upload" in file)) return { id, name: file.name ?? undefined };
+  const upload = file.upload;
+  if (!local && upload.kind === "ready" && upload.id === id) {
+    return {
+      id,
+      name: upload.name,
+      mimeType: upload.mimeType ?? file.document.mimeType ?? undefined,
+      width: upload.width,
+      height: upload.height,
+      hasPreviewImage: upload.hasPreviewImage,
+      archived: upload.archived,
+    };
+  }
+  return {
+    id,
+    name: file.document.name,
+    mimeType: file.document.mimeType ?? undefined,
+  };
+}
+
 function transferPercent({ upload }: DraftFile) {
   if (upload.kind === "processing") return 100;
   if (upload.kind !== "reading") return undefined;
@@ -172,18 +197,13 @@ function AttachmentTile({
         label.uploading +
         " · 100 %"
       : undefined;
-  const ready = upload?.kind === "ready" ? upload : undefined;
-  const descriptor = {
-    id: ready?.id ?? file.id,
-    name,
-    mimeType: ready?.mimeType ?? selected?.document.mimeType ?? undefined,
-    width: ready?.width,
-    height: ready?.height,
-    hasPreviewImage: ready?.hasPreviewImage,
-    archived: ready?.archived,
-  };
   const pane = useContext(AttachmentWindow);
   const local = selected?.workspace !== undefined && upload?.kind !== "ready";
+  const descriptor = draftDescriptor(
+    file,
+    upload?.kind === "ready" ? upload.id : file.id,
+    local,
+  );
   const image = isPicture(
     descriptor,
     local ? pane?.connection.draftImageFormats : undefined,
@@ -379,17 +399,9 @@ export function DraftAttachmentList<File extends DraftAttachment>({
       ? { id: ready?.id ?? selected.id, workspace: undefined }
       : undefined;
   const workspace = source?.workspace;
-  const preview: PublishedFile | undefined =
+  const preview =
     selected && source
-      ? {
-          id: source.id,
-          name:
-            ("upload" in selected ? draftFileName(selected) : selected.name) ??
-            undefined,
-          mimeType:
-            ("upload" in selected ? selected.document.mimeType : undefined) ??
-            undefined,
-        }
+      ? draftDescriptor(selected, source.id, workspace !== undefined)
       : undefined;
   return (
     <>
