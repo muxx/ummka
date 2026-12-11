@@ -977,6 +977,12 @@ export function openThreadReplyWindow(
       publish({ ...state, [direction]: { status: "loading" } });
     return pending;
   }
+  function removeReply(id: string) {
+    if (!deleted.has(id)) accessRevision++;
+    deleted.add(id);
+    reminderEdits.delete(id);
+    channelMentionEdits.delete(id);
+  }
   async function refreshEvents(
     reconcile: boolean,
     addresses: readonly ChannelPostChange[],
@@ -996,10 +1002,7 @@ export function openThreadReplyWindow(
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant) {
       if (row.kind === "deleted") {
-        if (!deleted.has(row.postId)) accessRevision++;
-        deleted.add(row.postId);
-        reminderEdits.delete(row.postId);
-        channelMentionEdits.delete(row.postId);
+        removeReply(row.postId);
         continue;
       }
       const change = changed.get(row.postId);
@@ -1389,10 +1392,21 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       const restored = [];
       let mentionsChanged = false;
+      let removed = false;
       let root = state.root;
       for (const change of changes) {
+        if (change.kind === "remove") {
+          if (
+            change.channelId === channelId &&
+            !deleted.has(change.id) &&
+            (seen.has(change.id) || change.id === anchor?.id)
+          ) {
+            removeReply(change.id);
+            removed = true;
+          }
+          continue;
+        }
         if (
-          change.kind !== "save" ||
           change.channelId !== channelId ||
           change.rootId !== (change.id === rootId ? null : rootId) ||
           deleted.has(change.id)
@@ -1418,10 +1432,21 @@ export function openThreadReplyWindow(
           restored.push(withCommittedChannelMentions(change));
         }
       }
-      if (!restored.length && !mentionsChanged && root === state.root) return;
-      if (root) root = withCommittedChannelMentions(root);
-      const replies = state.replies.map(withCommittedChannelMentions);
       if (
+        !restored.length &&
+        !removed &&
+        !mentionsChanged &&
+        root === state.root
+      )
+        return;
+      if (root) root = withCommittedChannelMentions(root);
+      const replies = (
+        removed
+          ? state.replies.filter((row) => !deleted.has(row.id))
+          : state.replies
+      ).map(withCommittedChannelMentions);
+      if (
+        removed ||
         restored.length ||
         root !== state.root ||
         replies.some((reply, index) => reply !== state.replies[index])

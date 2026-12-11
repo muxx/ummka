@@ -602,11 +602,9 @@ export function createTimelineReader(
           page,
           status: online ? "ready" : "offline",
           notice: null,
-          focus:
-            state.focus?.detachedRootAt !== undefined ||
-            page?.posts.some((post) => post.id === state.focus?.anchorId)
-              ? state.focus
-              : null,
+          focus: page?.posts.some((post) => post.id === state.focus?.anchorId)
+            ? state.focus
+            : null,
           latest: page?.newer.kind === "end",
           firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
         });
@@ -641,6 +639,18 @@ export function createTimelineReader(
   }
 
   function publish(next: Snapshot) {
+    // A channel-only recovery replaces the channel window, even while the
+    // thread pane is still reading the linked reply.
+    const detached =
+      state.focus?.detachedRootAt !== undefined ? state.focus : null;
+    if (
+      detached &&
+      !next.focus &&
+      ["positionLost", "loading", "refreshing", "ready", "offline"].includes(
+        next.status,
+      )
+    )
+      next = { ...next, focus: detached };
     // A page read dispatched before a durable reaction update can arrive later.
     if (next.page && state.page && next.page !== state.page) {
       const previous = new Map(state.page.posts.map((post) => [post.id, post]));
@@ -667,13 +677,23 @@ export function createTimelineReader(
         },
       };
     const exclusions = unavailable.size || removedWhileHidden.size;
-    if (
-      next.page &&
-      (confirmedCutoff ||
-        exclusions ||
-        (next.focus?.detachedRootAt !== undefined &&
-          next.page.firstInaccessiblePostTime))
-    ) {
+    const focus = next.focus;
+    if (focus?.detachedRootAt !== undefined && focus.focusedReply) {
+      const cutoff = Math.max(
+        confirmedCutoff,
+        next.firstInaccessiblePostTime,
+        next.page?.firstInaccessiblePostTime ?? 0,
+      );
+      if (
+        focus.detachedRootAt <= cutoff ||
+        unavailable.has(focus.anchorId) ||
+        removedWhileHidden.has(focus.anchorId) ||
+        focus.focusedReply.createAt <= cutoff ||
+        hides(focus.focusedReply)
+      )
+        next = { ...next, focus: null };
+    }
+    if (next.page && (confirmedCutoff || exclusions)) {
       const page = restrictedPage(
         next.page,
         confirmedCutoff,
@@ -691,11 +711,8 @@ export function createTimelineReader(
         firstInaccessiblePostTime: page.firstInaccessiblePostTime,
         focus:
           focus &&
-          (focus.detachedRootAt !== undefined
-            ? focus.detachedRootAt > page.firstInaccessiblePostTime &&
-              !unavailable.has(focus.anchorId) &&
-              !removedWhileHidden.has(focus.anchorId)
-            : page.posts.some((row) => row.id === focus.anchorId)) &&
+          (focus.detachedRootAt !== undefined ||
+            page.posts.some((row) => row.id === focus.anchorId)) &&
           (!reply || (reply.createAt > confirmedCutoff && !hides(reply)))
             ? focus
             : null,

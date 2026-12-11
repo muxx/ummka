@@ -1164,49 +1164,85 @@ test("updates an addressed reply in place and opens a new window for a different
   expect(open.mock.lastCall?.[2]).toMatchObject({ id: later.id });
 });
 
-test("jumping from a linked reply to the channel end keeps the same thread open", async () => {
-  const account = mount(true);
-  await screen.findByText(root.message);
-  const oldRoot = { ...root, rootId: null, messageSource: null };
-  const last = {
-    ...oldRoot,
-    id: "z".repeat(26),
-    message: "Latest channel message",
-    createAt: root.createAt + 10000,
-  };
-  account.readChannelWindow.mockImplementation(async (query) => ({
-    posts: query.kind === "latest" ? [last] : [oldRoot],
-    older: { kind: "end" },
-    newer:
-      query.kind === "latest"
-        ? { kind: "end" }
-        : { kind: "more", postId: last.id },
-    firstInaccessiblePostTime: 0,
-  }));
-  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
-  account.setPosition({
-    request: {
-      kind: "focus",
-      requestId: 1,
-      rid: account.rid,
-      teamId: team.id,
-      post: { ...reply, messageSource: null },
-    },
-    membership: "",
-  });
-  const thread = await screen.findByRole("complementary", { name: "Thread" });
-  const addressed = await within(thread).findByText(reply.message);
-  account.readChannelWindow.mockClear();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Jump to latest message" }),
-  );
-  await screen.findByText(last.message);
-  expect(within(thread).getByText(reply.message)).toBe(addressed);
-  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
-  expect(account.readChannelWindow.mock.calls.map(([q]) => q.kind)).toEqual([
-    "latest",
-  ]);
-});
+test.each(["root", "reply"] as const)(
+  "jumping to latest keeps the linked thread and observes a committed %s removal",
+  async (removed) => {
+    const account = mount(true, true, { rootAuthor: foreign });
+    const linked = { ...reply, userId: foreign };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, userId: foreign },
+      replies: [linked],
+    });
+    await screen.findByText(root.message);
+    const oldRoot = {
+      ...root,
+      userId: foreign,
+      rootId: null,
+      messageSource: null,
+    };
+    const last = {
+      ...oldRoot,
+      id: "z".repeat(26),
+      message: "Latest channel message",
+      createAt: root.createAt + 10000,
+    };
+    account.readChannelWindow.mockImplementation(async (query) => ({
+      posts: query.kind === "latest" ? [last] : [oldRoot],
+      older: { kind: "end" },
+      newer:
+        query.kind === "latest"
+          ? { kind: "end" }
+          : { kind: "more", postId: last.id },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.setPosition({
+      request: {
+        kind: "focus",
+        requestId: 1,
+        rid: account.rid,
+        teamId: team.id,
+        post: { ...linked, messageSource: null },
+      },
+      membership: "",
+    });
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const addressed = await within(thread).findByText(reply.message);
+    account.readChannelWindow.mockClear();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    );
+    await screen.findByText(last.message);
+    expect(within(thread).getByText(reply.message)).toBe(addressed);
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
+    expect(account.readChannelWindow.mock.calls.map(([q]) => q.kind)).toEqual([
+      "latest",
+    ]);
+    const channelPane = screen.getByRole("region", {
+      name: "Channel messages",
+    });
+    Object.defineProperty(channelPane, "clientHeight", {
+      configurable: true,
+      value: 300,
+    });
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [
+        {
+          kind: "remove",
+          channelId: general,
+          id: removed === "root" ? root.id : reply.id,
+        },
+      ]),
+    );
+    expect(screen.getByText(last.message)).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
+    expect(within(thread).queryByText(reply.message)).toBeNull();
+    if (removed === "root") {
+      expect(within(thread).queryByText(root.message)).toBeNull();
+    } else expect(within(thread).getByText(root.message)).toBeTruthy();
+  },
+);
 
 test("keeps the Saved reminder while the return bar moves to the thread", async () => {
   const account = mount(true);

@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -1001,7 +1002,7 @@ export function ChannelTimeline({
     unread: LiveUnread;
     fresh: ReturnType<LiveUnread["getSnapshot"]>["fresh"];
   }>();
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!address) {
       positioned.current = null;
       scroller.current?.cancelArrival();
@@ -1010,7 +1011,7 @@ export function ChannelTimeline({
     if (
       positioned.current !== address.requestId &&
       page &&
-      visible &&
+      (!address.threadContext || visible) &&
       scroller.current?.positionPost(address.anchorId, address.threadContext)
     )
       positioned.current = address.requestId;

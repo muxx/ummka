@@ -3627,9 +3627,9 @@ export function ChannelsWorkspace({
       const reader = eventThread.current?.reader;
       if (
         connection.lifetime.aborted ||
-        channelId !== eventChannel ||
-        reader?.rootId !== eventRoot ||
-        !reader
+        !reader ||
+        reader.channelId !== channelId ||
+        reader.rootId !== eventRoot
       )
         return;
       if (
@@ -3653,6 +3653,9 @@ export function ChannelsWorkspace({
         (source, rows, order, _dispatch, reaction, access) => {
           for (const restriction of access ?? [])
             restrictOpenHistory(channelId, restriction);
+          for (const change of rows ?? [])
+            if (change.kind === "remove")
+              receiveSourceDeletion(channelId, change.id);
           const retained = retainedChannels.get(channelId);
           if (retained && reaction)
             retained.page = applyChannelReactionPublication(
