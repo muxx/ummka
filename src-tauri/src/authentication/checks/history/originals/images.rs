@@ -61,7 +61,8 @@ pub(super) async fn check(
                 cache
                     .open_display_representation(IMAGE, Preview)
                     .await?
-                    .ok_or("missing cached thumbnail")?,
+                    .ok_or("missing cached thumbnail")?
+                    .1,
                 "Cache/v/thumbnail",
             )?;
             let queued = cache.obtain_representation(IMAGE, Preview, &cancel);
@@ -89,7 +90,8 @@ pub(super) async fn check(
         cache
             .open_display_representation(IMAGE, Preview)
             .await?
-            .ok_or("missing cached preview")?,
+            .ok_or("missing cached preview")?
+            .1,
         "Cache/v/preview",
     )?;
     expect_text(left?, "Cache/v/preview")?;
@@ -139,7 +141,7 @@ pub(super) async fn check(
                 "Cache/d/thumbnail",
             )?;
         } else {
-            expect_text(display.ok_or("missing thumbnail")?, "Cache/n/thumbnail")?;
+            expect_text(display.ok_or("missing thumbnail")?.1, "Cache/n/thumbnail")?;
         }
     }
     let cut = "e".repeat(26);

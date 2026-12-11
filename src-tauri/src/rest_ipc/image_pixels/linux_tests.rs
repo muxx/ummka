@@ -56,7 +56,7 @@ async fn installed_account_image_lifetime() {
     let view: &Webview<_> = window.as_ref();
     let rid = view.resources_table().add(Session::new(signed));
     let prepare = |rid| prepare_attachment_image(view.clone(), rid).unwrap();
-    let read = |rid, operation| {
+    let read_variant = |rid, operation, variant| {
         read_attachment_image(
             view.clone(),
             rid,
@@ -64,13 +64,21 @@ async fn installed_account_image_lifetime() {
             ImageRequest {
                 file_id: id.clone(),
                 access: Access::Cache,
-                variant: Variant::Thumbnail,
+                variant,
                 max_width: 8,
                 max_height: 8,
             },
             app.state::<AccountSessions>(),
         )
     };
+
+    let read = |rid, operation| read_variant(rid, operation, Variant::Thumbnail);
+    // A cached preview uses the thumbnail until a larger rendition is available.
+    assert!(
+        read_variant(rid, prepare(rid), Variant::Preview)
+            .await
+            .is_ok()
+    );
 
     // Cancel after the child has returned real bytes, before publishing them.
     let operation = prepare(rid);
@@ -118,4 +126,20 @@ async fn installed_account_image_lifetime() {
     };
     assert_eq!(bytes.len(), 8 + 4 * 2 * 4);
     assert_eq!(&bytes[8..16], &[255, 0, 0, 255, 0, 255, 0, 128]);
+    let fresh = view.resources_table().get::<Session>(new_rid).unwrap();
+    let cache = std::sync::Mutex::new(fresh.http.open_history(&sessions).await.unwrap());
+    let thumbnail = format!("thumbnail:{id}");
+    let cleared = AFTER_DECODE
+        .scope(
+            Box::new(move || {
+                cache
+                    .lock()
+                    .unwrap()
+                    .withdraw_representations(std::slice::from_ref(&thumbnail))
+                    .unwrap();
+            }),
+            read_variant(new_rid, prepare(new_rid), Variant::Preview),
+        )
+        .await;
+    assert!(matches!(cleared, Err(ImageError::Closed)));
 }

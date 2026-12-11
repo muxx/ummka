@@ -191,16 +191,18 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
         .get::<ImageOperation>(operation)
         .map_err(|_| ImageError::Closed)?;
     pending.start()?;
-    let result = while_active(
-        &pending.cancel,
-        representation(
+    let result = while_active(&pending.cancel, async {
+        let (bytes, read) = representation(
             webview.app_handle(),
             &owner.http,
             &sessions,
             &request,
             &pending.cancel,
-        ),
-    )
+        )
+        .await?;
+        read.confirm().await?;
+        Ok(bytes)
+    })
     .await
     .map(tauri::ipc::Response::new);
     let mut resources = owner.open_resources()?;
@@ -221,13 +223,13 @@ async fn while_active<T>(
     }
 }
 
-pub(super) async fn representation<R: Runtime>(
+pub(super) async fn representation<'a, R: Runtime>(
     #[allow(unused_variables)] app: &tauri::AppHandle<R>,
-    http: &crate::rest::RestConnection,
+    http: &'a crate::rest::RestConnection,
     sessions: &AccountSessions,
     request: &ImageRequest,
     cancel: &CancellationToken,
-) -> Result<Vec<u8>, ImageError> {
+) -> Result<(Vec<u8>, crate::rest::original_cache::DisplayRead<'a>), ImageError> {
     if !is_mattermost_id(&request.file_id) {
         return Err(ImageError::Invalid);
     }
@@ -242,15 +244,17 @@ pub(super) async fn representation<R: Runtime>(
                 .open_display_representation(&request.file_id, variant)
                 .await?
         }
-        Access::Obtain => Some(
+        Access::Obtain => Some((
+            variant,
             cache
                 .obtain_representation(&request.file_id, variant, cancel)
                 .await?,
-        ),
+        )),
     };
     let width = request.max_width;
     let height = request.max_height;
-    let bytes = if let Some(file) = file {
+    let bytes = if let Some((_, held)) = &file {
+        let file = held.try_clone().map_err(|_| ImageError::Storage)?;
         #[cfg(target_os = "linux")]
         let resources = app.path().resource_dir().map_err(|_| ImageError::Storage)?;
         pdf::decode_image(cancel.clone(), move || {
@@ -267,9 +271,7 @@ pub(super) async fn representation<R: Runtime>(
     };
     #[cfg(all(test, target_os = "linux"))]
     let _ = linux_tests::AFTER_DECODE.try_with(|action| action());
-    // Check the exact durable history generation again, including replacement from a second process.
-    cache.check_current_owner().await?;
-    Ok(bytes)
+    Ok((bytes, cache.display_read(&request.file_id, file)?))
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -211,7 +211,6 @@ impl AccountHistory {
         }
     }
 
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn if_current_original<T>(
         &mut self,
         id: &str,
@@ -237,7 +236,6 @@ impl AccountHistory {
         )
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn guard_export<T>(
         &mut self,
         id: &str,
@@ -245,7 +243,6 @@ impl AccountHistory {
         allowed: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<bool>,
         publish: impl FnOnce() -> T,
     ) -> Result<Option<T>, HistoryError> {
-        use std::os::unix::fs::MetadataExt;
         let path = self.originals.ready(id);
         let mut publication = None;
         let checked = self.database.access(
@@ -259,9 +256,13 @@ impl AccountHistory {
                     let Some(current) = cached(&path).map_err(|_| HistoryError::Storage)? else {
                         return Ok(());
                     };
-                    let old = held.metadata().map_err(|_| HistoryError::Storage)?;
-                    let now = current.metadata().map_err(|_| HistoryError::Storage)?;
-                    if (old.dev(), old.ino()) != (now.dev(), now.ino()) {
+                    let old = held
+                        .try_clone()
+                        .and_then(same_file::Handle::from_file)
+                        .map_err(|_| HistoryError::Storage)?;
+                    let now =
+                        same_file::Handle::from_file(current).map_err(|_| HistoryError::Storage)?;
+                    if old != now {
                         return Ok(());
                     }
                 }

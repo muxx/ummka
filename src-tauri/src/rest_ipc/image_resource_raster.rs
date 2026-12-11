@@ -185,6 +185,7 @@ impl Raster {
         cancel: &CancellationToken,
     ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
         use StatusCode as S;
+        let mut attachment = None;
         let (width, height, pixels, info) = match self {
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Draft(source, preview) => {
@@ -209,12 +210,17 @@ impl Raster {
                 (frame.0, frame.1, frame.2, None)
             }
             Self::Attachment(request) => {
-                let mut bytes = image_pixels::representation(app, http, sessions, request, cancel)
-                    .await
-                    .map_err(attachment_status)?;
+                let (mut bytes, read) =
+                    image_pixels::representation(app, http, sessions, request, cancel)
+                        .await
+                        .map_err(attachment_status)?;
                 if bytes.is_empty() {
+                    read.confirm()
+                        .await
+                        .map_err(|error| attachment_status(error.into()))?;
                     return Err(S::NO_CONTENT);
                 }
+                attachment = Some(read);
                 let header = bytes.get(..8).ok_or(S::UNPROCESSABLE_ENTITY)?;
                 let w = u32::from_le_bytes(header[..4].try_into().unwrap());
                 let h = u32::from_le_bytes(header[4..].try_into().unwrap());
@@ -244,26 +250,20 @@ impl Raster {
         let png = tauri::async_runtime::spawn_blocking(move || encode_png(width, height, &pixels))
             .await
             .map_err(|_| S::INTERNAL_SERVER_ERROR)??;
-        // Ownership may change while the validated pixels are being encoded.
-        match self {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-            Self::Draft(..) => (),
-            Self::Attachment(_) => http
-                .original_cache(sessions)
+        if let Some(read) = attachment {
+            read.confirm()
                 .await
-                .map_err(|error| attachment_status(error.into()))?
-                .check_current_owner()
+                .map_err(|error| attachment_status(error.into()))?;
+        }
+        #[cfg(any(target_os = "macos", target_os = "android"))]
+        if let Self::Card {
+            observation, place, ..
+        } = self
+        {
+            observation
+                .select(&[*place])
                 .await
-                .map_err(|error| attachment_status(error.into()))?,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
-            Self::Card {
-                observation, place, ..
-            } => {
-                observation
-                    .select(&[*place])
-                    .await
-                    .map_err(|error| card_image_status(error.into()))?;
-            }
+                .map_err(|error| card_image_status(error.into()))?;
         }
         let response = Response::builder();
         // The native fixture samples the returned PNG in a canvas.
