@@ -483,6 +483,241 @@ switch (ARGV[1]) {
       throw new Error("Cannot choose the preview team");
     control(Atspi.Role.LANDMARK, "Town Square");
     break;
+  case "file-source": {
+    imports.gi.versions.Gtk = "3.0";
+    const { Gtk } = imports.gi;
+    Gtk.init(null);
+    const window = new Gtk.Window({ title: "Test file selection" });
+    const button = new Gtk.Button({
+      label: "Drag files",
+      width_request: 140,
+      height_request: 65,
+    });
+    window.add(button);
+    button.drag_source_set(
+      Gdk.ModifierType.BUTTON1_MASK,
+      [Gtk.TargetEntry.new("text/uri-list", 0, 1)],
+      Gdk.DragAction.COPY,
+    );
+    const [mode, marker, ...paths] = ARGV.slice(2);
+    button.connect("drag-data-get", (_widget, _context, selection) => {
+      if (mode === "web") {
+        GLib.file_set_contents(marker + ".requested", "waiting");
+        // Dispatch input while the synthetic selection owner is waiting for its reply.
+        const loop = GLib.MainLoop.new(null, false);
+        const deadline = GLib.get_monotonic_time() + 8_000_000;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 10, () => {
+          if (
+            !GLib.file_test(marker + ".reply", GLib.FileTest.EXISTS) &&
+            GLib.get_monotonic_time() < deadline
+          )
+            return GLib.SOURCE_CONTINUE;
+          loop.quit();
+          return GLib.SOURCE_REMOVE;
+        });
+        loop.run();
+      }
+      selection.set_uris(
+        mode === "web"
+          ? ["https://example.test/guide"]
+          : paths.map((path) => Gio.File.new_for_path(path).get_uri()),
+      );
+      GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        Gdk.Display.get_default().sync();
+        GLib.file_set_contents(marker, "delivered");
+        return GLib.SOURCE_REMOVE;
+      });
+    });
+    window.move(15, 75);
+    window.show_all();
+    Gtk.main();
+    break;
+  }
+  case "file-drop":
+  case "file-drop-thread": {
+    const thread = ARGV[1] === "file-drop-thread";
+    if (thread) {
+      const open = waitFor(
+        (node) =>
+          node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name().startsWith("Open thread, 1 reply"),
+        "the test message's thread",
+      );
+      if (!open.do_action(0)) throw new Error("Cannot open the thread");
+    }
+    const field = waitFor(
+      (node) =>
+        node.get_name().startsWith(thread ? "Reply in thread" : "Message #") &&
+        node.get_state_set().contains(Atspi.StateType.EDITABLE),
+      "the receiving composer",
+    );
+    if (!field.grab_focus()) throw new Error("Cannot focus the composer");
+    const run = (...args) =>
+      Gio.Subprocess.new(
+        ["xdotool", ...args],
+        Gio.SubprocessFlags.NONE,
+      ).wait_check(null);
+    run("type", "Keep this draft");
+    const other =
+      thread &&
+      waitFor(
+        (node) =>
+          node.get_name().startsWith("Message #") &&
+          node.get_state_set().contains(Atspi.StateType.EDITABLE),
+        "the neighboring channel editor",
+      );
+    if (other && !other.grab_focus())
+      throw new Error("Cannot focus the neighboring editor");
+    const directory = GLib.dir_make_tmp("ummka-file-drop-XXXXXX");
+    const names = thread ? ["reply.txt"] : ["first photo.txt", "фото.txt"];
+    const paths = names.map((name) => `${directory}/${name}`);
+    for (const path of paths)
+      GLib.file_set_contents(path, "Selected from the test desktop.");
+    const marker = directory + "/selection";
+    Gdk.init([]);
+    const background = (rect) =>
+      Array.from(
+        Gdk.pixbuf_get_from_window(
+          Gdk.get_default_root_window(),
+          rect.x + rect.width - 18,
+          rect.y + rect.height - 7,
+          1,
+          1,
+        ).get_pixels(),
+      ).join();
+    const drag = (mode, files) => {
+      for (const suffix of ["", ".requested", ".reply"])
+        GLib.unlink(marker + suffix);
+      const source = Gio.Subprocess.new(
+        [
+          "gjs",
+          imports.system.programPath,
+          "0",
+          "file-source",
+          mode,
+          marker,
+          ...files,
+        ],
+        Gio.SubprocessFlags.NONE,
+      );
+      try {
+        const search = Gio.Subprocess.new(
+          [
+            "xdotool",
+            "search",
+            "--sync",
+            "--onlyvisible",
+            "--pid",
+            source.get_identifier(),
+            "--name",
+            "^Test file selection$",
+          ],
+          Gio.SubprocessFlags.STDOUT_PIPE,
+        );
+        const [, id] = search.communicate_utf8(null, null);
+        const rect = field.get_extents(Atspi.CoordType.SCREEN);
+        const idleColor = background(rect);
+        const x = String(rect.x + Math.floor(rect.width / 2));
+        const y = String(rect.y + Math.floor(rect.height / 2));
+        run(
+          "mousemove",
+          "--window",
+          id.trim(),
+          "60",
+          "30",
+          "mousedown",
+          "1",
+          "mousemove",
+          "--window",
+          id.trim(),
+          "85",
+          "30",
+          "sleep",
+          "0.15",
+          "mousemove",
+          x,
+          y,
+          "sleep",
+          "0.25",
+        );
+        if (mode === "web") {
+          waitFor(
+            () => GLib.file_test(marker + ".requested", GLib.FileTest.EXISTS),
+            "the web link selection request",
+          );
+          if (background(rect) !== idleColor)
+            throw new Error("Unclassified link highlighted the editor");
+          GLib.file_set_contents(marker + ".reply", "reply");
+          waitFor(
+            () => GLib.file_test(marker, GLib.FileTest.EXISTS),
+            "classification of the link before release",
+          );
+          for (let frame = 0; frame < 5; frame++) {
+            GLib.usleep(50_000);
+            if (background(rect) !== idleColor)
+              throw new Error("A web link highlighted the editor");
+          }
+        } else if (mode === "files") {
+          waitFor(
+            () => background(rect) !== idleColor,
+            "the local-file hover highlight",
+          );
+        }
+        run("mouseup", "1");
+        waitFor(
+          () => GLib.file_test(marker, GLib.FileTest.EXISTS),
+          "the drag source selection",
+        );
+      } finally {
+        source.force_exit();
+        source.wait(null);
+      }
+    };
+    try {
+      if (other) drag("web", []);
+      drag("files", paths);
+      for (const name of names) {
+        const remove = (node) =>
+          node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name() === `Remove ${name}`;
+        control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`);
+        if (other) {
+          // The two composers live in separate subtrees below their common ancestor.
+          const pane = (input, sibling) => {
+            let subtree = input;
+            while (
+              subtree.get_parent() &&
+              !find(subtree.get_parent(), (node) => node === sibling)
+            ) {
+              subtree = subtree.get_parent();
+            }
+            return subtree;
+          };
+          if (
+            !find(pane(field, other), remove) ||
+            find(pane(other, field), remove)
+          )
+            throw new Error(`${name} must belong only to the thread composer`);
+        }
+      }
+      waitFor(
+        (node) =>
+          node === field &&
+          node.get_state_set().contains(Atspi.StateType.FOCUSED),
+        "focus in the receiving editor",
+      );
+      if (
+        Atspi.Text.prototype.get_text.call(field, 0, -1) !== "Keep this draft"
+      )
+        throw new Error("Dropping files replaced the draft");
+    } finally {
+      GLib.unlink(marker);
+      for (const path of [...paths, marker + ".requested", marker + ".reply"])
+        GLib.unlink(path);
+      GLib.rmdir(directory);
+    }
+    break;
+  }
   case "queued-links": {
     const waiting = (node) =>
       hasText(

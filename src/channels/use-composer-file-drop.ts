@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { hasComposerFileDrop } from "../build-platform.ts";
 
 type FileDrop =
   | { kind: "hover"; x: number; y: number }
@@ -30,7 +30,7 @@ export function useComposerFileDrop(
   });
 
   useEffect(() => {
-    if (!usesMacOSOverlay || !enabled || !isTauri()) return;
+    if (!hasComposerFileDrop || !enabled || !isTauri()) return;
     let active = true;
     const subscription = listen<FileDrop>(
       "composer-file-drop",
