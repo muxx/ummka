@@ -15,8 +15,8 @@ export const teamProfileDialogCopy = {
     close: "Close",
     saved: "Team details saved.",
     discardTitle: "Unsaved changes",
-    discardNote: (sections: string) =>
-      `Close Team settings without saving changes in ${sections}?`,
+    discardNote: (sections: string[]) =>
+      `Close Team settings without saving changes in ${sections.map((section) => `“${section}”`).join(" and ")}?`,
     keepEditing: "Keep editing",
     discard: "Discard",
     reading: "Loading…",
@@ -52,8 +52,8 @@ export const teamProfileDialogCopy = {
     close: "Закрыть",
     saved: "Сведения сохранены.",
     discardTitle: "Изменения не сохранены",
-    discardNote: (sections: string) =>
-      `Закрыть настройки без сохранения правок в ${sections}?`,
+    discardNote: (sections: string[]) =>
+      `Закрыть настройки без сохранения правок в ${sections.length === 1 ? "разделе" : "разделах"} ${sections.map((section) => `«${section}»`).join(" и ")}?`,
     keepEditing: "Продолжить правку",
     discard: "Не сохранять",
     reading: "Загрузка…",

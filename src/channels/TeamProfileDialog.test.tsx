@@ -188,6 +188,10 @@ test("saves each section separately and returns to a draft on Keep editing", asy
 });
 
 test("uses a compact section list and keeps both drafts until explicitly discarded", async () => {
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { ListFormat: { value: undefined } }),
+  );
   const access = {
     readTeamAccess: vi.fn().mockResolvedValue(openAccess),
     patchTeamAccess: vi.fn(),
@@ -252,6 +256,20 @@ test("preserves the focused Info draft when the desktop window narrows", async (
   );
   expect(document.activeElement).toBe(description);
   expect(description.value).toBe("My draft");
+
+  dialog.setCompact(false);
+  dialog.section("Access");
+  expect(document.activeElement).toBe(
+    dialog.getByRole("tab", { name: "Access" }),
+  );
+  dialog.setCompact(true);
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Back to team settings" }),
+  );
+  dialog.setCompact(false);
+  expect(document.activeElement).toBe(
+    dialog.getByRole("tab", { name: "Access" }),
+  );
 });
 
 test("consumes held navigation keys and lets Back dismiss only the discard prompt", async () => {

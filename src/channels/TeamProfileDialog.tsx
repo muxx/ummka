@@ -121,6 +121,8 @@ export function TeamProfileDialog({
   const backButton = useRef<HTMLButtonElement>(null);
   const accessFields = useRef<HTMLDivElement>(null);
   const accessDirty = useRef(false);
+  const previousCompact = useRef(compact);
+  const navigationFocused = useRef(false);
   const focusAfterNavigation = useRef<"navigation" | "edit" | null>(null);
   const returning = useRef<Section>("info");
   const [selected, select] = useState<Section | null>(() =>
@@ -182,8 +184,10 @@ export function TeamProfileDialog({
     if (!compact && selected === null) select("info");
   }, [compact, selected]);
   useLayoutEffect(() => {
+    const resized = previousCompact.current !== compact;
+    previousCompact.current = compact;
     const destination = focusAfterNavigation.current;
-    if (!destination) return;
+    if (!destination && !(resized && navigationFocused.current)) return;
     focusAfterNavigation.current = null;
     const edit =
       destination === "edit" &&
@@ -593,6 +597,11 @@ export function TeamProfileDialog({
       className="directory-join-dialog create-channel-dialog team-profile-dialog"
       data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
+      onFocusCapture={(event) => {
+        navigationFocused.current =
+          backButton.current?.contains(event.target) === true ||
+          nav.current?.contains(event.target) === true;
+      }}
       onBackdropDismiss={dismiss}
       onCancel={(event) => {
         event.preventDefault();
@@ -850,9 +859,7 @@ export function TeamProfileDialog({
         <TeamSettingsConfirmation
           titleText={text.discardTitle}
           description={text.discardNote(
-            new Intl.ListFormat(language, { type: "conjunction" }).format(
-              discard.map((section) => `“${text[section]}”`),
-            ),
+            discard.map((section) => text[section]),
           )}
           cancelLabel={text.keepEditing}
           confirmLabel={text.discard}
