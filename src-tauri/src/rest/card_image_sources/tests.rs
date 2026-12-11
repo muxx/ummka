@@ -43,7 +43,7 @@ fn wire() -> Value {
 #[test]
 fn signed_reply_keeps_the_projection_order_and_all_four_roles() {
     let bytes = serde_json::to_vec(&wire()).unwrap();
-    let cards = post_images(&bytes, CHANNEL, POST, 400).unwrap().0;
+    let cards = post_images(&bytes, CHANNEL, POST, 400).unwrap().cards;
     assert_eq!(cards.len(), 3);
     assert!(cards[0].iter().all(Option::is_none));
     let role = |index: usize, role: CardImageRole| cards[index][role as usize].as_ref();
@@ -106,7 +106,8 @@ fn complete_plain_posts_supply_no_image_places() {
     let mut item = wire();
     item["metadata"] = json!({});
     let result = post_images(&serde_json::to_vec(&item).unwrap(), CHANNEL, POST, 400).unwrap();
-    assert!(result.0.is_empty());
+    assert!(result.cards.is_empty());
+    assert!(result.message.is_empty());
 }
 
 async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardImageError>) {
@@ -207,4 +208,110 @@ async fn cached_target_survives_neighbor_removal() {
 async fn cold_target_needs_reconfirmation_after_any_channel_removal() {
     check_deletion(false, POST, Err(CardImageError::Superseded)).await;
     check_deletion(false, NEIGHBOR, Err(CardImageError::Superseded)).await;
+}
+
+const PROXIED: &str =
+    "https://chat.example.test/api/v4/image?url=https%3A%2F%2Fmedia.example.test%2Fcat.gif";
+
+fn message_image(post: &Value, url: &str) -> Option<CardImageSource> {
+    let bytes = serde_json::to_vec(post).unwrap();
+    let images = post_images(&bytes, CHANNEL, POST, 400).unwrap();
+    images.at(&PostImagePlace::message(url.into())?).cloned()
+}
+
+fn markdown_post() -> Value {
+    json!({
+        "id": POST,
+        "channel_id": CHANNEL,
+        "update_at": 400,
+        "delete_at": 0,
+        "message": format!("![cat]({PROXIED}) ![other](https://media.example.test/dog.png)"),
+        "props": {},
+        "metadata": {
+            "images": {
+                PROXIED: {"width": 498, "height": 280, "format": "gif", "frame_count": 12},
+            },
+        },
+    })
+}
+
+#[test]
+fn message_images_match_only_the_exact_signed_destination() {
+    let post = markdown_post();
+    let image = message_image(&post, PROXIED).unwrap();
+    assert_eq!(image.url, PROXIED);
+    assert_eq!(
+        image.dimensions,
+        Some(CardImageDimensions {
+            width: 498,
+            height: 280,
+        })
+    );
+    // The message alone cannot name a source. Neither can the unproxied original.
+    assert!(message_image(&post, "https://media.example.test/dog.png").is_none());
+    assert!(message_image(&post, "https://media.example.test/cat.gif").is_none());
+    assert!(message_image(&post, &format!("{PROXIED} ")).is_none());
+    assert!(message_image(&post, &PROXIED.to_uppercase()).is_none());
+    // Card places remain empty without attachments or an embed.
+    let bytes = serde_json::to_vec(&post).unwrap();
+    assert!(
+        post_images(&bytes, CHANNEL, POST, 400)
+            .unwrap()
+            .cards
+            .is_empty()
+    );
+}
+
+#[test]
+fn message_images_ignore_link_preview_removal_and_include_card_keys() {
+    let mut post = wire();
+    post["props"]["remove_link_preview"] = json!("true");
+    assert_eq!(message_image(&post, FIRST).unwrap().url, FIRST);
+    assert_eq!(
+        message_image(&post, "/static/footer.png")
+            .unwrap()
+            .dimensions,
+        None
+    );
+    let mut post = markdown_post();
+    post["props"]["remove_link_preview"] = json!("true");
+    assert!(message_image(&post, PROXIED).is_some());
+}
+
+#[test]
+fn message_image_destinations_are_bounded() {
+    assert!(PostImagePlace::message(String::new()).is_none());
+    let origin = "https://media.example.test/";
+    let longest = format!(
+        "{origin}{}",
+        "a".repeat(MAX_MESSAGE_IMAGE_URL - origin.len())
+    );
+    assert_eq!(longest.len(), MAX_MESSAGE_IMAGE_URL);
+    assert!(PostImagePlace::message(longest.clone()).is_some());
+    let longer = format!("{longest}a");
+    assert!(PostImagePlace::message(longer.clone()).is_none());
+    let mut post = markdown_post();
+    post["metadata"]["images"][&longest] = json!({"width": 1, "height": 1});
+    post["metadata"]["images"][&longer] = json!({"width": 1, "height": 1});
+    let bytes = serde_json::to_vec(&post).unwrap();
+    let images = post_images(&bytes, CHANNEL, POST, 400).unwrap();
+    assert!(images.message.contains_key(&longest));
+    assert!(!images.message.contains_key(&longer));
+}
+
+#[test]
+fn message_images_belong_to_the_observed_version() {
+    let post = markdown_post();
+    let bytes = serde_json::to_vec(&post).unwrap();
+    assert_eq!(
+        post_images(&bytes, CHANNEL, POST, 399).err(),
+        Some(CardImageError::VersionMismatch)
+    );
+    let mut deleted = post;
+    deleted["delete_at"] = json!(500);
+    let bytes = serde_json::to_vec(&deleted).unwrap();
+    assert_eq!(
+        post_images(&bytes, CHANNEL, POST, 400).err(),
+        Some(CardImageError::Unavailable)
+    );
 }

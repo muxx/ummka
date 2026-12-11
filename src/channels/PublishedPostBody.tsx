@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   DisclosureMentionVisibility,
   useDisclosureMentions,
@@ -21,9 +22,11 @@ import {
   IntegrationCardDisclosure,
 } from "./IntegrationCardDisclosure.tsx";
 import { MessageLinkPreview } from "./MessageLinkPreview.tsx";
+import { PostImageDisclosure } from "./PostImageDisclosure.tsx";
 import {
   PublishedCardImage,
   useVisibleCardImages,
+  useVisiblePostImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
 import { PublishedHashtag } from "./PublishedHashtag.tsx";
@@ -69,6 +72,14 @@ import "./published-integration-card.css";
 type Block = ReturnType<typeof publishedPostDocument>[number];
 type Inline = Extract<Block, { kind: "paragraph" }>["children"][number];
 type Locale = "en" | "ru";
+type ImageTarget = Pick<LocalPost, "channelId" | "id" | "updateAt">;
+type MessageImageReader = {
+  postId: string;
+  images: NonNullable<ReturnType<typeof useVisiblePostImages>>;
+};
+
+// Only a published body with a signed post target shows its Markdown images.
+const MessageImages = createContext<MessageImageReader | null>(null);
 const labels = {
   en: { image: "Image", task: "Task", code: "Code" },
   ru: { image: "Изображение", task: "Задача", code: "Код" },
@@ -177,10 +188,17 @@ function inlineNode(
       return <br />;
     case "imageDescription": {
       const label = node.text || labels[locale].image;
-      return (
+      const link = (
         <PublishedPostLink target={node.target} label={label}>
           {bodyText(label, clipText)}
         </PublishedPostLink>
+      );
+      return node.source && !clipText ? (
+        <MessageImage source={node.source} label={label} locale={locale}>
+          {link}
+        </MessageImage>
+      ) : (
+        link
       );
     }
     case "emphasis":
@@ -199,6 +217,71 @@ function inlineNode(
         </PublishedPostLink>
       );
   }
+}
+
+function MessageImage({
+  source,
+  label,
+  locale,
+  children: link,
+}: {
+  source: string;
+  label: string;
+  locale: Locale;
+  children: React.ReactNode;
+}) {
+  const reader = useContext(MessageImages);
+  // A link that replaced its image needs no Collapse control.
+  const [linkedRead, setLinkedRead] = useState<unknown>();
+  if (!reader) return link;
+  const { read } = reader.images;
+  return (
+    <PostImageDisclosure
+      postId={reader.postId}
+      place={"inline:" + source}
+      label={label}
+      language={locale}
+      eligible={!read || linkedRead !== read}
+      inline
+    >
+      <PublishedCardImage
+        key={JSON.stringify([reader.images.postKey, source])}
+        images={reader.images}
+        place={{ url: source }}
+        label={label}
+        locale={locale}
+        fallback={link}
+        onFallback={() => setLinkedRead(() => read)}
+      />
+    </PostImageDisclosure>
+  );
+}
+
+function messageImageOrder(document: Block[]) {
+  const sources: string[] = [];
+  function visit(nodes: readonly Inline[]) {
+    for (const node of nodes)
+      if (node.kind === "imageDescription") {
+        if (node.source) sources.push(node.source);
+      } else if ("children" in node) visit(node.children);
+  }
+  function walk(blocks: readonly Block[]) {
+    for (const block of blocks)
+      switch (block.kind) {
+        case "paragraph":
+        case "heading":
+          visit(block.children);
+          break;
+        case "quote":
+          walk(block.blocks);
+          break;
+        case "list":
+          for (const item of block.items) walk(item.blocks);
+          break;
+      }
+  }
+  walk(document);
+  return sources.length ? JSON.stringify(sources) : null;
 }
 
 function inlines(nodes: Inline[], locale: Locale, clipText?: boolean) {
@@ -233,21 +316,24 @@ function TableGrid({
       ),
     );
   }
+  // Table cells keep images as links.
   return (
-    <table>
-      <thead>
-        <tr>{row(table.header, true)}</tr>
-      </thead>
-      <tbody>
-        {(limit === undefined
-          ? table.rows
-          : table.rows.slice(0, limit - 1)
-        ).map((cells, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: Rows follow their authored position.
-          <tr key={index}>{row(cells, false)}</tr>
-        ))}
-      </tbody>
-    </table>
+    <MessageImages value={null}>
+      <table>
+        <thead>
+          <tr>{row(table.header, true)}</tr>
+        </thead>
+        <tbody>
+          {(limit === undefined
+            ? table.rows
+            : table.rows.slice(0, limit - 1)
+          ).map((cells, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: Rows follow their authored position.
+            <tr key={index}>{row(cells, false)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </MessageImages>
   );
 }
 
@@ -561,8 +647,7 @@ function PublishedIntegrationCard({
         <PublishedCardImage
           key={JSON.stringify([images.postKey, resource.url])}
           images={images}
-          card={index}
-          role={role}
+          place={{ card: index, role }}
           hint={resource.metadata}
           label={label}
           locale={locale}
@@ -726,8 +811,11 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   inThread,
   inlineBlocks,
   quoteVersion,
+  imageTarget,
 }: {
   quoteVersion?: number;
+  // The signed post whose Markdown images may be shown in place of links.
+  imageTarget?: ImageTarget;
   message: string;
   source?: Parameters<typeof publishedPostDocument>[0];
   mentionProfiles?: MentionProfiles | null;
@@ -749,6 +837,13 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     [message, channelMentions],
   );
   const body = useRef<HTMLDivElement>(null);
+  const imageOrder = useMemo(() => messageImageOrder(document), [document]);
+  const images = useVisiblePostImages(body, imageTarget, imageOrder);
+  const imagePost = imageTarget?.id;
+  const messageImages = useMemo(
+    () => (images && imagePost ? { postId: imagePost, images } : null),
+    [images, imagePost],
+  );
   useLayoutEffect(() => {
     if (
       !highlight ||
@@ -791,7 +886,9 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       data-quote-version={quoteVersion}
       ref={body}
     >
-      {blocks(document, locale, { inlineBlocks })}
+      <MessageImages value={messageImages}>
+        {blocks(document, locale, { inlineBlocks })}
+      </MessageImages>
     </div>
   );
   const profiles = mentionProfiles;

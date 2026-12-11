@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   createContext,
+  type ReactNode,
   type RefObject,
   useContext,
   useEffect,
@@ -15,6 +16,7 @@ import { createPortal } from "react-dom";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  type CardImagePlace,
   CardImagePostUnavailable,
   CardImageTemporarilyUnavailable,
 } from "../mattermost/card-image-frame.ts";
@@ -39,7 +41,7 @@ type Connection = Pick<WorkspaceConnection, "openCardImageView">;
 type NativeView = Awaited<ReturnType<Connection["openCardImageView"]>>;
 type ReadRequest = Parameters<NativeView["readImage"]>[0];
 type Frame = NonNullable<Awaited<ReturnType<NativeView["readImage"]>>>;
-type Role = ReadRequest["role"];
+type Bounds = Pick<ReadRequest, "maxWidth" | "maxHeight">;
 type Target = Pick<LocalPost, "channelId" | "id" | "updateAt">;
 type Size = { width: number; height: number };
 
@@ -49,14 +51,19 @@ export const CardImageConnection = createContext<{
 } | null>(null);
 
 function orderedImagePlaces(cards: readonly IntegrationCard[]) {
-  return JSON.stringify(
-    cards.map((card) => [
-      card.authorIcon?.url,
-      card.thumbnail?.url,
-      card.image?.url,
-      card.footerIcon?.url,
-    ]),
-  );
+  return cards.some(
+    (card) =>
+      card.authorIcon || card.thumbnail || card.image || card.footerIcon,
+  )
+    ? JSON.stringify(
+        cards.map((card) => [
+          card.authorIcon?.url,
+          card.thumbnail?.url,
+          card.image?.url,
+          card.footerIcon?.url,
+        ]),
+      )
+    : null;
 }
 
 // A post can be visible in the timeline and the thread pane at the same time.
@@ -84,7 +91,7 @@ function openObservation(
       }
     | undefined;
   return async (
-    place: Omit<ReadRequest, "updateAt">,
+    place: CardImagePlace & Bounds,
     signal: AbortSignal,
     retry: boolean,
   ) => {
@@ -134,16 +141,21 @@ export function useVisibleCardImages(
   target: Target | undefined,
   cards: readonly IntegrationCard[],
 ) {
+  const order = useMemo(() => orderedImagePlaces(cards), [cards]);
+  return useVisiblePostImages(root, target, order);
+}
+
+// Images of one post share a native view while its root is near the viewport.
+// `order` names the ordered places; a change opens a new signed reader.
+export function useVisiblePostImages(
+  root: RefObject<HTMLElement | null>,
+  target: Target | undefined,
+  order: string | null,
+) {
   const account = useContext(CardImageConnection);
   const enabled = Boolean(
-    account?.connection.openCardImageView &&
-      target &&
-      cards.some(
-        (card) =>
-          card.authorIcon || card.thumbnail || card.image || card.footerIcon,
-      ),
+    account?.connection.openCardImageView && target && order !== null,
   );
-  const order = useMemo(() => orderedImagePlaces(cards), [cards]);
   const { channelId, id, updateAt } = target ?? {};
   const postKey = JSON.stringify([channelId, id]);
   const connection = account?.connection;
@@ -239,10 +251,14 @@ const copy = {
   },
 };
 
-function imageBounds(role: Role) {
+function isLarge(place: CardImagePlace) {
+  return !("role" in place) || place.role === "image";
+}
+
+function imageBounds(place: CardImagePlace): Bounds {
   const scale = window.devicePixelRatio || 1;
-  if (role !== "image") {
-    const size = Math.ceil((role === "thumbnail" ? 56 : 16) * scale);
+  if ("role" in place && place.role !== "image") {
+    const size = Math.ceil((place.role === "thumbnail" ? 56 : 16) * scale);
     return { maxWidth: size, maxHeight: size };
   }
   return {
@@ -254,7 +270,7 @@ function imageBounds(role: Role) {
 function CardImageViewer({
   frame,
   read,
-  card,
+  place,
   onUnavailable,
   origin,
   close,
@@ -263,7 +279,7 @@ function CardImageViewer({
 }: {
   frame: Extract<ImageState, { kind: "ready" }>;
   read: ReadFrame;
-  card: number;
+  place: CardImagePlace;
   onUnavailable: (kind: "failure" | "absent") => void;
   origin: HTMLButtonElement;
   close: () => void;
@@ -281,11 +297,7 @@ function CardImageViewer({
   useEffect(() => {
     if (read === frame.read) return;
     const request = new AbortController();
-    void read(
-      { card, role: "image", ...imageBounds("image") },
-      request.signal,
-      attempt > 0,
-    )
+    void read({ ...place, ...imageBounds(place) }, request.signal, attempt > 0)
       .then((current) => {
         if (request.signal.aborted) return;
         if (!current) unavailable("absent");
@@ -300,7 +312,7 @@ function CardImageViewer({
         else unavailable("failure");
       });
     return () => request.abort();
-  }, [read, frame, attempt, card]);
+  }, [read, frame, attempt, place]);
   const confirmed =
     read === frame.read
       ? { save: frame.save, issue: undefined }
@@ -430,24 +442,34 @@ type ImageState =
 
 export function PublishedCardImage({
   images,
-  card,
-  role,
+  place: requested,
   hint,
   site,
   label,
   locale,
+  fallback,
+  onFallback,
 }: {
   images: CardImages;
-  card: number;
-  role: Role;
+  place: CardImagePlace;
   hint?: Size;
   site?: string;
   label: string;
   locale: EntryLanguage;
+  // Flows within text and replaces an absent or unsupported image.
+  fallback?: ReactNode;
+  onFallback?: () => void;
 }) {
   const text = copy[locale];
-  const large = role === "image";
-  const box = useRef<HTMLDivElement>(null);
+  // Callers describe the place inline. Keep its identity while its value holds.
+  const placeKey = JSON.stringify(requested);
+  const place = useMemo(
+    () => JSON.parse(placeKey) as CardImagePlace,
+    [placeKey],
+  );
+  const large = isLarge(place);
+  const inline = fallback !== undefined;
+  const box = useRef<HTMLElement>(null);
   const scroll = useRef<{
     pane: HTMLElement;
     before: number;
@@ -489,7 +511,7 @@ export function PublishedCardImage({
       if (status.kind !== "ready") open(undefined);
       setState(status);
     };
-    void read({ card, role, ...imageBounds(role) }, request.signal, deliberate)
+    void read({ ...place, ...imageBounds(place) }, request.signal, deliberate)
       .then((frame) => {
         if (request.signal.aborted) return;
         if (!frame) {
@@ -509,14 +531,17 @@ export function PublishedCardImage({
           save: frame.saveOriginal,
         });
       })
-      .catch(() => {
+      .catch((cause) => {
         if (request.signal.aborted) return;
-        commit({ kind: "failure", read });
+        // Text keeps the link unless a retry could still bring the image.
+        const final =
+          inline && !(cause instanceof CardImageTemporarilyUnavailable);
+        commit({ kind: final ? "absent" : "failure", read });
       });
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, visible, owner]);
+  }, [read, scope, retry, place, large, inline, settled, visible, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -533,13 +558,20 @@ export function PublishedCardImage({
     setState((current) => (current === state ? { kind, read } : current));
     open(undefined);
   }
-  if (state.kind === "absent") return null;
-  if (!large)
+  const absent = state.kind === "absent";
+  const reportFallback = useEffectEvent(() => onFallback?.());
+  useLayoutEffect(() => {
+    if (absent) reportFallback();
+  }, [absent]);
+  if (absent) return fallback ?? null;
+  if ("role" in place && !large)
     return (
       <span
-        className={`published-card-decoration published-card-${role}`}
-        data-card-role={role}
-        data-published-card-part={role === "thumbnail" ? role : undefined}
+        className={`published-card-decoration published-card-${place.role}`}
+        data-card-role={place.role}
+        data-published-card-part={
+          place.role === "thumbnail" ? place.role : undefined
+        }
         data-ready={ready || undefined}
         aria-hidden="true"
       >
@@ -557,12 +589,17 @@ export function PublishedCardImage({
         "--card-image-natural": `${Math.min(size.width, (320 * size.width) / size.height)}px`,
       } as CSSProperties)
     : undefined;
+  const Box = inline ? "span" : "div";
   return (
-    <div
-      ref={box}
-      className="published-card-image"
-      data-card-role="image"
-      data-published-card-part="image"
+    <Box
+      ref={box as RefObject<HTMLDivElement>}
+      className={
+        inline
+          ? "published-card-image published-card-image--inline"
+          : "published-card-image"
+      }
+      data-card-role={inline ? undefined : "image"}
+      data-published-card-part={inline ? undefined : "image"}
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
       data-reserve-error={holdFailure || undefined}
       style={style}
@@ -613,7 +650,7 @@ export function PublishedCardImage({
         <CardImageViewer
           frame={state}
           read={read}
-          card={card}
+          place={place}
           onUnavailable={invalidate}
           origin={viewer}
           close={() => open(undefined)}
@@ -621,6 +658,6 @@ export function PublishedCardImage({
           locale={locale}
         />
       )}
-    </div>
+    </Box>
   );
 }

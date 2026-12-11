@@ -28,7 +28,13 @@ export type PublishedInline =
     }
   | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
-  | { kind: "imageDescription"; text: string; target: Destination }
+  | {
+      kind: "imageDescription";
+      text: string;
+      target: Destination;
+      // The authored destination, unless a link encloses the image.
+      source: string | null;
+    }
   | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
   | { kind: "lineBreak" }
   | {
@@ -589,6 +595,8 @@ function inline(
         nodes.push({
           kind: "imageDescription",
           target: linked ? null : publishedLinkTarget(token.href),
+          // Mattermost keys image metadata by this exact string.
+          source: linked ? null : token.href,
           text: publishedInlineText(inline(token.tokens, undefined, true)),
         });
         break;

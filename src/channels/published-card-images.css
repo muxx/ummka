@@ -65,6 +65,11 @@
   background: var(--surface);
   color: var(--muted);
 }
+/* A Markdown image in message text. Without known dimensions it reserves a 4:3 box. */
+.published-card-image--inline {
+  inline-size: min(100%, var(--card-image-natural, calc(320px * 4 / 3)));
+  margin-block: 4px;
+}
 .published-card-image:is([data-state="failed"], [data-reserve-error]) {
   align-content: center;
   gap: 2px;

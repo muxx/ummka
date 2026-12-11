@@ -312,12 +312,14 @@ test("retains only the outer destination for an image description", () => {
         kind: "imageDescription",
         text: "a * b and &copy;",
         target: { kind: "web", href: "https://example.test/escaped" },
+        source: "https://example.test/escaped",
       },
       text(" "),
       {
         kind: "imageDescription",
         text: "bold old and literal &amp; inner €",
         target: { kind: "web", href: "https://example.test/outer" },
+        source: "https://example.test/outer",
       },
     ),
   ]);
@@ -338,12 +340,14 @@ test("preserves reference destinations, image descriptions and the author’s au
         kind: "imageDescription",
         text: "sky & sea",
         target: { kind: "web", href: "https://images.example.test/file" },
+        source: "https://images.example.test/file",
       },
       text(" "),
       {
         kind: "imageDescription",
         text: "",
         target: { kind: "web", href: "https://images.example.test/empty" },
+        source: "https://images.example.test/empty",
       },
       { kind: "lineBreak" },
       text("custom://room "),
@@ -538,6 +542,27 @@ test.each([
   ]);
 });
 
+test("an image keeps its authored destination as the metadata key", () => {
+  const proxied =
+    "https://Chat.Example.test/api/v4/image?url=https%3A%2F%2Fmedia.test%2Fa%20b.gif";
+  const [block] = doc(
+    `![cat](${proxied}) ![ref][gif] [![linked](https://img.test/x)](https://img.test/y)\n\n[gif]: https://media.test/r\\_1.gif`,
+  );
+  if (block?.kind !== "paragraph") throw Error("Expected a paragraph");
+  const images = block.children.flatMap((node) =>
+    node.kind === "imageDescription"
+      ? [node]
+      : node.kind === "linkLabel"
+        ? node.children
+        : [],
+  );
+  expect(images.map((node) => "source" in node && node.source)).toEqual([
+    proxied,
+    "https://media.test/r_1.gif",
+    null,
+  ]);
+});
+
 test("a linked image, even inside emphasis, has only the outer destination", () => {
   expect(
     doc("[**![map](https://img.test/map)**](/chat/team/channels/maps)"),
@@ -548,7 +573,14 @@ test("a linked image, even inside emphasis, has only the outer destination", () 
       children: [
         {
           kind: "strong",
-          children: [{ kind: "imageDescription", text: "map", target: null }],
+          children: [
+            {
+              kind: "imageDescription",
+              text: "map",
+              target: null,
+              source: null,
+            },
+          ],
         },
       ],
     }),
@@ -590,6 +622,7 @@ test("preserves extra and short rows, empty cells, inline content and optional a
               kind: "imageDescription",
               text: "polar",
               target: { kind: "web", href: "https://example.test/p" },
+              source: "https://example.test/p",
             },
           ],
         ],

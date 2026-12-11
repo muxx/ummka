@@ -153,7 +153,10 @@ pub(super) async fn original_for_save<R: Runtime>(
         return None;
     };
     let picture = grant.result.lock().unwrap().result.picture?;
-    let bytes = observation.deliver(*place, &grant.lifetime).await.ok()??;
+    let bytes = observation
+        .deliver(place.clone(), &grant.lifetime)
+        .await
+        .ok()??;
     use sha2::{Digest, Sha256};
     if <[u8; 32]>::from(Sha256::digest(&bytes)) != picture.original_digest {
         return None;

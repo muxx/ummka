@@ -732,6 +732,7 @@ export function TimelinePost({
                 quoteVersion={quotable ? post.updateAt : undefined}
                 message={post.message}
                 source={post}
+                imageTarget={post.outgoing ? undefined : post}
                 mentionProfiles={mentionProfiles}
                 highlight={
                   addressed && search?.postId === post.id

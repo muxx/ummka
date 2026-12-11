@@ -8,7 +8,7 @@ use crate::{
         card_image_delivery::CardImageDeliveryError,
         card_image_sources::{
             CardImageError, CardImageObservation, CardImagePlace, CardImageRaster,
-            CardImageRasterError, CardImageRole, CardImageWindow,
+            CardImageRasterError, CardImageRole, CardImageWindow, PostImagePlace,
         },
     },
     sessions::AccountSessions,
@@ -61,10 +61,28 @@ pub(crate) struct CardImageTarget {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FrameRequest {
-    card: u32,
-    role: CardImageRole,
+    // Either a card role or a message image destination.
+    card: Option<u32>,
+    role: Option<CardImageRole>,
+    url: Option<String>,
     max_width: i32,
     max_height: i32,
+}
+
+impl FrameRequest {
+    fn place(&self) -> Option<PostImagePlace> {
+        match (self.card, self.role, &self.url) {
+            (Some(card), Some(role), None) => Some(
+                CardImagePlace {
+                    card: card as usize,
+                    role,
+                }
+                .into(),
+            ),
+            (None, None, Some(url)) => PostImagePlace::message(url.clone()),
+            _ => None,
+        }
+    }
 }
 
 #[tauri::command]
@@ -153,6 +171,7 @@ pub(crate) async fn read_card_image_frame<R: Runtime>(
     request: FrameRequest,
 ) -> Result<Response, ImageError> {
     let owner = session(&webview, rid)?;
+    let place = request.place().ok_or(ImageError::Invalid)?;
     let (pending, observation) = {
         let resources = owner.open_resources()?;
         let view = active_view(&resources, view)?;
@@ -173,10 +192,6 @@ pub(crate) async fn read_card_image_frame<R: Runtime>(
         (pending, observation.clone())
     };
 
-    let place = CardImagePlace {
-        card: request.card as usize,
-        role: request.role,
-    };
     let result = observation
         .raster(
             place,
@@ -286,5 +301,41 @@ fn image_transport(cause: TransportError) -> ImageError {
         TransportError::OperationInterrupted => ImageError::Cancelled,
         TransportError::HistoryStorageUnavailable => ImageError::Storage,
         cause => ImageError::Transport { cause },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn place(value: serde_json::Value) -> Option<PostImagePlace> {
+        serde_json::from_value::<FrameRequest>(value).ok()?.place()
+    }
+
+    #[test]
+    fn a_frame_names_either_a_card_role_or_a_message_destination() {
+        let url = "https://chat.example.test/image.png";
+        assert_eq!(
+            place(json!({"card": 2, "role": "thumbnail", "maxWidth": 1, "maxHeight": 1})),
+            Some(PostImagePlace::Card(CardImagePlace {
+                card: 2,
+                role: CardImageRole::Thumbnail
+            }))
+        );
+        assert_eq!(
+            place(json!({"url": url, "maxWidth": 1, "maxHeight": 1})),
+            Some(PostImagePlace::Message(url.into()))
+        );
+        for invalid in [
+            json!({"card": 2, "url": url, "maxWidth": 1, "maxHeight": 1}),
+            json!({"role": "image", "url": url, "maxWidth": 1, "maxHeight": 1}),
+            json!({"card": 2, "maxWidth": 1, "maxHeight": 1}),
+            json!({"url": "", "maxWidth": 1, "maxHeight": 1}),
+            json!({"url": "a".repeat(8193), "maxWidth": 1, "maxHeight": 1}),
+            json!({"url": url, "maxWidth": 1, "maxHeight": 1, "frame": 1}),
+        ] {
+            assert_eq!(place(invalid), None);
+        }
     }
 }

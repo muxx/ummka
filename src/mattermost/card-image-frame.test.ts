@@ -318,3 +318,50 @@ test("a cancelled reader and a superseded revision settle while another decode o
     vi.unstubAllGlobals();
   }
 });
+
+test("a message image place names only its exact destination", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  const url = "https://chat.example.test/api/v4/image?url=a%20b";
+  const message = { updateAt: 4001, url, maxWidth: 10, maxHeight: 10 };
+  ipc.mockResolvedValueOnce(17).mockResolvedValueOnce(frame());
+  await view.readFrame({ ...message, label: "x" } as typeof message);
+  expect(ipc).toHaveBeenLastCalledWith("read_card_image_frame", {
+    rid: 2,
+    view: 9,
+    operation: 17,
+    request: { url, maxWidth: 10, maxHeight: 10 },
+  });
+  vi.stubGlobal(
+    "Image",
+    class {
+      decode = vi.fn().mockResolvedValue(undefined);
+    },
+  );
+  try {
+    ipc
+      .mockResolvedValueOnce("granted")
+      .mockResolvedValueOnce({ status: 204, picture: null })
+      .mockResolvedValue(undefined);
+    await expect(
+      view.readImage(message, new AbortController().signal),
+    ).resolves.toBeNull();
+    expect(ipc).toHaveBeenCalledWith("grant_image_source", {
+      rid: 2,
+      source: { kind: "messageImage", view: 9, ...message },
+    });
+    const calls = ipc.mock.calls.length;
+    for (const invalid of ["", `https://a.test/${"é".repeat(4096)}`])
+      await expect(
+        view.readImage(
+          { ...message, url: invalid },
+          new AbortController().signal,
+        ),
+      ).rejects.toBeInstanceOf(TypeError);
+    expect(ipc.mock.calls.length).toBe(calls);
+  } finally {
+    vi.unstubAllGlobals();
+    await view.close();
+  }
+});

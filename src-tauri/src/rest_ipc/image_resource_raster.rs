@@ -4,7 +4,9 @@ use super::{
 };
 use crate::rest::RestConnection;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-use crate::rest::card_image_sources::{CardImageObservation, CardImagePlace, CardImageRole};
+use crate::rest::card_image_sources::{
+    CardImageObservation, CardImagePlace, CardImageRole, PostImagePlace,
+};
 use crate::sessions::AccountSessions;
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
@@ -39,6 +41,15 @@ pub(crate) enum RasterSource {
         max_width: i32,
         max_height: i32,
     },
+    /// A Markdown image of the signed post, found by its exact destination.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+    MessageImage {
+        view: u32,
+        update_at: i64,
+        url: String,
+        max_width: i32,
+        max_height: i32,
+    },
 }
 pub(super) enum Raster {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
@@ -47,7 +58,7 @@ pub(super) enum Raster {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Card {
         observation: Arc<CardImageObservation>,
-        place: CardImagePlace,
+        place: PostImagePlace,
         width: i32,
         height: i32,
     },
@@ -91,28 +102,59 @@ impl RasterSource {
                 role,
                 max_width,
                 max_height,
-            } => {
-                if max_width <= 0 || max_height <= 0 {
-                    return Err(invalid);
+            } => bind_post_image(
+                owner,
+                view,
+                update_at,
+                CardImagePlace {
+                    card: card as usize,
+                    role,
                 }
-                let observation = super::card_image::observe_resource(owner, view, update_at)
-                    .map_err(|_| invalid)?;
-                let lifetime = observation.lifetime();
-                Ok((
-                    Raster::Card {
-                        observation,
-                        place: CardImagePlace {
-                            card: card as usize,
-                            role,
-                        },
-                        width: max_width,
-                        height: max_height,
-                    },
-                    lifetime,
-                ))
-            }
+                .into(),
+                (max_width, max_height),
+            ),
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+            Self::MessageImage {
+                view,
+                update_at,
+                url,
+                max_width,
+                max_height,
+            } => bind_post_image(
+                owner,
+                view,
+                update_at,
+                PostImagePlace::message(url).ok_or(invalid)?,
+                (max_width, max_height),
+            ),
         }
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+fn bind_post_image(
+    owner: &Session,
+    view: u32,
+    update_at: i64,
+    place: PostImagePlace,
+    (width, height): (i32, i32),
+) -> Result<(Raster, CancellationToken), ExchangeError> {
+    let invalid = ExchangeError::InvalidExchangeState;
+    if width <= 0 || height <= 0 {
+        return Err(invalid);
+    }
+    let observation =
+        super::card_image::observe_resource(owner, view, update_at).map_err(|_| invalid)?;
+    let lifetime = observation.lifetime();
+    Ok((
+        Raster::Card {
+            observation,
+            place,
+            width,
+            height,
+        },
+        lifetime,
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -220,7 +262,7 @@ impl Raster {
             } => {
                 let frame = observation
                     .raster(
-                        *place,
+                        place.clone(),
                         *width,
                         *height,
                         cancel,
@@ -257,7 +299,7 @@ impl Raster {
                 observation, place, ..
             } => {
                 observation
-                    .select(&[*place])
+                    .select(std::slice::from_ref(place))
                     .await
                     .map_err(|error| card_image_status(error.into()))?;
             }
@@ -322,6 +364,33 @@ mod tests {
             (CardImageError::Superseded, StatusCode::GONE),
         ] {
             assert_eq!(card_image_status(error.into()), expected);
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+    #[test]
+    fn message_image_source_names_only_its_view_version_and_destination() {
+        use super::RasterSource;
+        let url = "https://chat.example.test/api/v4/image?url=x";
+        let wire = || {
+            serde_json::json!({
+                "kind": "messageImage", "view": 3, "updateAt": 400, "url": url,
+                "maxWidth": 640, "maxHeight": 480,
+            })
+        };
+        let source: RasterSource = serde_json::from_value(wire()).unwrap();
+        assert!(matches!(
+            source,
+            RasterSource::MessageImage { view: 3, update_at: 400, url: ref read, .. } if read == url
+        ));
+        for (name, value) in [
+            ("card", serde_json::json!(0)),
+            ("role", serde_json::json!("image")),
+            ("bytes", serde_json::json!("AAAA")),
+        ] {
+            let mut source = wire();
+            source[name] = value;
+            assert!(serde_json::from_value::<RasterSource>(source).is_err());
         }
     }
 

@@ -19,6 +19,14 @@ export type ImageTarget =
       role: "authorIcon" | "thumbnail" | "image" | "footerIcon";
       maxWidth: number;
       maxHeight: number;
+    }
+  | {
+      kind: "messageImage";
+      view: number;
+      updateAt: number;
+      url: string;
+      maxWidth: number;
+      maxHeight: number;
     };
 export type ImageResult = {
   status: number;
@@ -88,6 +96,10 @@ export function accountImageSources(
         const { view, updateAt, card, role, maxWidth, maxHeight } = source;
         return { kind, view, updateAt, card, role, maxWidth, maxHeight };
       }
+      case "messageImage": {
+        const { view, updateAt, url, maxWidth, maxHeight } = source;
+        return { kind, view, updateAt, url, maxWidth, maxHeight };
+      }
       case "attachment": {
         const { fileId, variant, access, maxWidth, maxHeight } = source.request;
         return {
@@ -148,7 +160,8 @@ export function accountImageSources(
             }
             const address = {
               url: `${origin}/${path}`,
-              ...(source.kind === "card" && {
+              ...((source.kind === "card" ||
+                source.kind === "messageImage") && {
                 saveOriginal: (signal: AbortSignal) =>
                   withAbortSignals(
                     [signal, lifetime, created.owner.signal],
