@@ -374,7 +374,10 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
       file={readyFile}
     />
   );
-  view.rerender(display(true));
+  // Native selection may already resolve to a server ID while the composer
+  // is still showing its processing state.
+  connection.openDraftPreview.mockResolvedValue({ id });
+  view.rerender(<DraftPreviewFixture connection={connection} file={local} />);
   const openReady = () =>
     fireEvent.click(
       within(view.container).getByRole("button", { name: remote.name }),
@@ -382,7 +385,11 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
   connection.readChannelFile.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
-  openReady();
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: local.document.name }),
+  );
+  await within(document.body).findByText("You don’t have access to this file.");
+  view.rerender(display(true));
   await waitFor(() => expect(tile?.hasAttribute("data-thumbnail")).toBe(false));
   fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
   view.rerender(display(false));
@@ -412,7 +419,7 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
     );
     expect(tile?.hasAttribute("data-thumbnail")).toBe(false);
   }
-  expect(connection.openDraftPreview).not.toHaveBeenCalled();
+  expect(connection.openDraftPreview).toHaveBeenCalledTimes(1);
 });
 
 test("Linux keeps an open HEIC draft local through upload and uses server metadata on reopening", async () => {

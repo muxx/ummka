@@ -43,6 +43,11 @@ import "./draft-attachments.css";
 
 export { DraftFileIcon } from "./DraftFileIcon.tsx";
 
+function serverFileId(file: DraftAttachment) {
+  if (!("upload" in file)) return file.id;
+  return file.upload.kind === "ready" ? file.upload.id : undefined;
+}
+
 function draftDescriptor(
   file: DraftAttachment,
   id: string,
@@ -372,10 +377,6 @@ export function DraftAttachmentList<File extends DraftAttachment>({
   useLayoutEffect(() => {
     if (detail && !selected) close?.(row);
   }, [detail, selected, close, row]);
-  const ready =
-    selected && "upload" in selected && selected.upload.kind === "ready"
-      ? selected.upload
-      : undefined;
   const openDraft = pane?.connection.openDraftPreview;
   const local =
     selected && detail?.draftWorkspace !== undefined ? detail : null;
@@ -402,13 +403,11 @@ export function DraftAttachmentList<File extends DraftAttachment>({
       ? held.source
       : undefined
     : selected
-      ? { id: ready?.id ?? selected.id, workspace: undefined }
+      ? { id: serverFileId(selected) ?? selected.id, workspace: undefined }
       : undefined;
   const workspace = source?.workspace;
-  const receiptKey =
-    ready && ready.id === source?.id && workspace === undefined
-      ? `${channelId}/${ready.id}`
-      : undefined;
+  const serverKey =
+    source && workspace === undefined ? `${channelId}/${source.id}` : undefined;
   const images =
     imageAccount ??
     (pane?.connection.imageSources && pane.connection.lifetime
@@ -439,9 +438,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
           {files.map((file, index) => (
             <AttachmentTile
               imageAccount={
-                "upload" in file &&
-                file.upload.kind === "ready" &&
-                denied.has(`${channelId}/${file.upload.id}`)
+                denied.has(`${channelId}/${serverFileId(file)}`)
                   ? undefined
                   : images
               }
@@ -503,7 +500,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
           postId={workspace === undefined ? undefined : null}
           language={language}
           fallback={label.unknownName}
-          cacheDenied={receiptKey !== undefined && denied.has(receiptKey)}
+          cacheDenied={serverKey !== undefined && denied.has(serverKey)}
           read={(signal) => {
             const read = async () =>
               (await pane.connection.readChannelFile?.(
@@ -511,7 +508,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
                 preview.id,
                 signal,
               )) ?? null;
-            return receiptKey ? access.read(receiptKey, signal, read) : read();
+            return serverKey ? access.read(serverKey, signal, read) : read();
           }}
           selection={detail}
           window={pane}
