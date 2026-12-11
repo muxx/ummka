@@ -287,10 +287,11 @@ pub(crate) fn serve<R: Runtime>(
         });
         let deliver = move || {
             let mut response = response;
-            let withdrawn = match (&file, &mut response) {
-                (Some(file), Ok((response, _))) => !file.hold_response(response),
-                _ => false,
+            let handoff = match (&file, &mut response) {
+                (Some(file), Ok((response, _))) => file.hold_response(response),
+                _ => None,
             };
+            let withdrawn = file.is_some() && response.is_ok() && handoff.is_none();
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
             let response = if withdrawn
@@ -313,6 +314,8 @@ pub(crate) fn serve<R: Runtime>(
                 Err(status) => failure(status),
             };
             responder.respond(response);
+            // WKWebView consumes the response head before passing its bytes to the task.
+            drop(handoff);
             drop(live);
             drop(generation);
         };

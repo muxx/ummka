@@ -40,15 +40,17 @@ impl ImageDeliveries {
 impl ImageDelivery {
     /// Wry moves the HTTP response through its Android channel and builds the Java response
     /// before dropping it. Extensions travel with that native response and never go on the wire.
-    pub(crate) fn hold_response<T>(&self, response: &mut tauri::http::Response<T>) -> bool {
-        let Ok(guard) = self.0.clone().try_read_owned() else {
-            return false;
-        };
+    pub(crate) fn hold_response<T>(
+        &self,
+        response: &mut tauri::http::Response<T>,
+    ) -> Option<Arc<tokio::sync::OwnedRwLockReadGuard<bool>>> {
+        let guard = self.0.clone().try_read_owned().ok()?;
         if *guard {
-            return false;
+            return None;
         }
-        response.extensions_mut().insert(Arc::new(guard));
-        true
+        let guard = Arc::new(guard);
+        response.extensions_mut().insert(guard.clone());
+        Some(guard)
     }
 }
 
@@ -57,10 +59,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_response_owns_the_handoff_through_conversion_and_queueing() {
+    fn queued_response_owns_the_handoff_after_the_sender_returns() {
         let image = ImageDeliveries::default().observe("photo");
         let mut response = tauri::http::Response::new(Vec::<u8>::new());
-        assert!(image.hold_response(&mut response));
+        assert!(image.hold_response(&mut response).is_some());
         let (sender, receiver) = std::sync::mpsc::channel();
         sender
             .send(response.map(std::borrow::Cow::<'static, [u8]>::Owned))
@@ -73,11 +75,23 @@ mod tests {
     }
 
     #[test]
+    fn caller_owns_the_handoff_after_the_response_head_is_consumed() {
+        let image = ImageDeliveries::default().observe("photo");
+        let mut response = tauri::http::Response::new(vec![1]);
+        let caller = image.hold_response(&mut response).unwrap();
+        let body = response.into_body();
+        assert_eq!(body, [1]);
+        assert!(image.0.try_write().is_err());
+        drop(caller);
+        assert!(image.0.try_write().is_ok());
+    }
+
+    #[test]
     fn observers_join_the_same_file_while_a_handoff_finishes() {
         let files = ImageDeliveries::default();
         let tile = files.observe("photo");
         let mut handing_off = tauri::http::Response::new(());
-        assert!(tile.hold_response(&mut handing_off));
+        assert!(tile.hold_response(&mut handing_off).is_some());
         let observing = Arc::strong_count(&tile.0);
         std::thread::scope(|scope| {
             let withdrawal = scope.spawn(|| files.withdraw("photo"));
@@ -91,14 +105,20 @@ mod tests {
                 files
                     .observe("another")
                     .hold_response(&mut tauri::http::Response::new(()))
+                    .is_some()
             );
             drop(handing_off);
             withdrawal.join().unwrap();
-            assert!(!other_window.hold_response(&mut tauri::http::Response::new(())));
+            assert!(
+                other_window
+                    .hold_response(&mut tauri::http::Response::new(()))
+                    .is_none()
+            );
             assert!(
                 files
                     .observe("photo")
                     .hold_response(&mut tauri::http::Response::new(()))
+                    .is_some()
             );
         });
     }
@@ -111,11 +131,15 @@ mod tests {
         let neighbor = files.observe("another");
         assert!(Arc::ptr_eq(&tile.0, &preview.0));
         let mut handing_off = tauri::http::Response::new(());
-        assert!(tile.hold_response(&mut handing_off));
+        assert!(tile.hold_response(&mut handing_off).is_some());
         assert!(preview.0.try_write().is_err());
         drop(handing_off);
         files.withdraw("photo");
         assert!(*preview.0.try_read().unwrap());
-        assert!(neighbor.hold_response(&mut tauri::http::Response::new(())));
+        assert!(
+            neighbor
+                .hold_response(&mut tauri::http::Response::new(()))
+                .is_some()
+        );
     }
 }
