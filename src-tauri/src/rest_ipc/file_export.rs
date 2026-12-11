@@ -309,7 +309,7 @@ async fn save_with_picker<R: Runtime>(
             && let Some((read, bytes)) = server_read
             && bytes > 0
         {
-            account.http.confirm_external_image(read, history);
+            account.http.confirm_external_image(read, history, None);
         }
         Ok(saved)
     }

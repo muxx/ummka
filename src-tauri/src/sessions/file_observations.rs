@@ -77,7 +77,7 @@ impl FileObservations {
 pub(crate) enum Confirmation {
     Outdated,
     Available,
-    RequestThumbnail,
+    NeedsRendition,
 }
 
 impl FileRead {
@@ -114,7 +114,7 @@ impl FileRead {
     /// the thumbnail HTTP request observes responses in its own start order.
     pub(crate) fn begin_thumbnail(&self) -> Option<Self> {
         let mut order = self.file.order.lock().unwrap();
-        if self.started <= order.last_refusal || !self.thumbnail_is_wanted() {
+        if self.started <= order.last_refusal || !self.rendition_is_wanted() {
             return None;
         }
         order.sequence += 1;
@@ -124,7 +124,7 @@ impl FileRead {
         })
     }
 
-    fn thumbnail_is_wanted(&self) -> bool {
+    pub(crate) fn rendition_is_wanted(&self) -> bool {
         self.file.state.borrow().denied && self.file.state.receiver_count() > 0
     }
 
@@ -142,8 +142,8 @@ impl FileRead {
         let previous = *self.file.state.borrow();
         // Wake open views only once a rendition is readable. Until then their existing
         // cache-only image stays hidden and they do not issue competing preview requests.
-        if ready.is_none() && self.thumbnail_is_wanted() {
-            return Confirmation::RequestThumbnail;
+        if ready.is_none() && self.rendition_is_wanted() {
+            return Confirmation::NeedsRendition;
         }
         if previous.denied || (previous.revision > 0 && previous.ready.is_none() && ready.is_some())
         {

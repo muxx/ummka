@@ -488,6 +488,73 @@ impl Server {
 }
 
 #[tokio::test]
+async fn waiting_attachment_views_share_the_signed_card_rendition() {
+    use crate::rest::{
+        card_image_sources::{CardImagePlace, CardImageRole},
+        file_transfer::FileRepresentation::{Preview, Thumbnail},
+    };
+    use std::io::Read;
+    let png = include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/wide.png");
+    for (count, variant, suffix) in [
+        (2, Preview, "preview"),
+        (2, Thumbnail, "thumbnail"),
+        (0, Preview, "preview"),
+    ] {
+        let (f, server) = network_fixture().await;
+        f.observe_post(1, false).await;
+        let owner = session(&f.view(), f.rid).unwrap();
+        let http = &owner.http;
+        let accounts = f.window.state::<AccountSessions>();
+        let cache = http.original_cache(&accounts).await.unwrap();
+        let window = http
+            .card_image_window(&accounts, CHANNEL, POST)
+            .await
+            .unwrap();
+        let card = window.observe(101).unwrap();
+        let cancel = CancellationToken::new();
+        drop(
+            http.begin_file_read(FILE, &cancel)
+                .await
+                .unwrap()
+                .refuse()
+                .unwrap(),
+        );
+        let mut views = (0..count)
+            .map(|_| http.file_access(FILE).unwrap())
+            .collect::<Vec<_>>();
+        let route = format!("files/{FILE}/{suffix}");
+        let post = json!({
+            "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
+            "props": {"attachments": [{"image_url": format!("/api/v4/{route}")}]},
+            "metadata": {"embeds": [{"type":"message_attachment"}]}
+        })
+        .to_string();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let (image, ()) = tokio::join!(card.deliver(CardImagePlace { card:0, role:CardImageRole::Image }, &cancel), async {
+                respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
+                let mut stream = server.request(&route).await;
+                stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).as_bytes()).await.unwrap();
+                stream.write_all(png).await.unwrap();
+                stream.shutdown().await.unwrap();
+            });
+            assert_eq!(image.unwrap().as_deref(), Some(png.as_slice()));
+            for view in &mut views {
+                view.wait_for(|state| !state.denied && state.ready == Some(variant)).await.unwrap();
+            }
+            if count > 0 {
+                let mut bytes = Vec::new();
+                cache.open_representation(FILE, variant).await.unwrap().unwrap().read_to_end(&mut bytes).unwrap();
+                assert_eq!(bytes, png);
+            } else {
+                assert!(cache.open_representation(FILE, variant).await.unwrap().is_none());
+            }
+            assert!(cache.open(FILE).await.unwrap().is_none());
+            assert!(tokio::time::timeout(Duration::from_millis(100), server.listener.accept()).await.is_err());
+        }).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_redirects() {
     use crate::rest::{
         card_image_delivery::CardImageDeliveryError,
