@@ -37,6 +37,7 @@ package-linux-preview: build-linux
 package-linux-preview-with-links: package-linux-preview
 	sh scripts/package-linux-preview.sh --register-links
 
+package-linux-candidate: export TAURI_CONFIG = {"identifier":"muxx.ummka"}
 package-linux-candidate: linux-web-assets
 	cargo build --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
 	sh scripts/package-linux-preview.sh --release-with-links
