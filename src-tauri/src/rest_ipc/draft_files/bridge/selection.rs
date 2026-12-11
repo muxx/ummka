@@ -114,7 +114,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     .await
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub(crate) async fn paste_draft_image<R: Runtime>(
     window: WebviewWindow<R>,

@@ -228,7 +228,12 @@ export function OwnPostInlineEditor({
       : upload.kind === "unknown"
         ? fileText.policy
         : fileText.unavailable;
-  if (pasteError && pasteError !== pasteBlock) setPasteError("");
+  if (
+    pasteError &&
+    pasteError !== pasteBlock &&
+    pasteError !== fileText.badSource
+  )
+    setPasteError("");
 
   const { focus, post } = form;
   const { takeEditFocus } = actions;
@@ -447,12 +452,16 @@ export function OwnPostInlineEditor({
         hidden={previewing}
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
         onPaste={(event) =>
-          tools.paste(event, (images) => {
-            if (files && upload.kind === "allowed" && canPasteImage) {
-              setPasteError("");
-              void files.choose(upload, { images });
-            } else setPasteError(pasteBlock);
-          })
+          tools.paste(
+            event,
+            (images) => {
+              if (files && upload.kind === "allowed" && canPasteImage) {
+                setPasteError("");
+                void files.choose(upload, { images });
+              } else setPasteError(pasteBlock);
+            },
+            () => setPasteError(fileText.badSource),
+          )
         }
         onKeyUp={tools.endPlainPaste}
         onBlurCapture={tools.endPlainPaste}

@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { hasComposerImagePaste, targetPlatform } from "../build-platform.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { composerTextHistory } from "../mattermost/composer-text-history.ts";
@@ -27,6 +27,7 @@ import {
   unknownFormatting,
 } from "./composer-formatting-preferences.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
+import { readClipboardPaste } from "./read-clipboard-paste.ts";
 
 const noFormattingSubscription = () => () => {};
 
@@ -233,12 +234,52 @@ export function useComposerTools({
   function paste(
     event: ClipboardEvent<HTMLTextAreaElement>,
     attach?: (images: File[]) => void,
+    unreadable?: () => void,
   ) {
     if (disabled || preview || plainPaste.current || event.defaultPrevented)
       return;
     const input = event.currentTarget;
     if (input.readOnly || input.disabled) return;
-    if (usesMacOSOverlay && !event.clipboardData.getData("text/plain").trim()) {
+    if (
+      targetPlatform === "linux" &&
+      event.nativeEvent.isTrusted &&
+      event.clipboardData.types.length === 0
+    ) {
+      // WebKitGTK exposes image clipboard items during the user's paste command.
+      // Its textarea event can be empty even when the clipboard also contains text.
+      event.preventDefault();
+      const original = input.value;
+      const [start, end] = readSelection(input);
+      const current = () =>
+        field.current === input &&
+        document.activeElement === input &&
+        !input.disabled &&
+        !input.readOnly &&
+        input.value === original &&
+        input.selectionStart === start &&
+        input.selectionEnd === end;
+      void readClipboardPaste().then(
+        (data) => {
+          if (!current()) return;
+          if (data.images) {
+            attach?.(data.images);
+          } else {
+            const value =
+              composerPasteText(data, original, start, end) ??
+              data.getData("text/plain");
+            if (value) document.execCommand("insertText", false, value);
+          }
+        },
+        () => {
+          if (current()) unreadable?.();
+        },
+      );
+      return;
+    }
+    if (
+      hasComposerImagePaste &&
+      !event.clipboardData.getData("text/plain").trim()
+    ) {
       const images = Array.from(event.clipboardData.files).filter((file) =>
         file.type.startsWith("image/"),
       );

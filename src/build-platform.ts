@@ -8,6 +8,8 @@ export const isAndroid = targetPlatform === "android";
 export const isMobile = isAndroid || targetPlatform === "ios";
 export const hasDocumentPicker =
   isAndroid || targetPlatform === "darwin" || targetPlatform === "linux";
+export const hasComposerImagePaste =
+  targetPlatform === "darwin" || targetPlatform === "linux";
 export const usesCommandKey = targetPlatform === "darwin";
 export function hasPrimaryShortcutModifier(
   event: Pick<KeyboardEvent, "ctrlKey" | "metaKey">,

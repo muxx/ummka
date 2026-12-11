@@ -561,7 +561,12 @@ function DraftField({
         : upload?.kind !== "allowed"
           ? fileCopy.policy
           : fileCopy.unavailable;
-  if (pasteError && pasteError !== pasteBlock) setPasteError("");
+  if (
+    pasteError &&
+    pasteError !== pasteBlock &&
+    pasteError !== fileCopy.badSource
+  )
+    setPasteError("");
   function chooseFiles(source?: ComposerFileSource, onSelected?: () => void) {
     if (
       !attachEnabled ||
@@ -985,7 +990,11 @@ function DraftField({
               .join(" ") || undefined
           }
           onPaste={(event) =>
-            tools.paste(event, (images) => chooseFiles({ images }))
+            tools.paste(
+              event,
+              (images) => chooseFiles({ images }),
+              () => setPasteError(fileCopy.badSource),
+            )
           }
           onKeyUp={tools.endPlainPaste}
           value={state.message}
