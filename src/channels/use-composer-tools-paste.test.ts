@@ -48,12 +48,15 @@ test.each(["switch", "move caret"])(
         deliver = resolve;
       });
       vi.mocked(readClipboardPaste).mockReturnValueOnce(pending);
-      result.current.paste({
-        currentTarget: first,
-        nativeEvent: { isTrusted: true },
-        clipboardData: { types: [] },
-        preventDefault: vi.fn(),
-      } as unknown as ClipboardEvent<HTMLTextAreaElement>);
+      act(() =>
+        result.current.paste({
+          currentTarget: first,
+          nativeEvent: { isTrusted: true },
+          clipboardData: { types: [] },
+          preventDefault: vi.fn(),
+        } as unknown as ClipboardEvent<HTMLTextAreaElement>),
+      );
+      expect(result.current.readingPaste).toBe(true);
       expect(readClipboardPaste).toHaveBeenCalledOnce();
       rerender({ attach: latestAttach });
       if (action === "switch") {
@@ -69,6 +72,7 @@ test.each(["switch", "move caret"])(
         });
         await pending;
       });
+      expect(result.current.readingPaste).toBe(false);
       expect(initialAttach).not.toHaveBeenCalled();
       expect(latestAttach).toHaveBeenCalledTimes(action === "switch" ? 0 : 1);
       if (action === "move caret") {

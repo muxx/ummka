@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { type ComponentProps, createRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import * as platform from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { rememberComposerText } from "../mattermost/composer-text-history.ts";
 import type {
@@ -34,9 +35,11 @@ import {
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import * as clipboard from "./read-clipboard-paste.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
+import * as composerTools from "./use-composer-tools.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -195,6 +198,66 @@ const field = () =>
   screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Написать сообщение…",
   });
+
+test("Enter keeps the current draft while the Linux clipboard read is pending", async () => {
+  const linux = vi
+    .spyOn(platform, "targetPlatform", "get")
+    .mockReturnValue("linux");
+  const read = vi.spyOn(clipboard, "readClipboardPaste");
+  const realTools = composerTools.useComposerTools;
+  // jsdom cannot dispatch a trusted browser event. Keep the actual composer and clipboard path.
+  const tools = vi
+    .spyOn(composerTools, "useComposerTools")
+    .mockImplementation((props) => {
+      const current = realTools(props);
+      return {
+        ...current,
+        paste: (event) =>
+          current.paste({
+            ...event,
+            nativeEvent: { ...event.nativeEvent, isTrusted: true },
+            preventDefault: () => event.preventDefault(),
+          }),
+      };
+    });
+  try {
+    let finish!: (
+      value: Awaited<ReturnType<typeof clipboard.readClipboardPaste>>,
+    ) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { connection, rows } = storage();
+    rows.set("A/", { message: "Ready to send", revision: "1" });
+    const props = inputs(connection);
+    render(<DraftComposer {...props} online />);
+    const message = await field();
+    message.focus();
+    fireEvent.paste(message, { clipboardData: { types: [] } });
+    expect(read).toHaveBeenCalledOnce();
+    fireEvent.keyDown(message, { key: "Enter" });
+    expect(message.value).toBe("Ready to send");
+    expect(props.sendContext.route).not.toHaveBeenCalled();
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Отправить сообщение",
+    });
+    expect(send.disabled).toBe(true);
+    await act(async () =>
+      finish({
+        images: [new File(["png"], "photo.png", { type: "image/png" })],
+      }),
+    );
+    expect(send.disabled).toBe(false);
+    expect(connection.submitDraft).not.toHaveBeenCalled();
+  } finally {
+    tools.mockRestore();
+    read.mockRestore();
+    linux.mockRestore();
+  }
+});
 
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();

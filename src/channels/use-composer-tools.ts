@@ -84,6 +84,7 @@ export function useComposerTools({
     formattingBusy ||
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
+  const [clipboardReads, setClipboardReads] = useState(0);
   const pasteHandlers = useRef({ attach, unreadable });
   useLayoutEffect(() => {
     pasteHandlers.current = { attach, unreadable };
@@ -259,26 +260,29 @@ export function useComposerTools({
         document.activeElement === input &&
         !input.disabled &&
         !input.readOnly;
-      void readClipboardPaste().then(
-        (data) => {
-          if (!current()) return;
-          if (data.images) {
-            pasteHandlers.current.attach(data.images);
-          } else if (
-            input.value === original &&
-            input.selectionStart === start &&
-            input.selectionEnd === end
-          ) {
-            const value =
-              composerPasteText(data, original, start, end) ??
-              data.getData("text/plain");
-            if (value) document.execCommand("insertText", false, value);
-          }
-        },
-        () => {
-          if (current()) pasteHandlers.current.unreadable();
-        },
-      );
+      setClipboardReads((count) => count + 1);
+      void readClipboardPaste()
+        .then(
+          (data) => {
+            if (!current()) return;
+            if (data.images) {
+              pasteHandlers.current.attach(data.images);
+            } else if (
+              input.value === original &&
+              input.selectionStart === start &&
+              input.selectionEnd === end
+            ) {
+              const value =
+                composerPasteText(data, original, start, end) ??
+                data.getData("text/plain");
+              if (value) document.execCommand("insertText", false, value);
+            }
+          },
+          () => {
+            if (current()) pasteHandlers.current.unreadable();
+          },
+        )
+        .finally(() => setClipboardReads((count) => count - 1));
       return;
     }
     if (
@@ -392,6 +396,7 @@ export function useComposerTools({
     }
   }
   return {
+    readingPaste: clipboardReads > 0,
     paste,
     endPlainPaste: () => {
       plainPaste.current = false;

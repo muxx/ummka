@@ -450,17 +450,17 @@ function DraftField({
   const quietId = `${id}-quiet-mention`;
   const lengthId = id + "-length";
   const fileCopy = composerFileCopy[language];
-  const blockedByFiles = fileSendBlock(files);
-  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
   const fileStateId = `${id}-file-state`;
   const holdId = files?.syncFailed ? fileStateId : undefined;
-  function submit(amended?: string, textRevision?: string) {
+  function submit(amended?: string, textRevision?: string): void {
     if (editor.getSnapshot().changingFiles) return;
     const publishRecalled = state.recalled === state.message;
     suggestions.dismiss();
     setPasteError("");
     setSendError("");
-    const block = fileSendBlock(attachments?.snapshot());
+    const block = tools.readingPaste
+      ? "waiting"
+      : fileSendBlock(attachments?.snapshot());
     if (block) {
       announceFile(
         block === "waiting"
@@ -529,6 +529,8 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
+  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
   const tooLong = state.message.length > limit;

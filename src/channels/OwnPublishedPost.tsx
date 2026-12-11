@@ -279,8 +279,8 @@ export function OwnPostInlineEditor({
     return () => window.removeEventListener("focus", focused);
   }, [files]);
   const limit = composerLimit(actions.maxPostSize);
-  function submit(text = message) {
-    if (locking || blockedByFiles) return;
+  function submit(text = message): void {
+    if (locking || blockedByFiles || tools.readingPaste) return;
     if (text.length > limit) {
       if (text !== message) changeMessage(text, message);
       return;
@@ -680,7 +680,9 @@ export function OwnPostInlineEditor({
             type="submit"
             className="own-post-primary"
             disabled={message.length > limit}
-            aria-disabled={locking || blockedByFiles || undefined}
+            aria-disabled={
+              locking || blockedByFiles || tools.readingPaste || undefined
+            }
             aria-describedby={held ? description : undefined}
           >
             {conflict ? text.saveMine : text.save}
