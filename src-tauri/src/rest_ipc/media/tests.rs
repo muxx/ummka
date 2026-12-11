@@ -1019,6 +1019,61 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
     .unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn linux_video_streams_a_cached_movie_and_seeks_across_block_boundaries() {
+    use crate::rest::video::BLOCK;
+    use reqwest::{StatusCode, header};
+    let (f, server) = network_fixture().await;
+    f.store_post(
+        1,
+        None,
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"clip.mp4","mimeType":"video/mp4"}]}),
+    )
+    .await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let accounts = f.window.state::<AccountSessions>();
+    let cache = owner.http.original_cache(&accounts).await.unwrap();
+    let contents = "a".repeat(BLOCK as usize) + "tail";
+    let cancel = CancellationToken::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (file, ()) = tokio::join!(cache.obtain(FILE, &cancel), async {
+            respond(&mut server.original_request().await, &contents).await;
+        });
+        drop(file.unwrap());
+        let op = f.operation();
+        let file = serde_json::from_value(
+            json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":false}),
+        )
+        .unwrap();
+        let grant = video::open_message_video(f.view(), f.rid, op, file)
+            .await
+            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let head = client.head(&grant.url).send().await.unwrap();
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers()[header::CONTENT_LENGTH],
+            contents.len().to_string()
+        );
+        assert!(head.bytes().await.unwrap().is_empty());
+        let movie = client.get(&grant.url).send().await.unwrap();
+        assert_eq!(movie.status(), StatusCode::OK);
+        assert_eq!(movie.bytes().await.unwrap().as_ref(), contents.as_bytes());
+        let sought = client
+            .get(&grant.url)
+            .header(header::RANGE, "bytes=-5")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sought.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(sought.bytes().await.unwrap().as_ref(), b"atail");
+        close_message_media(f.view(), f.rid, op).unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn whole_video_response_reports_range_failure_without_reading_the_body() {
     let (f, server) = network_fixture().await;

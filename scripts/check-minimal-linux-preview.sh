@@ -88,6 +88,9 @@ compose cp "$PWD/scripts/native-http/fixtures/attachment-images/gallery-stripes.
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/panels.jpg
 as_preview post create preview:dev-test-group --message "Gallery check" --file /tmp/panorama.png --file /tmp/panels.jpg
 photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Gallery check').id")
+compose cp "$PWD/scripts/native-http/fixtures/video-seek.mp4" mattermost:/tmp/clip.mp4
+as_preview post create preview:dev-test-group --message "Video playback check" --file /tmp/clip.mp4 --file /tmp/panels.jpg
+video_post=$(as_preview post list preview:dev-test-group --number 5 --json | jq -er '.[] | select(.message == "Video playback check") | .id')
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
@@ -107,7 +110,7 @@ docker exec --user ubuntu "$desktop" sh -ec '
 '
 docker network connect "${project}_default" "$desktop"
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_VIDEO_POST="$video_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -140,6 +143,8 @@ for stage in $PREVIEW_STAGES; do
         openbox --sm-disable >/tmp/documents-wm.log 2>&1 &
         wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_DOCUMENT_POST" &
+    elif [ "$stage" = video ]; then
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_VIDEO_POST" &
     elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
     elif [ "$stage" = pdf-card ]; then
@@ -245,7 +250,7 @@ for name in quarter.csv guide.md; do
     docker cp "$desktop:/tmp/saved-$name" "$fixture/saved-$name"
     cmp "$documents/$name" "$fixture/saved-$name"
 done
-run_stages photo-gallery pdf-card
+run_stages video photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline

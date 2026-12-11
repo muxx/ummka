@@ -405,6 +405,81 @@ switch (ARGV[1]) {
       throw new Error("Cannot close the second link notice");
     break;
   }
+  case "video": {
+    const tile = attachmentCard("clip.mp4");
+    if (!tile.grab_focus()) throw new Error("Cannot focus the video card");
+    key("Return");
+    control(Atspi.Role.COMBO_BOX, "Playback speed");
+    Gdk.init([]);
+    // The six-second H.264 fixture shows red, green and blue for two seconds each.
+    function frame(channel) {
+      return waitFor((node) => {
+        if (
+          node.get_role() !== Atspi.Role.VIDEO ||
+          node.get_name() !== "clip.mp4"
+        )
+          return false;
+        const rect = node.get_extents(Atspi.CoordType.SCREEN);
+        const sample = Gdk.pixbuf_get_from_window(
+          Gdk.get_default_root_window(),
+          rect.x + Math.floor(rect.width / 4),
+          rect.y + Math.floor(rect.height / 4),
+          1,
+          1,
+        );
+        const rgb = sample?.get_pixels();
+        return (
+          rgb &&
+          rgb[channel] > 170 &&
+          rgb[(channel + 1) % 3] < 80 &&
+          rgb[(channel + 2) % 3] < 80
+        );
+      }, [
+        "red video frame",
+        "green frame during playback",
+        "blue frame after seeking",
+      ][channel]);
+    }
+    const rect = frame(0).get_extents(Atspi.CoordType.SCREEN);
+    const hover = () =>
+      Gio.Subprocess.new(
+        [
+          "xdotool",
+          "mousemove",
+          String(rect.x + Math.floor(rect.width / 2)),
+          String(rect.y + rect.height - 18),
+        ],
+        Gio.SubprocessFlags.NONE,
+      ).wait_check(null);
+    hover();
+    control(Atspi.Role.PUSH_BUTTON, "Play").do_action(0);
+    frame(1);
+    hover();
+    control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0);
+    const timeline = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.SLIDER &&
+        node.get_extents(Atspi.CoordType.SCREEN).width > 100,
+      "the horizontal seek control",
+    ).get_extents(Atspi.CoordType.SCREEN);
+    Gio.Subprocess.new(
+      [
+        "xdotool",
+        "mousemove",
+        String(timeline.x + Math.floor(timeline.width * 0.83)),
+        String(timeline.y + Math.floor(timeline.height / 2)),
+        "click",
+        "1",
+      ],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    frame(2);
+    control(Atspi.Role.PUSH_BUTTON, "Next file").do_action(0);
+    control(Atspi.Role.PUSH_BUTTON, "Previous file").do_action(0);
+    control(Atspi.Role.COMBO_BOX, "Playback speed");
+    closeAttachment("clip.mp4");
+    break;
+  }
   case "photo-gallery":
   case "photo-offline": {
     Gdk.init([]);

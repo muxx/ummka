@@ -89,8 +89,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     #[cfg(target_os = "macos")]
     let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder
+        .register_asynchronous_uri_scheme_protocol("ummka-video", rest_ipc::media::video::serve);
     builder
-        .register_asynchronous_uri_scheme_protocol("ummka-video", rest_ipc::media::video::serve)
         .register_asynchronous_uri_scheme_protocol("ummka-image", rest_ipc::image_resource::serve)
         .plugin(
             tauri_plugin_opener::Builder::new()
