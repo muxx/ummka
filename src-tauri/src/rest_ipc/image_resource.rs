@@ -1,5 +1,5 @@
 //! Internal URLs are scoped to a WebView, a signed connection, and one grant.
-use super::image_resource_raster::{PictureInfo, Raster, RasterSource};
+use super::image_resource_raster::{ImageFailure, PictureInfo, Raster, RasterSource};
 use super::{
     exchange::{ExchangeError, Session},
     session,
@@ -278,22 +278,22 @@ pub(crate) fn image_source_result<R: Runtime>(
 }
 
 #[cfg(any(test, target_os = "android"))]
-async fn before_deadline<T>(
+async fn before_deadline<T, E: From<StatusCode>>(
     deadline: tokio::time::Instant,
     cancel: &CancellationToken,
-    work: impl std::future::Future<Output = Result<T, StatusCode>>,
-) -> Result<T, StatusCode> {
+    work: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     tokio::time::timeout_at(deadline, work)
         .await
         .unwrap_or_else(|_| {
             cancel.cancel();
-            Err(StatusCode::GATEWAY_TIMEOUT)
+            Err(StatusCode::GATEWAY_TIMEOUT.into())
         })
 }
 
-fn attachment_withdrawn(error: Option<StatusCode>, handoff: bool, denied: bool) -> bool {
+fn attachment_withdrawn(error: Option<ImageFailure>, handoff: bool, denied: bool) -> bool {
     match error {
-        Some(status) => status == StatusCode::GONE,
+        Some(error) => error == ImageFailure::Withdrawn,
         None => !handoff || denied,
     }
 }
@@ -337,7 +337,8 @@ pub(crate) fn serve<R: Runtime>(
             match &grant.content {
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
-                    .map(|response| (response, None)),
+                    .map(|response| (response, None))
+                    .map_err(ImageFailure::from),
                 Content::Raster(raster) => {
                     raster.read(&app, &owner.http, &sessions, &request).await
                 }
@@ -347,7 +348,7 @@ pub(crate) fn serve<R: Runtime>(
         let work = before_deadline(deadline, &request, work);
         let response = tokio::select! {
             biased;
-            _ = grant.lifetime.cancelled() => Err(StatusCode::FORBIDDEN),
+            _ = grant.lifetime.cancelled() => Err(ImageFailure::Status(StatusCode::FORBIDDEN)),
             response = work => response,
         };
         // Hash card pixels off the window thread; other image sources have no card metadata.
@@ -380,11 +381,12 @@ pub(crate) fn serve<R: Runtime>(
                 || live.is_err()
                 || grant.lifetime.is_cancelled()
             {
-                Err(StatusCode::FORBIDDEN)
+                Err(ImageFailure::Status(StatusCode::FORBIDDEN))
             } else {
                 response
             };
-            let (response, picture) = response.unwrap_or_else(|status| (failure(status), None));
+            let (response, picture) =
+                response.unwrap_or_else(|error| (failure(error.status()), None));
             let recorded = grant.result.lock().unwrap().record(
                 response.status(),
                 wait_for_recovery,
@@ -650,16 +652,22 @@ mod tests {
         for (error, handoff, denied, expected) in [
             (None, false, false, true),
             (None, true, true, true),
-            (Some(StatusCode::GONE), false, true, true),
-            (Some(StatusCode::FORBIDDEN), false, true, false),
-            (Some(StatusCode::UNAUTHORIZED), false, true, false),
+            (Some(ImageFailure::Withdrawn), false, true, true),
+            (Some(StatusCode::GONE.into()), false, true, false),
+            (Some(StatusCode::FORBIDDEN.into()), false, true, false),
+            (Some(StatusCode::UNAUTHORIZED.into()), false, true, false),
             (None, true, false, false),
         ] {
             let withdrawn = attachment_withdrawn(error, handoff, denied);
             assert_eq!(withdrawn, expected);
             let mut served = ServedImage::default();
             served
-                .record(error.unwrap_or(StatusCode::OK), withdrawn, None, None)
+                .record(
+                    error.map_or(StatusCode::OK, ImageFailure::status),
+                    withdrawn,
+                    None,
+                    None,
+                )
                 .unwrap();
             let wire = serde_json::to_value(served.result).unwrap();
             assert_eq!(

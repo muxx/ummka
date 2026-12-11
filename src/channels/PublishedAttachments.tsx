@@ -274,6 +274,7 @@ function FileImage({
   variant,
   language,
   onPresent,
+  preparing = false,
   authorized = true,
   compact = false,
   inlinePhoto,
@@ -282,6 +283,7 @@ function FileImage({
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
+  preparing?: boolean;
   onPresent?: (error?: boolean) => void;
   authorized?: boolean;
   compact?: boolean;
@@ -411,7 +413,7 @@ function FileImage({
                     setPaintedUrl(url);
                 }}
                 onError={async () => {
-                  if (onPresent && obtain && pendingAddress && signal) {
+                  if (preparing && obtain && pendingAddress && signal) {
                     const result = await pendingAddress
                       .result(signal)
                       .catch(() => null);
@@ -1086,6 +1088,7 @@ export function AttachmentPreview({
                   variant="preview"
                   language={language}
                   workspace={workspace}
+                  preparing={waitForContent && opening === "pending"}
                   onPresent={onPresent}
                   authorized={!heldDescriptor}
                 />

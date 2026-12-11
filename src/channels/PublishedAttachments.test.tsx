@@ -927,7 +927,9 @@ async function pendingPreviewRecovery(
     await act(async () => {
       snapshot = {
         revision: (snapshot?.revision ?? 0) + 2,
-        recovery: denied ? 0 : (snapshot?.revision ?? 0) + 2,
+        recovery: denied
+          ? (snapshot?.recovery ?? 0)
+          : (snapshot?.revision ?? 0) + 2,
         denied,
       };
       for (const listener of listeners) listener();
@@ -984,13 +986,32 @@ async function pendingPreviewRecovery(
     address.url,
   );
   expect(previewAccess).toEqual([...mounted, "obtain"]);
+  if (when === "second denial") {
+    const open = screen.getByRole("dialog");
+    await publish(true);
+    fireEvent.click(within(open).getByRole("button", { name: "Try again" }));
+    const retry = await waitFor(() => {
+      const current = open.querySelector(".file-image-preview img");
+      if (!current) throw new Error("Missing open gallery retry");
+      return current;
+    });
+    await publish(true);
+    await act(async () => fireEvent.error(retry));
+    expect(
+      within(open).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    await publish(false);
+    await waitFor(() =>
+      expect(open.querySelector("img")?.src).toBe(thumbnail.url),
+    );
+  }
 }
 
 test("the Files photo opening deadline offers a fresh retry after a stale load", async () => {
   const life = new AbortController().signal;
   const address = {
     url: "ummka-image://localhost/deadline-photo",
-    result: async () => null,
+    result: async () => ({ status: 410, picture: null }),
   };
   let snapshot = { revision: 0, denied: false, recovery: 0 };
   const listeners = new Set<() => void>();
