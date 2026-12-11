@@ -33,6 +33,17 @@ export function useImageAddress(
   const access = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const ready = Boolean(access);
   const recovery = access?.recovery ?? 0;
+  const attempt = useMemo(
+    () =>
+      ready &&
+      source?.kind === "attachment" &&
+      source.request.access === "obtain" &&
+      store.getSnapshot()?.denied
+        ? { source, recovery }
+        : undefined,
+    [source, ready, recovery, store],
+  );
+  const [finishedAttempt, setFinishedAttempt] = useState<typeof attempt>();
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
     target: ImageTarget;
@@ -62,10 +73,6 @@ export function useImageAddress(
     };
     let probe: HTMLImageElement | undefined;
     const load = () => {
-      const probeOnOpen =
-        source.kind === "attachment" &&
-        source.request.access === "obtain" &&
-        store.getSnapshot()?.denied;
       const pending = sources.acquire(request, owner.signal);
       // A render-time peek can belong to a row that releases its URL during
       // this commit. Acquire our own reader before exposing even a warm URL.
@@ -73,8 +80,11 @@ export function useImageAddress(
       const show = (address: ImageAddress) => {
         if (owner.signal.aborted) return;
         // A newly opened online view can request fresh bytes while the old picture stays hidden.
-        if (probeOnOpen) {
+        if (attempt) {
           probe = new Image();
+          probe.onload = probe.onerror = () => {
+            if (!owner.signal.aborted) setFinishedAttempt(attempt);
+          };
           probe.src = address.url;
         }
         setUnavailable(undefined);
@@ -86,7 +96,10 @@ export function useImageAddress(
           if (address !== warm) show(address);
         },
         () => {
-          if (!owner.signal.aborted) setUnavailable(source);
+          if (!owner.signal.aborted) {
+            setUnavailable(source);
+            setFinishedAttempt(attempt);
+          }
         },
       );
     };
@@ -114,11 +127,24 @@ export function useImageAddress(
     lifetime.addEventListener("abort", retire, { once: true });
     return () => {
       observer?.disconnect();
-      probe?.removeAttribute("src");
       owner.abort();
+      if (probe) {
+        probe.onload = probe.onerror = null;
+        probe.removeAttribute("src");
+      }
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested, revision, store, ready, recovery]);
+  }, [
+    sources,
+    source,
+    lifetime,
+    requested,
+    revision,
+    store,
+    ready,
+    recovery,
+    attempt,
+  ]);
   const address =
     access &&
     !access.denied &&
@@ -133,6 +159,7 @@ export function useImageAddress(
     target,
     address,
     access,
+    checkingAccess: Boolean(attempt && finishedAttempt !== attempt),
     unavailable: Boolean(
       source &&
         (access === null || unavailable === source) &&

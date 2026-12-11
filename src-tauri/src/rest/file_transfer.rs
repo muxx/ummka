@@ -114,6 +114,26 @@ impl From<TransportError> for FileTransferError {
 }
 
 impl RestConnection {
+    pub(crate) async fn begin_file_read(
+        &self,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<crate::sessions::file_observations::FileRead, TransportError> {
+        if !is_mattermost_id(id) {
+            return Err(TransportError::OperationDenied);
+        }
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        tokio::select! {
+            biased;
+            _ = self.owner.cancelled() => Err(TransportError::OperationInterrupted),
+            _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
+            read = account.file_observations.begin(id) => Ok(read),
+        }
+    }
+
     /// Writes one complete account-scoped representation. Only a flushed destination
     /// is returned. The caller owns disposal of any partial external file on failure.
     pub async fn write_attachment<W: AsyncWrite + Unpin>(
@@ -127,9 +147,10 @@ impl RestConnection {
             .account
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
+        let read = self.begin_file_read(id, cancel).await?;
         let mut cleanup = None;
         let result = self
-            .write_observed_attachment(id, representation, destination, cancel, None, |event| {
+            .write_observed_attachment(&read, representation, destination, cancel, None, |event| {
                 if let TransferEvent::Refused(cleaned) = event {
                     let session = account.clone();
                     let id = id.to_owned();
@@ -145,8 +166,8 @@ impl RestConnection {
                 .await
                 .map_err(|_| TransportError::OperationInterrupted)?;
         }
-        let (file, bytes, started) = result?;
-        if bytes > 0 && !account.file_observations.publish(id, started, None) {
+        let (file, bytes) = result?;
+        if bytes > 0 && !read.publish(None) {
             return Err(TransportError::OperationInterrupted.into());
         }
         Ok((file, bytes))
@@ -154,18 +175,18 @@ impl RestConnection {
 
     pub(super) async fn write_observed_attachment<W: AsyncWrite + Unpin>(
         &self,
-        id: &str,
+        read: &crate::sessions::file_observations::FileRead,
         representation: FileRepresentation,
         destination: W,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
         mut observe: impl FnMut(TransferEvent),
-    ) -> Result<(W, u64, u64), FileTransferError> {
+    ) -> Result<(W, u64), FileTransferError> {
         let account = self
             .account
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
-        let mut request = representation.request(&self.base, id)?;
+        let mut request = representation.request(&self.base, &read.id)?;
         account
             .dispatch(|token| async move {
                 tokio::select! {
@@ -174,13 +195,12 @@ impl RestConnection {
                     _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
                     result = async {
                         token.authorize(&mut request);
-                        let started = account.file_observations.begin(id);
                         let response = self.http.send(request).await?;
                         if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
-                            && let Some(cleaned) = account.file_observations.refuse(id, started) {
+                            && let Some(cleaned) = read.refuse() {
                             observe(TransferEvent::Refused(cleaned));
                         }
-                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await.map(|(file, bytes)| (file, bytes, started))
+                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await
                     } => Ok(result),
                 }
             })

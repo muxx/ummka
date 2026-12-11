@@ -253,9 +253,13 @@ async fn save_with_picker<R: Runtime>(
             }
             Some(input.into_std().await)
         } else {
-            let (_, bytes, started) = cache
+            let read = account
+                .http
+                .begin_file_read(&request.file, &request.access.cancel)
+                .await?;
+            let (_, bytes) = cache
                 .write_to(
-                    &request.file,
+                    &read,
                     FileRepresentation::Original,
                     output.staging_stream(),
                     &request.access.cancel,
@@ -263,7 +267,7 @@ async fn save_with_picker<R: Runtime>(
                     |_, _| {},
                 )
                 .await?;
-            if bytes > 0 && !account.http.publish_file_bytes(&request.file, started) {
+            if bytes > 0 && !read.publish(None) {
                 return Ok(SaveResult::Cancelled);
             }
             None

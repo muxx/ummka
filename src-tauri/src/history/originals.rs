@@ -378,14 +378,14 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn publish_original(
+    pub(crate) fn publish_original<G>(
         &mut self,
         attempt: OriginalAttempt,
-        check_active: impl FnOnce() -> Result<(), OriginalError>,
+        check_active: impl FnOnce() -> Result<G, OriginalError>,
     ) -> Result<File, OriginalError> {
         self.with_originals(|_, _| {
             let file = File::open(&attempt.partial)?;
-            check_active()?;
+            let _guard = check_active()?;
             fs::rename(&attempt.partial, &attempt.ready)?;
             Ok(file)
         })

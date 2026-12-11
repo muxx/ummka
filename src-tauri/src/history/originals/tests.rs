@@ -142,7 +142,7 @@ fn eviction_during_transfer_cannot_replace_a_live_writer_and_failed_storage_leav
     ));
     let b = write(&mut history, ID, b"cancel before publish");
     assert!(matches!(
-        history.publish_original(b, || Err(OriginalError::Cancelled)),
+        history.publish_original(b, || Err::<(), _>(OriginalError::Cancelled)),
         Err(OriginalError::Cancelled)
     ));
     assert!(history.open_original(ID).unwrap().is_none());

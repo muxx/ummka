@@ -819,6 +819,84 @@ async function loadPreparedImage() {
   fireEvent.load(img);
 }
 
+test("Files keeps the pending online preview mounted until its fresh image becomes available", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  const address = {
+    url: "ummka-image://localhost/fresh-preview",
+    result: async () => null,
+  };
+  let snapshot = { revision: 2, recovery: 0, denied: true };
+  const listeners = new Set<() => void>();
+  let announce!: () => void;
+  const grant = new Promise<void>((done) => {
+    announce = done;
+  });
+  let first: AbortSignal | undefined;
+  const imageSources = {
+    fileAccess: () => ({
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    }),
+    peek: (
+      target: import("../mattermost/account-image-sources.ts").ImageTarget,
+    ) =>
+      target.kind === "attachment" && target.request.variant === "thumbnail"
+        ? address
+        : undefined,
+    acquire: async (
+      target: import("../mattermost/account-image-sources.ts").ImageTarget,
+      signal: AbortSignal,
+    ) => {
+      if (
+        target.kind === "attachment" &&
+        target.request.variant === "preview" &&
+        !first
+      ) {
+        first = signal;
+        await grant;
+      }
+      return address;
+    },
+  };
+  render(
+    <FilesPanel
+      online
+      connection={{
+        lifetime: new AbortController().signal,
+        readPostFiles: vi.fn(),
+        observeOriginal: vi.fn(),
+        canReadImagePreviews: true,
+        canReadImageOriginals: true,
+        canReadPdf: true,
+        openCachedPdf: vi.fn(),
+        imageSources,
+      }}
+      read={vi.fn().mockResolvedValue({ file, postId: b })}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  await waitFor(() => expect(first?.aborted).toBe(false));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  await act(async () => {
+    announce();
+    await grant;
+  });
+  expect(first?.aborted).toBe(false);
+  await act(async () => {
+    snapshot = { revision: 4, recovery: 4, denied: false };
+    for (const listener of listeners) listener();
+  });
+  await loadPreparedImage();
+  expect(screen.getByRole("dialog", { name: "sky.png" })).toBeTruthy();
+});
+
 test("opening an offline image in channel Files reads the cached preview", async () => {
   const address = {
     url: "ummka-image://localhost/picture",
