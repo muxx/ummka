@@ -49,7 +49,23 @@ mod window_state;
 use tauri::{App, Builder, Context, Runtime};
 
 fn context<R: Runtime>() -> Context<R> {
-    tauri::generate_context!()
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let context = {
+        let mut context = context;
+        // GTK delivers native filenames to the composer without Wry's string conversion.
+        if let Some(main) = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|win| win.label == "main")
+        {
+            main.drag_drop_enabled = false;
+        }
+        context
+    };
+    context
 }
 
 fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<App<R>> {
@@ -57,7 +73,6 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_updates::PendingUpdate::default())
-        .manage(device_document::picker::file_drop::FileDrop::default())
         .on_menu_event(app_updates::menu_event);
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
@@ -88,6 +103,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     );
     #[cfg(target_os = "macos")]
     let builder = builder.manage(window_chrome::WindowChrome::default());
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let builder = builder.manage(device_document::picker::file_drop::FileDrop::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
     #[cfg(not(target_os = "linux"))]
     let builder = builder
@@ -353,6 +370,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             let main = app
                 .get_webview_window("main")
                 .ok_or("missing main WebView")?;
+            #[cfg(target_os = "linux")]
+            device_document::picker::file_drop::linux::install(&main)?;
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             app.add_capability(
                 r#"{"identifier":"fixture-progress","local":true,"webviews":["main"],"permissions":["allow-trace-webview-check","allow-prepare-draft-picker-fixture","allow-activate-image-fixture-account"]}"#,
@@ -399,7 +418,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 authentication::system_browser::owner_closed(window.app_handle());
                 #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
                 device_document::picker::owner_closed(window.app_handle());
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 window.state::<device_document::picker::file_drop::FileDrop>().clear();
             }
         })
@@ -411,7 +430,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                     authentication::system_browser::owner_closed(webview.app_handle());
                     #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
                     device_document::picker::owner_closed(webview.app_handle());
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     webview.state::<device_document::picker::file_drop::FileDrop>().clear();
                 }
             }

@@ -102,6 +102,7 @@ docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tm
     -v "$PWD/scripts/native-http/fixtures/attachment-images/card-oriented.jpg:/home/ubuntu/card-oriented.jpg:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
+    -v "$PWD/scripts/check-linux-wayland-drop.sh:/tmp/check-wayland-drop.sh:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
@@ -130,6 +131,7 @@ fi
 mkdir -m 700 "$XDG_RUNTIME_DIR/keyring"
 printf %s preview-keyring | gnome-keyring-daemon --unlock --control-directory="$XDG_RUNTIME_DIR/keyring"
 gnome-keyring-daemon --start --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring"
+if [ "$PREVIEW_STAGES" = wayland-drop ]; then exec timeout 100 sh /tmp/check-wayland-drop.sh; fi
 if [ "$PREVIEW_STAGES" = external-links ]; then exec sh /tmp/check-links.sh; fi
 for stage in $PREVIEW_STAGES; do
     if [ "$stage" = history-reset-close ]; then
@@ -169,6 +171,8 @@ for stage in $PREVIEW_STAGES; do
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_VIDEO_POST" &
     elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
+    elif [ "$stage" = file-drop-thread ]; then
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PDF_POST" &
     elif [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ]; then
         openbox --sm-disable >/tmp/pdf-wm.log 2>&1 &
         wm=$!
@@ -262,6 +266,8 @@ docker network connect "${project}_default" "$desktop"
 docker network connect bridge "$desktop"
 run_stages choose-team restore history-reset-close history-handoff-close history-reset
 echo 'The installed package read teams over the LAN, restored them offline, and reopened Town Square.'
+docker exec "$desktop" sh -ec 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sway'
+run_stages wayland-drop
 run_stages external-links
 run_stages documents
 for name in quarter.csv guide.md; do
@@ -271,7 +277,7 @@ done
 run_stages video
 # Only the explicit control request reached the proxy during playback and seeking.
 test "$(cat "$fixture/gate/media-proxy.log")" = 502
-run_stages photo-gallery pdf-card
+run_stages file-drop file-drop-thread photo-gallery pdf-card
 # Hold the private ingress only while choosing the file and reading its local pixels.
 # The desktop signals each transition, so the test also works on a slow runner.
 run_stages draft-gallery &

@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod file_drop;
 #[cfg(all(test, target_os = "linux"))]
 mod linux_checks;
