@@ -1,0 +1,12 @@
+{
+  "identifier": "main-giphy",
+  "description": "The local main WebView can read GIPHY results and preview images for the composer's GIF picker.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": [
+    "allow-prepare-giphy-request",
+    "allow-cancel-giphy-request",
+    "allow-read-giphy-page",
+    "allow-read-giphy-preview"
+  ]
+}
