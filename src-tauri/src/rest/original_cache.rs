@@ -254,7 +254,7 @@ impl OriginalCache<'_> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let transfer = self
+        let (file, _) = self
             .connection
             .write_observed_attachment(
                 file_id,
@@ -264,17 +264,8 @@ impl OriginalCache<'_> {
                 max_bytes,
                 progress,
             )
-            .await;
-        if let Err(FileTransferError::Server { error, .. }) = &transfer
-            && matches!(error.status_code, 401 | 403)
-        {
-            let session = session.clone();
-            let id = file_id.to_owned();
-            tauri::async_runtime::spawn_blocking(move || session.image_deliveries.withdraw(&id))
-                .await
-                .map_err(|_| OriginalError::History(HistoryError::Storage))?;
-        }
-        let (file, _) = transfer.map_err(OriginalError::Transfer)?;
+            .await
+            .map_err(OriginalError::Transfer)?;
         file.sync_all().await?;
         let cancel = cancel.clone();
         self.local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
