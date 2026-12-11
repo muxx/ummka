@@ -619,10 +619,12 @@ function observeAccount(
         pending.reconcileCards ||= notice.change === "following";
         break;
       case "channelStateChanged":
-        if (notice.archived) dismiss({ channel: notice.channelId });
-        // A read started before archival can fill Mattermost's channel-by-ID
-        // cache with the old state. The signed team snapshot reads membership.
-        pending.full = true;
+        if (notice.archived) {
+          dismiss({ channel: notice.channelId });
+          // A read started before archival can fill Mattermost's channel-by-ID
+          // cache with the old state. The signed team snapshot reads membership.
+          pending.full = true;
+        } else pending.channels.add(notice.channelId);
         break;
       case "ownChannelMembership":
         if (notice.change === "left") dismiss({ channel: notice.channelId });
