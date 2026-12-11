@@ -274,6 +274,7 @@ function FileImage({
   variant,
   language,
   onPresent,
+  preparing = false,
   authorized = true,
   compact = false,
   inlinePhoto,
@@ -282,6 +283,7 @@ function FileImage({
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
+  preparing?: boolean;
   onPresent?: (error?: boolean) => void;
   authorized?: boolean;
   compact?: boolean;
@@ -325,24 +327,37 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, unavailable } = useImageAddress(
-    window &&
-      (workspace === undefined
-        ? window.connection.canReadImagePreviews
-        : window.connection.canReadImageOriginals)
-      ? window.connection.imageSources
-      : undefined,
-    source,
-    window?.connection.lifetime,
-    Boolean(onPresent),
-  );
+  const { target, address, pendingAddress, unavailable, access, signal } =
+    useImageAddress(
+      window &&
+        (workspace === undefined
+          ? window.connection.canReadImagePreviews
+          : window.connection.canReadImageOriginals)
+        ? window.connection.imageSources
+        : undefined,
+      source,
+      window?.connection.lifetime,
+      Boolean(onPresent),
+    );
   const [failed, setFailed] = useState<typeof source>();
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
-  const previous = window?.connection.lifetime?.aborted
-    ? undefined
-    : paintedUrl;
+  useLayoutEffect(() => {
+    if (access?.revision) {
+      setPaintedUrl(undefined);
+      if (!access.denied) setFailed(undefined);
+    }
+  }, [access]);
+  const previous =
+    !access || access.denied || window?.connection.lifetime?.aborted
+      ? undefined
+      : paintedUrl;
+  const [paintedReader, setPaintedReader] = useState<AbortSignal>();
+  // Keep the existing img loading, hidden, until it either fails or a fresh
+  // native decision replaces it. A granted URL is not a painted frame.
+  const checkingAccess = obtain && (!signal || paintedReader !== signal);
   const failedRequest =
+    (access?.denied && !checkingAccess) ||
     unavailable ||
     failed === source ||
     Boolean(onPresent && !window?.connection.imageSources);
@@ -351,7 +366,9 @@ function FileImage({
   useLayoutEffect(() => {
     if (failedPreview) onPresent?.(true);
   }, [failedPreview, onPresent]);
-  const incoming = failedRequest ? undefined : address?.url;
+  const incoming = failedRequest
+    ? undefined
+    : (address ?? (checkingAccess ? pendingAddress : undefined))?.url;
   const tile = compact && !inlinePhoto && variant === "thumbnail";
   const imageUrls =
     previous && previous !== incoming ? [previous, incoming] : [incoming];
@@ -382,9 +399,11 @@ function FileImage({
                 key={url}
                 draggable={false}
                 alt=""
-                hidden={Boolean(previous && previous !== url)}
+                hidden={access?.denied || Boolean(previous && previous !== url)}
                 src={url}
                 onLoad={() => {
+                  if (access?.denied) return;
+                  if (url === incoming) setPaintedReader(signal);
                   if (url === incoming) onPresent?.();
                   if (
                     (tile ||
@@ -393,7 +412,13 @@ function FileImage({
                   )
                     setPaintedUrl(url);
                 }}
-                onError={() => {
+                onError={async () => {
+                  if (preparing && obtain && pendingAddress && signal) {
+                    const result = await pendingAddress
+                      .result(signal)
+                      .catch(() => null);
+                    if (signal.aborted || result?.withdrawn) return;
+                  }
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
                   setFailed(source);
@@ -653,13 +678,16 @@ export function AttachmentPreview({
     waitForContent &&
     selection === window.selected &&
     opening === "pending" &&
-    !displayed &&
-    status === "loading";
+    ((!displayed && status === "loading") || picture);
   const expireOpening = useEffectEvent(() => {
+    if (picture) {
+      setOpening("failed");
+      return;
+    }
     descriptorRequest.current?.abort();
     setState({ kind: "failure" });
   });
-  // Keep the same budget as the file list moves from lookup to video metadata.
+  // The Files deadline includes metadata lookup and the first presentable frame.
   useEffect(() => {
     if (!waitingForFile) return;
     const timer = setTimeout(
@@ -900,6 +928,7 @@ export function AttachmentPreview({
             type="button"
             onClick={() => {
               selection.button.focus({ preventScroll: true });
+              setOpeningDeadline(Date.now() + MEDIA_OPEN_TIMEOUT_MS);
               setOpening("pending");
             }}
           >
@@ -1059,6 +1088,7 @@ export function AttachmentPreview({
                   variant="preview"
                   language={language}
                   workspace={workspace}
+                  preparing={waitForContent && opening === "pending"}
                   onPresent={onPresent}
                   authorized={!heldDescriptor}
                 />

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -9,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isMobile } from "../build-platform.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
@@ -818,6 +820,344 @@ async function loadPreparedImage() {
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.load(img);
 }
+
+test.each([
+  "initial",
+  "before grant",
+  "after grant",
+  "second denial",
+  "error before notice",
+  "before initial reply",
+] as const)(
+  "Files keeps its pending preview through recovery (%s)",
+  pendingPreviewRecovery,
+);
+
+async function pendingPreviewRecovery(
+  when:
+    | "initial"
+    | "before grant"
+    | "after grant"
+    | "error before notice"
+    | "second denial"
+    | "before initial reply",
+) {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  const address = {
+    url: "ummka-image://localhost/fresh-preview",
+    result: async () => ({ status: 403, picture: null, withdrawn: true }),
+  };
+  const thumbnail = {
+    ...address,
+    url: "ummka-image://localhost/recovered-thumbnail",
+  };
+  const initiallyDenied = when === "initial" || when === "second denial";
+  let snapshot:
+    | { revision: number; recovery: number; denied: boolean }
+    | undefined =
+    when === "before initial reply"
+      ? undefined
+      : {
+          revision: initiallyDenied ? 2 : 0,
+          recovery: 0,
+          denied: initiallyDenied,
+        };
+  const listeners = new Set<() => void>();
+  let announce!: () => void;
+  const grant = new Promise<void>((done) => {
+    announce = done;
+  });
+  let first: AbortSignal | undefined;
+  const previewAccess: string[] = [];
+  const imageSources = {
+    fileAccess: () => ({
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    }),
+    peek: (
+      target: import("../mattermost/account-image-sources.ts").ImageTarget,
+    ) =>
+      target.kind === "attachment" && target.request.variant === "thumbnail"
+        ? address
+        : undefined,
+    acquire: async (
+      target: import("../mattermost/account-image-sources.ts").ImageTarget,
+      signal: AbortSignal,
+    ) => {
+      if (target.kind === "attachment" && target.request.variant === "preview")
+        previewAccess.push(target.request.access);
+      if (
+        target.kind === "attachment" &&
+        target.request.variant === "preview" &&
+        !first
+      ) {
+        first = signal;
+        await grant;
+      }
+      return target.kind === "attachment" && target.request.access === "cache"
+        ? thumbnail
+        : address;
+    },
+  };
+  render(
+    <FilesPanel
+      online
+      connection={{
+        lifetime: new AbortController().signal,
+        readPostFiles: vi.fn(),
+        observeOriginal: vi.fn(),
+        canReadImagePreviews: true,
+        canReadImageOriginals: true,
+        canReadPdf: true,
+        openCachedPdf: vi.fn(),
+        imageSources,
+      }}
+      read={vi.fn().mockResolvedValue({ file, postId: b })}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const publish = async (denied: boolean) => {
+    await act(async () => {
+      snapshot = {
+        revision: (snapshot?.revision ?? 0) + 2,
+        recovery: denied
+          ? (snapshot?.recovery ?? 0)
+          : (snapshot?.revision ?? 0) + 2,
+        denied,
+      };
+      for (const listener of listeners) listener();
+    });
+  };
+  if (when === "before initial reply") {
+    await waitFor(() => expect(listeners.size).toBeGreaterThan(1));
+    expect(previewAccess).toEqual([]);
+    await publish(false);
+  }
+  await waitFor(() => expect(first?.aborted).toBe(false));
+  if (when === "before grant") await publish(true);
+  await act(async () => {
+    announce();
+    await grant;
+  });
+  const granted = document.querySelector(
+    "dialog .file-image-preview img",
+  ) as HTMLImageElement;
+  expect(granted).toBeTruthy();
+  if (when === "error before notice") {
+    await act(async () => fireEvent.error(granted));
+    expect(first?.aborted).toBe(false);
+    await publish(true);
+  } else if (when === "after grant") {
+    expect(granted.hidden).toBe(false);
+    await publish(true);
+  } else if (when === "second denial") {
+    expect(granted.hidden).toBe(true);
+    await publish(true);
+  }
+  if (when !== "before initial reply") {
+    expect(granted.isConnected).toBe(true);
+    expect(granted.hidden).toBe(true);
+    if (when === "after grant" || when === "second denial")
+      fireEvent.error(granted);
+    else fireEvent.load(granted);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(first?.aborted).toBe(false);
+    await publish(false);
+  }
+  await loadPreparedImage();
+  const dialog = screen.getByRole("dialog", { name: "sky.png" });
+  expect(dialog.querySelector("img")?.src).toBe(thumbnail.url);
+  const mounted =
+    when === "before initial reply" ? ["cache"] : ["obtain", "cache"];
+  expect(previewAccess).toEqual(mounted);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  await loadPreparedImage();
+  expect(screen.getByRole("dialog").querySelector("img")?.src).toBe(
+    address.url,
+  );
+  expect(previewAccess).toEqual([...mounted, "obtain"]);
+  if (when === "second denial") {
+    const open = screen.getByRole("dialog");
+    await publish(true);
+    fireEvent.click(within(open).getByRole("button", { name: "Try again" }));
+    const retry = await waitFor(() => {
+      const current = open.querySelector(".file-image-preview img");
+      if (!current) throw new Error("Missing open gallery retry");
+      return current;
+    });
+    await publish(true);
+    await act(async () => fireEvent.error(retry));
+    expect(
+      within(open).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    await publish(false);
+    await waitFor(() =>
+      expect(open.querySelector("img")?.src).toBe(thumbnail.url),
+    );
+  }
+}
+
+test("the Files photo opening deadline offers a fresh retry after a stale load", async () => {
+  const life = new AbortController().signal;
+  const address = {
+    url: "ummka-image://localhost/deadline-photo",
+    result: async () => ({ status: 410, picture: null }),
+  };
+  let snapshot = { revision: 0, denied: false, recovery: 0 };
+  const listeners = new Set<() => void>();
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: b })}
+      connection={{
+        lifetime: life,
+        readPostFiles: vi.fn(),
+        observeOriginal: vi.fn(),
+        canReadImagePreviews: true,
+        canReadImageOriginals: true,
+        canReadPdf: true,
+        openCachedPdf: vi.fn(),
+        imageSources: {
+          peek: () => address,
+          acquire: async () => address,
+          fileAccess: () => ({
+            getSnapshot: () => snapshot,
+            subscribe: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+          }),
+        },
+      }}
+    />,
+  );
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: /Open attachment sky.png/ }),
+      ),
+    );
+    const photo = document.querySelector("dialog .file-image-preview img");
+    if (!photo) throw new Error("Missing pending photo");
+    await act(async () => {
+      snapshot = { revision: 2, denied: true, recovery: 0 };
+      for (const listener of listeners) listener();
+    });
+    fireEvent.load(photo);
+    await act(() => vi.advanceTimersByTimeAsync(29_999));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Try again" })),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    const retry = document.querySelector(
+      "dialog .file-image-preview img[hidden]",
+    );
+    if (!retry) throw new Error("Missing fresh photo attempt");
+    await act(async () => fireEvent.error(retry));
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("a pending channel photo remains hidden in the timeline layout", async () => {
+  const url = {
+    url: "ummka-image://localhost/picture",
+    result: async () => ({ status: 403, picture: null }),
+  };
+  let snapshot = { revision: 0, denied: false, recovery: 0 };
+  const listeners = new Set<() => void>();
+  const styles = ["published-attachments.css", "media-viewer.css"].map((name) =>
+    readFileSync(new URL(name, import.meta.url), "utf8"),
+  );
+  render(<style>{styles.join("\n")}</style>);
+  setup(
+    [
+      message({
+        files: [
+          {
+            id: a,
+            name: "sky.png",
+            mimeType: "image/png",
+            hasPreviewImage: true,
+          },
+        ],
+      }),
+    ],
+    "en",
+    true,
+    {
+      lifetime: new AbortController().signal,
+      observeOriginal: vi.fn(),
+      canReadImagePreviews: true,
+      canReadImageOriginals: true,
+      canReadPdf: true,
+      openCachedPdf: vi.fn(),
+      imageSources: {
+        peek: () => url,
+        acquire: async () => url,
+        fileAccess: () => ({
+          getSnapshot: () => snapshot,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        }),
+      },
+    },
+  );
+  const button = screen.getByRole("button", {
+    name: /Open attachment sky.png/,
+  });
+  const img = await waitFor(() => {
+    const photo = button.querySelector("img");
+    if (!photo) throw new Error("Missing photo");
+    return photo;
+  });
+  expect(getComputedStyle(img).display).toBe("block");
+  await act(async () => {
+    snapshot = { revision: 2, denied: true, recovery: 0 };
+    for (const listener of listeners) listener();
+  });
+  fireEvent.load(img);
+  expect(img.hidden).toBe(true);
+  expect(getComputedStyle(img).display).toBe("none");
+  fireEvent.click(button);
+  const gallery = await screen.findByRole("dialog", { name: "sky.png" });
+  for (const revision of [4, 6]) {
+    const preview = await waitFor(() => {
+      const current = gallery.querySelector(".file-image-preview img");
+      if (!current) throw new Error("Missing timeline preview");
+      return current;
+    });
+    await act(async () => {
+      snapshot = { revision, recovery: 0, denied: true };
+      for (const listener of listeners) listener();
+    });
+    fireEvent.error(preview);
+    const retry = within(gallery).getByRole("button", { name: "Try again" });
+    if (revision === 4) fireEvent.click(retry);
+  }
+});
 
 test("opening an offline image in channel Files reads the cached preview", async () => {
   const address = {
@@ -2166,7 +2506,7 @@ test("one photo reserves its scaled dimensions before pixel data arrives", () =>
   ).toBeCloseTo(66.67);
 });
 
-test("file search marks the collapsed photo and transfers the mark on expansion", () => {
+test("file search marks the photo control offered by the platform", () => {
   render(
     <MediaPreferences
       value={{
@@ -2199,10 +2539,16 @@ test("file search marks the collapsed photo and transfers the mark on expansion"
       />
     </MediaPreferences>,
   );
-  const toggle = screen.getByRole("button", { name: "Expand photo.png" });
-  expect(toggle.hasAttribute("data-navigation-file")).toBe(true);
-  fireEvent.click(toggle);
-  expect(toggle.hasAttribute("data-navigation-file")).toBe(false);
+  if (isMobile) {
+    expect(
+      screen.queryByRole("button", { name: "Expand photo.png" }),
+    ).toBeNull();
+  } else {
+    const toggle = screen.getByRole("button", { name: "Expand photo.png" });
+    expect(toggle.hasAttribute("data-navigation-file")).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.hasAttribute("data-navigation-file")).toBe(false);
+  }
   expect(
     screen
       .getByRole("button", { name: /Open attachment photo.png/ })

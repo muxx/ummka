@@ -20,6 +20,7 @@ use crate::{
         TransportError,
         file_transfer::{FileRepresentation, FileTransferError},
         is_mattermost_id,
+        original_cache::OriginalError,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,15 @@ impl From<ExchangeError> for ExportError {
 impl From<TransportError> for ExportError {
     fn from(cause: TransportError) -> Self {
         Self::Transport { cause }
+    }
+}
+impl From<OriginalError> for ExportError {
+    fn from(error: OriginalError) -> Self {
+        match error {
+            OriginalError::Transport(cause) => cause.into(),
+            OriginalError::Transfer(cause) => cause.into(),
+            _ => Self::Unavailable,
+        }
     }
 }
 impl From<FileTransferError> for ExportError {
@@ -216,17 +226,9 @@ async fn save_with_picker<R: Runtime>(
             super::media::Error::RefreshPost(channel) => ExportError::RefreshPost { channel },
             _ => ExportError::Unavailable,
         })?;
-        let mut history = account.http.open_history(&sessions).await?;
+        let cache = account.http.original_cache(&sessions).await?;
         let cached = if matches!(source, Source::Cache) {
-            let file = request.file.clone();
-            let (returned_history, input) = tokio::task::spawn_blocking(move || {
-                let input = history.open_original(&file);
-                (history, input)
-            })
-            .await
-            .map_err(|_| ExportError::Unavailable)?;
-            history = returned_history;
-            let Some(file) = input.map_err(|_| ExportError::Unavailable)? else {
+            let Some(file) = cache.open(&request.file).await? else {
                 return Ok(SaveResult::Missing);
             };
             Some(file)
@@ -244,6 +246,7 @@ async fn save_with_picker<R: Runtime>(
                 .await
                 .map_err(|_| ExportError::Destination)?
                 .map_err(|_| ExportError::Destination)?;
+        let mut server_read = None;
         let held = if let Some(file) = cached {
             let mut input = tokio::fs::File::from_std(file);
             if !cached::stage(&mut input, output.staging_stream(), &request.access.cancel).await? {
@@ -251,21 +254,30 @@ async fn save_with_picker<R: Runtime>(
             }
             Some(input.into_std().await)
         } else {
-            account
+            let read = account
                 .http
-                .write_attachment(
-                    &request.file,
+                .begin_file_read(&request.file, &request.access.cancel)
+                .await?;
+            let (_, bytes) = cache
+                .write_to(
+                    &read,
                     FileRepresentation::Original,
                     output.staging_stream(),
                     &request.access.cancel,
+                    None,
+                    |_, _| {},
                 )
                 .await?;
+            server_read = Some((read, bytes));
             None
         };
+        let history = cache.into_history();
+        let mut locked = history.clone().lock_owned().await;
+        let publication = server_read.clone();
         let owner = account.clone();
         let pending = request.clone();
-        tokio::task::spawn_blocking(move || {
-            history
+        let saved = tokio::task::spawn_blocking(move || {
+            locked
                 .publish_attachment(&proof, &expected, held.as_ref(), || {
                     let resources = owner.open_resources()?;
                     if pending.access.cancel.is_cancelled()
@@ -278,6 +290,13 @@ async fn save_with_picker<R: Runtime>(
                     let Some(_generation) = owner.http.hold_image_delivery() else {
                         return Ok(SaveResult::Cancelled);
                     };
+                    let _file = match publication.as_ref() {
+                        Some((read, _)) => match read.publication_guard() {
+                            Some(guard) => Some(guard),
+                            None => return Ok(SaveResult::Cancelled),
+                        },
+                        None => None,
+                    };
                     output.publish().map_err(|_| ExportError::Destination)?;
                     Ok(SaveResult::Saved)
                 })
@@ -285,7 +304,14 @@ async fn save_with_picker<R: Runtime>(
                 .unwrap_or(Err(ExportError::Unavailable))
         })
         .await
-        .map_err(|_| ExportError::Destination)?
+        .map_err(|_| ExportError::Destination)??;
+        if matches!(saved, SaveResult::Saved)
+            && let Some((read, bytes)) = server_read
+            && bytes > 0
+        {
+            account.http.confirm_external_image(read, history, None);
+        }
+        Ok(saved)
     }
     .await;
     if matches!(attempt, Err(ExportError::RefreshPost { .. }))

@@ -177,6 +177,35 @@ pub(crate) struct ImageRequest {
     pub(super) max_height: i32,
 }
 
+impl ImageRequest {
+    pub(super) async fn open(
+        &self,
+        http: &crate::rest::RestConnection,
+        cache: &crate::rest::original_cache::OriginalCache<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(std::fs::File, crate::sessions::file_observations::FileRead)>, ImageError>
+    {
+        let variant = self.variant.into();
+        match self.access {
+            Access::Cache => {
+                let read = http
+                    .begin_file_read(&self.file_id, cancel)
+                    .await
+                    .map_err(|cause| ImageError::Transport { cause })?;
+                Ok(cache
+                    .open_display_representation(&self.file_id, variant)
+                    .await?
+                    .map(|file| (file, read)))
+            }
+            Access::Obtain => Ok(Some(
+                cache
+                    .obtain_image_read(&self.file_id, variant, cancel)
+                    .await?,
+            )),
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn read_attachment_image<R: Runtime>(
     webview: Webview<R>,
@@ -202,7 +231,7 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
         ),
     )
     .await
-    .map(tauri::ipc::Response::new);
+    .map(|(bytes, _)| tauri::ipc::Response::new(bytes));
     let mut resources = owner.open_resources()?;
     resources
         .take::<ImageOperation>(operation)
@@ -227,26 +256,40 @@ pub(super) async fn representation<R: Runtime>(
     sessions: &AccountSessions,
     request: &ImageRequest,
     cancel: &CancellationToken,
-) -> Result<Vec<u8>, ImageError> {
+) -> Result<
+    (
+        Vec<u8>,
+        Option<crate::sessions::image_delivery::ImageDelivery>,
+    ),
+    ImageError,
+> {
     if !is_mattermost_id(&request.file_id) {
         return Err(ImageError::Invalid);
     }
     if request.max_width <= 0 || request.max_height <= 0 {
         return Err(ImageError::Bounds);
     }
+    let access = http
+        .file_access(&request.file_id)
+        .ok_or(ImageError::Closed)?;
+    let initial = *access.borrow();
+    if initial.denied && matches!(request.access, Access::Cache) {
+        return Ok((Vec::new(), None));
+    }
     let cache = http.original_cache(sessions).await?;
-    let variant = request.variant.into();
-    let file = match request.access {
-        Access::Cache => {
-            cache
-                .open_display_representation(&request.file_id, variant)
-                .await?
+    let selected = request.open(http, &cache, cancel).await?;
+    let (file, delivery) = match selected {
+        Some((file, read)) => {
+            let _current = read.publication_guard().ok_or(ImageError::Closed)?;
+            (
+                Some(file),
+                Some(
+                    http.observe_file_image(&request.file_id)
+                        .ok_or(ImageError::Closed)?,
+                ),
+            )
         }
-        Access::Obtain => Some(
-            cache
-                .obtain_representation(&request.file_id, variant, cancel)
-                .await?,
-        ),
+        None => (None, None),
     };
     let width = request.max_width;
     let height = request.max_height;
@@ -269,7 +312,13 @@ pub(super) async fn representation<R: Runtime>(
     let _ = linux_tests::AFTER_DECODE.try_with(|action| action());
     // Check the exact durable history generation again, including replacement from a second process.
     cache.check_current_owner().await?;
-    Ok(bytes)
+    let observed = *access.borrow();
+    if observed.denied
+        || (matches!(request.access, Access::Cache) && observed.revision != initial.revision)
+    {
+        return Err(ImageError::Closed);
+    }
+    Ok((bytes, delivery))
 }
 
 #[cfg(all(test, target_os = "linux"))]

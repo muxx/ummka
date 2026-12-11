@@ -1,5 +1,5 @@
 //! Internal URLs are scoped to a WebView, a signed connection, and one grant.
-use super::image_resource_raster::{PictureInfo, Raster, RasterSource};
+use super::image_resource_raster::{ImageFailure, PictureInfo, Raster, RasterSource};
 use super::{
     exchange::{ExchangeError, Session},
     session,
@@ -60,6 +60,8 @@ enum Content {
 #[derive(Default, Serialize, Clone, Copy)]
 pub(crate) struct ImageResult {
     status: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    withdrawn: bool,
     picture: Option<PictureInfo>,
 }
 
@@ -73,6 +75,7 @@ impl ServedImage {
     fn record(
         &mut self,
         status: StatusCode,
+        withdrawn: bool,
         picture: Option<PictureInfo>,
         digest: Option<[u8; 32]>,
     ) -> Result<(), StatusCode> {
@@ -85,6 +88,7 @@ impl ServedImage {
         } else {
             self.result = ImageResult {
                 status: status.as_u16(),
+                withdrawn,
                 picture,
             };
             self.card_digest = digest;
@@ -100,6 +104,66 @@ struct Grant {
     result: Mutex<ServedImage>,
 }
 impl Resource for Grant {}
+
+struct FileSubscription(CancellationToken);
+impl Resource for FileSubscription {}
+impl Drop for FileSubscription {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+#[tauri::command]
+pub(crate) fn watch_file_image<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    file: String,
+    changes: tauri::ipc::Channel<crate::sessions::file_observations::FileAccess>,
+) -> Result<(ResourceId, crate::sessions::file_observations::FileAccess), ExchangeError> {
+    let owner = session(&webview, rid)?;
+    if !is_mattermost_id(&file) {
+        return Err(ExchangeError::InvalidExchangeState);
+    }
+    let mut access = owner
+        .http
+        .file_access(&file)
+        .ok_or(ExchangeError::UnknownConnection)?;
+    let initial = *access.borrow_and_update();
+    let lifetime = owner.lifetime.child_token();
+    let id = owner
+        .open_resources()?
+        .add(FileSubscription(lifetime.clone()));
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => break,
+                changed = access.changed() => {
+                    if changed.is_err() { break; }
+                    let update = *access.borrow_and_update();
+                    if changes.send(update).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    Ok((id, initial))
+}
+
+#[tauri::command]
+pub(crate) fn unwatch_file_image<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    subscription: ResourceId,
+) -> Result<(), ExchangeError> {
+    let owner = session(&webview, rid)?;
+    owner
+        .open_resources()?
+        .take::<FileSubscription>(subscription)
+        .map_err(|_| ExchangeError::UnknownExchange)?;
+    Ok(())
+}
 
 #[tauri::command]
 pub(crate) fn grant_image_source<R: Runtime>(
@@ -214,17 +278,24 @@ pub(crate) fn image_source_result<R: Runtime>(
 }
 
 #[cfg(any(test, target_os = "android"))]
-async fn before_deadline<T>(
+async fn before_deadline<T, E: From<StatusCode>>(
     deadline: tokio::time::Instant,
     cancel: &CancellationToken,
-    work: impl std::future::Future<Output = Result<T, StatusCode>>,
-) -> Result<T, StatusCode> {
+    work: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     tokio::time::timeout_at(deadline, work)
         .await
         .unwrap_or_else(|_| {
             cancel.cancel();
-            Err(StatusCode::GATEWAY_TIMEOUT)
+            Err(StatusCode::GATEWAY_TIMEOUT.into())
         })
+}
+
+fn attachment_withdrawn(error: Option<ImageFailure>, handoff: bool, denied: bool) -> bool {
+    match error {
+        Some(error) => error == ImageFailure::Withdrawn,
+        None => !handoff || denied,
+    }
 }
 
 pub(crate) fn serve<R: Runtime>(
@@ -256,10 +327,9 @@ pub(crate) fn serve<R: Runtime>(
         .inner()
         .clone();
     tauri::async_runtime::spawn(async move {
-        let file = match &grant.content {
-            Content::Raster(Raster::Attachment(request)) => {
-                owner.http.observe_file_image(&request.file_id)
-            }
+        let is_attachment = matches!(grant.content, Content::Raster(Raster::Attachment(_)));
+        let access = match &grant.content {
+            Content::Raster(Raster::Attachment(image)) => owner.http.file_access(&image.file_id),
             _ => None,
         };
         let request = grant.lifetime.child_token();
@@ -267,7 +337,8 @@ pub(crate) fn serve<R: Runtime>(
             match &grant.content {
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
-                    .map(|response| (response, None)),
+                    .map(|response| (response, None))
+                    .map_err(ImageFailure::from),
                 Content::Raster(raster) => {
                     raster.read(&app, &owner.http, &sessions, &request).await
                 }
@@ -277,7 +348,7 @@ pub(crate) fn serve<R: Runtime>(
         let work = before_deadline(deadline, &request, work);
         let response = tokio::select! {
             biased;
-            _ = grant.lifetime.cancelled() => Err(StatusCode::FORBIDDEN),
+            _ = grant.lifetime.cancelled() => Err(ImageFailure::Status(StatusCode::FORBIDDEN)),
             response = work => response,
         };
         // Hash card pixels off the window thread; other image sources have no card metadata.
@@ -287,25 +358,38 @@ pub(crate) fn serve<R: Runtime>(
         });
         let deliver = move || {
             let mut response = response;
-            let handoff = match (&file, &mut response) {
-                (Some(file), Ok((response, _))) => file.hold_response(response),
-                _ => None,
-            };
-            let withdrawn = file.is_some() && response.is_ok() && handoff.is_none();
+            let handoff = response.as_mut().ok().and_then(|(response, _)| {
+                let delivery = response
+                    .extensions_mut()
+                    .remove::<crate::sessions::image_delivery::ImageDelivery>()?;
+                delivery.hold_response(response)
+            });
+            let withdrawn = is_attachment && response.is_ok() && handoff.is_none();
+            let denied = access.as_ref().is_some_and(|state| state.borrow().denied);
+            // Record the result of this request before masking unavailable bytes at handoff.
+            let wait_for_recovery = is_attachment
+                && attachment_withdrawn(
+                    response.as_ref().err().copied(),
+                    handoff.is_some(),
+                    denied,
+                );
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
             let response = if withdrawn
+                || denied
                 || generation.is_none()
                 || live.is_err()
                 || grant.lifetime.is_cancelled()
             {
-                Err(StatusCode::FORBIDDEN)
+                Err(ImageFailure::Status(StatusCode::FORBIDDEN))
             } else {
                 response
             };
-            let (response, picture) = response.unwrap_or_else(|status| (failure(status), None));
+            let (response, picture) =
+                response.unwrap_or_else(|error| (failure(error.status()), None));
             let recorded = grant.result.lock().unwrap().record(
                 response.status(),
+                wait_for_recovery,
                 picture,
                 digest.filter(|_| picture.is_some()),
             );
@@ -548,15 +632,51 @@ mod tests {
     #[test]
     fn card_result_keeps_its_first_decoded_representation_across_refetches() {
         let mut served = ServedImage::default();
-        served.record(StatusCode::OK, None, Some([1; 32])).unwrap();
+        served
+            .record(StatusCode::OK, false, None, Some([1; 32]))
+            .unwrap();
         assert_eq!(
-            served.record(StatusCode::OK, None, Some([2; 32])),
+            served.record(StatusCode::OK, false, None, Some([2; 32])),
             Err(StatusCode::CONFLICT)
         );
-        served.record(StatusCode::BAD_GATEWAY, None, None).unwrap();
+        served
+            .record(StatusCode::BAD_GATEWAY, false, None, None)
+            .unwrap();
         assert_eq!(served.result.status, 200);
-        served.record(StatusCode::OK, None, Some([1; 32])).unwrap();
+        served
+            .record(StatusCode::OK, false, None, Some([1; 32]))
+            .unwrap();
     }
+    #[test]
+    fn attachment_result_distinguishes_a_withdrawn_frame_from_its_own_refusal() {
+        for (error, handoff, denied, expected) in [
+            (None, false, false, true),
+            (None, true, true, true),
+            (Some(ImageFailure::Withdrawn), false, true, true),
+            (Some(StatusCode::GONE.into()), false, true, false),
+            (Some(StatusCode::FORBIDDEN.into()), false, true, false),
+            (Some(StatusCode::UNAUTHORIZED.into()), false, true, false),
+            (None, true, false, false),
+        ] {
+            let withdrawn = attachment_withdrawn(error, handoff, denied);
+            assert_eq!(withdrawn, expected);
+            let mut served = ServedImage::default();
+            served
+                .record(
+                    error.map_or(StatusCode::OK, ImageFailure::status),
+                    withdrawn,
+                    None,
+                    None,
+                )
+                .unwrap();
+            let wire = serde_json::to_value(served.result).unwrap();
+            assert_eq!(
+                wire.get("withdrawn"),
+                expected.then_some(&serde_json::Value::Bool(true))
+            );
+        }
+    }
+
     #[tokio::test]
     async fn stalled_request_releases_its_turn_and_leaves_the_grant_retryable() {
         let grant = CancellationToken::new();

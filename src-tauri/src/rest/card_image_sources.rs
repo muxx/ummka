@@ -273,7 +273,7 @@ impl CardImageObservation {
             let result = self
                 .window
                 .connection
-                .read_selected_image(&source.url, anonymous, cache)
+                .read_selected_image(&self.window.history, &source.url, anonymous, cache)
                 .await;
             self.confirmed_current().await?;
             result.map(Some)

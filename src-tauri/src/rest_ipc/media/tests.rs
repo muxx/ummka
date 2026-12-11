@@ -289,6 +289,112 @@ async fn desktop_export_rechecks_the_message_before_publishing_the_original() {
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
+    use crate::{
+        rest::file_transfer::FileRepresentation::Thumbnail,
+        rest_ipc::file_export::{self, SaveResult, Source},
+    };
+    use std::io::Read;
+    for (open_views, thumbnail) in [(0, ""), (2, "fresh thumbnail"), (1, "")] {
+        let (f, server) = network_fixture().await;
+        f.observe_post(1, true).await;
+        let owner = session(&f.view(), f.rid).unwrap();
+        let http = &owner.http;
+        let second = http.for_login_work().unwrap();
+        let cache = second
+            .original_cache(&f.window.state::<AccountSessions>())
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        drop(
+            http.begin_file_read(FILE, &cancel)
+                .await
+                .unwrap()
+                .refuse()
+                .unwrap(),
+        );
+        let mut views = (0..open_views)
+            .map(|_| second.file_access(FILE).unwrap())
+            .collect::<Vec<_>>();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("photo.jpg");
+        let operation =
+            file_export::prepare_file_export(f.view(), f.rid, FILE.into(), Some(POST.into()))
+                .unwrap()
+                .unwrap();
+        let save = file_export::save_to(f.view(), f.rid, operation, Source::Server, true, &path);
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let (result, ()) = tokio::join!(save, async {
+                respond(&mut server.original_request().await, "exported original").await;
+            });
+            assert!(matches!(result, Ok(SaveResult::Saved)));
+            assert_eq!(std::fs::read(&path).unwrap(), b"exported original");
+            assert!(cache.open(FILE).await.unwrap().is_none());
+            if !views.is_empty() {
+                assert!(views.iter().all(|view| view.borrow().denied));
+                let mut stream = server.request(&format!("files/{FILE}/thumbnail")).await;
+                close_rest_connection(f.view(), f.rid).unwrap();
+                respond(&mut stream, thumbnail).await;
+                if !thumbnail.is_empty() {
+                    for view in &mut views {
+                        view.wait_for(|state| state.ready == Some(Thumbnail))
+                            .await
+                            .unwrap();
+                    }
+                    let mut bytes = String::new();
+                    cache
+                        .open_representation(FILE, Thumbnail)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .read_to_string(&mut bytes)
+                        .unwrap();
+                    assert_eq!(bytes, thumbnail);
+                }
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), server.listener.accept())
+                    .await
+                    .is_err()
+            );
+            if !thumbnail.is_empty() {
+                // A new online gallery asks for the preview even within the same login.
+                drop(views);
+                let request: crate::rest_ipc::image_pixels::ImageRequest =
+                    serde_json::from_value(json!({
+                        "fileId": FILE, "variant": "preview", "access": "obtain",
+                        "maxWidth": 640, "maxHeight": 480,
+                    }))
+                    .unwrap();
+                let (selected, ()) = tokio::join!(request.open(&second, &cache, &cancel), async {
+                    respond(
+                        &mut server.request(&format!("files/{FILE}/preview")).await,
+                        "detailed preview",
+                    )
+                    .await;
+                });
+                let (mut preview, _) = selected.unwrap().unwrap();
+                let mut bytes = String::new();
+                preview.read_to_string(&mut bytes).unwrap();
+                assert_eq!(bytes, "detailed preview");
+            }
+            if thumbnail.is_empty() {
+                assert!(
+                    cache
+                        .open_representation(FILE, Thumbnail)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
 struct Server {
     listener: TcpListener,
     tls: tokio_rustls::TlsAcceptor,
@@ -399,6 +505,202 @@ impl Server {
         )
         .await;
         self.request(&format!("files/{FILE}")).await
+    }
+}
+
+#[tokio::test]
+async fn queued_preview_readers_receive_confirmed_bytes_and_an_empty_thumbnail_leaves_them_available()
+ {
+    use crate::rest::file_transfer::FileRepresentation::{Preview, Thumbnail};
+    use std::io::Read;
+    let (f, server) = network_fixture().await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let cache = owner
+        .http
+        .original_cache(&f.window.state::<AccountSessions>())
+        .await
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let view = owner.http.file_access(FILE).unwrap();
+    drop(
+        owner
+            .http
+            .begin_file_read(FILE, &cancel)
+            .await
+            .unwrap()
+            .refuse()
+            .unwrap(),
+    );
+    let read = || async {
+        let (mut file, receipt) = cache
+            .obtain_image_read(FILE, Preview, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(view.borrow().ready, Some(Preview));
+        assert!(receipt.publication_guard().is_some());
+        let mut bytes = String::new();
+        file.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, "shared preview");
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(read(), read(), async {
+            respond(
+                &mut server.request(&format!("files/{FILE}/preview")).await,
+                "shared preview",
+            )
+            .await;
+        });
+        let (empty, ()) = tokio::join!(
+            cache.obtain_representation(FILE, Thumbnail, &cancel),
+            async {
+                respond(
+                    &mut server.request(&format!("files/{FILE}/thumbnail")).await,
+                    "",
+                )
+                .await;
+            }
+        );
+        assert_eq!(empty.unwrap().metadata().unwrap().len(), 0);
+        assert!(
+            cache
+                .open_representation(FILE, Thumbnail)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut displayed = cache
+            .open_display_representation(FILE, Thumbnail)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut bytes = String::new();
+        displayed.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, "shared preview");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn offline_preview_uses_the_retained_thumbnail_after_original_eviction() {
+    use crate::rest::file_transfer::FileRepresentation::{Original, Preview, Thumbnail};
+    use std::io::Read;
+    let (f, server) = network_fixture().await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let accounts = f.window.state::<AccountSessions>();
+    let cache = owner.http.original_cache(&accounts).await.unwrap();
+    let cancel = CancellationToken::new();
+    let observation = owner.http.file_access(FILE).unwrap();
+    drop(
+        owner
+            .http
+            .begin_file_read(FILE, &cancel)
+            .await
+            .unwrap()
+            .refuse()
+            .unwrap(),
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (original, ()) = tokio::join!(cache.obtain(FILE, &cancel), async {
+            respond(&mut server.original_request().await, "original photo").await;
+        });
+        drop(original.unwrap());
+        let (thumbnail, ()) = tokio::join!(
+            cache.obtain_representation(FILE, Thumbnail, &cancel),
+            async {
+                respond(
+                    &mut server.request(&format!("files/{FILE}/thumbnail")).await,
+                    "small photo",
+                )
+                .await;
+            }
+        );
+        drop(thumbnail.unwrap());
+        assert_eq!(observation.borrow().ready, Some(Original));
+        owner
+            .http
+            .open_history(&accounts)
+            .await
+            .unwrap()
+            .evict_original_for_check(FILE)
+            .unwrap();
+        let mut file = cache
+            .open_display_representation(FILE, Preview)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut bytes = String::new();
+        file.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, "small photo");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn waiting_attachment_views_share_the_signed_card_rendition() {
+    use crate::rest::{
+        card_image_sources::{CardImagePlace, CardImageRole},
+        file_transfer::FileRepresentation::{Preview, Thumbnail},
+    };
+    use std::io::Read;
+    let png = include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/wide.png");
+    for (count, variant, suffix) in [
+        (2, Preview, "preview"),
+        (2, Thumbnail, "thumbnail"),
+        (0, Preview, "preview"),
+    ] {
+        let (f, server) = network_fixture().await;
+        f.observe_post(1, false).await;
+        let owner = session(&f.view(), f.rid).unwrap();
+        let http = &owner.http;
+        let accounts = f.window.state::<AccountSessions>();
+        let cache = http.original_cache(&accounts).await.unwrap();
+        let window = http
+            .card_image_window(&accounts, CHANNEL, POST)
+            .await
+            .unwrap();
+        let card = window.observe(101).unwrap();
+        let cancel = CancellationToken::new();
+        drop(
+            http.begin_file_read(FILE, &cancel)
+                .await
+                .unwrap()
+                .refuse()
+                .unwrap(),
+        );
+        let mut views = (0..count)
+            .map(|_| http.file_access(FILE).unwrap())
+            .collect::<Vec<_>>();
+        let route = format!("files/{FILE}/{suffix}");
+        let post = json!({
+            "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
+            "props": {"attachments": [{"image_url": format!("/api/v4/{route}")}]},
+            "metadata": {"embeds": [{"type":"message_attachment"}]}
+        })
+        .to_string();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let (image, ()) = tokio::join!(card.deliver(CardImagePlace { card:0, role:CardImageRole::Image }, &cancel), async {
+                respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
+                let mut stream = server.request(&route).await;
+                stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).as_bytes()).await.unwrap();
+                stream.write_all(png).await.unwrap();
+                stream.shutdown().await.unwrap();
+            });
+            assert_eq!(image.unwrap().as_deref(), Some(png.as_slice()));
+            for view in &mut views {
+                view.wait_for(|state| !state.denied && state.ready == Some(variant)).await.unwrap();
+            }
+            if count > 0 {
+                let mut bytes = Vec::new();
+                cache.open_representation(FILE, variant).await.unwrap().unwrap().read_to_end(&mut bytes).unwrap();
+                assert_eq!(bytes, png);
+            } else {
+                assert!(cache.open_representation(FILE, variant).await.unwrap().is_none());
+            }
+            assert!(cache.open(FILE).await.unwrap().is_none());
+            assert!(tokio::time::timeout(Duration::from_millis(100), server.listener.accept()).await.is_err());
+        }).await.unwrap();
     }
 }
 
