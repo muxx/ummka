@@ -6849,8 +6849,13 @@ export function ChannelsWorkspace({
               edgeReads={timeline.edges}
               onReadEdge={timeline.loadEdge}
               address={
-                !linkPlacement && timeline.focus && !timeline.focus.focusedReply
-                  ? timeline.focus
+                !linkPlacement &&
+                timeline.focus &&
+                timeline.focus.detachedRootAt === undefined
+                  ? {
+                      ...timeline.focus,
+                      threadContext: Boolean(timeline.focus.focusedReply),
+                    }
                   : undefined
               }
               onOpenThread={(post) => {

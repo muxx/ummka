@@ -2241,7 +2241,9 @@ test("jumps to the prefetched channel end using only the cache", async () => {
       await channel.result.current.loadLatest(new AbortController().signal),
     ).toBe(posts.at(-1)?.id);
   });
-  expect(channel.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(channel.result.current.page?.posts).toEqual(
+    posts.slice(-60).reverse(),
+  );
   expect(channel.result.current.page?.gapsBefore).toBeUndefined();
   expect(
     native.refreshChannelHistory.mock.calls.map(([query]) => query.kind),
@@ -2249,22 +2251,23 @@ test("jumps to the prefetched channel end using only the cache", async () => {
 });
 
 test("jumps to the newest saved row offline without claiming the server end", async () => {
-  const { native, posts, visit, save } = catchUpHistory(127);
-  save(72);
+  const { native, posts, visit, save } = catchUpHistory(9_000);
+  const saved = 8_703;
+  save(saved);
   const channel = open(native, { visit, online: false, visible: true });
   await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
   expect(channel.result.current.savedNewerEdge).toBe(true);
   await act(async () => {
     expect(
       await channel.result.current.loadLatest(new AbortController().signal),
-    ).toBe(posts[71].id);
+    ).toBe(posts[saved - 1].id);
   });
   expect(channel.result.current.page?.posts).toEqual(
-    posts.slice(0, 72).reverse(),
+    posts.slice(saved - 60, saved).reverse(),
   );
   expect(channel.result.current.page?.newer).toEqual({
     kind: "more",
-    postId: posts[72].id,
+    postId: posts[saved].id,
   });
   await waitFor(() => expect(channel.result.current.savedNewer).toBe(false));
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
@@ -2303,9 +2306,39 @@ test("the saved jump can reach a newer historical SQLite block while offline wit
       await channel.result.current.loadLatest(new AbortController().signal),
     ).toBe(newer.id);
   });
-  expect(channel.result.current.page).toEqual(combined);
+  expect(channel.result.current.page).toEqual(latest);
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
+
+test.each(["cutoff", "body", "unavailable"] as const)(
+  "a %s restriction retires a linked thread after jumping away from its root",
+  async (kind) => {
+    const native = account();
+    const linked = { ...reply, createAt: 150 };
+    const last = { ...newer, createAt: 200 };
+    native.readChannelWindow.mockImplementation(async (q) =>
+      q.kind === "latest" ? end(last) : page(root),
+    );
+    const view = open(native, { request: focus(linked) });
+    await waitFor(() =>
+      expect(view.result.current.focus?.focusedReply).toBe(linked),
+    );
+    await act(async () => {
+      await view.result.current.loadLatest(new AbortController().signal);
+    });
+    expect(view.result.current.page?.posts).toEqual([last]);
+    expect(view.result.current.focus?.focusedReply).toBe(linked);
+    act(() =>
+      view.result.current.restrictHistory(
+        kind === "cutoff"
+          ? { kind, time: root.createAt }
+          : { kind, postId: root.id },
+      ),
+    );
+    expect(view.result.current.focus).toBeNull();
+    expect(view.result.current.page?.posts).toEqual([last]);
+  },
+);
 
 test("cancelling a latest jump applies a committed edit without landing at the end", async () => {
   const native = account();
@@ -2377,7 +2410,7 @@ test.each(["arrives", "cancelled", "refused"] as const)(
       expect(await jumped).toBe(outcome === "arrives" ? newer.id : null);
     });
     expect(channel.result.current.page).toEqual(
-      outcome === "arrives" ? combined : previous,
+      outcome === "arrives" ? latest : previous,
     );
   },
 );

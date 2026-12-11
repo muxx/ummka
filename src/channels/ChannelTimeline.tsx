@@ -5,7 +5,6 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -139,7 +138,7 @@ export type TimelineProps = {
   onOpenThread?: (post: LocalPost) => void;
   openThreadPostId?: string;
   collapsedThreads?: boolean;
-  address?: { requestId: number; anchorId: string };
+  address?: { requestId: number; anchorId: string; threadContext?: boolean };
   restoredPosition?: { requestId: number; place: TimelinePlace };
   edgeReads?: TimelineEdgeReads;
   onReadEdge?: (direction: TimelineDirection, postId: string) => void;
@@ -305,27 +304,31 @@ class TimelineScroller extends Component<ScrollProps> {
     this.clearArrival?.();
     this.clearArrival = undefined;
   }
-  focusPost(id: string) {
+  positionPost(id: string, threadContext = false) {
     this.cancelArrival();
     const pane = this.pane.current,
       row = pane?.querySelector<HTMLElement>(
         `[data-post-id="${CSS.escape(id)}"]`,
       );
     if (!pane || !row) return false;
+    const frame = this.frame.current;
+    if (frame) this.fitPane(pane, frame.getBoundingClientRect());
     this.lastCorrection = undefined;
     this.followedEndAt = undefined;
-    (row.closest<HTMLElement>("article[data-post-id]") ?? row).focus({
-      preventScroll: true,
-    });
+    if (!threadContext)
+      (row.closest<HTMLElement>("article[data-post-id]") ?? row).focus({
+        preventScroll: true,
+      });
     const bounds = row.getBoundingClientRect();
+    const viewport = pane.getBoundingClientRect();
+    const offset =
+      bounds.top - viewport.top - (viewport.height - bounds.height) / 2;
     setTimelineScrollTop(
       pane,
-      pane.scrollTop +
-        bounds.top -
-        pane.getBoundingClientRect().top -
-        (pane.clientHeight - bounds.height) / 2,
+      pane.scrollTop + offset / (pane.currentCSSZoom ?? 1),
     );
-    this.clearArrival = showPostArrival(row);
+    this.rememberReading(pane);
+    if (!threadContext) this.clearArrival = showPostArrival(row);
     return true;
   }
   scrollToUnread(id: string) {
@@ -998,7 +1001,7 @@ export function ChannelTimeline({
     unread: LiveUnread;
     fresh: ReturnType<LiveUnread["getSnapshot"]>["fresh"];
   }>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!address) {
       positioned.current = null;
       scroller.current?.cancelArrival();
@@ -1007,10 +1010,11 @@ export function ChannelTimeline({
     if (
       positioned.current !== address.requestId &&
       page &&
-      scroller.current?.focusPost(address.anchorId)
+      visible &&
+      scroller.current?.positionPost(address.anchorId, address.threadContext)
     )
       positioned.current = address.requestId;
-  }, [address, page]);
+  }, [address, page, visible]);
   const text = copy[locale];
   const time = useTimelinePostFormat(locale, timeZone);
   const limited = Boolean(
@@ -1265,7 +1269,9 @@ export function ChannelTimeline({
                 eventGroup={group}
                 continuation={continuation}
                 hasContinuation={hasContinuation}
-                addressed={address?.anchorId === post.id}
+                addressed={
+                  !address?.threadContext && address?.anchorId === post.id
+                }
                 focusable
                 locale={locale}
                 author={author}
