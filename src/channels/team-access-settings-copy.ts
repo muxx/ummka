@@ -1,6 +1,6 @@
 export const teamAccessSettingsCopy = {
   en: {
-    heading: "Team access",
+    heading: "Membership",
     open: "Allow open membership",
     linkWarning: "Turning off open membership invalidates the previous link.",
     domains: "Allowed email domains",
@@ -12,7 +12,7 @@ export const teamAccessSettingsCopy = {
     group: "Team membership is synced with linked groups.",
     policy:
       "Change open membership for teams with an access policy in Mattermost Web.",
-    save: "Save access",
+    save: "Save",
     check: "Check",
     retry: "Retry",
     reading: "Reading access settings…",
@@ -28,7 +28,7 @@ export const teamAccessSettingsCopy = {
     offline: "Connect to the internet to edit team access.",
   },
   ru: {
-    heading: "Доступ команды",
+    heading: "Вступление",
     open: "Разрешить открытое вступление",
     linkWarning: "При закрытии вступления прежняя ссылка перестанет работать.",
     domains: "Разрешённые домены почты",
@@ -39,7 +39,7 @@ export const teamAccessSettingsCopy = {
     group: "Состав команды синхронизируется со связанными группами.",
     policy:
       "Изменить открытость команды с политикой доступа можно в веб-версии Mattermost.",
-    save: "Сохранить доступ",
+    save: "Сохранить",
     check: "Проверить",
     retry: "Повторить",
     reading: "Читаем настройки доступа…",

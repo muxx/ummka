@@ -5457,14 +5457,14 @@ test.skipIf(!isAndroid)(
     const initial = await teamSettings();
     fireEvent.click(initial.getByRole("button", { name: "Choose image" }));
     await initial.findByRole("button", { name: "Check" });
-    fireEvent.click(initial.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(initial.getByRole("button", { name: "Close" }));
     await switchSaved(nested);
     expect(first.close).toHaveBeenCalledOnce();
     const different = await teamSettings();
     expect(
       different.getByRole("button", { name: "Choose image" }),
     ).toBeTruthy();
-    fireEvent.click(different.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(different.getByRole("button", { name: "Close" }));
     await switchSaved(base);
     const resumed = await teamSettings();
     fireEvent.click(await resumed.findByRole("button", { name: "Check" }));

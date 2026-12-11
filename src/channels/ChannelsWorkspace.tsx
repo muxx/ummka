@@ -7110,6 +7110,7 @@ export function ChannelsWorkspace({
           teamId={team.id}
           menuName={teamName}
           allowed={canEditTeamProfile}
+          compact={compact || isMobile}
           language={language}
           online={online}
           icon={{

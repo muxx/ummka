@@ -259,6 +259,7 @@ export default function WorkspaceSettings({
         {(!compact || !active) && (
           <nav
             ref={nav}
+            className="settings-navigation"
             aria-label={text.title}
             {...(compact
               ? {}

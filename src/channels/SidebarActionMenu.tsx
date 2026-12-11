@@ -28,6 +28,7 @@ const paths = {
     "M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z M7 20h10 M9 16v4 M15 16v4",
 
   ...channelKindIconPaths,
+  info: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0m9-4h.01M11 12h1v4h1",
   user: "M8 8a4 4 0 1 0 8 0a4 4 0 0 0 -8 0 M4 21a8 8 0 0 1 16 0",
   presence: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M8 12l3 3 5-6",
   bell: "M5 16h14l-2-4V9a5 5 0 0 0-10 0v3Zm5 3a2 2 0 0 0 4 0",
