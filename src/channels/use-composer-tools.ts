@@ -50,7 +50,7 @@ export function useComposerTools({
   attach,
   unreadable,
   field,
-  lastSubmission,
+  pendingInput,
   message,
   change,
   emojiAccount,
@@ -65,7 +65,7 @@ export function useComposerTools({
   attach: (images: File[]) => void;
   unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
-  lastSubmission?: () => string | null;
+  pendingInput?: () => AbortSignal;
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
@@ -86,10 +86,7 @@ export function useComposerTools({
     formattingBusy ||
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
-  const [clipboardReads, setClipboardReads] = useState({
-    submission: lastSubmission?.(),
-    count: 0,
-  });
+  const [clipboardReads, setClipboardReads] = useState(0);
   const pasteHandlers = useRef({ attach, unreadable });
   useLayoutEffect(() => {
     pasteHandlers.current = { attach, unreadable };
@@ -260,19 +257,31 @@ export function useComposerTools({
       event.preventDefault();
       const original = input.value;
       const [start, end] = readSelection(input);
-      const submission = lastSubmission?.();
-      const receiver = input.closest("form, .draft-wrap");
+      const receiver = input.closest<HTMLElement>("form, .draft-wrap") ?? input;
+      const read = new AbortController();
+      const signal = pendingInput
+        ? AbortSignal.any([read.signal, pendingInput()])
+        : read.signal;
+      receiver.addEventListener(
+        "focusout",
+        (event) => {
+          const next = event.relatedTarget;
+          if (!(next instanceof Node) || !receiver.contains(next)) read.abort();
+        },
+        { signal },
+      );
+      setClipboardReads((count) => count + 1);
+      signal.addEventListener(
+        "abort",
+        () => setClipboardReads((count) => count - 1),
+        { once: true },
+      );
       const current = () =>
+        !signal.aborted &&
         field.current === input &&
-        lastSubmission?.() === submission &&
-        (document.activeElement === input ||
-          receiver?.contains(document.activeElement)) &&
+        receiver.contains(document.activeElement) &&
         !input.disabled &&
         !input.readOnly;
-      setClipboardReads((reads) => ({
-        submission,
-        count: reads.submission === submission ? reads.count + 1 : 1,
-      }));
       void readClipboardPaste()
         .then(
           (data) => {
@@ -295,13 +304,7 @@ export function useComposerTools({
             if (current()) pasteHandlers.current.unreadable();
           },
         )
-        .finally(() =>
-          setClipboardReads((reads) =>
-            reads.submission === submission
-              ? { submission, count: reads.count - 1 }
-              : reads,
-          ),
-        );
+        .finally(() => read.abort());
       return;
     }
     if (
@@ -415,9 +418,7 @@ export function useComposerTools({
     }
   }
   return {
-    readingPaste:
-      clipboardReads.submission === lastSubmission?.() &&
-      clipboardReads.count > 0,
+    readingPaste: clipboardReads > 0,
     paste,
     endPlainPaste: () => {
       plainPaste.current = false;

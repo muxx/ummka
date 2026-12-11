@@ -15,6 +15,7 @@ test.each([
   "move caret",
   "focus Save",
   "focus another editor",
+  "switch and return",
   "close edit",
   "text after Tab",
 ])(
@@ -75,8 +76,15 @@ test.each([
         second.focus();
       } else if (action === "focus Save" || action === "text after Tab") {
         save.focus();
-      } else if (action === "focus another editor") {
-        second.focus();
+      } else if (
+        action === "focus another editor" ||
+        action === "switch and return"
+      ) {
+        act(() => {
+          second.focus();
+        });
+        expect(result.current.readingPaste).toBe(false);
+        if (action === "switch and return") first.focus();
       } else if (action === "close edit") {
         form.remove();
       } else {

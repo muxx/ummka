@@ -199,7 +199,7 @@ const field = () =>
     name: "Написать сообщение…",
   });
 
-test.each(["same draft", "sent in another window"])(
+test.each(["same draft", "sent in another window", "next draft already saved"])(
   "Enter waits for Linux paste and attaches only to the same draft: %s",
   async (scenario) => {
     const linux = vi
@@ -248,14 +248,16 @@ test.each(["same draft", "sent in another window"])(
         name: "Отправить сообщение",
       });
       expect(send.disabled).toBe(true);
-      if (scenario === "sent in another window") {
+      if (scenario !== "same draft") {
+        const nextMessage =
+          scenario === "next draft already saved" ? "Already saved" : "";
         rows.set("A/", {
-          message: "",
-          revision: "sent",
-          clearedBySubmission: true,
+          message: nextMessage,
+          revision: "another-window",
+          clearedBySubmission: !nextMessage,
         });
         fireEvent(window, new Event("focus"));
-        await waitFor(() => expect(message.value).toBe(""));
+        await waitFor(() => expect(message.value).toBe(nextMessage));
         fireEvent.change(message, { target: { value: "Next draft" } });
         await waitFor(() => expect(send.disabled).toBe(false));
       }

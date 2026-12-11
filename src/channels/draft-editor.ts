@@ -47,7 +47,11 @@ export async function openDraftEditor(
     error: null,
   };
   let editGeneration = 0;
-  let lastSubmission = stored.clearedBySubmission ? stored.revision : null;
+  let pendingInput = new AbortController();
+  function replaceDraft() {
+    pendingInput.abort();
+    pendingInput = new AbortController();
+  }
   const listeners = new Set<() => void>();
   // An IPC failure can hide a committed SQLite write. Only a subsequent device result settles it.
   let writeUnconfirmed = false;
@@ -62,7 +66,6 @@ export async function openDraftEditor(
     | undefined;
 
   function publish(next: EditorState) {
-    if (next.stored.clearedBySubmission) lastSubmission = next.stored.revision;
     if (next.message !== state.message || (next.conflict && !state.conflict))
       editGeneration++;
     if (next.recalled !== next.message || next.conflict) delete next.recalled;
@@ -97,6 +100,7 @@ export async function openDraftEditor(
       writeUnconfirmed = false;
       if (result.kind === "saved" && active?.kind === "write")
         active.savedDraft = result.draft;
+      if (result.kind === "conflict") replaceDraft();
       const conflict =
         result.kind === "conflict" && state.message !== result.draft.message;
       if (conflict) unschedule();
@@ -185,6 +189,8 @@ export async function openDraftEditor(
       }
       return;
     }
+    // A refresh can skip the cleared revision if another window has already typed again.
+    replaceDraft();
     unschedule();
     const conflict = !clean && latest.message !== state.message;
     publish({
@@ -366,6 +372,7 @@ export async function openDraftEditor(
             : await storage.submitDraft({ ...key, revision });
         if (result.kind === "unchanged") return result;
         if (result.kind === "offline") return result;
+        replaceDraft();
         const typed = state.message !== intended;
         const conflict =
           result.kind === "notStaged" &&
@@ -420,7 +427,7 @@ export async function openDraftEditor(
 
   return {
     location: key,
-    lastSubmission: () => lastSubmission,
+    pendingInput: () => pendingInput.signal,
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
