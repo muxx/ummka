@@ -420,6 +420,16 @@ switch (ARGV[1]) {
         Gio.SubprocessFlags.NONE,
       ).wait_check(null);
     run("type", "Keep this draft");
+    const other =
+      thread &&
+      waitFor(
+        (node) =>
+          node.get_name().startsWith("Message #") &&
+          node.get_state_set().contains(Atspi.StateType.EDITABLE),
+        "the neighboring channel editor",
+      );
+    if (other && !other.grab_focus())
+      throw new Error("Cannot focus the neighboring editor");
     const directory = GLib.dir_make_tmp("ummka-file-drop-XXXXXX");
     const names = thread ? ["reply.txt"] : ["first photo.txt", "фото.txt"];
     const paths = names.map((name) => `${directory}/${name}`);
@@ -470,8 +480,36 @@ switch (ARGV[1]) {
         "mouseup",
         "1",
       );
-      for (const name of names)
+      for (const name of names) {
+        const remove = (node) =>
+          node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name() === `Remove ${name}`;
         control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`);
+        if (other) {
+          // The two composers live in separate subtrees below their common ancestor.
+          const pane = (input, sibling) => {
+            let subtree = input;
+            while (
+              subtree.get_parent() &&
+              !find(subtree.get_parent(), (node) => node === sibling)
+            ) {
+              subtree = subtree.get_parent();
+            }
+            return subtree;
+          };
+          if (
+            !find(pane(field, other), remove) ||
+            find(pane(other, field), remove)
+          )
+            throw new Error(`${name} must belong only to the thread composer`);
+        }
+      }
+      waitFor(
+        (node) =>
+          node === field &&
+          node.get_state_set().contains(Atspi.StateType.FOCUSED),
+        "focus in the receiving editor",
+      );
       if (
         Atspi.Text.prototype.get_text.call(field, 0, -1) !== "Keep this draft"
       )
