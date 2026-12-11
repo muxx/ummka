@@ -18,6 +18,8 @@ test.each([
   "switch and return",
   "close edit",
   "text after Tab",
+  "unmount during staging",
+  "HTML table",
 ])(
   "settles a delayed image against the current composer and policy: %s",
   async (action) => {
@@ -33,7 +35,7 @@ test.each([
       const field = { current: first };
       const initialAttach = vi.fn();
       const latestAttach = vi.fn();
-      const { result, rerender } = renderHook(
+      const { result, rerender, unmount } = renderHook(
         ({ attach }) =>
           useComposerTools({
             field,
@@ -54,6 +56,47 @@ test.each([
           }),
         { initialProps: { attach: initialAttach } },
       );
+      if (action === "HTML table") {
+        const insert = vi.fn(() => true);
+        const previous = Object.getOwnPropertyDescriptor(
+          document,
+          "execCommand",
+        );
+        Object.defineProperty(document, "execCommand", {
+          configurable: true,
+          value: insert,
+        });
+        try {
+          const preventDefault = vi.fn();
+          act(() =>
+            result.current.paste({
+              currentTarget: first,
+              nativeEvent: { isTrusted: true },
+              clipboardData: {
+                types: ["text/html"],
+                files: [],
+                getData: (type: string) =>
+                  type === "text/html"
+                    ? "<table><tr><th>Month</th></tr><tr><td>June</td></tr></table>"
+                    : "",
+              },
+              preventDefault,
+            } as unknown as ClipboardEvent<HTMLTextAreaElement>),
+          );
+          expect(insert).toHaveBeenCalledWith(
+            "insertText",
+            false,
+            "| Month |\n| --- |\n| June |",
+          );
+          expect(preventDefault).toHaveBeenCalledOnce();
+          expect(readClipboardPaste).not.toHaveBeenCalled();
+        } finally {
+          if (previous)
+            Object.defineProperty(document, "execCommand", previous);
+          else Reflect.deleteProperty(document, "execCommand");
+        }
+        return;
+      }
       type ClipboardResult = Awaited<ReturnType<typeof readClipboardPaste>>;
       let deliver!: (data: ClipboardResult) => void;
       const pending = new Promise<ClipboardResult>((resolve) => {
@@ -95,6 +138,15 @@ test.each([
         first.setSelectionRange(2, 5);
       }
       const getData = vi.fn(() => "sample");
+      let finishStaging: (() => void) | undefined;
+      if (action === "unmount during staging") {
+        latestAttach.mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              finishStaging = resolve;
+            }),
+        );
+      }
       await act(async () => {
         deliver(
           action === "text after Tab"
@@ -105,6 +157,15 @@ test.each([
         );
         await pending;
       });
+      if (action === "unmount during staging") {
+        expect(latestAttach).toHaveBeenCalledOnce();
+        const signal = latestAttach.mock.calls[0][1] as AbortSignal;
+        expect(signal.aborted).toBe(false);
+        unmount();
+        expect(signal.aborted).toBe(true);
+        await act(async () => finishStaging?.());
+        return;
+      }
       expect(result.current.readingPaste).toBe(false);
       expect(initialAttach).not.toHaveBeenCalled();
       expect(getData).not.toHaveBeenCalled();

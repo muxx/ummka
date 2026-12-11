@@ -87,6 +87,12 @@ export function useComposerTools({
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
   const [clipboardReads, setClipboardReads] = useState(0);
+  const pasteLifetime = useRef(new AbortController());
+  useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    pasteLifetime.current = lifetime;
+    return () => lifetime.abort();
+  }, []);
   const pasteHandlers = useRef({ attach, unreadable });
   useLayoutEffect(() => {
     pasteHandlers.current = { attach, unreadable };
@@ -256,6 +262,19 @@ export function useComposerTools({
             file.type.startsWith("image/"),
           )))
     ) {
+      if (event.clipboardData.types.includes("text/html")) {
+        const table = composerPasteText(
+          event.clipboardData,
+          input.value,
+          input.selectionStart,
+          input.selectionEnd,
+        );
+        if (table !== undefined) {
+          if (document.execCommand("insertText", false, table))
+            event.preventDefault();
+          return;
+        }
+      }
       // WebKitGTK exposes image clipboard items during the user's paste command.
       // Its textarea event can be empty even when the clipboard also contains text.
       event.preventDefault();
@@ -263,9 +282,9 @@ export function useComposerTools({
       const [start, end] = readSelection(input);
       const receiver = input.closest<HTMLElement>("form, .draft-wrap") ?? input;
       const read = new AbortController();
-      const signal = draft
-        ? AbortSignal.any([read.signal, draft.pendingInput()])
-        : read.signal;
+      const signals = [read.signal, pasteLifetime.current.signal];
+      if (draft) signals.push(draft.pendingInput());
+      const signal = AbortSignal.any(signals);
       receiver.addEventListener(
         "focusout",
         (event) => {
