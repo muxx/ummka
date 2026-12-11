@@ -156,6 +156,15 @@ for stage in $PREVIEW_STAGES; do
         wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_DOCUMENT_POST" &
     elif [ "$stage" = video ]; then
+        # A manual HTTP proxy with no exceptions would receive localhost traffic from a default WebView.
+        export XDG_CURRENT_DESKTOP=GNOME GIO_USE_PROXY_RESOLVER=gnome GSETTINGS_BACKEND=keyfile
+        gsettings set org.gnome.system.proxy.http host lan
+        gsettings set org.gnome.system.proxy.http port 18080
+        gsettings set org.gnome.system.proxy use-same-proxy false
+        gsettings set org.gnome.system.proxy ignore-hosts "[]"
+        gsettings set org.gnome.system.proxy mode manual
+        gjs -c 'const proxy = imports.gi.Gio.ProxyResolver.get_default().lookup("http://127.0.0.1:12345/", null); if (proxy[0] !== "http://lan:18080") throw Error("Manual HTTP proxy is inactive");'
+        test "$(curl --noproxy "" --proxy http://lan:18080 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/test-proxy)" = 502
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_VIDEO_POST" &
     elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
@@ -258,7 +267,10 @@ for name in quarter.csv guide.md; do
     docker cp "$desktop:/tmp/saved-$name" "$fixture/saved-$name"
     cmp "$documents/$name" "$fixture/saved-$name"
 done
-run_stages video photo-gallery pdf-card
+run_stages video
+# Only the explicit control request reached the proxy during playback and seeking.
+test "$(cat "$fixture/gate/media-proxy.log")" = 502
+run_stages photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline
