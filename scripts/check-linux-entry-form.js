@@ -479,8 +479,20 @@ switch (ARGV[1]) {
     ).wait_check(null);
     frame(2);
     control(Atspi.Role.PUSH_BUTTON, "Play");
-    control(Atspi.Role.PUSH_BUTTON, "Next file").do_action(0);
-    control(Atspi.Role.PUSH_BUTTON, "Previous file").do_action(0);
+    const neighbor = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.PUSH_BUTTON &&
+        ["Previous file", "Next file"].includes(node.get_name()) &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING),
+      "the adjacent attachment",
+    );
+    const back =
+      neighbor.get_name() === "Next file" ? "Previous file" : "Next file";
+    if (!neighbor.do_action(0))
+      throw new Error("Cannot open the adjacent photo");
+    control(Atspi.Role.DIALOG, "panels.jpg");
+    if (!control(Atspi.Role.PUSH_BUTTON, back).do_action(0))
+      throw new Error("Cannot return to the movie");
     control(Atspi.Role.COMBO_BOX, "Playback speed");
     closeAttachment("clip.mp4");
     break;
