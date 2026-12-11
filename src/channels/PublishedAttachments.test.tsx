@@ -825,6 +825,7 @@ test.each([
   "initial",
   "before grant",
   "after grant",
+  "second denial",
   "before initial reply",
 ] as const)(
   "Files keeps its pending preview through recovery (%s)",
@@ -832,7 +833,12 @@ test.each([
 );
 
 async function pendingPreviewRecovery(
-  when: "initial" | "before grant" | "after grant" | "before initial reply",
+  when:
+    | "initial"
+    | "before grant"
+    | "after grant"
+    | "second denial"
+    | "before initial reply",
 ) {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const address = {
@@ -843,15 +849,16 @@ async function pendingPreviewRecovery(
     ...address,
     url: "ummka-image://localhost/recovered-thumbnail",
   };
+  const initiallyDenied = when === "initial" || when === "second denial";
   let snapshot:
     | { revision: number; recovery: number; denied: boolean }
     | undefined =
     when === "before initial reply"
       ? undefined
       : {
-          revision: when === "initial" ? 2 : 0,
+          revision: initiallyDenied ? 2 : 0,
           recovery: 0,
-          denied: when === "initial",
+          denied: initiallyDenied,
         };
   const listeners = new Set<() => void>();
   let announce!: () => void;
@@ -916,7 +923,11 @@ async function pendingPreviewRecovery(
   );
   const publish = async (denied: boolean) => {
     await act(async () => {
-      snapshot = { revision: denied ? 2 : 4, recovery: denied ? 0 : 4, denied };
+      snapshot = {
+        revision: (snapshot?.revision ?? 0) + 2,
+        recovery: denied ? 0 : (snapshot?.revision ?? 0) + 2,
+        denied,
+      };
       for (const listener of listeners) listener();
     });
   };
@@ -938,11 +949,15 @@ async function pendingPreviewRecovery(
   if (when === "after grant") {
     expect(granted.hidden).toBe(false);
     await publish(true);
+  } else if (when === "second denial") {
+    expect(granted.hidden).toBe(true);
+    await publish(true);
   }
   if (when !== "before initial reply") {
     expect(granted.isConnected).toBe(true);
     expect(granted.hidden).toBe(true);
-    if (when === "after grant") fireEvent.error(granted);
+    if (when === "after grant" || when === "second denial")
+      fireEvent.error(granted);
     else fireEvent.load(granted);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(first?.aborted).toBe(false);
