@@ -135,7 +135,7 @@ function DraftThumbnail({
       },
     };
   }, [local, workspace, id, access]);
-  const { target, address } = useImageAddress(
+  const { target, address, imageFailed } = useImageAddress(
     account.imageSources,
     source,
     account.lifetime,
@@ -144,7 +144,14 @@ function DraftThumbnail({
   return (
     <span className="draft-attachment__thumbnail" ref={target}>
       {address && failed !== address.url ? (
-        <img src={address.url} alt="" onError={() => setFailed(address.url)} />
+        <img
+          src={address.url}
+          alt=""
+          onError={() => {
+            void imageFailed();
+            setFailed(address.url);
+          }}
+        />
       ) : (
         <DraftFileIcon name="image" />
       )}

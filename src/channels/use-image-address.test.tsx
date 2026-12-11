@@ -1,6 +1,9 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { ImageSources } from "../mattermost/account-image-sources.ts";
+import type {
+  ImageSources,
+  ImageTarget,
+} from "../mattermost/account-image-sources.ts";
 import { useImageAddress } from "./use-image-address.ts";
 
 const source = { kind: "emoji", id: "a".repeat(26) } as const;
@@ -49,5 +52,67 @@ test("a retained picker image waits for its own tile to intersect", async () => 
   } finally {
     view.unmount();
     vi.unstubAllGlobals();
+  }
+});
+
+function Photo({
+  sources,
+  source,
+  lifetime,
+}: {
+  sources: ImageSources;
+  source: ImageTarget;
+  lifetime: AbortSignal;
+}) {
+  const { target, address, imageFailed } = useImageAddress(
+    sources,
+    source,
+    lifetime,
+    true,
+  );
+  return (
+    <span ref={target}>
+      {address && (
+        <img alt="" src={address.url} onError={() => void imageFailed()} />
+      )}
+    </span>
+  );
+}
+
+test("a signed image refusal withdraws both mounted sizes for the same account and file", async () => {
+  const life = new AbortController().signal;
+  const target = (variant: "preview" | "thumbnail"): ImageTarget => ({
+    kind: "attachment",
+    request: {
+      fileId: "a".repeat(26),
+      variant,
+      access: "obtain",
+      maxWidth: 128,
+      maxHeight: 128,
+    },
+  });
+  const image = {
+    url: "test-image",
+    result: async () => ({ status: 403, picture: null }),
+  };
+  const account = { peek: () => image, acquire: async () => image };
+  const thumb = target("thumbnail"),
+    preview = target("preview");
+  const view = render(
+    <>
+      <Photo lifetime={life} sources={account} source={thumb} />
+      <Photo lifetime={life} sources={account} source={preview} />
+      <Photo lifetime={life} sources={{ ...account }} source={thumb} />
+    </>,
+  );
+  try {
+    const before = Array.from(view.container.querySelectorAll("img"));
+    expect(before).toHaveLength(3);
+    await act(async () => fireEvent.error(before[1]));
+    expect(Array.from(view.container.querySelectorAll("img"))).toEqual([
+      before[2],
+    ]);
+  } finally {
+    view.unmount();
   }
 });

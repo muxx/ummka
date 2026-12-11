@@ -22,6 +22,27 @@ fn write(history: &mut AccountHistory, id: &str, content: &[u8]) -> OriginalAtte
 }
 
 #[test]
+fn withdrawn_renditions_stay_absent_until_a_new_transfer_publishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = account(URL);
+    let mut first = history(dir.path(), &user);
+    let mut second = history(dir.path(), &user);
+    let keys = [format!("thumbnail:{ID}"), format!("preview:{ID}")];
+    let thumbnail = write(&mut first, &keys[0], b"thumbnail");
+    first.publish_original(thumbnail, || Ok(())).unwrap();
+    let pending = write(&mut first, &keys[1], b"pending preview");
+    second.withdraw_representations(&keys).unwrap();
+    assert!(first.publish_original(pending, || Ok(())).is_err());
+    let mut reopened = history(dir.path(), &user);
+    for key in &keys {
+        assert!(reopened.open_original(key).unwrap().is_none());
+    }
+    let fresh = write(&mut reopened, &keys[1], b"fresh preview");
+    reopened.publish_original(fresh, || Ok(())).unwrap();
+    assert!(reopened.open_original(&keys[1]).unwrap().is_some());
+}
+
+#[test]
 fn interrupted_and_orphaned_partial_are_invisible_and_a_live_writer_is_exclusive() {
     let dir = tempfile::tempdir().unwrap();
     let mut first = history(dir.path(), &account(URL));

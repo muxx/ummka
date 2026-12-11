@@ -5,6 +5,9 @@ import type {
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
 
+// A signed refusal also withdraws already painted copies in the same account.
+const withdrawals = new WeakMap<ImageSources, EventTarget>();
+
 export function useImageAddress(
   sources: ImageSources | undefined,
   source: ImageTarget | undefined,
@@ -19,6 +22,7 @@ export function useImageAddress(
     signal: AbortSignal;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
+  const [withdrawn, setWithdrawn] = useState<ImageTarget>();
   const previousRevision = useRef(revision);
   useLayoutEffect(() => {
     const revisionChanged = previousRevision.current !== revision;
@@ -53,6 +57,16 @@ export function useImageAddress(
         },
       );
     };
+    let events: EventTarget | undefined;
+    const withdraw = () => {
+      retire();
+      setWithdrawn(source);
+    };
+    if (source.kind === "attachment") {
+      events = withdrawals.get(sources) ?? new EventTarget();
+      withdrawals.set(sources, events);
+      events.addEventListener(source.request.fileId, withdraw);
+    }
     let observer: IntersectionObserver | undefined;
     if (
       requested ||
@@ -78,6 +92,8 @@ export function useImageAddress(
     return () => {
       observer?.disconnect();
       owner.abort();
+      if (source.kind === "attachment")
+        events?.removeEventListener(source.request.fileId, withdraw);
       lifetime.removeEventListener("abort", retire);
     };
   }, [sources, source, lifetime, requested, revision]);
@@ -91,6 +107,34 @@ export function useImageAddress(
   return {
     target,
     address,
+    withdrawn: Boolean(source && withdrawn === source),
+    async imageFailed() {
+      if (
+        !sources ||
+        source?.kind !== "attachment" ||
+        source.request.access !== "obtain" ||
+        !address ||
+        !lifetime
+      )
+        return;
+      // Error UI may unmount the image before the native status arrives.
+      // Keep the address alive just until that status has been read.
+      const reader = new AbortController();
+      try {
+        const active = AbortSignal.any([reader.signal, lifetime]);
+        const held = await sources.acquire(source, active);
+        if (held !== address) return;
+        const result = await held.result(active);
+        if (result?.status === 401 || result?.status === 403)
+          withdrawals
+            .get(sources)
+            ?.dispatchEvent(new Event(source.request.fileId));
+      } catch {
+        // Closing the account or the view can retire the native address.
+      } finally {
+        reader.abort();
+      }
+    },
     unavailable: Boolean(
       source && unavailable === source && !lifetime?.aborted,
     ),

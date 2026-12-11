@@ -254,7 +254,7 @@ impl OriginalCache<'_> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let (file, _) = self
+        let transfer = self
             .connection
             .write_observed_attachment(
                 file_id,
@@ -264,8 +264,18 @@ impl OriginalCache<'_> {
                 max_bytes,
                 progress,
             )
-            .await
-            .map_err(OriginalError::Transfer)?;
+            .await;
+        if let Err(FileTransferError::Server { error, .. }) = &transfer
+            && matches!(error.status_code, 401 | 403)
+        {
+            let keys = [
+                cache_key(file_id, FileRepresentation::Thumbnail)?,
+                cache_key(file_id, FileRepresentation::Preview)?,
+            ];
+            self.local(move |history| history.withdraw_representations(&keys))
+                .await?;
+        }
+        let (file, _) = transfer.map_err(OriginalError::Transfer)?;
         file.sync_all().await?;
         let cancel = cancel.clone();
         self.local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))

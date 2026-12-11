@@ -88,6 +88,10 @@ impl OriginalLocations {
             .join(hex(&Sha256::digest(id.as_bytes())))
     }
 
+    fn writer_name(generation: &[u8; 16], key: &str) -> String {
+        format!("{}-{}", hex(generation), hex(key.as_bytes()))
+    }
+
     fn ready(&self, key: &str) -> PathBuf {
         // Mattermost IDs can differ only in case, including on a case-insensitive filesystem.
         self.cache.join("ready").join(hex(key.as_bytes()))
@@ -172,6 +176,30 @@ impl AccountHistory {
     // Originals use the plain File ID. Representations use a disjoint key from the same cache.
     pub(crate) fn open_original(&mut self, key: &str) -> Result<Option<File>, OriginalError> {
         self.with_originals(|paths, _| Ok(cached(&paths.ready(key))?))
+    }
+
+    pub(crate) fn withdraw_representations(
+        &mut self,
+        keys: &[String],
+    ) -> Result<(), OriginalError> {
+        self.with_originals(|paths, generation| {
+            for key in keys {
+                let pending = paths
+                    .cache
+                    .join("pending")
+                    .join(OriginalLocations::writer_name(generation, key));
+                // Publication renames this exact partial under the same owner guard.
+                // Keep its reservation until the writer drops the open descriptor.
+                for path in [pending, paths.ready(key)] {
+                    if let Err(error) = fs::remove_file(path)
+                        && error.kind() != ErrorKind::NotFound
+                    {
+                        return Err(error.into());
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Inspect current ready bytes under the same owner guard as a native reader.
@@ -275,7 +303,7 @@ impl AccountHistory {
             directory(&pending)?;
             directory(&paths.cache.join("ready"))?;
             directory(&paths.locks)?;
-            let name = format!("{}-{}", hex(generation), hex(key.as_bytes()));
+            let name = OriginalLocations::writer_name(generation, key);
             let lock = paths.locks.join(&name);
             let guard = private_file().create(true).truncate(false).open(&lock)?;
             reserve_named(&guard, &lock)?;
