@@ -140,6 +140,18 @@ fn cached(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+// Older caches may have published an empty image rendition. A zero-byte original is valid.
+fn ready_file(key: &str, path: &Path) -> io::Result<Option<File>> {
+    let file = cached(path)?;
+    if (key.starts_with("thumbnail:") || key.starts_with("preview:"))
+        && let Some(file) = &file
+        && file.metadata()?.len() == 0
+    {
+        return Ok(None);
+    }
+    Ok(file)
+}
+
 pub(crate) struct OriginalAttempt {
     _guard: File,
     lock: PathBuf,
@@ -175,7 +187,7 @@ impl AccountHistory {
 
     // Originals use the plain File ID. Representations use a disjoint key from the same cache.
     pub(crate) fn open_original(&mut self, key: &str) -> Result<Option<File>, OriginalError> {
-        self.with_originals(|paths, _| Ok(cached(&paths.ready(key))?))
+        self.with_originals(|paths, _| Ok(ready_file(key, &paths.ready(key))?))
     }
 
     pub(crate) fn withdraw_representations(
@@ -297,7 +309,7 @@ impl AccountHistory {
     ) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(key);
-            if !replace && let Some(file) = cached(&ready)? {
+            if !replace && let Some(file) = ready_file(key, &ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
             // Only an original's next publication can invalidate its old viewer URL.

@@ -105,11 +105,6 @@ impl FileRead {
         Some(cleanup.drop_guard())
     }
 
-    pub(crate) fn needs_rendition(&self) -> bool {
-        let state = self.file.state.borrow();
-        state.revision > 0 && state.ready.is_none()
-    }
-
     /// Called after acquiring the thumbnail transfer slot. The original proves demand;
     /// the thumbnail HTTP request observes responses in its own start order.
     pub(crate) fn begin_thumbnail(&self) -> Option<Self> {

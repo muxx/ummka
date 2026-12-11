@@ -235,6 +235,17 @@ impl<'a> OriginalCache<'a> {
         representation: FileRepresentation,
         cancel: &CancellationToken,
     ) -> Result<File, OriginalError> {
+        self.obtain_image_read(file_id, representation, cancel)
+            .await
+            .map(|(file, _)| file)
+    }
+
+    pub(crate) async fn obtain_image_read(
+        &self,
+        file_id: &str,
+        representation: FileRepresentation,
+        cancel: &CancellationToken,
+    ) -> Result<(File, FileRead), OriginalError> {
         self.obtain_with_progress(
             file_id,
             representation,
@@ -261,6 +272,7 @@ impl<'a> OriginalCache<'a> {
             progress,
         )
         .await
+        .map(|(file, _)| file)
     }
 
     pub(crate) async fn obtain_text_preview(
@@ -278,6 +290,7 @@ impl<'a> OriginalCache<'a> {
             |_, _| {},
         )
         .await
+        .map(|(file, _)| file)
     }
 
     async fn obtain_with_progress(
@@ -288,7 +301,7 @@ impl<'a> OriginalCache<'a> {
         max_bytes: Option<u64>,
         queue: TransferQueue<'_>,
         progress: impl FnMut(u64, Option<u64>),
-    ) -> Result<File, OriginalError> {
+    ) -> Result<(File, FileRead), OriginalError> {
         let key = cache_key(file_id, representation)?;
         let owner = self.connection.lifetime();
         let session = self
@@ -330,7 +343,11 @@ impl<'a> OriginalCache<'a> {
         let replace = matches!(queue, TransferQueue::Card(_, _));
         let start = self
             .local(move |history| {
-                let mut start = history.stage_representation(&key, replace)?;
+                let mut start = if replace {
+                    history.stage_representation(&key, true)?
+                } else {
+                    history.start_original(&key)?
+                };
                 if let OriginalStart::Write(attempt, _) = &mut start {
                     attempt.transfer_turn = Some(turn);
                 }
@@ -338,8 +355,8 @@ impl<'a> OriginalCache<'a> {
             })
             .await?;
         active(&owner, cancel)?;
-        let (attempt, file) = match start {
-            OriginalStart::Cached(file) => return Ok(file),
+        let (mut attempt, file) = match start {
+            OriginalStart::Cached(file) => return Ok((file, read)),
             OriginalStart::Write(attempt, file) => (attempt, file),
         };
         #[cfg(target_os = "android")]
@@ -364,26 +381,30 @@ impl<'a> OriginalCache<'a> {
                     .await?
             }
         };
-        if bytes == 0 && representation != FileRepresentation::Original && read.needs_rendition() {
-            return Err(OriginalError::Cancelled);
+        if bytes == 0 && representation != FileRepresentation::Original {
+            // HTTP can return an empty rendition. Leave no ready file that would mask a usable image.
+            return Ok((file.into_std().await, read));
         }
         file.sync_all().await?;
         let cancel = cancel.clone();
         let publication = read.clone();
         let ready = self
             .local(move |history| {
-                history.publish_original(attempt, || {
+                // Keep the transfer slot until both the rename and its notification complete.
+                let _turn = attempt.transfer_turn.take();
+                let file = history.publish_original(attempt, || {
                     active(&owner, &cancel)?;
                     publication
                         .publication_guard()
                         .ok_or(OriginalError::Cancelled)
-                })
+                })?;
+                if bytes > 0 && !publication.publish(Some(representation)) {
+                    return Err(OriginalError::Cancelled);
+                }
+                Ok(file)
             })
             .await?;
-        if bytes > 0 && !read.publish(Some(representation)) {
-            return Err(OriginalError::Cancelled);
-        }
-        Ok(ready)
+        Ok((ready, read))
     }
 
     /// Final export publication reuses this opened history and its account generation.

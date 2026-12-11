@@ -192,7 +192,7 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
         .map_err(|_| ImageError::Closed)?;
     pending.start()?;
     let result = while_active(&pending.cancel, async {
-        let (bytes, read) = representation(
+        let frame = representation(
             webview.app_handle(),
             &owner.http,
             &sessions,
@@ -200,8 +200,8 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
             &pending.cancel,
         )
         .await?;
-        read.confirm().await?;
-        Ok(bytes)
+        frame.read.confirm().await?;
+        Ok(frame.bytes)
     })
     .await
     .map(tauri::ipc::Response::new);
@@ -223,13 +223,19 @@ async fn while_active<T>(
     }
 }
 
+pub(super) struct AttachmentPixels<'a> {
+    pub(super) bytes: Vec<u8>,
+    pub(super) read: crate::rest::original_cache::DisplayRead<'a>,
+    pub(super) delivery: Option<crate::sessions::image_delivery::ImageDelivery>,
+}
+
 pub(super) async fn representation<'a, R: Runtime>(
     #[allow(unused_variables)] app: &tauri::AppHandle<R>,
     http: &'a crate::rest::RestConnection,
     sessions: &AccountSessions,
     request: &ImageRequest,
     cancel: &CancellationToken,
-) -> Result<(Vec<u8>, crate::rest::original_cache::DisplayRead<'a>), ImageError> {
+) -> Result<AttachmentPixels<'a>, ImageError> {
     if !is_mattermost_id(&request.file_id) {
         return Err(ImageError::Invalid);
     }
@@ -242,24 +248,46 @@ pub(super) async fn representation<'a, R: Runtime>(
     let initial = *access.borrow();
     let cache = http.original_cache(sessions).await?;
     if initial.denied && matches!(request.access, Access::Cache) {
-        return Ok((Vec::new(), cache.display_read(&request.file_id, None)?));
+        return Ok(AttachmentPixels {
+            bytes: Vec::new(),
+            read: cache.display_read(&request.file_id, None)?,
+            delivery: None,
+        });
     }
     let variant = request.variant.into();
     let cached = if matches!(request.access, Access::Cache) || initial.ready.is_some() {
+        let read = http
+            .begin_file_read(&request.file_id, cancel)
+            .await
+            .map_err(|cause| ImageError::Transport { cause })?;
         cache
             .open_display_representation(&request.file_id, variant)
             .await?
+            .map(|file| (file, read))
     } else {
         None
     };
-    let file = match (cached, request.access) {
-        (None, Access::Obtain) => Some((
-            variant,
-            cache
-                .obtain_representation(&request.file_id, variant, cancel)
-                .await?,
-        )),
+    let selected = match (cached, request.access) {
+        (None, Access::Obtain) => {
+            let (file, read) = cache
+                .obtain_image_read(&request.file_id, variant, cancel)
+                .await?;
+            Some(((variant, file), read))
+        }
         (cached, _) => cached,
+    };
+    let (file, delivery) = match selected {
+        Some((file, read)) => {
+            let _current = read.publication_guard().ok_or(ImageError::Closed)?;
+            (
+                Some(file),
+                Some(
+                    http.observe_file_image(&request.file_id)
+                        .ok_or(ImageError::Closed)?,
+                ),
+            )
+        }
+        None => (None, None),
     };
     let width = request.max_width;
     let height = request.max_height;
@@ -287,7 +315,11 @@ pub(super) async fn representation<'a, R: Runtime>(
     {
         return Err(ImageError::Closed);
     }
-    Ok((bytes, cache.display_read(&request.file_id, file)?))
+    Ok(AttachmentPixels {
+        bytes,
+        read: cache.display_read(&request.file_id, file)?,
+        delivery,
+    })
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -186,6 +186,7 @@ impl Raster {
     ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
         use StatusCode as S;
         let mut attachment = None;
+        let mut delivery = None;
         let (width, height, pixels, info) = match self {
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Draft(source, preview) => {
@@ -201,10 +202,14 @@ impl Raster {
                 (frame.0, frame.1, frame.2, None)
             }
             Self::Attachment(request) => {
-                let (mut bytes, read) =
-                    image_pixels::representation(app, http, sessions, request, cancel)
-                        .await
-                        .map_err(attachment_status)?;
+                let image_pixels::AttachmentPixels {
+                    mut bytes,
+                    read,
+                    delivery: handoff,
+                } = image_pixels::representation(app, http, sessions, request, cancel)
+                    .await
+                    .map_err(attachment_status)?;
+                delivery = handoff;
                 if bytes.is_empty() {
                     read.confirm()
                         .await
@@ -262,7 +267,10 @@ impl Raster {
                 .await
                 .map_err(|error| card_image_status(error.into()))?;
         }
-        let response = Response::builder();
+        let mut response = Response::builder();
+        if let Some(delivery) = delivery {
+            response = response.extension(delivery);
+        }
         // The native fixture samples the returned PNG in a canvas.
         #[cfg(feature = "webview-check")]
         let response = response.header("Access-Control-Allow-Origin", "*");
