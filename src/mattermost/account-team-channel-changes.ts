@@ -5,6 +5,7 @@ import type {
   CreateChannelRequest,
   PatchChannelRequest,
 } from "../../vendor/mattermost/index.js";
+import { readAddressedChannel } from "./channel-identity.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -141,6 +142,53 @@ export function accountTeamChannelChanges(
               : undefined,
           active,
         );
+      }, signal);
+    },
+    makeTeamChannelPrivate(target: TeamChannelTarget, signal?: AbortSignal) {
+      return whileOpen(async (active) => {
+        active.throwIfAborted();
+        const { teamId, channelId } = target;
+        checkTarget(teamId, channelId);
+        try {
+          // Mattermost's privacy endpoint has no atomic archive precondition.
+          const current = await readAddressedChannel(api, channelId, active);
+          if (
+            !activeTeamChannel(current, teamId) ||
+            !current.name?.trim() ||
+            current.name === "town-square"
+          )
+            return { kind: "unconfirmed" } as const;
+          if (current.type === "P")
+            return { kind: "applied", channelId } as const;
+          let confirmedTeam = teamId;
+          const receipt = await confirmChannelChange(
+            () =>
+              api.updateChannelPrivacyRaw(
+                { channelId, updateChannelPrivacyRequest: { privacy: "P" } },
+                { signal: active },
+              ),
+            200,
+            (channel) => {
+              const actualTeam = channel?.teamId;
+              if (
+                !isMattermostId(actualTeam) ||
+                !activeTeamChannel(channel, actualTeam) ||
+                channel.id !== channelId ||
+                channel.type !== "P"
+              )
+                return;
+              confirmedTeam = actualTeam;
+              return channelId;
+            },
+            active,
+          );
+          return receipt.kind === "applied" && confirmedTeam !== teamId
+            ? ({ kind: "moved", channelId, teamId: confirmedTeam } as const)
+            : receipt;
+        } catch (error) {
+          active.throwIfAborted();
+          return mutationFailure(error);
+        }
       }, signal);
     },
     changeTeamChannelArchive(

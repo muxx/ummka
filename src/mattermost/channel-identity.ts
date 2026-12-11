@@ -1,7 +1,7 @@
 import type { Channel, ChannelsApi } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
-export async function readChannelIdentity(
+export async function readAddressedChannel(
   api: Pick<ChannelsApi, "getChannelRaw">,
   channelId: string,
   signal?: AbortSignal,
@@ -18,7 +18,17 @@ export async function readChannelIdentity(
   signal?.throwIfAborted();
   if (channel?.id !== channelId)
     throw new TypeError("Invalid Mattermost channel identity.");
-  const identity = channelIdentity(channel);
+  return channel;
+}
+
+export async function readChannelIdentity(
+  api: Pick<ChannelsApi, "getChannelRaw">,
+  channelId: string,
+  signal?: AbortSignal,
+) {
+  const identity = channelIdentity(
+    await readAddressedChannel(api, channelId, signal),
+  );
   if (
     (identity.kind === "O" || identity.kind === "P") &&
     !identity.displayName.trim()
