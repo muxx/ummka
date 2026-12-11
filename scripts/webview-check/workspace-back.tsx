@@ -63,7 +63,25 @@ async function checkSearchKeyboardResize(
       await new Promise<void>((done) =>
         requestAnimationFrame(() => requestAnimationFrame(() => done())),
       );
-      if (!dialog.hasAttribute("data-compact")) {
+      const compact = height < 400;
+      // ResizeObserver measures the new size before React commits the layout.
+      await waitFor(
+        () => {
+          const actual = dialog.hasAttribute("data-compact");
+          if (actual !== compact)
+            throw Error(
+              `Search layout at ${height}px: compact=${actual}, expected=${compact}, rendered height=${dialog.clientHeight}px`,
+            );
+        },
+        { container: dialog, timeout: 3000 },
+      );
+      if (!dialog.open || !dialog.isConnected)
+        throw Error(`Search dialog closed at keyboard height ${height}px`);
+      if (query.value !== draft)
+        throw Error(`Search draft changed at keyboard height ${height}px`);
+      if (document.activeElement !== query)
+        throw Error(`Search query lost focus at keyboard height ${height}px`);
+      if (!compact) {
         const ui = within(dialog);
         const heading = ui.getByRole("heading", { level: 2 });
         const close = ui
@@ -80,18 +98,7 @@ async function checkSearchKeyboardResize(
               r.bottom > close.top,
           )
         )
-          throw Error("Search heading overlaps Close");
-      }
-      if (
-        !dialog.open ||
-        !dialog.isConnected ||
-        query.value !== draft ||
-        document.activeElement !== query ||
-        dialog.hasAttribute("data-compact") !== height < 400
-      ) {
-        throw Error(
-          `Search lost its layout, draft or focus at keyboard height ${height}`,
-        );
+          throw Error(`Search heading overlaps Close at height ${height}px`);
       }
     }
   } finally {
