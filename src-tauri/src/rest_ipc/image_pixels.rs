@@ -202,7 +202,7 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
         ),
     )
     .await
-    .map(tauri::ipc::Response::new);
+    .map(|(bytes, _)| tauri::ipc::Response::new(bytes));
     let mut resources = owner.open_resources()?;
     resources
         .take::<ImageOperation>(operation)
@@ -227,7 +227,13 @@ pub(super) async fn representation<R: Runtime>(
     sessions: &AccountSessions,
     request: &ImageRequest,
     cancel: &CancellationToken,
-) -> Result<Vec<u8>, ImageError> {
+) -> Result<
+    (
+        Vec<u8>,
+        Option<crate::sessions::image_delivery::ImageDelivery>,
+    ),
+    ImageError,
+> {
     if !is_mattermost_id(&request.file_id) {
         return Err(ImageError::Invalid);
     }
@@ -239,24 +245,42 @@ pub(super) async fn representation<R: Runtime>(
         .ok_or(ImageError::Closed)?;
     let initial = *access.borrow();
     if initial.denied && matches!(request.access, Access::Cache) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     let cache = http.original_cache(sessions).await?;
     let variant = request.variant.into();
     let cached = if matches!(request.access, Access::Cache) || initial.ready.is_some() {
+        let read = http
+            .begin_file_read(&request.file_id, cancel)
+            .await
+            .map_err(|cause| ImageError::Transport { cause })?;
         cache
             .open_display_representation(&request.file_id, variant)
             .await?
+            .map(|file| (file, read))
     } else {
         None
     };
-    let file = match (cached, request.access) {
+    let selected = match (cached, request.access) {
         (None, Access::Obtain) => Some(
             cache
-                .obtain_representation(&request.file_id, variant, cancel)
+                .obtain_image_read(&request.file_id, variant, cancel)
                 .await?,
         ),
         (cached, _) => cached,
+    };
+    let (file, delivery) = match selected {
+        Some((file, read)) => {
+            let _current = read.publication_guard().ok_or(ImageError::Closed)?;
+            (
+                Some(file),
+                Some(
+                    http.observe_file_image(&request.file_id)
+                        .ok_or(ImageError::Closed)?,
+                ),
+            )
+        }
+        None => (None, None),
     };
     let width = request.max_width;
     let height = request.max_height;
@@ -285,7 +309,7 @@ pub(super) async fn representation<R: Runtime>(
     {
         return Err(ImageError::Closed);
     }
-    Ok(bytes)
+    Ok((bytes, delivery))
 }
 
 #[cfg(all(test, target_os = "linux"))]

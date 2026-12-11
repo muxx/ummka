@@ -488,6 +488,79 @@ impl Server {
 }
 
 #[tokio::test]
+async fn queued_preview_readers_receive_confirmed_bytes_and_an_empty_thumbnail_leaves_them_available()
+ {
+    use crate::rest::file_transfer::FileRepresentation::{Preview, Thumbnail};
+    use std::io::Read;
+    let (f, server) = network_fixture().await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let cache = owner
+        .http
+        .original_cache(&f.window.state::<AccountSessions>())
+        .await
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let view = owner.http.file_access(FILE).unwrap();
+    drop(
+        owner
+            .http
+            .begin_file_read(FILE, &cancel)
+            .await
+            .unwrap()
+            .refuse()
+            .unwrap(),
+    );
+    let read = || async {
+        let (mut file, receipt) = cache
+            .obtain_image_read(FILE, Preview, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(view.borrow().ready, Some(Preview));
+        assert!(receipt.publication_guard().is_some());
+        let mut bytes = String::new();
+        file.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, "shared preview");
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(read(), read(), async {
+            respond(
+                &mut server.request(&format!("files/{FILE}/preview")).await,
+                "shared preview",
+            )
+            .await;
+        });
+        let (empty, ()) = tokio::join!(
+            cache.obtain_representation(FILE, Thumbnail, &cancel),
+            async {
+                respond(
+                    &mut server.request(&format!("files/{FILE}/thumbnail")).await,
+                    "",
+                )
+                .await;
+            }
+        );
+        assert_eq!(empty.unwrap().metadata().unwrap().len(), 0);
+        assert!(
+            cache
+                .open_representation(FILE, Thumbnail)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut displayed = cache
+            .open_display_representation(FILE, Thumbnail)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut bytes = String::new();
+        displayed.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, "shared preview");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn waiting_attachment_views_share_the_signed_card_rendition() {
     use crate::rest::{
         card_image_sources::{CardImagePlace, CardImageRole},

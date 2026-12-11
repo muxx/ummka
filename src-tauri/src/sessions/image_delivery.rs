@@ -11,6 +11,7 @@ struct TrackedFile {
 #[derive(Default)]
 pub(crate) struct ImageDeliveries(Mutex<HashMap<String, TrackedFile>>);
 
+#[derive(Clone)]
 pub(crate) struct ImageDelivery(Arc<RwLock<bool>>);
 
 impl ImageDeliveries {

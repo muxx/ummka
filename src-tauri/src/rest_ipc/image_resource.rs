@@ -316,21 +316,13 @@ pub(crate) fn serve<R: Runtime>(
         .inner()
         .clone();
     tauri::async_runtime::spawn(async move {
-        let mut file = None;
-        let mut access = None;
+        let is_attachment = matches!(grant.content, Content::Raster(Raster::Attachment(_)));
+        let access = match &grant.content {
+            Content::Raster(Raster::Attachment(image)) => owner.http.file_access(&image.file_id),
+            _ => None,
+        };
         let request = grant.lifetime.child_token();
         let work = async {
-            if let Content::Raster(Raster::Attachment(image)) = &grant.content {
-                // Capture the handoff after previous cleanup and before reading any bytes.
-                let start = owner
-                    .http
-                    .begin_file_read(&image.file_id, &request)
-                    .await
-                    .map_err(|_| StatusCode::FORBIDDEN)?;
-                let _current = start.publication_guard().ok_or(StatusCode::FORBIDDEN)?;
-                file = owner.http.observe_file_image(&image.file_id);
-                access = owner.http.file_access(&image.file_id);
-            }
             match &grant.content {
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
@@ -354,11 +346,13 @@ pub(crate) fn serve<R: Runtime>(
         });
         let deliver = move || {
             let mut response = response;
-            let handoff = match (&file, &mut response) {
-                (Some(file), Ok((response, _))) => file.hold_response(response),
-                _ => None,
-            };
-            let withdrawn = file.is_some() && response.is_ok() && handoff.is_none();
+            let handoff = response.as_mut().ok().and_then(|(response, _)| {
+                let delivery = response
+                    .extensions_mut()
+                    .remove::<crate::sessions::image_delivery::ImageDelivery>()?;
+                delivery.hold_response(response)
+            });
+            let withdrawn = is_attachment && response.is_ok() && handoff.is_none();
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
             let response = if withdrawn
