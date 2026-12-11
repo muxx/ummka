@@ -27,7 +27,7 @@ export function fileImageAccess(rid: number, lifetime: AbortSignal) {
         const entry: Subscription = { listeners: new Set() };
         active = entry;
         files.set(file, entry);
-        const update = (decision: Decision) => {
+        const update = (decision: Decision, live: boolean) => {
           if (
             files.get(file) !== entry ||
             (entry.current && decision.revision <= entry.current.revision)
@@ -35,13 +35,16 @@ export function fileImageAccess(rid: number, lifetime: AbortSignal) {
             return;
           entry.current = {
             ...decision,
-            recovery: decision.denied
-              ? (entry.current?.recovery ?? 0)
-              : decision.revision,
+            recovery:
+              decision.denied || !live
+                ? (entry.current?.recovery ?? 0)
+                : decision.revision,
           };
           for (const notify of entry.listeners) notify();
         };
-        const changes = new Channel<Decision>(update);
+        const changes = new Channel<Decision>((decision) =>
+          update(decision, true),
+        );
         void invoke<[number, Decision]>("watch_file_image", {
           rid,
           file,
@@ -49,7 +52,7 @@ export function fileImageAccess(rid: number, lifetime: AbortSignal) {
         }).then(
           ([id, initial]) => {
             entry.id = id;
-            if (files.get(file) === entry) update(initial);
+            if (files.get(file) === entry) update(initial, false);
             else close(file, entry);
           },
           () => {

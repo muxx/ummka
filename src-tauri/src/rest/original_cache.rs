@@ -150,22 +150,26 @@ impl OriginalCache<'_> {
         file_id: &str,
         representation: FileRepresentation,
     ) -> Result<Option<File>, OriginalError> {
-        let file = self.open_representation(file_id, representation).await?;
-        if file.is_none()
-            && let Some(fresh) = self
-                .connection
-                .file_access(file_id)
-                .and_then(|state| state.borrow().ready)
-            && fresh != representation
-        {
-            return self.open_representation(file_id, fresh).await;
+        if let Some(file) = self.open_representation(file_id, representation).await? {
+            return Ok(Some(file));
         }
-        if file.is_none() && representation == FileRepresentation::Preview {
+        let fresh = self
+            .connection
+            .file_access(file_id)
+            .and_then(|state| state.borrow().ready);
+        if let Some(fresh) = fresh.filter(|fresh| *fresh != representation)
+            && let Some(file) = self.open_representation(file_id, fresh).await?
+        {
+            return Ok(Some(file));
+        }
+        if representation == FileRepresentation::Preview
+            && fresh != Some(FileRepresentation::Thumbnail)
+        {
             return self
                 .open_representation(file_id, FileRepresentation::Thumbnail)
                 .await;
         }
-        Ok(file)
+        Ok(None)
     }
 
     /// Open the ready bytes for this exact representation without contacting the server.

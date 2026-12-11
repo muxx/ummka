@@ -819,12 +819,19 @@ async function loadPreparedImage() {
   fireEvent.load(img);
 }
 
-test.each([true, false])(
-  "Files keeps the pending preview mounted through recovery (initial denial: %s)",
+test.each([
+  "initial",
+  "before grant",
+  "after grant",
+  "before initial reply",
+] as const)(
+  "Files keeps its pending preview through recovery (%s)",
   pendingPreviewRecovery,
 );
 
-async function pendingPreviewRecovery(initiallyDenied: boolean) {
+async function pendingPreviewRecovery(
+  when: "initial" | "before grant" | "after grant" | "before initial reply",
+) {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const address = {
     url: "ummka-image://localhost/fresh-preview",
@@ -834,13 +841,16 @@ async function pendingPreviewRecovery(initiallyDenied: boolean) {
     ...address,
     url: "ummka-image://localhost/recovered-thumbnail",
   };
-  const probe = document.createElement("img");
-  vi.stubGlobal("Image", new Proxy(Image, { construct: () => probe }));
-  let snapshot = {
-    revision: initiallyDenied ? 2 : 0,
-    recovery: 0,
-    denied: initiallyDenied,
-  };
+  let snapshot:
+    | { revision: number; recovery: number; denied: boolean }
+    | undefined =
+    when === "before initial reply"
+      ? undefined
+      : {
+          revision: when === "initial" ? 2 : 0,
+          recovery: 0,
+          denied: when === "initial",
+        };
   const listeners = new Set<() => void>();
   let announce!: () => void;
   const grant = new Promise<void>((done) => {
@@ -902,30 +912,45 @@ async function pendingPreviewRecovery(initiallyDenied: boolean) {
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
-  await waitFor(() => expect(first?.aborted).toBe(false));
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  if (!initiallyDenied) {
+  const publish = async (denied: boolean) => {
     await act(async () => {
-      snapshot = { revision: 2, recovery: 0, denied: true };
+      snapshot = { revision: denied ? 2 : 4, recovery: denied ? 0 : 4, denied };
       for (const listener of listeners) listener();
     });
-    expect(first?.aborted).toBe(false);
+  };
+  if (when === "before initial reply") {
+    await waitFor(() => expect(listeners.size).toBeGreaterThan(1));
+    expect(previewAccess).toEqual([]);
+    await publish(false);
   }
+  await waitFor(() => expect(first?.aborted).toBe(false));
+  if (when === "before grant") await publish(true);
   await act(async () => {
     announce();
     await grant;
   });
-  expect(probe.src).toBe(address.url);
-  fireEvent.load(probe);
-  expect(first?.aborted).toBe(false);
-  await act(async () => {
-    snapshot = { revision: 4, recovery: 4, denied: false };
-    for (const listener of listeners) listener();
-  });
+  const granted = document.querySelector(
+    "dialog .file-image-preview img",
+  ) as HTMLImageElement;
+  expect(granted).toBeTruthy();
+  if (when === "after grant") {
+    expect(granted.hidden).toBe(false);
+    await publish(true);
+  }
+  if (when !== "before initial reply") {
+    expect(granted.isConnected).toBe(true);
+    expect(granted.hidden).toBe(true);
+    fireEvent.load(granted);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(first?.aborted).toBe(false);
+    await publish(false);
+  }
   await loadPreparedImage();
   const dialog = screen.getByRole("dialog", { name: "sky.png" });
   expect(dialog.querySelector("img")?.src).toBe(thumbnail.url);
-  expect(previewAccess).toEqual(["obtain", "cache"]);
+  const mounted =
+    when === "before initial reply" ? ["cache"] : ["obtain", "cache"];
+  expect(previewAccess).toEqual(mounted);
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
@@ -934,7 +959,7 @@ async function pendingPreviewRecovery(initiallyDenied: boolean) {
   expect(screen.getByRole("dialog").querySelector("img")?.src).toBe(
     address.url,
   );
-  expect(previewAccess).toEqual(["obtain", "cache", "obtain"]);
+  expect(previewAccess).toEqual([...mounted, "obtain"]);
 }
 
 test("opening an offline image in channel Files reads the cached preview", async () => {
