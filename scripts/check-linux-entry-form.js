@@ -369,6 +369,121 @@ switch (ARGV[1]) {
       throw new Error("Cannot choose the preview team");
     control(Atspi.Role.LANDMARK, "Town Square");
     break;
+  case "file-source": {
+    imports.gi.versions.Gtk = "3.0";
+    const { Gtk } = imports.gi;
+    Gtk.init(null);
+    const window = new Gtk.Window({ title: "Test file selection" });
+    const button = new Gtk.Button({
+      label: "Drag files",
+      width_request: 140,
+      height_request: 65,
+    });
+    window.add(button);
+    button.drag_source_set(
+      Gdk.ModifierType.BUTTON1_MASK,
+      [Gtk.TargetEntry.new("text/uri-list", 0, 1)],
+      Gdk.DragAction.COPY,
+    );
+    button.connect("drag-data-get", (_widget, _context, selection) => {
+      selection.set_uris(
+        ARGV.slice(2).map((path) => Gio.File.new_for_path(path).get_uri()),
+      );
+    });
+    window.move(15, 75);
+    window.show_all();
+    Gtk.main();
+    break;
+  }
+  case "file-drop":
+  case "file-drop-thread": {
+    const thread = ARGV[1] === "file-drop-thread";
+    if (thread) {
+      const open = waitFor(
+        (node) =>
+          node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name().startsWith("Open thread, 1 reply"),
+        "the test message's thread",
+      );
+      if (!open.do_action(0)) throw new Error("Cannot open the thread");
+    }
+    const field = waitFor(
+      (node) =>
+        node.get_name().startsWith(thread ? "Reply in thread" : "Message #") &&
+        node.get_state_set().contains(Atspi.StateType.EDITABLE),
+      "the receiving composer",
+    );
+    if (!field.grab_focus()) throw new Error("Cannot focus the composer");
+    const run = (...args) =>
+      Gio.Subprocess.new(
+        ["xdotool", ...args],
+        Gio.SubprocessFlags.NONE,
+      ).wait_check(null);
+    run("type", "Keep this draft");
+    const directory = GLib.dir_make_tmp("ummka-file-drop-XXXXXX");
+    const names = thread ? ["reply.txt"] : ["first photo.txt", "фото.txt"];
+    const paths = names.map((name) => `${directory}/${name}`);
+    for (const path of paths)
+      GLib.file_set_contents(path, "Selected from the test desktop.");
+    const source = Gio.Subprocess.new(
+      ["gjs", imports.system.programPath, "0", "file-source", ...paths],
+      Gio.SubprocessFlags.NONE,
+    );
+    try {
+      const search = Gio.Subprocess.new(
+        [
+          "xdotool",
+          "search",
+          "--sync",
+          "--onlyvisible",
+          "--pid",
+          source.get_identifier(),
+          "--name",
+          "^Test file selection$",
+        ],
+        Gio.SubprocessFlags.STDOUT_PIPE,
+      );
+      const [, id] = search.communicate_utf8(null, null);
+      const rect = field.get_extents(Atspi.CoordType.SCREEN);
+      const x = String(rect.x + Math.floor(rect.width / 2));
+      const y = String(rect.y + Math.floor(rect.height / 2));
+      run(
+        "mousemove",
+        "--window",
+        id.trim(),
+        "60",
+        "30",
+        "mousedown",
+        "1",
+        "mousemove",
+        "--window",
+        id.trim(),
+        "85",
+        "30",
+        "sleep",
+        "0.15",
+        "mousemove",
+        x,
+        y,
+        "sleep",
+        "0.15",
+        "mouseup",
+        "1",
+      );
+      for (const name of names)
+        control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`);
+      if (
+        Atspi.Text.prototype.get_text.call(field, 0, -1) !== "Keep this draft"
+      )
+        throw new Error("Dropping files replaced the draft");
+    } finally {
+      source.force_exit();
+      source.wait(null);
+      for (const path of paths) GLib.unlink(path);
+      GLib.rmdir(directory);
+    }
+    break;
+  }
   case "queued-links": {
     const waiting = (node) =>
       hasText(

@@ -142,6 +142,8 @@ for stage in $PREVIEW_STAGES; do
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_DOCUMENT_POST" &
     elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
+    elif [ "$stage" = file-drop-thread ]; then
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PDF_POST" &
     elif [ "$stage" = pdf-card ]; then
         openbox --sm-disable >/tmp/pdf-wm.log 2>&1 &
         wm=$!
@@ -245,7 +247,7 @@ for name in quarter.csv guide.md; do
     docker cp "$desktop:/tmp/saved-$name" "$fixture/saved-$name"
     cmp "$documents/$name" "$fixture/saved-$name"
 done
-run_stages photo-gallery pdf-card
+run_stages file-drop file-drop-thread photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline
