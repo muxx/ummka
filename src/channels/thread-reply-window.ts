@@ -500,7 +500,7 @@ export function openThreadReplyWindow(
     page: Extract<ThreadPage, { kind: "page" }>,
     direction: Direction,
   ) {
-    if (!page.continuation || canShow(page.continuation)) return true;
+    if (!page.continuation || hasAccess(page.continuation)) return true;
     restrictReply(direction, page.continuation);
     return false;
   }

@@ -2444,6 +2444,56 @@ test.each([
   },
 );
 
+test.each(["up", "down"] as const)(
+  "a captured signed %s page survives deletion of its request cursor",
+  async (direction) => {
+    const sign = direction === "up" ? -1 : 1;
+    const anchor = local("a", 130);
+    const neighbor = local("b", 130 - sign);
+    const adjacent = local("c", 130 + sign);
+    const parent = { ...local("r", 100), rootId: null };
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const remote = vi.fn(async () => {
+      await hold;
+      return {
+        ...page([adjacent], cursor(adjacent)),
+        continuation: cursor(anchor),
+      };
+    });
+    const reader = openThreadReplyWindow(
+      { readThreadPage: remote },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: direction === "up" ? [anchor, neighbor] : [neighbor, anchor],
+        cardRevisions: new Map(),
+        up: { status: "end" },
+        down: { status: "end" },
+        [direction]: { status: "ready", cursor: anchor },
+      },
+    );
+    const pending = reader.more(direction);
+    await Promise.resolve();
+    expect(remote).toHaveBeenCalledTimes(1);
+    reader.confirmBodies([{ kind: "remove", channelId, id: anchor.id }]);
+    release();
+    await pending;
+    expect(
+      reader
+        .getSnapshot()
+        .replies.map((row) => row.id)
+        .sort(),
+    ).toEqual([neighbor.id, adjacent.id].sort());
+    expect(reader.getSnapshot()[direction].status).toBe("ready");
+    reader.close();
+  },
+);
+
 test("losing a refreshed reply cursor keeps the root live for a later signed deletion", async () => {
   const hidden = local("p", 130);
   const older = local("o", 129);
