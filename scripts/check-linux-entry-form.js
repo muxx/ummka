@@ -557,7 +557,15 @@ switch (ARGV[1]) {
         ["xdotool", ...args],
         Gio.SubprocessFlags.NONE,
       ).wait_check(null);
+    // Earlier installed checks leave a real saved draft in this same profile.
+    key("ctrl+a");
     run("type", "Keep this draft");
+    waitFor(
+      (node) =>
+        node === field &&
+        Atspi.Text.prototype.get_text.call(field, 0, -1) === "Keep this draft",
+      "the source text before dropping files",
+    );
     const other =
       thread &&
       waitFor(
