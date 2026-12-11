@@ -67,8 +67,23 @@
 }
 /* A Markdown image in message text. Without known dimensions it reserves a 4:3 box. */
 .published-card-image--inline {
+  position: relative;
   inline-size: min(100%, var(--card-image-natural, calc(320px * 4 / 3)));
   margin-block: 4px;
+}
+/* Marks a still GIF when the reader prefers reduced motion. */
+.published-card-image__badge {
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-start: 6px;
+  padding-inline: 4px;
+  border-radius: 3px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 16px;
+  pointer-events: none;
 }
 .published-card-image:is([data-state="failed"], [data-reserve-error]) {
   align-content: center;

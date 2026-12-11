@@ -18,6 +18,8 @@ pub struct CardImageRaster {
     pub source_width: u32,
     pub source_height: u32,
     pub(crate) format: CardImageFormat,
+    /// Frames counted by the server for the signed source, when it is a GIF.
+    pub(crate) frame_count: Option<u64>,
     pub width: u32,
     pub height: u32,
     /// Top-to-bottom, packed sRGB with straight alpha.
@@ -25,12 +27,13 @@ pub struct CardImageRaster {
 }
 
 impl CardImageRaster {
-    fn from_frame(frame: CardFrame, original_digest: [u8; 32]) -> Self {
+    fn from_frame(frame: CardFrame, original_digest: [u8; 32], frame_count: Option<u64>) -> Self {
         Self {
             original_digest,
             source_width: frame.source_width,
             source_height: frame.source_height,
             format: frame.format,
+            frame_count,
             width: frame.width,
             height: frame.height,
             rgba: frame.rgba,
@@ -117,7 +120,7 @@ impl CardImageObservation {
             if width <= 0 || height <= 0 {
                 return Err(CardImageRasterError::Bounds);
             }
-            let Some(image) = self
+            let Some((source, image)) = self
                 .read_place(
                     place,
                     cancel,
@@ -159,9 +162,26 @@ impl CardImageObservation {
                     .card_image_cache
                     .insert(&url, policy, image.bytes);
             }
-            Ok(Some(CardImageRaster::from_frame(frame, original_digest)))
+            Ok(Some(CardImageRaster::from_frame(
+                frame,
+                original_digest,
+                source.frame_count,
+            )))
         })
         .await
+    }
+
+    /// Read the original bytes of a place again, preferring a fresh cached response.
+    pub(crate) async fn original(
+        &self,
+        place: PostImagePlace,
+        cancel: &CancellationToken,
+    ) -> Result<Option<std::sync::Arc<Vec<u8>>>, CardImageDeliveryError> {
+        let cache = &self.window.connection.card_image_cache;
+        let image = self
+            .read_place(place, cancel, anonymous_client, Some(cache))
+            .await?;
+        Ok(image.map(|(_, image)| image.bytes))
     }
 }
 

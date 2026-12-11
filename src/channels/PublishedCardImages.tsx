@@ -251,6 +251,12 @@ const copy = {
   },
 };
 
+function prefersReducedMotion() {
+  return Boolean(
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+  );
+}
+
 function isLarge(place: CardImagePlace) {
   return !("role" in place) || place.role === "image";
 }
@@ -269,6 +275,7 @@ function imageBounds(place: CardImagePlace): Bounds {
 
 function CardImageViewer({
   frame,
+  motion,
   read,
   place,
   onUnavailable,
@@ -278,6 +285,8 @@ function CardImageViewer({
   locale,
 }: {
   frame: Extract<ImageState, { kind: "ready" }>;
+  // An animation already decoded for the message text.
+  motion?: HTMLImageElement;
   read: ReadFrame;
   place: CardImagePlace;
   onUnavailable: (kind: "failure" | "absent") => void;
@@ -323,10 +332,31 @@ function CardImageViewer({
   const downloads = useContext(MediaDownloads);
   const imageHost = useRef<HTMLDivElement>(null);
   const imageFailed = useEffectEvent(() => onUnavailable("failure"));
+  // Opening the image shows its animation, even with reduced motion in text.
+  const [animation, setAnimation] = useState<{
+    frame: typeof frame;
+    image: HTMLImageElement;
+  }>();
+  const { animate } = frame;
+  useEffect(() => {
+    if (!animate || motion) return;
+    const request = new AbortController();
+    animate(request.signal).then(
+      (image) => {
+        if (!request.signal.aborted) setAnimation({ frame, image });
+      },
+      () => {},
+    );
+    return () => request.abort();
+  }, [frame, animate, motion]);
+  const shown =
+    motion ??
+    (animation?.frame === frame ? animation.image : undefined) ??
+    frame.image;
   useLayoutEffect(() => {
     // Reuse the element decoded by the signed read. A new src assignment can
     // request the old revision again even when its grant is still alive.
-    const image = frame.image;
+    const image = shown;
     const host = imageHost.current;
     if (!host) return;
     image.draggable = false;
@@ -337,10 +367,10 @@ function CardImageViewer({
       image.remove();
       image.style.removeProperty("transform");
     };
-  }, [frame.image]);
+  }, [shown]);
   useLayoutEffect(() => {
-    frame.image.alt = label;
-  }, [frame.image, label]);
+    shown.alt = label;
+  }, [shown, label]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const summary = useId();
@@ -437,6 +467,7 @@ type ImageState =
       originalDigest: string;
       image: HTMLImageElement;
       save?: (signal: AbortSignal) => Promise<void>;
+      animate?: Frame["animate"];
       format: Frame["format"];
     };
 
@@ -529,6 +560,7 @@ export function PublishedCardImage({
           originalDigest: frame.originalDigest,
           image: frame.image,
           save: frame.saveOriginal,
+          animate: frame.animate,
         });
       })
       .catch((cause) => {
@@ -551,6 +583,30 @@ export function PublishedCardImage({
     const delta = after - anchor.before;
     if (delta) setTimelineScrollTop(anchor.pane, anchor.pane.scrollTop + delta);
   });
+
+  // Swap to the animation only once it has decoded. The still stays otherwise.
+  const [motion, setMotion] = useState<{
+    frame: ImageState;
+    image: HTMLImageElement;
+  }>();
+  const reducedMotion = prefersReducedMotion();
+  const animate = ready ? state.animate : undefined;
+  useEffect(() => {
+    if (!animate || reducedMotion) return;
+    const frame = state;
+    const request = new AbortController();
+    animate(request.signal).then(
+      (image) => {
+        if (!request.signal.aborted) setMotion({ frame, image });
+      },
+      () => {},
+    );
+    return () => request.abort();
+  }, [animate, reducedMotion, state]);
+  const moving =
+    ready && motion?.frame === state && !reducedMotion
+      ? motion.image
+      : undefined;
 
   function invalidate(kind: "failure" | "absent") {
     if (!read) return;
@@ -642,13 +698,25 @@ export function PublishedCardImage({
         >
           {failed && text.retry}
           {ready && (
-            <img src={state.url} alt="" onError={() => invalidate("failure")} />
+            <img
+              src={moving?.src ?? state.url}
+              alt=""
+              onError={() =>
+                moving ? setMotion(undefined) : invalidate("failure")
+              }
+            />
           )}
         </button>
+      )}
+      {ready && state.animate && !moving && reducedMotion && (
+        <span className="published-card-image__badge" aria-hidden="true">
+          GIF
+        </span>
       )}
       {ready && viewer && read && (
         <CardImageViewer
           frame={state}
+          motion={moving}
           read={read}
           place={place}
           onUnavailable={invalidate}

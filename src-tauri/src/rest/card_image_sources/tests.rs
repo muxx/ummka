@@ -247,6 +247,7 @@ fn message_images_match_only_the_exact_signed_destination() {
             height: 280,
         })
     );
+    assert_eq!(image.frame_count, Some(12));
     // The message alone cannot name a source. Neither can the unproxied original.
     assert!(message_image(&post, "https://media.example.test/dog.png").is_none());
     assert!(message_image(&post, "https://media.example.test/cat.gif").is_none());

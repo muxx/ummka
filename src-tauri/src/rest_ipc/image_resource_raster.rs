@@ -160,10 +160,29 @@ fn bind_post_image(
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PictureInfo {
-    source_width: u32,
-    source_height: u32,
+    pub(super) source_width: u32,
+    pub(super) source_height: u32,
     pub(super) format: u32,
     pub(super) original_digest: [u8; 32],
+    /// The original can be served as an animation derived from this grant.
+    pub(super) animated: bool,
+}
+
+/// Source pixels the WebView accepts for a decoded frame.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+const MAX_ANIMATED_PIXELS: u64 = 33_177_600;
+
+/// Only a Markdown image whose isolated decoder found a GIF, and whose signed
+/// metadata counts more than one frame, can animate.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+fn animates(
+    place: &PostImagePlace,
+    frame: &crate::rest::card_image_sources::CardImageRaster,
+) -> bool {
+    matches!(place, PostImagePlace::Message(_))
+        && frame.format == crate::pdf::CardImageFormat::Gif
+        && frame.frame_count.is_some_and(|count| count > 1)
+        && u64::from(frame.source_width) * u64::from(frame.source_height) <= MAX_ANIMATED_PIXELS
 }
 
 fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
@@ -187,7 +206,9 @@ fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-fn card_image_status(error: crate::rest::card_image_sources::CardImageRasterError) -> StatusCode {
+pub(super) fn card_image_status(
+    error: crate::rest::card_image_sources::CardImageRasterError,
+) -> StatusCode {
     use crate::rest::{
         TransportError,
         card_image_delivery::CardImageDeliveryError as Delivery,
@@ -276,6 +297,7 @@ impl Raster {
                     source_height: frame.source_height,
                     format: frame.format as u32,
                     original_digest: frame.original_digest,
+                    animated: animates(place, &frame),
                 };
                 (frame.width, frame.height, frame.rgba, Some(info))
             }
@@ -392,6 +414,46 @@ mod tests {
             source[name] = value;
             assert!(serde_json::from_value::<RasterSource>(source).is_err());
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+    #[test]
+    fn only_a_counted_multi_frame_gif_in_the_message_animates() {
+        use super::{CardImagePlace, CardImageRole, PostImagePlace, animates};
+        use crate::{pdf::CardImageFormat, rest::card_image_sources::CardImageRaster};
+        let message = PostImagePlace::Message("https://media.test/a.gif".into());
+        let frame = |format, frame_count, source_width, source_height| CardImageRaster {
+            original_digest: [0; 32],
+            source_width,
+            source_height,
+            format,
+            frame_count,
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        };
+        assert!(animates(
+            &message,
+            &frame(CardImageFormat::Gif, Some(2), 7680, 4320)
+        ));
+        for (format, frames, width, height) in [
+            (CardImageFormat::Png, Some(2), 2, 2),
+            (CardImageFormat::Webp, Some(9), 2, 2),
+            (CardImageFormat::Gif, Some(1), 2, 2),
+            (CardImageFormat::Gif, Some(0), 2, 2),
+            (CardImageFormat::Gif, None, 2, 2),
+            (CardImageFormat::Gif, Some(2), 7681, 4320),
+        ] {
+            assert!(!animates(&message, &frame(format, frames, width, height)));
+        }
+        let card = PostImagePlace::Card(CardImagePlace {
+            card: 0,
+            role: CardImageRole::Image,
+        });
+        assert!(!animates(
+            &card,
+            &frame(CardImageFormat::Gif, Some(2), 2, 2)
+        ));
     }
 
     #[test]

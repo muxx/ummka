@@ -313,3 +313,97 @@ test("a timeline post shows its Markdown image", async () => {
   ).toBeNull();
   expect(readImage.mock.calls[0][0]).toMatchObject({ url: cat, updateAt: 400 });
 });
+
+function animated(red: number) {
+  const still = sample(red);
+  const moving = new Image();
+  moving.src = `ummka-image://localhost/animation-${red}`;
+  let decode!: (image: HTMLImageElement) => void;
+  let fail!: (error: Error) => void;
+  const decoded = new Promise<HTMLImageElement>((resolve, reject) => {
+    decode = resolve;
+    fail = reject;
+  });
+  const animate = vi.fn().mockReturnValue(decoded);
+  return {
+    frame: { ...still, animate },
+    animate,
+    finish: () => decode(moving),
+    fail: () => fail(new Error("decode")),
+    moving,
+  };
+}
+
+function preferReducedMotion(reduce: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: reduce && query === "(prefers-reduced-motion: reduce)",
+      addEventListener() {},
+      removeEventListener() {},
+    })),
+  );
+}
+
+test("an animated GIF replaces its still image once the animation decodes", async () => {
+  preferReducedMotion(false);
+  const gif = animated(1);
+  render(body(account(vi.fn().mockResolvedValue(gif.frame)), `![cat](${cat})`));
+  show();
+  const open = await screen.findByRole("button", { name: "Open image: cat" });
+  await waitFor(() => expect(gif.animate).toHaveBeenCalledOnce());
+  expect(open.querySelector("img")?.src).toBe(gif.frame.url);
+  await act(async () => gif.finish());
+  expect(open.querySelector("img")?.src).toBe(gif.moving.src);
+  expect(screen.queryByText("GIF")).toBeNull();
+  const signal: AbortSignal = gif.animate.mock.calls[0][0];
+  expect(signal.aborted).toBe(false);
+  cleanup();
+  expect(signal.aborted).toBe(true);
+});
+
+test("a GIF whose animation fails to decode keeps its still image", async () => {
+  preferReducedMotion(false);
+  const gif = animated(2);
+  render(body(account(vi.fn().mockResolvedValue(gif.frame)), `![cat](${cat})`));
+  show();
+  const open = await screen.findByRole("button", { name: "Open image: cat" });
+  await waitFor(() => expect(gif.animate).toHaveBeenCalledOnce());
+  await act(async () => gif.fail());
+  expect(open.querySelector("img")?.src).toBe(gif.frame.url);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("with reduced motion a GIF stays still and marked until the reader opens it", async () => {
+  preferReducedMotion(true);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const gif = animated(3);
+  render(body(account(vi.fn().mockResolvedValue(gif.frame)), `![cat](${cat})`));
+  show();
+  const open = await screen.findByRole("button", { name: "Open image: cat" });
+  expect(screen.getByText("GIF").getAttribute("aria-hidden")).toBe("true");
+  await act(async () => {});
+  expect(gif.animate).not.toHaveBeenCalled();
+  expect(open.querySelector("img")?.src).toBe(gif.frame.url);
+  fireEvent.click(open);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.querySelector("img")).toBe(gif.frame.image);
+  await waitFor(() => expect(gif.animate).toHaveBeenCalledOnce());
+  await act(async () => gif.finish());
+  expect(dialog.querySelector("img")).toBe(gif.moving);
+  expect(gif.moving.alt).toBe("cat");
+  expect(open.querySelector("img")?.src).toBe(gif.frame.url);
+});
+
+test("a still image that does not animate shows no GIF marker", async () => {
+  preferReducedMotion(true);
+  render(body(account(vi.fn().mockResolvedValue(sample(4))), `![cat](${cat})`));
+  show();
+  await screen.findByRole("button", { name: "Open image: cat" });
+  expect(screen.queryByText("GIF")).toBeNull();
+});

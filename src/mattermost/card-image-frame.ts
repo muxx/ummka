@@ -95,6 +95,27 @@ function imageTarget(view: number, request: CardImageRequest): ImageTarget {
       };
 }
 
+async function decodeAnimation(
+  sources: ImageSources,
+  animation: ImageTarget,
+  signals: AbortSignal[],
+) {
+  const failed = new AbortController();
+  const active = AbortSignal.any([...signals, failed.signal]);
+  try {
+    const address = await sources.acquire(animation, active);
+    active.throwIfAborted();
+    const image = new Image();
+    image.src = address.url;
+    await waitForImageRead(image.decode(), active);
+    active.throwIfAborted();
+    return image;
+  } catch (error) {
+    failed.abort();
+    throw error;
+  }
+}
+
 // Reopen explicitly after a failed signed post read to begin a new confirmation.
 export async function openCardImageView(
   rid: number,
@@ -190,11 +211,17 @@ export async function openCardImageView(
         if (!decoded || result?.status !== 200 || !meta || !format)
           throw new Error("Card image unavailable");
         retained = true;
+        const animation = meta.animated ? address.animation : undefined;
         return {
           url: address.url,
           image,
           originalDigest: meta.originalDigest.join(","),
           ...(address.saveOriginal && { saveOriginal: address.saveOriginal }),
+          ...(animation && {
+            // Holds the animated grant until the signal ends or decoding fails.
+            animate: (signal: AbortSignal) =>
+              decodeAnimation(sources, animation, [signal, lifetime.signal]),
+          }),
           format,
           sourceWidth: meta.sourceWidth,
           sourceHeight: meta.sourceHeight,

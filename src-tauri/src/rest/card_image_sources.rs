@@ -69,12 +69,25 @@ pub struct CardImageDimensions {
 pub struct CardImageSource {
     pub url: String,
     pub dimensions: Option<CardImageDimensions>,
+    /// The server counts GIF frames when it reads the image metadata.
+    pub frame_count: Option<u64>,
+}
+
+impl CardImageSource {
+    fn signed(url: &str, image: &Value) -> Self {
+        Self {
+            url: url.to_owned(),
+            dimensions: dimensions(image),
+            frame_count: image["frame_count"].as_u64(),
+        }
+    }
 }
 
 impl fmt::Debug for CardImageSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CardImageSource")
             .field("dimensions", &self.dimensions)
+            .field("frame_count", &self.frame_count)
             .finish_non_exhaustive()
     }
 }
@@ -285,7 +298,7 @@ impl CardImageObservation {
     ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
         self.read_place(place.into(), cancel, anonymous, None)
             .await
-            .map(|place| place.map(|image| Arc::unwrap_or_clone(image.bytes)))
+            .map(|place| place.map(|(_, image)| Arc::unwrap_or_clone(image.bytes)))
     }
 
     async fn read_place(
@@ -294,7 +307,10 @@ impl CardImageObservation {
         cancel: &CancellationToken,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
         cache: Option<&super::card_image_delivery::CardImageCache>,
-    ) -> Result<Option<super::card_image_delivery::DeliveredImage>, CardImageDeliveryError> {
+    ) -> Result<
+        Option<(CardImageSource, super::card_image_delivery::DeliveredImage)>,
+        CardImageDeliveryError,
+    > {
         self.while_observed(cancel, CardImageDeliveryError::Cancelled, async {
             let confirmed = self.confirmed_current().await?;
             let Some(source) = confirmed.cards.at(&place) else {
@@ -306,7 +322,7 @@ impl CardImageObservation {
                 .read_selected_image(&source.url, anonymous, cache)
                 .await;
             self.confirmed_current().await?;
-            result.map(Some)
+            result.map(|image| Some((source.clone(), image)))
         })
         .await
     }
@@ -474,13 +490,7 @@ fn post_images(
         .into_iter()
         .flatten()
         .filter(|(url, _)| !url.is_empty() && url.len() <= MAX_MESSAGE_IMAGE_URL)
-        .map(|(url, image)| {
-            let source = CardImageSource {
-                url: url.clone(),
-                dimensions: dimensions(image),
-            };
-            (url.clone(), source)
-        })
+        .map(|(url, image)| (url.clone(), CardImageSource::signed(url, image)))
         .collect();
     let mut cards = Vec::new();
     if metadata["embeds"][0]["type"].as_str() == Some("message_attachment")
@@ -490,10 +500,7 @@ fn post_images(
         for card in attachments.iter().filter(|value| value.is_object()) {
             cards.push(CardImageRole::ALL.map(|role| {
                 let url = card[role.field()].as_str().filter(|url| !url.is_empty())?;
-                Some(CardImageSource {
-                    url: url.to_owned(),
-                    dimensions: dimensions(&images[url]),
-                })
+                Some(CardImageSource::signed(url, &images[url]))
             }));
         }
     }
@@ -536,10 +543,7 @@ fn post_images(
             cards.push([
                 None,
                 None,
-                Some(CardImageSource {
-                    url: url.into(),
-                    dimensions: dimensions(&images[url]),
-                }),
+                Some(CardImageSource::signed(url, &images[url])),
                 None,
             ]);
         }
