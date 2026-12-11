@@ -59,13 +59,16 @@ chmod 1777 "$fixture/gate"
 compose up -d --wait --wait-timeout 180 lan
 password="Aa1!$(openssl rand -hex 20)"
 mmctl() { compose exec -T mattermost /mattermost/bin/mmctl --local "$@"; }
+# Mattermost promotes its first user. Exercise the desktop as an ordinary member.
+mmctl user create --email fixture-admin@example.test --username fixture-admin --password "Aa1!$(openssl rand -hex 20)" --email-verified
 mmctl user create --email preview@example.test --username preview --password "$password" --email-verified
+mmctl user search preview --json | jq -e '.roles == "system_user"' >/dev/null
 mmctl team create --name preview --display-name Preview
 mmctl team users add preview preview
 mmctl team create --name local --display-name "Local team"
 mmctl team users add local preview
 
-mmctl channel create --team preview --name dev-test-group --display-name "Link checks"
+mmctl channel create --private --team preview --name dev-test-group --display-name "Link checks"
 mmctl channel users add preview:dev-test-group preview
 as_preview() { compose exec -T -e SSL_CERT_FILE=/tls/ca.crt mattermost /mattermost/bin/mmctl --config /tmp/link-check/config "$@"; }
 printf '%s' "$password" | as_preview auth login https://lan:8065 --name preview --username preview --password-file /dev/stdin
@@ -110,8 +113,10 @@ docker exec --user ubuntu "$desktop" sh -ec '
     test "$(wc -c < /tmp/clip.rgb)" -eq "$((15 * 64 * 48 * 3))"
 '
 docker network connect "${project}_default" "$desktop"
+card_post=
+card_reply=
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_VIDEO_POST="$video_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_DOCUMENT_POST="$document_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_CARD_POST="$card_post" -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_VIDEO_POST="$video_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -140,7 +145,13 @@ for stage in $PREVIEW_STAGES; do
     fi
     echo "Checking installed preview: $stage"
     xdotool getdisplaygeometry
-    if [ "$stage" = documents ]; then
+    if [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
+        openbox --sm-disable >/tmp/card-wm.log 2>&1 &
+        wm=$!
+        target=$PREVIEW_CARD_POST
+        if [ "$stage" = card-image-thread ]; then target=$PREVIEW_CARD_REPLY; fi
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$target" &
+    elif [ "$stage" = documents ]; then
         openbox --sm-disable >/tmp/documents-wm.log 2>&1 &
         wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_DOCUMENT_POST" &
@@ -192,12 +203,8 @@ for stage in $PREVIEW_STAGES; do
         kill "$pid"
         wait "$pid" || test "$?" -eq 143
     fi
-    if [ "$stage" = documents ]; then
-        kill "$wm"
-        wait "$wm" || true
-    fi
-    if [ "$stage" = pdf-card ]; then
-        cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf
+    if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
+    if [ "$stage" = pdf-card ] || [ "$stage" = documents ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -255,3 +262,42 @@ run_stages video photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline
+
+docker network connect "${project}_default" "$desktop"
+docker network connect bridge "$desktop"
+# Exercise the integration’s normal entry point with two real files in this private channel.
+gallery_post=$(as_preview post list preview:dev-test-group --number 12 --json | jq -ce --arg id "$photo_post" '.[] | select(.id == $id)')
+hook=$(mmctl webhook create-incoming --user "$(echo "$gallery_post" | jq -er .user_id)" \
+    --channel "$(echo "$gallery_post" | jq -er .channel_id)" --display-name "Linux card fixture" --lock-to-channel --json | jq -er .id)
+publish_card() {
+    echo "$gallery_post" | jq -c --arg name "$1" --arg root "$2" '{
+        text: $name, root_id: $root, attachments: [{title: $name,
+        image_url: ("https://lan:8065/api/v4/files/" + (.metadata.files[] | select(.name == "panels.jpg") | .id)),
+        thumb_url: ("https://lan:8065/api/v4/files/" + (.metadata.files[] | select(.name == "panorama.png") | .id))}]}' |
+        docker exec -i "$desktop" curl -fsS -H 'Content-Type: application/json' --data-binary @- "https://lan:8065/hooks/$hook" >/dev/null
+    as_preview post list preview:dev-test-group --number 12 --json | jq -er --arg name "$1" --arg root "$2" '.[] | select(.message == $name and (.root_id // "") == $root) | .id'
+}
+card_post=$(publish_card "Build report" "")
+card_reply=$(publish_card "Reply report" "$card_post")
+card_channel=$(echo "$gallery_post" | jq -er .channel_id)
+card_version=$(as_preview post list preview:dev-test-group --number 12 --json |
+    jq -er --arg id "$card_reply" '.[] | select(.id == $id) | .update_at')
+check_card_read() {
+    docker exec --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_CARD_CHANNEL="$card_channel" \
+        -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_CARD_VERSION="$card_version" \
+        -e PREVIEW_CARD_ACCESS="$1" "$desktop" sh -ec '
+        /tmp/gtk-test rest::card_image_sources::raster::tests::installed_private_card_access --exact --ignored >/tmp/card-access.log || { cat /tmp/card-access.log; exit 1; }
+        grep -F "1 passed; 0 failed" /tmp/card-access.log || { cat /tmp/card-access.log; exit 1; }
+    '
+}
+check_card_read allowed
+run_stages card-image card-image-thread &
+card_check=$!
+# The timeout child receives the marker and process ID as positional arguments.
+# shellcheck disable=SC2016
+timeout 150 sh -ec 'until test -f "$1"; do kill -0 "$2"; sleep .1; done' sh "$fixture/gate/card-view-open" "$card_check"
+mmctl channel users remove preview:dev-test-group preview
+wait "$card_check"
+check_card_read denied
+docker cp "$desktop:/tmp/saved-card-original.jpg" "$fixture/card-original.jpg"
+cmp "$fixture/card-original.jpg" scripts/native-http/fixtures/attachment-images/preview.jpg

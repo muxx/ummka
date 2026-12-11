@@ -1,4 +1,5 @@
 use super::*;
+use crate::pdf::card_image_pixels;
 use crate::{
     authentication::NativeAuthentication,
     models::LoginRequest,
@@ -74,7 +75,10 @@ async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -
 
 #[cfg(target_os = "android")]
 async fn check_webp_posters(seen: &CardImageObservation, cancel: &CancellationToken) -> Check<()> {
-    let offset = seen.raster(image(21), 100, 100, cancel).await?.unwrap();
+    let offset = seen
+        .raster(image(21), 100, 100, cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&offset, (48, 24), (48, 24));
     for (x, y) in [(0, 0), (47, 23), (30, 16)] {
         pixel(&offset, x, y, [0, 0, 0, 0], 0);
@@ -82,12 +86,18 @@ async fn check_webp_posters(seen: &CardImageObservation, cancel: &CancellationTo
     pixel(&offset, 13, 7, [223, 31, 45, 255], 2);
     pixel(&offset, 29, 15, [10, 221, 70, 180], 2);
     assert_eq!(offset.rgba[(15 * 48 + 29) * 4 + 3], 180);
-    let scaled = seen.raster(image(21), 24, 12, cancel).await?.unwrap();
+    let scaled = seen
+        .raster(image(21), 24, 12, cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&scaled, (48, 24), (24, 12));
     pixel(&scaled, 5, 3, [0, 0, 0, 0], 0);
     pixel(&scaled, 7, 4, [223, 31, 45, 255], 2);
 
-    let profile = seen.raster(image(22), 100, 100, cancel).await?.unwrap();
+    let profile = seen
+        .raster(image(22), 100, 100, cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&profile, (16, 8), (16, 8));
     for (x, y, color) in [
         (2, 2, [238, 82, 54, 255]),
@@ -102,14 +112,20 @@ async fn check_webp_posters(seen: &CardImageObservation, cancel: &CancellationTo
         );
     }
 
-    let large = seen.raster(image(23), 4096, 4096, cancel).await?.unwrap();
+    let large = seen
+        .raster(image(23), 4096, 4096, cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&large, (7680, 4320), (1365, 768));
     pixel(&large, 341, 192, [213, 99, 74, 128], 2);
     assert_eq!(
         large.rgba[((192 * large.width + 341) * 4 + 3) as usize],
         128
     );
-    let wide = seen.raster(image(24), 4096, 4096, cancel).await?.unwrap();
+    let wide = seen
+        .raster(image(24), 4096, 4096, cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&wide, (4096, 512), (2896, 362));
     pixel(&wide, 2000, 40, [36, 168, 212, 96], 2);
     assert_eq!(wide.rgba[((40 * wide.width + 2000) * 4 + 3) as usize], 96);
@@ -153,28 +169,45 @@ async fn signed_cards(
         .await?;
     let seen = window.observe(fixture.reply_version)?;
     let cancel = CancellationToken::new();
-    assert_eq!(seen.raster(image(3), 100, 100, &cancel).await?, None);
     assert_eq!(
-        seen.raster(image(0), 0, 100, &cancel).await,
+        seen.raster(image(3), 100, 100, &cancel, card_image_pixels)
+            .await?,
+        None
+    );
+    assert_eq!(
+        seen.raster(image(0), 0, 100, &cancel, card_image_pixels)
+            .await,
         Err(CardImageRasterError::Bounds)
     );
-    let first = seen.raster(image(0), 100, 100, &cancel).await?.unwrap();
-    let second = seen.raster(image(1), 100, 100, &cancel).await?.unwrap();
+    let first = seen
+        .raster(image(0), 100, 100, &cancel, card_image_pixels)
+        .await?
+        .unwrap();
+    let second = seen
+        .raster(image(1), 100, 100, &cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&first, (4, 3), (4, 3));
     sizes(&second, (1, 1), (1, 1));
     assert_eq!(first.format, CardImageFormat::Png);
     assert_eq!(second.format, CardImageFormat::Png);
     assert_ne!(first.rgba, second.rgba);
 
-    let alpha = seen.raster(image(10), 100, 100, &cancel).await?.unwrap();
+    let alpha = seen
+        .raster(image(10), 100, 100, &cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&alpha, (48, 24), (48, 24));
     assert_eq!(alpha.format, CardImageFormat::Png);
     pixel(&alpha, 4, 4, [223, 31, 45, 255], 1);
     pixel(&alpha, 39, 4, [10, 221, 70, 180], 2);
-    let small = seen.raster(image(10), 9, 32, &cancel).await?.unwrap();
+    let small = seen
+        .raster(image(10), 9, 32, &cancel, card_image_pixels)
+        .await?
+        .unwrap();
     sizes(&small, (48, 24), (9, 4));
     let jpeg = seen
-        .raster(image(11), 100, 100, &cancel)
+        .raster(image(11), 100, 100, &cancel, card_image_pixels)
         .await
         .map_err(|error| format!("horizontal JPEG: {error}"))?
         .unwrap();
@@ -198,7 +231,7 @@ async fn signed_cards(
     ];
     for (slot, colors) in variations.into_iter().enumerate() {
         let frame = seen
-            .raster(image(12 + slot), 100, 100, &cancel)
+            .raster(image(12 + slot), 100, 100, &cancel, card_image_pixels)
             .await
             .map_err(|error| format!("EXIF orientation {}: {error}", slot + 1))?
             .unwrap();
@@ -226,7 +259,10 @@ async fn signed_cards(
         (7, CardImageFormat::Webp),
         (20, CardImageFormat::Png),
     ] {
-        let frame = seen.raster(image(slot), 100, 100, &cancel).await?.unwrap();
+        let frame = seen
+            .raster(image(slot), 100, 100, &cancel, card_image_pixels)
+            .await?
+            .unwrap();
         sizes(&frame, (48, 24), (48, 24));
         assert_eq!(frame.format, format);
         pixel(&frame, 4, 4, [223, 31, 45, 255], 4);
@@ -313,7 +349,9 @@ async fn signed_cards(
         .card_image_cache
         .insert(&proxy, policy, std::sync::Arc::new(proxy_bytes));
     assert_eq!(
-        seen.raster(image(0), 100, 100, &cancel).await?.as_ref(),
+        seen.raster(image(0), 100, 100, &cancel, card_image_pixels)
+            .await?
+            .as_ref(),
         Some(&second)
     );
 
@@ -325,7 +363,7 @@ async fn signed_cards(
             (100, 100),
             &cancel,
             fixture_transport,
-            pdf::card_image_pixels,
+            card_image_pixels,
         )
         .await?
         .unwrap();
@@ -344,7 +382,7 @@ async fn signed_cards(
             (100, 100),
             &cancel,
             fixture_transport,
-            pdf::card_image_pixels,
+            card_image_pixels,
         )
         .await;
     let avif_support = match avif {
@@ -433,7 +471,8 @@ async fn signed_cards(
     );
     release.send(())?;
     assert_eq!(
-        seen.raster(image(1), 100, 100, &cancel).await?,
+        seen.raster(image(1), 100, 100, &cancel, card_image_pixels)
+            .await?,
         Some(second)
     );
     sessions.forget(base, user.user_id()).await?;
