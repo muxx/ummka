@@ -541,7 +541,7 @@ switch (ARGV[1]) {
       (n) => n === field && selectedDraft(),
       "the selected word before paste",
     );
-    for (const mode of ["image", "mixed"]) {
+    for (const mode of ["image", "html-image", "mixed"]) {
       const launch = Gio.SubprocessLauncher.new(
         Gio.SubprocessFlags.STDOUT_PIPE,
       );
@@ -562,12 +562,17 @@ switch (ARGV[1]) {
             throw new Error("GTK clipboard owner exited before selection");
         } while (line !== "Clipboard selection ready");
         key("ctrl+v");
-        if (mode === "image") {
+        const imageCount = () => {
+          let count = 0;
+          find(composer, (n) => {
+            if (n.get_name() === "Remove image.png") count++;
+            return false;
+          });
+          return count;
+        };
+        if (mode !== "mixed") {
           waitFor(
-            (n) =>
-              n.get_role() === Atspi.Role.PUSH_BUTTON &&
-              n.get_name() === "Remove image.png" &&
-              find(composer, (child) => child === n),
+            (n) => n === field && imageCount() === (mode === "image" ? 1 : 2),
             "the pasted image in the attachment list",
           );
           if (
@@ -582,12 +587,7 @@ switch (ARGV[1]) {
               Atspi.Text.prototype.get_text.call(n, 0, -1) === "Keep Caption",
             "the pasted caption",
           );
-          let images = 0;
-          find(composer, (n) => {
-            if (n.get_name() === "Remove image.png") images++;
-            return false;
-          });
-          if (images !== 1)
+          if (imageCount() !== 2)
             throw new Error("Pasting the caption also added an image");
         }
       } finally {

@@ -515,9 +515,9 @@ function DraftField({
     Boolean(pending) ||
     state.conflict;
   const tools = useComposerTools({
-    attach: (images) =>
+    attach: (images, signal) =>
       editor.attachImages((revision) =>
-        chooseFiles({ images, receiver: { revision } }),
+        chooseFiles({ images, signal, receiver: { revision } }),
       ),
     unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,

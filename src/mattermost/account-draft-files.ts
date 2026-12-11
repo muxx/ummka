@@ -10,9 +10,15 @@ type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
   | { kind: "denied" | "unknown" };
 
+type PasteReceiver = { revision: string | null };
+
 export type ComposerFileSource =
   | string
-  | { images: File[]; receiver?: { revision: string | null } }
+  | {
+      images: File[];
+      signal?: AbortSignal;
+      receiver?: PasteReceiver;
+    }
   | { media: { kind: "camera" | "gallery" } };
 
 type Document = { name: string; size: string | null; mimeType: string | null };
@@ -244,7 +250,18 @@ export async function openDraftFileWorkspace(
         if (snapshot.channelDenial) throw "permission_denied";
         let slots = snapshot.availableSlots;
         const selected: Selection[] = [];
+        async function discard(
+          error: "permission_denied" | "cancelled",
+        ): Promise<never> {
+          await Promise.all(
+            selected.flatMap((item) =>
+              item.kind === "added" ? [files.remove(draft, item.file.id)] : [],
+            ),
+          );
+          throw error;
+        }
         for (const file of source.images) {
+          if (source.signal?.aborted) return discard("cancelled");
           signal.throwIfAborted();
           const name = file.name || "image." + file.type.slice(6).split("+")[0];
           const document = {
@@ -276,6 +293,7 @@ export async function openDraftFileWorkspace(
             };
             const body = await whileOpen(() => file.arrayBuffer());
             signal.throwIfAborted();
+            if (source.signal?.aborted) return discard("cancelled");
             const result = await whileOpen(() =>
               invoke<Selection[]>("paste_draft_image", body, {
                 headers: {
@@ -296,18 +314,13 @@ export async function openDraftFileWorkspace(
               error === "session_unavailable"
             )
               throw "cancelled";
-            if (error === "permission_denied" || error === "cancelled") {
-              await Promise.all(
-                selected
-                  .filter((item) => item.kind === "added")
-                  .map((item) => files.remove(draft, item.file.id)),
-              );
-              throw error;
-            }
+            if (error === "permission_denied" || error === "cancelled")
+              return discard(error);
             selected.push({ kind: "unavailable" });
           }
         }
         signal.throwIfAborted();
+        if (source.signal?.aborted) return discard("cancelled");
         return selected;
       }
       return request<Selection[]>("choose_draft_files", {
@@ -322,9 +335,15 @@ export async function openDraftFileWorkspace(
       const snapshot = await request<Result>("read_draft_files", { draft });
       return bindFiles(snapshot);
     },
-    startUpload(draft: FileAddress, file: string, policy: UploadPolicy) {
+    startUpload(
+      draft: FileAddress,
+      file: string,
+      policy: UploadPolicy,
+      receiver?: PasteReceiver,
+    ) {
       return request<DraftFile>("start_draft_file_upload", {
         draft,
+        ...(receiver && { receiver }),
         file,
         policy: uploadPolicy(policy),
       });
@@ -414,8 +433,12 @@ export async function openDraftFileWorkspace(
       token?: ComposerFileSource,
     ) => files.choose(address(draft), policy, token),
     read: (draft: DraftLocation) => files.read(address(draft)),
-    startUpload: (draft: DraftLocation, file: string, policy: UploadPolicy) =>
-      files.startUpload(address(draft), file, policy),
+    startUpload: (
+      draft: DraftLocation,
+      file: string,
+      policy: UploadPolicy,
+      receiver?: PasteReceiver,
+    ) => files.startUpload(address(draft), file, policy, receiver),
     remove: (draft: DraftLocation, file: string) =>
       files.remove(address(draft), file),
     confirmUploadPolicy: (
@@ -439,8 +462,11 @@ export async function openDraftFileWorkspace(
         choose: (policy: UploadPolicy, token?: ComposerFileSource) =>
           files.choose(draft, policy, token, signal),
         read: () => files.read<EditSnapshot>(draft),
-        startUpload: (file: string, policy: UploadPolicy) =>
-          files.startUpload(draft, file, policy),
+        startUpload: (
+          file: string,
+          policy: UploadPolicy,
+          receiver?: PasteReceiver,
+        ) => files.startUpload(draft, file, policy, receiver),
         remove: (file: string) => files.remove(draft, file),
         confirmUploadPolicy: (observedDenial: string, policy: UploadPolicy) =>
           files.confirmUploadPolicy(draft, observedDenial, policy),

@@ -23,9 +23,10 @@ mod transfer;
 pub(crate) mod working;
 pub use stage::stage_post;
 use transfer::EntryState;
+pub(crate) use transfer::start_upload;
 pub use transfer::{
     ChannelUploadDenial, UploadFailure, UploadPolicy, UploadState, channel_upload_denial,
-    confirm_channel_upload, start_upload,
+    confirm_channel_upload,
 };
 
 const MAX_FILES: usize = 10;
@@ -368,7 +369,7 @@ fn with_workspace<T>(
 }
 
 #[derive(Clone, serde::Deserialize)]
-struct PasteReceiver {
+pub(crate) struct PasteReceiver {
     revision: Option<String>,
 }
 

@@ -323,10 +323,10 @@ export function OwnPostInlineEditor({
     ),
   ];
   const tools = useComposerTools({
-    attach: (images) => {
+    attach: async (images, signal) => {
       if (files && upload.kind === "allowed" && canPasteImage) {
         setPasteError("");
-        void files.choose(upload, { images });
+        await files.choose(upload, { images, signal });
       } else setPasteError(pasteBlock);
     },
     unreadable: () => setPasteError(fileText.badSource),

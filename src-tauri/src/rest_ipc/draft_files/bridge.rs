@@ -303,6 +303,7 @@ pub(crate) async fn start_draft_file_upload<R: Runtime>(
     draft: Draft,
     file: Uuid,
     policy: Policy,
+    receiver: Option<files::PasteReceiver>,
 ) -> Result<FileSnapshot, DraftFilesError> {
     files::start_upload(
         &webview,
@@ -311,6 +312,7 @@ pub(crate) async fn start_draft_file_upload<R: Runtime>(
         draft.address()?,
         file,
         policy.native()?,
+        receiver,
     )
     .await
     .map(FileSnapshot::from)

@@ -696,7 +696,15 @@ fn clipboard_owner() {
         gtk::TargetFlags::empty(),
         1,
     )];
-    if std::env::var("UMMKA_TEST_CLIPBOARD").as_deref() == Ok("mixed") {
+    let mode = std::env::var("UMMKA_TEST_CLIPBOARD").unwrap();
+    if mode == "html-image" {
+        formats.push(gtk::TargetEntry::new(
+            "text/html",
+            gtk::TargetFlags::empty(),
+            3,
+        ));
+    }
+    if mode == "mixed" {
         for name in ["UTF8_STRING", "text/plain;charset=utf-8"] {
             formats.push(gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 2));
         }
@@ -711,6 +719,8 @@ fn clipboard_owner() {
                     "../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png"
                 ),
             );
+        } else if info == 3 {
+            data.set(&gtk::gdk::Atom::intern("text/html"), 8, b"<img alt=sample>");
         } else {
             assert!(data.set_text("Caption"));
         }

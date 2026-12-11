@@ -113,7 +113,7 @@ export function createComposerFileWorkspace(
       return {
         read: () => workspace.read(place),
         choose: (policy, source) => workspace.choose(place, policy, source),
-        startUpload: (id, policy) => workspace.startUpload(place, id, policy),
+        startUpload: (...args) => workspace.startUpload(place, ...args),
         remove: (id) => workspace.remove(place, id),
       };
     }
@@ -301,10 +301,35 @@ export function createComposerFileWorkspace(
           }
           if (added.length) {
             hasSelection = true;
+            const paste =
+              typeof source === "object" && "images" in source
+                ? source
+                : undefined;
+            const removeAdded = () =>
+              Promise.all(added.map(({ id }) => workspace.remove(id)));
+            if (paste?.signal?.aborted) {
+              await removeAdded();
+              throw "cancelled";
+            }
             const starts = await Promise.allSettled(
-              added.map(({ id }) => workspace.startUpload(id, policy)),
+              added.map(({ id }) =>
+                paste?.receiver
+                  ? workspace.startUpload(id, policy, paste.receiver)
+                  : workspace.startUpload(id, policy),
+              ),
             );
-            if (typeof source === "object" && "images" in source) {
+            if (paste) {
+              if (
+                paste.signal?.aborted ||
+                starts.some(
+                  (result) =>
+                    result.status === "rejected" &&
+                    result.reason === "cancelled",
+                )
+              ) {
+                await removeAdded();
+                throw "cancelled";
+              }
               const deniedAtStart = starts.some((result) =>
                 result.status === "rejected"
                   ? result.reason === "permission_denied"
@@ -312,7 +337,7 @@ export function createComposerFileWorkspace(
                     result.value.upload.failure.kind === "permissionDenied",
               );
               if (deniedAtStart) {
-                await Promise.all(added.map(({ id }) => workspace.remove(id)));
+                await removeAdded();
                 throw "permission_denied";
               }
             }

@@ -62,7 +62,7 @@ export function useComposerTools({
   linkLabel,
   submit,
 }: {
-  attach: (images: File[]) => void | Promise<void>;
+  attach: (images: File[], signal?: AbortSignal) => void | Promise<void>;
   unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
   draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
@@ -250,7 +250,11 @@ export function useComposerTools({
     if (
       targetPlatform === "linux" &&
       event.nativeEvent.isTrusted &&
-      event.clipboardData.types.length === 0
+      (event.clipboardData.types.length === 0 ||
+        (!event.clipboardData.getData("text/plain").trim() &&
+          !Array.from(event.clipboardData.files).some((file) =>
+            file.type.startsWith("image/"),
+          )))
     ) {
       // WebKitGTK exposes image clipboard items during the user's paste command.
       // Its textarea event can be empty even when the clipboard also contains text.
@@ -297,7 +301,7 @@ export function useComposerTools({
               if (!current()) return;
             }
             if (data.images) {
-              await pasteHandlers.current.attach(data.images);
+              await pasteHandlers.current.attach(data.images, signal);
             } else if (
               document.activeElement === input &&
               input.value === original &&

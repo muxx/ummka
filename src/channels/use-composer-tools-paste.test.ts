@@ -64,7 +64,10 @@ test.each([
         result.current.paste({
           currentTarget: first,
           nativeEvent: { isTrusted: true },
-          clipboardData: { types: [] },
+          clipboardData:
+            action === "move caret"
+              ? { types: ["text/html"], getData: () => "", files: [] }
+              : { types: [] },
           preventDefault: vi.fn(),
         } as unknown as ClipboardEvent<HTMLTextAreaElement>),
       );
