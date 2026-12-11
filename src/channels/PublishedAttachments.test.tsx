@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isMobile } from "../build-platform.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
@@ -2309,7 +2310,7 @@ test("one photo reserves its scaled dimensions before pixel data arrives", () =>
   ).toBeCloseTo(66.67);
 });
 
-test("file search marks the collapsed photo and transfers the mark on expansion", () => {
+test("file search marks the photo control offered by the platform", () => {
   render(
     <MediaPreferences
       value={{
@@ -2342,10 +2343,16 @@ test("file search marks the collapsed photo and transfers the mark on expansion"
       />
     </MediaPreferences>,
   );
-  const toggle = screen.getByRole("button", { name: "Expand photo.png" });
-  expect(toggle.hasAttribute("data-navigation-file")).toBe(true);
-  fireEvent.click(toggle);
-  expect(toggle.hasAttribute("data-navigation-file")).toBe(false);
+  if (isMobile) {
+    expect(
+      screen.queryByRole("button", { name: "Expand photo.png" }),
+    ).toBeNull();
+  } else {
+    const toggle = screen.getByRole("button", { name: "Expand photo.png" });
+    expect(toggle.hasAttribute("data-navigation-file")).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.hasAttribute("data-navigation-file")).toBe(false);
+  }
   expect(
     screen
       .getByRole("button", { name: /Open attachment photo.png/ })
