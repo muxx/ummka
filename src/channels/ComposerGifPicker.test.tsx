@@ -13,6 +13,7 @@ import {
   type GifResult,
   readGifPage,
   readGifPreview,
+  readGifsById,
 } from "../mattermost/giphy.ts";
 import { ComposerGifPicker } from "./ComposerGifPicker.tsx";
 import "./workspace-dom.test-utils.ts";
@@ -20,9 +21,25 @@ import "./workspace-dom.test-utils.ts";
 vi.mock("../mattermost/giphy.ts", () => ({
   readGifPage: vi.fn(),
   readGifPreview: vi.fn(),
+  readGifsById: vi.fn(),
 }));
 const pages = vi.mocked(readGifPage);
 const previews = vi.mocked(readGifPreview);
+const byId = vi.mocked(readGifsById);
+
+/** A local favorites table, most recent first, like the host's. */
+function favoritesAccount(initial: string[] = []) {
+  let ids = [...initial];
+  return {
+    readGifFavorites: vi.fn(async () => [...ids]),
+    addGifFavorite: vi.fn(async (id: string) => {
+      if (!ids.includes(id)) ids.unshift(id);
+    }),
+    removeGifFavorite: vi.fn(async (id: string) => {
+      ids = ids.filter((known) => known !== id);
+    }),
+  };
+}
 
 function gif(id: string, title = `Title ${id}`, height = 150): GifResult {
   return {
@@ -49,6 +66,8 @@ beforeEach(() => {
   revoked = [];
   pages.mockReset();
   previews.mockReset();
+  byId.mockReset();
+  byId.mockImplementation(async (_key, ids) => ids.map((id) => gif(id)));
   previews.mockImplementation(async (url) => new Blob([url]));
   URL.createObjectURL = vi.fn((blob: Blob) => {
     const url = `blob:fixture/${created.length}`;
@@ -69,9 +88,11 @@ function show(props: Partial<Parameters<typeof ComposerGifPicker>[0]> = {}) {
   const anchor = document.createElement("button");
   document.body.append(anchor);
   const close = vi.fn<(markdown?: string) => boolean>(() => true);
+  const account = props.account ?? favoritesAccount();
   const view = render(
     <ComposerGifPicker
       gifKey="key"
+      account={account}
       anchor={anchor}
       keyboard
       language="en"
@@ -82,7 +103,7 @@ function show(props: Partial<Parameters<typeof ComposerGifPicker>[0]> = {}) {
   );
   const dialog = () =>
     within(screen.getByRole("dialog", { name: "Insert GIF" }));
-  return { anchor, close, view, dialog };
+  return { anchor, close, view, dialog, account };
 }
 
 test("shows trending GIFs, then searches the typed filter after a pause", async () => {
@@ -264,13 +285,14 @@ test("shows first loading, a failure with Retry and a confirmed empty search", a
 
 test("waits offline and loads when the connection returns", async () => {
   pages.mockResolvedValue(page(["a"]));
-  const { dialog, view, anchor, close } = show({ online: false });
+  const { dialog, view, anchor, close, account } = show({ online: false });
   dialog().getByText("GIFs can’t load offline");
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(pages).not.toHaveBeenCalled();
   view.rerender(
     <ComposerGifPicker
       gifKey="key"
+      account={account}
       anchor={anchor}
       keyboard
       language="en"
@@ -337,6 +359,7 @@ test("Russian labels", async () => {
   render(
     <ComposerGifPicker
       gifKey="key"
+      account={favoritesAccount()}
       anchor={document.createElement("button")}
       keyboard
       language="ru"
@@ -347,4 +370,384 @@ test("Russian labels", async () => {
   const dialog = within(screen.getByRole("dialog", { name: "Вставить GIF" }));
   dialog.getByRole("searchbox", { name: "Поиск GIF" });
   await dialog.findByText("GIF не найдены");
+  dialog.getByRole("tablist", { name: "Источник GIF" });
+  dialog.getByRole("tab", { name: "GIPHY", selected: true });
+  fireEvent.click(dialog.getByRole("tab", { name: "Избранное" }));
+  await dialog.findByText("В избранном пока пусто");
+  dialog.getByText("Здесь появятся GIF, отмеченные звёздочкой.");
+});
+
+test("Russian star labels and favorite states", async () => {
+  pages.mockResolvedValue(page(["a"]));
+  let fail!: (reason: unknown) => void;
+  byId.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  show({ language: "ru", account: favoritesAccount(["b"]) });
+  const dialog = () =>
+    within(screen.getByRole("dialog", { name: "Вставить GIF" }));
+  const star = await within(
+    dialog().getByRole("tabpanel", { name: "GIPHY" }),
+  ).findByRole("button", { name: "Добавить в избранное" });
+  expect(star.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(star);
+  expect(star.getAttribute("aria-label")).toBe("Убрать из избранного");
+  fireEvent.click(dialog().getByRole("tab", { name: "Избранное" }));
+  await dialog().findByText("Загружаем избранное…");
+  await act(async () => fail("network"));
+  within(await dialog().findByRole("alert")).getByText(
+    "Не загрузилось избранное",
+  );
+});
+
+function panel(dialog: () => ReturnType<typeof within>, name: string) {
+  return within(dialog().getByRole("tabpanel", { name }));
+}
+
+function titles(scope: ReturnType<typeof within>) {
+  return scope
+    .getAllByRole("button", { name: /^Title / })
+    .map((tile: HTMLElement) => tile.getAttribute("aria-label"));
+}
+
+/**
+ * Equal previews fill the two columns alternately. Each column is one DOM
+ * subtree, so the document lists the left column, then the right one.
+ */
+function columnOrder(ids: string[]) {
+  return [
+    ...ids.filter((_, index) => index % 2 === 0),
+    ...ids.filter((_, index) => index % 2 === 1),
+  ].map((id) => `Title ${id}`);
+}
+
+function starOf(scope: ReturnType<typeof within>, name: string) {
+  const star = scope.getByRole("button", { name }).nextElementSibling;
+  if (!(star instanceof HTMLButtonElement)) throw Error(`No star for ${name}`);
+  return star;
+}
+
+test("two tabs: GIPHY is selected first and arrows move between them", async () => {
+  pages.mockResolvedValue(page(["a"]));
+  const { dialog } = show({ account: favoritesAccount(["f"]) });
+  const tablist = dialog().getByRole("tablist", { name: "GIF source" });
+  const [giphy, favorites] = within(tablist).getAllByRole("tab");
+  expect(giphy.textContent).toBe("GIPHY");
+  expect(favorites.textContent).toBe("Favorites");
+  expect(giphy.getAttribute("aria-selected")).toBe("true");
+  expect([giphy.tabIndex, favorites.tabIndex]).toEqual([0, -1]);
+  await panel(dialog, "GIPHY").findByRole("button", { name: "Title a" });
+  expect(dialog().queryByRole("tabpanel", { name: "Favorites" })).toBeNull();
+  fireEvent.keyDown(giphy, { key: "ArrowRight" });
+  expect(favorites.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(favorites);
+  // Search applies only to GIPHY.
+  expect(dialog().queryByRole("searchbox")).toBeNull();
+  await panel(dialog, "Favorites").findByRole("button", { name: "Title f" });
+  expect(dialog().queryByRole("tabpanel", { name: "GIPHY" })).toBeNull();
+  fireEvent.keyDown(favorites, { key: "ArrowLeft" });
+  expect(giphy.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(giphy);
+  dialog().getByRole("searchbox", { name: "Search for GIFs" });
+  fireEvent.keyDown(giphy, { key: "End" });
+  expect(document.activeElement).toBe(favorites);
+  fireEvent.keyDown(favorites, { key: "Home" });
+  expect(document.activeElement).toBe(giphy);
+  // Returning keeps the results already shown.
+  expect(pages).toHaveBeenCalledTimes(1);
+  expect(byId).toHaveBeenCalledTimes(1);
+});
+
+test("a star changes at once, saves the ID and keeps the GIF button separate", async () => {
+  pages.mockResolvedValue(page(["a", "b"]));
+  const account = favoritesAccount(["b"]);
+  const { dialog } = show({ account });
+  const giphy = panel(dialog, "GIPHY");
+  await giphy.findByRole("button", { name: "Title a" });
+  const first = starOf(giphy, "Title a");
+  const second = starOf(giphy, "Title b");
+  await waitFor(() => expect(second.getAttribute("aria-pressed")).toBe("true"));
+  expect(second.getAttribute("aria-label")).toBe("Remove from favorites");
+  expect(first.getAttribute("aria-pressed")).toBe("false");
+  expect(first.getAttribute("aria-label")).toBe("Add to favorites");
+  expect(first.getAttribute("data-tooltip")).toBe("Add to favorites");
+  // Sibling controls, not a button inside a button.
+  expect(first.closest(".composer-gif-picker__tile")).toBeNull();
+  fireEvent.click(first);
+  expect(first.getAttribute("aria-pressed")).toBe("true");
+  expect(first.getAttribute("aria-label")).toBe("Remove from favorites");
+  await waitFor(() =>
+    expect(account.addGifFavorite).toHaveBeenCalledExactlyOnceWith("a"),
+  );
+  fireEvent.click(second);
+  expect(second.getAttribute("aria-pressed")).toBe("false");
+  await waitFor(() =>
+    expect(account.removeGifFavorite).toHaveBeenCalledExactlyOnceWith("b"),
+  );
+  expect(dialog().getByRole("status", { name: "" }).textContent).toBe("");
+});
+
+test("a refused star returns to its previous state and says why", async () => {
+  pages.mockResolvedValue(page(["a", "b"]));
+  const account = favoritesAccount(["b"]);
+  account.addGifFavorite.mockRejectedValueOnce("gif_favorite_limit");
+  account.removeGifFavorite.mockRejectedValueOnce("history_unavailable");
+  const { dialog } = show({ account });
+  const giphy = panel(dialog, "GIPHY");
+  await giphy.findByRole("button", { name: "Title a" });
+  const first = starOf(giphy, "Title a");
+  const second = starOf(giphy, "Title b");
+  await waitFor(() => expect(second.getAttribute("aria-pressed")).toBe("true"));
+  fireEvent.click(first);
+  expect(first.getAttribute("aria-pressed")).toBe("true");
+  await dialog().findByText(
+    "You can keep up to 200 favorite GIFs. Remove one to add another.",
+  );
+  expect(first.getAttribute("aria-pressed")).toBe("false");
+  // Only the refused change is undone.
+  expect(second.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(second);
+  expect(second.getAttribute("aria-pressed")).toBe("false");
+  await dialog().findByText("Couldn’t update favorites.");
+  expect(second.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    dialog().getByText("Couldn’t update favorites.").getAttribute("role"),
+  ).toBe("status");
+});
+
+test("Tab reaches the current GIF's star and arrows move between stars", async () => {
+  pages.mockResolvedValue({
+    results: [gif("a", "A", 100), gif("b", "B", 300), gif("c", "C", 100)],
+    nextOffset: null,
+  });
+  const { dialog } = show();
+  await dialog().findByRole("button", { name: "A" });
+  // Each star directly follows its GIF in the tab order.
+  const [a, b, c] = ["A", "B", "C"].map((name) => starOf(dialog(), name));
+  expect([a, b, c].map((star) => star.tabIndex)).toEqual([0, -1, -1]);
+  a.focus();
+  fireEvent.keyDown(a, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(c);
+  fireEvent.keyDown(c, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(b);
+  expect(dialog().getByRole("button", { name: "B" }).tabIndex).toBe(0);
+});
+
+test("the Favorites tab shows a confirmed empty list without a connection", async () => {
+  pages.mockResolvedValue(page(["a"]));
+  const { dialog } = show({ online: false });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  const empty = await panel(dialog, "Favorites").findByText(
+    "No favorite GIFs yet",
+  );
+  expect(empty.closest("[role=status]")).toBeTruthy();
+  panel(dialog, "Favorites").getByText("GIFs you star will appear here.");
+  expect(byId).not.toHaveBeenCalled();
+});
+
+test("favorites load, fail with Retry and wait offline", async () => {
+  pages.mockResolvedValue(page([]));
+  let fail!: (reason: unknown) => void;
+  byId.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const account = favoritesAccount(["f", "g"]);
+  const { dialog, view, anchor, close } = show({ account });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  await panel(dialog, "Favorites").findByText("Loading favorites…");
+  await act(async () => fail("refused"));
+  const failure = await panel(dialog, "Favorites").findByRole("alert");
+  within(failure).getByText("Couldn’t load favorites");
+  view.rerender(
+    <ComposerGifPicker
+      gifKey="key"
+      account={account}
+      anchor={anchor}
+      keyboard
+      language="en"
+      online={false}
+      close={close}
+    />,
+  );
+  await panel(dialog, "Favorites").findByText("GIFs can’t load offline");
+  view.rerender(
+    <ComposerGifPicker
+      gifKey="key"
+      account={account}
+      anchor={anchor}
+      keyboard
+      language="en"
+      online
+      close={close}
+    />,
+  );
+  // The failure keeps its Retry when the connection returns.
+  fireEvent.click(
+    within(await panel(dialog, "Favorites").findByRole("alert")).getByRole(
+      "button",
+      { name: "Retry" },
+    ),
+  );
+  await panel(dialog, "Favorites").findByRole("button", { name: "Title f" });
+  expect(byId).toHaveBeenLastCalledWith(
+    "key",
+    ["f", "g"],
+    expect.any(AbortSignal),
+  );
+});
+
+test("a local read failure offers Retry for the favorites list", async () => {
+  pages.mockResolvedValue(page([]));
+  const account = favoritesAccount(["f"]);
+  account.readGifFavorites.mockRejectedValueOnce("history_unavailable");
+  const { dialog } = show({ account });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  const failure = await panel(dialog, "Favorites").findByRole("alert");
+  within(failure).getByText("Couldn’t load favorites");
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await panel(dialog, "Favorites").findByRole("button", { name: "Title f" });
+});
+
+test("favorites keep their starred order across slices and omit removed GIFs", async () => {
+  pages.mockResolvedValue(page([]));
+  const ids = Array.from({ length: 25 }, (_, n) => `f${n}`);
+  const account = favoritesAccount(ids);
+  // GIPHY answers in its own order and no longer has f3.
+  byId.mockImplementation(async (_key, wanted) =>
+    [...wanted]
+      .reverse()
+      .filter((id) => id !== "f3")
+      .map((id) => gif(id)),
+  );
+  const { dialog } = show({ account });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  const favorites = panel(dialog, "Favorites");
+  await favorites.findByRole("button", { name: "Title f0" });
+  expect(byId).toHaveBeenCalledExactlyOnceWith(
+    "key",
+    ids.slice(0, 20),
+    expect.any(AbortSignal),
+  );
+  expect(titles(favorites)).toEqual(
+    columnOrder(ids.slice(0, 20).filter((id) => id !== "f3")),
+  );
+  const scroll = dialog().getByRole("tabpanel", { name: "Favorites" });
+  Object.defineProperties(scroll, {
+    clientHeight: { configurable: true, value: 300 },
+    scrollHeight: { configurable: true, value: 1000 },
+  });
+  scroll.scrollTop = 600;
+  fireEvent.scroll(scroll);
+  await favorites.findByRole("button", { name: "Title f24" });
+  expect(byId).toHaveBeenLastCalledWith(
+    "key",
+    ids.slice(20),
+    expect.any(AbortSignal),
+  );
+  expect(titles(favorites)).toEqual(
+    columnOrder(ids.filter((id) => id !== "f3")),
+  );
+  // A removed GIF stays starred on the device.
+  expect(account.removeGifFavorite).not.toHaveBeenCalled();
+  fireEvent.scroll(scroll);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(byId).toHaveBeenCalledTimes(2);
+});
+
+test("slices without any remaining GIF continue instead of showing an empty tab", async () => {
+  pages.mockResolvedValue(page([]));
+  const ids = Array.from({ length: 21 }, (_, n) => `f${n}`);
+  byId.mockImplementation(async (_key, wanted) =>
+    wanted.filter((id) => id === "f20").map((id) => gif(id)),
+  );
+  const { dialog } = show({ account: favoritesAccount(ids) });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  await panel(dialog, "Favorites").findByRole("button", { name: "Title f20" });
+  expect(byId).toHaveBeenCalledTimes(2);
+});
+
+test("unstarring a favorite removes only that GIF and focuses its neighbor", async () => {
+  pages.mockResolvedValue(page(["x"]));
+  const account = favoritesAccount(["f1", "f2", "f3"]);
+  const { dialog, close } = show({ account });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  const favorites = panel(dialog, "Favorites");
+  await favorites.findByRole("button", { name: "Title f3" });
+  const scroll = dialog().getByRole("tabpanel", { name: "Favorites" });
+  scroll.scrollTop = 40;
+  const star = starOf(favorites, "Title f2");
+  star.focus();
+  fireEvent.click(star);
+  expect(titles(favorites)).toEqual(columnOrder(["f1", "f3"]));
+  expect(document.activeElement).toBe(
+    favorites.getByRole("button", { name: "Title f3" }),
+  );
+  expect(scroll.scrollTop).toBe(40);
+  await waitFor(() =>
+    expect(account.removeGifFavorite).toHaveBeenCalledExactlyOnceWith("f2"),
+  );
+  expect(byId).toHaveBeenCalledTimes(1);
+  // The last GIF hands focus to its predecessor.
+  fireEvent.click(starOf(favorites, "Title f3"));
+  expect(document.activeElement).toBe(
+    favorites.getByRole("button", { name: "Title f1" }),
+  );
+  // Choosing a favorite inserts the same Markdown as a search result.
+  fireEvent.click(favorites.getByRole("button", { name: "Title f1" }));
+  expect(close).toHaveBeenCalledWith(
+    "![Title f1](https://media.giphy.com/media/f1/200.gif)",
+  );
+});
+
+test("removing the last favorite shows the empty state and focuses the tab", async () => {
+  pages.mockResolvedValue(page([]));
+  const { dialog } = show({ account: favoritesAccount(["f1"]) });
+  const tab = dialog().getByRole("tab", { name: "Favorites" });
+  fireEvent.click(tab);
+  const favorites = panel(dialog, "Favorites");
+  await favorites.findByRole("button", { name: "Title f1" });
+  fireEvent.click(
+    favorites.getByRole("button", { name: "Remove from favorites" }),
+  );
+  await favorites.findByText("No favorite GIFs yet");
+  expect(document.activeElement).toBe(tab);
+});
+
+test("a refused unstar brings the favorite back in place", async () => {
+  pages.mockResolvedValue(page([]));
+  const account = favoritesAccount(["f1", "f2"]);
+  account.removeGifFavorite.mockRejectedValueOnce("history_unavailable");
+  const { dialog } = show({ account });
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  const favorites = panel(dialog, "Favorites");
+  await favorites.findByRole("button", { name: "Title f2" });
+  fireEvent.click(starOf(favorites, "Title f1"));
+  expect(titles(favorites)).toEqual(["Title f2"]);
+  await dialog().findByText("Couldn’t update favorites.");
+  expect(titles(favorites)).toEqual(columnOrder(["f1", "f2"]));
+  expect(byId).toHaveBeenCalledTimes(1);
+});
+
+test("a GIF starred on the GIPHY tab appears first among favorites", async () => {
+  pages.mockResolvedValue(page(["a"]));
+  const account = favoritesAccount(["f1"]);
+  const { dialog } = show({ account });
+  fireEvent.click(
+    await panel(dialog, "GIPHY").findByRole("button", {
+      name: "Add to favorites",
+    }),
+  );
+  fireEvent.click(dialog().getByRole("tab", { name: "Favorites" }));
+  const favorites = panel(dialog, "Favorites");
+  await favorites.findByRole("button", { name: "Title a" });
+  expect(titles(favorites)).toEqual(columnOrder(["a", "f1"]));
+  expect(byId).toHaveBeenLastCalledWith(
+    "key",
+    ["a", "f1"],
+    expect.any(AbortSignal),
+  );
 });

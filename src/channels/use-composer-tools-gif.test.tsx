@@ -1,7 +1,17 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { readGifPage, readGifPreview } from "../mattermost/giphy.ts";
+import {
+  readGifPage,
+  readGifPreview,
+  readGifsById,
+} from "../mattermost/giphy.ts";
 import type { GifPickerPolicy } from "../mattermost/workspace-preferences.ts";
 import { ComposerGifPicker } from "./ComposerGifPicker.tsx";
 import { ComposerToolButtons } from "./ComposerTools.tsx";
@@ -11,11 +21,15 @@ import "./workspace-dom.test-utils.ts";
 vi.mock("../mattermost/giphy.ts", () => ({
   readGifPage: vi.fn(),
   readGifPreview: vi.fn(),
+  readGifsById: vi.fn(),
 }));
 
 const emojiAccount = {
   readRecentEmoji: vi.fn(),
   rememberRecentEmoji: vi.fn(),
+  readGifFavorites: vi.fn(async () => ["a"]),
+  addGifFavorite: vi.fn(async () => {}),
+  removeGifFavorite: vi.fn(async () => {}),
 };
 
 function Composer({
@@ -59,6 +73,7 @@ function Composer({
       {tools.gif && (
         <ComposerGifPicker
           gifKey={tools.gif.key}
+          account={emojiAccount}
           anchor={tools.gif.anchor}
           keyboard={tools.gif.keyboard}
           language="en"
@@ -70,22 +85,23 @@ function Composer({
   );
 }
 
+const wave = {
+  id: "a",
+  title: "Wave",
+  url: "https://media.giphy.com/media/a/200.gif",
+  preview: {
+    url: "https://media.giphy.com/media/a/200w.gif",
+    width: 200,
+    height: 100,
+  },
+};
+
 beforeEach(() => {
   vi.mocked(readGifPage).mockResolvedValue({
-    results: [
-      {
-        id: "a",
-        title: "Wave",
-        url: "https://media.giphy.com/media/a/200.gif",
-        preview: {
-          url: "https://media.giphy.com/media/a/200w.gif",
-          width: 200,
-          height: 100,
-        },
-      },
-    ],
+    results: [wave],
     nextOffset: null,
   });
+  vi.mocked(readGifsById).mockResolvedValue([wave]);
   vi.mocked(readGifPreview).mockReturnValue(new Promise(() => {}));
 });
 afterEach(cleanup);
@@ -148,4 +164,29 @@ test("removing the server policy closes an open GIF picker", async () => {
   view.rerender(<Composer initial="" />);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: "Insert GIF" })).toBeNull();
+});
+
+test("a favorite inserts the same Markdown as a search result", async () => {
+  render(<Composer initial="hi" gifPicker={{ key: "key" }} />);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message",
+  });
+  field.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+  field.focus();
+  field.setSelectionRange(2, 2);
+  fireEvent.click(screen.getByRole("button", { name: "Insert GIF" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Favorites" }));
+  const favorite = await within(
+    await screen.findByRole("tabpanel", { name: "Favorites" }),
+  ).findByRole("button", { name: "Wave" });
+  expect(readGifsById).toHaveBeenCalledWith(
+    "key",
+    ["a"],
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(favorite);
+  expect(field.value).toBe(
+    "hi ![Wave](https://media.giphy.com/media/a/200.gif) ",
+  );
+  expect(emojiAccount.rememberRecentEmoji).not.toHaveBeenCalled();
 });

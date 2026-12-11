@@ -53,6 +53,20 @@ export function readGifPage(
   );
 }
 
+/** Favorites read again by ID, in the order of `ids`. Removed GIFs are absent. */
+export function readGifsById(
+  key: string,
+  ids: readonly string[],
+  signal: AbortSignal,
+) {
+  return withOperation(signal, (operation) =>
+    invoke<GifResult[]>("read_giphy_gifs", {
+      operation,
+      query: { key, ids },
+    }),
+  );
+}
+
 function imageType(bytes: Uint8Array) {
   const text = String.fromCharCode(...bytes.subarray(0, 12));
   if (text.startsWith("GIF8")) return "image/gif";

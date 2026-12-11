@@ -1,9 +1,11 @@
 import {
   type KeyboardEvent,
+  type ReactNode,
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -13,7 +15,14 @@ import {
   type GifResult,
   readGifPage,
   readGifPreview,
+  readGifsById,
 } from "../mattermost/giphy.ts";
+import { FavoriteMark } from "./ChannelFavorite.tsx";
+import {
+  type ComposerGifFavoritesAccount,
+  composerGifFavorites,
+  type GifFavoritesSnapshot,
+} from "./composer-gif-favorites.ts";
 import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
@@ -38,6 +47,19 @@ const labels = {
     empty: "No GIFs found",
     emptyFor: (term: string) => `Nothing matches “${term}”. Try another word.`,
     attribution: "Powered by GIPHY",
+    tabs: "GIF source",
+    giphy: "GIPHY",
+    favorites: "Favorites",
+    favoriteResults: "Favorite GIFs",
+    star: "Add to favorites",
+    unstar: "Remove from favorites",
+    favoritesLoading: "Loading favorites…",
+    favoritesFailed: "Couldn’t load favorites",
+    favoritesEmpty: "No favorite GIFs yet",
+    favoritesEmptyHelp: "GIFs you star will appear here.",
+    favoritesFull:
+      "You can keep up to 200 favorite GIFs. Remove one to add another.",
+    favoriteFailed: "Couldn’t update favorites.",
   },
   ru: {
     title: "Вставить GIF",
@@ -58,12 +80,27 @@ const labels = {
     emptyFor: (term: string) =>
       `По запросу «${term}» ничего нет. Попробуйте другое слово.`,
     attribution: "Powered by GIPHY",
+    tabs: "Источник GIF",
+    giphy: "GIPHY",
+    favorites: "Избранное",
+    favoriteResults: "Избранные GIF",
+    star: "Добавить в избранное",
+    unstar: "Убрать из избранного",
+    favoritesLoading: "Загружаем избранное…",
+    favoritesFailed: "Не загрузилось избранное",
+    favoritesEmpty: "В избранном пока пусто",
+    favoritesEmptyHelp: "Здесь появятся GIF, отмеченные звёздочкой.",
+    favoritesFull:
+      "В избранном может быть до 200 GIF. Уберите один, чтобы добавить новый.",
+    favoriteFailed: "Не удалось изменить избранное.",
   },
 };
 
 // The official picker debounces through the GIPHY grid. Wait for a pause in typing.
 const searchDelay = 300;
 const pageMargin = 240;
+// Favorites are read again by ID in slices, most recently starred first.
+const favoriteBatch = 20;
 
 /** Mattermost's picker removes one leading and one trailing colon. */
 function gifFilter(value: string) {
@@ -95,16 +132,24 @@ function GifTile({
   label,
   active,
   ref,
+  starRef,
   choose,
   focus,
+  starred,
+  starLabel,
+  star,
 }: {
   gif: GifResult;
   still: boolean;
   label: string;
   active: boolean;
   ref: (node: HTMLButtonElement | null) => void;
+  starRef: (node: HTMLButtonElement | null) => void;
   choose: () => void;
   focus: () => void;
+  starred: boolean;
+  starLabel: string;
+  star: () => void;
 }) {
   const source = (still && gif.preview.still) || gif.preview.url;
   const [image, setImage] = useState<{ source: string; url: string }>();
@@ -125,22 +170,39 @@ function GifTile({
     };
   }, [source]);
   const { width, height } = gif.preview;
+  // The star is a sibling of the GIF button so each control keeps its own name.
   return (
-    <button
-      type="button"
-      ref={ref}
-      className="composer-gif-picker__tile"
-      aria-label={label}
-      data-tooltip={label}
-      tabIndex={active ? 0 : -1}
-      style={{ aspectRatio: `${width} / ${height}` }}
-      onFocus={focus}
-      onClick={choose}
-    >
-      {image?.source === source && (
-        <img alt="" src={image.url} width={width} height={height} />
-      )}
-    </button>
+    <div className="composer-gif-picker__item">
+      <button
+        type="button"
+        ref={ref}
+        className="composer-gif-picker__tile"
+        aria-label={label}
+        data-tooltip={label}
+        tabIndex={active ? 0 : -1}
+        style={{ aspectRatio: `${width} / ${height}` }}
+        onFocus={focus}
+        onClick={choose}
+      >
+        {image?.source === source && (
+          <img alt="" src={image.url} width={width} height={height} />
+        )}
+      </button>
+      <button
+        type="button"
+        ref={starRef}
+        className="composer-gif-picker__star"
+        data-gif-star
+        aria-label={starLabel}
+        data-tooltip={starLabel}
+        aria-pressed={starred}
+        tabIndex={active ? 0 : -1}
+        onFocus={focus}
+        onClick={star}
+      >
+        <FavoriteMark />
+      </button>
+    </div>
   );
 }
 
@@ -187,23 +249,40 @@ function neighbor(placed: readonly Placed[], index: number, key: string) {
   return undefined;
 }
 
-/** A two-column grid of GIF buttons with one tab stop and arrow-key movement. */
+type StarControl = {
+  starred: ReadonlySet<string>;
+  labels: { star: string; unstar: string };
+  toggle: (gif: GifResult) => void;
+  /** Unstarring removes the GIF from this grid. Focus moves to its neighbor. */
+  removes?: boolean;
+  /** Takes focus when the last GIF leaves the grid. */
+  emptied?: () => void;
+};
+
+/**
+ * A two-column grid of GIF buttons, each with a star beside it. The GIFs share
+ * one tab stop and arrow-key movement; Tab then reaches the current GIF's star.
+ */
 function GifGrid({
   items,
   label,
   untitled,
   choose,
   grid,
+  stars,
 }: {
   items: readonly GifResult[];
   label: string;
   untitled: string;
   choose: (gif: GifResult) => void;
   grid: { focusFirst?: () => void };
+  stars: StarControl;
 }) {
   const still = useSyncExternalStore(subscribeMotion, prefersStill);
   const [active, setActive] = useState(0);
   const buttons = useRef(new Map<number, HTMLButtonElement>());
+  const starButtons = useRef(new Map<number, HTMLButtonElement>());
+  const refocus = useRef<number | null>(null);
   const placed = columnsFor(items);
   const current = Math.min(active, Math.max(0, items.length - 1));
   grid.focusFirst = () =>
@@ -213,8 +292,25 @@ function GifGrid({
     if (next === undefined) return;
     event.preventDefault();
     setActive(next);
-    buttons.current.get(next)?.focus();
+    const onStar = (event.target as HTMLElement).hasAttribute("data-gif-star");
+    (onStar ? starButtons : buttons).current.get(next)?.focus();
   }
+  function star(gif: GifResult, index: number) {
+    const removing = stars.removes && stars.starred.has(gif.id);
+    stars.toggle(gif);
+    // The grid leaves with its last GIF. Its owner takes focus.
+    if (removing && items.length === 1) stars.emptied?.();
+    else if (removing) refocus.current = index;
+  }
+  // The GIF that took the removed one's place, or the one before the last.
+  useLayoutEffect(() => {
+    const removed = refocus.current;
+    if (removed === null || !items.length) return;
+    refocus.current = null;
+    const next = Math.min(removed, items.length - 1);
+    setActive(next);
+    buttons.current.get(next)?.focus({ preventScroll: true });
+  });
   return (
     <fieldset
       className="composer-gif-picker__grid"
@@ -235,8 +331,19 @@ function GifGrid({
                   if (node) buttons.current.set(index, node);
                   else buttons.current.delete(index);
                 }}
+                starRef={(node) => {
+                  if (node) starButtons.current.set(index, node);
+                  else starButtons.current.delete(index);
+                }}
                 focus={() => setActive(index)}
                 choose={() => choose(item.gif)}
+                starred={stars.starred.has(item.gif.id)}
+                starLabel={
+                  stars.starred.has(item.gif.id)
+                    ? stars.labels.unstar
+                    : stars.labels.star
+                }
+                star={() => star(item.gif, index)}
               />
             ) : null,
           )}
@@ -253,8 +360,81 @@ type Feed = {
   status: "loading" | "ready" | "failed";
 };
 
+/** Favorites read again by ID. `ids` is the list when the read began. */
+type FavoriteFeed = {
+  ids: readonly string[];
+  loaded: number;
+  items: GifResult[];
+  status: "loading" | "ready" | "failed";
+};
+
+type Tab = "giphy" | "favorites";
+
+/** The shared first-read states of a picker tab. */
+function firstState({
+  online,
+  status,
+  loading,
+  failed,
+  retry,
+  retryLabel,
+  offline,
+  offlineHelp,
+  empty,
+  emptyHelp,
+}: {
+  online: boolean;
+  status: "loading" | "ready" | "failed";
+  loading: string;
+  failed: string;
+  retry: () => void;
+  retryLabel: string;
+  offline: string;
+  offlineHelp: string;
+  empty: string;
+  emptyHelp?: string;
+}): ReactNode {
+  if (!online)
+    return (
+      <PanelState
+        variant="offline"
+        role="status"
+        title={offline}
+        message={offlineHelp}
+      />
+    );
+  if (status === "loading")
+    return <PanelState variant="pending" role="status" message={loading} />;
+  if (status === "failed")
+    return (
+      <PanelState
+        variant="error"
+        role="alert"
+        title={failed}
+        action={<PanelRetry onClick={retry}>{retryLabel}</PanelRetry>}
+      />
+    );
+  return (
+    <PanelState
+      variant="empty"
+      role="status"
+      title={empty}
+      message={emptyHelp}
+    />
+  );
+}
+
+function nearEnd(scroll: HTMLElement | null) {
+  return Boolean(
+    scroll?.clientHeight &&
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <=
+        pageMargin,
+  );
+}
+
 export function ComposerGifPicker({
   gifKey,
+  account,
   anchor,
   keyboard,
   language,
@@ -262,6 +442,7 @@ export function ComposerGifPicker({
   close,
 }: {
   gifKey: string;
+  account: ComposerGifFavoritesAccount;
   anchor: HTMLButtonElement;
   keyboard: boolean;
   language: EntryLanguage;
@@ -272,7 +453,13 @@ export function ComposerGifPicker({
   const id = useId();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const favoriteList = useRef<HTMLDivElement>(null);
+  const tabButtons = useRef(new Map<Tab, HTMLButtonElement>());
   const grid = useRef<{ focusFirst?: () => void }>({}).current;
+  const favoriteGrid = useRef<{ focusFirst?: () => void }>({}).current;
+  const [tab, setTab] = useState<Tab>("giphy");
+  // Favorites render once opened, then stay to keep their position.
+  const [favoritesOpened, setFavoritesOpened] = useState(false);
   const [query, setQuery] = useState("");
   const [composing, setComposing] = useState(false);
   const [term, setTerm] = useState("");
@@ -283,6 +470,27 @@ export function ComposerGifPicker({
     status: "loading",
   });
   const reading = useRef<AbortController | null>(null);
+
+  const favorites = composerGifFavorites(account);
+  const saved = useSyncExternalStore(
+    favorites.subscribe,
+    favorites.getSnapshot,
+  );
+  useEffect(() => {
+    void favorites.refresh();
+  }, [favorites]);
+  const starred = useMemo(() => new Set(saved.ids), [saved.ids]);
+  const [notice, setNotice] = useState("");
+  function toggleStar(gif: GifResult) {
+    setNotice("");
+    favorites.toggle(gif.id, !starred.has(gif.id)).catch((error: unknown) => {
+      setNotice(
+        error === "gif_favorite_limit"
+          ? text.favoritesFull
+          : text.favoriteFailed,
+      );
+    });
+  }
 
   function load(source: string, offset: number) {
     reading.current?.abort();
@@ -339,14 +547,12 @@ export function ComposerGifPicker({
   useEffect(() => follow(term, online), [term, online]);
 
   function continueList(shown = feed, connected = online) {
-    const scroll = list.current;
     if (
       !connected ||
       shown.status !== "ready" ||
       shown.next === null ||
       !shown.items.length ||
-      !scroll?.clientHeight ||
-      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > pageMargin
+      !nearEnd(list.current)
     )
       return;
     load(shown.term, shown.next);
@@ -354,6 +560,123 @@ export function ComposerGifPicker({
   // A short first page leaves the pane unscrollable. Keep filling it.
   const continueAfterRender = useEffectEvent(continueList);
   useLayoutEffect(() => continueAfterRender(feed, online), [feed, online]);
+
+  const [favoriteFeed, setFavoriteFeed] = useState<FavoriteFeed | null>(null);
+  const favoriteReading = useRef<AbortController | null>(null);
+  function loadFavorites(ids: readonly string[], from: number) {
+    favoriteReading.current?.abort();
+    const read = new AbortController();
+    favoriteReading.current = read;
+    const slice = ids.slice(from, from + favoriteBatch);
+    setFavoriteFeed((shown) =>
+      from === 0 || shown?.ids !== ids
+        ? { ids, loaded: 0, items: [], status: "loading" }
+        : { ...shown, status: "loading" },
+    );
+    readGifsById(gifKey, slice, read.signal).then(
+      (gifs) => {
+        if (read.signal.aborted) return;
+        setFavoriteFeed((shown) => {
+          if (shown?.ids !== ids) return shown;
+          const known = new Set(shown.items.map((gif) => gif.id));
+          // A GIF that GIPHY no longer returns is left out, not unstarred.
+          const added = gifs.filter(
+            (gif) => !known.has(gif.id) && known.add(gif.id),
+          );
+          return {
+            ids,
+            loaded: from + slice.length,
+            items: [...shown.items, ...added],
+            status: "ready",
+          };
+        });
+      },
+      () => {
+        if (read.signal.aborted) return;
+        setFavoriteFeed((shown) =>
+          shown?.ids === ids ? { ...shown, status: "failed" } : shown,
+        );
+      },
+    );
+  }
+  useEffect(() => () => favoriteReading.current?.abort(), []);
+
+  const followFavorites = useEffectEvent(
+    (current: Tab, list: GifFavoritesSnapshot, connected: boolean) => {
+      if (current !== "favorites" || list.status !== "ready") return;
+      if (!connected) {
+        if (
+          favoriteReading.current &&
+          !favoriteReading.current.signal.aborted
+        ) {
+          favoriteReading.current.abort();
+          setFavoriteFeed((shown) =>
+            shown?.items.length && shown.status === "loading"
+              ? { ...shown, status: "ready" }
+              : shown,
+          );
+        }
+        return;
+      }
+      const shown = favoriteFeed;
+      const known = new Set(shown?.ids);
+      // A star added since the read began needs the list from the start.
+      // Removed stars only hide their GIF.
+      if (
+        !shown ||
+        list.ids.some((id) => !known.has(id)) ||
+        (!shown.items.length &&
+          shown.status === "loading" &&
+          favoriteReading.current?.signal.aborted !== false)
+      ) {
+        if (list.ids.length) loadFavorites(list.ids, 0);
+        else if (shown?.ids.length !== 0)
+          setFavoriteFeed({ ids: [], loaded: 0, items: [], status: "ready" });
+      }
+    },
+  );
+  useEffect(() => followFavorites(tab, saved, online), [tab, saved, online]);
+
+  const favoriteOrder = useMemo(
+    () => new Map(saved.ids.map((value, index) => [value, index])),
+    [saved.ids],
+  );
+  const shownFavorites = useMemo(
+    () =>
+      (favoriteFeed?.items ?? [])
+        .filter((gif) => favoriteOrder.has(gif.id))
+        .sort(
+          (a, b) =>
+            (favoriteOrder.get(a.id) ?? 0) - (favoriteOrder.get(b.id) ?? 0),
+        ),
+    [favoriteFeed?.items, favoriteOrder],
+  );
+  const nextFavorite = (shown: FavoriteFeed | null) =>
+    shown && shown.loaded < shown.ids.length ? shown.loaded : null;
+  const favoriteNext = nextFavorite(favoriteFeed);
+  function continueFavorites(
+    shown = favoriteFeed,
+    connected = online,
+    current = tab,
+  ) {
+    const next = nextFavorite(shown);
+    if (
+      !connected ||
+      current !== "favorites" ||
+      !shown ||
+      shown.status !== "ready" ||
+      next === null
+    )
+      return;
+    // Read on past GIFs that GIPHY removed rather than show an empty tab.
+    if (shownFavorites.length && !nearEnd(favoriteList.current)) return;
+    loadFavorites(shown.ids, next);
+  }
+  const continueFavoritesAfterRender = useEffectEvent(continueFavorites);
+  useLayoutEffect(
+    () => continueFavoritesAfterRender(favoriteFeed, online, tab),
+    [favoriteFeed, online, tab],
+  );
 
   useEffect(() => {
     if (composing) return;
@@ -367,46 +690,87 @@ export function ComposerGifPicker({
     close(gifMarkdown(gif));
   }
 
+  function selectTab(next: Tab, focus = false) {
+    setTab(next);
+    if (next === "favorites") setFavoritesOpened(true);
+    if (focus) tabButtons.current.get(next)?.focus();
+  }
+
+  const stars = {
+    starred,
+    labels: { star: text.star, unstar: text.unstar },
+    toggle: toggleStar,
+  };
+
   const shownTerm = feed.term;
   const first = !feed.items.length;
-  let state = null;
-  if (first && !online)
-    state = (
-      <PanelState
-        variant="offline"
-        role="status"
-        title={text.offline}
-        message={text.offlineHelp}
-      />
-    );
-  else if (first && feed.status === "loading")
-    state = (
-      <PanelState variant="pending" role="status" message={text.loading} />
-    );
-  else if (first && feed.status === "failed")
-    state = (
-      <PanelState
-        variant="error"
-        role="alert"
-        title={text.failed}
-        action={
-          <PanelRetry onClick={() => load(shownTerm, 0)}>
-            {text.retry}
-          </PanelRetry>
-        }
-      />
-    );
-  else if (first)
-    state = (
-      <PanelState
-        variant="empty"
-        role="status"
-        title={text.empty}
-        message={shownTerm ? text.emptyFor(shownTerm) : undefined}
-      />
-    );
+  const state =
+    first &&
+    firstState({
+      online,
+      status: feed.status,
+      loading: text.loading,
+      failed: text.failed,
+      retry: () => load(shownTerm, 0),
+      retryLabel: text.retry,
+      offline: text.offline,
+      offlineHelp: text.offlineHelp,
+      empty: text.empty,
+      emptyHelp: shownTerm ? text.emptyFor(shownTerm) : undefined,
+    });
   const pageFailed = !first && feed.status === "failed";
   const pageLoading = !first && feed.status === "loading";
+
+  const favoritesFirst = !shownFavorites.length;
+  // A confirmed empty list needs no connection.
+  const favoritesEmpty =
+    saved.status === "ready" &&
+    (!saved.ids.length ||
+      (favoriteFeed?.status === "ready" && favoriteNext === null));
+  const favoritesState =
+    favoritesFirst &&
+    (saved.status === "failed"
+      ? firstState({
+          online: true,
+          status: "failed",
+          loading: text.favoritesLoading,
+          failed: text.favoritesFailed,
+          retry: () => void favorites.refresh(),
+          retryLabel: text.retry,
+          offline: text.offline,
+          offlineHelp: text.offlineHelp,
+          empty: text.favoritesEmpty,
+        })
+      : firstState({
+          online: online || favoritesEmpty,
+          status: favoritesEmpty
+            ? "ready"
+            : saved.status === "loading" || !favoriteFeed
+              ? "loading"
+              : favoriteFeed.status === "ready"
+                ? "loading"
+                : favoriteFeed.status,
+          loading: text.favoritesLoading,
+          failed: text.favoritesFailed,
+          retry: () => {
+            if (favoriteFeed)
+              loadFavorites(favoriteFeed.ids, favoriteFeed.loaded);
+          },
+          retryLabel: text.retry,
+          offline: text.offline,
+          offlineHelp: text.offlineHelp,
+          empty: text.favoritesEmpty,
+          emptyHelp: text.favoritesEmptyHelp,
+        }));
+  const favoritesPageFailed =
+    !favoritesFirst && favoriteFeed?.status === "failed";
+  const favoritesPageLoading =
+    !favoritesFirst && favoriteFeed?.status === "loading";
+
+  const tabs: [Tab, string][] = [
+    ["giphy", text.giphy],
+    ["favorites", text.favorites],
+  ];
 
   return (
     <EmojiPaletteDialog
@@ -418,7 +782,56 @@ export function ComposerGifPicker({
       close={() => close()}
       closeLabel={text.close}
       header={
-        <div className="composer-emoji-search">
+        <div
+          role="tablist"
+          className="panel-tabs composer-gif-picker__tabs"
+          aria-label={text.tabs}
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+              return;
+            event.preventDefault();
+            const next =
+              event.key === "Home"
+                ? "giphy"
+                : event.key === "End"
+                  ? "favorites"
+                  : tab === "giphy"
+                    ? "favorites"
+                    : "giphy";
+            selectTab(next, true);
+          }}
+        >
+          {tabs.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              className="panel-tabs__tab"
+              id={`${id}-${value}-tab`}
+              ref={(node) => {
+                if (node) tabButtons.current.set(value, node);
+                else tabButtons.current.delete(value);
+              }}
+              aria-selected={tab === value}
+              aria-controls={`${id}-${value}`}
+              tabIndex={tab === value ? 0 : -1}
+              onClick={() => selectTab(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {/* Search applies only to GIPHY, so it belongs to that tab. */}
+      <div
+        className="composer-gif-picker__panel"
+        id={`${id}-giphy`}
+        role="tabpanel"
+        aria-labelledby={`${id}-giphy-tab`}
+        hidden={tab !== "giphy"}
+      >
+        <div className="composer-emoji-search composer-gif-picker__search">
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
@@ -484,48 +897,103 @@ export function ComposerGifPicker({
             </button>
           )}
         </div>
-      }
-    >
+        <div
+          className="composer-gif-picker__scroll"
+          id={`${id}-results`}
+          ref={list}
+          onScroll={() => continueList()}
+        >
+          {state || (
+            <>
+              <GifGrid
+                items={feed.items}
+                label={text.results}
+                untitled={text.untitled}
+                choose={choose}
+                grid={grid}
+                stars={stars}
+              />
+              {(pageLoading || pageFailed) && (
+                <PageEdge
+                  surface="list"
+                  loading={pageLoading}
+                  failed={pageFailed}
+                  description={pageFailed ? text.moreFailed : text.more}
+                >
+                  {pageFailed && feed.next !== null && (
+                    <button
+                      className="page-edge__action text-action"
+                      type="button"
+                      onClick={() => {
+                        if (online && feed.next !== null)
+                          load(shownTerm, feed.next);
+                      }}
+                    >
+                      {text.retry}
+                    </button>
+                  )}
+                </PageEdge>
+              )}
+            </>
+          )}
+        </div>
+      </div>
       <div
         className="composer-gif-picker__scroll"
-        id={`${id}-results`}
-        ref={list}
-        onScroll={() => continueList()}
+        id={`${id}-favorites`}
+        role="tabpanel"
+        aria-labelledby={`${id}-favorites-tab`}
+        hidden={tab !== "favorites"}
+        ref={favoriteList}
+        onScroll={() => continueFavorites()}
       >
-        {state ?? (
-          <>
-            <GifGrid
-              items={feed.items}
-              label={text.results}
-              untitled={text.untitled}
-              choose={choose}
-              grid={grid}
-            />
-            {(pageLoading || pageFailed) && (
-              <PageEdge
-                surface="list"
-                loading={pageLoading}
-                failed={pageFailed}
-                description={pageFailed ? text.moreFailed : text.more}
-              >
-                {pageFailed && feed.next !== null && (
-                  <button
-                    className="page-edge__action text-action"
-                    type="button"
-                    onClick={() => {
-                      if (online && feed.next !== null)
-                        load(shownTerm, feed.next);
-                    }}
-                  >
-                    {text.retry}
-                  </button>
-                )}
-              </PageEdge>
-            )}
-          </>
-        )}
+        {favoritesOpened &&
+          (favoritesState || (
+            <>
+              <GifGrid
+                items={shownFavorites}
+                label={text.favoriteResults}
+                untitled={text.untitled}
+                choose={choose}
+                grid={favoriteGrid}
+                stars={{
+                  ...stars,
+                  removes: true,
+                  emptied: () => tabButtons.current.get("favorites")?.focus(),
+                }}
+              />
+              {(favoritesPageLoading || favoritesPageFailed) && (
+                <PageEdge
+                  surface="list"
+                  loading={favoritesPageLoading}
+                  failed={favoritesPageFailed}
+                  description={
+                    favoritesPageFailed ? text.moreFailed : text.more
+                  }
+                >
+                  {favoritesPageFailed && favoriteFeed && (
+                    <button
+                      className="page-edge__action text-action"
+                      type="button"
+                      onClick={() => {
+                        if (online)
+                          loadFavorites(favoriteFeed.ids, favoriteFeed.loaded);
+                      }}
+                    >
+                      {text.retry}
+                    </button>
+                  )}
+                </PageEdge>
+              )}
+            </>
+          ))}
       </div>
-      <p className="composer-gif-picker__attribution">{text.attribution}</p>
+      <div className="composer-gif-picker__footer">
+        <p className="composer-gif-picker__notice" role="status">
+          {notice}
+        </p>
+        <p className="composer-gif-picker__attribution">{text.attribution}</p>
+      </div>
     </EmojiPaletteDialog>
   );
 }

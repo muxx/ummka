@@ -48,6 +48,7 @@ import {
   type ComposerDraftFiles,
   isFileTransferring,
 } from "./composer-file-workspace.ts";
+import type { ComposerGifFavoritesAccount } from "./composer-gif-favorites.ts";
 import { composerMentionTerm } from "./composer-mention-choices.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { parseComposerSubmission } from "./composer-submission.ts";
@@ -111,7 +112,8 @@ type DraftOwner = {
     WorkspaceConnection,
     "readDraft" | "saveDraft" | "submitDraft" | "rid"
   > &
-    ComposerEmojiAccount;
+    ComposerEmojiAccount &
+    ComposerGifFavoritesAccount;
   channelId: string;
   rootId?: string;
 };
@@ -309,7 +311,7 @@ function DraftField({
   ...field
 }: (FieldProps | Omit<DeletedFieldProps, "rootId">) & {
   editor: VisibleDraft;
-  emojiAccount: ComposerEmojiAccount;
+  emojiAccount: ComposerEmojiAccount & ComposerGifFavoritesAccount;
   channelId: string;
   afterRetry: boolean;
   switchedAt: number | undefined;
@@ -1255,6 +1257,7 @@ function DraftField({
         {tools.gif && (
           <ComposerGifPicker
             gifKey={tools.gif.key}
+            account={emojiAccount}
             anchor={tools.gif.anchor}
             keyboard={tools.gif.keyboard}
             language={language}

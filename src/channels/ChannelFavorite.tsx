@@ -4,7 +4,7 @@ import { channelFavoriteCopy } from "./channel-favorite-copy.ts";
 import type { FavoriteControl } from "./use-channel-favorites.ts";
 import "./channel-favorite.css";
 
-function FavoriteMark() {
+export function FavoriteMark() {
   return (
     <svg
       width="16"

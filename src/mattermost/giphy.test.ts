@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
-import { isGifId, readGifPage, readGifPreview } from "./giphy.ts";
+import { isGifId, readGifPage, readGifPreview, readGifsById } from "./giphy.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -73,6 +73,21 @@ test("labels preview bytes by their image signature", async () => {
     operation: 1,
     url: "https://media.giphy.com/a.gif",
   });
+});
+
+test("reads favorites by ID through the host in one request", async () => {
+  const gifs = [{ id: "b" }, { id: "a" }];
+  ipc.mockResolvedValueOnce(4).mockResolvedValueOnce(gifs);
+  await expect(
+    readGifsById("key", ["b", "gone", "a"], new AbortController().signal),
+  ).resolves.toBe(gifs);
+  expect(ipc.mock.calls).toEqual([
+    ["prepare_giphy_request"],
+    [
+      "read_giphy_gifs",
+      { operation: 4, query: { key: "key", ids: ["b", "gone", "a"] } },
+    ],
+  ]);
 });
 
 test("recognizes the GIPHY IDs the host accepts", () => {
