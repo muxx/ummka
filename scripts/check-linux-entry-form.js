@@ -388,6 +388,15 @@ switch (ARGV[1]) {
     const [mode, marker, ...paths] = ARGV.slice(2);
     button.connect("drag-data-get", (_widget, _context, selection) => {
       if (mode === "slow") GLib.usleep(900_000);
+      if (mode === "web") {
+        GLib.file_set_contents(marker + ".requested", "waiting");
+        const deadline = GLib.get_monotonic_time() + 8_000_000;
+        while (
+          !GLib.file_test(marker + ".reply", GLib.FileTest.EXISTS) &&
+          GLib.get_monotonic_time() < deadline
+        )
+          GLib.usleep(10_000);
+      }
       selection.set_uris(
         mode === "web"
           ? ["https://example.test/guide"]
@@ -441,6 +450,18 @@ switch (ARGV[1]) {
     for (const path of paths)
       GLib.file_set_contents(path, "Selected from the test desktop.");
     const marker = directory + "/selection";
+    const unexpected = directory + "/discarded.txt";
+    Gdk.init([]);
+    const background = (rect) =>
+      Array.from(
+        Gdk.pixbuf_get_from_window(
+          Gdk.get_default_root_window(),
+          rect.x + rect.width - 18,
+          rect.y + rect.height - 7,
+          1,
+          1,
+        ).get_pixels(),
+      ).join();
     const drag = (mode, files) => {
       const source = Gio.Subprocess.new(
         [
@@ -470,6 +491,7 @@ switch (ARGV[1]) {
         );
         const [, id] = search.communicate_utf8(null, null);
         const rect = field.get_extents(Atspi.CoordType.SCREEN);
+        const idleColor = background(rect);
         const x = String(rect.x + Math.floor(rect.width / 2));
         const y = String(rect.y + Math.floor(rect.height / 2));
         run(
@@ -495,8 +517,25 @@ switch (ARGV[1]) {
         );
         if (mode === "web") {
           waitFor(
+            () => GLib.file_test(marker + ".requested", GLib.FileTest.EXISTS),
+            "the web link selection request",
+          );
+          if (background(rect) !== idleColor)
+            throw new Error("Unclassified link highlighted the editor");
+          GLib.file_set_contents(marker + ".reply", "reply");
+          waitFor(
             () => GLib.file_test(marker, GLib.FileTest.EXISTS),
             "classification of the link before release",
+          );
+          for (let frame = 0; frame < 5; frame++) {
+            GLib.usleep(50_000);
+            if (background(rect) !== idleColor)
+              throw new Error("A web link highlighted the editor");
+          }
+        } else if (mode === "files") {
+          waitFor(
+            () => background(rect) !== idleColor,
+            "the local-file hover highlight",
           );
         }
         run("mouseup", "1");
@@ -512,26 +551,12 @@ switch (ARGV[1]) {
     };
     try {
       if (other) {
-        const unexpected = directory + "/discarded.txt";
         GLib.file_set_contents(
           unexpected,
           "Only accepted if release waits for the source.",
         );
-        try {
-          drag("web", []);
-          drag("slow", [unexpected]);
-          if (
-            find(
-              field.get_application(),
-              (node) => node.get_name() === "Remove discarded.txt",
-            )
-          )
-            throw new Error(
-              "A selection received after release attached a file",
-            );
-        } finally {
-          GLib.unlink(unexpected);
-        }
+        drag("web", []);
+        drag("slow", [unexpected]);
       }
       drag("files", paths);
       for (const name of names) {
@@ -565,11 +590,24 @@ switch (ARGV[1]) {
         "focus in the receiving editor",
       );
       if (
+        find(
+          field.get_application(),
+          (node) => node.get_name() === "Remove discarded.txt",
+        )
+      )
+        throw new Error("A selection received after release attached a file");
+      if (
         Atspi.Text.prototype.get_text.call(field, 0, -1) !== "Keep this draft"
       )
         throw new Error("Dropping files replaced the draft");
     } finally {
-      for (const path of paths) GLib.unlink(path);
+      for (const path of [
+        ...paths,
+        unexpected,
+        marker + ".requested",
+        marker + ".reply",
+      ])
+        GLib.unlink(path);
       GLib.rmdir(directory);
     }
     break;

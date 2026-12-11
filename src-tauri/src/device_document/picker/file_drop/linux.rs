@@ -3,8 +3,11 @@ use super::{FileDrop, emit};
 use gtk::{gdk, glib, prelude::*};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use tauri::{Manager, Runtime, WebviewWindow};
+use uuid::Uuid;
+
 // GTK may send drag-leave immediately before drag-drop on the same context.
 struct Offer {
+    id: Uuid,
     context: glib::WeakRef<gdk::DragContext>,
     position: Option<(i32, i32)>,
     // None until the source answers. An empty list means it did not offer local files.
@@ -35,6 +38,7 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
             let mut active = motion.borrow_mut();
             if let Some(current) = active.as_mut()
                 && current.context.upgrade().as_ref() == Some(ctx)
+                && current.position.is_some()
             {
                 current.position = Some((x, y));
                 if let Some(paths) = &current.files {
@@ -49,13 +53,42 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
                 }
                 return true;
             }
+            let id = Uuid::new_v4();
             *active = Some(Offer {
+                id,
                 context: ctx.downgrade(),
                 position: Some((x, y)),
                 files: None,
             });
             drop(active);
-            widget.drag_get_data(ctx, &uri_list, time);
+            // Request this drag's selection; this is distinct from the user's copy/paste clipboard.
+            let selection =
+                gtk::Clipboard::for_display(&widget.display(), &ctx.drag_get_selection());
+            let receiving = motion.clone();
+            let app = hover_app.clone();
+            selection.request_uris(move |_, uris| {
+                let mut active = receiving.borrow_mut();
+                let Some(current) = active.as_mut().filter(|offer| offer.id == id) else {
+                    return;
+                };
+                let (Some((x, y)), Some(ctx)) = (current.position, current.context.upgrade())
+                else {
+                    return;
+                };
+                let paths = uris
+                    .iter()
+                    .map(|uri| local_path(uri))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
+                let accepted = !paths.is_empty();
+                current.files = Some(paths);
+                if accepted {
+                    ctx.drag_status(gdk::DragAction::COPY, time);
+                    emit(&app, app.state::<FileDrop>().hover(x.into(), y.into()));
+                } else {
+                    ctx.drag_status(gdk::DragAction::empty(), time);
+                }
+            });
             true
         });
         let leave_app = app.clone();
@@ -65,6 +98,14 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
                 && current.context.upgrade().as_ref() == Some(ctx)
             {
                 current.position = None;
+                let id = current.id;
+                let ended = leaving.clone();
+                // GTK emits leave and drop in the same dispatch when the pointer is released.
+                glib::idle_add_local_once(move || {
+                    ended
+                        .borrow_mut()
+                        .take_if(|offer| offer.id == id && offer.position.is_none());
+                });
             }
             emit(&leave_app, leave_app.state::<FileDrop>().leave());
         });
@@ -83,34 +124,6 @@ pub(crate) fn install<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()
             emit(&drop_app, update);
             ctx.drag_finish(true, false, time);
             true
-        });
-        view.connect_drag_data_received(move |widget, ctx, _, _, data, _, time| {
-            if data.target() != uri_list {
-                return;
-            }
-            let mut active = offer.borrow_mut();
-            let Some(current) = active.as_mut().filter(|offer| {
-                offer.context.upgrade().as_ref() == Some(ctx) && offer.files.is_none()
-            }) else {
-                return;
-            };
-            widget.stop_signal_emission_by_name("drag-data-received");
-            let files = data
-                .uris()
-                .iter()
-                .map(|uri| local_path(uri))
-                .collect::<Option<Vec<_>>>()
-                .unwrap_or_default();
-            let accepted = !files.is_empty();
-            current.files = Some(files);
-            if let Some((x, y)) = current.position {
-                if accepted {
-                    ctx.drag_status(gdk::DragAction::COPY, time);
-                    emit(&app, app.state::<FileDrop>().hover(x.into(), y.into()));
-                } else {
-                    ctx.drag_status(gdk::DragAction::empty(), time);
-                }
-            }
         });
     })
 }
