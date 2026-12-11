@@ -8085,3 +8085,54 @@ test("closing the inline edit during a clipboard read stops the batch before nat
     await account.close();
   }
 });
+
+test("keeps the GIPHY key in the live account policy and out of stored settings", async () => {
+  const stored: unknown[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 43;
+      case "begin_workspace_policy_load":
+        return 12;
+      case "store_workspace_policy":
+        stored.push((args as { server: unknown }).server);
+        return "sameInstallation";
+      case "read_workspace_settings":
+        return { server: stored.at(-1), preferences: null };
+      case "close_rest_connection":
+        return undefined;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+  const gifPicker = { key: "giphy-fixture-key" };
+  vi.spyOn(workspace, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      emojiPickerEnabled: true,
+      gifPicker,
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: null,
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/prefix",
+    "u".repeat(26),
+  );
+  try {
+    await expect(account.refreshWorkspaceServerPolicy()).resolves.toBe(true);
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored)).not.toContain(gifPicker.key);
+    expect(stored[0]).not.toHaveProperty("gifPicker");
+    expect((await account.readWorkspaceSettings()).server?.gifPicker).toEqual(
+      gifPicker,
+    );
+  } finally {
+    await account.close();
+    vi.restoreAllMocks();
+  }
+});

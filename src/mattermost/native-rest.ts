@@ -1476,6 +1476,7 @@ export async function openAccountRestConnection(
     | "minimumHashtagLength"
     | "linkPreviewsEnabled"
     | "emojiPickerEnabled"
+    | "gifPicker"
     | "notificationDelivery"
     | "emailInvitationsEnabled"
     | "guestInvitationsEnabled"
@@ -4294,6 +4295,7 @@ export async function openAccountRestConnection(
                   emailInvitationsEnabled,
                   guestInvitationsEnabled,
                   emojiPickerEnabled,
+                  gifPicker,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
                   postEditWithoutPosting,
@@ -4331,6 +4333,7 @@ export async function openAccountRestConnection(
                     ...(emojiPickerEnabled !== undefined && {
                       emojiPickerEnabled,
                     }),
+                    ...(gifPicker && { gifPicker }),
                     ...(linkPreviewsEnabled !== undefined && {
                       linkPreviewsEnabled,
                     }),
