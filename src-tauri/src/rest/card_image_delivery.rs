@@ -3,6 +3,7 @@ use super::{
     file_transfer::FileRepresentation,
 };
 use crate::{
+    history::AccountHistory,
     installation_url::has_credentials,
     native_http::{BoundedBodyError, NativeHttp, bounded_body},
 };
@@ -12,6 +13,7 @@ use reqwest::{
 };
 use serde::Deserialize;
 use std::{fmt, sync::Arc, time::Instant};
+use tokio::sync::Mutex;
 
 mod cache;
 pub(super) use cache::CardImageCache;
@@ -69,7 +71,7 @@ impl From<TransportError> for CardImageDeliveryError {
 }
 
 enum Target {
-    File(Request),
+    File(FileRepresentation, String),
     Plugin { url: Url, requires_proxy: bool },
     External(Url),
 }
@@ -94,9 +96,9 @@ fn safe_http(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-fn exact_file(base: &Url, url: &Url) -> Option<Request> {
+fn exact_file(base: &Url, url: &Url) -> Option<Target> {
     let (representation, id) = FileRepresentation::at(base, url)?;
-    representation.request(base, id).ok()
+    Some(Target::File(representation, id.to_owned()))
 }
 
 fn image_path_segment(encoded: &str) -> Option<Vec<u8>> {
@@ -183,8 +185,8 @@ fn local_target(
     source: &str,
     wrapper: Option<&str>,
 ) -> Result<Target, CardImageDeliveryError> {
-    if let Some(request) = exact_file(base, &url) {
-        Ok(Target::File(request))
+    if let Some(file) = exact_file(base, &url) {
+        Ok(file)
     } else if plugin_image(base, &url)
         && unambiguous_image_path(source)
         && wrapper.is_none_or(unambiguous_image_path)
@@ -291,7 +293,7 @@ fn proxy_location(
         return Err(Redirect);
     }
     if let Some(file) = exact_file(base, &url) {
-        return Ok(Target::File(file));
+        return Ok(file);
     }
     if url.query().is_some() || !camo_source(url.path().as_bytes(), source.as_str()) {
         return Err(Redirect);
@@ -424,7 +426,8 @@ impl From<Vec<u8>> for DeliveredImage {
 
 impl RestConnection {
     pub(super) async fn read_selected_image(
-        &self,
+        self: &Arc<Self>,
+        history: &Arc<Mutex<AccountHistory>>,
         raw: &str,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
         cache: Option<&CardImageCache>,
@@ -434,7 +437,11 @@ impl RestConnection {
         }
         let external = match selected_target(&self.base, raw)? {
             Target::External(external) => external,
-            local => return self.read_card_target(local, anonymous, cache).await,
+            local => {
+                return self
+                    .read_card_target(history, local, anonymous, cache)
+                    .await;
+            }
         };
         if !self.card_image_proxy_enabled().await? {
             return anonymous_image(external, anonymous, cache).await;
@@ -457,7 +464,8 @@ impl RestConnection {
         }
         let target = proxy_location(&self.base, &proxy, &external, response.headers())?;
         drop(response);
-        self.read_card_target(target, anonymous, cache).await
+        self.read_card_target(history, target, anonymous, cache)
+            .await
     }
 
     async fn card_image_proxy_enabled(&self) -> Result<bool, CardImageDeliveryError> {
@@ -467,13 +475,17 @@ impl RestConnection {
     }
 
     async fn read_card_target(
-        &self,
+        self: &Arc<Self>,
+        history: &Arc<Mutex<AccountHistory>>,
         target: Target,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
         cache: Option<&CardImageCache>,
     ) -> Result<DeliveredImage, CardImageDeliveryError> {
-        let (mut request, plugin) = match target {
-            Target::File(request) => (request, false),
+        let (mut request, file) = match target {
+            Target::File(representation, id) => {
+                let read = self.begin_file_read(&id, &self.owner).await?;
+                (representation.request(&self.base, &id)?, Some(read))
+            }
             Target::Plugin {
                 url,
                 requires_proxy,
@@ -481,7 +493,7 @@ impl RestConnection {
                 if requires_proxy && !self.card_image_proxy_enabled().await? {
                     return Err(CardImageDeliveryError::InvalidSource);
                 }
-                (Request::new(Method::GET, url), true)
+                (Request::new(Method::GET, url), None)
             }
             Target::External(url) => return anonymous_image(url, anonymous, cache).await,
         };
@@ -491,7 +503,7 @@ impl RestConnection {
             .ok_or(TransportError::SessionUnavailable)?;
         account
             .dispatch(|token| async move {
-                if plugin {
+                if file.is_none() {
                     let bytes = [b"MMAUTHTOKEN=", token.secret()].concat();
                     let mut cookie = HeaderValue::from_bytes(&bytes)
                         .map_err(|_| TransportError::InvalidSession)?;
@@ -500,9 +512,28 @@ impl RestConnection {
                 } else {
                     token.authorize(&mut request);
                 }
-                Ok(image_bytes(self.http.send(request).await?)
-                    .await
-                    .map(Into::into))
+                let response = self.http.send(request).await?;
+                if let Some(read) = file {
+                    let status = response.status();
+                    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+                        && let Some(cleaned) = read.refuse()
+                    {
+                        let cleanup = super::original_cache::withdraw_refused(
+                            account, history, &read.id, cleaned,
+                        );
+                        cleanup
+                            .await
+                            .map_err(|_| TransportError::OperationInterrupted)?
+                            .map_err(|_| TransportError::OperationInterrupted)?;
+                    }
+                    return Ok(image_bytes(response).await.and_then(|bytes| {
+                        if !self.confirm_external_image(read, history.clone()) {
+                            return Err(CardImageDeliveryError::Cancelled);
+                        }
+                        Ok(bytes.into())
+                    }));
+                }
+                Ok(image_bytes(response).await.map(Into::into))
             })
             .await?
     }

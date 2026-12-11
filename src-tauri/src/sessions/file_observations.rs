@@ -74,6 +74,12 @@ impl FileObservations {
     }
 }
 
+pub(crate) enum Confirmation {
+    Outdated,
+    Available,
+    RequestThumbnail,
+}
+
 impl FileRead {
     /// Only the filesystem rename runs under this file's guard. SQLite is already acquired.
     pub(crate) fn publication_guard(&self) -> Option<impl Drop + '_> {
@@ -99,13 +105,32 @@ impl FileRead {
         Some(cleanup.drop_guard())
     }
 
+    pub(crate) fn needs_rendition(&self) -> bool {
+        let state = self.file.state.borrow();
+        state.revision > 0 && state.ready.is_none()
+    }
+
+    pub(crate) fn thumbnail_is_wanted(&self) -> bool {
+        self.file.state.borrow().denied && self.file.state.receiver_count() > 0
+    }
+
     pub(crate) fn publish(&self, ready: Option<FileRepresentation>) -> bool {
+        !matches!(self.confirm(ready), Confirmation::Outdated)
+    }
+
+    /// The first confirmation without local bytes refreshes a thumbnail only for live readers.
+    pub(crate) fn confirm(&self, ready: Option<FileRepresentation>) -> Confirmation {
         let mut order = self.file.order.lock().unwrap();
         if self.started <= order.last_refusal {
-            return false;
+            return Confirmation::Outdated;
         }
         order.last_decision = order.last_decision.max(self.started);
         let previous = *self.file.state.borrow();
+        // Wake open views only once a rendition is readable. Until then their existing
+        // cache-only image stays hidden and they do not issue competing preview requests.
+        if ready.is_none() && self.thumbnail_is_wanted() {
+            return Confirmation::RequestThumbnail;
+        }
         if previous.denied || (previous.revision > 0 && previous.ready.is_none() && ready.is_some())
         {
             order.sequence += 1;
@@ -115,7 +140,7 @@ impl FileRead {
                 ready,
             });
         }
-        true
+        Confirmation::Available
     }
 }
 

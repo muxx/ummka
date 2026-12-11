@@ -11,8 +11,8 @@ fn only_exact_mount_and_registered_file_representations_are_signed() {
     for suffix in ["", "/preview", "/thumbnail"] {
         let route = format!("/workspace/api/v4/files/{FILE}{suffix}");
         let target = selected_target(&base, &route).unwrap();
-        assert!(matches!(target, Target::File(request)
-            if request.method() == Method::GET && request.url().path() == route));
+        assert!(matches!(target, Target::File(kind, id)
+            if id == FILE && kind.request(&base, &id).unwrap().url().path() == route));
     }
 
     for rejected in [
@@ -228,7 +228,7 @@ fn signed_proxy_location_accepts_only_exact_file_or_https_camo_for_that_source()
     }
     assert!(matches!(
         route(&[format!("/workspace/api/v4/files/{FILE}/preview")]),
-        Ok(Target::File(_))
+        Ok(Target::File(_, _))
     ));
     for invalid in [
         vec![],

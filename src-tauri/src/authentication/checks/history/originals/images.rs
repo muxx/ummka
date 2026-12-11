@@ -136,6 +136,7 @@ pub(super) async fn check(
         let display = cache.open_display_representation(&id, Preview).await?;
         if status == 403 {
             assert!(display.is_none());
+            assert!(cache.open_representation(&id, Thumbnail).await?.is_none());
             expect_text(
                 cache.obtain_representation(&id, Thumbnail, &cancel).await?,
                 "Cache/d/thumbnail",
