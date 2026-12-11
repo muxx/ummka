@@ -366,7 +366,7 @@ test("a message image place names only its exact destination", async () => {
   }
 });
 
-test("only an animated message image derives an animation from its own grant", async () => {
+test("only an image the host marks animated derives an animation from its own grant", async () => {
   const signed = await account();
   ipc.mockResolvedValueOnce(9);
   const view = await signed.openCardImageView(target);
@@ -398,9 +398,24 @@ test("only an animated message image derives an animation from its own grant", a
     ipc.mockResolvedValueOnce("still/1").mockResolvedValueOnce(picture(false));
     const still = await view.readImage(message, new AbortController().signal);
     expect(still).not.toHaveProperty("animate");
-    ipc.mockResolvedValueOnce("card/1").mockResolvedValueOnce(picture(true));
+    ipc.mockResolvedValue(undefined);
+    // The host marks a card place animated only for an image link preview.
+    ipc.mockResolvedValueOnce("card/1").mockResolvedValueOnce(picture(false));
     const card = await view.readImage(request, new AbortController().signal);
     expect(card).not.toHaveProperty("animate");
+    ipc.mockResolvedValueOnce("card/2").mockResolvedValueOnce(picture(true));
+    const preview = await view.readImage(
+      { ...request, role: "image" },
+      new AbortController().signal,
+    );
+    ipc.mockResolvedValueOnce("moving/0");
+    const previewMotion = new AbortController();
+    await preview?.animate?.(previewMotion.signal);
+    expect(ipc).toHaveBeenCalledWith("grant_image_source", {
+      rid: 2,
+      source: { kind: "animation", poster: "card/2" },
+    });
+    previewMotion.abort();
 
     const reader = new AbortController();
     ipc

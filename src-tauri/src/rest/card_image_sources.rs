@@ -71,14 +71,17 @@ pub struct CardImageSource {
     pub dimensions: Option<CardImageDimensions>,
     /// The server counts GIF frames when it reads the image metadata.
     pub frame_count: Option<u64>,
+    /// Only a Markdown image of the message or an image link preview may animate.
+    pub may_animate: bool,
 }
 
 impl CardImageSource {
-    fn signed(url: &str, image: &Value) -> Self {
+    fn signed(url: &str, image: &Value, may_animate: bool) -> Self {
         Self {
             url: url.to_owned(),
             dimensions: dimensions(image),
             frame_count: image["frame_count"].as_u64(),
+            may_animate,
         }
     }
 }
@@ -88,6 +91,7 @@ impl fmt::Debug for CardImageSource {
         f.debug_struct("CardImageSource")
             .field("dimensions", &self.dimensions)
             .field("frame_count", &self.frame_count)
+            .field("may_animate", &self.may_animate)
             .finish_non_exhaustive()
     }
 }
@@ -490,7 +494,7 @@ fn post_images(
         .into_iter()
         .flatten()
         .filter(|(url, _)| !url.is_empty() && url.len() <= MAX_MESSAGE_IMAGE_URL)
-        .map(|(url, image)| (url.clone(), CardImageSource::signed(url, image)))
+        .map(|(url, image)| (url.clone(), CardImageSource::signed(url, image, true)))
         .collect();
     let mut cards = Vec::new();
     if metadata["embeds"][0]["type"].as_str() == Some("message_attachment")
@@ -500,13 +504,15 @@ fn post_images(
         for card in attachments.iter().filter(|value| value.is_object()) {
             cards.push(CardImageRole::ALL.map(|role| {
                 let url = card[role.field()].as_str().filter(|url| !url.is_empty())?;
-                Some(CardImageSource::signed(url, &images[url]))
+                Some(CardImageSource::signed(url, &images[url], false))
             }));
         }
     }
     if post["props"]["remove_link_preview"] != "true" {
         let embed = &metadata["embeds"][0];
         let images = &metadata["images"];
+        // The signed embed type, not the WebView, decides whether its image animates.
+        let image_link = embed["type"].as_str() == Some("image");
         let uri = match embed["type"].as_str() {
             Some("image") => embed["url"].as_str(),
             Some("opengraph") => embed["data"]["images"]
@@ -543,7 +549,7 @@ fn post_images(
             cards.push([
                 None,
                 None,
-                Some(CardImageSource::signed(url, &images[url])),
+                Some(CardImageSource::signed(url, &images[url], image_link)),
                 None,
             ]);
         }

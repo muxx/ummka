@@ -316,3 +316,51 @@ fn message_images_belong_to_the_observed_version() {
         Some(CardImageError::Unavailable)
     );
 }
+
+#[test]
+fn only_message_images_and_an_image_link_preview_may_animate() {
+    let gif = "https://media.test/cat.gif";
+    let counted = json!({gif: {"width": 480, "height": 270, "format": "gif", "frame_count": 90}});
+    let image_place = PostImagePlace::Card(CardImagePlace {
+        card: 0,
+        role: CardImageRole::Image,
+    });
+    let post = |metadata: Value, props: Value| {
+        json!({
+            "id": POST, "channel_id": CHANNEL, "update_at": 400, "delete_at": 0,
+            "message": gif, "props": props, "metadata": metadata,
+        })
+    };
+    let read =
+        |post: &Value| post_images(&serde_json::to_vec(post).unwrap(), CHANNEL, POST, 400).unwrap();
+
+    let preview = read(&post(
+        json!({"embeds": [{"type": "image", "url": gif}], "images": counted}),
+        json!({}),
+    ));
+    let source = preview.at(&image_place).unwrap();
+    assert_eq!((source.may_animate, source.frame_count), (true, Some(90)));
+    assert!(preview.message[gif].may_animate);
+
+    let opengraph = read(&post(
+        json!({
+            "embeds": [{"type": "opengraph", "url": "https://media.test/page",
+                "data": {"images": [{"secure_url": gif}]}}],
+            "images": counted,
+        }),
+        json!({}),
+    ));
+    let source = opengraph.at(&image_place).unwrap();
+    assert_eq!((source.may_animate, source.frame_count), (false, Some(90)));
+
+    let attachments = read(&post(
+        json!({"embeds": [{"type": "message_attachment"}], "images": counted}),
+        json!({"attachments": [{
+            "image_url": gif, "thumb_url": gif, "author_icon": gif, "footer_icon": gif,
+        }]}),
+    ));
+    for role in CardImageRole::ALL {
+        let place = PostImagePlace::Card(CardImagePlace { card: 0, role });
+        assert!(!attachments.at(&place).unwrap().may_animate);
+    }
+}

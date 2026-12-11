@@ -51,6 +51,7 @@
   text-overflow: ellipsis;
 }
 .published-card-image {
+  position: relative;
   display: grid;
   place-items: center;
   place-content: stretch;
@@ -67,7 +68,6 @@
 }
 /* A Markdown image in message text. Without known dimensions it reserves a 4:3 box. */
 .published-card-image--inline {
-  position: relative;
   inline-size: min(100%, var(--card-image-natural, calc(320px * 4 / 3)));
   margin-block: 4px;
 }

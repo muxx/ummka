@@ -28,7 +28,7 @@ export type ImageTarget =
       maxWidth: number;
       maxHeight: number;
     }
-  // The original GIF behind a served message image, derived by the host.
+  // The original GIF behind a served still image, derived by the host.
   | { kind: "animation"; poster: string };
 export type ImageResult = {
   status: number;
@@ -166,7 +166,9 @@ export function accountImageSources(
             }
             const address = {
               url: `${origin}/${path}`,
-              ...(source.kind === "messageImage" && {
+              // The host serves an animation only where the signed post allows one.
+              ...((source.kind === "messageImage" ||
+                source.kind === "card") && {
                 animation: { kind: "animation", poster: path } as const,
               }),
               ...((source.kind === "card" ||

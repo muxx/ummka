@@ -172,16 +172,13 @@ pub(super) struct PictureInfo {
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 const MAX_ANIMATED_PIXELS: u64 = 33_177_600;
 
-/// Only a Markdown image whose isolated decoder found a GIF, and whose signed
-/// metadata counts more than one frame, can animate.
+/// A source the signed post allows to animate (a Markdown image or an image
+/// link preview) animates when its isolated decoder found a GIF and its signed
+/// metadata counts more than one frame.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-fn animates(
-    place: &PostImagePlace,
-    frame: &crate::rest::card_image_sources::CardImageRaster,
-) -> bool {
-    matches!(place, PostImagePlace::Message(_))
-        && frame.format == crate::pdf::CardImageFormat::Gif
-        && frame.frame_count.is_some_and(|count| count > 1)
+fn animates(frame: &crate::rest::card_image_sources::CardImageRaster) -> bool {
+    frame.format == crate::pdf::CardImageFormat::Gif
+        && frame.animation_frames.is_some_and(|count| count > 1)
         && u64::from(frame.source_width) * u64::from(frame.source_height) <= MAX_ANIMATED_PIXELS
 }
 
@@ -297,7 +294,7 @@ impl Raster {
                     source_height: frame.source_height,
                     format: frame.format as u32,
                     original_digest: frame.original_digest,
-                    animated: animates(place, &frame),
+                    animated: animates(&frame),
                 };
                 (frame.width, frame.height, frame.rgba, Some(info))
             }
@@ -418,24 +415,21 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     #[test]
-    fn only_a_counted_multi_frame_gif_in_the_message_animates() {
-        use super::{CardImagePlace, CardImageRole, PostImagePlace, animates};
+    fn only_a_counted_multi_frame_gif_the_post_allows_animates() {
+        use super::animates;
         use crate::{pdf::CardImageFormat, rest::card_image_sources::CardImageRaster};
-        let message = PostImagePlace::Message("https://media.test/a.gif".into());
-        let frame = |format, frame_count, source_width, source_height| CardImageRaster {
+        let frame = |format, animation_frames, source_width, source_height| CardImageRaster {
             original_digest: [0; 32],
             source_width,
             source_height,
             format,
-            frame_count,
+            animation_frames,
             width: 1,
             height: 1,
             rgba: vec![0; 4],
         };
-        assert!(animates(
-            &message,
-            &frame(CardImageFormat::Gif, Some(2), 7680, 4320)
-        ));
+        assert!(animates(&frame(CardImageFormat::Gif, Some(2), 7680, 4320)));
+        // `None` also stands for a counted GIF in a place that stays still.
         for (format, frames, width, height) in [
             (CardImageFormat::Png, Some(2), 2, 2),
             (CardImageFormat::Webp, Some(9), 2, 2),
@@ -444,16 +438,8 @@ mod tests {
             (CardImageFormat::Gif, None, 2, 2),
             (CardImageFormat::Gif, Some(2), 7681, 4320),
         ] {
-            assert!(!animates(&message, &frame(format, frames, width, height)));
+            assert!(!animates(&frame(format, frames, width, height)));
         }
-        let card = PostImagePlace::Card(CardImagePlace {
-            card: 0,
-            role: CardImageRole::Image,
-        });
-        assert!(!animates(
-            &card,
-            &frame(CardImageFormat::Gif, Some(2), 2, 2)
-        ));
     }
 
     #[test]

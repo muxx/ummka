@@ -18,8 +18,8 @@ pub struct CardImageRaster {
     pub source_width: u32,
     pub source_height: u32,
     pub(crate) format: CardImageFormat,
-    /// Frames counted by the server for the signed source, when it is a GIF.
-    pub(crate) frame_count: Option<u64>,
+    /// Frames counted by the server for a signed source that may animate.
+    pub(crate) animation_frames: Option<u64>,
     pub width: u32,
     pub height: u32,
     /// Top-to-bottom, packed sRGB with straight alpha.
@@ -27,13 +27,17 @@ pub struct CardImageRaster {
 }
 
 impl CardImageRaster {
-    fn from_frame(frame: CardFrame, original_digest: [u8; 32], frame_count: Option<u64>) -> Self {
+    fn from_frame(
+        frame: CardFrame,
+        original_digest: [u8; 32],
+        animation_frames: Option<u64>,
+    ) -> Self {
         Self {
             original_digest,
             source_width: frame.source_width,
             source_height: frame.source_height,
             format: frame.format,
-            frame_count,
+            animation_frames,
             width: frame.width,
             height: frame.height,
             rgba: frame.rgba,
@@ -165,7 +169,7 @@ impl CardImageObservation {
             Ok(Some(CardImageRaster::from_frame(
                 frame,
                 original_digest,
-                source.frame_count,
+                source.frame_count.filter(|_| source.may_animate),
             )))
         })
         .await

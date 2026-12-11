@@ -13,10 +13,11 @@ import {
   CardImagePostUnavailable,
   CardImageTemporarilyUnavailable,
 } from "../mattermost/card-image-frame.ts";
+import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
-import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 
 const observers = new Set<(visible: boolean) => void>();
@@ -406,4 +407,69 @@ test("a still image that does not animate shows no GIF marker", async () => {
   show();
   await screen.findByRole("button", { name: "Open image: cat" });
   expect(screen.queryByText("GIF")).toBeNull();
+});
+
+function cards(connection: Connection, card: IntegrationCard) {
+  return (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostCards
+        cards={[card]}
+        post={target}
+        locale="en"
+        authorName="Vera"
+      />
+    </CardImageConnection>
+  );
+}
+
+const gifLink: IntegrationCard = {
+  linkPreview: { kind: "image" },
+  fields: [],
+  image: { url: cat },
+};
+
+test("an image link preview animates when the host marks it animated", async () => {
+  preferReducedMotion(false);
+  const gif = animated(5);
+  render(cards(account(vi.fn().mockResolvedValue(gif.frame)), gifLink));
+  show();
+  const open = await screen.findByRole("button", { name: "Open image: Image" });
+  await waitFor(() => expect(gif.animate).toHaveBeenCalledOnce());
+  await act(async () => gif.finish());
+  expect(open.querySelector("img")?.src).toBe(gif.moving.src);
+});
+
+test("with reduced motion an image link preview stays still and marked", async () => {
+  preferReducedMotion(true);
+  const gif = animated(6);
+  render(cards(account(vi.fn().mockResolvedValue(gif.frame)), gifLink));
+  show();
+  const open = await screen.findByRole("button", { name: "Open image: Image" });
+  expect(screen.getByText("GIF")).toBeTruthy();
+  await act(async () => {});
+  expect(gif.animate).not.toHaveBeenCalled();
+  expect(open.querySelector("img")?.src).toBe(gif.frame.url);
+});
+
+test("integration card and site preview images without an animation stay still", async () => {
+  preferReducedMotion(false);
+  for (const card of [
+    { title: "Build", fields: [], image: { url: cat } },
+    {
+      title: "Page",
+      linkPreview: { kind: "opengraph" as const, href: "https://m.test/page" },
+      fields: [],
+      image: { url: cat },
+    },
+  ]) {
+    const readImage = vi.fn().mockResolvedValue(sample(7));
+    const { unmount } = render(cards(account(readImage), card));
+    show();
+    await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(document.querySelector("img")?.src).toBe(sample(7).url),
+    );
+    expect(screen.queryByText("GIF")).toBeNull();
+    unmount();
+  }
 });

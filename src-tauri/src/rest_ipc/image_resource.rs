@@ -4,8 +4,6 @@ use super::{
     exchange::{ExchangeError, Session},
     session,
 };
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-use crate::rest::card_image_sources::PostImagePlace;
 use crate::rest::is_mattermost_id;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -201,12 +199,12 @@ fn animation_poster<R: Runtime>(
     if !Arc::ptr_eq(&origin, owner) || grant.lifetime.is_cancelled() {
         return None;
     }
-    let Content::Raster(Raster::Card { place, .. }) = &grant.content else {
+    // `animated` already records that the signed post lets this place animate.
+    let Content::Raster(Raster::Card { .. }) = &grant.content else {
         return None;
     };
     let served = grant.result.lock().unwrap().result;
-    (matches!(place, PostImagePlace::Message(_))
-        && served.status == StatusCode::OK.as_u16()
+    (served.status == StatusCode::OK.as_u16()
         && served.picture.is_some_and(|picture| picture.animated))
     .then_some(grant)
 }
@@ -871,17 +869,17 @@ mod tests {
         assert!(child.lifetime.is_cancelled());
         assert!(image_source_result(main.as_ref().clone(), path.clone()).is_none());
         assert!(animation(rid, poster).is_err());
+        // An image link preview animates when its served still says so. A card
+        // place that the signed post keeps still never records `animated`.
+        let preview = PostImagePlace::Card(CardImagePlace {
+            card: 0,
+            role: CardImageRole::Image,
+        });
+        assert!(animation(rid, still(preview.clone(), 200, true)).is_ok());
         for refused in [
             still(gif.clone(), 200, false),
             still(gif.clone(), 204, true),
-            still(
-                PostImagePlace::Card(CardImagePlace {
-                    card: 0,
-                    role: CardImageRole::Image,
-                }),
-                200,
-                true,
-            ),
+            still(preview, 200, false),
             format!("{rid}/999/{}", Uuid::new_v4()),
         ] {
             assert!(animation(rid, refused).is_err());
