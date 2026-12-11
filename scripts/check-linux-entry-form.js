@@ -221,6 +221,15 @@ function saveOriginal(name, destination, action = "Save file…") {
     () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
     "saved original",
   );
+  // The file can appear before the window manager returns keyboard input to Ummka.
+  waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.FRAME &&
+      node.get_name() === "Ummka" &&
+      node.get_state_set().contains(Atspi.StateType.ACTIVE),
+    "the active Ummka window after saving",
+  );
+  availableFileSave(action);
 }
 
 function availableFileSave(action = "Save file…") {
