@@ -626,7 +626,7 @@ export function TeamProfileDialog({
           backButton.current?.contains(event.target) === true ||
           nav.current?.contains(event.target) === true;
       }}
-      onBackdropDismiss={dismiss}
+      onBackdropDismiss={back}
       onCancel={(event) => {
         event.preventDefault();
         back();

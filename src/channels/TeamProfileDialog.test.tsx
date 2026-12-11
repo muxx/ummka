@@ -230,7 +230,10 @@ test("uses a compact section list and keeps both drafts until explicitly discard
     name: "Allow open membership",
   });
   fireEvent.click(membership);
-  fireEvent(dialog.window, new Event("cancel", { cancelable: true }));
+  const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
+  fireEvent.pointerDown(dialog.window, backdrop);
+  fireEvent.pointerUp(dialog.window, backdrop);
+  fireEvent.click(dialog.window, backdrop);
   expect(document.activeElement).toBe(
     dialog.getByRole("button", { name: "Access" }),
   );
