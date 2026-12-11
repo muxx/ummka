@@ -18,6 +18,7 @@ import type { FormattingBarContext } from "../mattermost/account-formatting-bar.
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ReceivedFile } from "../mattermost/received-file.ts";
 import { ComposerEmojiPicker } from "./ComposerEmojiPicker.tsx";
+import { ComposerGifPicker } from "./ComposerGifPicker.tsx";
 import {
   ComposerLengthNotice,
   composerLimit,
@@ -334,6 +335,7 @@ export function OwnPostInlineEditor({
     message,
     change: changeMessage,
     emojiAccount: actions.emojiAccount,
+    gifPicker: actions.gifPicker,
     formattingKey,
     online: actions.online,
     disabled: locking || hidden,
@@ -642,6 +644,16 @@ export function OwnPostInlineEditor({
           keyboard={tools.emoji.keyboard}
           language={language}
           close={tools.closeEmoji}
+          online={actions.online}
+        />
+      )}
+      {tools.gif && (
+        <ComposerGifPicker
+          gifKey={tools.gif.key}
+          anchor={tools.gif.anchor}
+          keyboard={tools.gif.keyboard}
+          language={language}
+          close={tools.closeGif}
           online={actions.online}
         />
       )}

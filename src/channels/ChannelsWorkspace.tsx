@@ -5392,6 +5392,7 @@ export function ChannelsWorkspace({
           direct: target.kind === "D" || target.kind === "G",
         }}
         maxPostSize={policy.server.value?.maxPostSize}
+        gifPicker={policy.server.value?.gifPicker}
         keys={userPreferences?.composerKeys}
         sendContext={channelDraftActions(
           workspace,

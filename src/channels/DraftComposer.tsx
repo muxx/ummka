@@ -15,12 +15,16 @@ import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
-import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
+import type {
+  GifPickerPolicy,
+  SidebarPreferences,
+} from "../mattermost/workspace-preferences.ts";
 import { useInstallingUpdate } from "../updates/AppUpdates";
 import {
   type ComposerEmojiAccount,
   ComposerEmojiPicker,
 } from "./ComposerEmojiPicker.tsx";
+import { ComposerGifPicker } from "./ComposerGifPicker.tsx";
 import {
   ComposerLengthNotice,
   composerLimit,
@@ -94,6 +98,7 @@ type FieldProps = {
   conversation: { name: string; direct: boolean };
   keys: SidebarPreferences["composerKeys"];
   online: boolean;
+  gifPicker?: GifPickerPolicy;
   typing?: WorkspaceConnection;
   typingAuthor?: import("./TimelinePost.tsx").TimelineAuthor;
   label: string;
@@ -322,6 +327,7 @@ function DraftField({
     focusWhenReady = true,
     label,
     online = false,
+    gifPicker,
     typing,
     formattingKey = editor.location.rootId ? "comment" : "post",
     sendContext,
@@ -529,6 +535,7 @@ function DraftField({
     message: state.message,
     change: changeMessage,
     emojiAccount,
+    gifPicker,
     historyAccount: emojiAccount.lifetime,
     formattingKey,
     online,
@@ -605,7 +612,12 @@ function DraftField({
     field: fieldRef,
     language,
     online,
-    enabled: !deletedRoot && !toolsDisabled && !tools.preview && !tools.emoji,
+    enabled:
+      !deletedRoot &&
+      !toolsDisabled &&
+      !tools.preview &&
+      !tools.emoji &&
+      !tools.gif,
     message: state.message,
     change: changeMessage,
     sessionIssue,
@@ -1237,6 +1249,16 @@ function DraftField({
             keyboard={tools.emoji.keyboard}
             language={language}
             close={tools.closeEmoji}
+            online={online}
+          />
+        )}
+        {tools.gif && (
+          <ComposerGifPicker
+            gifKey={tools.gif.key}
+            anchor={tools.gif.anchor}
+            keyboard={tools.gif.keyboard}
+            language={language}
+            close={tools.closeGif}
             online={online}
           />
         )}
