@@ -321,9 +321,7 @@ impl<'a> OriginalCache<'a> {
             .connection
             .write_observed_attachment(id, representation, destination, cancel, max_bytes, progress)
             .await;
-        if let Err(FileTransferError::Server { error, .. }) = &transfer
-            && matches!(error.status_code, 401 | 403)
-        {
+        if transfer.as_ref().is_err_and(|error| error.withdraws_file()) {
             let keys = [
                 cache_key(id, FileRepresentation::Thumbnail)?,
                 cache_key(id, FileRepresentation::Preview)?,
@@ -334,13 +332,16 @@ impl<'a> OriginalCache<'a> {
                 .clone()
                 .ok_or(OriginalError::Cancelled)?;
             let id = id.to_owned();
-            self.local(move |history| {
-                let storage = history.withdraw_representations(&keys);
-                // Include observers that began before the cached representations were removed.
+            // Once the server has answered, closing the viewer must not cancel the cleanup.
+            // Queue it before yielding. The history write checks its captured owner generation.
+            let history = self.history.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let storage = history.blocking_lock().withdraw_representations(&keys);
                 session.image_deliveries.withdraw(&id);
                 storage
             })
-            .await?;
+            .await
+            .map_err(|_| OriginalError::History(HistoryError::Storage))??;
         }
         transfer.map_err(OriginalError::Transfer)
     }

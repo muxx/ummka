@@ -84,6 +84,12 @@ pub enum FileTransferError {
     Destination(io::Error),
 }
 
+impl FileTransferError {
+    pub(super) fn withdraws_file(&self) -> bool {
+        matches!(self, Self::Server { error, .. } if matches!(error.status_code, 401 | 403))
+    }
+}
+
 impl fmt::Display for FileTransferError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -118,8 +124,20 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
     ) -> Result<(W, u64), FileTransferError> {
-        self.write_observed_attachment(id, representation, destination, cancel, None, |_, _| {})
-            .await
+        let result = self
+            .write_observed_attachment(id, representation, destination, cancel, None, |_, _| {})
+            .await;
+        if result.as_ref().is_err_and(|error| error.withdraws_file()) {
+            let session = self
+                .account
+                .clone()
+                .ok_or(TransportError::SessionUnavailable)?;
+            let id = id.to_owned();
+            tauri::async_runtime::spawn_blocking(move || session.image_deliveries.withdraw(&id))
+                .await
+                .map_err(|_| TransportError::OperationInterrupted)?;
+        }
+        result
     }
 
     pub(super) async fn write_observed_attachment<W: AsyncWrite + Unpin>(
@@ -136,7 +154,7 @@ impl RestConnection {
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
         let mut request = representation.request(&self.base, id)?;
-        let result = account
+        account
             .dispatch(|token| async move {
                 tokio::select! {
                     biased;
@@ -149,17 +167,7 @@ impl RestConnection {
                     } => Ok(result),
                 }
             })
-            .await?;
-        if let Err(FileTransferError::Server { error, .. }) = &result
-            && matches!(error.status_code, 401 | 403)
-        {
-            let account = account.clone();
-            let id = id.to_owned();
-            tauri::async_runtime::spawn_blocking(move || account.image_deliveries.withdraw(&id))
-                .await
-                .map_err(|_| TransportError::OperationInterrupted)?;
-        }
-        result
+            .await?
     }
 }
 
