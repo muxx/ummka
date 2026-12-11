@@ -518,7 +518,7 @@ function DraftField({
     attach: (images) => chooseFiles({ images }),
     unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,
-    pendingInput: editor.pendingInput,
+    draft: editor,
     message: state.message,
     change: changeMessage,
     emojiAccount,

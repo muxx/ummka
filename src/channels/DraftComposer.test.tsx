@@ -199,7 +199,12 @@ const field = () =>
     name: "Написать сообщение…",
   });
 
-test.each(["same draft", "sent in another window", "next draft already saved"])(
+test.each([
+  "same draft",
+  "sent in another window",
+  "next draft already saved",
+  "refresh still reading",
+])(
   "Enter waits for Linux paste and attaches only to the same draft: %s",
   async (scenario) => {
     const linux = vi
@@ -248,24 +253,39 @@ test.each(["same draft", "sent in another window", "next draft already saved"])(
         name: "Отправить сообщение",
       });
       expect(send.disabled).toBe(true);
-      if (scenario !== "same draft") {
-        const nextMessage =
-          scenario === "next draft already saved" ? "Already saved" : "";
-        rows.set("A/", {
-          message: nextMessage,
-          revision: "another-window",
-          clearedBySubmission: !nextMessage,
-        });
+      const png = {
+        images: [new File(["png"], "photo.png", { type: "image/png" })],
+      };
+      if (scenario === "refresh still reading") {
+        let finishRead!: (draft: ComposerDraft) => void;
+        connection.readDraft.mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishRead = resolve;
+          }),
+        );
         fireEvent(window, new Event("focus"));
-        await waitFor(() => expect(message.value).toBe(nextMessage));
-        fireEvent.change(message, { target: { value: "Next draft" } });
-        await waitFor(() => expect(send.disabled).toBe(false));
+        await act(async () => finish(png));
+        expect(attach).not.toHaveBeenCalled();
+        expect(send.disabled).toBe(true);
+        await act(async () =>
+          finishRead({ message: "Next draft", revision: "later" }),
+        );
+      } else {
+        if (scenario !== "same draft") {
+          const nextMessage =
+            scenario === "next draft already saved" ? "Already saved" : "";
+          rows.set("A/", {
+            message: nextMessage,
+            revision: "another-window",
+            clearedBySubmission: !nextMessage,
+          });
+          fireEvent(window, new Event("focus"));
+          await waitFor(() => expect(message.value).toBe(nextMessage));
+          fireEvent.change(message, { target: { value: "Next draft" } });
+          await waitFor(() => expect(send.disabled).toBe(false));
+        }
+        await act(async () => finish(png));
       }
-      await act(async () =>
-        finish({
-          images: [new File(["png"], "photo.png", { type: "image/png" })],
-        }),
-      );
       expect(attach).toHaveBeenCalledTimes(scenario === "same draft" ? 1 : 0);
       expect(send.disabled).toBe(false);
       expect(connection.submitDraft).not.toHaveBeenCalled();

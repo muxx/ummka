@@ -50,7 +50,7 @@ export function useComposerTools({
   attach,
   unreadable,
   field,
-  pendingInput,
+  draft,
   message,
   change,
   emojiAccount,
@@ -65,7 +65,7 @@ export function useComposerTools({
   attach: (images: File[]) => void;
   unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
-  pendingInput?: () => AbortSignal;
+  draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
@@ -259,8 +259,8 @@ export function useComposerTools({
       const [start, end] = readSelection(input);
       const receiver = input.closest<HTMLElement>("form, .draft-wrap") ?? input;
       const read = new AbortController();
-      const signal = pendingInput
-        ? AbortSignal.any([read.signal, pendingInput()])
+      const signal = draft
+        ? AbortSignal.any([read.signal, draft.pendingInput()])
         : read.signal;
       receiver.addEventListener(
         "focusout",
@@ -284,8 +284,18 @@ export function useComposerTools({
         !input.readOnly;
       void readClipboardPaste()
         .then(
-          (data) => {
+          async (data) => {
             if (!current()) return;
+            if (draft) {
+              // Join any focus refresh or queued write before delivering to the saved draft.
+              try {
+                await draft.refresh();
+              } catch {
+                // The editor already displays the storage error.
+                return;
+              }
+              if (!current()) return;
+            }
             if (data.images) {
               pasteHandlers.current.attach(data.images);
             } else if (
