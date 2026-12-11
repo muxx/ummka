@@ -131,13 +131,15 @@ pub(super) async fn check(
             matches!(denied, Err(OriginalError::Transfer(FileTransferError::Server {error, ..})) if error.status_code == status)
         );
         assert!(cache.open_representation(&id, Preview).await?.is_none());
-        expect_text(
-            cache
-                .open_representation(&id, Thumbnail)
-                .await?
-                .ok_or("thumbnail lost after refusal")?,
-            &format!("Cache/{ch}/thumbnail"),
-        )?;
+        let thumbnail = cache.open_representation(&id, Thumbnail).await?;
+        if status == 403 {
+            assert!(thumbnail.is_none());
+        } else {
+            expect_text(
+                thumbnail.ok_or("thumbnail lost after bad request")?,
+                &format!("Cache/{ch}/thumbnail"),
+            )?;
+        }
     }
     let cut = "e".repeat(26);
     assert!(

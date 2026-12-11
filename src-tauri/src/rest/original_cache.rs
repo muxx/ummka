@@ -3,7 +3,7 @@ use super::file_transfer::{FileRepresentation, FileTransferError, TransferEvent}
 use super::mobile_file_policy::MobileFilePolicyError;
 use super::{RestConnection, TransportError, is_mattermost_id};
 use crate::history::{AccountHistory, HistoryError, originals::OriginalStart};
-use crate::sessions::AccountSessions;
+use crate::sessions::{AccountSessions, file_observations::FileRead};
 use std::{fmt, fs::File, io, sync::Arc};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -51,9 +51,10 @@ fn active(owner: &CancellationToken, cancel: &CancellationToken) -> Result<(), O
 }
 
 #[derive(Clone, Copy)]
-enum TransferQueue {
+enum TransferQueue<'a> {
     Wait,
     ReportBusy,
+    Recovery(&'a FileRead),
 }
 
 /// Bound to the generation captured when the native consumer opened its signed cache.
@@ -75,6 +76,39 @@ impl RestConnection {
             connection: self,
             history: Arc::new(Mutex::new(history)),
         })
+    }
+    /// The destination is independent of the cache. Only active image views need a rendition.
+    pub(crate) fn confirm_external_image(
+        self: &Arc<Self>,
+        read: FileRead,
+        history: Arc<Mutex<AccountHistory>>,
+    ) -> bool {
+        use crate::sessions::file_observations::Confirmation;
+        match read.confirm(None) {
+            Confirmation::Outdated => false,
+            Confirmation::Available => true,
+            Confirmation::RequestThumbnail => {
+                let connection = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    let cache = OriginalCache {
+                        connection: &connection,
+                        history,
+                    };
+                    let cancel = connection.lifetime();
+                    let _ = cache
+                        .obtain_with_progress(
+                            &read.id,
+                            FileRepresentation::Thumbnail,
+                            &cancel,
+                            None,
+                            TransferQueue::Recovery(&read),
+                            |_, _| {},
+                        )
+                        .await;
+                });
+                true
+            }
+        }
     }
 }
 
@@ -215,7 +249,7 @@ impl OriginalCache<'_> {
         representation: FileRepresentation,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
-        queue: TransferQueue,
+        queue: TransferQueue<'_>,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
         let key = cache_key(file_id, representation)?;
@@ -230,7 +264,7 @@ impl OriginalCache<'_> {
         let turn = match queue {
             // Explicit acquisition exposes a Busy state to other observers.
             TransferQueue::ReportBusy => lock.try_lock_owned().map_err(|_| OriginalError::Busy)?,
-            TransferQueue::Wait => tokio::select! {
+            TransferQueue::Wait | TransferQueue::Recovery(_) => tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
                 _ = owner.cancelled() => return Err(OriginalError::Cancelled),
@@ -238,11 +272,19 @@ impl OriginalCache<'_> {
             },
         };
         active(&owner, cancel)?;
-        let read = self
-            .connection
-            .begin_file_read(file_id, cancel)
-            .await
-            .map_err(OriginalError::Transport)?;
+        let read = match queue {
+            TransferQueue::Recovery(read) => {
+                if !read.thumbnail_is_wanted() || read.publication_guard().is_none() {
+                    return Err(OriginalError::Cancelled);
+                }
+                read.clone()
+            }
+            TransferQueue::Wait | TransferQueue::ReportBusy => self
+                .connection
+                .begin_file_read(file_id, cancel)
+                .await
+                .map_err(OriginalError::Transport)?,
+        };
         let start = self
             .local(move |history| {
                 let mut start = history.start_original(&key)?;
@@ -278,6 +320,9 @@ impl OriginalCache<'_> {
                 progress,
             )
             .await?;
+        if bytes == 0 && representation != FileRepresentation::Original && read.needs_rendition() {
+            return Err(OriginalError::Cancelled);
+        }
         file.sync_all().await?;
         let cancel = cancel.clone();
         let publication = read.clone();
@@ -298,8 +343,8 @@ impl OriginalCache<'_> {
     }
 
     /// Final export publication reuses this opened history and its account generation.
-    pub(crate) async fn into_history(self) -> tokio::sync::OwnedMutexGuard<AccountHistory> {
-        self.history.lock_owned().await
+    pub(crate) fn into_history(self) -> Arc<Mutex<AccountHistory>> {
+        self.history
     }
 
     pub(crate) async fn write_to<W: tokio::io::AsyncWrite + Unpin>(
@@ -328,20 +373,7 @@ impl OriginalCache<'_> {
                 |event| match event {
                     TransferEvent::Progress(written, expected) => progress(written, expected),
                     TransferEvent::Refused(cleaned) => {
-                        let session = session.clone();
-                        let history = self.history.clone();
-                        let id = read.id.clone();
-                        // The status owns this work even if its body or the viewer is cancelled.
-                        cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
-                            let _finished = cleaned;
-                            session.image_deliveries.withdraw_with(&id, || {
-                                let keys = [
-                                    cache_key(&id, FileRepresentation::Thumbnail)?,
-                                    cache_key(&id, FileRepresentation::Preview)?,
-                                ];
-                                history.blocking_lock().withdraw_representations(&keys)
-                            })
-                        }));
+                        cleanup = Some(withdraw_refused(session, &self.history, &read.id, cleaned));
                     }
                 },
             )
@@ -353,6 +385,28 @@ impl OriginalCache<'_> {
         }
         transfer.map_err(OriginalError::Transfer)
     }
+}
+
+/// A signed refusal owns its cleanup even after the requesting view is closed.
+pub(super) fn withdraw_refused(
+    session: &Arc<crate::sessions::AccountSession>,
+    history: &Arc<Mutex<AccountHistory>>,
+    id: &str,
+    cleaned: tokio_util::sync::DropGuard,
+) -> tauri::async_runtime::JoinHandle<Result<(), OriginalError>> {
+    let history = history.clone();
+    let session = session.clone();
+    let id = id.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _finished = cleaned;
+        session.image_deliveries.withdraw_with(&id, || {
+            let keys = [
+                cache_key(&id, FileRepresentation::Thumbnail)?,
+                cache_key(&id, FileRepresentation::Preview)?,
+            ];
+            history.blocking_lock().withdraw_representations(&keys)
+        })
+    })
 }
 
 fn cache_key(id: &str, representation: FileRepresentation) -> Result<String, OriginalError> {

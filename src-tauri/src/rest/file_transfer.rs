@@ -126,8 +126,10 @@ impl RestConnection {
             .account
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
+        let login = account.lifetime();
         tokio::select! {
             biased;
+            _ = login.cancelled() => Err(TransportError::SessionUnavailable),
             _ = self.owner.cancelled() => Err(TransportError::OperationInterrupted),
             _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
             read = account.file_observations.begin(id) => Ok(read),

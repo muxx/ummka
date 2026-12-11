@@ -289,6 +289,92 @@ async fn desktop_export_rechecks_the_message_before_publishing_the_original() {
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
+    use crate::{
+        rest::file_transfer::FileRepresentation::Thumbnail,
+        rest_ipc::file_export::{self, SaveResult, Source},
+    };
+    use std::io::Read;
+    for (open_views, thumbnail) in [(0, ""), (2, "fresh thumbnail"), (1, "")] {
+        let (f, server) = network_fixture().await;
+        f.observe_post(1, true).await;
+        let owner = session(&f.view(), f.rid).unwrap();
+        let http = &owner.http;
+        let cache = http
+            .original_cache(&f.window.state::<AccountSessions>())
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        drop(
+            http.begin_file_read(FILE, &cancel)
+                .await
+                .unwrap()
+                .refuse()
+                .unwrap(),
+        );
+        let mut views = (0..open_views)
+            .map(|_| http.file_access(FILE).unwrap())
+            .collect::<Vec<_>>();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("photo.jpg");
+        let operation =
+            file_export::prepare_file_export(f.view(), f.rid, FILE.into(), Some(POST.into()))
+                .unwrap()
+                .unwrap();
+        let save = file_export::save_to(f.view(), f.rid, operation, Source::Server, true, &path);
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let (result, ()) = tokio::join!(save, async {
+                respond(&mut server.original_request().await, "exported original").await;
+            });
+            assert!(matches!(result, Ok(SaveResult::Saved)));
+            assert_eq!(std::fs::read(&path).unwrap(), b"exported original");
+            assert!(cache.open(FILE).await.unwrap().is_none());
+            if !views.is_empty() {
+                assert!(views.iter().all(|view| view.borrow().denied));
+                respond(
+                    &mut server.request(&format!("files/{FILE}/thumbnail")).await,
+                    thumbnail,
+                )
+                .await;
+                if !thumbnail.is_empty() {
+                    for view in &mut views {
+                        view.wait_for(|state| state.ready == Some(Thumbnail))
+                            .await
+                            .unwrap();
+                    }
+                    let mut bytes = String::new();
+                    cache
+                        .open_representation(FILE, Thumbnail)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .read_to_string(&mut bytes)
+                        .unwrap();
+                    assert_eq!(bytes, thumbnail);
+                }
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), server.listener.accept())
+                    .await
+                    .is_err()
+            );
+            if thumbnail.is_empty() {
+                assert!(
+                    cache
+                        .open_representation(FILE, Thumbnail)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
 struct Server {
     listener: TcpListener,
     tls: tokio_rustls::TlsAcceptor,
