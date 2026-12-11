@@ -514,10 +514,14 @@ function DraftField({
     state.changingFiles ||
     Boolean(pending) ||
     state.conflict;
+  const currentChoose = useRef(chooseFiles);
+  useLayoutEffect(() => {
+    currentChoose.current = chooseFiles;
+  });
   const tools = useComposerTools({
     attach: (images, signal) =>
       editor.attachImages((revision) =>
-        chooseFiles({ images, signal, receiver: { revision } }),
+        currentChoose.current({ images, signal, receiver: { revision } }),
       ),
     unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,

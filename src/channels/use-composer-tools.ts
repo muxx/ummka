@@ -248,6 +248,34 @@ export function useComposerTools({
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
   }
+  function beginPasteRead(input: HTMLTextAreaElement) {
+    const receiver = input.closest<HTMLElement>("form, .draft-wrap") ?? input;
+    const read = new AbortController();
+    const signals = [read.signal, pasteLifetime.current.signal];
+    if (draft) signals.push(draft.pendingInput());
+    const signal = AbortSignal.any(signals);
+    receiver.addEventListener(
+      "focusout",
+      (event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !receiver.contains(next)) read.abort();
+      },
+      { signal },
+    );
+    setClipboardReads((count) => count + 1);
+    signal.addEventListener(
+      "abort",
+      () => setClipboardReads((count) => count - 1),
+      { once: true },
+    );
+    const current = () =>
+      !signal.aborted &&
+      field.current === input &&
+      receiver.contains(document.activeElement) &&
+      !input.disabled &&
+      !input.readOnly;
+    return { read, signal, current };
+  }
   function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     if (disabled || preview || plainPaste.current || event.defaultPrevented)
       return;
@@ -280,31 +308,7 @@ export function useComposerTools({
       event.preventDefault();
       const original = input.value;
       const [start, end] = readSelection(input);
-      const receiver = input.closest<HTMLElement>("form, .draft-wrap") ?? input;
-      const read = new AbortController();
-      const signals = [read.signal, pasteLifetime.current.signal];
-      if (draft) signals.push(draft.pendingInput());
-      const signal = AbortSignal.any(signals);
-      receiver.addEventListener(
-        "focusout",
-        (event) => {
-          const next = event.relatedTarget;
-          if (!(next instanceof Node) || !receiver.contains(next)) read.abort();
-        },
-        { signal },
-      );
-      setClipboardReads((count) => count + 1);
-      signal.addEventListener(
-        "abort",
-        () => setClipboardReads((count) => count - 1),
-        { once: true },
-      );
-      const current = () =>
-        !signal.aborted &&
-        field.current === input &&
-        receiver.contains(document.activeElement) &&
-        !input.disabled &&
-        !input.readOnly;
+      const { read, signal, current } = beginPasteRead(input);
       void readClipboardPaste()
         .then(
           async (data) => {
@@ -349,14 +353,14 @@ export function useComposerTools({
       );
       if (images.length) {
         event.preventDefault();
-        setClipboardReads((count) => count + 1);
+        const { read, signal } = beginPasteRead(input);
         void (async () => {
           try {
-            await attach(images);
+            await attach(images, signal);
           } catch {
             unreadable();
           } finally {
-            setClipboardReads((count) => count - 1);
+            read.abort();
           }
         })();
         return;

@@ -206,10 +206,22 @@ async fn clipboard_publication_uses_the_receiving_draft_revision() {
             &fixture.sessions,
             fixture.workspace,
             fixture.draft.clone(),
-            Some(PasteReceiver { revision }),
+            Some(PasteReceiver {
+                revision: revision.clone(),
+            }),
             |_, _, _, _, _| Ok(()),
         )
         .await;
+        let snapshot = crate::rest_ipc::draft_files::bridge::read_draft_files(
+            fixture.view().clone(),
+            fixture.rid,
+            fixture.workspace,
+            serde_json::from_value(serde_json::json!({"channelId": CHANNEL, "rootId": null}))
+                .unwrap(),
+            Some(PasteReceiver { revision }),
+        )
+        .await;
+        assert_eq!(snapshot.is_ok(), current);
         if current {
             result.unwrap();
         } else {
@@ -868,6 +880,7 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
             fixture.workspace,
             serde_json::from_value(serde_json::json!({"channelId": CHANNEL, "rootId": null}))
                 .unwrap(),
+            None,
         )
         .await
         .unwrap();

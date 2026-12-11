@@ -586,25 +586,33 @@ test("denial at paste upload startup removes the batch and preserves prior attac
   space.close();
 });
 
-test("the paste receiver owns the final attachment snapshot", async () => {
-  const { space, native } = fixture();
-  const draft = space.draft(channel);
-  const paste = new AbortController();
-  const readingSnapshot = deferred<void>();
-  const finish = deferred<Awaited<ReturnType<Native["read"]>>>();
-  native.read.mockImplementationOnce(() => {
-    readingSnapshot.resolve();
-    return finish.promise;
-  });
-  const result = draft.choose(allowed, {
-    images: [new File(["image"], "photo.png")],
-    signal: paste.signal,
-  });
-  await readingSnapshot.promise;
-  paste.abort();
-  finish.resolve({ files: [reading], channelDenial: null });
-  expect(await result).toBe(false);
-  expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
-  expect(draft.snapshot().files).toEqual([]);
-  space.close();
-});
+test.each(["focus changed", "draft changed"])(
+  "the paste receiver owns the final attachment snapshot: %s",
+  async (reason) => {
+    const { space, native } = fixture();
+    const draft = space.draft(channel);
+    const paste = new AbortController();
+    const readingSnapshot = deferred<void>();
+    const finish = deferred<void>();
+    const receiver = { revision: "saved-revision" };
+    native.read.mockImplementationOnce(async () => {
+      readingSnapshot.resolve();
+      await finish.promise;
+      if (reason === "draft changed") throw "cancelled";
+      return { files: [reading], channelDenial: null };
+    });
+    const result = draft.choose(allowed, {
+      images: [new File(["image"], "photo.png")],
+      signal: paste.signal,
+      receiver,
+    });
+    await readingSnapshot.promise;
+    expect(native.read).toHaveBeenCalledWith(channel, receiver);
+    if (reason === "focus changed") paste.abort();
+    finish.resolve();
+    expect(await result).toBe(false);
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+    expect(draft.snapshot().files).toEqual([]);
+    space.close();
+  },
+);

@@ -10,7 +10,7 @@ type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
   | { kind: "denied" | "unknown" };
 
-type PasteReceiver = { revision: string | null };
+export type PasteReceiver = { revision: string | null };
 
 export type ComposerFileSource =
   | string
@@ -331,8 +331,12 @@ export async function openDraftFileWorkspace(
     },
     async read<Result extends Snapshot = Snapshot>(
       draft: FileAddress,
+      receiver?: PasteReceiver,
     ): Promise<Result> {
-      const snapshot = await request<Result>("read_draft_files", { draft });
+      const snapshot = await request<Result>("read_draft_files", {
+        draft,
+        ...(receiver && { receiver }),
+      });
       return bindFiles(snapshot);
     },
     startUpload(
@@ -432,7 +436,8 @@ export async function openDraftFileWorkspace(
       policy: UploadPolicy,
       token?: ComposerFileSource,
     ) => files.choose(address(draft), policy, token),
-    read: (draft: DraftLocation) => files.read(address(draft)),
+    read: (draft: DraftLocation, receiver?: PasteReceiver) =>
+      files.read(address(draft), receiver),
     startUpload: (
       draft: DraftLocation,
       file: string,

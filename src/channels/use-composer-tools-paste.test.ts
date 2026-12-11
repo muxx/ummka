@@ -79,6 +79,11 @@ test.each([
         );
         expect(initialAttach).toHaveBeenCalledOnce();
         expect(result.current.readingPaste).toBe(true);
+        const signal = initialAttach.mock.calls[0][1] as AbortSignal;
+        expect(signal.aborted).toBe(false);
+        act(() => second.focus());
+        expect(signal.aborted).toBe(true);
+        expect(result.current.readingPaste).toBe(false);
         await act(async () => complete());
         expect(result.current.readingPaste).toBe(false);
         return;

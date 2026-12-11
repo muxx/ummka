@@ -1,4 +1,7 @@
-import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
+import type {
+  ComposerFileSource,
+  PasteReceiver,
+} from "../mattermost/account-draft-files.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -8,7 +11,9 @@ type Native = Awaited<ReturnType<Open>>;
 type Snapshot = Awaited<ReturnType<Native["read"]>>;
 type EditNative = Awaited<ReturnType<Native["openEdit"]>>;
 type Files = Pick<EditNative, "choose" | "startUpload" | "remove"> & {
-  read(): Promise<Snapshot & { retainedFileIds?: string[] }>;
+  read(
+    receiver?: PasteReceiver,
+  ): Promise<Snapshot & { retainedFileIds?: string[] }>;
 };
 type Selection = Awaited<ReturnType<Native["choose"]>>[number];
 type Refused = Exclude<Selection, { kind: "added" }>;
@@ -111,7 +116,8 @@ export function createComposerFileWorkspace(
         return editOwner;
       }
       return {
-        read: () => workspace.read(place),
+        read: (receiver) =>
+          receiver ? workspace.read(place, receiver) : workspace.read(place),
         choose: (policy, source) => workspace.choose(place, policy, source),
         startUpload: (...args) => workspace.startUpload(place, ...args),
         remove: (id) => workspace.remove(place, id),
@@ -192,12 +198,22 @@ export function createComposerFileWorkspace(
       schedule();
     }
 
-    async function read(beforePublish?: () => boolean) {
+    async function read(
+      beforePublish?: () => void,
+      pending?: PendingSelection,
+    ) {
       const ticket = ++revision;
       let snapshot: Awaited<ReturnType<Files["read"]>>;
       try {
-        snapshot = await (await fileOwner()).read();
-      } catch {
+        const owner = await fileOwner();
+        snapshot = pending?.receiver
+          ? await owner.read(pending.receiver)
+          : await owner.read();
+      } catch (error) {
+        if (pending && (error === "cancelled" || pending.signal.aborted)) {
+          await pending.discard();
+          return false;
+        }
         if (!closed && !retired && ticket === revision) {
           transferring.delete(draft);
           const failure =
@@ -208,7 +224,11 @@ export function createComposerFileWorkspace(
         return false;
       }
       if (closed || retired || ticket !== revision) return false;
-      if (beforePublish?.() === false) return false;
+      if (pending?.signal.aborted) {
+        await pending.discard();
+        return false;
+      }
+      beforePublish?.();
       apply(snapshot);
       return true;
     }
@@ -220,6 +240,7 @@ export function createComposerFileWorkspace(
 
     type PendingSelection = {
       signal: AbortSignal;
+      receiver?: PasteReceiver;
       discard: () => Promise<unknown>;
     };
     async function change(
@@ -236,11 +257,7 @@ export function createComposerFileWorkspace(
         if (closed || retired) return false;
         const pending = await run(workspace);
         if (closed || retired) return false;
-        if (!pending) return await read();
-        // Confirm the same receiver immediately before its native snapshot becomes visible.
-        const applied = await read(() => !pending.signal.aborted);
-        if (!applied && pending.signal.aborted) await pending.discard();
-        return applied;
+        return await read(undefined, pending || undefined);
       } catch (error) {
         if (!closed && !retired && error !== "cancelled") {
           if (error === "permission_denied") forbid(place);
@@ -289,7 +306,6 @@ export function createComposerFileWorkspace(
               ? () => {
                   for (const listener of announcements)
                     listener.beforeResyncPublish?.();
-                  return true;
                 }
               : undefined,
           );
@@ -351,7 +367,11 @@ export function createComposerFileWorkspace(
                     result.value.upload.failure.kind === "permissionDenied",
               );
               if (paste.signal)
-                pending = { signal: paste.signal, discard: removeAdded };
+                pending = {
+                  signal: paste.signal,
+                  receiver: paste.receiver,
+                  discard: removeAdded,
+                };
               if (deniedAtStart) {
                 await removeAdded();
                 throw "permission_denied";
