@@ -86,6 +86,14 @@ export function TeamAccessSettings({
   const [domainIssue, setDomainIssue] = useState<
     "domainsInvalid" | "domainsNotAllowed"
   >();
+  const feedback = useRef<HTMLParagraphElement>(null);
+  const status = unavailable
+    ? text.denied
+    : !online
+      ? text.offline
+      : working
+        ? text[working]
+        : message;
   const immutable = blocked || Boolean(working) || Boolean(pending) || !online;
   const draft = editor && {
     allowOpenInvite: editor.original.policyEnforced
@@ -218,11 +226,20 @@ export function TeamAccessSettings({
     const body = scrollArea.current;
     if (working || !body) return;
     const field = domainInput.current;
-    const hint = domainHint.current;
-    if (domainIssue && field && hint) {
-      revealInForm(body, hint, field);
-    }
-  }, [domainIssue, scrollArea, working]);
+    const hint = domainIssue ? domainHint.current : null;
+    const notice = status ? feedback.current : null;
+    if (hint && field) revealInForm(body, hint, field);
+    else if (notice) revealInForm(body, notice);
+    const resize = new ResizeObserver(() => {
+      const focused = body.ownerDocument.activeElement;
+      if (focused instanceof HTMLElement && body.contains(focused))
+        revealInForm(body, focused === field && hint ? hint : focused, focused);
+      else if (notice && focused === primary.current)
+        revealInForm(body, notice);
+    });
+    resize.observe(body);
+    return () => resize.disconnect();
+  }, [domainIssue, scrollArea, status, working]);
 
   function activate() {
     if (disabled) return;
@@ -411,18 +428,16 @@ export function TeamAccessSettings({
               </>
             ))}
         </section>
-      </div>
-      <footer>
-        <p className="team-access-settings__status" role="status">
-          {unavailable
-            ? text.denied
-            : !online
-              ? text.offline
-              : working
-                ? text[working]
-                : message}
+        <p
+          ref={feedback}
+          className="team-access-settings__status"
+          role="status"
+        >
+          {status}
         </p>
-        {!unavailable && !editor?.original.groupConstrained && (
+      </div>
+      {!unavailable && !editor?.original.groupConstrained && (
+        <footer>
           <button
             ref={primary}
             type="button"
@@ -441,8 +456,8 @@ export function TeamAccessSettings({
                   : text.retry}
             </StableActionLabel>
           </button>
-        )}
-      </footer>
+        </footer>
+      )}
     </>
   );
 }

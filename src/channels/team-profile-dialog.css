@@ -50,14 +50,6 @@
 .team-profile-panel > footer > .form-action {
   min-inline-size: 92px;
 }
-.team-profile-panel > footer:not(:has(button, p:not(:empty))) {
-  display: none;
-}
-.team-profile-panel > footer > [role="status"] {
-  flex: 1 1 12rem;
-  margin: 0;
-  color: var(--muted);
-}
 .team-profile-dialog[data-platform="android"][data-presentation="screen"] {
   --window-dialog-safe-bottom: var(
     --android-navigation-bottom,
@@ -82,7 +74,6 @@
   padding-block: 16px 18px;
 }
 .team-profile-dialog .create-channel-status {
-  min-block-size: 2lh;
   margin: 0;
   line-height: 1.4;
 }
@@ -236,15 +227,14 @@
   padding: 0;
 }
 .team-access-settings__status {
-  min-height: 2.5em;
-  line-height: 1.25;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.83rem;
+  line-height: 1.48;
 }
 @media (max-height: 360px) {
   .team-access-settings {
     gap: 2px;
-  }
-  .team-access-settings__status {
-    min-height: 1.25em;
   }
 }
 .team-profile-dialog[data-platform] .team-access-settings__checkbox {

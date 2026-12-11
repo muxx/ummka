@@ -138,6 +138,7 @@ export function TeamProfileDialog({
   const titleInput = useRef<HTMLInputElement>(null);
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const fields = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const pointerAction = useRef<HTMLButtonElement | null>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -252,7 +253,11 @@ export function TeamProfileDialog({
           : descriptionInput.current
         : null;
     const hintId = input?.getAttribute("aria-describedby");
-    const target = hintId ? body.ownerDocument.getElementById(hintId) : null;
+    const target = hintId
+      ? body.ownerDocument.getElementById(hintId)
+      : status
+        ? feedback.current
+        : null;
     const reveal = (resized: boolean, preserveFocus = true) => {
       const { activeElement, body: documentBody } = body.ownerDocument;
       const active =
@@ -297,7 +302,7 @@ export function TeamProfileDialog({
     resize.observe(body);
     if (target) resize.observe(target);
     return () => resize.disconnect();
-  }, [issue, profileBlocked, working]);
+  }, [issue, profileBlocked, status, working]);
 
   function clearPointerAction() {
     pointerAction.current = null;
@@ -673,6 +678,9 @@ export function TeamProfileDialog({
                 type="button"
                 disabled={!canDismiss}
                 aria-label={text[section]}
+                aria-describedby={
+                  compact ? `${id}-${section}-summary` : undefined
+                }
                 tabIndex={compact || active === section ? 0 : -1}
                 {...(!compact
                   ? {
@@ -701,7 +709,7 @@ export function TeamProfileDialog({
                 <span>
                   {text[section]}
                   {compact && (
-                    <small>
+                    <small id={`${id}-${section}-summary`}>
                       {section === "info"
                         ? text.infoSummary
                         : text.accessSummary}
@@ -791,11 +799,11 @@ export function TeamProfileDialog({
                   sessionIssue={sessionIssue}
                 />
               )}
-            </div>
-            <footer>
-              <p role="status" className="create-channel-status">
+              <p ref={feedback} role="status" className="create-channel-status">
                 {status}
               </p>
+            </div>
+            <footer>
               <button
                 ref={submitButton}
                 className="form-action"

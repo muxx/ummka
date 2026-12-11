@@ -206,6 +206,18 @@ test("uses a compact section list and keeps both drafts until explicitly discard
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
   expect(dialog.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(
+    dialog.getByRole("button", {
+      name: "Info",
+      description: "Name, description, and icon",
+    }),
+  ).toBeTruthy();
+  expect(
+    dialog.getByRole("button", {
+      name: "Access",
+      description: "Membership and invitation link",
+    }),
+  ).toBeTruthy();
   const info = dialog.section("Info");
   const description = await info.findByDisplayValue(original.description);
   fireEvent.change(description, { target: { value: "New draft" } });
@@ -743,7 +755,18 @@ test.each([
   },
 );
 
-test("reveals the focused Check action and feedback after Enter in a short form", async () => {
+test("reveals the focused field after resizing and keeps Check separate from its feedback", async () => {
+  const resizeCallbacks = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe(node: Element) {
+        resizeCallbacks.set(node, this.callback);
+      }
+      disconnect() {}
+    },
+  );
   const access = {
     readTeamAccess: vi
       .fn<WorkspaceConnection["readTeamAccess"]>()
@@ -762,18 +785,27 @@ test("reveals the focused Check action and feedback after Enter in a short form"
   const body = domains.closest<HTMLDivElement>(".create-channel-fields");
   if (!body) throw new Error("Missing access scroll area");
   const action = settings.getByRole("button", { name: "Save" });
-  vi.spyOn(body, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 100, 540, 150),
-  );
+  let height = 190;
+  body.getBoundingClientRect = () => new DOMRect(0, 100, 540, height);
+  domains.getBoundingClientRect = () =>
+    new DOMRect(0, 210 - body.scrollTop, 400, 44);
+  const feedback = settings.getByRole("status");
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 270 - body.scrollTop, 300, 48);
   expect(action.closest("footer")?.parentElement).toBe(body.parentElement);
-  expect(body.contains(settings.getByRole("status"))).toBe(false);
-  body.scrollTop = 350;
+  expect(body.contains(feedback)).toBe(true);
   domains.focus();
+  height = 90;
+  const resized = resizeCallbacks.get(body);
+  if (!resized) throw new Error("Missing access resize observer");
+  resized();
+  expect(domains.getBoundingClientRect().bottom).toBeLessThanOrEqual(190);
+  expect(document.activeElement).toBe(domains);
   fireEvent.change(domains, { target: { value: "" } });
   fireEvent.keyDown(domains, { key: "Enter" });
   const check = await settings.findByRole("button", { name: "Check" });
   expect(document.activeElement).toBe(check);
-  expect(body.scrollTop).toBe(350);
+  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(190);
 });
 
 test("keeps team access editable when the server rejects an existing domain", async () => {
@@ -1808,13 +1840,16 @@ test("reveals a refused save from the name field and suppresses a held Enter", a
   const fields = name.closest<HTMLElement>(".create-channel-fields");
   if (!fields) throw new Error("Missing team profile scroll area");
   const feedback = dialog.getByRole("status");
+  fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 130);
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 260 - fields.scrollTop, 400, 40);
   name.focus();
   fireEvent.change(name, { target: { value: "Snow" } });
   expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
   fireEvent.submit(name.form as HTMLFormElement);
   await dialog.findByText("Mattermost refused the change.");
-  expect(feedback.closest("footer")?.parentElement).toBe(name.form);
-  expect(fields.contains(feedback)).toBe(false);
+  expect(fields.contains(feedback)).toBe(true);
+  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(190);
   expect(document.activeElement).toBe(name);
   expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);

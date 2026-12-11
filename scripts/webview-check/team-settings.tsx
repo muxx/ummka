@@ -45,7 +45,7 @@ export async function checkTeamSettingsSections() {
     async patchTeamAccess(_teamId, _original, draft) {
       membership = { ...membership, ...draft };
       accessWrites++;
-      return { kind: "applied" };
+      return { kind: "unconfirmed" };
     },
   } satisfies Pick<
     WorkspaceConnection,
@@ -124,8 +124,35 @@ export async function checkTeamSettingsSections() {
       throw Error("The access save action is clipped in a short dialog");
     if (originalHeight > 225 && sheet.height >= originalHeight)
       throw Error("The short settings layout was not exercised");
-    dialog.style.removeProperty("height");
     save.click();
+    await ui.findByText("Нет ответа. Проверьте, сохранились ли настройки.");
+    const check = ui.getByRole("button", { name: "Проверить" });
+    const rootStyle = document.documentElement.style;
+    const font = rootStyle.fontSize;
+    const insetName = "--android-navigation-bottom";
+    const inset = rootStyle.getPropertyValue(insetName);
+    rootStyle.fontSize = "200%";
+    rootStyle.setProperty(insetName, "24px");
+    try {
+      const viewport = dialog.getBoundingClientRect();
+      const bounds = check.getBoundingClientRect();
+      if (
+        bounds.height < 44 ||
+        bounds.top < viewport.top ||
+        bounds.bottom >
+          viewport.bottom -
+            Number.parseFloat(getComputedStyle(dialog).paddingBottom)
+      )
+        throw Error(
+          "The access check action is clipped by verification feedback",
+        );
+    } finally {
+      rootStyle.fontSize = font;
+      if (inset) rootStyle.setProperty(insetName, inset);
+      else rootStyle.removeProperty(insetName);
+      dialog.style.removeProperty("height");
+    }
+    check.click();
     await ui.findByText("Доступ сохранён.");
     if (membership.allowOpenInvite || accessWrites !== 1)
       throw Error("Saving access did not commit the membership change");
