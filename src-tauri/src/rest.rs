@@ -342,6 +342,13 @@ impl RestConnection {
         Ok(crate::realtime::AccountEvents::new(self))
     }
 
+    pub(crate) fn file_access(
+        &self,
+        id: &str,
+    ) -> Option<tokio::sync::watch::Receiver<crate::sessions::file_observations::FileAccess>> {
+        Some(self.account.as_ref()?.file_observations.subscribe(id))
+    }
+
     pub(crate) fn observe_file_image(
         &self,
         id: &str,

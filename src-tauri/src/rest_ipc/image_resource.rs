@@ -101,6 +101,66 @@ struct Grant {
 }
 impl Resource for Grant {}
 
+struct FileSubscription(CancellationToken);
+impl Resource for FileSubscription {}
+impl Drop for FileSubscription {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+#[tauri::command]
+pub(crate) fn watch_file_image<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    file: String,
+    changes: tauri::ipc::Channel<crate::sessions::file_observations::FileAccess>,
+) -> Result<(ResourceId, crate::sessions::file_observations::FileAccess), ExchangeError> {
+    let owner = session(&webview, rid)?;
+    if !is_mattermost_id(&file) {
+        return Err(ExchangeError::InvalidExchangeState);
+    }
+    let mut access = owner
+        .http
+        .file_access(&file)
+        .ok_or(ExchangeError::UnknownConnection)?;
+    let initial = *access.borrow_and_update();
+    let lifetime = owner.lifetime.child_token();
+    let id = owner
+        .open_resources()?
+        .add(FileSubscription(lifetime.clone()));
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => break,
+                changed = access.changed() => {
+                    if changed.is_err() { break; }
+                    let update = *access.borrow_and_update();
+                    if changes.send(update).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    Ok((id, initial))
+}
+
+#[tauri::command]
+pub(crate) fn unwatch_file_image<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    subscription: ResourceId,
+) -> Result<(), ExchangeError> {
+    let owner = session(&webview, rid)?;
+    owner
+        .open_resources()?
+        .take::<FileSubscription>(subscription)
+        .map_err(|_| ExchangeError::UnknownExchange)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn grant_image_source<R: Runtime>(
     webview: Webview<R>,
@@ -256,11 +316,12 @@ pub(crate) fn serve<R: Runtime>(
         .inner()
         .clone();
     tauri::async_runtime::spawn(async move {
-        let file = match &grant.content {
-            Content::Raster(Raster::Attachment(request)) => {
-                owner.http.observe_file_image(&request.file_id)
-            }
-            _ => None,
+        let (file, access) = match &grant.content {
+            Content::Raster(Raster::Attachment(request)) => (
+                owner.http.observe_file_image(&request.file_id),
+                owner.http.file_access(&request.file_id),
+            ),
+            _ => (None, None),
         };
         let request = grant.lifetime.child_token();
         let work = async {
@@ -295,6 +356,7 @@ pub(crate) fn serve<R: Runtime>(
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
             let response = if withdrawn
+                || access.as_ref().is_some_and(|state| state.borrow().denied)
                 || generation.is_none()
                 || live.is_err()
                 || grant.lifetime.is_cancelled()

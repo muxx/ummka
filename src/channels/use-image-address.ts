@@ -1,9 +1,21 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   ImageAddress,
   ImageSources,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+
+const unobserved = { revision: 0, denied: false, recovery: 0 };
+const noSubscription = {
+  subscribe: () => () => {},
+  getSnapshot: () => unobserved,
+};
 
 export function useImageAddress(
   sources: ImageSources | undefined,
@@ -12,36 +24,61 @@ export function useImageAddress(
   requested = false,
   revision?: number,
 ) {
+  const file =
+    source?.kind === "attachment" ? source.request.fileId : undefined;
+  const store = useMemo(
+    () => (file && sources?.fileAccess?.(file)) || noSubscription,
+    [sources, file],
+  );
+  const access = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const ready = Boolean(access);
+  const recovery = access?.recovery ?? 0;
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
     target: ImageTarget;
     address: ImageAddress;
     signal: AbortSignal;
+    recovery: number;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
   const previousRevision = useRef(revision);
   useLayoutEffect(() => {
-    const revisionChanged = previousRevision.current !== revision;
+    const revisionChanged =
+      previousRevision.current !== revision || recovery > 0;
     previousRevision.current = revision;
     const cell = target.current;
-    if (!source || !sources || !lifetime || lifetime.aborted || !cell) return;
+    if (!ready || !source || !sources || !lifetime || lifetime.aborted || !cell)
+      return;
     const request =
       source.kind === "team" && revision !== undefined
         ? { ...source, revision }
-        : source;
+        : source.kind === "attachment"
+          ? { ...source, revision: store.getSnapshot()?.revision || undefined }
+          : source;
     const owner = new AbortController();
     const retire = () => {
       owner.abort();
       setShown(undefined);
     };
+    let probe: HTMLImageElement | undefined;
     const load = () => {
+      const probeOnOpen =
+        source.kind === "attachment" &&
+        source.request.access === "obtain" &&
+        store.getSnapshot()?.denied;
       const pending = sources.acquire(request, owner.signal);
       // A render-time peek can belong to a row that releases its URL during
       // this commit. Acquire our own reader before exposing even a warm URL.
       const warm = sources.peek(request);
       const show = (address: ImageAddress) => {
-        if (!owner.signal.aborted)
-          setShown({ target: source, address, signal: owner.signal });
+        if (owner.signal.aborted) return;
+        // A newly opened online view can request fresh bytes while the old picture stays hidden.
+        if (probeOnOpen) {
+          probe = new Image();
+          probe.src = address.url;
+        }
+        setUnavailable(undefined);
+        setShown({ target: source, address, signal: owner.signal, recovery });
       };
       if (warm) show(warm);
       void pending.then(
@@ -77,13 +114,17 @@ export function useImageAddress(
     lifetime.addEventListener("abort", retire, { once: true });
     return () => {
       observer?.disconnect();
+      probe?.removeAttribute("src");
       owner.abort();
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested, revision]);
+  }, [sources, source, lifetime, requested, revision, store, ready, recovery]);
   const address =
+    access &&
+    !access.denied &&
     shown &&
     shown.target === source &&
+    shown.recovery === recovery &&
     !shown.signal.aborted &&
     !lifetime?.aborted
       ? shown.address
@@ -91,8 +132,11 @@ export function useImageAddress(
   return {
     target,
     address,
+    access,
     unavailable: Boolean(
-      source && unavailable === source && !lifetime?.aborted,
+      source &&
+        (access === null || unavailable === source) &&
+        !lifetime?.aborted,
     ),
     signal: shown?.target === source ? shown?.signal : undefined,
   };

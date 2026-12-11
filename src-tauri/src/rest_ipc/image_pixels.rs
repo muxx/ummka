@@ -234,6 +234,13 @@ pub(super) async fn representation<R: Runtime>(
     if request.max_width <= 0 || request.max_height <= 0 {
         return Err(ImageError::Bounds);
     }
+    let access = http
+        .file_access(&request.file_id)
+        .ok_or(ImageError::Closed)?;
+    let initial = *access.borrow();
+    if initial.denied && matches!(request.access, Access::Cache) {
+        return Ok(Vec::new());
+    }
     let cache = http.original_cache(sessions).await?;
     let variant = request.variant.into();
     let file = match request.access {
@@ -269,6 +276,12 @@ pub(super) async fn representation<R: Runtime>(
     let _ = linux_tests::AFTER_DECODE.try_with(|action| action());
     // Check the exact durable history generation again, including replacement from a second process.
     cache.check_current_owner().await?;
+    let observed = *access.borrow();
+    if observed.denied
+        || (matches!(request.access, Access::Cache) && observed.revision != initial.revision)
+    {
+        return Err(ImageError::Closed);
+    }
     Ok(bytes)
 }
 

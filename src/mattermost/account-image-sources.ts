@@ -3,6 +3,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { AttachmentImageRequest } from "./attachment-image.ts";
 
+import { fileImageAccess } from "./file-image-access.ts";
 import { messageMediaOperation } from "./message-media-operation.ts";
 
 export type ImageTarget =
@@ -10,7 +11,7 @@ export type ImageTarget =
   | { kind: "team"; id: string; version: number; revision?: number }
   | { kind: "profile"; id: string; version: number }
   | { kind: "emoji"; id: string }
-  | { kind: "attachment"; request: AttachmentImageRequest }
+  | { kind: "attachment"; request: AttachmentImageRequest; revision?: number }
   | {
       kind: "card";
       view: number;
@@ -100,7 +101,8 @@ export function accountImageSources(
   function sourceKey(source: ImageTarget, native: ImageTarget) {
     // A verified revision gets its own WebView URL at the same signed version.
     return JSON.stringify(
-      source.kind === "team" && source.revision !== undefined
+      (source.kind === "team" || source.kind === "attachment") &&
+        source.revision !== undefined
         ? [native, source.revision]
         : native,
     );
@@ -130,6 +132,7 @@ export function accountImageSources(
   }
   return {
     retireEmoji,
+    fileAccess: fileImageAccess(rid, lifetime),
     peek(source: ImageTarget) {
       return sources.get(sourceKey(source, nativeTarget(source)))?.address;
     },
@@ -237,8 +240,8 @@ export function accountImageSources(
 
 export type ImageSources = Omit<
   ReturnType<typeof accountImageSources>,
-  "retireEmoji"
->;
+  "retireEmoji" | "fileAccess"
+> & { fileAccess?: ReturnType<typeof fileImageAccess> };
 
 export function prepareProfileImage(
   sources: ImageSources,

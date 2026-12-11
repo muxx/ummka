@@ -229,9 +229,10 @@ impl OriginalCache<'_> {
             },
         };
         active(&owner, cancel)?;
+        let access = session.file_observations.subscribe(file_id);
         let start = self
             .local(move |history| {
-                let mut start = history.start_original(&key)?;
+                let mut start = history.start_representation(&key, access.borrow().denied)?;
                 if let OriginalStart::Write(attempt, _) = &mut start {
                     attempt.transfer_turn = Some(turn);
                 }

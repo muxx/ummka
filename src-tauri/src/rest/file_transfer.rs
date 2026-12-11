@@ -136,7 +136,7 @@ impl RestConnection {
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
         let mut request = representation.request(&self.base, id)?;
-        let result = account
+        account
             .dispatch(|token| async move {
                 tokio::select! {
                     biased;
@@ -144,22 +144,28 @@ impl RestConnection {
                     _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
                     result = async {
                         token.authorize(&mut request);
+                        let started = account.file_observations.begin(id);
                         let response = self.http.send(request).await?;
-                        write_response(response, &token, destination, max_bytes, progress).await
+                        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+                            && account.file_observations.confirm(id, started, true)
+                        {
+                            let account = account.clone();
+                            let file = id.to_owned();
+                            // Scheduling at headers lets an already observed refusal outlive the caller.
+                            tauri::async_runtime::spawn_blocking(move || account.image_deliveries.withdraw(&file))
+                                .await.map_err(|_| TransportError::OperationInterrupted)?;
+                        }
+                        let result = write_response(response, &token, destination, max_bytes, progress).await;
+                        if result.as_ref().is_ok_and(|(_, bytes)| *bytes > 0)
+                            && !account.file_observations.confirm(id, started, false)
+                        {
+                            return Err(TransportError::OperationInterrupted.into());
+                        }
+                        result
                     } => Ok(result),
                 }
             })
-            .await?;
-        if let Err(FileTransferError::Server { error, .. }) = &result
-            && matches!(error.status_code, 401 | 403)
-        {
-            let account = account.clone();
-            let id = id.to_owned();
-            tauri::async_runtime::spawn_blocking(move || account.image_deliveries.withdraw(&id))
-                .await
-                .map_err(|_| TransportError::OperationInterrupted)?;
-        }
-        result
+            .await?
     }
 }
 

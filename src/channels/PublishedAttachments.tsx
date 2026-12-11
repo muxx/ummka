@@ -325,7 +325,7 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const { target, address, unavailable } = useImageAddress(
+  const { target, address, unavailable, access } = useImageAddress(
     window &&
       (workspace === undefined
         ? window.connection.canReadImagePreviews
@@ -339,10 +339,18 @@ function FileImage({
   const [failed, setFailed] = useState<typeof source>();
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
-  const previous = window?.connection.lifetime?.aborted
-    ? undefined
-    : paintedUrl;
+  useLayoutEffect(() => {
+    if (access?.revision) {
+      setPaintedUrl(undefined);
+      setFailed(undefined);
+    }
+  }, [access]);
+  const previous =
+    !access || access.denied || window?.connection.lifetime?.aborted
+      ? undefined
+      : paintedUrl;
   const failedRequest =
+    access?.denied ||
     unavailable ||
     failed === source ||
     Boolean(onPresent && !window?.connection.imageSources);
