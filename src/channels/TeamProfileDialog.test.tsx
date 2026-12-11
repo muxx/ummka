@@ -358,9 +358,25 @@ test("consumes held navigation keys and lets Back dismiss only the discard promp
   expect(document.activeElement).toBe(back);
   expect(fireEvent.keyDown(back, { key: "Enter", repeat: true })).toBe(false);
   fireEvent.click(await settings.findByRole("checkbox"));
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  geometry.mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains("settings-navigation"))
+      return new DOMRect(0, 68, 400, 72);
+    if (this.dataset.section === "access")
+      return new DOMRect(
+        0,
+        120 - (this.parentElement?.scrollTop ?? 0),
+        400,
+        44,
+      );
+    return bounds.call(this);
+  });
   fireEvent.click(back);
   const returned = dialog.getByRole("button", { name: "Access" });
   expect(document.activeElement).toBe(returned);
+  expect(returned.getBoundingClientRect().bottom).toBeLessThanOrEqual(140);
+  geometry.mockRestore();
   expect(fireEvent.keyDown(returned, { key: " ", repeat: true })).toBe(false);
 
   fireEvent(dialog.window, new Event("cancel", { cancelable: true }));

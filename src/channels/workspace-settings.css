@@ -53,6 +53,7 @@
   background: var(--canvas);
 }
 .settings-navigation .settings-tab {
+  --focus-offset: -3px;
   position: relative;
   flex: none;
   display: flex;

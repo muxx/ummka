@@ -190,22 +190,26 @@ export function TeamProfileDialog({
     const destination = focusAfterNavigation.current;
     if (!destination && !(resized && navigationFocused.current)) return;
     focusAfterNavigation.current = null;
-    if (destination === "edit") {
-      const body = active === "info" ? fields.current : accessFields.current;
-      const edit = body?.querySelector<HTMLElement>("input:not(:disabled)");
-      if (body && edit) {
-        revealInForm(body, edit);
-        edit.focus({ preventScroll: true });
-        return;
-      }
+    const editor =
+      destination === "edit"
+        ? active === "info"
+          ? fields.current
+          : accessFields.current
+        : null;
+    const edit = editor?.querySelector<HTMLElement>("input:not(:disabled)");
+    const tab = nav.current?.querySelector<HTMLElement>(
+      `[data-section="${active ?? returning.current}"]`,
+    );
+    const control = edit ?? tab;
+    const scrollArea = edit ? editor : nav.current;
+    if (scrollArea && control) {
+      revealInForm(scrollArea, control);
+      control.focus({ preventScroll: true });
+    } else {
+      (compact && active ? backButton.current : heading.current)?.focus({
+        preventScroll: true,
+      });
     }
-    const target =
-      (compact && active
-        ? backButton.current
-        : nav.current?.querySelector<HTMLElement>(
-            `[data-section="${active ?? returning.current}"]`,
-          )) || heading.current;
-    target?.focus({ preventScroll: true });
   });
   const hasEditor = editor !== null;
   useLayoutEffect(() => {
