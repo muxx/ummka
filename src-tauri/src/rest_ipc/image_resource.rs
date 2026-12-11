@@ -60,6 +60,8 @@ enum Content {
 #[derive(Default, Serialize, Clone, Copy)]
 pub(crate) struct ImageResult {
     status: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    withdrawn: bool,
     picture: Option<PictureInfo>,
 }
 
@@ -73,6 +75,7 @@ impl ServedImage {
     fn record(
         &mut self,
         status: StatusCode,
+        withdrawn: bool,
         picture: Option<PictureInfo>,
         digest: Option<[u8; 32]>,
     ) -> Result<(), StatusCode> {
@@ -85,6 +88,7 @@ impl ServedImage {
         } else {
             self.result = ImageResult {
                 status: status.as_u16(),
+                withdrawn,
                 picture,
             };
             self.card_digest = digest;
@@ -287,6 +291,13 @@ async fn before_deadline<T>(
         })
 }
 
+fn attachment_withdrawn(error: Option<StatusCode>, handoff: bool, denied: bool) -> bool {
+    match error {
+        Some(status) => status == StatusCode::GONE,
+        None => !handoff || denied,
+    }
+}
+
 pub(crate) fn serve<R: Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -353,10 +364,18 @@ pub(crate) fn serve<R: Runtime>(
                 delivery.hold_response(response)
             });
             let withdrawn = is_attachment && response.is_ok() && handoff.is_none();
+            let denied = access.as_ref().is_some_and(|state| state.borrow().denied);
+            // Record the result of this request before masking unavailable bytes at handoff.
+            let wait_for_recovery = is_attachment
+                && attachment_withdrawn(
+                    response.as_ref().err().copied(),
+                    handoff.is_some(),
+                    denied,
+                );
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
             let response = if withdrawn
-                || access.as_ref().is_some_and(|state| state.borrow().denied)
+                || denied
                 || generation.is_none()
                 || live.is_err()
                 || grant.lifetime.is_cancelled()
@@ -368,6 +387,7 @@ pub(crate) fn serve<R: Runtime>(
             let (response, picture) = response.unwrap_or_else(|status| (failure(status), None));
             let recorded = grant.result.lock().unwrap().record(
                 response.status(),
+                wait_for_recovery,
                 picture,
                 digest.filter(|_| picture.is_some()),
             );
@@ -610,15 +630,45 @@ mod tests {
     #[test]
     fn card_result_keeps_its_first_decoded_representation_across_refetches() {
         let mut served = ServedImage::default();
-        served.record(StatusCode::OK, None, Some([1; 32])).unwrap();
+        served
+            .record(StatusCode::OK, false, None, Some([1; 32]))
+            .unwrap();
         assert_eq!(
-            served.record(StatusCode::OK, None, Some([2; 32])),
+            served.record(StatusCode::OK, false, None, Some([2; 32])),
             Err(StatusCode::CONFLICT)
         );
-        served.record(StatusCode::BAD_GATEWAY, None, None).unwrap();
+        served
+            .record(StatusCode::BAD_GATEWAY, false, None, None)
+            .unwrap();
         assert_eq!(served.result.status, 200);
-        served.record(StatusCode::OK, None, Some([1; 32])).unwrap();
+        served
+            .record(StatusCode::OK, false, None, Some([1; 32]))
+            .unwrap();
     }
+    #[test]
+    fn attachment_result_distinguishes_a_withdrawn_frame_from_its_own_refusal() {
+        for (error, handoff, denied, expected) in [
+            (None, false, false, true),
+            (None, true, true, true),
+            (Some(StatusCode::GONE), false, true, true),
+            (Some(StatusCode::FORBIDDEN), false, true, false),
+            (Some(StatusCode::UNAUTHORIZED), false, true, false),
+            (None, true, false, false),
+        ] {
+            let withdrawn = attachment_withdrawn(error, handoff, denied);
+            assert_eq!(withdrawn, expected);
+            let mut served = ServedImage::default();
+            served
+                .record(error.unwrap_or(StatusCode::OK), withdrawn, None, None)
+                .unwrap();
+            let wire = serde_json::to_value(served.result).unwrap();
+            assert_eq!(
+                wire.get("withdrawn"),
+                expected.then_some(&serde_json::Value::Bool(true))
+            );
+        }
+    }
+
     #[tokio::test]
     async fn stalled_request_releases_its_turn_and_leaves_the_grant_retryable() {
         let grant = CancellationToken::new();

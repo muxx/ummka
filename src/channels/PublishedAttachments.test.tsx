@@ -826,6 +826,7 @@ test.each([
   "before grant",
   "after grant",
   "second denial",
+  "error before notice",
   "before initial reply",
 ] as const)(
   "Files keeps its pending preview through recovery (%s)",
@@ -837,13 +838,14 @@ async function pendingPreviewRecovery(
     | "initial"
     | "before grant"
     | "after grant"
+    | "error before notice"
     | "second denial"
     | "before initial reply",
 ) {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const address = {
     url: "ummka-image://localhost/fresh-preview",
-    result: async () => null,
+    result: async () => ({ status: 403, picture: null, withdrawn: true }),
   };
   const thumbnail = {
     ...address,
@@ -946,7 +948,11 @@ async function pendingPreviewRecovery(
     "dialog .file-image-preview img",
   ) as HTMLImageElement;
   expect(granted).toBeTruthy();
-  if (when === "after grant") {
+  if (when === "error before notice") {
+    await act(async () => fireEvent.error(granted));
+    expect(first?.aborted).toBe(false);
+    await publish(true);
+  } else if (when === "after grant") {
     expect(granted.hidden).toBe(false);
     await publish(true);
   } else if (when === "second denial") {
@@ -1042,7 +1048,7 @@ test("the Files photo opening deadline offers a fresh retry after a stale load",
       "dialog .file-image-preview img[hidden]",
     );
     if (!retry) throw new Error("Missing fresh photo attempt");
-    fireEvent.error(retry);
+    await act(async () => fireEvent.error(retry));
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   } finally {
     cleanup();
@@ -1053,7 +1059,7 @@ test("the Files photo opening deadline offers a fresh retry after a stale load",
 test("a pending channel photo remains hidden in the timeline layout", async () => {
   const url = {
     url: "ummka-image://localhost/picture",
-    result: async () => null,
+    result: async () => ({ status: 403, picture: null }),
   };
   let snapshot = { revision: 0, denied: false, recovery: 0 };
   const listeners = new Set<() => void>();
@@ -1114,6 +1120,22 @@ test("a pending channel photo remains hidden in the timeline layout", async () =
   fireEvent.load(img);
   expect(img.hidden).toBe(true);
   expect(getComputedStyle(img).display).toBe("none");
+  fireEvent.click(button);
+  const gallery = await screen.findByRole("dialog", { name: "sky.png" });
+  for (const revision of [4, 6]) {
+    const preview = await waitFor(() => {
+      const current = gallery.querySelector(".file-image-preview img");
+      if (!current) throw new Error("Missing timeline preview");
+      return current;
+    });
+    await act(async () => {
+      snapshot = { revision, recovery: 0, denied: true };
+      for (const listener of listeners) listener();
+    });
+    fireEvent.error(preview);
+    const retry = within(gallery).getByRole("button", { name: "Try again" });
+    if (revision === 4) fireEvent.click(retry);
+  }
 });
 
 test("opening an offline image in channel Files reads the cached preview", async () => {

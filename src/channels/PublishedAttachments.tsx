@@ -325,32 +325,25 @@ function FileImage({
           },
     [request, retry, workspace, file.id],
   );
-  const {
-    target,
-    address,
-    pendingAddress,
-    unavailable,
-    access,
-    signal,
-    superseded,
-  } = useImageAddress(
-    window &&
-      (workspace === undefined
-        ? window.connection.canReadImagePreviews
-        : window.connection.canReadImageOriginals)
-      ? window.connection.imageSources
-      : undefined,
-    source,
-    window?.connection.lifetime,
-    Boolean(onPresent),
-  );
+  const { target, address, pendingAddress, unavailable, access, signal } =
+    useImageAddress(
+      window &&
+        (workspace === undefined
+          ? window.connection.canReadImagePreviews
+          : window.connection.canReadImageOriginals)
+        ? window.connection.imageSources
+        : undefined,
+      source,
+      window?.connection.lifetime,
+      Boolean(onPresent),
+    );
   const [failed, setFailed] = useState<typeof source>();
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
   useLayoutEffect(() => {
     if (access?.revision) {
       setPaintedUrl(undefined);
-      setFailed(undefined);
+      if (!access.denied) setFailed(undefined);
     }
   }, [access]);
   const previous =
@@ -417,8 +410,13 @@ function FileImage({
                   )
                     setPaintedUrl(url);
                 }}
-                onError={() => {
-                  if (superseded) return;
+                onError={async () => {
+                  if (onPresent && obtain && pendingAddress && signal) {
+                    const result = await pendingAddress
+                      .result(signal)
+                      .catch(() => null);
+                    if (signal.aborted || result?.withdrawn) return;
+                  }
                   if (!retainOfflineFrame || url === previous)
                     setPaintedUrl(undefined);
                   setFailed(source);
