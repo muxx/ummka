@@ -256,6 +256,12 @@ pub(crate) fn serve<R: Runtime>(
         .inner()
         .clone();
     tauri::async_runtime::spawn(async move {
+        let file = match &grant.content {
+            Content::Raster(Raster::Attachment(request)) => {
+                owner.http.observe_file_image(&request.file_id)
+            }
+            _ => None,
+        };
         let request = grant.lifetime.child_token();
         let work = async {
             match &grant.content {
@@ -280,9 +286,14 @@ pub(crate) fn serve<R: Runtime>(
             picture.map(|_| <[u8; 32]>::from(Sha256::digest(response.body())))
         });
         let deliver = move || {
+            let file_guard = file.as_ref().and_then(|file| file.hold());
+            let withdrawn = file.is_some() && file_guard.is_none() && response.is_ok();
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
-            let response = if generation.is_none() || live.is_err() || grant.lifetime.is_cancelled()
+            let response = if withdrawn
+                || generation.is_none()
+                || live.is_err()
+                || grant.lifetime.is_cancelled()
             {
                 Err(StatusCode::FORBIDDEN)
             } else {
@@ -301,6 +312,7 @@ pub(crate) fn serve<R: Runtime>(
             responder.respond(response);
             drop(live);
             drop(generation);
+            drop(file_guard);
         };
         // WKWebView may synchronously enter the main thread during handoff.
         // Acquire the session lock there, so revocation cannot block that handoff.
