@@ -181,11 +181,17 @@ impl Video {
         })
     }
 
-    async fn load_block(&self, owner: &Session, start: u64) -> Result<VideoBlock, S> {
+    async fn load_block(
+        &self,
+        owner: &Session,
+        accounts: &AccountSessions,
+        start: u64,
+    ) -> Result<VideoBlock, S> {
         let size = BLOCK.min(self.size - start) as usize;
         let bytes = match &self.source {
             Source::Remote(id) => {
                 let _reading = self.remote_reads.read().await;
+                self.check_access(owner, accounts).await?;
                 return owner.http.video_block(id, start).await.map_err(|error| {
                     let _ = self.failure.set(error.into());
                     S::BAD_GATEWAY
@@ -253,33 +259,53 @@ impl Video {
         end: u64,
         head: bool,
     ) -> Result<Vec<u8>, S> {
+        let result = if head {
+            Ok(Vec::new())
+        } else {
+            self.read_interval(owner, accounts, start, end).await
+        };
+        // A pending transfer can fail while the message changes. Confirm access
+        // before reporting either its bytes or its transport error.
+        self.check_access(owner, accounts).await?;
+        result
+    }
+
+    async fn read_interval(
+        &self,
+        owner: &Session,
+        accounts: &AccountSessions,
+        start: u64,
+        end: u64,
+    ) -> Result<Vec<u8>, S> {
         let mut bytes = Vec::new();
-        if !head {
-            let mut cursor = start;
-            while cursor <= end {
-                let base = cursor / BLOCK * BLOCK;
-                let data = {
-                    let mut slot = self.block.lock().await;
-                    if slot.start != base {
-                        *slot = BlockSlot {
-                            start: base,
-                            ..BlockSlot::default()
-                        };
-                    }
-                    slot.data.clone()
-                };
-                let block = data
-                    .get_or_try_init(|| self.load_block(owner, base))
-                    .await?;
-                if block.total != self.size {
-                    return Err(S::CONFLICT);
+        let mut cursor = start;
+        while cursor <= end {
+            let base = cursor / BLOCK * BLOCK;
+            let data = {
+                let mut slot = self.block.lock().await;
+                if slot.start != base {
+                    *slot = BlockSlot {
+                        start: base,
+                        ..BlockSlot::default()
+                    };
                 }
-                let offset = (cursor - base) as usize;
-                let count = (end - cursor + 1).min((block.bytes.len() - offset) as u64) as usize;
-                bytes.extend_from_slice(&block.bytes[offset..offset + count]);
-                cursor += count as u64;
+                slot.data.clone()
+            };
+            let block = data
+                .get_or_try_init(|| self.load_block(owner, accounts, base))
+                .await?;
+            if block.total != self.size {
+                return Err(S::CONFLICT);
             }
+            let offset = (cursor - base) as usize;
+            let count = (end - cursor + 1).min((block.bytes.len() - offset) as u64) as usize;
+            bytes.extend_from_slice(&block.bytes[offset..offset + count]);
+            cursor += count as u64;
         }
+        Ok(bytes)
+    }
+
+    async fn check_access(&self, owner: &Session, accounts: &AccountSessions) -> Result<(), S> {
         if let Some((request, access)) = &self.access {
             let request = request.clone();
             let grant = access.clone();
@@ -293,7 +319,7 @@ impl Video {
                 return Err(S::FORBIDDEN);
             }
         }
-        Ok(bytes)
+        Ok(())
     }
 
     fn headers(&self, start: u64, end: u64, partial: bool) -> tauri::http::response::Builder {

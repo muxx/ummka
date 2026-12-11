@@ -1081,7 +1081,7 @@ async fn playback_shutdown_releases_the_port_and_pending_transfer() {
     enum End {
         Close,
         SignOut,
-        RemoveAttachment,
+        RemoveAttachment { failed_transfer: bool },
     }
     async fn reply_block(socket: &mut Transfer, start: u64) {
         let last = start + BLOCK - 1;
@@ -1093,7 +1093,16 @@ async fn playback_shutdown_releases_the_port_and_pending_transfer() {
         socket.write_all(&vec![1; BLOCK as usize]).await.unwrap();
         socket.shutdown().await.unwrap();
     }
-    for end in [End::Close, End::SignOut, End::RemoveAttachment] {
+    for end in [
+        End::Close,
+        End::SignOut,
+        End::RemoveAttachment {
+            failed_transfer: false,
+        },
+        End::RemoveAttachment {
+            failed_transfer: true,
+        },
+    ] {
         let (f, server) = network_fixture().await;
         let op = f.operation();
         f.store_post(1, None, json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"clip.mp4","mimeType":"video/mp4"}]})).await;
@@ -1136,9 +1145,14 @@ async fn playback_shutdown_releases_the_port_and_pending_transfer() {
                         .await
                         .unwrap();
                 }
-                End::RemoveAttachment => {
+                End::RemoveAttachment { failed_transfer } => {
                     f.observe_post(2, false).await;
-                    reply_block(&mut pending, BLOCK).await;
+                    if failed_transfer {
+                        pending.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                        pending.shutdown().await.unwrap();
+                    } else {
+                        reply_block(&mut pending, BLOCK).await;
+                    }
                 }
             }
             assert!(
