@@ -20,6 +20,7 @@ test.each([
   "text after Tab",
   "unmount during staging",
   "HTML table",
+  "direct image",
 ])(
   "settles a delayed image against the current composer and policy: %s",
   async (action) => {
@@ -56,6 +57,32 @@ test.each([
           }),
         { initialProps: { attach: initialAttach } },
       );
+      if (action === "direct image") {
+        let complete!: () => void;
+        initialAttach.mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              complete = resolve;
+            }),
+        );
+        act(() =>
+          result.current.paste({
+            currentTarget: first,
+            nativeEvent: { isTrusted: true },
+            clipboardData: {
+              types: ["Files"],
+              getData: () => "",
+              files: [new File(["pixels"], "photo.png", { type: "image/png" })],
+            },
+            preventDefault: vi.fn(),
+          } as unknown as ClipboardEvent<HTMLTextAreaElement>),
+        );
+        expect(initialAttach).toHaveBeenCalledOnce();
+        expect(result.current.readingPaste).toBe(true);
+        await act(async () => complete());
+        expect(result.current.readingPaste).toBe(false);
+        return;
+      }
       if (action === "HTML table") {
         const insert = vi.fn(() => true);
         const previous = Object.getOwnPropertyDescriptor(

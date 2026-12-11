@@ -349,7 +349,16 @@ export function useComposerTools({
       );
       if (images.length) {
         event.preventDefault();
-        attach(images);
+        setClipboardReads((count) => count + 1);
+        void (async () => {
+          try {
+            await attach(images);
+          } catch {
+            unreadable();
+          } finally {
+            setClipboardReads((count) => count - 1);
+          }
+        })();
         return;
       }
     }

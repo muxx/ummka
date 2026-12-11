@@ -585,3 +585,26 @@ test("denial at paste upload startup removes the batch and preserves prior attac
   });
   space.close();
 });
+
+test("the paste receiver owns the final attachment snapshot", async () => {
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  const paste = new AbortController();
+  const readingSnapshot = deferred<void>();
+  const finish = deferred<Awaited<ReturnType<Native["read"]>>>();
+  native.read.mockImplementationOnce(() => {
+    readingSnapshot.resolve();
+    return finish.promise;
+  });
+  const result = draft.choose(allowed, {
+    images: [new File(["image"], "photo.png")],
+    signal: paste.signal,
+  });
+  await readingSnapshot.promise;
+  paste.abort();
+  finish.resolve({ files: [reading], channelDenial: null });
+  expect(await result).toBe(false);
+  expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+  expect(draft.snapshot().files).toEqual([]);
+  space.close();
+});

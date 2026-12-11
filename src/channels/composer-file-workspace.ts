@@ -192,7 +192,7 @@ export function createComposerFileWorkspace(
       schedule();
     }
 
-    async function read(beforePublish?: () => void) {
+    async function read(beforePublish?: () => boolean) {
       const ticket = ++revision;
       let snapshot: Awaited<ReturnType<Files["read"]>>;
       try {
@@ -208,7 +208,7 @@ export function createComposerFileWorkspace(
         return false;
       }
       if (closed || retired || ticket !== revision) return false;
-      beforePublish?.();
+      if (beforePublish?.() === false) return false;
       apply(snapshot);
       return true;
     }
@@ -218,7 +218,15 @@ export function createComposerFileWorkspace(
       announce({ kind: "unavailable" });
     }
 
-    async function change(run: (workspace: Files) => Promise<void>) {
+    type PendingSelection = {
+      signal: AbortSignal;
+      discard: () => Promise<unknown>;
+    };
+    async function change(
+      run: (
+        workspace: Files,
+      ) => Promise<void> | Promise<PendingSelection | undefined>,
+    ) {
       if (closed || retired || view.busy || view.syncFailed) return false;
       revision++;
       publish({ busy: true, notice: null });
@@ -226,9 +234,13 @@ export function createComposerFileWorkspace(
       try {
         workspace = await fileOwner();
         if (closed || retired) return false;
-        await run(workspace);
+        const pending = await run(workspace);
         if (closed || retired) return false;
-        return await read();
+        if (!pending) return await read();
+        // Confirm the same receiver immediately before its native snapshot becomes visible.
+        const applied = await read(() => !pending.signal.aborted);
+        if (!applied && pending.signal.aborted) await pending.discard();
+        return applied;
       } catch (error) {
         if (!closed && !retired && error !== "cancelled") {
           if (error === "permission_denied") forbid(place);
@@ -277,6 +289,7 @@ export function createComposerFileWorkspace(
               ? () => {
                   for (const listener of announcements)
                     listener.beforeResyncPublish?.();
+                  return true;
                 }
               : undefined,
           );
@@ -299,6 +312,7 @@ export function createComposerFileWorkspace(
             if (choice.kind === "added") added.push(choice.file);
             else refused.push(choice);
           }
+          let pending: PendingSelection | undefined;
           if (added.length) {
             hasSelection = true;
             const paste =
@@ -336,6 +350,8 @@ export function createComposerFileWorkspace(
                   : result.value.upload.kind === "failed" &&
                     result.value.upload.failure.kind === "permissionDenied",
               );
+              if (paste.signal)
+                pending = { signal: paste.signal, discard: removeAdded };
               if (deniedAtStart) {
                 await removeAdded();
                 throw "permission_denied";
@@ -356,6 +372,7 @@ export function createComposerFileWorkspace(
                 : "refused",
             });
           }
+          return pending;
         });
       },
       async retry(file: DraftFile, policy: Allowed) {
