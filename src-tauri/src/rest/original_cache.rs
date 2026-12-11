@@ -305,8 +305,15 @@ impl<'a> OriginalCache<'a> {
                 cache_key(file_id, FileRepresentation::Thumbnail)?,
                 cache_key(file_id, FileRepresentation::Preview)?,
             ];
-            self.local(move |history| history.withdraw_representations(&keys))
-                .await?;
+            let session = session.clone();
+            let id = file_id.to_owned();
+            self.local(move |history| {
+                let storage = history.withdraw_representations(&keys);
+                // SQLite has released its writer. Wait only for an already started WebView handoff.
+                session.image_deliveries.withdraw(&id);
+                storage
+            })
+            .await?;
         }
         let (file, _) = transfer.map_err(OriginalError::Transfer)?;
         file.sync_all().await?;
