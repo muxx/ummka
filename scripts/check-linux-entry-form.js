@@ -139,11 +139,36 @@ function readPdf(name, online) {
   );
 }
 
-function availablePdfSave() {
+function saveOriginal(name, destination, action = "Save file…") {
+  availableFileSave(action).do_action(0);
+  control(Atspi.Role.PUSH_BUTTON, "Save");
+  const filename = waitFor(
+    (node) => node.get_editable_text_iface() && hasText(node, name),
+    "the proposed GTK filename",
+  );
+  if (!filename.grab_focus()) throw new Error("Cannot focus the GTK filename");
+  key("ctrl+l");
+  key("ctrl+a");
+  Gio.Subprocess.new(
+    ["xdotool", "type", "--clearmodifiers", destination],
+    Gio.SubprocessFlags.NONE,
+  ).wait_check(null);
+  waitFor(
+    (node) => node.get_editable_text_iface() && hasText(node, destination),
+    "the selected destination",
+  );
+  key("Return");
+  waitFor(
+    () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
+    "saved original",
+  );
+}
+
+function availableFileSave(action = "Save file…") {
   return waitFor((node) => {
     if (
       node.get_role() !== Atspi.Role.PUSH_BUTTON ||
-      node.get_name() !== "Save file…"
+      node.get_name() !== action
     )
       return false;
     const state = node.get_state_set();
@@ -152,7 +177,7 @@ function availablePdfSave() {
       state.contains(Atspi.StateType.SENSITIVE) &&
       state.contains(Atspi.StateType.ENABLED)
     );
-  }, "the available PDF save action");
+  }, action);
 }
 
 function pdfZoom(percent) {
@@ -471,34 +496,11 @@ switch (ARGV[1]) {
     key("ctrl+equal");
     pdfZoom(125);
     checkRotatedPage();
-    availablePdfSave().do_action(0);
-    control(Atspi.Role.PUSH_BUTTON, "Save");
-    const filename = waitFor(
-      (node) => node.get_editable_text_iface() && hasText(node, "roadmap.pdf"),
-      "the proposed GTK filename",
-    );
-    const destination = "/tmp/saved-roadmap.pdf";
-    if (!filename.grab_focus())
-      throw new Error("Cannot focus the GTK filename");
-    key("ctrl+l");
-    key("ctrl+a");
-    Gio.Subprocess.new(
-      ["xdotool", "type", "--clearmodifiers", destination],
-      Gio.SubprocessFlags.NONE,
-    ).wait_check(null);
-    waitFor(
-      (node) => node.get_editable_text_iface() && hasText(node, destination),
-      "the selected destination",
-    );
-    key("Return");
-    waitFor(
-      () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
-      "saved original",
-    );
-    availablePdfSave().do_action(0);
+    saveOriginal("roadmap.pdf", "/tmp/saved-roadmap.pdf");
+    availableFileSave().do_action(0);
     control(Atspi.Role.PUSH_BUTTON, "Save");
     key("Escape");
-    availablePdfSave();
+    availableFileSave();
     pdfZoom(125);
     closeAttachment("roadmap.pdf");
     readPdf("roadmap.pdf", false);
@@ -538,6 +540,76 @@ switch (ARGV[1]) {
       "first page after offline restart",
     );
     closeAttachment("roadmap.pdf");
+    break;
+  }
+  case "documents": {
+    function openDocument(name) {
+      const tile = attachmentCard(name);
+      if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
+      key("Return");
+      return control(Atspi.Role.DIALOG, name);
+    }
+    const csv = openDocument("quarter.csv");
+    function cellWithText(node, value) {
+      return (
+        node.get_role() === Atspi.Role.TABLE_CELL &&
+        find(node, (child) => hasText(child, value))
+      );
+    }
+    waitFor(
+      () => find(csv, (node) => cellWithText(node, "paid, in full")),
+      "quoted CSV field",
+    );
+    waitFor(
+      () => find(csv, (node) => cellWithText(node, "first line\nsecond line")),
+      "multiline CSV field",
+    );
+    const source = waitFor(
+      (node) =>
+        node.get_name() === "Source" &&
+        node.get_action_iface() &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING),
+      "CSV source button",
+    );
+    if (!source.do_action(0))
+      throw new Error("Cannot switch to the CSV source");
+    waitFor(
+      () =>
+        find(
+          csv,
+          (node) =>
+            node.get_text_iface() &&
+            Atspi.Text.prototype.get_text
+              .call(node, 0, -1)
+              .includes('"paid, in full"'),
+        ),
+      "quoted CSV source",
+    );
+    saveOriginal(
+      "quarter.csv",
+      "/tmp/saved-quarter.csv",
+      "Download quarter.csv",
+    );
+    closeAttachment("quarter.csv");
+
+    const markdown = openDocument("guide.md");
+    waitFor(
+      () =>
+        find(
+          markdown,
+          (node) =>
+            node.get_role() === Atspi.Role.HEADING &&
+            hasText(node, "Release guide"),
+        ),
+      "rendered Markdown heading",
+    );
+    waitFor(
+      () => find(markdown, (node) => cellWithText(node, "Desktop")),
+      "rendered Markdown table",
+    );
+    control(Atspi.Role.LINK, "Project guide");
+    saveOriginal("guide.md", "/tmp/saved-guide.md", "Download guide.md");
+    closeAttachment("guide.md");
     break;
   }
   case "external-links": {
