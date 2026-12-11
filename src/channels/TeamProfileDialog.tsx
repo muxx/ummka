@@ -636,7 +636,7 @@ export function TeamProfileDialog({
         {compact && hasAccess && active && (
           <button
             ref={backButton}
-            className="directory-join-close"
+            className="directory-join-close team-profile-back"
             type="button"
             aria-label={text.back}
             disabled={!canDismiss}
