@@ -345,7 +345,7 @@ impl RestConnection {
     pub(crate) fn observe_file_image(
         &self,
         id: &str,
-    ) -> Option<std::sync::Arc<crate::sessions::image_delivery::ImageDelivery>> {
+    ) -> Option<crate::sessions::image_delivery::ImageDelivery> {
         Some(self.account.as_ref()?.image_deliveries.observe(id))
     }
 
