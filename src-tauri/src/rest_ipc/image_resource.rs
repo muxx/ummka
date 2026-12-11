@@ -314,11 +314,11 @@ pub(crate) fn serve<R: Runtime>(
             drop(generation);
             drop(file_guard);
         };
-        // WKWebView may synchronously enter the main thread during handoff.
-        // Acquire the session lock there, so revocation cannot block that handoff.
-        #[cfg(target_os = "macos")]
+        // WKWebView and WebKitGTK finish the native response on the window thread.
+        // Hold the file and session guards there until the response is handed off.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let _ = app.run_on_main_thread(deliver);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         deliver();
     });
 }

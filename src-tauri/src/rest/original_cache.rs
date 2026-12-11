@@ -287,9 +287,8 @@ impl<'a> OriginalCache<'a> {
                 return Err(OriginalError::DownloadDisabled);
             }
         }
-        let transfer = self
-            .connection
-            .write_observed_attachment(
+        let (file, _) = self
+            .write_to(
                 file_id,
                 representation,
                 tokio::fs::File::from_std(file),
@@ -297,29 +296,53 @@ impl<'a> OriginalCache<'a> {
                 max_bytes,
                 progress,
             )
+            .await?;
+        file.sync_all().await?;
+        let cancel = cancel.clone();
+        self.local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
+            .await
+    }
+
+    /// Final export publication reuses this opened history and its account generation.
+    pub(crate) async fn into_history(self) -> tokio::sync::OwnedMutexGuard<AccountHistory> {
+        self.history.lock_owned().await
+    }
+
+    pub(crate) async fn write_to<W: tokio::io::AsyncWrite + Unpin>(
+        &self,
+        id: &str,
+        representation: FileRepresentation,
+        destination: W,
+        cancel: &CancellationToken,
+        max_bytes: Option<u64>,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<(W, u64), OriginalError> {
+        let transfer = self
+            .connection
+            .write_observed_attachment(id, representation, destination, cancel, max_bytes, progress)
             .await;
         if let Err(FileTransferError::Server { error, .. }) = &transfer
             && matches!(error.status_code, 401 | 403)
         {
             let keys = [
-                cache_key(file_id, FileRepresentation::Thumbnail)?,
-                cache_key(file_id, FileRepresentation::Preview)?,
+                cache_key(id, FileRepresentation::Thumbnail)?,
+                cache_key(id, FileRepresentation::Preview)?,
             ];
-            let session = session.clone();
-            let id = file_id.to_owned();
+            let session = self
+                .connection
+                .account
+                .clone()
+                .ok_or(OriginalError::Cancelled)?;
+            let id = id.to_owned();
             self.local(move |history| {
                 let storage = history.withdraw_representations(&keys);
-                // SQLite has released its writer. Wait only for an already started WebView handoff.
+                // Include observers that began before the cached representations were removed.
                 session.image_deliveries.withdraw(&id);
                 storage
             })
             .await?;
         }
-        let (file, _) = transfer.map_err(OriginalError::Transfer)?;
-        file.sync_all().await?;
-        let cancel = cancel.clone();
-        self.local(move |history| history.publish_original(attempt, || active(&owner, &cancel)))
-            .await
+        transfer.map_err(OriginalError::Transfer)
     }
 }
 

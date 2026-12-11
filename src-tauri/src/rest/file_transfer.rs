@@ -136,7 +136,7 @@ impl RestConnection {
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
         let mut request = representation.request(&self.base, id)?;
-        account
+        let result = account
             .dispatch(|token| async move {
                 tokio::select! {
                     biased;
@@ -149,7 +149,17 @@ impl RestConnection {
                     } => Ok(result),
                 }
             })
-            .await?
+            .await?;
+        if let Err(FileTransferError::Server { error, .. }) = &result
+            && matches!(error.status_code, 401 | 403)
+        {
+            let account = account.clone();
+            let id = id.to_owned();
+            tauri::async_runtime::spawn_blocking(move || account.image_deliveries.withdraw(&id))
+                .await
+                .map_err(|_| TransportError::OperationInterrupted)?;
+        }
+        result
     }
 }
 
