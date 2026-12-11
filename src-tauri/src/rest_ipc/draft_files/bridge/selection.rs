@@ -72,7 +72,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     }
     let dropped = match drop_token {
         None => None,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         Some(token) if window.label() == "main" => Some(
             window
                 .state::<picker::file_drop::FileDrop>()

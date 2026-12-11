@@ -282,6 +282,26 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     click(row);
     const thread = await findPane("Thread");
     await thread.findByText(isTownThreadReply);
+    function readySavedControl(name: string, position: string) {
+      return waitFor(
+        () => {
+          const actions = within(
+            ui.getByRole("group", { name: "Saved messages" }),
+          );
+          const button = actions.getByRole<HTMLButtonElement>("button", {
+            name,
+          });
+          if (
+            actions.getByRole("status").textContent !== position ||
+            button.disabled ||
+            button.getAttribute("aria-disabled") === "true"
+          )
+            throw Error(`Saved result ${position} is not ready for ${name}`);
+          return button;
+        },
+        { container: host, timeout: 10000 },
+      );
+    }
     const steps = await ui.findByRole("group", { name: "Saved messages" });
     const stepAction = within(steps);
     if (stepAction.getByRole("status").textContent !== "1 of 60+")
@@ -311,7 +331,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
           "Compact saved return target extends outside the thread result bar",
         );
     }
-    click(stepAction.getByRole("button", { name: "Next in list" }));
+    click(await readySavedControl("Next in list", "1 of 60+"));
     await waitFor(() => {
       if (ui.queryByRole("complementary", { name: "Thread" }))
         throw Error("The saved step did not return to the channel post");
@@ -321,13 +341,9 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       if (indicator.textContent !== "2 of 60+")
         throw Error("The saved step counter did not advance");
     });
-    click(
-      within(ui.getByRole("group", { name: "Saved messages" })).getByRole(
-        "button",
-        { name: "Previous in list" },
-      ),
-    );
+    click(await readySavedControl("Previous in list", "2 of 60+"));
     await (await findPane("Thread")).findByText(isTownThreadReply);
+    await readySavedControl("Back to saved messages", "1 of 60+");
     await back("saved-reply");
     saved = await findPane("Saved messages");
     const returned = await saved.findByRole("button", {

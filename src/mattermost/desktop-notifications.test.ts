@@ -35,6 +35,7 @@ function openAccount(
   notifications: ReturnType<typeof desktopNotifications>,
   server: string,
   rid: number,
+  connection?: Partial<AccountEventSource["connection"]>,
 ) {
   const account = {
     serverUrl: server,
@@ -61,11 +62,46 @@ function openAccount(
         title: "Hi",
         siteName: "Shared company",
       }),
+      ...connection,
     },
   } as unknown as AccountEventSource;
   notifications.listener.opened(account);
   return account;
 }
+
+test("archive notices refresh the Dock from the signed membership snapshot", async () => {
+  let archived = false;
+  const setBadgeLabel = vi.fn<DesktopNotificationPlatform["setBadgeLabel"]>(
+    async () => {},
+  );
+  const readDesktopUnread: AccountEventSource["connection"]["readDesktopUnread"] =
+    async (changes) => {
+      const unread = !archived || changes !== null;
+      return { collapsed: true, mentions: unread ? 1 : 0, unread, views: {} };
+    };
+  const notifications = desktopNotifications("en", {
+    ...platform,
+    badgesEnabled: async () => true,
+    setBadgeLabel,
+  });
+  const account = openAccount(notifications, "https://north.test", 1, {
+    readDesktopUnread,
+  });
+  try {
+    await vi.waitFor(() => expect(setBadgeLabel).toHaveBeenLastCalledWith("1"));
+    archived = true;
+    notifications.listener.notice(
+      account,
+      { kind: "channelStateChanged", channelId: "channel", archived },
+      account.connection.lifetime,
+    );
+    await vi.waitFor(() =>
+      expect(setBadgeLabel).toHaveBeenLastCalledWith(undefined),
+    );
+  } finally {
+    notifications.listener.closed(account.serverUrl, account.userId, false);
+  }
+});
 
 test("switching readers and signing out only affects that recipient's notifications", async () => {
   const post = vi

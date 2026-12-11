@@ -6,7 +6,7 @@ const events = vi.hoisted(
   () => new Set<(event: { payload: object }) => void>(),
 );
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
-vi.mock("../build-platform.ts", () => ({ usesMacOSOverlay: true }));
+vi.mock("../build-platform.ts", () => ({ hasComposerFileDrop: true }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (_: string, handler: (event: { payload: object }) => void) => {
     events.add(handler);

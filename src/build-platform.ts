@@ -10,6 +10,8 @@ export const hasDocumentPicker =
   isAndroid || targetPlatform === "darwin" || targetPlatform === "linux";
 export const hasComposerImagePaste =
   targetPlatform === "darwin" || targetPlatform === "linux";
+export const hasComposerFileDrop =
+  targetPlatform === "darwin" || targetPlatform === "linux";
 export const usesCommandKey = targetPlatform === "darwin";
 export function hasPrimaryShortcutModifier(
   event: Pick<KeyboardEvent, "ctrlKey" | "metaKey">,
