@@ -33,15 +33,26 @@ export function useImageAddress(
   const access = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const ready = Boolean(access);
   const recovery = access?.recovery ?? 0;
+  // The initial snapshot belongs to this opening. Only a later recovery can
+  // switch its request to the rendition that just became available on disk.
+  const opening = useMemo(
+    () => ({
+      source,
+      store,
+      recovery: ready ? store.getSnapshot()?.recovery : undefined,
+    }),
+    [source, store, ready],
+  );
+  const recovered =
+    opening.recovery !== undefined && recovery > opening.recovery;
   const attempt = useMemo(
     () =>
       ready &&
       source?.kind === "attachment" &&
-      source.request.access === "obtain" &&
-      store.getSnapshot()?.denied
-        ? { source, recovery }
+      source.request.access === "obtain"
+        ? { opening, recovery }
         : undefined,
-    [source, ready, recovery, store],
+    [opening, ready, recovery, source],
   );
   const [finishedAttempt, setFinishedAttempt] = useState<typeof attempt>();
   const target = useRef<HTMLSpanElement>(null);
@@ -50,6 +61,7 @@ export function useImageAddress(
     address: ImageAddress;
     signal: AbortSignal;
     recovery: number;
+    probing: boolean;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
   const previousRevision = useRef(revision);
@@ -64,7 +76,13 @@ export function useImageAddress(
       source.kind === "team" && revision !== undefined
         ? { ...source, revision }
         : source.kind === "attachment"
-          ? { ...source, revision: store.getSnapshot()?.revision || undefined }
+          ? {
+              ...source,
+              request: recovered
+                ? { ...source.request, access: "cache" as const }
+                : source.request,
+              revision: store.getSnapshot()?.revision || undefined,
+            }
           : source;
     const owner = new AbortController();
     const retire = () => {
@@ -80,7 +98,8 @@ export function useImageAddress(
       const show = (address: ImageAddress) => {
         if (owner.signal.aborted) return;
         // A newly opened online view can request fresh bytes while the old picture stays hidden.
-        if (attempt) {
+        const probing = Boolean(attempt && store.getSnapshot()?.denied);
+        if (probing) {
           probe = new Image();
           probe.onerror = () => {
             if (!owner.signal.aborted) setFinishedAttempt(attempt);
@@ -88,7 +107,13 @@ export function useImageAddress(
           probe.src = address.url;
         }
         setUnavailable(undefined);
-        setShown({ target: source, address, signal: owner.signal, recovery });
+        setShown({
+          target: source,
+          address,
+          signal: owner.signal,
+          recovery,
+          probing,
+        });
       };
       if (warm) show(warm);
       void pending.then(
@@ -142,6 +167,7 @@ export function useImageAddress(
     revision,
     store,
     ready,
+    recovered,
     recovery,
     attempt,
   ]);
@@ -159,7 +185,14 @@ export function useImageAddress(
     target,
     address,
     access,
-    checkingAccess: Boolean(attempt && finishedAttempt !== attempt),
+    checkingAccess: Boolean(
+      attempt &&
+        finishedAttempt !== attempt &&
+        (!shown ||
+          shown.target !== source ||
+          shown.recovery !== recovery ||
+          shown.probing),
+    ),
     unavailable: Boolean(
       source &&
         (access === null || unavailable === source) &&

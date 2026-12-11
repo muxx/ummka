@@ -826,21 +826,35 @@ async function loadPreparedImage() {
   fireEvent.load(img);
 }
 
-test("Files keeps the pending online preview mounted until its fresh image becomes available", async () => {
+test.each([true, false])(
+  "Files keeps the pending preview mounted through recovery (initial denial: %s)",
+  pendingPreviewRecovery,
+);
+
+async function pendingPreviewRecovery(initiallyDenied: boolean) {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const address = {
     url: "ummka-image://localhost/fresh-preview",
     result: async () => null,
   };
+  const thumbnail = {
+    ...address,
+    url: "ummka-image://localhost/recovered-thumbnail",
+  };
   const probe = document.createElement("img");
   vi.stubGlobal("Image", new Proxy(Image, { construct: () => probe }));
-  let snapshot = { revision: 2, recovery: 0, denied: true };
+  let snapshot = {
+    revision: initiallyDenied ? 2 : 0,
+    recovery: 0,
+    denied: initiallyDenied,
+  };
   const listeners = new Set<() => void>();
   let announce!: () => void;
   const grant = new Promise<void>((done) => {
     announce = done;
   });
   let first: AbortSignal | undefined;
+  const previewAccess: string[] = [];
   const imageSources = {
     fileAccess: () => ({
       getSnapshot: () => snapshot,
@@ -861,6 +875,8 @@ test("Files keeps the pending online preview mounted until its fresh image becom
       target: import("../mattermost/account-image-sources.ts").ImageTarget,
       signal: AbortSignal,
     ) => {
+      if (target.kind === "attachment" && target.request.variant === "preview")
+        previewAccess.push(target.request.access);
       if (
         target.kind === "attachment" &&
         target.request.variant === "preview" &&
@@ -869,7 +885,9 @@ test("Files keeps the pending online preview mounted until its fresh image becom
         first = signal;
         await grant;
       }
-      return address;
+      return target.kind === "attachment" && target.request.access === "cache"
+        ? thumbnail
+        : address;
     },
   };
   render(
@@ -894,6 +912,13 @@ test("Files keeps the pending online preview mounted until its fresh image becom
   );
   await waitFor(() => expect(first?.aborted).toBe(false));
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  if (!initiallyDenied) {
+    await act(async () => {
+      snapshot = { revision: 2, recovery: 0, denied: true };
+      for (const listener of listeners) listener();
+    });
+    expect(first?.aborted).toBe(false);
+  }
   await act(async () => {
     announce();
     await grant;
@@ -906,8 +931,19 @@ test("Files keeps the pending online preview mounted until its fresh image becom
     for (const listener of listeners) listener();
   });
   await loadPreparedImage();
-  expect(screen.getByRole("dialog", { name: "sky.png" })).toBeTruthy();
-});
+  const dialog = screen.getByRole("dialog", { name: "sky.png" });
+  expect(dialog.querySelector("img")?.src).toBe(thumbnail.url);
+  expect(previewAccess).toEqual(["obtain", "cache"]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  await loadPreparedImage();
+  expect(screen.getByRole("dialog").querySelector("img")?.src).toBe(
+    address.url,
+  );
+  expect(previewAccess).toEqual(["obtain", "cache", "obtain"]);
+}
 
 test("opening an offline image in channel Files reads the cached preview", async () => {
   const address = {

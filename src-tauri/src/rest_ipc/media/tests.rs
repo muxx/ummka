@@ -359,6 +359,31 @@ async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
                     .await
                     .is_err()
             );
+            if !thumbnail.is_empty() {
+                // A new online gallery asks for the preview even within the same login.
+                drop(views);
+                let request: crate::rest_ipc::image_pixels::ImageRequest =
+                    serde_json::from_value(json!({
+                        "fileId": FILE, "variant": "preview", "access": "obtain",
+                        "maxWidth": 640, "maxHeight": 480,
+                    }))
+                    .unwrap();
+                let (selected, ()) = tokio::join!(request.open(&second, &cache, &cancel), async {
+                    respond(
+                        &mut server.request(&format!("files/{FILE}/preview")).await,
+                        "detailed preview",
+                    )
+                    .await;
+                });
+                let ((variant, mut preview), _) = selected.unwrap().unwrap();
+                assert_eq!(
+                    variant,
+                    crate::rest::file_transfer::FileRepresentation::Preview
+                );
+                let mut bytes = String::new();
+                preview.read_to_string(&mut bytes).unwrap();
+                assert_eq!(bytes, "detailed preview");
+            }
             if thumbnail.is_empty() {
                 assert!(
                     cache
