@@ -1,25 +1,23 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
+use tokio::sync::RwLock;
 
 /// Only active image reads keep an entry alive. All windows of this login share the registry.
 #[derive(Default)]
-pub(crate) struct ImageDeliveries(Mutex<HashMap<String, Weak<ImageDelivery>>>);
+pub(crate) struct ImageDeliveries(Mutex<HashMap<String, Weak<RwLock<bool>>>>);
 
-#[derive(Default)]
-pub(crate) struct ImageDelivery {
-    withdrawn: RwLock<bool>,
-}
+pub(crate) struct ImageDelivery(Arc<RwLock<bool>>);
 
 impl ImageDeliveries {
-    pub(crate) fn observe(&self, file: &str) -> Arc<ImageDelivery> {
+    pub(crate) fn observe(&self, file: &str) -> ImageDelivery {
         let mut files = self.0.lock().unwrap();
         if let Some(active) = files.get(file).and_then(Weak::upgrade) {
-            return active;
+            return ImageDelivery(active);
         }
         files.retain(|_, entry| entry.strong_count() > 0);
-        let active = Arc::new(ImageDelivery::default());
+        let active = Arc::new(RwLock::new(false));
         files.insert(file.to_owned(), Arc::downgrade(&active));
-        active
+        ImageDelivery(active)
     }
 
     /// Called off the window thread. An already started native handoff finishes first.
@@ -27,7 +25,7 @@ impl ImageDeliveries {
         let active = self.0.lock().unwrap().get(file).and_then(Weak::upgrade);
         if let Some(active) = active {
             // New observers share this entry until the previous handoff finishes.
-            *active.withdrawn.write().unwrap() = true;
+            *active.blocking_write() = true;
             let mut files = self.0.lock().unwrap();
             if files
                 .get(file)
@@ -40,9 +38,17 @@ impl ImageDeliveries {
 }
 
 impl ImageDelivery {
-    pub(crate) fn hold(&self) -> Option<RwLockReadGuard<'_, bool>> {
-        let guard = self.withdrawn.try_read().ok()?;
-        (!*guard).then_some(guard)
+    /// Wry moves the HTTP response through its Android channel and builds the Java response
+    /// before dropping it. Extensions travel with that native response and never go on the wire.
+    pub(crate) fn hold_response<T>(&self, response: &mut tauri::http::Response<T>) -> bool {
+        let Ok(guard) = self.0.clone().try_read_owned() else {
+            return false;
+        };
+        if *guard {
+            return false;
+        }
+        response.extensions_mut().insert(Arc::new(guard));
+        true
     }
 }
 
@@ -51,23 +57,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_response_owns_the_handoff_through_conversion_and_queueing() {
+        let image = ImageDeliveries::default().observe("photo");
+        let mut response = tauri::http::Response::new(Vec::<u8>::new());
+        assert!(image.hold_response(&mut response));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender
+            .send(response.map(std::borrow::Cow::<'static, [u8]>::Owned))
+            .unwrap();
+        assert!(image.0.try_write().is_err());
+        let native = receiver.recv().unwrap();
+        assert!(image.0.try_write().is_err());
+        drop(native);
+        assert!(image.0.try_write().is_ok());
+    }
+
+    #[test]
     fn observers_join_the_same_file_while_a_handoff_finishes() {
         let files = ImageDeliveries::default();
         let tile = files.observe("photo");
-        let handing_off = tile.hold().unwrap();
+        let mut handing_off = tauri::http::Response::new(());
+        assert!(tile.hold_response(&mut handing_off));
+        let observing = Arc::strong_count(&tile.0);
         std::thread::scope(|scope| {
             let withdrawal = scope.spawn(|| files.withdraw("photo"));
             let start = std::time::Instant::now();
-            while Arc::strong_count(&tile) == 1 {
+            while Arc::strong_count(&tile.0) == observing {
                 assert!(start.elapsed() < std::time::Duration::from_secs(5));
                 std::thread::yield_now();
             }
             let other_window = files.observe("photo");
-            assert!(files.observe("another").hold().is_some());
+            assert!(
+                files
+                    .observe("another")
+                    .hold_response(&mut tauri::http::Response::new(()))
+            );
             drop(handing_off);
             withdrawal.join().unwrap();
-            assert!(other_window.hold().is_none());
-            assert!(files.observe("photo").hold().is_some());
+            assert!(!other_window.hold_response(&mut tauri::http::Response::new(())));
+            assert!(
+                files
+                    .observe("photo")
+                    .hold_response(&mut tauri::http::Response::new(()))
+            );
         });
     }
 
@@ -77,12 +109,13 @@ mod tests {
         let tile = files.observe("photo");
         let preview = files.observe("photo");
         let neighbor = files.observe("another");
-        assert!(Arc::ptr_eq(&tile, &preview));
-        let handing_off = tile.hold().unwrap();
-        assert!(preview.withdrawn.try_write().is_err());
+        assert!(Arc::ptr_eq(&tile.0, &preview.0));
+        let mut handing_off = tauri::http::Response::new(());
+        assert!(tile.hold_response(&mut handing_off));
+        assert!(preview.0.try_write().is_err());
         drop(handing_off);
         files.withdraw("photo");
-        assert!(*preview.withdrawn.read().unwrap());
-        assert!(neighbor.hold().is_some());
+        assert!(*preview.0.try_read().unwrap());
+        assert!(neighbor.hold_response(&mut tauri::http::Response::new(())));
     }
 }

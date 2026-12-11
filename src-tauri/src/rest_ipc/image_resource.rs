@@ -286,8 +286,11 @@ pub(crate) fn serve<R: Runtime>(
             picture.map(|_| <[u8; 32]>::from(Sha256::digest(response.body())))
         });
         let deliver = move || {
-            let file_guard = file.as_ref().and_then(|file| file.hold());
-            let withdrawn = file.is_some() && file_guard.is_none() && response.is_ok();
+            let mut response = response;
+            let withdrawn = match (&file, &mut response) {
+                (Some(file), Ok((response, _))) => !file.hold_response(response),
+                _ => false,
+            };
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
             let response = if withdrawn
@@ -312,7 +315,6 @@ pub(crate) fn serve<R: Runtime>(
             responder.respond(response);
             drop(live);
             drop(generation);
-            drop(file_guard);
         };
         // WKWebView and WebKitGTK finish the native response on the window thread.
         // Hold the file and session guards there until the response is handed off.
