@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
   ImageAddress,
   ImageTarget,
@@ -305,6 +306,7 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
     canInferPublishedImagePreview: false,
     canReadPdf: true,
     readPostFiles: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({ file: remote, postId: null }),
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     openDraftPreview: vi.fn(),
@@ -363,9 +365,40 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
       expect.any(AbortSignal),
     ),
   );
-  fireEvent.keyDown(await within(document.body).findByRole("dialog"), {
-    key: "Escape",
-  });
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  const readyFile = { ...local, upload: remote };
+  const display = (online: boolean) => (
+    <DraftPreviewFixture
+      online={online}
+      connection={connection}
+      file={readyFile}
+    />
+  );
+  view.rerender(display(true));
+  const openReady = () =>
+    fireEvent.click(
+      within(view.container).getByRole("button", { name: remote.name }),
+    );
+  connection.readChannelFile.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  openReady();
+  await waitFor(() => expect(tile?.hasAttribute("data-thumbnail")).toBe(false));
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  view.rerender(display(false));
+  acquire.mockClear();
+  openReady();
+  expect(
+    await within(document.body).findByText(
+      "You don’t have access to this file.",
+    ),
+  ).toBeTruthy();
+  expect(acquire).not.toHaveBeenCalled();
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  view.rerender(display(true));
+  openReady();
+  await waitFor(() => expect(tile?.hasAttribute("data-thumbnail")).toBe(true));
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
   for (const change of [
     { hasPreviewImage: false },
     { archived: true },

@@ -466,6 +466,7 @@ export function AttachmentPreview({
   postId,
   previewContext,
   waitForContent = false,
+  cacheDenied = false,
   workspace,
   read,
   showMessage,
@@ -481,6 +482,7 @@ export function AttachmentPreview({
   postId?: string | null;
   previewContext?: string;
   waitForContent?: boolean;
+  cacheDenied?: boolean;
   workspace?: number;
   read: (
     signal: AbortSignal,
@@ -536,6 +538,7 @@ export function AttachmentPreview({
     !online &&
     !known &&
     !cachedDescriptor &&
+    !cacheDenied &&
     !cachedAccessRevoked &&
     (state.kind === "loading" || state.kind === "failure") &&
     !file.archived &&
@@ -587,17 +590,21 @@ export function AttachmentPreview({
     };
   }, [known, attempt, online, cachedDescriptor]);
   const heldDescriptor =
+    !cacheDenied &&
     !cachedAccessRevoked &&
     (state.kind === "loading" || state.kind === "failure")
       ? cachedDescriptor
       : null;
   const checkingAccess = online && !!heldDescriptor;
-  const descriptor = state.kind === "ready" ? state : heldDescriptor;
+  const descriptor =
+    !cacheDenied && state.kind === "ready" ? state : heldDescriptor;
   const displayed = known ? file : descriptor?.file;
   const name = displayed?.name?.trim() || fallback;
   const inThread = Boolean(selection.button.closest(".thread-feed"));
   const status = !online
-    ? "offline"
+    ? cacheDenied
+      ? "denied"
+      : "offline"
     : !attempt && !cachedDescriptor
       ? state.kind === "idle"
         ? "idle"
