@@ -245,18 +245,21 @@ pub(super) async fn representation<'a, R: Runtime>(
         return Ok((Vec::new(), cache.display_read(&request.file_id, None)?));
     }
     let variant = request.variant.into();
-    let file = match request.access {
-        Access::Cache => {
-            cache
-                .open_display_representation(&request.file_id, variant)
-                .await?
-        }
-        Access::Obtain => Some((
+    let cached = if matches!(request.access, Access::Cache) || initial.ready.is_some() {
+        cache
+            .open_display_representation(&request.file_id, variant)
+            .await?
+    } else {
+        None
+    };
+    let file = match (cached, request.access) {
+        (None, Access::Obtain) => Some((
             variant,
             cache
                 .obtain_representation(&request.file_id, variant, cancel)
                 .await?,
         )),
+        (cached, _) => cached,
     };
     let width = request.max_width;
     let height = request.max_height;

@@ -302,7 +302,8 @@ async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
         f.observe_post(1, true).await;
         let owner = session(&f.view(), f.rid).unwrap();
         let http = &owner.http;
-        let cache = http
+        let second = http.for_login_work().unwrap();
+        let cache = second
             .original_cache(&f.window.state::<AccountSessions>())
             .await
             .unwrap();
@@ -315,7 +316,7 @@ async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
                 .unwrap(),
         );
         let mut views = (0..open_views)
-            .map(|_| http.file_access(FILE).unwrap())
+            .map(|_| second.file_access(FILE).unwrap())
             .collect::<Vec<_>>();
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("photo.jpg");
@@ -333,11 +334,9 @@ async fn saving_a_recovered_file_refreshes_one_thumbnail_for_open_views() {
             assert!(cache.open(FILE).await.unwrap().is_none());
             if !views.is_empty() {
                 assert!(views.iter().all(|view| view.borrow().denied));
-                respond(
-                    &mut server.request(&format!("files/{FILE}/thumbnail")).await,
-                    thumbnail,
-                )
-                .await;
+                let mut stream = server.request(&format!("files/{FILE}/thumbnail")).await;
+                close_rest_connection(f.view(), f.rid).unwrap();
+                respond(&mut stream, thumbnail).await;
                 if !thumbnail.is_empty() {
                     for view in &mut views {
                         view.wait_for(|state| state.ready == Some(Thumbnail))
