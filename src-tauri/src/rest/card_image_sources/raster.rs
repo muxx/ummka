@@ -229,6 +229,12 @@ mod tests {
             "allowed" => {
                 let frame = result?.expect("fixture has a primary image");
                 assert_eq!((frame.width, frame.height), (48, 32));
+                // Card grants bind to this observation's lifetime. Closing the
+                // native view invalidates the window and cancels existing readers.
+                let reading = observation.lifetime();
+                assert!(!reading.is_cancelled());
+                window.invalidate();
+                assert!(reading.is_cancelled());
             }
             "denied" => assert_eq!(result.map(|_| ()), Err(CardImageError::Unavailable.into())),
             other => panic!("unexpected fixture state {other}"),
