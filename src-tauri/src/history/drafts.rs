@@ -140,7 +140,7 @@ pub(super) fn read_row(row: &Row<'_>) -> rusqlite::Result<ComposerDraft> {
     })
 }
 
-pub(super) fn draft(
+pub(crate) fn draft(
     tx: &Transaction<'_>,
     channel: &str,
     root: &str,

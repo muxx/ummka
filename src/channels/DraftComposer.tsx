@@ -450,17 +450,17 @@ function DraftField({
   const quietId = `${id}-quiet-mention`;
   const lengthId = id + "-length";
   const fileCopy = composerFileCopy[language];
-  const blockedByFiles = fileSendBlock(files);
-  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
   const fileStateId = `${id}-file-state`;
   const holdId = files?.syncFailed ? fileStateId : undefined;
-  function submit(amended?: string, textRevision?: string) {
+  function submit(amended?: string, textRevision?: string): void {
     if (editor.getSnapshot().changingFiles) return;
     const publishRecalled = state.recalled === state.message;
     suggestions.dismiss();
     setPasteError("");
     setSendError("");
-    const block = fileSendBlock(attachments?.snapshot());
+    const block = tools.readingPaste
+      ? "waiting"
+      : fileSendBlock(attachments?.snapshot());
     if (block) {
       announceFile(
         block === "waiting"
@@ -514,8 +514,18 @@ function DraftField({
     state.changingFiles ||
     Boolean(pending) ||
     state.conflict;
+  const currentChoose = useRef(chooseFiles);
+  useLayoutEffect(() => {
+    currentChoose.current = chooseFiles;
+  });
   const tools = useComposerTools({
+    attach: (images, signal) =>
+      editor.attachImages((revision) =>
+        currentChoose.current({ images, signal, receiver: { revision } }),
+      ),
+    unreadable: () => setPasteError(fileCopy.badSource),
     field: fieldRef,
+    draft: editor,
     message: state.message,
     change: changeMessage,
     emojiAccount,
@@ -527,6 +537,8 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
+  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
   const tooLong = state.message.length > limit;
@@ -561,7 +573,12 @@ function DraftField({
         : upload?.kind !== "allowed"
           ? fileCopy.policy
           : fileCopy.unavailable;
-  if (pasteError && pasteError !== pasteBlock) setPasteError("");
+  if (
+    pasteError &&
+    pasteError !== pasteBlock &&
+    pasteError !== fileCopy.badSource
+  )
+    setPasteError("");
   function chooseFiles(source?: ComposerFileSource, onSelected?: () => void) {
     if (
       !attachEnabled ||
@@ -574,7 +591,7 @@ function DraftField({
     }
     setPasteError("");
     setFileAnnouncement(null);
-    void attachments.choose(upload, source, onSelected);
+    return attachments.choose(upload, source, onSelected);
   }
   const drop = useComposerFileDrop(attachEnabled, (token) => {
     if (tools.preview) tools.togglePreview();
@@ -984,9 +1001,7 @@ function DraftField({
               .filter(Boolean)
               .join(" ") || undefined
           }
-          onPaste={(event) =>
-            tools.paste(event, (images) => chooseFiles({ images }))
-          }
+          onPaste={tools.paste}
           onKeyUp={tools.endPlainPaste}
           value={state.message}
           onKeyDown={(event) => {

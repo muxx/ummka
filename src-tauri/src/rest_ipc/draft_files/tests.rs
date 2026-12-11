@@ -685,3 +685,48 @@ async fn denial_while_preparing_the_last_image_prevents_publication() {
     assert_eq!(state.files(&draft), accepted);
     assert!(weak.upgrade().is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "owns the clipboard for the installed Linux composer check"]
+fn clipboard_owner() {
+    gtk::init().unwrap();
+    let mut formats = vec![gtk::TargetEntry::new(
+        "image/png",
+        gtk::TargetFlags::empty(),
+        1,
+    )];
+    let mode = std::env::var("UMMKA_TEST_CLIPBOARD").unwrap();
+    if mode == "html-image" {
+        formats.push(gtk::TargetEntry::new(
+            "text/html",
+            gtk::TargetFlags::empty(),
+            3,
+        ));
+    }
+    if mode == "mixed" {
+        for name in ["UTF8_STRING", "text/plain;charset=utf-8"] {
+            formats.push(gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 2));
+        }
+    }
+    let clipboard = gtk::Clipboard::get(&gtk::gdk::Atom::intern("CLIPBOARD"));
+    assert!(clipboard.set_with_data(&formats, |_, data, info| {
+        if info == 1 {
+            data.set(
+                &gtk::gdk::Atom::intern("image/png"),
+                8,
+                include_bytes!(
+                    "../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png"
+                ),
+            );
+        } else if info == 3 {
+            data.set(&gtk::gdk::Atom::intern("text/html"), 8, b"<img alt=sample>");
+        } else {
+            assert!(data.set_text("Caption"));
+        }
+    }));
+    gtk::gdk::Display::default().unwrap().sync();
+    println!("Clipboard selection ready");
+    // The test driver exits this process after checking the corresponding paste.
+    gtk::main();
+}

@@ -1,4 +1,7 @@
-import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
+import type {
+  ComposerFileSource,
+  PasteReceiver,
+} from "../mattermost/account-draft-files.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -8,7 +11,9 @@ type Native = Awaited<ReturnType<Open>>;
 type Snapshot = Awaited<ReturnType<Native["read"]>>;
 type EditNative = Awaited<ReturnType<Native["openEdit"]>>;
 type Files = Pick<EditNative, "choose" | "startUpload" | "remove"> & {
-  read(): Promise<Snapshot & { retainedFileIds?: string[] }>;
+  read(
+    receiver?: PasteReceiver,
+  ): Promise<Snapshot & { retainedFileIds?: string[] }>;
 };
 type Selection = Awaited<ReturnType<Native["choose"]>>[number];
 type Refused = Exclude<Selection, { kind: "added" }>;
@@ -111,9 +116,10 @@ export function createComposerFileWorkspace(
         return editOwner;
       }
       return {
-        read: () => workspace.read(place),
+        read: (receiver) =>
+          receiver ? workspace.read(place, receiver) : workspace.read(place),
         choose: (policy, source) => workspace.choose(place, policy, source),
-        startUpload: (id, policy) => workspace.startUpload(place, id, policy),
+        startUpload: (...args) => workspace.startUpload(place, ...args),
         remove: (id) => workspace.remove(place, id),
       };
     }
@@ -192,12 +198,22 @@ export function createComposerFileWorkspace(
       schedule();
     }
 
-    async function read(beforePublish?: () => void) {
+    async function read(
+      beforePublish?: () => void,
+      pending?: PendingSelection,
+    ) {
       const ticket = ++revision;
       let snapshot: Awaited<ReturnType<Files["read"]>>;
       try {
-        snapshot = await (await fileOwner()).read();
-      } catch {
+        const owner = await fileOwner();
+        snapshot = pending?.receiver
+          ? await owner.read(pending.receiver)
+          : await owner.read();
+      } catch (error) {
+        if (pending && (error === "cancelled" || pending.signal.aborted)) {
+          await pending.discard();
+          return false;
+        }
         if (!closed && !retired && ticket === revision) {
           transferring.delete(draft);
           const failure =
@@ -208,6 +224,10 @@ export function createComposerFileWorkspace(
         return false;
       }
       if (closed || retired || ticket !== revision) return false;
+      if (pending?.signal.aborted) {
+        await pending.discard();
+        return false;
+      }
       beforePublish?.();
       apply(snapshot);
       return true;
@@ -218,7 +238,16 @@ export function createComposerFileWorkspace(
       announce({ kind: "unavailable" });
     }
 
-    async function change(run: (workspace: Files) => Promise<void>) {
+    type PendingSelection = {
+      signal: AbortSignal;
+      receiver?: PasteReceiver;
+      discard: () => Promise<unknown>;
+    };
+    async function change(
+      run: (
+        workspace: Files,
+      ) => Promise<void> | Promise<PendingSelection | undefined>,
+    ) {
       if (closed || retired || view.busy || view.syncFailed) return false;
       revision++;
       publish({ busy: true, notice: null });
@@ -226,9 +255,9 @@ export function createComposerFileWorkspace(
       try {
         workspace = await fileOwner();
         if (closed || retired) return false;
-        await run(workspace);
+        const pending = await run(workspace);
         if (closed || retired) return false;
-        return await read();
+        return await read(undefined, pending || undefined);
       } catch (error) {
         if (!closed && !retired && error !== "cancelled") {
           if (error === "permission_denied") forbid(place);
@@ -299,20 +328,52 @@ export function createComposerFileWorkspace(
             if (choice.kind === "added") added.push(choice.file);
             else refused.push(choice);
           }
+          let pending: PendingSelection | undefined;
           if (added.length) {
             hasSelection = true;
+            const paste =
+              typeof source === "object" && "images" in source
+                ? source
+                : undefined;
+            const removeAdded = () =>
+              Promise.all(added.map(({ id }) => workspace.remove(id)));
+            if (paste?.signal?.aborted) {
+              await removeAdded();
+              throw "cancelled";
+            }
             const starts = await Promise.allSettled(
-              added.map(({ id }) => workspace.startUpload(id, policy)),
+              added.map(({ id }) =>
+                paste?.receiver
+                  ? workspace.startUpload(id, policy, paste.receiver)
+                  : workspace.startUpload(id, policy),
+              ),
             );
-            if (typeof source === "object" && "images" in source) {
+            if (paste) {
+              if (
+                paste.signal?.aborted ||
+                starts.some(
+                  (result) =>
+                    result.status === "rejected" &&
+                    result.reason === "cancelled",
+                )
+              ) {
+                await removeAdded();
+                throw "cancelled";
+              }
               const deniedAtStart = starts.some((result) =>
                 result.status === "rejected"
                   ? result.reason === "permission_denied"
                   : result.value.upload.kind === "failed" &&
                     result.value.upload.failure.kind === "permissionDenied",
               );
+              if (paste.signal)
+                pending = {
+                  signal: paste.signal,
+                  receiver: paste.receiver,
+                  discard: removeAdded,
+                };
               if (deniedAtStart) {
-                await Promise.all(added.map(({ id }) => workspace.remove(id)));
+                await removeAdded();
                 throw "permission_denied";
               }
             }
@@ -331,6 +392,7 @@ export function createComposerFileWorkspace(
                 : "refused",
             });
           }
+          return pending;
         });
       },
       async retry(file: DraftFile, policy: Allowed) {

@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { type ComponentProps, createRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import * as platform from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { rememberComposerText } from "../mattermost/composer-text-history.ts";
 import type {
@@ -34,9 +35,11 @@ import {
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import * as clipboard from "./read-clipboard-paste.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
+import * as composerTools from "./use-composer-tools.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -195,6 +198,104 @@ const field = () =>
   screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Написать сообщение…",
   });
+
+test.each([
+  "same draft",
+  "sent in another window",
+  "next draft already saved",
+  "refresh still reading",
+])(
+  "Enter waits for Linux paste and attaches only to the same draft: %s",
+  async (scenario) => {
+    const linux = vi
+      .spyOn(platform, "targetPlatform", "get")
+      .mockReturnValue("linux");
+    const read = vi.spyOn(clipboard, "readClipboardPaste");
+    const attach = vi.fn();
+    const realTools = composerTools.useComposerTools;
+    // jsdom cannot dispatch a trusted browser event. Keep the actual composer and clipboard path.
+    const tools = vi
+      .spyOn(composerTools, "useComposerTools")
+      .mockImplementation((props) => {
+        const current = realTools({ ...props, attach });
+        return {
+          ...current,
+          paste: (event) =>
+            current.paste({
+              ...event,
+              nativeEvent: { ...event.nativeEvent, isTrusted: true },
+              preventDefault: () => event.preventDefault(),
+            }),
+        };
+      });
+    try {
+      let finish!: (
+        value: Awaited<ReturnType<typeof clipboard.readClipboardPaste>>,
+      ) => void;
+      read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const { connection, rows } = storage();
+      rows.set("A/", { message: "Ready to send", revision: "1" });
+      const props = inputs(connection);
+      render(<DraftComposer {...props} online />);
+      const message = await field();
+      message.focus();
+      fireEvent.paste(message, { clipboardData: { types: [] } });
+      expect(read).toHaveBeenCalledOnce();
+      fireEvent.keyDown(message, { key: "Enter" });
+      expect(message.value).toBe("Ready to send");
+      expect(props.sendContext.route).not.toHaveBeenCalled();
+      const send = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Отправить сообщение",
+      });
+      expect(send.disabled).toBe(true);
+      const png = {
+        images: [new File(["png"], "photo.png", { type: "image/png" })],
+      };
+      if (scenario === "refresh still reading") {
+        let finishRead!: (draft: ComposerDraft) => void;
+        connection.readDraft.mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishRead = resolve;
+          }),
+        );
+        fireEvent(window, new Event("focus"));
+        await act(async () => finish(png));
+        expect(attach).not.toHaveBeenCalled();
+        expect(send.disabled).toBe(true);
+        await act(async () =>
+          finishRead({ message: "Next draft", revision: "later" }),
+        );
+      } else {
+        if (scenario !== "same draft") {
+          const nextMessage =
+            scenario === "next draft already saved" ? "Already saved" : "";
+          rows.set("A/", {
+            message: nextMessage,
+            revision: "another-window",
+            clearedBySubmission: !nextMessage,
+          });
+          fireEvent(window, new Event("focus"));
+          await waitFor(() => expect(message.value).toBe(nextMessage));
+          fireEvent.change(message, { target: { value: "Next draft" } });
+          await waitFor(() => expect(send.disabled).toBe(false));
+        }
+        await act(async () => finish(png));
+      }
+      expect(attach).toHaveBeenCalledTimes(scenario === "same draft" ? 1 : 0);
+      expect(send.disabled).toBe(false);
+      expect(connection.submitDraft).not.toHaveBeenCalled();
+    } finally {
+      tools.mockRestore();
+      read.mockRestore();
+      linux.mockRestore();
+    }
+  },
+);
 
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();

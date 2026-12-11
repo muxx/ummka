@@ -1,5 +1,5 @@
 import { marked } from "marked";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { hasComposerImagePaste } from "../build-platform.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import {
   fencedMarkdown,
@@ -10,15 +10,14 @@ import { publishedLinkTarget } from "./published-link-target.ts";
 
 /** Plain text and binary paste stay with the native editor. */
 export function composerPasteText(
-  data: Pick<DataTransfer, "getData" | "files">,
+  data: Pick<DataTransfer, "getData"> & { files: ArrayLike<File> },
   message: string,
   start: number,
   end: number,
 ): string | undefined {
   const plain = data.getData("text/plain");
   const url = plain.trim();
-  if (data.files.length && (!usesMacOSOverlay || !url)) return;
-  if (data.files.length && !url) return;
+  if (data.files.length && (!hasComposerImagePaste || !url)) return;
   if (
     start !== end &&
     /^https?:\/\/[^\s]+$/iu.test(url) &&

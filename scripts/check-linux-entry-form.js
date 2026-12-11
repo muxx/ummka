@@ -557,7 +557,15 @@ switch (ARGV[1]) {
         ["xdotool", ...args],
         Gio.SubprocessFlags.NONE,
       ).wait_check(null);
+    // Earlier installed checks leave a real saved draft in this same profile.
+    key("ctrl+a");
     run("type", "Keep this draft");
+    waitFor(
+      (node) =>
+        node === field &&
+        Atspi.Text.prototype.get_text.call(field, 0, -1) === "Keep this draft",
+      "the source text before dropping files",
+    );
     const other =
       thread &&
       waitFor(
@@ -716,6 +724,121 @@ switch (ARGV[1]) {
         GLib.unlink(path);
       GLib.rmdir(directory);
     }
+    break;
+  }
+  case "clipboard-edit":
+  case "clipboard":
+  case "clipboard-thread": {
+    const thread = ARGV[1] === "clipboard-thread";
+    if (thread) {
+      const open = waitFor(
+        (n) =>
+          n.get_role() === Atspi.Role.PUSH_BUTTON &&
+          n.get_name().startsWith("Open thread, 1 reply"),
+        "the test thread",
+      );
+      if (!open.do_action(0)) throw new Error("Cannot open the thread");
+    }
+    if (ARGV[1] === "clipboard-edit") attachmentCard("roadmap.pdf");
+    let field = waitFor(
+      (n) =>
+        n.get_name().startsWith(thread ? "Reply in thread" : "Message #") &&
+        n.get_state_set().contains(Atspi.StateType.EDITABLE),
+      "the receiving editor",
+    );
+    if (!field.grab_focus())
+      throw new Error("Cannot focus the active composer");
+    if (ARGV[1] === "clipboard-edit") {
+      key("Up");
+      field = waitFor(
+        (n) =>
+          n.get_name() === "Edit message" &&
+          n.get_state_set().contains(Atspi.StateType.FOCUSED),
+        "the edit field of our own post",
+      );
+      waitFor(
+        (n) =>
+          n.get_name() === "Attach a file" &&
+          n.get_state_set().contains(Atspi.StateType.ENABLED) &&
+          find(field.get_parent(), (item) => item === n),
+        "attachments in the edit form",
+      );
+      key("ctrl+a");
+    }
+    // The channel and the thread can each contain an image with the same name.
+    let composer = field.get_parent();
+    while (composer && !find(composer, (n) => n.get_name() === "Attach a file"))
+      composer = composer.get_parent();
+    if (!composer)
+      throw new Error("Cannot locate the active attachment controls");
+    Gio.Subprocess.new(
+      ["xdotool", "type", "Keep draft"],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    for (let n = 0; n < 5; n++) key("shift+Left");
+    const selectedDraft = () => {
+      const range = Atspi.Text.prototype.get_selection.call(field, 0);
+      return range?.start_offset === 5 && range.end_offset === 10;
+    };
+    waitFor(
+      (n) => n === field && selectedDraft(),
+      "the selected word before paste",
+    );
+    for (const mode of ["image", "html-image", "mixed"]) {
+      const launch = Gio.SubprocessLauncher.new(
+        Gio.SubprocessFlags.STDOUT_PIPE,
+      );
+      launch.setenv("UMMKA_TEST_CLIPBOARD", mode, true);
+      const source = launch.spawnv([
+        "/tmp/gtk-test",
+        "rest_ipc::draft_files::tests::clipboard_owner",
+        "--exact",
+        "--ignored",
+        "--nocapture",
+      ]);
+      try {
+        const ready = Gio.DataInputStream.new(source.get_stdout_pipe());
+        let line;
+        do {
+          [line] = ready.read_line_utf8(null);
+          if (line === null)
+            throw new Error("GTK clipboard owner exited before selection");
+        } while (line !== "Clipboard selection ready");
+        key("ctrl+v");
+        const imageCount = () => {
+          let count = 0;
+          find(composer, (n) => {
+            if (n.get_name() === "Remove image.png") count++;
+            return false;
+          });
+          return count;
+        };
+        if (mode !== "mixed") {
+          waitFor(
+            (n) => n === field && imageCount() === (mode === "image" ? 1 : 2),
+            "the pasted image in the attachment list",
+          );
+          if (
+            Atspi.Text.prototype.get_text.call(field, 0, -1) !== "Keep draft" ||
+            !selectedDraft()
+          )
+            throw new Error("Pasting the PNG changed the selected draft text");
+        } else {
+          waitFor(
+            (n) =>
+              n === field &&
+              Atspi.Text.prototype.get_text.call(n, 0, -1) === "Keep Caption",
+            "the pasted caption",
+          );
+          if (imageCount() !== 2)
+            throw new Error("Pasting the caption also added an image");
+        }
+      } finally {
+        source.force_exit();
+        source.wait(null);
+      }
+    }
+    if (ARGV[1] === "clipboard-edit") key("Escape");
     break;
   }
   case "queued-links": {

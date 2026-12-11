@@ -1,6 +1,6 @@
 import type { Tokens } from "marked";
 import { expect, test } from "vitest";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { hasComposerImagePaste } from "../build-platform.ts";
 import {
   composerTextHistory,
   rememberComposerText,
@@ -402,6 +402,6 @@ test("files accompanied by a URL keep the target platform's normal paste path", 
     ] as unknown as FileList,
   };
   expect(composerPasteText(data, "label", 0, 5)).toBe(
-    usesMacOSOverlay ? "[label](https://example.org)" : undefined,
+    hasComposerImagePaste ? "[label](https://example.org)" : undefined,
   );
 });

@@ -7941,6 +7941,57 @@ test.each([0, 10])(
   },
 );
 
+test("switching editors during native paste releases the unconfirmed image", async () => {
+  const receiver = new AbortController();
+  ipc
+    .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce(42)
+    .mockResolvedValueOnce({
+      files: [],
+      channelDenial: null,
+      availableSlots: 10,
+    })
+    .mockImplementationOnce(async () => {
+      receiver.abort();
+      return [{ kind: "added", file: { id: "pasted" } }];
+    })
+    .mockResolvedValueOnce(undefined);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  try {
+    const workspace = await account.openDraftFileWorkspace();
+    const channelId = "c".repeat(26);
+    const file = new File(["sample"], "sample.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => new ArrayBuffer(6),
+    });
+    await expect(
+      workspace.choose(
+        { channelId },
+        { kind: "allowed", maxFileBytes: "10000" },
+        { images: [file], signal: receiver.signal },
+      ),
+    ).rejects.toBe("cancelled");
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "remove_draft_file"),
+    ).toEqual([
+      [
+        "remove_draft_file",
+        {
+          rid: 27,
+          workspace: 42,
+          draft: { channelId, rootId: null },
+          file: "pasted",
+        },
+      ],
+    ]);
+  } finally {
+    await account.close();
+  }
+});
+
 test.each(["permission_denied", "cancelled"])(
   "a later paste refusal (%s) removes only images staged by that paste",
   async (reason) => {

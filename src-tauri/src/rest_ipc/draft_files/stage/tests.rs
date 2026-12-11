@@ -189,6 +189,48 @@ fn seed_collection(history: &mut AccountHistory) {
 }
 
 #[tokio::test]
+async fn clipboard_publication_uses_the_receiving_draft_revision() {
+    use super::super::{PasteReceiver, with_current_draft};
+    let fixture = Fixture::new().await;
+    let owner = fixture.owner();
+    let mut other = fixture.reopen().await;
+    let DraftSave::Saved(latest) = other
+        .save_draft(CHANNEL, None, None, "updated draft")
+        .unwrap()
+    else {
+        panic!("initial draft should save");
+    };
+    for (revision, current) in [(None, false), (latest.revision, true)] {
+        let result = with_current_draft(
+            &owner,
+            &fixture.sessions,
+            fixture.workspace,
+            fixture.draft.clone(),
+            Some(PasteReceiver {
+                revision: revision.clone(),
+            }),
+            |_, _, _, _, _| Ok(()),
+        )
+        .await;
+        let snapshot = crate::rest_ipc::draft_files::bridge::read_draft_files(
+            fixture.view().clone(),
+            fixture.rid,
+            fixture.workspace,
+            serde_json::from_value(serde_json::json!({"channelId": CHANNEL, "rootId": null}))
+                .unwrap(),
+            Some(PasteReceiver { revision }),
+        )
+        .await;
+        assert_eq!(snapshot.is_ok(), current);
+        if current {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(DraftFilesError::Cancelled)));
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_collection_combines_only_current_member_drafts_and_keeps_literal_text() {
     let fixture = Fixture::new().await;
     let mut history = fixture.reopen().await;
@@ -838,6 +880,7 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
             fixture.workspace,
             serde_json::from_value(serde_json::json!({"channelId": CHANNEL, "rootId": null}))
                 .unwrap(),
+            None,
         )
         .await
         .unwrap();

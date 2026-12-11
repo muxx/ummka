@@ -47,6 +47,11 @@ export async function openDraftEditor(
     error: null,
   };
   let editGeneration = 0;
+  let pendingInput = new AbortController();
+  function replaceDraft() {
+    pendingInput.abort();
+    pendingInput = new AbortController();
+  }
   const listeners = new Set<() => void>();
   // An IPC failure can hide a committed SQLite write. Only a subsequent device result settles it.
   let writeUnconfirmed = false;
@@ -95,6 +100,7 @@ export async function openDraftEditor(
       writeUnconfirmed = false;
       if (result.kind === "saved" && active?.kind === "write")
         active.savedDraft = result.draft;
+      if (result.kind === "conflict") replaceDraft();
       const conflict =
         result.kind === "conflict" && state.message !== result.draft.message;
       if (conflict) unschedule();
@@ -183,6 +189,8 @@ export async function openDraftEditor(
       }
       return;
     }
+    // A refresh can skip the cleared revision if another window has already typed again.
+    replaceDraft();
     unschedule();
     const conflict = !clean && latest.message !== state.message;
     publish({
@@ -364,6 +372,7 @@ export async function openDraftEditor(
             : await storage.submitDraft({ ...key, revision });
         if (result.kind === "unchanged") return result;
         if (result.kind === "offline") return result;
+        replaceDraft();
         const typed = state.message !== intended;
         const conflict =
           result.kind === "notStaged" &&
@@ -418,6 +427,22 @@ export async function openDraftEditor(
 
   return {
     location: key,
+    pendingInput: () => pendingInput.signal,
+    async attachImages(
+      choose: (revision: string | null) => Promise<boolean> | undefined,
+    ) {
+      const receiver = pendingInput.signal;
+      while (active) {
+        try {
+          await active.done;
+        } catch {
+          return;
+        }
+      }
+      if (receiver.aborted || state.conflict || state.submitting) return;
+      // Keystrokes remain editable. Autosave waits until native staging checks this revision.
+      await start("files", async () => choose(state.stored.revision));
+    },
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);

@@ -264,6 +264,7 @@ pub(crate) async fn read_draft_files<R: Runtime>(
     rid: ResourceId,
     workspace: ResourceId,
     draft: Draft,
+    receiver: Option<files::PasteReceiver>,
 ) -> Result<Snapshot, DraftFilesError> {
     let account = account(&webview, rid)?;
     let draft = draft.address()?;
@@ -272,6 +273,7 @@ pub(crate) async fn read_draft_files<R: Runtime>(
         &webview.state::<AccountSessions>(),
         workspace,
         draft,
+        receiver,
         |_, state, draft, _, slots| {
             Ok(Snapshot {
                 available_slots: slots,
@@ -302,6 +304,7 @@ pub(crate) async fn start_draft_file_upload<R: Runtime>(
     draft: Draft,
     file: Uuid,
     policy: Policy,
+    receiver: Option<files::PasteReceiver>,
 ) -> Result<FileSnapshot, DraftFilesError> {
     files::start_upload(
         &webview,
@@ -310,6 +313,7 @@ pub(crate) async fn start_draft_file_upload<R: Runtime>(
         draft.address()?,
         file,
         policy.native()?,
+        receiver,
     )
     .await
     .map(FileSnapshot::from)

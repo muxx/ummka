@@ -202,13 +202,14 @@ pub(super) fn confirm_workspace_upload(
 }
 
 /// Start an explicit attempt. The workspace owns it after this function returns.
-pub async fn start_upload<R: Runtime>(
+pub(crate) async fn start_upload<R: Runtime>(
     view: &Webview<R>,
     rid: ResourceId,
     workspace: ResourceId,
     draft: DraftAddress,
     file: Uuid,
     policy: UploadPolicy,
+    receiver: Option<super::PasteReceiver>,
 ) -> Result<DraftFile, DraftFilesError> {
     use tauri::Manager;
     let account = account(view, rid)?;
@@ -218,6 +219,7 @@ pub async fn start_upload<R: Runtime>(
         &view.state::<AccountSessions>(),
         workspace,
         draft,
+        receiver,
         move |owner, state, draft, _, _| start_file(owner, state, http, draft, file, policy),
     )
     .await

@@ -3,8 +3,8 @@ use crate::{
     device_document::picker,
     history::DraftMembership,
     rest_ipc::draft_files::{
-        AddResult, DraftFilesError, PreparedFile, UploadPolicy, account, prepare_files,
-        publish_files, with_current_draft,
+        AddResult, DraftFilesError, PasteReceiver, PreparedFile, UploadPolicy, account,
+        prepare_files, publish_files, with_current_draft,
     },
     sessions::AccountSessions,
 };
@@ -91,6 +91,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         workspace,
         draft,
         policy,
+        None,
         async |lifetime, max_size, slots| {
             if media.is_some() && slots == 0 {
                 return Ok(vec![Err(AddResult::Full)]);
@@ -114,7 +115,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     .await
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub(crate) async fn paste_draft_image<R: Runtime>(
     window: WebviewWindow<R>,
@@ -130,6 +131,7 @@ pub(crate) async fn paste_draft_image<R: Runtime>(
         workspace: ResourceId,
         draft: Draft,
         policy: Policy,
+        receiver: Option<PasteReceiver>,
         name: String,
         mime_type: String,
     }
@@ -165,6 +167,7 @@ pub(crate) async fn paste_draft_image<R: Runtime>(
         paste.workspace,
         paste.draft,
         paste.policy,
+        paste.receiver,
         async |lifetime, max_size, slots| {
             if bytes.len() as u64 > max_size {
                 return Ok(vec![Err(AddResult::TooLarge(info))]);
@@ -189,6 +192,7 @@ async fn select_files<R: Runtime>(
     workspace: ResourceId,
     draft: Draft,
     policy: Policy,
+    receiver: Option<PasteReceiver>,
     prepare: impl AsyncFnOnce(
         &tokio_util::sync::CancellationToken,
         u64,
@@ -209,6 +213,7 @@ async fn select_files<R: Runtime>(
         &sessions,
         workspace,
         draft.clone(),
+        None,
         |owner, state, draft, membership, slots| {
             if membership == DraftMembership::Departed {
                 return Err(DraftFilesError::Cancelled);
@@ -227,6 +232,7 @@ async fn select_files<R: Runtime>(
         &sessions,
         workspace,
         draft,
+        receiver,
         move |_, state, draft, membership, slots| match membership {
             DraftMembership::Active(revision)
                 if before == DraftMembership::Active(revision.clone()) =>

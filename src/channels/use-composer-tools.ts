@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { hasComposerImagePaste, targetPlatform } from "../build-platform.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { composerTextHistory } from "../mattermost/composer-text-history.ts";
@@ -27,6 +27,7 @@ import {
   unknownFormatting,
 } from "./composer-formatting-preferences.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
+import { readClipboardPaste } from "./read-clipboard-paste.ts";
 
 const noFormattingSubscription = () => () => {};
 
@@ -46,7 +47,10 @@ export function useComposerFormatting(formattingKey: FormattingBarContext) {
 }
 
 export function useComposerTools({
+  attach,
+  unreadable,
   field,
+  draft,
   message,
   change,
   emojiAccount,
@@ -58,7 +62,10 @@ export function useComposerTools({
   linkLabel,
   submit,
 }: {
+  attach: (images: File[], signal?: AbortSignal) => void | Promise<void>;
+  unreadable: () => void;
   field: RefObject<HTMLTextAreaElement | null>;
+  draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
@@ -79,6 +86,17 @@ export function useComposerTools({
     formattingBusy ||
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
+  const [clipboardReads, setClipboardReads] = useState(0);
+  const pasteLifetime = useRef(new AbortController());
+  useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    pasteLifetime.current = lifetime;
+    return () => lifetime.abort();
+  }, []);
+  const pasteHandlers = useRef({ attach, unreadable });
+  useLayoutEffect(() => {
+    pasteHandlers.current = { attach, unreadable };
+  }, [attach, unreadable]);
   const history = useRef<{ rows: readonly string[]; index: number } | null>(
     null,
   );
@@ -230,21 +248,121 @@ export function useComposerTools({
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
   }
-  function paste(
-    event: ClipboardEvent<HTMLTextAreaElement>,
-    attach?: (images: File[]) => void,
-  ) {
+  function beginPasteRead(input: HTMLTextAreaElement) {
+    const receiver = input.closest<HTMLElement>("form, .draft-wrap") ?? input;
+    const read = new AbortController();
+    const signals = [read.signal, pasteLifetime.current.signal];
+    if (draft) signals.push(draft.pendingInput());
+    const signal = AbortSignal.any(signals);
+    receiver.addEventListener(
+      "focusout",
+      (event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !receiver.contains(next)) read.abort();
+      },
+      { signal },
+    );
+    setClipboardReads((count) => count + 1);
+    signal.addEventListener(
+      "abort",
+      () => setClipboardReads((count) => count - 1),
+      { once: true },
+    );
+    const current = () =>
+      !signal.aborted &&
+      field.current === input &&
+      receiver.contains(document.activeElement) &&
+      !input.disabled &&
+      !input.readOnly;
+    return { read, signal, current };
+  }
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     if (disabled || preview || plainPaste.current || event.defaultPrevented)
       return;
     const input = event.currentTarget;
     if (input.readOnly || input.disabled) return;
-    if (usesMacOSOverlay && !event.clipboardData.getData("text/plain").trim()) {
+    if (
+      targetPlatform === "linux" &&
+      event.nativeEvent.isTrusted &&
+      (event.clipboardData.types.length === 0 ||
+        (!event.clipboardData.getData("text/plain") &&
+          !Array.from(event.clipboardData.files).some((file) =>
+            file.type.startsWith("image/"),
+          )))
+    ) {
+      if (event.clipboardData.types.includes("text/html")) {
+        const table = composerPasteText(
+          event.clipboardData,
+          input.value,
+          input.selectionStart,
+          input.selectionEnd,
+        );
+        if (table !== undefined) {
+          if (document.execCommand("insertText", false, table))
+            event.preventDefault();
+          return;
+        }
+      }
+      // WebKitGTK exposes image clipboard items during the user's paste command.
+      // Its textarea event can be empty even when the clipboard also contains text.
+      event.preventDefault();
+      const original = input.value;
+      const [start, end] = readSelection(input);
+      const { read, signal, current } = beginPasteRead(input);
+      void readClipboardPaste()
+        .then(
+          async (data) => {
+            if (!current()) return;
+            if (draft) {
+              // Join any focus refresh or queued write before delivering to the saved draft.
+              try {
+                await draft.refresh();
+              } catch {
+                // The editor already displays the storage error.
+                return;
+              }
+              if (!current()) return;
+            }
+            if (data.images) {
+              await pasteHandlers.current.attach(data.images, signal);
+            } else if (
+              document.activeElement === input &&
+              input.value === original &&
+              input.selectionStart === start &&
+              input.selectionEnd === end
+            ) {
+              const value =
+                composerPasteText(data, original, start, end) ??
+                data.getData("text/plain");
+              if (value) document.execCommand("insertText", false, value);
+            }
+          },
+          () => {
+            if (current()) pasteHandlers.current.unreadable();
+          },
+        )
+        .finally(() => read.abort());
+      return;
+    }
+    if (
+      hasComposerImagePaste &&
+      !event.clipboardData.getData("text/plain").trim()
+    ) {
       const images = Array.from(event.clipboardData.files).filter((file) =>
         file.type.startsWith("image/"),
       );
       if (images.length) {
         event.preventDefault();
-        attach?.(images);
+        const { read, signal } = beginPasteRead(input);
+        void (async () => {
+          try {
+            await attach(images, signal);
+          } catch {
+            unreadable();
+          } finally {
+            read.abort();
+          }
+        })();
         return;
       }
     }
@@ -346,6 +464,7 @@ export function useComposerTools({
     }
   }
   return {
+    readingPaste: clipboardReads > 0,
     paste,
     endPlainPaste: () => {
       plainPaste.current = false;

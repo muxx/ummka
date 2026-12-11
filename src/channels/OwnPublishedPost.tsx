@@ -228,7 +228,12 @@ export function OwnPostInlineEditor({
       : upload.kind === "unknown"
         ? fileText.policy
         : fileText.unavailable;
-  if (pasteError && pasteError !== pasteBlock) setPasteError("");
+  if (
+    pasteError &&
+    pasteError !== pasteBlock &&
+    pasteError !== fileText.badSource
+  )
+    setPasteError("");
 
   const { focus, post } = form;
   const { takeEditFocus } = actions;
@@ -274,8 +279,8 @@ export function OwnPostInlineEditor({
     return () => window.removeEventListener("focus", focused);
   }, [files]);
   const limit = composerLimit(actions.maxPostSize);
-  function submit(text = message) {
-    if (locking || blockedByFiles) return;
+  function submit(text = message): void {
+    if (locking || blockedByFiles || tools.readingPaste) return;
     if (text.length > limit) {
       if (text !== message) changeMessage(text, message);
       return;
@@ -318,6 +323,13 @@ export function OwnPostInlineEditor({
     ),
   ];
   const tools = useComposerTools({
+    attach: async (images, signal) => {
+      if (files && upload.kind === "allowed" && canPasteImage) {
+        setPasteError("");
+        await files.choose(upload, { images, signal });
+      } else setPasteError(pasteBlock);
+    },
+    unreadable: () => setPasteError(fileText.badSource),
     field,
     message,
     change: changeMessage,
@@ -446,14 +458,7 @@ export function OwnPostInlineEditor({
         ref={field}
         hidden={previewing}
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
-        onPaste={(event) =>
-          tools.paste(event, (images) => {
-            if (files && upload.kind === "allowed" && canPasteImage) {
-              setPasteError("");
-              void files.choose(upload, { images });
-            } else setPasteError(pasteBlock);
-          })
-        }
+        onPaste={tools.paste}
         onKeyUp={tools.endPlainPaste}
         onBlurCapture={tools.endPlainPaste}
         value={message}
@@ -675,7 +680,9 @@ export function OwnPostInlineEditor({
             type="submit"
             className="own-post-primary"
             disabled={message.length > limit}
-            aria-disabled={locking || blockedByFiles || undefined}
+            aria-disabled={
+              locking || blockedByFiles || tools.readingPaste || undefined
+            }
             aria-describedby={held ? description : undefined}
           >
             {conflict ? text.saveMine : text.save}
