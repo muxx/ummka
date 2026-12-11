@@ -452,10 +452,14 @@ switch (ARGV[1]) {
         Gio.SubprocessFlags.NONE,
       ).wait_check(null);
     hover();
-    control(Atspi.Role.PUSH_BUTTON, "Play").do_action(0);
+    if (!control(Atspi.Role.PUSH_BUTTON, "Play").do_action(0))
+      throw new Error("Cannot start the movie");
     frame(1);
     hover();
-    control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0);
+    if (!control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0))
+      throw new Error("Cannot pause the movie");
+    control(Atspi.Role.PUSH_BUTTON, "Play");
+    frame(1);
     const timeline = waitFor(
       (node) =>
         node.get_role() === Atspi.Role.SLIDER &&
@@ -474,6 +478,7 @@ switch (ARGV[1]) {
       Gio.SubprocessFlags.NONE,
     ).wait_check(null);
     frame(2);
+    control(Atspi.Role.PUSH_BUTTON, "Play");
     control(Atspi.Role.PUSH_BUTTON, "Next file").do_action(0);
     control(Atspi.Role.PUSH_BUTTON, "Previous file").do_action(0);
     control(Atspi.Role.COMBO_BOX, "Playback speed");

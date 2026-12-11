@@ -1074,6 +1074,93 @@ async fn linux_video_streams_a_cached_movie_and_seeks_across_block_boundaries() 
     .unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn playback_shutdown_releases_the_port_and_pending_transfer() {
+    use crate::rest::video::BLOCK;
+    enum End {
+        Close,
+        SignOut,
+        RemoveAttachment,
+    }
+    async fn reply_block(socket: &mut Transfer, start: u64) {
+        let last = start + BLOCK - 1;
+        let size = 2 * BLOCK;
+        let header = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{last}/{size}\r\nContent-Length: {BLOCK}\r\nConnection: close\r\n\r\n"
+        );
+        socket.write_all(header.as_bytes()).await.unwrap();
+        socket.write_all(&vec![1; BLOCK as usize]).await.unwrap();
+        socket.shutdown().await.unwrap();
+    }
+    for end in [End::Close, End::SignOut, End::RemoveAttachment] {
+        let (f, server) = network_fixture().await;
+        let op = f.operation();
+        f.store_post(1, None, json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"clip.mp4","mimeType":"video/mp4"}]})).await;
+        let file = serde_json::from_value(
+            json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":true}),
+        )
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let path = format!("files/{FILE}");
+            let (grant, ()) = tokio::join!(
+                video::open_message_video(f.view(), f.rid, op, file),
+                async { reply_block(&mut server.request(&path).await, 0).await }
+            );
+            let url = reqwest::Url::parse(&grant.unwrap().url).unwrap();
+            let addr = (std::net::Ipv4Addr::LOCALHOST, url.port().unwrap());
+            let player = reqwest::Client::builder().no_proxy().build().unwrap();
+            let mut playback = player
+                .get(url)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let mut received = 0;
+            while received < BLOCK {
+                received += playback.chunk().await.unwrap().unwrap().len() as u64;
+            }
+            assert_eq!(received, BLOCK);
+            let mut pending = server.request(&path).await;
+            match end {
+                End::Close => {
+                    close_message_media(f.view(), f.rid, op).unwrap();
+                }
+                End::SignOut => {
+                    let owner = session(&f.view(), f.rid).unwrap();
+                    let account = owner.http.account().unwrap();
+                    f.window
+                        .state::<AccountSessions>()
+                        .forget(account.installation(), USER)
+                        .await
+                        .unwrap();
+                }
+                End::RemoveAttachment => {
+                    f.observe_post(2, false).await;
+                    reply_block(&mut pending, BLOCK).await;
+                }
+            }
+            assert!(
+                playback.chunk().await.is_err(),
+                "unfinished movie must end with an interrupted body"
+            );
+            // Binding the same address proves the listener is gone without accessing a retired URL.
+            loop {
+                match TcpListener::bind(addr).await {
+                    Ok(_) => break,
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                        tokio::time::sleep(Duration::from_millis(10)).await
+                    }
+                    Err(error) => panic!("cannot check the released port: {error}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn whole_video_response_reports_range_failure_without_reading_the_body() {
     let (f, server) = network_fixture().await;

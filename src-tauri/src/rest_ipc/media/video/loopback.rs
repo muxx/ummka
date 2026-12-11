@@ -96,6 +96,17 @@ impl Player {
             && !self.video().lifetime.is_cancelled()
     }
 
+    async fn read(&self, start: u64, end: u64, head: bool) -> Result<Vec<u8>, S> {
+        let bytes = self
+            .video()
+            .read_bytes(&self.owner, &self.accounts, start, end, head)
+            .await;
+        if matches!(bytes, Err(S::FORBIDDEN)) {
+            self.video().lifetime.cancel();
+        }
+        bytes
+    }
+
     async fn respond(
         self: Arc<Self>,
         request: Request<Incoming>,
@@ -137,9 +148,7 @@ impl Player {
         };
         // A regular GET may cover the whole movie. Feed GStreamer one bounded read at a time.
         let first_end = end.min(start.saturating_add(super::BLOCK - 1));
-        let first = video
-            .read_bytes(&self.owner, &self.accounts, start, first_end, head)
-            .await?;
+        let first = self.read(start, first_end, head).await?;
         if !self.live() {
             return Err(S::FORBIDDEN);
         }
@@ -156,8 +165,7 @@ impl Player {
                         } else if cursor <= end {
                             let last = end.min(cursor.saturating_add(super::BLOCK - 1));
                             let bytes = player
-                                .video()
-                                .read_bytes(&player.owner, &player.accounts, cursor, last, false)
+                                .read(cursor, last, false)
                                 .await
                                 .map_err(|status| io::Error::other(status.to_string()))?;
                             (bytes, last + 1)
