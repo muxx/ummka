@@ -147,6 +147,8 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
             .await,
         Err(FileTransferError::UnexpectedStatus(206))
     ));
+    let observed = owner.http.observe_file_image(&id("e")).unwrap();
+    let unrelated = owner.http.observe_file_image(&id("a")).unwrap();
     let Err(FileTransferError::Server {
         error,
         history_limited: true,
@@ -158,6 +160,16 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
         panic!("expected a public retention error")
     };
     assert_eq!(error.status_code, 403);
+    assert!(
+        observed
+            .hold_response(&mut tauri::http::Response::new(()))
+            .is_none()
+    );
+    assert!(
+        unrelated
+            .hold_response(&mut tauri::http::Response::new(()))
+            .is_some()
+    );
     assert_eq!(error.id.as_deref(), Some("fixture.retention"));
     assert_eq!(error.message, None);
     assert_eq!(error.request_id.as_deref(), Some("file-403"));

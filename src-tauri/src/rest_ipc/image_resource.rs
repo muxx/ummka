@@ -256,6 +256,12 @@ pub(crate) fn serve<R: Runtime>(
         .inner()
         .clone();
     tauri::async_runtime::spawn(async move {
+        let file = match &grant.content {
+            Content::Raster(Raster::Attachment(request)) => {
+                owner.http.observe_file_image(&request.file_id)
+            }
+            _ => None,
+        };
         let request = grant.lifetime.child_token();
         let work = async {
             match &grant.content {
@@ -280,9 +286,18 @@ pub(crate) fn serve<R: Runtime>(
             picture.map(|_| <[u8; 32]>::from(Sha256::digest(response.body())))
         });
         let deliver = move || {
+            let mut response = response;
+            let handoff = match (&file, &mut response) {
+                (Some(file), Ok((response, _))) => file.hold_response(response),
+                _ => None,
+            };
+            let withdrawn = file.is_some() && response.is_ok() && handoff.is_none();
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
-            let response = if generation.is_none() || live.is_err() || grant.lifetime.is_cancelled()
+            let response = if withdrawn
+                || generation.is_none()
+                || live.is_err()
+                || grant.lifetime.is_cancelled()
             {
                 Err(StatusCode::FORBIDDEN)
             } else {
@@ -299,14 +314,16 @@ pub(crate) fn serve<R: Runtime>(
                 Err(status) => failure(status),
             };
             responder.respond(response);
+            // WKWebView consumes the response head before passing its bytes to the task.
+            drop(handoff);
             drop(live);
             drop(generation);
         };
-        // WKWebView may synchronously enter the main thread during handoff.
-        // Acquire the session lock there, so revocation cannot block that handoff.
-        #[cfg(target_os = "macos")]
+        // WKWebView and WebKitGTK finish the native response on the window thread.
+        // Hold the file and session guards there until the response is handed off.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let _ = app.run_on_main_thread(deliver);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         deliver();
     });
 }
