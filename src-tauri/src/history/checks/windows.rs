@@ -2836,6 +2836,7 @@ fn existing_window_coverage_starts_at_its_oldest_saved_post() -> Result<(), Hist
     Ok(())
 }
 
+#[cfg(test)]
 fn signed_thread_page(
     ids: &[(&str, i64)],
     direction: &str,
