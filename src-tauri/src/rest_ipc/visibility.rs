@@ -1,6 +1,6 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{VisibilityObservation, VisibilityReservation, VisibilityVersion, VisibilityWrite},
+    history::{FileReservation, VisibilityObservation, VisibilityVersion, VisibilityWrite},
     rest::TransportError,
     sessions::AccountSessions,
 };
@@ -9,7 +9,7 @@ use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
 struct ReservedWrite {
-    _file: VisibilityReservation,
+    _file: FileReservation,
     team: String,
     channel: String,
     marker: String,

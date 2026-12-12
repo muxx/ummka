@@ -1,7 +1,7 @@
 use super::{DraftAddress, DraftFilesError, EntryState, Session, account, with_workspace};
 use crate::{
     history::{
-        HistoryError, draft_membership,
+        FileReservation, HistoryError, draft_membership,
         schedule_attempt::{
             ScheduleAttempt, ScheduleConfirmation, ScheduleReceipt, ScheduleReservation,
             ScheduleSource, ScheduleVerification,
@@ -11,7 +11,7 @@ use crate::{
     sessions::AccountSessions,
 };
 use serde::Deserialize;
-use std::{fs::File, sync::Arc};
+use std::sync::Arc;
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -29,7 +29,7 @@ pub(crate) struct ScheduleRequest {
 }
 
 struct ScheduleDispatch {
-    _file: File,
+    _file: FileReservation,
     released: CancellationToken,
 }
 

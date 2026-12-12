@@ -12,8 +12,8 @@ use std::{
 pub(crate) mod checks;
 
 mod visibility;
+pub(crate) use visibility::VisibilityWrite;
 pub use visibility::{ConversationVisibility, VisibilityObservation, VisibilityVersion};
-pub(crate) use visibility::{VisibilityReservation, VisibilityWrite};
 mod attachments;
 pub(crate) use attachments::text_document;
 pub(crate) use attachments::{AttachmentFormat, VideoType};
@@ -28,6 +28,7 @@ pub(crate) use composer_preferences::{
 };
 mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};
+pub(crate) use file_reservation::FileReservation;
 mod departure;
 pub use departure::ChannelMembershipUpdate;
 mod directory;

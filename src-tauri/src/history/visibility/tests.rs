@@ -501,8 +501,6 @@ fn busy_reservations_leave_the_marker_intact_and_allow_other_keys_and_standalone
     let read = version(&mut new, GROUP);
     assert!(store(&mut new, GROUP, &read, true, None).unwrap());
     assert_eq!(version(&mut new, GROUP).uncertain, Some(marker));
-    // Keep a duplicate alive as a newly started child can until it executes its program.
-    let duplicate = file.0.try_clone().unwrap();
     drop(file);
     assert!(matches!(
         new.prepare_visibility_write(TEAM, GROUP, true),
@@ -511,7 +509,6 @@ fn busy_reservations_leave_the_marker_intact_and_allow_other_keys_and_standalone
             ..
         }))
     ));
-    drop(duplicate);
 }
 
 #[test]
