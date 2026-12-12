@@ -410,6 +410,7 @@ impl<'a> OriginalCache<'a> {
     }
 
     /// Final export publication reuses this opened history and its account generation.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn into_history(self) -> Arc<Mutex<AccountHistory>> {
         self.history
     }
