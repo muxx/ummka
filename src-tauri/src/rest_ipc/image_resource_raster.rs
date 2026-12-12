@@ -124,10 +124,31 @@ pub(super) struct PictureInfo {
     pub(super) original_digest: [u8; 32],
 }
 
-fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ImageFailure {
+    Status(StatusCode),
+    Withdrawn,
+}
+
+impl From<StatusCode> for ImageFailure {
+    fn from(status: StatusCode) -> Self {
+        Self::Status(status)
+    }
+}
+
+impl ImageFailure {
+    pub(super) fn status(self) -> StatusCode {
+        match self {
+            Self::Status(status) => status,
+            Self::Withdrawn => StatusCode::GONE,
+        }
+    }
+}
+
+fn attachment_status(error: image_pixels::ImageError) -> ImageFailure {
     use StatusCode as S;
     use image_pixels::ImageError as E;
-    match error {
+    let status = match error {
         E::Server { error, .. } => S::from_u16(error.status_code)
             .ok()
             .filter(|status| status.is_client_error() || status.is_server_error())
@@ -138,10 +159,11 @@ fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
         E::Storage => S::INTERNAL_SERVER_ERROR,
         E::Busy => S::SERVICE_UNAVAILABLE,
         E::Transport { .. } | E::UnexpectedStatus { .. } => S::BAD_GATEWAY,
-        E::Closed => S::GONE,
+        E::Closed => return ImageFailure::Withdrawn,
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-        E::Cancelled | E::Superseded | E::Unavailable => S::GONE,
-    }
+        E::Cancelled | E::Superseded | E::Unavailable => return ImageFailure::Withdrawn,
+    };
+    status.into()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
@@ -183,8 +205,10 @@ impl Raster {
         http: &RestConnection,
         sessions: &AccountSessions,
         cancel: &CancellationToken,
-    ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
+    ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), ImageFailure> {
         use StatusCode as S;
+        let mut attachment = None;
+        let mut delivery = None;
         let (width, height, pixels, info) = match self {
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Draft(source, preview) => {
@@ -200,12 +224,21 @@ impl Raster {
                 (frame.0, frame.1, frame.2, None)
             }
             Self::Attachment(request) => {
-                let mut bytes = image_pixels::representation(app, http, sessions, request, cancel)
+                let image_pixels::AttachmentPixels {
+                    mut bytes,
+                    read,
+                    delivery: handoff,
+                } = image_pixels::representation(app, http, sessions, request, cancel)
                     .await
                     .map_err(attachment_status)?;
+                delivery = handoff;
                 if bytes.is_empty() {
-                    return Err(S::NO_CONTENT);
+                    read.confirm()
+                        .await
+                        .map_err(|error| attachment_status(error.into()))?;
+                    return Err(S::NO_CONTENT.into());
                 }
+                attachment = Some(read);
                 let header = bytes.get(..8).ok_or(S::UNPROCESSABLE_ENTITY)?;
                 let w = u32::from_le_bytes(header[..4].try_into().unwrap());
                 let h = u32::from_le_bytes(header[4..].try_into().unwrap());
@@ -241,28 +274,25 @@ impl Raster {
         let png = tauri::async_runtime::spawn_blocking(move || encode_png(width, height, &pixels))
             .await
             .map_err(|_| S::INTERNAL_SERVER_ERROR)??;
-        // Ownership may change while the validated pixels are being encoded.
-        match self {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-            Self::Draft(..) => (),
-            Self::Attachment(_) => http
-                .original_cache(sessions)
+        if let Some(read) = attachment {
+            read.confirm()
                 .await
-                .map_err(|error| attachment_status(error.into()))?
-                .check_current_owner()
-                .await
-                .map_err(|error| attachment_status(error.into()))?,
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
-            Self::Card {
-                observation, place, ..
-            } => {
-                observation
-                    .select(&[*place])
-                    .await
-                    .map_err(|error| card_image_status(error.into()))?;
-            }
+                .map_err(|error| attachment_status(error.into()))?;
         }
-        let response = Response::builder();
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+        if let Self::Card {
+            observation, place, ..
+        } = self
+        {
+            observation
+                .select(&[*place])
+                .await
+                .map_err(|error| card_image_status(error.into()))?;
+        }
+        let mut response = Response::builder();
+        if let Some(delivery) = delivery {
+            response = response.extension(delivery);
+        }
         // The native fixture samples the returned PNG in a canvas.
         #[cfg(feature = "webview-check")]
         let response = response.header("Access-Control-Allow-Origin", "*");
@@ -323,6 +353,28 @@ mod tests {
         ] {
             assert_eq!(card_image_status(error.into()), expected);
         }
+    }
+
+    #[test]
+    fn upstream_gone_is_a_terminal_response() {
+        use super::{ImageFailure, StatusCode, attachment_status, image_pixels};
+        let server = image_pixels::ImageError::Server {
+            error: crate::app_error::PublicError {
+                status_code: 410,
+                id: None,
+                message: None,
+                request_id: None,
+            },
+            history_limited: false,
+        };
+        assert_eq!(
+            attachment_status(server),
+            ImageFailure::Status(StatusCode::GONE)
+        );
+        assert_eq!(
+            attachment_status(image_pixels::ImageError::Closed),
+            ImageFailure::Withdrawn
+        );
     }
 
     #[test]

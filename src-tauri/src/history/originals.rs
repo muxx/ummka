@@ -88,6 +88,10 @@ impl OriginalLocations {
             .join(hex(&Sha256::digest(id.as_bytes())))
     }
 
+    fn writer_name(generation: &[u8; 16], key: &str) -> String {
+        format!("{}-{}", hex(generation), hex(key.as_bytes()))
+    }
+
     fn ready(&self, key: &str) -> PathBuf {
         // Mattermost IDs can differ only in case, including on a case-insensitive filesystem.
         self.cache.join("ready").join(hex(key.as_bytes()))
@@ -136,6 +140,18 @@ fn cached(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+// Older caches may have published an empty image rendition. A zero-byte original is valid.
+fn ready_file(key: &str, path: &Path) -> io::Result<Option<File>> {
+    let file = cached(path)?;
+    if (key.starts_with("thumbnail:") || key.starts_with("preview:"))
+        && let Some(file) = &file
+        && file.metadata()?.len() == 0
+    {
+        return Ok(None);
+    }
+    Ok(file)
+}
+
 pub(crate) struct OriginalAttempt {
     _guard: File,
     lock: PathBuf,
@@ -171,7 +187,31 @@ impl AccountHistory {
 
     // Originals use the plain File ID. Representations use a disjoint key from the same cache.
     pub(crate) fn open_original(&mut self, key: &str) -> Result<Option<File>, OriginalError> {
-        self.with_originals(|paths, _| Ok(cached(&paths.ready(key))?))
+        self.with_originals(|paths, _| Ok(ready_file(key, &paths.ready(key))?))
+    }
+
+    pub(crate) fn withdraw_representations(
+        &mut self,
+        keys: &[String],
+    ) -> Result<(), OriginalError> {
+        self.with_originals(|paths, generation| {
+            for key in keys {
+                let pending = paths
+                    .cache
+                    .join("pending")
+                    .join(OriginalLocations::writer_name(generation, key));
+                // Publication renames this exact partial under the same owner guard.
+                // Keep its reservation until the writer drops the open descriptor.
+                for path in [pending, paths.ready(key)] {
+                    if let Err(error) = fs::remove_file(path)
+                        && error.kind() != ErrorKind::NotFound
+                    {
+                        return Err(error.into());
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Inspect current ready bytes under the same owner guard as a native reader.
@@ -183,7 +223,6 @@ impl AccountHistory {
         }
     }
 
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn if_current_original<T>(
         &mut self,
         id: &str,
@@ -209,7 +248,6 @@ impl AccountHistory {
         )
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn guard_export<T>(
         &mut self,
         id: &str,
@@ -217,7 +255,6 @@ impl AccountHistory {
         allowed: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<bool>,
         publish: impl FnOnce() -> T,
     ) -> Result<Option<T>, HistoryError> {
-        use std::os::unix::fs::MetadataExt;
         let path = self.originals.ready(id);
         let mut publication = None;
         let checked = self.database.access(
@@ -231,9 +268,13 @@ impl AccountHistory {
                     let Some(current) = cached(&path).map_err(|_| HistoryError::Storage)? else {
                         return Ok(());
                     };
-                    let old = held.metadata().map_err(|_| HistoryError::Storage)?;
-                    let now = current.metadata().map_err(|_| HistoryError::Storage)?;
-                    if (old.dev(), old.ino()) != (now.dev(), now.ino()) {
+                    let old = held
+                        .try_clone()
+                        .and_then(same_file::Handle::from_file)
+                        .map_err(|_| HistoryError::Storage)?;
+                    let now =
+                        same_file::Handle::from_file(current).map_err(|_| HistoryError::Storage)?;
+                    if old != now {
                         return Ok(());
                     }
                 }
@@ -249,18 +290,29 @@ impl AccountHistory {
     }
 
     // Simulate OS eviction without exposing private cache paths over IPC.
-    #[cfg(all(
-        feature = "webview-check",
-        any(target_os = "android", target_os = "macos")
+    #[cfg(any(
+        test,
+        all(
+            feature = "webview-check",
+            any(target_os = "android", target_os = "macos")
+        )
     ))]
     pub(crate) fn evict_original_for_check(&mut self, id: &str) -> Result<(), OriginalError> {
         self.with_originals(|paths, _| Ok(fs::remove_file(paths.ready(id))?))
     }
 
     pub(crate) fn start_original(&mut self, key: &str) -> Result<OriginalStart, OriginalError> {
+        self.stage_representation(key, false)
+    }
+
+    pub(crate) fn stage_representation(
+        &mut self,
+        key: &str,
+        replace: bool,
+    ) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(key);
-            if let Some(file) = cached(&ready)? {
+            if !replace && let Some(file) = ready_file(key, &ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
             // Only an original's next publication can invalidate its old viewer URL.
@@ -275,7 +327,7 @@ impl AccountHistory {
             directory(&pending)?;
             directory(&paths.cache.join("ready"))?;
             directory(&paths.locks)?;
-            let name = format!("{}-{}", hex(generation), hex(key.as_bytes()));
+            let name = OriginalLocations::writer_name(generation, key);
             let lock = paths.locks.join(&name);
             let guard = private_file().create(true).truncate(false).open(&lock)?;
             reserve_named(&guard, &lock)?;
@@ -350,14 +402,14 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn publish_original(
+    pub(crate) fn publish_original<G>(
         &mut self,
         attempt: OriginalAttempt,
-        check_active: impl FnOnce() -> Result<(), OriginalError>,
+        check_active: impl FnOnce() -> Result<G, OriginalError>,
     ) -> Result<File, OriginalError> {
         self.with_originals(|_, _| {
             let file = File::open(&attempt.partial)?;
-            check_active()?;
+            let _guard = check_active()?;
             fs::rename(&attempt.partial, &attempt.ready)?;
             Ok(file)
         })

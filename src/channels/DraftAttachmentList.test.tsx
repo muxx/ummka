@@ -7,11 +7,16 @@ import {
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
   ImageAddress,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
+import {
+  pictureFormats,
+  standardPictureFormats,
+} from "../mattermost/picture-formats.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
 import "./workspace-dom.test-utils.ts";
@@ -20,6 +25,22 @@ import {
   AttachmentWindow,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
+
+import { canShowPicture } from "./post-attachment-cards.ts";
+
+test.each(["avif", "bmp", "tiff"])(
+  "a local %s uses the native reader only where supported, while a server rendition is available everywhere",
+  (extension) => {
+    const host = {
+      canReadImagePreviews: true,
+      draftImageFormats: standardPictureFormats,
+      canInferPublishedImagePreview: false,
+    };
+    const file = { id: "local", name: `photo.${extension}` };
+    expect(canShowPicture(file, host, true)).toBe(false);
+    expect(canShowPicture({ ...file, hasPreviewImage: true }, host)).toBe(true);
+  },
+);
 
 test("taking a selected image out of a composer retires the native reader before its thumbnail resolves", async () => {
   let see: (() => void) | undefined;
@@ -149,7 +170,8 @@ test("a draft photo keeps its selected-file image grant when connectivity change
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: false,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
     openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
@@ -201,7 +223,8 @@ test("removing the pending draft preview returns Back to the composer", async ()
     readPostFiles: vi.fn(),
     readMessageDocument: vi.fn(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
@@ -233,7 +256,8 @@ test.each(["selected", "ready"] as const)(
     const acquire = vi.fn();
     const connection = {
       canReadImagePreviews: true,
-      canReadImageOriginals: false,
+      draftImageFormats: [],
+      canInferPublishedImagePreview: false,
       canReadPdf: true,
       readPostFiles: vi.fn(),
       openCachedPdf: vi.fn(),
@@ -253,6 +277,222 @@ test.each(["selected", "ready"] as const)(
   },
 );
 
+test("a confirmed upload uses its server thumbnail under the published-file rules", async () => {
+  const local: DraftFile = {
+    id: "local-key",
+    workspace: 9,
+    document: { name: "photo", mimeType: null, size: "20" },
+    upload: { kind: "processing", bytesRead: "20" },
+  };
+  const id = "f".repeat(26);
+  const remote = {
+    kind: "ready" as const,
+    id,
+    name: "photo",
+    size: "20",
+    mimeType: "image/jpeg",
+    width: 24,
+    height: 48,
+    hasPreviewImage: true,
+  };
+  const address = {
+    url: "ummka-image://localhost/server",
+    result: async () => null,
+  };
+  const acquire = vi.fn().mockResolvedValue(address);
+  const connection = {
+    canReadImagePreviews: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: false,
+    canReadPdf: true,
+    readPostFiles: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({ file: remote, postId: null }),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    openDraftPreview: vi.fn(),
+    imageSources: { acquire, peek: () => address },
+    lifetime: new AbortController().signal,
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={local} />,
+  );
+  const tile = within(view.container)
+    .getByRole("button", { name: "photo" })
+    .closest("li");
+  expect(tile?.hasAttribute("data-thumbnail")).toBe(false);
+  view.rerender(
+    <DraftPreviewFixture
+      connection={connection}
+      file={{ ...local, upload: remote }}
+    />,
+  );
+  expect(tile?.hasAttribute("data-thumbnail")).toBe(true);
+  await waitFor(() =>
+    expect(acquire).toHaveBeenCalledWith(
+      {
+        kind: "attachment",
+        request: {
+          fileId: id,
+          variant: "thumbnail",
+          access: "obtain",
+          maxWidth: 128,
+          maxHeight: 128,
+        },
+      },
+      expect.any(AbortSignal),
+    ),
+  );
+  view.rerender(
+    <DraftPreviewFixture
+      online={false}
+      connection={connection}
+      file={{ ...local, upload: remote }}
+    />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: remote.name }),
+  );
+  await waitFor(() =>
+    expect(acquire).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "attachment",
+        request: expect.objectContaining({
+          fileId: id,
+          variant: "preview",
+          access: "cache",
+        }),
+      }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  const readyFile = { ...local, upload: remote };
+  const display = (online: boolean) => (
+    <DraftPreviewFixture
+      online={online}
+      connection={connection}
+      file={readyFile}
+    />
+  );
+  // Native selection may already resolve to a server ID while the composer
+  // is still showing its processing state.
+  connection.openDraftPreview.mockResolvedValue({ id });
+  view.rerender(<DraftPreviewFixture connection={connection} file={local} />);
+  const openReady = () =>
+    fireEvent.click(
+      within(view.container).getByRole("button", { name: remote.name }),
+    );
+  connection.readChannelFile.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: local.document.name }),
+  );
+  await within(document.body).findByText("You don’t have access to this file.");
+  view.rerender(display(true));
+  await waitFor(() => expect(tile?.hasAttribute("data-thumbnail")).toBe(false));
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  view.rerender(display(false));
+  acquire.mockClear();
+  openReady();
+  expect(
+    await within(document.body).findByText(
+      "You don’t have access to this file.",
+    ),
+  ).toBeTruthy();
+  expect(acquire).not.toHaveBeenCalled();
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  view.rerender(display(true));
+  openReady();
+  await waitFor(() => expect(tile?.hasAttribute("data-thumbnail")).toBe(true));
+  fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
+  for (const change of [
+    { hasPreviewImage: false },
+    { archived: true },
+    { mimeType: "image/gif", hasPreviewImage: undefined },
+  ]) {
+    view.rerender(
+      <DraftPreviewFixture
+        connection={connection}
+        file={{ ...local, upload: { ...remote, ...change } }}
+      />,
+    );
+    expect(tile?.hasAttribute("data-thumbnail")).toBe(false);
+  }
+  expect(connection.openDraftPreview).toHaveBeenCalledTimes(1);
+});
+
+test("Linux keeps an open HEIC draft local through upload and uses server metadata on reopening", async () => {
+  const name = "camera.heic";
+  const file: DraftFile = {
+    id: "local-key",
+    workspace: 9,
+    document: { name, mimeType: "image/heic", size: "20" },
+    upload: { kind: "processing", bytesRead: "20" },
+  };
+  const id = "f".repeat(26);
+  const remote = { id, name, mimeType: "image/heic", hasPreviewImage: false };
+  const address = {
+    url: "ummka-image://localhost/local",
+    result: async () => null,
+  };
+  const connection = {
+    canReadImagePreviews: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: false,
+    canReadPdf: true,
+    openCachedPdf: vi.fn(),
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    saveMessageFile: vi.fn(),
+    openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
+    readChannelFile: vi.fn().mockResolvedValue({ file: remote, postId: null }),
+    imageSources: {
+      acquire: vi.fn().mockResolvedValue(address),
+      peek: () => address,
+    },
+    lifetime: new AbortController().signal,
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  const button = within(view.container).getByRole("button", { name });
+  expect(button.closest("li")?.hasAttribute("data-thumbnail")).toBe(true);
+  // jsdom has no layout. The viewer restores focus only to a visible tile.
+  vi.spyOn(button, "getClientRects").mockReturnValue([
+    new DOMRect(0, 0, 100, 30),
+  ] as unknown as DOMRectList);
+  button.focus();
+  fireEvent.click(button);
+  const page = within(document.body);
+  const dialog = await page.findByRole("dialog", { name });
+  const image = await within(dialog).findByAltText("");
+  fireEvent.load(image);
+  view.rerender(
+    <DraftPreviewFixture
+      connection={connection}
+      file={{
+        ...file,
+        upload: { kind: "ready", id, name, size: "20" },
+      }}
+    />,
+  );
+  expect(within(dialog).getByAltText("")).toBe(image);
+  expect(connection.readChannelFile).not.toHaveBeenCalled();
+  expect(button.closest("li")?.hasAttribute("data-thumbnail")).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(connection.readChannelFile).toHaveBeenCalledWith(
+      "c".repeat(26),
+      id,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(connection.openDraftPreview).toHaveBeenCalledTimes(1);
+});
+
 test("a missing selected PDF asks for a new selection without fetching a server file", async () => {
   const file: DraftFile = {
     id: "local",
@@ -263,7 +503,8 @@ test("a missing selected PDF asks for a new selection without fetching a server 
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn().mockRejectedValue(new CachedPdfError("missing")),
     observeOriginal: vi.fn(),
@@ -297,7 +538,8 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: false,
-    canReadImageOriginals: false,
+    draftImageFormats: [],
+    canInferPublishedImagePreview: false,
     canReadPdf: false,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
@@ -363,7 +605,8 @@ test.each(["notes.md", "archive.zip", "manual.pdf", "photo.png"])(
     const connection = {
       readPostFiles: vi.fn(),
       canReadImagePreviews: false,
-      canReadImageOriginals: false,
+      draftImageFormats: [],
+      canInferPublishedImagePreview: false,
       canReadPdf: false,
       openCachedPdf: vi.fn(),
       observeOriginal: vi.fn(),
@@ -388,7 +631,8 @@ test("resolving an untyped draft as a PDF does not open a missing decoder", asyn
   const file = { id: "f".repeat(26), name: "manual", size: 25 };
   const connection = {
     canReadImagePreviews: false,
-    canReadImageOriginals: false,
+    draftImageFormats: [],
+    canInferPublishedImagePreview: false,
     canReadPdf: false,
     readPostFiles: vi.fn(),
     openCachedPdf: vi.fn(),
@@ -421,7 +665,8 @@ function DraftRemovalFixture() {
     {
       connection: {
         canReadImagePreviews: false,
-        canReadImageOriginals: false,
+        draftImageFormats: [],
+        canInferPublishedImagePreview: false,
         canReadPdf: false,
         readPostFiles: vi.fn(),
         openCachedPdf: vi.fn(),
@@ -475,7 +720,8 @@ test("a restored draft resolves the signed type of an extensionless document", a
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
@@ -510,7 +756,8 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
@@ -589,7 +836,8 @@ test("a local draft video keeps the same playback position, speed and grant when
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadImageOriginals: true,
+    draftImageFormats: pictureFormats,
+    canInferPublishedImagePreview: true,
     canReadPdf: true,
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),

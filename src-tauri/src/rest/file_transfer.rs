@@ -84,6 +84,11 @@ pub enum FileTransferError {
     Destination(io::Error),
 }
 
+pub(super) enum TransferEvent {
+    Refused(tokio_util::sync::DropGuard),
+    Progress(u64, Option<u64>),
+}
+
 impl fmt::Display for FileTransferError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -109,6 +114,28 @@ impl From<TransportError> for FileTransferError {
 }
 
 impl RestConnection {
+    pub(crate) async fn begin_file_read(
+        &self,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<crate::sessions::file_observations::FileRead, TransportError> {
+        if !is_mattermost_id(id) {
+            return Err(TransportError::OperationDenied);
+        }
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        let login = account.lifetime();
+        tokio::select! {
+            biased;
+            _ = login.cancelled() => Err(TransportError::SessionUnavailable),
+            _ = self.owner.cancelled() => Err(TransportError::OperationInterrupted),
+            _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
+            read = account.file_observations.begin(id) => Ok(read),
+        }
+    }
+
     /// Writes one complete account-scoped representation. Only a flushed destination
     /// is returned. The caller owns disposal of any partial external file on failure.
     pub async fn write_attachment<W: AsyncWrite + Unpin>(
@@ -118,25 +145,51 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
     ) -> Result<(W, u64), FileTransferError> {
-        self.write_observed_attachment(id, representation, destination, cancel, None, |_, _| {})
-            .await
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        let read = self.begin_file_read(id, cancel).await?;
+        let mut cleanup = None;
+        let result = self
+            .write_observed_attachment(&read, representation, destination, cancel, None, |event| {
+                if let TransferEvent::Refused(cleaned) = event {
+                    let session = account.clone();
+                    let id = id.to_owned();
+                    cleanup = Some(tauri::async_runtime::spawn_blocking(move || {
+                        session.image_deliveries.withdraw(&id);
+                        drop(cleaned);
+                    }));
+                }
+            })
+            .await;
+        if let Some(cleanup) = cleanup {
+            cleanup
+                .await
+                .map_err(|_| TransportError::OperationInterrupted)?;
+        }
+        let (file, bytes) = result?;
+        if bytes > 0 && !read.publish(None) {
+            return Err(TransportError::OperationInterrupted.into());
+        }
+        Ok((file, bytes))
     }
 
     pub(super) async fn write_observed_attachment<W: AsyncWrite + Unpin>(
         &self,
-        id: &str,
+        read: &crate::sessions::file_observations::FileRead,
         representation: FileRepresentation,
         destination: W,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
-        progress: impl FnMut(u64, Option<u64>),
+        mut observe: impl FnMut(TransferEvent),
     ) -> Result<(W, u64), FileTransferError> {
         let account = self
             .account
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
-        let mut request = representation.request(&self.base, id)?;
-        let result = account
+        let mut request = representation.request(&self.base, &read.id)?;
+        account
             .dispatch(|token| async move {
                 tokio::select! {
                     biased;
@@ -145,21 +198,15 @@ impl RestConnection {
                     result = async {
                         token.authorize(&mut request);
                         let response = self.http.send(request).await?;
-                        write_response(response, &token, destination, max_bytes, progress).await
+                        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+                            && let Some(cleaned) = read.refuse() {
+                            observe(TransferEvent::Refused(cleaned));
+                        }
+                        write_response(response, &token, destination, max_bytes, |written, expected| observe(TransferEvent::Progress(written, expected))).await
                     } => Ok(result),
                 }
             })
-            .await?;
-        if let Err(FileTransferError::Server { error, .. }) = &result
-            && matches!(error.status_code, 401 | 403)
-        {
-            let account = account.clone();
-            let id = id.to_owned();
-            tauri::async_runtime::spawn_blocking(move || account.image_deliveries.withdraw(&id))
-                .await
-                .map_err(|_| TransportError::OperationInterrupted)?;
-        }
-        result
+            .await?
     }
 }
 

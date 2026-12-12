@@ -14,6 +14,8 @@
     "allow-save-message-media",
     "allow-open-message-video",
     "allow-read-message-document",
+    "allow-watch-file-image",
+    "allow-unwatch-file-image",
     "allow-grant-image-source",
     "allow-image-source-result",
     "allow-revoke-image-source",

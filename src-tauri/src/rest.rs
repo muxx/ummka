@@ -292,6 +292,18 @@ impl RestConnection {
         Ok(self)
     }
 
+    /// Reuse this login and HTTP pool when work belongs to all its windows.
+    pub(crate) fn for_login_work(&self) -> Option<Self> {
+        let session = self.account.as_ref()?;
+        Some(Self {
+            base: self.base.clone(),
+            http: self.http.clone(),
+            card_image_cache: Default::default(),
+            owner: session.lifetime(),
+            account: Some(session.clone()),
+        })
+    }
+
     /// Open local history for the confirmed durable login bound to this connection.
     pub async fn open_history(
         &self,
@@ -340,6 +352,13 @@ impl RestConnection {
             return Err(crate::realtime::EventConnectionError::SessionUnavailable);
         }
         Ok(crate::realtime::AccountEvents::new(self))
+    }
+
+    pub(crate) fn file_access(
+        &self,
+        id: &str,
+    ) -> Option<tokio::sync::watch::Receiver<crate::sessions::file_observations::FileAccess>> {
+        Some(self.account.as_ref()?.file_observations.subscribe(id))
     }
 
     pub(crate) fn observe_file_image(

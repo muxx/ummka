@@ -528,6 +528,7 @@ fn the_adopted_copy_survives_a_failed_queue_write_and_reclaims_with_its_owner() 
         .write(|tx| tx.execute_batch("DROP TRIGGER fail_adopted_file"))
         .unwrap();
     let uploaded = crate::rest::file_upload::UploadedFile {
+        image: Default::default(),
         id: "z".repeat(26),
         name: "Device file".into(),
         size: 1,
@@ -716,6 +717,7 @@ fn stage(view: &mut AccountHistory, root: Option<&str>, message: &str) -> Value 
             root,
             current.revision.as_deref(),
             &[crate::rest::file_upload::UploadedFile {
+                image: Default::default(),
                 id: OTHER_FILE.into(),
                 name: "selected.txt".into(),
                 size: 17,
@@ -1372,6 +1374,7 @@ fn clearing_or_staging_old_local_work_keeps_a_different_server_version() {
             Some(SECOND_ROOT),
             None,
             &[crate::rest::file_upload::UploadedFile {
+                image: Default::default(),
                 id: OTHER_FILE.into(),
                 name: "local-only.txt".into(),
                 size: 17,

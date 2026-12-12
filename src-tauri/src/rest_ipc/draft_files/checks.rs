@@ -242,6 +242,7 @@ async fn ordering(
     assert_eq!(
         finish(account, workspace, channel, fast).await,
         UploadState::Ready(UploadedFile {
+            image: Default::default(),
             id: "f".repeat(26),
             name: "renamed.txt".into(),
             size: 20

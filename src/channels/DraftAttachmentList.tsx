@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type {
@@ -27,6 +28,7 @@ import {
   isFileTransferring,
 } from "./composer-file-workspace.ts";
 import { DraftFileIcon } from "./DraftFileIcon.tsx";
+import { draftPreviewAccess } from "./draft-preview-access.ts";
 import {
   AttachmentPreview,
   AttachmentWindow,
@@ -40,6 +42,36 @@ import { useImageAddress } from "./use-image-address.ts";
 import "./draft-attachments.css";
 
 export { DraftFileIcon } from "./DraftFileIcon.tsx";
+
+function serverFileId(file: DraftAttachment) {
+  if (!("upload" in file)) return file.id;
+  return file.upload.kind === "ready" ? file.upload.id : undefined;
+}
+
+function draftDescriptor(
+  file: DraftAttachment,
+  id: string,
+  local: boolean,
+): PublishedFile {
+  if (!("upload" in file)) return { id, name: file.name ?? undefined };
+  const upload = file.upload;
+  if (!local && upload.kind === "ready" && upload.id === id) {
+    return {
+      id,
+      name: upload.name,
+      mimeType: upload.mimeType ?? file.document.mimeType ?? undefined,
+      width: upload.width,
+      height: upload.height,
+      hasPreviewImage: upload.hasPreviewImage,
+      archived: upload.archived,
+    };
+  }
+  return {
+    id,
+    name: file.document.name,
+    mimeType: file.document.mimeType ?? undefined,
+  };
+}
 
 function transferPercent({ upload }: DraftFile) {
   if (upload.kind === "processing") return 100;
@@ -112,7 +144,13 @@ function DraftThumbnail({
   return (
     <span className="draft-attachment__thumbnail" ref={target}>
       {address && failed !== address.url ? (
-        <img src={address.url} alt="" onError={() => setFailed(address.url)} />
+        <img
+          src={address.url}
+          alt=""
+          onError={() => {
+            setFailed(address.url);
+          }}
+        />
       ) : (
         <DraftFileIcon name="image" />
       )}
@@ -172,14 +210,17 @@ function AttachmentTile({
         label.uploading +
         " · 100 %"
       : undefined;
-  const descriptor = {
-    id: file.id,
-    name,
-    mimeType: selected?.document.mimeType ?? undefined,
-  };
-  const image = isPicture(descriptor);
   const pane = useContext(AttachmentWindow);
   const local = selected?.workspace !== undefined && upload?.kind !== "ready";
+  const descriptor = draftDescriptor(
+    file,
+    upload?.kind === "ready" ? upload.id : file.id,
+    local,
+  );
+  const image = isPicture(
+    descriptor,
+    local ? pane?.connection.draftImageFormats : undefined,
+  );
   const canOpen =
     pane?.canOpenFile(descriptor, local) &&
     (!local || !!pane.connection.openDraftPreview);
@@ -330,6 +371,10 @@ export function DraftAttachmentList<File extends DraftAttachment>({
   const label = composerFileCopy[language];
   const list = useRef<HTMLUListElement>(null);
   const pane = useContext(AttachmentWindow);
+  const access = draftPreviewAccess(
+    pane?.connection.lifetime ?? pane?.connection,
+  );
+  const denied = useSyncExternalStore(access.subscribe, access.snapshot);
   const row = useId();
   const close = pane?.close;
   useLayoutEffect(() => () => close?.(row), [close, row]);
@@ -338,10 +383,6 @@ export function DraftAttachmentList<File extends DraftAttachment>({
   useLayoutEffect(() => {
     if (detail && !selected) close?.(row);
   }, [detail, selected, close, row]);
-  const ready =
-    selected && "upload" in selected && selected.upload.kind === "ready"
-      ? selected.upload
-      : undefined;
   const openDraft = pane?.connection.openDraftPreview;
   const local =
     selected && detail?.draftWorkspace !== undefined ? detail : null;
@@ -368,20 +409,23 @@ export function DraftAttachmentList<File extends DraftAttachment>({
       ? held.source
       : undefined
     : selected
-      ? { id: ready?.id ?? selected.id, workspace: undefined }
+      ? { id: serverFileId(selected) ?? selected.id, workspace: undefined }
       : undefined;
   const workspace = source?.workspace;
-  const preview: PublishedFile | undefined =
-    selected && source
+  const serverKey =
+    source && workspace === undefined ? `${channelId}/${source.id}` : undefined;
+  const images =
+    imageAccount ??
+    (pane?.connection.imageSources && pane.connection.lifetime
       ? {
-          id: source.id,
-          name:
-            ("upload" in selected ? draftFileName(selected) : selected.name) ??
-            undefined,
-          mimeType:
-            ("upload" in selected ? selected.document.mimeType : undefined) ??
-            undefined,
+          imageSources: pane.connection.imageSources,
+          lifetime: pane.connection.lifetime,
+          online: pane.online,
         }
+      : undefined);
+  const preview =
+    selected && source
+      ? draftDescriptor(selected, source.id, workspace !== undefined)
       : undefined;
   return (
     <>
@@ -400,14 +444,9 @@ export function DraftAttachmentList<File extends DraftAttachment>({
           {files.map((file, index) => (
             <AttachmentTile
               imageAccount={
-                imageAccount ??
-                (pane?.connection.imageSources && pane.connection.lifetime
-                  ? {
-                      imageSources: pane.connection.imageSources,
-                      lifetime: pane.connection.lifetime,
-                      online: pane.online,
-                    }
-                  : undefined)
+                denied.has(`${channelId}/${serverFileId(file)}`)
+                  ? undefined
+                  : images
               }
               key={file.id}
               file={file}
@@ -467,13 +506,16 @@ export function DraftAttachmentList<File extends DraftAttachment>({
           postId={workspace === undefined ? undefined : null}
           language={language}
           fallback={label.unknownName}
-          read={async (signal) =>
-            (await pane.connection.readChannelFile?.(
-              channelId,
-              preview.id,
-              signal,
-            )) ?? null
-          }
+          cacheDenied={serverKey !== undefined && denied.has(serverKey)}
+          read={(signal) => {
+            const read = async () =>
+              (await pane.connection.readChannelFile?.(
+                channelId,
+                preview.id,
+                signal,
+              )) ?? null;
+            return serverKey ? access.read(serverKey, signal, read) : read();
+          }}
           selection={detail}
           window={pane}
         />

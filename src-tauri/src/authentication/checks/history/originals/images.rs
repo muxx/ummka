@@ -61,7 +61,8 @@ pub(super) async fn check(
                 cache
                     .open_display_representation(IMAGE, Preview)
                     .await?
-                    .ok_or("missing cached thumbnail")?,
+                    .ok_or("missing cached thumbnail")?
+                    .1,
                 "Cache/v/thumbnail",
             )?;
             let queued = cache.obtain_representation(IMAGE, Preview, &cancel);
@@ -89,7 +90,8 @@ pub(super) async fn check(
         cache
             .open_display_representation(IMAGE, Preview)
             .await?
-            .ok_or("missing cached preview")?,
+            .ok_or("missing cached preview")?
+            .1,
         "Cache/v/preview",
     )?;
     expect_text(left?, "Cache/v/preview")?;
@@ -131,13 +133,17 @@ pub(super) async fn check(
             matches!(denied, Err(OriginalError::Transfer(FileTransferError::Server {error, ..})) if error.status_code == status)
         );
         assert!(cache.open_representation(&id, Preview).await?.is_none());
-        expect_text(
-            cache
-                .open_representation(&id, Thumbnail)
-                .await?
-                .ok_or("thumbnail lost after refusal")?,
-            &format!("Cache/{ch}/thumbnail"),
-        )?;
+        let display = cache.open_display_representation(&id, Preview).await?;
+        if status == 403 {
+            assert!(display.is_none());
+            assert!(cache.open_representation(&id, Thumbnail).await?.is_none());
+            expect_text(
+                cache.obtain_representation(&id, Thumbnail, &cancel).await?,
+                "Cache/d/thumbnail",
+            )?;
+        } else {
+            expect_text(display.ok_or("missing thumbnail")?.1, "Cache/n/thumbnail")?;
+        }
     }
     let cut = "e".repeat(26);
     assert!(

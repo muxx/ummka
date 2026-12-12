@@ -22,6 +22,27 @@ fn write(history: &mut AccountHistory, id: &str, content: &[u8]) -> OriginalAtte
 }
 
 #[test]
+fn withdrawn_renditions_stay_absent_until_a_new_transfer_publishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = account(URL);
+    let mut first = history(dir.path(), &user);
+    let mut second = history(dir.path(), &user);
+    let keys = [format!("thumbnail:{ID}"), format!("preview:{ID}")];
+    let thumbnail = write(&mut first, &keys[0], b"thumbnail");
+    first.publish_original(thumbnail, || Ok(())).unwrap();
+    let pending = write(&mut first, &keys[1], b"pending preview");
+    second.withdraw_representations(&keys).unwrap();
+    assert!(first.publish_original(pending, || Ok(())).is_err());
+    let mut reopened = history(dir.path(), &user);
+    for key in &keys {
+        assert!(reopened.open_original(key).unwrap().is_none());
+    }
+    let fresh = write(&mut reopened, &keys[1], b"fresh preview");
+    reopened.publish_original(fresh, || Ok(())).unwrap();
+    assert!(reopened.open_original(&keys[1]).unwrap().is_some());
+}
+
+#[test]
 fn interrupted_and_orphaned_partial_are_invisible_and_a_live_writer_is_exclusive() {
     let dir = tempfile::tempdir().unwrap();
     let mut first = history(dir.path(), &account(URL));
@@ -142,7 +163,7 @@ fn eviction_during_transfer_cannot_replace_a_live_writer_and_failed_storage_leav
     ));
     let b = write(&mut history, ID, b"cancel before publish");
     assert!(matches!(
-        history.publish_original(b, || Err(OriginalError::Cancelled)),
+        history.publish_original(b, || Err::<(), _>(OriginalError::Cancelled)),
         Err(OriginalError::Cancelled)
     ));
     assert!(history.open_original(ID).unwrap().is_none());
@@ -303,4 +324,34 @@ fn a_staged_export_checks_its_generation_and_the_same_ready_file_before_publicat
             .is_some()
     );
     assert_eq!(std::fs::read(&output).unwrap(), b"new destination");
+}
+
+#[test]
+fn replacing_a_files_renditions_leaves_other_files_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = history(dir.path(), &account(URL));
+    let variants = ["thumbnail:photo".to_owned(), "preview:photo".to_owned()];
+    for key in ["thumbnail:photo", "preview:photo", "thumbnail:cover"] {
+        let attempt = write(&mut store, key, b"initial");
+        store.publish_original(attempt, || Ok(())).unwrap();
+    }
+    store.withdraw_representations(&variants).unwrap();
+    for key in &variants {
+        assert!(store.open_original(key).unwrap().is_none());
+    }
+    let refreshed = write(&mut store, &variants[1], b"new preview");
+    store.publish_original(refreshed, || Ok(())).unwrap();
+    for (key, expected) in [
+        ("preview:photo", "new preview"),
+        ("thumbnail:cover", "initial"),
+    ] {
+        let mut contents = String::new();
+        store
+            .open_original(key)
+            .unwrap()
+            .unwrap()
+            .read_to_string(&mut contents)
+            .unwrap();
+        assert_eq!(contents, expected);
+    }
 }

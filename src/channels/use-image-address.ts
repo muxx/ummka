@@ -1,9 +1,21 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   ImageAddress,
   ImageSources,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+
+const unobserved = { revision: 0, denied: false, recovery: 0 };
+const noSubscription = {
+  subscribe: () => () => {},
+  getSnapshot: () => unobserved,
+};
 
 export function useImageAddress(
   sources: ImageSources | undefined,
@@ -12,23 +24,55 @@ export function useImageAddress(
   requested = false,
   revision?: number,
 ) {
+  const file =
+    source?.kind === "attachment" ? source.request.fileId : undefined;
+  const store = useMemo(
+    () => (file && sources?.fileAccess?.(file)) || noSubscription,
+    [sources, file],
+  );
+  const access = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const ready = Boolean(access);
+  const recovery = access?.recovery ?? 0;
+  // A new view starts at the latest observed change. Only a change received
+  // while this view is mounted should switch an online request to cache.
+  const opening = useMemo(
+    () => ({ source, recovery: store.getSnapshot()?.recovery ?? 0 }),
+    [source, store],
+  );
+  const recovered = recovery > opening.recovery;
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
     target: ImageTarget;
     address: ImageAddress;
     signal: AbortSignal;
+    recovery: number;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
   const previousRevision = useRef(revision);
   useLayoutEffect(() => {
-    const revisionChanged = previousRevision.current !== revision;
+    const revisionChanged =
+      previousRevision.current !== revision || recovery > 0;
     previousRevision.current = revision;
     const cell = target.current;
-    if (!source || !sources || !lifetime || lifetime.aborted || !cell) return;
+    if (!ready || !source || !sources || !lifetime || lifetime.aborted || !cell)
+      return;
+    const decision = store.getSnapshot();
+    const superseded = () => {
+      const current = store.getSnapshot();
+      return current?.denied && current.revision !== decision?.revision;
+    };
     const request =
       source.kind === "team" && revision !== undefined
         ? { ...source, revision }
-        : source;
+        : source.kind === "attachment"
+          ? {
+              ...source,
+              request: recovered
+                ? { ...source.request, access: "cache" as const }
+                : source.request,
+              revision: decision?.revision || undefined,
+            }
+          : source;
     const owner = new AbortController();
     const retire = () => {
       owner.abort();
@@ -40,8 +84,14 @@ export function useImageAddress(
       // this commit. Acquire our own reader before exposing even a warm URL.
       const warm = sources.peek(request);
       const show = (address: ImageAddress) => {
-        if (!owner.signal.aborted)
-          setShown({ target: source, address, signal: owner.signal });
+        if (owner.signal.aborted) return;
+        setUnavailable(undefined);
+        setShown({
+          target: source,
+          address,
+          signal: owner.signal,
+          recovery,
+        });
       };
       if (warm) show(warm);
       void pending.then(
@@ -49,7 +99,9 @@ export function useImageAddress(
           if (address !== warm) show(address);
         },
         () => {
-          if (!owner.signal.aborted) setUnavailable(source);
+          if (!owner.signal.aborted && !superseded()) {
+            setUnavailable(source);
+          }
         },
       );
     };
@@ -80,19 +132,35 @@ export function useImageAddress(
       owner.abort();
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested, revision]);
+  }, [
+    sources,
+    source,
+    lifetime,
+    requested,
+    revision,
+    store,
+    ready,
+    recovered,
+    recovery,
+  ]);
   const address =
+    access &&
     shown &&
     shown.target === source &&
+    shown.recovery === recovery &&
     !shown.signal.aborted &&
     !lifetime?.aborted
       ? shown.address
       : undefined;
   return {
     target,
-    address,
+    address: access?.denied ? undefined : address,
+    pendingAddress: address,
+    access,
     unavailable: Boolean(
-      source && unavailable === source && !lifetime?.aborted,
+      source &&
+        (access === null || unavailable === source) &&
+        !lifetime?.aborted,
     ),
     signal: shown?.target === source ? shown?.signal : undefined,
   };
