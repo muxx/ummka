@@ -1,5 +1,7 @@
 //! A fresh website session for the selected installation's GitLab flow.
 //! The private return address stays inside this window, including on cancellation.
+mod manual_return;
+
 use super::{PRESENTATION, PresentationError, Returned, SystemSignInError};
 use crate::authentication::browser::CALLBACK;
 use crate::entry_language::Language;
@@ -11,9 +13,8 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use webkit2gtk::{
-    LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt,
-    PolicyDecisionType, URIRequestExt, URIResponseExt, WebContext, WebResourceExt, WebView,
-    WebViewExt,
+    LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType,
+    PolicyDecisionExt, PolicyDecisionType, URIRequestExt, WebContext, WebView, WebViewExt,
 };
 
 thread_local! {
@@ -75,15 +76,6 @@ fn finish(id: Uuid, result: super::Returned) {
     gtk::glib::idle_add_local_once(move || close(id));
 }
 
-fn issuing_page(expected: &Url, status: u32, address: &str) -> bool {
-    status == 200
-        && Url::parse(address).is_ok_and(|url| {
-            !has_credentials(&url)
-                && url.origin() == expected.origin()
-                && url.path() == expected.path()
-        })
-}
-
 fn present(
     parent: &gtk::ApplicationWindow,
     id: Uuid,
@@ -131,6 +123,22 @@ fn present(
     bar.pack_start(&origin, true, true, 0);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
     body.pack_start(&bar, false, false, 0);
+    let notice = gtk::Label::builder()
+        .label(language.text(
+            "To finish signing in, select the link on the Mattermost page.",
+            "Чтобы завершить вход, нажмите ссылку на странице Mattermost.",
+        ))
+        .xalign(0.0)
+        .wrap(true)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_bottom(6)
+        .build();
+    notice.set_no_show_all(true);
+    if let Some(node) = notice.accessible() {
+        gtk::atk::prelude::AtkObjectExt::set_role(&node, gtk::atk::Role::Statusbar);
+    }
+    body.pack_start(&notice, false, false, 0);
     body.pack_start(&web, true, true, 0);
     window.add(&body);
 
@@ -145,6 +153,7 @@ fn present(
             origin.set_tooltip_text(site.as_deref());
         }
     });
+    let manual = manual_return::ManualReturn::observe(&web, id, url.clone(), complete, notice);
     web.connect_decide_policy(move |web, decision, kind| {
         if kind == PolicyDecisionType::NewWindowAction {
             decision.ignore();
@@ -153,33 +162,29 @@ fn present(
         if kind != PolicyDecisionType::NavigationAction {
             return false;
         }
-        let uri = decision
+        let action = decision
             .downcast_ref::<NavigationPolicyDecision>()
-            .and_then(|action| action.navigation_action())
+            .and_then(|policy| policy.navigation_action());
+        let uri = action
+            .as_ref()
             .and_then(|action| action.request())
             .and_then(|request| request.uri());
         if let Some(raw) = uri {
-            if raw
-                .split_once('?')
-                .is_some_and(|(address, _)| address == CALLBACK)
-            {
+            if raw.split(['?', '#']).next() == Some(CALLBACK) {
                 decision.ignore();
-                let issued = web
-                    .main_resource()
-                    .and_then(|resource| resource.response())
-                    .is_some_and(|response| {
-                        response.uri().is_some_and(|uri| {
-                            issuing_page(&complete, response.status_code(), &uri)
-                        })
-                    });
-                finish(
-                    id,
-                    if issued {
-                        Ok(raw.to_string())
-                    } else {
-                        Err(PresentationError::Unavailable)
-                    },
-                );
+                if action.is_some_and(|action| {
+                    action.is_user_gesture()
+                        && action.navigation_type() == NavigationType::LinkClicked
+                }) {
+                    finish(
+                        id,
+                        if manual.selected(web, &raw) {
+                            Ok(raw.to_string())
+                        } else {
+                            Err(PresentationError::Unavailable)
+                        },
+                    );
+                }
                 return true;
             }
             if let Ok(url) = Url::parse(&raw) {
@@ -245,27 +250,5 @@ mod tests {
         assert!(server.send(Ok(())).is_err());
         broker.release(id);
         assert!(broker.reserve().is_ok());
-    }
-
-    #[test]
-    fn only_a_successful_response_from_the_installations_completion_page_can_return() {
-        let start = Url::parse("https://chat.example.test/team/oauth/gitlab/mobile_login").unwrap();
-        let page = start.join("../../signup/gitlab/complete").unwrap();
-        assert!(issuing_page(
-            &page,
-            200,
-            "https://chat.example.test/team/signup/gitlab/complete?state=example"
-        ));
-        assert!(!issuing_page(&page, 400, page.as_str()));
-        assert!(!issuing_page(
-            &page,
-            200,
-            "https://gitlab.example.test/team/signup/gitlab/complete"
-        ));
-        assert!(!issuing_page(
-            &page,
-            200,
-            "https://chat.example.test/signup/gitlab/complete"
-        ));
     }
 }

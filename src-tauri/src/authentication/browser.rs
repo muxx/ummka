@@ -120,6 +120,11 @@ impl BrowserSignIn {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn matches_issued_session(base: &str, callback: &str, issued: &[u8]) -> bool {
+    returned_session(base, callback).is_some_and(|session| session.token.secret() == issued)
+}
+
 fn returned_session(base: &str, raw: &str) -> Option<ReturnedSession> {
     let (address, _) = raw.split_once('?')?;
     if raw.len() > MAX_CALLBACK_BYTES
@@ -203,6 +208,12 @@ mod tests {
             returned_session(base, &valid).unwrap().token.secret(),
             b"test+session"
         );
+        #[cfg(target_os = "linux")]
+        {
+            assert!(matches_issued_session(base, &valid, b"test+session"));
+            assert!(!matches_issued_session(base, &valid, b""));
+            assert!(!matches_issued_session(base, &valid, b"previous"));
+        }
         let scoped = format!("{valid}&srv=https%3A%2F%2Fchat.example.test%3A443%2FTeam%2F");
         assert!(returned_session(base, &scoped).is_some());
         for extra in [
