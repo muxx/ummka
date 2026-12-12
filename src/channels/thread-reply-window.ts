@@ -1358,6 +1358,20 @@ export function openThreadReplyWindow(
     restoredWindow(
       changes: readonly HistoryChange[],
     ): RestoredThread | undefined {
+      // A linked reply may open before its root is known. Its first signed body
+      // identifies which side of an earlier cutoff the root belongs to.
+      if (!state.root && !lifetime.signal.aborted && cutoff > 0) {
+        const root = changes.find(
+          (row) =>
+            row.kind === "save" &&
+            !row.cachedProjection &&
+            row.channelId === channelId &&
+            row.id === rootId &&
+            row.rootId === null &&
+            row.createAt <= cutoff,
+        );
+        if (root) stop("limited", cutoff);
+      }
       if (
         observedUnavailable !== "archived" &&
         observedUnavailable !== "limited"

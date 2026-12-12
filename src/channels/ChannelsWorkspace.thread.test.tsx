@@ -1173,6 +1173,8 @@ test.each([
   "opening reply",
   "opening denied reply",
   "opening thread cutoff",
+  "opening restored cutoff",
+  "opening saved restored cutoff",
   "hidden reply",
 ] as const)(
   "jumping to latest keeps the linked thread and observes a committed %s removal",
@@ -1214,6 +1216,14 @@ test.each([
       account.readThreadWindow.mockImplementationOnce(async (...args) => {
         const result = await read(...args);
         await opening.promise;
+        if (removed === "opening saved restored cutoff")
+          return {
+            kind: "ready",
+            root: oldRoot,
+            replies: [{ ...linked, messageSource: null }],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          };
         return removed === "opening denied reply"
           ? { kind: "unavailable", reason: "reply" }
           : result;
@@ -1253,7 +1263,7 @@ test.each([
       configurable: true,
       value: removed === "hidden reply" ? 0 : 300,
     });
-    if (removed === "opening thread cutoff") {
+    if (removed.endsWith("cutoff")) {
       await act(async () =>
         account.notifyChannelHistoryChanged(
           general,
@@ -1264,6 +1274,19 @@ test.each([
           [{ kind: "cutoff", rootId: root.id, time: root.createAt }],
         ),
       );
+      if (removed.endsWith("restored cutoff")) {
+        await act(async () =>
+          account.notifyChannelHistoryChanged(general, undefined, [
+            { ...oldRoot, kind: "save" },
+            { ...linked, kind: "save", messageSource: null },
+          ]),
+        );
+        await act(async () => opening.resolve());
+        expect(screen.getByText(last.message)).toBeTruthy();
+        expect(await within(thread).findByText(reply.message)).toBeTruthy();
+        expect(within(thread).getByText(root.message)).toBeTruthy();
+        return;
+      }
       await act(async () => opening.resolve());
       expect(screen.getByText(last.message)).toBeTruthy();
       expect(within(thread).queryByText(root.message)).toBeNull();
