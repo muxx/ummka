@@ -1,0 +1,259 @@
+//! Match a clicked private return to issuance in the main HTTP response of this attempt.
+use super::{PresentationError, finish};
+use crate::authentication::browser::matches_issued_session;
+use crate::installation_url::has_credentials;
+use gtk::prelude::*;
+use reqwest::Url;
+use sha2::{Digest, Sha256};
+use std::cell::Cell;
+use std::rc::Rc;
+use uuid::Uuid;
+use webkit2gtk::{
+    LoadEvent, URIRequest, URIRequestExt, URIResponse, URIResponseExt, WebResourceExt, WebView,
+    WebViewExt,
+};
+
+type State = [u8; 32];
+
+fn unique_parameter(url: &Url, name: &str) -> Option<String> {
+    let mut values = url.query_pairs().filter(|(key, _)| key == name);
+    let value = values.next()?.1;
+    (!value.is_empty() && values.next().is_none()).then(|| value.into_owned())
+}
+
+fn state(url: &Url) -> Option<State> {
+    unique_parameter(url, "state").map(|value| Sha256::digest(value.as_bytes()).into())
+}
+
+fn issued(start: &Url, complete: &Url, from: &str, status: u32, target: &str) -> Option<State> {
+    let url = Url::parse(target).ok()?;
+    if status != 302
+        || Url::parse(from).ok().as_ref() != Some(start)
+        || url.scheme() != "https"
+        || has_credentials(&url)
+        || Url::parse(&unique_parameter(&url, "redirect_uri")?)
+            .ok()
+            .as_ref()
+            != Some(complete)
+    {
+        return None;
+    }
+    state(&url)
+}
+
+fn completion(complete: &Url, expected: Option<State>, status: u32, address: &str) -> bool {
+    status == 200
+        && expected.is_some()
+        && Url::parse(address).is_ok_and(|url| {
+            !has_credentials(&url)
+                && url.origin() == complete.origin()
+                && url.path() == complete.path()
+                && url.fragment().is_none()
+                && unique_parameter(&url, "code").is_some()
+                && !url.query_pairs().any(|(name, _)| name == "error")
+                && state(&url) == expected
+        })
+}
+
+struct MainDocument {
+    issuance: Option<gtk::glib::GString>,
+}
+
+impl MainDocument {
+    fn current(web: &WebView, attempt: &ManualReturn) -> Option<Self> {
+        let response = web.main_resource()?.response()?;
+        let address = response.uri()?;
+        if web.uri().as_deref() != Some(address.as_str()) {
+            return None;
+        }
+        Self::from_response(attempt, &address, response.status_code(), || {
+            response
+                .http_headers()
+                .and_then(|headers| headers.list("Token"))
+        })
+    }
+
+    fn from_response(
+        attempt: &ManualReturn,
+        address: &str,
+        status: u32,
+        issuance: impl FnOnce() -> Option<gtk::glib::GString>,
+    ) -> Option<Self> {
+        completion(&attempt.complete, attempt.issued.get(), status, address).then(|| Self {
+            issuance: issuance(),
+        })
+    }
+}
+
+pub(super) struct ManualReturn {
+    issued: Cell<Option<State>>,
+    complete: Url,
+    base: String,
+}
+
+impl ManualReturn {
+    pub(super) fn observe(
+        web: &WebView,
+        id: Uuid,
+        start: Url,
+        complete: Url,
+        notice: gtk::Label,
+    ) -> Rc<Self> {
+        let base = start.join("../../").expect("fixed GitLab sign-in route");
+        let pending = Rc::new(Self {
+            issued: Cell::new(None),
+            complete: complete.clone(),
+            base: base.as_str().trim_end_matches('/').to_owned(),
+        });
+        let observer = pending.clone();
+        let initial = Cell::new(true);
+        let destination = complete.clone();
+        web.connect_resource_load_started(move |_, resource, request| {
+            if !initial.replace(false) || request.uri().as_deref() != Some(start.as_str()) {
+                return;
+            }
+            let start = start.clone();
+            let complete = destination.clone();
+            let pending = observer.clone();
+            // The first sent-request has no redirect response. The typed binding
+            // declares that nullable WebKit argument as a mandatory reference.
+            resource.connect_local("sent-request", false, move |values| {
+                let request = values[1].get::<URIRequest>().ok()?;
+                let redirect = values[2].get::<Option<URIResponse>>().ok()??;
+                if pending.issued.get().is_none()
+                    && let Some(value) = issued(
+                        &start,
+                        &complete,
+                        &redirect.uri()?,
+                        redirect.status_code(),
+                        &request.uri()?,
+                    )
+                {
+                    pending.issued.set(Some(value));
+                }
+                None
+            });
+        });
+
+        let observer = pending.clone();
+        let on_completion = Cell::new(false);
+        web.connect_load_changed(move |web, event| {
+            if event == LoadEvent::Committed {
+                notice.hide();
+                if on_completion.replace(false) {
+                    finish(id, Err(PresentationError::Unavailable));
+                    return;
+                }
+            } else if event != LoadEvent::Finished {
+                return;
+            }
+            if let Some(response) = MainDocument::current(web, &observer) {
+                on_completion.set(true);
+                if response.issuance.is_some() {
+                    notice.show();
+                }
+            }
+        });
+        pending
+    }
+
+    pub(super) fn decide(
+        &self,
+        web: &WebView,
+        clicked: bool,
+        raw: &str,
+    ) -> Option<super::super::Returned> {
+        self.clicked_return(clicked, raw, || MainDocument::current(web, self))
+    }
+
+    fn clicked_return(
+        &self,
+        clicked: bool,
+        raw: &str,
+        document: impl FnOnce() -> Option<MainDocument>,
+    ) -> Option<super::super::Returned> {
+        if !clicked {
+            return None;
+        }
+        let matches = document()
+            .and_then(|page| page.issuance)
+            .is_some_and(|issued| matches_issued_session(&self.base, raw, issued.as_bytes()));
+        Some(if matches {
+            Ok(raw.to_owned())
+        } else {
+            Err(PresentationError::Unavailable)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn completion_matches_the_first_server_redirect_and_its_state() {
+        let start = Url::parse("https://chat.example.test/team/oauth/gitlab/mobile_login").unwrap();
+        let complete = start.join("../../signup/gitlab/complete").unwrap();
+        let mut provider = Url::parse("https://gitlab.example.test/oauth/authorize").unwrap();
+        provider
+            .query_pairs_mut()
+            .append_pair("state", "attempt")
+            .append_pair(
+                "redirect_uri",
+                "https://chat.example.test:443/team/signup/gitlab/complete",
+            );
+        let expected = issued(&start, &complete, start.as_str(), 302, provider.as_str()).unwrap();
+        let mut returned = complete.clone();
+        returned
+            .query_pairs_mut()
+            .append_pair("code", "test")
+            .append_pair("state", "attempt");
+        assert!(completion(
+            &complete,
+            Some(expected),
+            200,
+            returned.as_str()
+        ));
+        assert!(!completion(&complete, None, 200, returned.as_str()));
+        assert!(issued(&start, &complete, start.as_str(), 200, provider.as_str()).is_none());
+        returned
+            .query_pairs_mut()
+            .append_pair("error", "access_denied");
+        assert!(!completion(
+            &complete,
+            Some(expected),
+            200,
+            returned.as_str()
+        ));
+    }
+    #[test]
+    fn only_a_selected_return_matching_the_issued_session_finishes_sign_in() {
+        let base = "https://chat.example.test/team";
+        let complete = Url::parse(&format!("{base}/signup/gitlab/complete")).unwrap();
+        let returned = format!("{complete}?code=test&state=attempt");
+        let attempt = ManualReturn {
+            issued: Cell::new(Some(Sha256::digest(b"attempt").into())),
+            complete,
+            base: base.to_owned(),
+        };
+        let raw = format!(
+            "{}?MMAUTHTOKEN=test-session&MMCSRF=test-csrf",
+            crate::authentication::browser::CALLBACK
+        );
+        let decide = |clicked, value: Option<&str>| {
+            attempt.clicked_return(clicked, &raw, || {
+                MainDocument::from_response(&attempt, &returned, 200, || value.map(Into::into))
+            })
+        };
+        assert_eq!(decide(true, Some("test-session")), Some(Ok(raw.clone())));
+        // Mattermost's error page has the same URL and HTTP 200, but no issuance.
+        assert_eq!(
+            decide(true, None),
+            Some(Err(PresentationError::Unavailable))
+        );
+        assert_eq!(
+            decide(true, Some("other")),
+            Some(Err(PresentationError::Unavailable))
+        );
+        assert_eq!(decide(false, Some("test-session")), None);
+    }
+}
