@@ -888,7 +888,10 @@ linux.each([false, true])(
 
 linux.each([
   [profile.serverUrl, { kind: "browser", cause: "insecure_connection" }],
-  ["http://chat.example.test", { kind: "transport", cause: "cleartext_denied" }],
+  [
+    "http://chat.example.test",
+    { kind: "transport", cause: "cleartext_denied" },
+  ],
 ] as const)(
   "Linux GitLab explains an insecure connection on %s in the active entry language",
   async (serverUrl, error) => {
