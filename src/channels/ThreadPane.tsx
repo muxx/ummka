@@ -292,6 +292,7 @@ export function ThreadPane(props: Props) {
     lastViewedAt?: number;
     snapshot?: SavedThread;
     removed?: ReadonlySet<string>;
+    current?: () => boolean;
     handoff?: (listener: HistoryListener) => void;
   }>();
   const [openingFailure, setOpeningFailure] = useState<
@@ -324,13 +325,15 @@ export function ThreadPane(props: Props) {
     const controller = new AbortController();
     const initial = initialPosition.current;
     setOpeningFailure(undefined);
-    if (deleted || prepared) {
-      setOpening({ post: removedRoot ?? initial.post });
+    if (prepared && !deleted) {
+      setOpening({ post: initial.post });
       return;
     }
     // Replay the same committed publications a mounted reader would see, in order.
     const removed = new Set<string>();
     const pending: Parameters<HistoryListener>[] = [];
+    let revision = 0;
+    let readingRevision = -1;
     const unwatch = connection.subscribeToChannelHistory(
       initial.post.channelId,
       (source, changes, order, dispatch, reaction, access) => {
@@ -341,8 +344,23 @@ export function ThreadPane(props: Props) {
         for (const change of relevant ?? []) {
           if (change.kind === "remove") removed.add(change.id);
         }
-        if (relevant?.length || access?.length || reaction)
+        if (relevant?.length || access?.length || reaction) {
+          if (
+            access?.some(
+              (rule) =>
+                rule.kind !== "cutoff" ||
+                !rule.rootId ||
+                rule.rootId === rootId,
+            ) ||
+            relevant?.some((row) =>
+              row.kind === "save"
+                ? !row.cachedProjection
+                : row.id === rootId || row.id === initial.post.id,
+            )
+          )
+            revision++;
           pending.push([source, relevant, order, dispatch, reaction, access]);
+        }
       },
     );
     const handoff = (listener: HistoryListener) => {
@@ -352,18 +370,34 @@ export function ThreadPane(props: Props) {
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
       { snapshot, place }: Awaited<ReturnType<typeof readSavedThread>>,
+      at: number,
       updatedRoot?: LocalPost,
     ) => {
-      if (controller.signal.aborted) return;
+      const current = () => accept(at);
+      if (!current()) return;
+      if (
+        removedRoot &&
+        snapshot.kind === "unavailable" &&
+        snapshot.reason === "deleted"
+      ) {
+        setOpening({ post: removedRoot, current, handoff });
+        return;
+      }
       if (snapshot.kind === "unavailable") {
         unwatch();
         if (snapshot.reason !== "reply") rejectLocalRead();
         setOpeningFailure("forbidden");
         return;
       }
+      if (removedRoot) {
+        // The signed deletion can be known before a body or an interval exists.
+        setOpening({ post: removedRoot, current, handoff });
+        return;
+      }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
         removed,
+        current,
         handoff,
         post:
           updatedRoot && !("deleted" in initial.post) && !initial.post.rootId
@@ -378,29 +412,52 @@ export function ThreadPane(props: Props) {
         }),
       });
     };
-    const local = !readAttempt && initial.localOpening;
-    if (local) {
-      if ("result" in local) opened(local.result, local.updatedRoot);
-      else {
-        unwatch();
-        openingError(local.error);
-      }
-    } else {
+    function failed(error: unknown, at: number) {
+      if (!accept(at)) return;
+      unwatch();
+      openingError(error);
+    }
+    function accept(at: number) {
+      if (controller.signal.aborted) return false;
+      if (at === revision) return true;
+      if (readingRevision !== revision) load("prepare");
+      return false;
+    }
+    function load(phase: "prepare" | "open") {
+      const at = revision;
+      readingRevision = at;
+      const previousEvents = pending.length;
       void readSavedThread(
         connection,
         { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
-        previous?.place,
-        initial.post.rootId ? initial.post.id : undefined,
-        initial.mark,
+        removedRoot ? undefined : previous?.place,
+        removedRoot
+          ? undefined
+          : initial.post.rootId
+            ? initial.post.id
+            : undefined,
+        removedRoot ? undefined : initial.mark,
         controller.signal,
-        "open",
+        phase,
         initial.confirmed,
         removed,
-      ).then(opened, (error) => {
-        unwatch();
-        if (!controller.signal.aborted) openingError(error);
-      });
+        () => at !== revision,
+      ).then(
+        (result) => {
+          // SQLite already applied every publication preceding this read. Keep its
+          // certified cursors. A missing window still needs the in-flight events.
+          if (result.snapshot.kind !== "missing")
+            pending.splice(0, previousEvents);
+          opened(result, at);
+        },
+        (error) => failed(error, at),
+      );
     }
+    const local = !readAttempt && !deleted && initial.localOpening;
+    if (local) {
+      if ("result" in local) opened(local.result, revision, local.updatedRoot);
+      else failed(local.error, revision);
+    } else load(deleted ? "prepare" : "open");
     return () => {
       controller.abort();
       unwatch();
@@ -418,7 +475,7 @@ export function ThreadPane(props: Props) {
     removedRoot,
   ]);
   useLayoutEffect(() => {
-    if (!opening) return;
+    if (!opening || (opening.current && !opening.current())) return;
     const { post: initialPost, retained, lastViewedAt, snapshot } = opening;
     const { channelId } = initialPost;
     const published = "deleted" in initialPost ? undefined : initialPost;

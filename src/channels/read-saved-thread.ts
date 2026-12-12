@@ -60,6 +60,7 @@ export async function readSavedThread(
   phase: "prepare" | "open" = "open",
   confirmed = true,
   removedDuringOpen?: ReadonlySet<string>,
+  snapshotSuperseded?: () => boolean,
 ) {
   let rechecked = false;
   async function read(
@@ -76,6 +77,7 @@ export async function readSavedThread(
       (result.reason === "reply" &&
         (savedPlace || (replyId && removedDuringOpen?.has(replyId)))) ||
       phase === "prepare" ||
+      snapshotSuperseded?.() ||
       rechecked ||
       navigator.onLine === false
     )

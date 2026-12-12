@@ -1175,10 +1175,39 @@ test.each([
   "opening thread cutoff",
   "opening restored cutoff",
   "opening saved restored cutoff",
+  "opening denied restored cutoff",
+  "opening deleted root cutoff",
   "hidden reply",
 ] as const)(
   "jumping to latest keeps the linked thread and observes a committed %s removal",
   async (removed) => {
+    let reachEarlier: (() => void) | undefined;
+    if (
+      removed === "opening saved restored cutoff" ||
+      removed === "opening denied restored cutoff"
+    ) {
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          constructor(private callback: IntersectionObserverCallback) {}
+          observe(target: Element) {
+            if (target.getAttribute("data-thread-edge") === "up")
+              reachEarlier = () =>
+                this.callback(
+                  [
+                    {
+                      target,
+                      isIntersecting: true,
+                    } as IntersectionObserverEntry,
+                  ],
+                  this as unknown as IntersectionObserver,
+                );
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+    }
     const account = mount(true, true, { rootAuthor: foreign });
     const linked = { ...reply, userId: foreign };
     account.readThreadPage.mockResolvedValue({
@@ -1216,6 +1245,8 @@ test.each([
       account.readThreadWindow.mockImplementationOnce(async (...args) => {
         const result = await read(...args);
         await opening.promise;
+        if (removed === "opening denied restored cutoff")
+          return { kind: "unavailable", reason: "root" };
         if (removed === "opening saved restored cutoff")
           return {
             kind: "ready",
@@ -1274,7 +1305,50 @@ test.each([
           [{ kind: "cutoff", rootId: root.id, time: root.createAt }],
         ),
       );
+      if (removed === "opening deleted root cutoff") {
+        account.readThreadWindow.mockResolvedValue({
+          kind: "unavailable",
+          reason: "root",
+        });
+        await act(async () =>
+          account.notifyChannelHistoryChanged(general, undefined, [
+            { kind: "remove", channelId: general, id: root.id },
+          ]),
+        );
+        await act(async () => opening.resolve());
+        expect(screen.getByText(last.message)).toBeTruthy();
+        expect(await within(thread).findByRole("alert")).toBeTruthy();
+        expect(within(thread).queryByText("Message deleted")).toBeNull();
+        return;
+      }
       if (removed.endsWith("restored cutoff")) {
+        const savedReply = { ...linked, messageSource: null };
+        const olderReply = {
+          ...savedReply,
+          id: "v".repeat(26),
+          createAt: savedReply.createAt - 1,
+          message: "Older saved reply",
+        };
+        if (removed !== "opening restored cutoff") {
+          account.readThreadWindow.mockImplementation(async ({ position }) => ({
+            kind: "ready",
+            root: oldRoot,
+            replies: position.kind === "before" ? [olderReply] : [savedReply],
+            up:
+              position.kind === "before"
+                ? { kind: "end" }
+                : {
+                    kind: "local",
+                    cursor: {
+                      id: savedReply.id,
+                      createAt: savedReply.createAt,
+                    },
+                  },
+            down: { kind: "end" },
+          }));
+          account.readThreadPage.mockRejectedValue(new Error("Offline"));
+          vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+        }
         await act(async () =>
           account.notifyChannelHistoryChanged(general, undefined, [
             { ...oldRoot, kind: "save" },
@@ -1285,6 +1359,18 @@ test.each([
         expect(screen.getByText(last.message)).toBeTruthy();
         expect(await within(thread).findByText(reply.message)).toBeTruthy();
         expect(within(thread).getByText(root.message)).toBeTruthy();
+        if (removed !== "opening restored cutoff") {
+          await waitFor(() => expect(reachEarlier).toBeDefined());
+          await act(async () => reachEarlier?.());
+          expect(
+            await within(thread).findByText(olderReply.message),
+          ).toBeTruthy();
+          expect(
+            account.readThreadWindow.mock.calls.some(
+              ([q]) => q.position.kind === "before",
+            ),
+          ).toBe(true);
+        }
         return;
       }
       await act(async () => opening.resolve());
