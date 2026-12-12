@@ -1509,7 +1509,8 @@ export function openThreadReplyWindow(
         lifetime.signal.aborted ||
         root.id !== rootId ||
         root.channelId !== channelId ||
-        root.rootId !== null
+        root.rootId !== null ||
+        !acceptRoot(root)
       )
         return;
       const previous = state.root;

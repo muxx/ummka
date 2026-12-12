@@ -1448,6 +1448,94 @@ test.each([
   },
 );
 
+test.each(["before", "at"] as const)(
+  "a cutoff %s the saved root governs a draft when the first reply page is pending",
+  async (boundary) => {
+    const account = mount(true, true, { rootAuthor: foreign });
+    await screen.findByText(root.message);
+    const parent = {
+      ...root,
+      userId: foreign,
+      rootId: null,
+      messageSource: null,
+    };
+    const last = {
+      ...parent,
+      id: "z".repeat(26),
+      createAt: parent.createAt + 10000,
+      message: "Current channel tail",
+    };
+    account.readChannelWindow.mockImplementation(async ({ kind }) => ({
+      posts: kind === "latest" ? [last] : [parent],
+      older: { kind: "end" },
+      newer:
+        kind === "latest" ? { kind: "end" } : { kind: "more", postId: last.id },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.readSavedPost.mockResolvedValue(parent);
+    account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+    account.readThreadPage.mockReturnValue(new Promise(() => {}));
+    account.setPosition({
+      request: {
+        kind: "focus",
+        requestId: 1,
+        rid: account.rid,
+        teamId: team.id,
+        post: { ...reply, userId: foreign, messageSource: null },
+      },
+      membership: "",
+    });
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(parent.message);
+    const editor = await pane.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(editor, { target: { value: "My unsent reply" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    );
+    await screen.findByText(last.message);
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [
+          {
+            kind: "cutoff",
+            rootId: parent.id,
+            time: parent.createAt - (boundary === "before" ? 1 : 0),
+          },
+        ],
+      ),
+    );
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [
+        { kind: "remove", channelId: general, id: parent.id },
+      ]),
+    );
+    if (boundary === "before") {
+      const current = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      const field = await current.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Reply in thread…",
+        description: "Message deleted",
+      });
+      expect(field.readOnly).toBe(true);
+      expect(field.value).toBe("My unsent reply");
+    } else {
+      expect(await pane.findByRole("alert")).toBeTruthy();
+      expect(pane.queryByRole("textbox")).toBeNull();
+    }
+  },
+);
+
 test("keeps the Saved reminder while the return bar moves to the thread", async () => {
   const account = mount(true);
   await screen.findByText(root.message);

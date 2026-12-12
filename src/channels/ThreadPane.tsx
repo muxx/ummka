@@ -985,7 +985,6 @@ function ThreadContent({
       document.removeEventListener("visibilitychange", read);
     };
   }, [online, canMark, readTarget, readVisit]);
-  const [savedRoot, setSavedRoot] = useState<LocalPost | null>(null);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure
   > | null>(null);
@@ -1057,7 +1056,7 @@ function ThreadContent({
     feedRef,
   ]);
   const published = "deleted" in post ? undefined : post;
-  const candidate = state.root ?? (post.rootId ? savedRoot : published);
+  const candidate = state.root ?? (post.rootId ? undefined : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
   const historyCutoff = Math.max(
     historyAccess?.cutoff ?? 0,
@@ -1098,7 +1097,8 @@ function ThreadContent({
     let active = true;
     void connection.readSavedPost(channelId, parentId).then(
       (row) => {
-        if (active) setSavedRoot(row);
+        if (active && row && !reader.getSnapshot().root)
+          reader.confirmRoot(row);
       },
       (error) => {
         if (active) setLocalFailure(workspaceFailure(error, "storage"));
@@ -1107,7 +1107,7 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [connection, channelId, parentId, inaccessible, state.root]);
+  }, [connection, channelId, parentId, inaccessible, state.root, reader]);
   const root =
     !inaccessible &&
     candidate?.channelId === post.channelId &&
@@ -1281,8 +1281,7 @@ function ThreadContent({
     );
   const replyCount =
     root?.threadSummary?.replyCount ??
-    (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary
-      ?.replyCount ??
+    (post.rootId ? preparedRoot : published)?.threadSummary?.replyCount ??
     inboxWindow?.replyCount;
   const visibleReplyCount = collapsedThreads
     ? messages.filter(({ id, outgoing }) => {
