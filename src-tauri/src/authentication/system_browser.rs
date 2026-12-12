@@ -66,7 +66,7 @@ pub(crate) fn owner_closed<R: Runtime>(app: &AppHandle<R>) {
 
 impl BrowserSignIn {
     /// The caller supplies a native window and a verified installation-bound attempt.
-    pub async fn sign_in_using_system_browser<R: Runtime>(
+    pub(crate) async fn sign_in_using_system_browser<R: Runtime>(
         self,
         window: &WebviewWindow<R>,
         sessions: &AccountSessions,

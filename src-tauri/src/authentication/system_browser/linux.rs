@@ -112,7 +112,19 @@ fn present(
     let origin = gtk::Label::new(Some(&url.origin().ascii_serialization()));
     origin.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     let cancel = gtk::Button::with_label(language.text("Cancel", "Отмена"));
-    cancel.connect_clicked(move |_| close(id));
+    cancel.connect_clicked(move |_| finish(id, Err(PresentationError::Cancelled)));
+    window.connect_key_press_event(move |_, key| {
+        if key.keyval() == gtk::gdk::keys::constants::Escape {
+            finish(id, Err(PresentationError::Cancelled));
+            gtk::glib::Propagation::Stop
+        } else {
+            gtk::glib::Propagation::Proceed
+        }
+    });
+    window.connect_delete_event(move |_, _| {
+        PRESENTATION.deliver(id, Err(PresentationError::Cancelled));
+        gtk::glib::Propagation::Proceed
+    });
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.set_border_width(6);
     bar.pack_start(&cancel, false, false, 0);
@@ -197,7 +209,7 @@ fn present(
         true
     });
     web.connect_web_process_terminated(move |_, _| finish(id, Err(PresentationError::Unavailable)));
-    web.connect_close(move |_| close(id));
+    web.connect_close(move |_| finish(id, Err(PresentationError::Cancelled)));
     window.connect_destroy(move |_| {
         WINDOW.with(|slot| {
             slot.borrow_mut().take_if(|(current, _)| *current == id);
