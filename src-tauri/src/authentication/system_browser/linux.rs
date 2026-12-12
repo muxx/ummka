@@ -1,12 +1,14 @@
 //! A fresh website session for the selected installation's GitLab flow.
 //! The private return address stays inside this window, including on cancellation.
-use super::{PRESENTATION, PresentationError};
+use super::{PRESENTATION, PresentationError, Returned, SystemSignInError};
 use crate::authentication::browser::CALLBACK;
+use crate::entry_language::Language;
 use crate::installation_url::has_credentials;
 use gtk::prelude::*;
 use reqwest::Url;
 use std::cell::RefCell;
 use tauri::{AppHandle, Runtime, WebviewWindow};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 use webkit2gtk::{
     LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt,
@@ -18,10 +20,25 @@ thread_local! {
     static WINDOW: RefCell<Option<(Uuid, gtk::Window)>> = const { RefCell::new(None) };
 }
 
+pub(super) async fn while_checking(
+    mut receive: oneshot::Receiver<Returned>,
+    check: impl Future<Output = Result<(), SystemSignInError>>,
+) -> Result<oneshot::Receiver<Returned>, SystemSignInError> {
+    tokio::select! {
+        biased;
+        closed = &mut receive => Err(SystemSignInError::Browser(match closed {
+            Ok(Err(reason)) => reason,
+            _ => PresentationError::Unavailable,
+        })),
+        checked = check => checked.map(|()| receive),
+    }
+}
+
 pub(super) async fn open<R: Runtime>(
     window: &WebviewWindow<R>,
     id: Uuid,
     url: Url,
+    language: Language,
 ) -> Result<(), PresentationError> {
     let owner = window.clone();
     let (send, receive) = tokio::sync::oneshot::channel();
@@ -30,7 +47,7 @@ pub(super) async fn open<R: Runtime>(
             let result = owner
                 .gtk_window()
                 .map_err(|_| PresentationError::Unavailable)
-                .and_then(|parent| present(&parent, id, url));
+                .and_then(|parent| present(&parent, id, url, language));
             let _ = send.send(result);
         })
         .map_err(|_| PresentationError::Unavailable)?;
@@ -67,7 +84,12 @@ fn issuing_page(expected: &Url, status: u32, address: &str) -> bool {
         })
 }
 
-fn present(parent: &gtk::ApplicationWindow, id: Uuid, url: Url) -> Result<(), PresentationError> {
+fn present(
+    parent: &gtk::ApplicationWindow,
+    id: Uuid,
+    url: Url,
+    language: Language,
+) -> Result<(), PresentationError> {
     if PRESENTATION.waiting() != Some(id) {
         return Err(PresentationError::Cancelled);
     }
@@ -89,10 +111,7 @@ fn present(parent: &gtk::ApplicationWindow, id: Uuid, url: Url) -> Result<(), Pr
     }
     let origin = gtk::Label::new(Some(&url.origin().ascii_serialization()));
     origin.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    let russian = gtk::glib::language_names()
-        .first()
-        .is_some_and(|name| name.starts_with("ru"));
-    let cancel = gtk::Button::with_label(if russian { "Отмена" } else { "Cancel" });
+    let cancel = gtk::Button::with_label(language.text("Cancel", "Отмена"));
     cancel.connect_clicked(move |_| close(id));
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.set_border_width(6);
@@ -151,8 +170,15 @@ fn present(parent: &gtk::ApplicationWindow, id: Uuid, url: Url) -> Result<(), Pr
                 );
                 return true;
             }
-            if Url::parse(&raw).is_ok_and(|url| url.scheme() == "https" && !has_credentials(&url)) {
-                return false;
+            if let Ok(url) = Url::parse(&raw) {
+                if url.scheme() == "https" && !has_credentials(&url) {
+                    return false;
+                }
+                if url.scheme() == "http" {
+                    decision.ignore();
+                    finish(id, Err(PresentationError::InsecureConnection));
+                    return true;
+                }
             }
         }
         decision.ignore();
@@ -167,7 +193,7 @@ fn present(parent: &gtk::ApplicationWindow, id: Uuid, url: Url) -> Result<(), Pr
         true
     });
     web.connect_load_failed_with_tls_errors(move |_, _, _, _| {
-        finish(id, Err(PresentationError::Unavailable));
+        finish(id, Err(PresentationError::InsecureConnection));
         true
     });
     web.connect_web_process_terminated(move |_, _| finish(id, Err(PresentationError::Unavailable)));
@@ -188,6 +214,27 @@ fn present(parent: &gtk::ApplicationWindow, id: Uuid, url: Url) -> Result<(), Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn cancellation_drops_a_held_config_request_and_allows_an_immediate_retry() {
+        let broker = crate::system_presentation::Presentations::new();
+        let (id, receive) = broker.reserve().unwrap();
+        let (started, ready) = oneshot::channel();
+        let (server, held) = oneshot::channel();
+        let task = tokio::spawn(while_checking(receive, async {
+            started.send(()).unwrap();
+            held.await.unwrap()
+        }));
+        ready.await.unwrap();
+        assert!(broker.deliver(id, Err(PresentationError::Cancelled)));
+        assert!(matches!(
+            task.await.unwrap(),
+            Err(SystemSignInError::Browser(PresentationError::Cancelled))
+        ));
+        assert!(server.send(Ok(())).is_err());
+        broker.release(id);
+        assert!(broker.reserve().is_ok());
+    }
+
     #[test]
     fn only_a_successful_response_from_the_installations_completion_page_can_return() {
         let start = Url::parse("https://chat.example.test/team/oauth/gitlab/mobile_login").unwrap();

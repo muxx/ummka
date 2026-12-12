@@ -70,14 +70,25 @@ impl BrowserSignIn {
         self,
         window: &WebviewWindow<R>,
         sessions: &AccountSessions,
+        language: crate::entry_language::Language,
         on_reserved: impl FnOnce(Uuid) -> Result<(), PresentationError>,
     ) -> Result<Account, SystemSignInError> {
         let url = self.browser_url();
         let (owner, receive) = reserve(window, on_reserved).map_err(SystemSignInError::Browser)?;
         #[cfg(target_os = "linux")]
-        self.check_linux_gitlab().await?;
+        let receive = linux::while_checking(receive, self.check_linux_gitlab()).await?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = language;
         let handoff = tauri::async_runtime::spawn(self.receive_callback(sessions.clone(), receive));
-        if let Err(error) = open(window, owner.id, url).await {
+        if let Err(error) = open(
+            window,
+            owner.id,
+            url,
+            #[cfg(target_os = "linux")]
+            language,
+        )
+        .await
+        {
             PRESENTATION.deliver(owner.id, Err(error));
         }
         handoff

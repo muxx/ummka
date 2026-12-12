@@ -102,6 +102,7 @@ browser(
       profile.serverUrl,
       "gitlab",
       expect.any(Function),
+      "en",
     );
     await waitFor(() =>
       expect(changed).toHaveBeenCalledExactlyOnceWith({
@@ -857,7 +858,7 @@ test("reads server sign-in settings and explains a failed reset on older macOS W
 });
 
 linux.each([false, true])(
-  "offers GitLab on 10.10.3, describes authenticator support and restores focus after cancellation (GitLab only: %s)",
+  "Linux offers GitLab on 10.10.3, describes authenticator support and restores focus after cancellation (GitLab only: %s)",
   async (only) => {
     const providers = only ? ["gitlab" as const] : profile.ssoProviders;
     signIn.mockRejectedValue({ kind: "browser", cause: "cancelled" });
@@ -882,5 +883,64 @@ linux.each([false, true])(
       ),
     );
     expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+linux(
+  "Linux GitLab reports a blocked insecure connection and uses the active entry language",
+  async () => {
+    signIn.mockRejectedValue({ kind: "browser", cause: "insecure_connection" });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "10.10.3" }}
+        language="ru"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+    expect(signIn).toHaveBeenCalledWith(
+      profile.serverUrl,
+      "gitlab",
+      expect.any(Function),
+      "ru",
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("HTTPS");
+  },
+);
+
+linux(
+  "Linux GitLab cancels before the window opens and lets the user retry from the same button",
+  async () => {
+    let stop!: () => void;
+    signIn
+      .mockImplementationOnce((_server, _provider, started) => {
+        started("held-configuration");
+        return new Promise((_resolve, reject) => {
+          stop = () => reject({ kind: "browser", cause: "cancelled" });
+        });
+      })
+      .mockResolvedValueOnce("a".repeat(26));
+    cancel.mockImplementationOnce(async () => {
+      stop();
+      return true;
+    });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "10.10.3" }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const method = () => screen.getByRole("button", { name: "GitLab" });
+    fireEvent.click(method());
+    const cancelButton = screen
+      .getAllByRole("button", { name: "Cancel sign-in" })
+      .at(-1);
+    if (!cancelButton) throw Error("Missing cancel control");
+    fireEvent.click(cancelButton);
+    await waitFor(() => expect(document.activeElement).toBe(method()));
+    expect(cancel).toHaveBeenCalledWith("held-configuration");
+    fireEvent.click(method());
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   },
 );

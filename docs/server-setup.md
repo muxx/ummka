@@ -10,6 +10,8 @@ On Linux with Mattermost 10.10.3, enter the server address in Ummka and choose *
 
 GitLab may still show its **Passkey** button. To sign in through Ummka, use the password field on that page.
 
+The Mattermost address and the public sign-in addresses used by GitLab or your identity provider must use HTTPS. The Linux desktop must trust their certificates. For an internal certificate authority, install its CA certificate in the desktop trust store. Check the URL configured for GitLab authentication if Ummka reports a connection issue immediately after you choose GitLab.
+
 GitLab sign-in is available in Team Edition 10.10.1. On 12.1.0, Team Edition omits GitLab sign-in and the free Entry plan supports it. [Mattermost edition changes](https://docs.mattermost.com/product-overview/mattermost-v11-changelog)
 
 To set up GitLab sign-in on a supported edition, an administrator registers **Mattermost** as an OAuth application in **GitLab** and enters the application's ID and secret in the Mattermost GitLab authentication settings. On Mattermost 10.10.1, **Enable OAuth 2.0 Service Provider** can stay off for GitLab sign-in. GitLab acts as the provider. [Mattermost's GitLab setup guide](https://docs.mattermost.com/deployment/sso-gitlab)
