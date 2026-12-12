@@ -61,12 +61,14 @@ export async function checkChannelTimeline() {
       multipleDays = false,
       pageable = false,
       initialUnreadId,
+      address,
       loadLatest,
     }: {
       historical?: boolean;
       multipleDays?: boolean;
       pageable?: boolean;
       initialUnreadId?: string;
+      address?: Parameters<typeof ChannelTimeline>[0]["address"];
       loadLatest?: (signal: AbortSignal) => Promise<string | null>;
     } = {},
   ) {
@@ -92,6 +94,7 @@ export async function checkChannelTimeline() {
         <ChannelTimeline
           channelId={channelId}
           initialUnreadId={initialUnreadId}
+          address={address}
           locale="en"
           timeZone="UTC"
           offline={false}
@@ -200,6 +203,28 @@ export async function checkChannelTimeline() {
     }
     if (edgeReads.join(",") !== "older/1,newer/40")
       throw Error("Unexpected channel scroll reads: " + edgeReads.join(","));
+    const threadInput = document.createElement("button");
+    fixture.append(threadInput);
+    threadInput.focus();
+    draw("linked-reply", 60, 1, {
+      historical: true,
+      address: { requestId: 42, anchorId: "25", threadContext: true },
+    });
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    const context = row(25);
+    const frame = pane.getBoundingClientRect();
+    if (
+      Math.abs(
+        context.top + context.height / 2 - frame.top - frame.height / 2,
+      ) > 2 ||
+      document.activeElement !== threadInput
+    )
+      throw Error(
+        `Channel root top ${context.top}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
+      );
+    threadInput.remove();
     let finishLatest: ((id: string) => void) | undefined;
     let latestRequests = 0;
     const loadLatest = () => {

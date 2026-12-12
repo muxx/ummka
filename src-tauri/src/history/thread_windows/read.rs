@@ -30,6 +30,7 @@ enum Position {
     OldestInLatest,
     Around { post_id: String },
     Unread { last_viewed_at: i64 },
+    AroundCursor { cursor: Cursor },
     Before { cursor: Cursor },
     After { cursor: Cursor },
 }
@@ -105,6 +106,7 @@ fn window(row: &rusqlite::Row<'_>) -> rusqlite::Result<Window> {
 const WINDOWS: &str = "SELECT w.id,lower_time,lower_id,upper_time,upper_id,observation,end_observation FROM thread_window w WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3";
 
 const BY_MEMBER: &str = "w.id IN (SELECT window_id FROM thread_window_member WHERE post_id=?4)";
+const BY_POSITION: &str = "(lower_time,lower_id)<=(?4,?5) AND (upper_time,upper_id)>=(?4,?5)";
 const LATEST: &str = "upper_time=9223372036854775807";
 const UNREAD: &str = "(lower_time,lower_id)<=(?4,'~') AND (upper_time,upper_id)>=(?4,'~')";
 
@@ -133,6 +135,61 @@ fn select_members(older: bool, inclusive: bool) -> String {
     )
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum CursorAccess {
+    Member,
+    Deleted,
+    Restricted,
+}
+
+pub(super) fn cursor_access(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+    cursor: &Cursor,
+    observation: Option<i64>,
+) -> rusqlite::Result<CursorAccess> {
+    let deletion = tx
+        .prepare_cached(
+            "SELECT NOT d.is_root AND NOT coalesce(b.denied_at>=b.confirmed_at,0),
+                    coalesce(b.confirmed_at,0)
+             FROM history_post_deletion d LEFT JOIN history_body_access b
+             ON b.post_id=d.post_id AND b.channel_id=d.channel_id
+             WHERE d.channel_id=?1 AND d.post_id=?2",
+        )?
+        .query_row(params![channel, cursor.id], |r| {
+            Ok((r.get::<_, bool>(0)?, r.get::<_, i64>(1)?))
+        })
+        .optional()?;
+    // A confirmed deletion keeps the order key. An exact refusal or an
+    // applicable cutoff still ends the readable interval.
+    let (access, check_since) = match deletion {
+        Some((false, _)) => return Ok(CursorAccess::Restricted),
+        Some((true, last_confirmed)) => (CursorAccess::Deleted, Some(last_confirmed)),
+        None => {
+            if posts::channel_post_revoked(tx, channel, &cursor.id, Some(root))?
+                || read_access::known_hidden(tx, &cursor.id)?
+            {
+                return Ok(CursorAccess::Restricted);
+            }
+            (CursorAccess::Member, observation)
+        }
+    };
+    if let Some(stamp) = check_since
+        && read_access::document_cutoff(
+            tx,
+            channel,
+            &cursor.id,
+            Some(root),
+            cursor.create_at,
+            stamp,
+        )?
+    {
+        return Ok(CursorAccess::Restricted);
+    }
+    Ok(access)
+}
+
 fn edge(
     tx: &Transaction,
     channel: &str,
@@ -149,17 +206,7 @@ fn edge(
             from_create_at: bound.create_at + i64::from(up),
         });
     }
-    if posts::channel_post_revoked(tx, channel, &bound.id, Some(root))?
-        || read_access::known_hidden(tx, &bound.id)?
-        || read_access::document_cutoff(
-            tx,
-            channel,
-            &bound.id,
-            Some(root),
-            bound.create_at,
-            observation,
-        )?
-    {
+    if cursor_access(tx, channel, root, &bound, Some(observation))? == CursorAccess::Restricted {
         return Ok(Edge::Restricted);
     }
     Ok(Edge::Remote { cursor: bound })
@@ -173,7 +220,9 @@ impl Query {
                 .any(|id| !is_mattermost_id(id))
             || match &self.position {
                 Position::Around { post_id } => !is_mattermost_id(post_id),
-                Position::Before { cursor } | Position::After { cursor } => {
+                Position::AroundCursor { cursor }
+                | Position::Before { cursor }
+                | Position::After { cursor } => {
                     !is_mattermost_id(&cursor.id) || cursor.create_at <= 0
                 }
                 Position::Unread { last_viewed_at } => *last_viewed_at < 0,
@@ -244,24 +293,19 @@ impl Query {
                 reason: Denial::Root,
             });
         }
-        let target = match &self.position {
-            Position::Around { post_id } if post_id != root => Some(post_id),
-            Position::Before { cursor } | Position::After { cursor } => Some(&cursor.id),
-            _ => None,
+        let removed_position = match &self.position {
+            Position::Before { cursor } | Position::After { cursor } | Position::AroundCursor { cursor } => match cursor_access(tx,channel,root,cursor,None)? {
+                CursorAccess::Restricted => return Ok(Slice::Unavailable {reason: Denial::Reply}),
+                CursorAccess::Deleted => true,
+                CursorAccess::Member => false,
+            },
+            Position::Around { post_id } if post_id != root && (
+                tx.prepare_cached("SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id=?2")?.exists(params![channel,post_id])?
+                || posts::channel_post_revoked(tx,channel,post_id,Some(root))?
+                || read_access::known_hidden(tx,post_id)?
+            ) => return Ok(Slice::Unavailable {reason: Denial::Reply}),
+            _ => false,
         };
-        if let Some(id) = target
-            && (tx
-                .prepare_cached(
-                    "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id=?2",
-                )?
-                .exists(params![channel, id])?
-                || posts::channel_post_revoked(tx, channel, id, Some(root))?
-                || read_access::known_hidden(tx, id)?)
-        {
-            return Ok(Slice::Unavailable {
-                reason: Denial::Reply,
-            });
-        }
         let member = |id: &str| {
             tx.prepare_cached(&select_window(BY_MEMBER))?
                 .query_row(params![channel, root, self.collapsed_threads, id], window)
@@ -276,7 +320,26 @@ impl Query {
             Position::Latest | Position::OldestInLatest => latest()?,
             Position::Around { post_id } if post_id == root => latest()?,
             Position::Around { post_id } => member(post_id)?,
-            Position::Before { cursor } | Position::After { cursor } => member(&cursor.id)?,
+            Position::Before { cursor }
+            | Position::After { cursor }
+            | Position::AroundCursor { cursor } => {
+                if removed_position {
+                    tx.prepare_cached(&select_window(BY_POSITION))?
+                        .query_row(
+                            params![
+                                channel,
+                                root,
+                                self.collapsed_threads,
+                                cursor.create_at,
+                                cursor.id
+                            ],
+                            window,
+                        )
+                        .optional()?
+                } else {
+                    member(&cursor.id)?
+                }
+            }
             Position::Unread { last_viewed_at } => tx
                 .prepare_cached(&select_window(UNREAD))?
                 .query_row(
@@ -311,7 +374,16 @@ impl Query {
                 create_at: *last_viewed_at,
                 id: "~".into(),
             },
-            Position::Before { cursor } | Position::After { cursor } => {
+            Position::Before { cursor }
+            | Position::After { cursor }
+            | Position::AroundCursor { cursor }
+                if removed_position =>
+            {
+                cursor.clone()
+            }
+            Position::Before { cursor }
+            | Position::After { cursor }
+            | Position::AroundCursor { cursor } => {
                 if !tx.prepare_cached("SELECT 1 FROM thread_window_member WHERE window_id=?1 AND post_id=?2 AND created=?3")?.exists(params![w.id,cursor.id,cursor.create_at])? {return Ok(Slice::Missing)}
                 if !read_access::visible(tx, &cursor.id)?
                     || posts::channel_post_revoked(tx, channel, &cursor.id, Some(root))?
@@ -339,7 +411,14 @@ impl Query {
             if !enabled {
                 continue;
             }
-            let sql = select_members(older, matches!(self.position, Position::Around { .. }));
+            let sql = select_members(
+                older,
+                !removed_position
+                    && matches!(
+                        self.position,
+                        Position::Around { .. } | Position::AroundCursor { .. }
+                    ),
+            );
             let mut query = tx.prepare_cached(&sql)?;
             let mut members = query.query(params![
                 w.id,
@@ -500,6 +579,7 @@ mod tests {
                 (select_window(LATEST), "thread_window_upper"),
                 (select_window(BY_MEMBER), "thread_member_post"),
                 (select_window(UNREAD), "thread_window_"),
+                (select_window(BY_POSITION), "thread_window_"),
                 (select_members(false, false), "thread_member_order"),
                 (LATER_REPLY.to_string(), "history_reply_order"),
                 (posts::THREAD_BODIES.to_string(), "PRIMARY KEY (id=?)"),

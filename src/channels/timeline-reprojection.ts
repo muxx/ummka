@@ -18,7 +18,6 @@ export async function readCommittedTimeline(
   position: ReadingPosition,
   signal: AbortSignal,
   previous?: LocalChannelWindow,
-  includeHistorical?: true,
 ): Promise<{ page: LocalChannelWindow | null; positionLost: boolean }> {
   if (position === "latest") {
     const limit = Math.min(
@@ -29,7 +28,6 @@ export async function readCommittedTimeline(
       ...scope,
       kind: "latest",
       limit,
-      ...(includeHistorical && { includeHistorical }),
     });
     signal.throwIfAborted();
     if (previous?.posts.length) {

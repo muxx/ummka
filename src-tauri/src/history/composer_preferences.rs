@@ -1,12 +1,11 @@
 use super::{
     AccountHistory, HistoryError, HistoryOwner,
-    file_reservation::{directory, private_file, try_exclusive},
+    file_reservation::{FileReservation, directory},
     hex,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::File;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[repr(i64)]
@@ -446,7 +445,7 @@ impl AccountHistory {
     pub(crate) fn reserve_composer_preference(
         &mut self,
         change: ComposerPreferenceChange,
-    ) -> Result<Option<File>, HistoryError> {
+    ) -> Result<Option<FileReservation>, HistoryError> {
         self.read(|_| Ok(()))?;
         if matches!(change, ComposerPreferenceChange::RecentSchedule { choice } if !choice.valid())
         {
@@ -464,13 +463,8 @@ impl AccountHistory {
         }
         identity.update(change.key().to_le_bytes());
         // Keep a stable inode for this account and key across processes and logins.
-        let file = private_file()
-            .create(true)
-            .truncate(false)
-            .open(root.join(hex(&identity.finalize())))
-            .map_err(|_| HistoryError::Storage)?;
-        let reserved = try_exclusive(&file).map_err(|_| HistoryError::Storage)?;
-        Ok(reserved.then_some(file))
+        FileReservation::try_open(&root.join(hex(&identity.finalize())))
+            .map_err(|_| HistoryError::Storage)
     }
 
     pub(crate) fn store_composer_preference(

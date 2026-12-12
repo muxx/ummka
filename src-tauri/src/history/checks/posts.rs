@@ -1,7 +1,7 @@
 use super::{ALICE, BOB, account};
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, PageWrite, PostChange, StoredPost,
-    posts::{READ, REMOVE},
+    posts::{READ, REMOVE, REPLIES_TO_REMOVE},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -1026,16 +1026,23 @@ fn check_plans(view: &mut AccountHistory) -> Result<(), HistoryError> {
             INSERT INTO history_post(id, channel_id, user_id, root_id, create_at, update_at, edit_at, type, message, hashtags, is_pinned)
             SELECT printf('%026d',n), ?1, ?2, CASE WHEN n%8>0 THEN printf('%026d', n-n%8) END,
             10, 10, 0, '', 'sample', '', 0 FROM seq", params![CHANNEL, ALICE])?;
-        tx.execute_batch("ANALYZE")?;
+        // A live installation can have no planner statistics when background pages arrive.
+        // Check the lookup of the target table itself: DELETE also lists foreign-key checks.
+        for analyzed in [false, true] {
+            if analyzed {
+                tx.execute_batch("ANALYZE")?;
+            }
+            for (sql, required) in [(REMOVE, "PRIMARY KEY (id=?)"), (REPLIES_TO_REMOVE, "root_id=?")] {
+                let mut statement = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let lookup: String = statement.query_row([CHANNEL, ROOT], |row| row.get(3))?;
+                assert!(lookup.starts_with("SEARCH history_post USING ") && lookup.contains(required), "analyzed={analyzed}: {lookup}");
+            }
+        }
         let mut read = tx.prepare(&format!("EXPLAIN QUERY PLAN {READ}"))?;
         let lookup: String = read.query_row([ROOT], |r| r.get(3))?;
         assert!(lookup.contains("USING PRIMARY KEY"), "{lookup}");
         #[cfg(test)]
         println!("SQLite history post lookup: {lookup}");
-        let mut remove = tx.prepare(&format!("EXPLAIN QUERY PLAN {REMOVE}"))?;
-        let steps = remove.query_map([CHANNEL, ROOT], |r| r.get::<_, String>(3))?
-            .collect::<Result<Vec<_>, _>>()?.join(" ");
-        assert!(steps.contains("USING PRIMARY KEY") && (steps.contains("history_post_replies") || steps.contains("history_reply_order (channel_id=? AND root_id=?)")) && !steps.contains("SCAN history_post"), "{steps}");
         Ok(())
     })
 }

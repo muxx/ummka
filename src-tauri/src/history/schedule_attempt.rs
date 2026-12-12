@@ -3,7 +3,7 @@ use super::{
     AccountHistory, ComposerDraft, HistoryError,
     composer_preferences::RecentSchedule,
     drafts::{self, DraftContentChange, DraftWrite},
-    file_reservation::{directory, private_file, try_exclusive},
+    file_reservation::{FileReservation, directory},
     pending::{self, PublicationFields},
     server_drafts::matching_fingerprint,
     working_drafts::working_address_visible,
@@ -16,7 +16,6 @@ use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params}
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::File,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -159,7 +158,7 @@ fn schedule_dispatch(
     account: &Account,
     channel: &str,
     root: &str,
-) -> Result<Option<File>, HistoryError> {
+) -> Result<Option<FileReservation>, HistoryError> {
     let lock_dir = history.join("schedule-dispatch");
     directory(&lock_dir).map_err(|_| HistoryError::Storage)?;
     let mut identity = Sha256::new();
@@ -168,14 +167,8 @@ fn schedule_dispatch(
         identity.update([0]);
     }
     // A stable inode lets every process compete for the same composer address.
-    let file = private_file()
-        .create(true)
-        .truncate(false)
-        .open(lock_dir.join(super::hex(&identity.finalize())))
-        .map_err(|_| HistoryError::Storage)?;
-    Ok(try_exclusive(&file)
-        .map_err(|_| HistoryError::Storage)?
-        .then_some(file))
+    FileReservation::try_open(&lock_dir.join(super::hex(&identity.finalize())))
+        .map_err(|_| HistoryError::Storage)
 }
 
 impl AccountHistory {
@@ -201,7 +194,7 @@ impl AccountHistory {
         &mut self,
         source: ScheduleSource<'_>,
         claim: impl FnOnce() -> Result<G, HistoryError>,
-    ) -> Result<ScheduleReservation<File>, HistoryError> {
+    ) -> Result<ScheduleReservation<FileReservation>, HistoryError> {
         let root = drafts::root_key(source.channel, source.root)?;
         if !is_mattermost_id(source.team)
             || !(1..=(1_i64 << 53) - 1).contains(&source.scheduled_at)

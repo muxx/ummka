@@ -550,8 +550,9 @@ pub(super) const THREAD_BODIES: &str = post_projection!(
      AND EXISTS(SELECT 1 FROM history_visible_post v WHERE v.id=p.id)
      AND NOT EXISTS(SELECT 1 FROM permalink_restriction r WHERE r.channel_id=p.channel_id AND r.post_id=p.id)"
 );
-pub(super) const REMOVE: &str =
-    "DELETE FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)";
+pub(super) const REPLIES_TO_REMOVE: &str =
+    "SELECT id FROM history_post WHERE channel_id = ?1 AND root_id = ?2";
+pub(super) const REMOVE: &str = "DELETE FROM history_post WHERE channel_id = ?1 AND id = ?2";
 const SAVE: &str = "INSERT INTO history_post
     (id, channel_id, user_id, root_id, create_at, update_at, edit_at, type, message, message_source, hashtags, is_pinned,
      from_webhook, display_priority, priority_observation, ai_source, ai_has_username, channel_event,
@@ -2360,9 +2361,7 @@ fn write_changes<'a>(
     let mut removed = HashSet::new();
     if !removals.is_empty() {
         // Remember affected IDs only for this transaction, including replies to a deleted root.
-        let mut affected = tx.prepare_cached(
-            "SELECT id FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)",
-        )?;
+        let mut replies = tx.prepare_cached(REPLIES_TO_REMOVE)?;
         let mut remove = tx.prepare_cached(REMOVE)?;
         let mut forget_point = tx.prepare_cached(
             "UPDATE history_body_access SET point_at=NULL
@@ -2391,13 +2390,15 @@ fn write_changes<'a>(
                 confirmed,
             )?;
             removed.insert(id.to_owned());
-            for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
+            for affected_id in replies.query_map(params![channel, id], |r| r.get(0))? {
                 removed.insert(affected_id?);
             }
         }
         windows::forget_posts(tx, channel, &removed)?;
-        for id in removals {
+        for id in &removed {
             remove.execute(params![channel, id])?;
+        }
+        for id in removals {
             forget_point.execute(params![channel, id])?;
             forget_reply_points.execute(params![channel, id])?;
             super::confirmation::remove_confirmed(tx, channel, id)?;

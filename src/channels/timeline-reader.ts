@@ -139,6 +139,7 @@ type Snapshot = {
     requestId: number;
     anchorId: string;
     focusedReply?: LocalPost;
+    detachedRootAt?: number;
   } | null;
   firstInaccessiblePostTime: number;
   latest: boolean;
@@ -638,6 +639,26 @@ export function createTimelineReader(
   }
 
   function publish(next: Snapshot) {
+    // A channel-only recovery replaces the channel window, even while the
+    // thread pane is still reading the linked reply.
+    const detached =
+      state.focus?.detachedRootAt !== undefined ? state.focus : null;
+    if (
+      detached &&
+      !next.focus &&
+      [
+        "positionLost",
+        "loading",
+        "refreshing",
+        "ready",
+        "offline",
+        "network",
+        "storage",
+        "superseded",
+      ].includes(next.status) &&
+      next.notice !== "forbidden"
+    )
+      next = { ...next, focus: detached };
     // A page read dispatched before a durable reaction update can arrive later.
     if (next.page && state.page && next.page !== state.page) {
       const previous = new Map(state.page.posts.map((post) => [post.id, post]));
@@ -664,6 +685,22 @@ export function createTimelineReader(
         },
       };
     const exclusions = unavailable.size || removedWhileHidden.size;
+    const focus = next.focus;
+    if (focus?.detachedRootAt !== undefined && focus.focusedReply) {
+      const cutoff = Math.max(
+        confirmedCutoff,
+        next.firstInaccessiblePostTime,
+        next.page?.firstInaccessiblePostTime ?? 0,
+      );
+      if (
+        focus.detachedRootAt <= cutoff ||
+        unavailable.has(focus.anchorId) ||
+        removedWhileHidden.has(focus.anchorId) ||
+        focus.focusedReply.createAt <= cutoff ||
+        hides(focus.focusedReply)
+      )
+        next = { ...next, focus: null };
+    }
     if (next.page && (confirmedCutoff || exclusions)) {
       const page = restrictedPage(
         next.page,
@@ -682,7 +719,8 @@ export function createTimelineReader(
         firstInaccessiblePostTime: page.firstInaccessiblePostTime,
         focus:
           focus &&
-          page.posts.some((row) => row.id === focus.anchorId) &&
+          (focus.detachedRootAt !== undefined ||
+            page.posts.some((row) => row.id === focus.anchorId)) &&
           (!reply || (reply.createAt > confirmedCutoff && !hides(reply)))
             ? focus
             : null,
@@ -878,7 +916,7 @@ export function createTimelineReader(
           // displayed window now follows the ordinary live reading position.
           if (savedWasShown || page.gapsBefore?.includes(postId))
             changed = true;
-          else clearPage("unavailable");
+          else clearPage(target ? "unavailable" : "positionLost");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }
@@ -1139,7 +1177,8 @@ export function createTimelineReader(
                 (state.page.posts.some(
                   (post) => post.id === change.id || post.rootId === change.id,
                 ) ||
-                  reply?.id === change.id ||
+                  (state.focus?.detachedRootAt === undefined &&
+                    reply?.id === change.id) ||
                   reply?.rootId === change.id)
               )
                 removedWhileHidden.add(change.id);
@@ -1259,9 +1298,8 @@ export function createTimelineReader(
       return read();
     },
     async loadLatest(request: AbortSignal): Promise<string | null> {
-      const previous = state.page;
       if (
-        !previous ||
+        !state.page ||
         !state.canRetry ||
         !channelId ||
         collapsedThreads === null ||
@@ -1303,14 +1341,12 @@ export function createTimelineReader(
               time: result.firstInaccessiblePostTime,
             });
         }
-        const { page } = await readCommittedTimeline(
-          account,
-          scope,
-          "latest",
-          signal,
-          previous,
-          verifyOnline ? undefined : true,
-        );
+        const page = await account.readChannelWindow({
+          ...scope,
+          kind: "latest",
+          limit: channelPageSize,
+          ...(!verifyOnline && { includeHistorical: true }),
+        });
         signal.throwIfAborted();
         if (!page?.posts.length || (verifyOnline && page.newer.kind !== "end"))
           return null;
@@ -1321,11 +1357,20 @@ export function createTimelineReader(
         returnPlace = undefined;
         paged = true;
         prefetchedEnd ||= verifyOnline;
+        // The channel leaves the permalink; its open reply still belongs to this route.
+        const focus = state.focus;
+        const rootAt =
+          focus?.detachedRootAt ??
+          state.page?.posts.find((post) => post.id === focus?.anchorId)
+            ?.createAt;
         publish({
           ...state,
           status: online ? "ready" : "offline",
           page,
-          focus: null,
+          focus:
+            focus?.focusedReply && rootAt !== undefined
+              ? { ...focus, detachedRootAt: rootAt }
+              : null,
           latest: page.newer.kind === "end",
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,

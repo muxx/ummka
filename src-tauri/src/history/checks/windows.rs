@@ -3660,17 +3660,25 @@ mod thread_evidence {
         ));
         drop(db);
         let mut db = AccountHistory::open(dir.path(), &owner)?;
-        for position in [
-            json!({"kind":"around","postId":B}),
-            json!({"kind":"before","cursor":{"id":B,"createAt":10}}),
-            json!({"kind":"after","cursor":{"id":B,"createAt":10}}),
-        ] {
-            assert!(matches!(
-                read(&mut db, position, 3)?,
-                Slice::Unavailable {
-                    reason: Denial::Reply
-                }
-            ));
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":B}), 3)?,
+            Slice::Unavailable {
+                reason: Denial::Reply
+            }
+        ));
+        for (kind, expected) in [("before", vec![]), ("after", vec![C])] {
+            let Slice::Ready { replies, .. } = read(
+                &mut db,
+                json!({"kind":kind,"cursor":{"id":B,"createAt":10}}),
+                3,
+            )?
+            else {
+                panic!("missing {kind}")
+            };
+            assert_eq!(
+                replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                expected
+            );
         }
         assert!(matches!(
             read(&mut db, json!({"kind":"around","postId":D}), 3)?,
@@ -3776,6 +3784,147 @@ mod thread_evidence {
                 reason: Denial::Team
             }
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_page_edge_resumes_from_its_sort_key_across_a_saved_gap() -> Result<(), HistoryError>
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        let key = json!({"id":C,"createAt":10});
+        let mut tail = signed_page(&[(D, 10), (C, 10)]);
+        tail.source = serde_json::from_value(json!({"kind":"thread","rootId":A,"page":{"collapsed":true,"direction":"up","limit":2,"next":key}})).unwrap();
+        apply(&mut db, &tail)?;
+        db.revoke_deleted_bodies(&[(CHANNEL.into(), C.into(), false)])?;
+        let mut removal = page(WindowSource::Since { since: 9 }, &[]);
+        removal.changes.push(PostChange::Remove {
+            id: C.into(),
+            channel_id: CHANNEL.into(),
+        });
+        apply(&mut db, &removal)?;
+        let Slice::Ready { replies, up, .. } =
+            read(&mut db, json!({"kind":"before","cursor":key}), 60)?
+        else {
+            panic!("lost terminal position")
+        };
+        assert!(replies.is_empty());
+        assert!(matches!(up,Edge::Remote{cursor} if cursor.id == C && cursor.create_at == 10));
+        let mut older = signed_page(&[(B, 10)]);
+        older.source=serde_json::from_value(json!({"kind":"thread","rootId":A,"page":{"collapsed":true,"direction":"up","limit":60,"cursor":key,"next":null}})).unwrap();
+        apply(&mut db, &older)?;
+        let Slice::Ready {
+            replies,
+            up: Edge::End,
+            down: Edge::End,
+            ..
+        } = read(&mut db, json!({"kind":"latest"}), 60)?
+        else {
+            panic!("gap still open")
+        };
+        assert_eq!(
+            replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [B, D]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_position_uses_the_last_body_confirmation_for_cutoffs() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        let signed = signed_page(&[(D, 10), (C, 10), (B, 10)]);
+        apply(&mut db, &signed)?;
+        let mut cutoff = page(
+            WindowSource::Thread {
+                root_id: A.into(),
+                page: None,
+            },
+            &[],
+        );
+        cutoff.first_inaccessible_post_time = Some(15);
+        apply(&mut db, &cutoff)?;
+        apply(&mut db, &signed)?;
+        let mut removal = page(WindowSource::Since { since: 9 }, &[]);
+        removal.changes.push(PostChange::Remove {
+            id: C.into(),
+            channel_id: CHANNEL.into(),
+        });
+        apply(&mut db, &removal)?;
+        for (side, id) in [("before", B), ("after", D)] {
+            let Slice::Ready { replies, .. } = read(
+                &mut db,
+                json!({"kind":side,"cursor":{"id":C,"createAt":10}}),
+                60,
+            )?
+            else {
+                panic!("previously restored {side} was lost")
+            };
+            assert_eq!(
+                replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                [id]
+            );
+        }
+        apply(&mut db, &cutoff)?;
+        assert!(matches!(
+            read(
+                &mut db,
+                json!({"kind":"before","cursor":{"id":C,"createAt":10}}),
+                60
+            )?,
+            Slice::Unavailable { .. }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_cursor_reads_its_saved_interval_by_exact_order_after_reopen()
+    -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(D, 10), (C, 10), (B, 10)]))?;
+        let mut removal = page(WindowSource::Since { since: 9 }, &[]);
+        removal.changes.push(PostChange::Remove {
+            id: C.into(),
+            channel_id: CHANNEL.into(),
+        });
+        apply(&mut db, &removal)?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        let at = |kind: &str| json!({"kind":kind,"cursor":{"id":C,"createAt":10}});
+        for (kind, expected) in [
+            ("before", vec![B]),
+            ("after", vec![D]),
+            ("aroundCursor", vec![B, D]),
+        ] {
+            let Slice::Ready { replies, .. } = read(&mut db, at(kind), 60)? else {
+                panic!("missing {kind}");
+            };
+            assert_eq!(
+                replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":C}), 60)?,
+            Slice::Unavailable {
+                reason: Denial::Reply
+            }
+        ));
+        let observation = db.begin_cached_post_observation(C.into())?;
+        db.archive_cached_post(observation)?;
+        for kind in ["before", "after", "aroundCursor"] {
+            assert!(matches!(
+                read(&mut db, at(kind), 60)?,
+                Slice::Unavailable {
+                    reason: Denial::Reply
+                }
+            ));
+        }
         Ok(())
     }
 
