@@ -1177,6 +1177,7 @@ test.each([
   "opening saved restored cutoff",
   "opening denied restored cutoff",
   "opening deleted root cutoff",
+  "mounted deleted root cutoff",
   "hidden reply",
 ] as const)(
   "jumping to latest keeps the linked thread and observes a committed %s removal",
@@ -1295,6 +1296,15 @@ test.each([
       value: removed === "hidden reply" ? 0 : 300,
     });
     if (removed.endsWith("cutoff")) {
+      if (removed === "mounted deleted root cutoff") {
+        const input = within(thread).getByRole<HTMLTextAreaElement>("textbox", {
+          name: "Reply in thread…",
+        });
+        fireEvent.change(input, {
+          target: { value: "Unsent before the cutoff" },
+        });
+        expect(input.value).toBe("Unsent before the cutoff");
+      }
       await act(async () =>
         account.notifyChannelHistoryChanged(
           general,
@@ -1305,7 +1315,7 @@ test.each([
           [{ kind: "cutoff", rootId: root.id, time: root.createAt }],
         ),
       );
-      if (removed === "opening deleted root cutoff") {
+      if (removed.endsWith("deleted root cutoff")) {
         account.readThreadWindow.mockResolvedValue({
           kind: "unavailable",
           reason: "root",
@@ -1319,6 +1329,10 @@ test.each([
         expect(screen.getByText(last.message)).toBeTruthy();
         expect(await within(thread).findByRole("alert")).toBeTruthy();
         expect(within(thread).queryByText("Message deleted")).toBeNull();
+        expect(within(thread).queryByRole("textbox")).toBeNull();
+        expect(
+          within(thread).queryByText("Unsent before the cutoff"),
+        ).toBeNull();
         return;
       }
       if (removed.endsWith("restored cutoff")) {

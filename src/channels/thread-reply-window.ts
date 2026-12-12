@@ -412,15 +412,21 @@ export function openThreadReplyWindow(
     else if (next !== state) publish(next);
   }
   function stop(
-    unavailable?: ReplyWindow["unavailable"] | "missing",
+    reason?: ReplyWindow["unavailable"] | "missing",
     firstInaccessiblePostTime?: number,
-    deletedWhileHidden = false,
   ) {
+    const boundary = Math.max(cutoff, state.firstInaccessiblePostTime ?? 0);
+    const deletedWhileHidden =
+      reason === "deleted" &&
+      boundary > 0 &&
+      (state.root?.createAt ?? inaccessibleRootAt ?? 0) <= boundary;
+    const unavailable = deletedWhileHidden ? "limited" : reason;
+    if (deletedWhileHidden) firstInaccessiblePostTime = boundary;
     if (
       lifetime.signal.aborted &&
       (!observedUnavailable ||
         unavailable === "missing" ||
-        unavailable === observedUnavailable)
+        (unavailable === observedUnavailable && !deletedWhileHidden))
     )
       return;
     const recoverable =
@@ -561,13 +567,7 @@ export function openThreadReplyWindow(
       row.rootId !== null
     )
       return false;
-    if (
-      observedUnavailable === "missing" &&
-      cutoff > 0 &&
-      (inaccessibleRootAt ?? 0) <= cutoff
-    )
-      stop("limited", cutoff, true);
-    else stop("deleted");
+    stop("deleted");
     return observedUnavailable === "deleted";
   }
   function rememberChannelMentions(post: LocalPost) {
