@@ -39,6 +39,8 @@ In collapsed mode the thread root carries the total reply count, last reply time
 
 A refusal for one reply ends paging at that reply. The pane keeps the permitted side of the window and the draft. An empty forward page refreshes the latest saved window even if its former cursor has since been deleted.
 
+If the reply used for paging is deleted, SQLite uses its creation time and ID to find the saved interval containing that position. The reader can continue in either direction offline, including between replies created in the same millisecond. A direct link still requires the addressed reply. A missing interval needs a server page. Channel, root and reply access restrictions still apply.
+
 The native thread query accepts 1–120 replies. It selects a window, pages its member index in `(create_at, post_id)` order, and hydrates the selected IDs in one SQLite snapshot. A local continuation can be read from disk. A server cursor or timestamp marks where another REST request is needed. A response about one interval gives no evidence about messages across a gap. [Thread query](../src-tauri/src/history/thread_windows/read.rs) · [TypeScript contract](../src/mattermost/local-history.ts)
 
 ## Writing and invalidating history

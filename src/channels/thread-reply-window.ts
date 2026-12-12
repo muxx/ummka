@@ -740,30 +740,6 @@ export function openThreadReplyWindow(
       finish(direction);
       return true;
     }
-    function installLocalEdge(
-      edge: RetainedEdge,
-      adjacent: readonly LocalPost[] = [],
-    ) {
-      if (edge.cursor && deleted.has(edge.cursor.id)) {
-        const boundary =
-          direction === "up" ? state.replies[0] : state.replies.at(-1);
-        const row = adjacent.at(-1) ?? boundary;
-        if (row && canShow(row)) edge = { ...edge, cursor: cursorFor(row) };
-        else {
-          // No mounted reply survives. A strict time bound includes other
-          // replies posted in the same millisecond without naming the deleted ID.
-          const time = edge.cursor.createAt + (direction === "up" ? 1 : -1);
-          edge = {
-            status: "ready",
-            fromCreateAt:
-              Number.isSafeInteger(time) && time > 0 ? time : undefined,
-          };
-        }
-      }
-      localEdges[direction] = edge;
-      cursors[direction] = edge.cursor;
-      return edge;
-    }
     try {
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
@@ -777,14 +753,6 @@ export function openThreadReplyWindow(
           discardLocal()
         )
           return;
-        if (
-          deleted.has(cursor.id) &&
-          (part.kind === "missing" ||
-            (part.kind === "unavailable" && part.reason === "reply"))
-        ) {
-          installLocalEdge(savedEdge);
-          return read(signal, direction, kind);
-        }
         if (part.kind === "unavailable") {
           if (part.reason === "reply") {
             restrictReply(direction, cursor);
@@ -806,10 +774,9 @@ export function openThreadReplyWindow(
           ).filter((row) => !deleted.has(row.id));
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
-          const edge = installLocalEdge(
-            localEdge(next, savedEdge.local),
-            visibleRows,
-          );
+          const edge = localEdge(next, savedEdge.local);
+          localEdges[direction] = edge;
+          cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
             rows.set(

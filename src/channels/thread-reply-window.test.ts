@@ -2348,7 +2348,7 @@ test.each([
     ).toEqual([anchor.id, remaining.id].sort());
     expect(reader.getSnapshot()[direction].status).toBe("ready");
     await reader.more(direction);
-    expect(read.mock.calls[1][1].id).toBe(remaining.id);
+    expect(read.mock.calls[1][1].id).toBe(farther.id);
     expect(reader.getSnapshot().replies.map((r) => r.id)).toContain(last.id);
     expect(reader.getSnapshot()[direction].status).toBe("end");
     reader.close();
@@ -2358,8 +2358,8 @@ test.each([
 test.each([
   ["up", "captured"],
   ["down", "captured"],
-  ["up", "denied"],
-  ["down", "denied"],
+  ["up", "missing"],
+  ["down", "missing"],
   ["up", "empty"],
   ["down", "empty"],
 ] as const)(
@@ -2377,8 +2377,8 @@ test.each([
     const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
       async (_dir, at) => {
         await hold;
-        if (at.id === anchor.id && snapshot !== "captured")
-          return { kind: "unavailable", reason: "reply" };
+        if (at.id === anchor.id && snapshot === "missing")
+          return { kind: "missing" };
         return {
           kind: "ready",
           root: parent,
@@ -2389,7 +2389,10 @@ test.each([
         };
       },
     );
-    const remote = vi.fn(async () => page([adjacent]));
+    const remote = vi.fn(async () => {
+      if (snapshot !== "missing") throw Error("offline");
+      return page([adjacent]);
+    });
     const reader = openThreadReplyWindow(
       { readThreadPage: remote },
       scope,
@@ -2406,7 +2409,7 @@ test.each([
         cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
-        [direction]: { status: "ready", local: read, cursor: anchor },
+        [direction]: { status: "ready", local: read, cursor: cursor(anchor) },
       },
     );
     const pending = reader.more(direction);
@@ -2421,21 +2424,15 @@ test.each([
     expect(reader.getSnapshot().replies.map((row) => row.id)).not.toContain(
       anchor.id,
     );
-    if (snapshot === "empty") {
+    if (snapshot === "missing") {
       expect(remote).toHaveBeenCalledWith(
-        expect.objectContaining({
-          direction,
-          fromCreateAt: anchor.createAt - sign,
-        }),
+        expect.objectContaining({ direction, cursor: cursor(anchor) }),
         expect.any(AbortSignal),
         false,
       );
-      expect(reader.getSnapshot()[direction].status).toBe("end");
     } else {
       expect(remote).not.toHaveBeenCalled();
-      expect(read.mock.calls.map(([, at]) => at.id)).toEqual(
-        snapshot === "captured" ? [anchor.id] : [anchor.id, neighbor.id],
-      );
+      expect(read.mock.calls.map(([, at]) => at.id)).toEqual([anchor.id]);
       expect(reader.getSnapshot()[direction].status).toBe("ready");
       await reader.more(direction);
       expect(read.mock.calls.at(-1)?.[1].id).toBe(adjacent.id);
