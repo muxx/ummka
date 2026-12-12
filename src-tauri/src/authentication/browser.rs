@@ -34,6 +34,38 @@ impl BrowserSignIn {
         Self { client, provider }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) async fn check_linux_gitlab(
+        &self,
+    ) -> Result<(), super::system_browser::SystemSignInError> {
+        use super::system_browser::{PresentationError, SystemSignInError};
+        #[derive(serde::Deserialize)]
+        struct Config {
+            #[serde(rename = "Version")]
+            version: String,
+            #[serde(rename = "EnableSignUpWithGitLab", default)]
+            enabled: String,
+        }
+        let unsupported = SystemSignInError::Browser(PresentationError::Unsupported);
+        if self.provider != BrowserProvider::GitLab || !self.client.base.starts_with("https://") {
+            return Err(unsupported);
+        }
+        let request = self
+            .client
+            .request_at(Method::GET, "/api/v4/config/client?format=old");
+        let read = async {
+            let response = self.client.send(request, |_| false).await?;
+            super::body::<Config>(response).await
+        };
+        let config = read
+            .await
+            .map_err(|e| SystemSignInError::SignIn(SignInError::Authentication(e)))?;
+        if config.version != "10.10.3" || config.enabled != "true" {
+            return Err(unsupported);
+        }
+        Ok(())
+    }
+
     pub fn browser_url(&self) -> Url {
         let route = match self.provider {
             BrowserProvider::GitLab => "/oauth/gitlab/mobile_login",
@@ -51,7 +83,7 @@ impl BrowserSignIn {
         url
     }
 
-    /// The OS adapter supplies its own session result. No callback is accepted from a WebView.
+    /// Only the reserved native presentation supplies a return address to this attempt.
     pub async fn complete(
         self,
         sessions: &AccountSessions,

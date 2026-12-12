@@ -855,3 +855,32 @@ test("reads server sign-in settings and explains a failed reset on older macOS W
     [sessionText.en.resetVerify, sessionText.en.resetRevoke].join(" "),
   );
 });
+
+linux.each([false, true])(
+  "offers GitLab on 10.10.3, describes authenticator support and restores focus after cancellation (GitLab only: %s)",
+  async (only) => {
+    const providers = only ? ["gitlab" as const] : profile.ssoProviders;
+    signIn.mockRejectedValue({ kind: "browser", cause: "cancelled" });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "10.10.3", ssoProviders: providers }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const button = screen.getByRole("button", { name: /GitLab/i });
+    expect(button.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/Passkeys and hardware security keys/).id,
+    );
+    expect(screen.queryByRole("button", { name: "Google" })).toBeNull();
+    expect(signIn).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(screen.getByText("Continue in the GitLab window")).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /GitLab/i }),
+      ),
+    );
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
