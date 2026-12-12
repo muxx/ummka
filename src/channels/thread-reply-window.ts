@@ -160,7 +160,7 @@ export function threadHistorySeed(
     cardRevisions: new Map(),
   };
 }
-const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
+const cursorFor = ({ id, createAt }: Cursor): Cursor => ({ id, createAt });
 
 type ThreadPost = Post & {
   id: string;
@@ -352,11 +352,12 @@ export function openThreadReplyWindow(
     | "archived"
     | "limited"
     | undefined;
-  const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
+  const hasAccess = (post: Pick<LocalPost, "id" | "createAt">) =>
     (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
-    !deleted.has(post.id) &&
     !withheld.has(post.id) &&
     !awaitingBody.has(post.id);
+  const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
+    hasAccess(post) && !deleted.has(post.id);
 
   function preparePageAuthors(
     root: LocalPost,
@@ -411,15 +412,21 @@ export function openThreadReplyWindow(
     else if (next !== state) publish(next);
   }
   function stop(
-    unavailable?: ReplyWindow["unavailable"] | "missing",
+    reason?: ReplyWindow["unavailable"] | "missing",
     firstInaccessiblePostTime?: number,
-    deletedWhileHidden = false,
   ) {
+    const boundary = Math.max(cutoff, state.firstInaccessiblePostTime ?? 0);
+    const deletedWhileHidden =
+      reason === "deleted" &&
+      boundary > 0 &&
+      (state.root?.createAt ?? inaccessibleRootAt ?? 0) <= boundary;
+    const unavailable = deletedWhileHidden ? "limited" : reason;
+    if (deletedWhileHidden) firstInaccessiblePostTime = boundary;
     if (
       lifetime.signal.aborted &&
       (!observedUnavailable ||
         unavailable === "missing" ||
-        unavailable === observedUnavailable)
+        (unavailable === observedUnavailable && !deletedWhileHidden))
     )
       return;
     const recoverable =
@@ -499,7 +506,7 @@ export function openThreadReplyWindow(
     page: Extract<ThreadPage, { kind: "page" }>,
     direction: Direction,
   ) {
-    if (!page.continuation || canShow(page.continuation)) return true;
+    if (!page.continuation || hasAccess(page.continuation)) return true;
     restrictReply(direction, page.continuation);
     return false;
   }
@@ -560,13 +567,7 @@ export function openThreadReplyWindow(
       row.rootId !== null
     )
       return false;
-    if (
-      observedUnavailable === "missing" &&
-      cutoff > 0 &&
-      (inaccessibleRootAt ?? 0) <= cutoff
-    )
-      stop("limited", cutoff, true);
-    else stop("deleted");
+    stop("deleted");
     return observedUnavailable === "deleted";
   }
   function rememberChannelMentions(post: LocalPost) {
@@ -733,7 +734,7 @@ export function openThreadReplyWindow(
     function discardLocal() {
       if (!pendingLocal.has(direction)) return false;
       if (localEdges[direction] === savedEdge) {
-        if (!cursor || canShow(cursor)) return false;
+        if (!cursor || hasAccess(cursor)) return false;
         restrictReply(direction, cursor);
       }
       finish(direction);
@@ -767,13 +768,15 @@ export function openThreadReplyWindow(
           // A new access observation can cut the page while saved author data loads.
           const adjacent =
             direction === "up" ? [...part.replies].reverse() : part.replies;
-          const blocked = adjacent.findIndex((row) => !canShow(row));
-          const visibleRows =
-            blocked < 0 ? adjacent : adjacent.slice(0, blocked);
+          const blocked = adjacent.findIndex((row) => !hasAccess(row));
+          const visibleRows = (
+            blocked < 0 ? adjacent : adjacent.slice(0, blocked)
+          ).filter((row) => !deleted.has(row.id));
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
-          localEdges[direction] = localEdge(next, savedEdge.local);
-          cursors[direction] = localEdges[direction].cursor;
+          const edge = localEdge(next, savedEdge.local);
+          localEdges[direction] = edge;
+          cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
             rows.set(
@@ -806,7 +809,7 @@ export function openThreadReplyWindow(
             replies,
             savedAuthorsPrepared: true,
             ...(trimmed && { [opposite]: { status: "ready" } }),
-            [direction]: { status: localEdges[direction].status },
+            [direction]: { status: edge.status },
           });
           return;
         }
@@ -977,6 +980,12 @@ export function openThreadReplyWindow(
       publish({ ...state, [direction]: { status: "loading" } });
     return pending;
   }
+  function removeReply(id: string) {
+    if (!deleted.has(id)) accessRevision++;
+    deleted.add(id);
+    reminderEdits.delete(id);
+    channelMentionEdits.delete(id);
+  }
   async function refreshEvents(
     reconcile: boolean,
     addresses: readonly ChannelPostChange[],
@@ -996,10 +1005,7 @@ export function openThreadReplyWindow(
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant) {
       if (row.kind === "deleted") {
-        if (!deleted.has(row.postId)) accessRevision++;
-        deleted.add(row.postId);
-        reminderEdits.delete(row.postId);
-        channelMentionEdits.delete(row.postId);
+        removeReply(row.postId);
         continue;
       }
       const change = changed.get(row.postId);
@@ -1342,7 +1348,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       for (const direction of ["up", "down"] as const) {
         const cursor = cursors[direction];
-        if (localEdges[direction]?.local && cursor && !canShow(cursor))
+        if (localEdges[direction]?.local && cursor && !hasAccess(cursor))
           restrictReply(direction, cursor);
       }
       const replies = state.replies.filter(canShow);
@@ -1352,6 +1358,20 @@ export function openThreadReplyWindow(
     restoredWindow(
       changes: readonly HistoryChange[],
     ): RestoredThread | undefined {
+      // A linked reply may open before its root is known. Its first signed body
+      // identifies which side of an earlier cutoff the root belongs to.
+      if (!state.root && !lifetime.signal.aborted && cutoff > 0) {
+        const root = changes.find(
+          (row) =>
+            row.kind === "save" &&
+            !row.cachedProjection &&
+            row.channelId === channelId &&
+            row.id === rootId &&
+            row.rootId === null &&
+            row.createAt <= cutoff,
+        );
+        if (root) stop("limited", cutoff);
+      }
       if (
         observedUnavailable !== "archived" &&
         observedUnavailable !== "limited"
@@ -1389,10 +1409,21 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       const restored = [];
       let mentionsChanged = false;
+      let removed = false;
       let root = state.root;
       for (const change of changes) {
+        if (change.kind === "remove") {
+          if (
+            change.channelId === channelId &&
+            change.id !== rootId &&
+            !deleted.has(change.id)
+          ) {
+            removeReply(change.id);
+            removed ||= seen.has(change.id);
+          }
+          continue;
+        }
         if (
-          change.kind !== "save" ||
           change.channelId !== channelId ||
           change.rootId !== (change.id === rootId ? null : rootId) ||
           deleted.has(change.id)
@@ -1418,10 +1449,21 @@ export function openThreadReplyWindow(
           restored.push(withCommittedChannelMentions(change));
         }
       }
-      if (!restored.length && !mentionsChanged && root === state.root) return;
-      if (root) root = withCommittedChannelMentions(root);
-      const replies = state.replies.map(withCommittedChannelMentions);
       if (
+        !restored.length &&
+        !removed &&
+        !mentionsChanged &&
+        root === state.root
+      )
+        return;
+      if (root) root = withCommittedChannelMentions(root);
+      const replies = (
+        removed
+          ? state.replies.filter((row) => !deleted.has(row.id))
+          : state.replies
+      ).map(withCommittedChannelMentions);
+      if (
+        removed ||
         restored.length ||
         root !== state.root ||
         replies.some((reply, index) => reply !== state.replies[index])
@@ -1467,7 +1509,8 @@ export function openThreadReplyWindow(
         lifetime.signal.aborted ||
         root.id !== rootId ||
         root.channelId !== channelId ||
-        root.rootId !== null
+        root.rootId !== null ||
+        !acceptRoot(root)
       )
         return;
       const previous = state.root;

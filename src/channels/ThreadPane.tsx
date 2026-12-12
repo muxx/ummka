@@ -240,6 +240,9 @@ type Props = {
   inboxWindow?: InboxWindow;
   readingWindow?: ReadingWindow;
 };
+type HistoryListener = Parameters<
+  WorkspaceConnection["subscribeToChannelHistory"]
+>[1];
 const noReview = () => undefined;
 const noSubscription = () => () => {};
 
@@ -288,6 +291,9 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
+    removed?: ReadonlySet<string>;
+    current?: () => boolean;
+    handoff?: (listener: HistoryListener) => void;
   }>();
   const [openingFailure, setOpeningFailure] = useState<
     "storage" | "forbidden"
@@ -319,23 +325,80 @@ export function ThreadPane(props: Props) {
     const controller = new AbortController();
     const initial = initialPosition.current;
     setOpeningFailure(undefined);
-    if (deleted || prepared) {
-      setOpening({ post: removedRoot ?? initial.post });
+    if (prepared && !deleted) {
+      setOpening({ post: initial.post });
       return;
     }
+    // Replay the same committed publications a mounted reader would see, in order.
+    const removed = new Set<string>();
+    const pending: Parameters<HistoryListener>[] = [];
+    let revision = 0;
+    let readingRevision = -1;
+    const unwatch = connection.subscribeToChannelHistory(
+      initial.post.channelId,
+      (source, changes, order, dispatch, reaction, access) => {
+        const relevant = changes?.filter(
+          (row) =>
+            row.kind === "remove" || row.id === rootId || row.rootId === rootId,
+        );
+        for (const change of relevant ?? []) {
+          if (change.kind === "remove") removed.add(change.id);
+        }
+        if (relevant?.length || access?.length || reaction) {
+          if (
+            access?.some(
+              (rule) =>
+                rule.kind !== "cutoff" ||
+                !rule.rootId ||
+                rule.rootId === rootId,
+            ) ||
+            relevant?.some((row) =>
+              row.kind === "save"
+                ? !row.cachedProjection
+                : row.id === rootId || row.id === initial.post.id,
+            )
+          )
+            revision++;
+          pending.push([source, relevant, order, dispatch, reaction, access]);
+        }
+      },
+    );
+    const handoff = (listener: HistoryListener) => {
+      unwatch();
+      for (const event of pending.splice(0)) listener(...event);
+    };
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
       { snapshot, place }: Awaited<ReturnType<typeof readSavedThread>>,
+      at: number,
       updatedRoot?: LocalPost,
     ) => {
-      if (controller.signal.aborted) return;
+      const current = () => accept(at);
+      if (!current()) return;
+      if (
+        removedRoot &&
+        snapshot.kind === "unavailable" &&
+        snapshot.reason === "deleted"
+      ) {
+        setOpening({ post: removedRoot, current, handoff });
+        return;
+      }
       if (snapshot.kind === "unavailable") {
+        unwatch();
         if (snapshot.reason !== "reply") rejectLocalRead();
         setOpeningFailure("forbidden");
         return;
       }
+      if (removedRoot) {
+        // The signed deletion can be known before a body or an interval exists.
+        setOpening({ post: removedRoot, current, handoff });
+        return;
+      }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
+        removed,
+        current,
+        handoff,
         post:
           updatedRoot && !("deleted" in initial.post) && !initial.post.rootId
             ? mergePostObservation(initial.post, updatedRoot, "refresh")
@@ -349,25 +412,52 @@ export function ThreadPane(props: Props) {
         }),
       });
     };
-    const local = !readAttempt && initial.localOpening;
-    if (local) {
-      if ("result" in local) opened(local.result, local.updatedRoot);
-      else openingError(local.error);
-    } else {
+    function failed(error: unknown, at: number) {
+      if (!accept(at)) return;
+      unwatch();
+      openingError(error);
+    }
+    function accept(at: number) {
+      if (controller.signal.aborted) return false;
+      if (at === revision) return true;
+      if (readingRevision !== revision) load("prepare");
+      return false;
+    }
+    function load(phase: "prepare" | "open") {
+      const at = revision;
+      readingRevision = at;
+      const previousEvents = pending.length;
       void readSavedThread(
         connection,
         { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
-        previous?.place,
-        initial.post.rootId ? initial.post.id : undefined,
-        initial.mark,
+        removedRoot ? undefined : previous?.place,
+        !removedRoot && initial.post.rootId ? initial.post : undefined,
+        removedRoot ? undefined : initial.mark,
         controller.signal,
-        "open",
+        phase,
         initial.confirmed,
-      ).then(opened, (error) => {
-        if (!controller.signal.aborted) openingError(error);
-      });
+        removed,
+        () => at !== revision,
+      ).then(
+        (result) => {
+          // SQLite already applied every publication preceding this read. Keep its
+          // certified cursors. A missing window still needs the in-flight events.
+          if (result.snapshot.kind !== "missing")
+            pending.splice(0, previousEvents);
+          opened(result, at);
+        },
+        (error) => failed(error, at),
+      );
     }
-    return () => controller.abort();
+    const local = !readAttempt && !deleted && initial.localOpening;
+    if (local) {
+      if ("result" in local) opened(local.result, revision, local.updatedRoot);
+      else failed(local.error, revision);
+    } else load(deleted ? "prepare" : "open");
+    return () => {
+      controller.abort();
+      unwatch();
+    };
   }, [
     connection,
     teamId,
@@ -381,7 +471,7 @@ export function ThreadPane(props: Props) {
     removedRoot,
   ]);
   useLayoutEffect(() => {
-    if (!opening) return;
+    if (!opening || (opening.current && !opening.current())) return;
     const { post: initialPost, retained, lastViewedAt, snapshot } = opening;
     const { channelId } = initialPost;
     const published = "deleted" in initialPost ? undefined : initialPost;
@@ -392,7 +482,7 @@ export function ThreadPane(props: Props) {
       openThreadReplyWindow(
         account,
         scope,
-        published?.rootId
+        published?.rootId && !opening.removed?.has(published.id)
           ? published
           : snapshot && lastViewedAt !== undefined
             ? { lastViewedAt, userId }
@@ -433,35 +523,48 @@ export function ThreadPane(props: Props) {
     let following = follow(reader);
     setSession({ reader, following, retained });
     eventReader.current = { reader, following };
-    const unsubscribe = connection.subscribeToChannelHistory(
-      channelId,
-      (_source, changes, _order, _dispatch, reaction, access) => {
-        if (connection.lifetime.aborted) return;
-        for (const restriction of access ?? [])
-          reader.restrictHistory(restriction);
-        const restored = changes && reader.restoredWindow(changes);
-        if (restored && !historyByChannel?.get(channelId)?.revoked) {
-          following?.close();
-          if (reader !== prepared) reader.close();
-          reader = openThreadReplyWindow(
-            account,
-            scope,
-            undefined,
-            undefined,
-            restored,
-          );
-          following = follow(reader);
-          eventReader.current = { reader, following };
-          setSession({
-            reader,
-            following,
-            restoredRoot: restored.root,
-          });
-        }
-        if (changes) reader.confirmBodies(changes);
-        if (reaction) reader.applyReactionSnapshot(reaction);
-      },
-    );
+    const apply: HistoryListener = (
+      _source,
+      changes,
+      _order,
+      _dispatch,
+      reaction,
+      access,
+    ) => {
+      if (connection.lifetime.aborted) return;
+      for (const restriction of access ?? [])
+        reader.restrictHistory(restriction);
+      if (changes?.some((row) => row.kind === "remove" && row.id === rootId))
+        reader.deleteRoot({
+          kind: "deleted",
+          channelId,
+          postId: rootId,
+          rootId: null,
+        });
+      const restored = changes && reader.restoredWindow(changes);
+      if (restored && !historyByChannel?.get(channelId)?.revoked) {
+        following?.close();
+        if (reader !== prepared) reader.close();
+        reader = openThreadReplyWindow(
+          account,
+          scope,
+          undefined,
+          undefined,
+          restored,
+        );
+        following = follow(reader);
+        eventReader.current = { reader, following };
+        setSession({
+          reader,
+          following,
+          restoredRoot: restored.root,
+        });
+      }
+      if (changes) reader.confirmBodies(changes);
+      if (reaction) reader.applyReactionSnapshot(reaction);
+    };
+    opening.handoff?.(apply);
+    const unsubscribe = connection.subscribeToChannelHistory(channelId, apply);
     const unregister = registerWindow?.(rootId, () => {
       if (!park || reader === prepared) return;
       const place = feed.current?.getReadingPlace();
@@ -882,7 +985,6 @@ function ThreadContent({
       document.removeEventListener("visibilitychange", read);
     };
   }, [online, canMark, readTarget, readVisit]);
-  const [savedRoot, setSavedRoot] = useState<LocalPost | null>(null);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure
   > | null>(null);
@@ -954,7 +1056,7 @@ function ThreadContent({
     feedRef,
   ]);
   const published = "deleted" in post ? undefined : post;
-  const candidate = state.root ?? (post.rootId ? savedRoot : published);
+  const candidate = state.root ?? (post.rootId ? undefined : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
   const historyCutoff = Math.max(
     historyAccess?.cutoff ?? 0,
@@ -995,7 +1097,8 @@ function ThreadContent({
     let active = true;
     void connection.readSavedPost(channelId, parentId).then(
       (row) => {
-        if (active) setSavedRoot(row);
+        if (active && row && !reader.getSnapshot().root)
+          reader.confirmRoot(row);
       },
       (error) => {
         if (active) setLocalFailure(workspaceFailure(error, "storage"));
@@ -1004,7 +1107,7 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [connection, channelId, parentId, inaccessible, state.root]);
+  }, [connection, channelId, parentId, inaccessible, state.root, reader]);
   const root =
     !inaccessible &&
     candidate?.channelId === post.channelId &&
@@ -1178,8 +1281,7 @@ function ThreadContent({
     );
   const replyCount =
     root?.threadSummary?.replyCount ??
-    (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary
-      ?.replyCount ??
+    (post.rootId ? preparedRoot : published)?.threadSummary?.replyCount ??
     inboxWindow?.replyCount;
   const visibleReplyCount = collapsedThreads
     ? messages.filter(({ id, outgoing }) => {

@@ -39,7 +39,7 @@ export type ThreadWindowQuery = ChannelScope & {
     | { kind: "oldestInLatest" }
     | { kind: "around"; postId: string }
     | { kind: "unread"; lastViewedAt: number }
-    | { kind: "before" | "after"; cursor: ThreadCursor };
+    | { kind: "before" | "after" | "aroundCursor"; cursor: ThreadCursor };
 };
 export type ThreadWindowEdge =
   | { kind: "end" | "restricted" }

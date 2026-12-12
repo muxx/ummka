@@ -896,6 +896,61 @@ test("revoking a local cursor while author profiles load keeps only its accessib
   reader.close();
 });
 
+test.each(["up", "down"] as const)(
+  "a signed %s page checks the deleted cursor's sort position before showing its neighbors",
+  async (direction) => {
+    const [before, anchor, after] = numberedReplies(3);
+    const next = direction === "up" ? before : after;
+    const at = { id: anchor.id, createAt: anchor.createAt };
+    const readThreadWindow = vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => {
+        if (position.kind === "around" && position.postId === anchor.id)
+          return { kind: "unavailable", reason: "reply" };
+        return {
+          kind: "ready",
+          root,
+          replies: [next],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      },
+    );
+    const reader = threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        completeThreadHistory: vi.fn(async () => {}),
+        readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        readThreadWindow,
+        readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+          async () => ({
+            kind: "page",
+            root: { ...root, rootId: "", messageSource: undefined },
+            replies: [{ ...next, rootId: root.id, messageSource: undefined }],
+            next: null,
+          }),
+        ),
+      },
+      "t".repeat(26),
+    );
+    const result = await reader.readThreadPage({
+      ...scope,
+      direction,
+      cursor: at,
+    });
+    expect(result).toMatchObject({
+      kind: "page",
+      replies: [{ id: next.id }],
+      continuation: at,
+    });
+    expect(readThreadWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        position: { kind: "aroundCursor", cursor: at },
+        limit: 1,
+      }),
+    );
+  },
+);
+
 test.each(["SQLite", "during author load", "interior reply"] as const)(
   "a signed forward page keeps its permitted side when its cursor is refused by %s",
   async (stage) => {
@@ -926,8 +981,8 @@ test.each(["SQLite", "during author load", "interior reply"] as const)(
         async ({ position }) => {
           if (
             stage === "SQLite" &&
-            position.kind === "around" &&
-            position.postId === rows[5].id
+            position.kind === "aroundCursor" &&
+            position.cursor.id === rows[5].id
           )
             return { kind: "unavailable", reason: "reply" };
           return {
@@ -1094,12 +1149,62 @@ test.each([
       : { kind, lastViewedAt: mark.lastViewedAt },
   );
   expect(Boolean(opened.place)).toBe(kind === "around");
-  await readSavedThread(account, address, place, reply.id, mark, signal);
+  await readSavedThread(account, address, place, reply, mark, signal);
   expect(account.readThreadWindow.mock.lastCall?.[0].position).toEqual({
     kind: "around",
     postId: reply.id,
   });
 });
+
+test.each(["ready", "missing", "unavailable"] as const)(
+  "a deleted addressed reply uses its saved position when the interval is %s",
+  async (kind) => {
+    const target = { id: "x".repeat(26), createAt: 123 };
+    const window = {
+      kind: "ready",
+      root,
+      replies: [reply],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    } as const;
+    const result =
+      kind === "ready"
+        ? window
+        : kind === "missing"
+          ? { kind }
+          : { kind, reason: "channel" };
+    const account = {
+      readThreadWindow: vi
+        .fn()
+        .mockResolvedValueOnce(result)
+        .mockResolvedValueOnce(window),
+      readThreadPage: vi.fn(),
+      readPostAnchor: vi.fn(),
+      readPostDestination: vi.fn(),
+    };
+    const opened = await readSavedThread(
+      account,
+      { ...scope, teamId: "t".repeat(26) },
+      undefined,
+      target,
+      undefined,
+      new AbortController().signal,
+      "open",
+      true,
+      new Set([target.id]),
+    );
+    expect(opened.snapshot).toEqual(kind === "missing" ? window : result);
+    expect(
+      account.readThreadWindow.mock.calls.map(([q]) => q.position),
+    ).toEqual([
+      { kind: "aroundCursor", cursor: target },
+      ...(kind === "missing" ? [{ kind: "latest" }] : []),
+    ]);
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+  },
+);
 
 test("a missing confirmed unread boundary opens with the root even when the parked replies are cached", async () => {
   const account = {

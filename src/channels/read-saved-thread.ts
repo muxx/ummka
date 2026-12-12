@@ -54,11 +54,13 @@ export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
   retained: ThreadReadingPlace | undefined,
-  replyId: string | undefined,
+  target: Pick<LocalPost, "id" | "createAt"> | undefined,
   mark: ThreadOpeningMark | undefined,
   signal: AbortSignal,
   phase: "prepare" | "open" = "open",
   confirmed = true,
+  removedDuringOpen?: ReadonlySet<string>,
+  snapshotSuperseded?: () => boolean,
 ) {
   let rechecked = false;
   async function read(
@@ -72,8 +74,11 @@ export async function readSavedThread(
     if (
       result.kind !== "unavailable" ||
       result.reason === "deleted" ||
-      (savedPlace && result.reason === "reply") ||
+      position.kind === "aroundCursor" ||
+      (result.reason === "reply" &&
+        (savedPlace || (target && removedDuringOpen?.has(target.id)))) ||
       phase === "prepare" ||
+      snapshotSuperseded?.() ||
       rechecked ||
       navigator.onLine === false
     )
@@ -121,8 +126,23 @@ export async function readSavedThread(
       throw error;
     }
   }
-  if (replyId)
-    return { snapshot: await read({ kind: "around", postId: replyId }) };
+  if (target) {
+    if (!removedDuringOpen?.has(target.id)) {
+      const snapshot = await read({ kind: "around", postId: target.id });
+      if (
+        !removedDuringOpen?.has(target.id) ||
+        (snapshot.kind === "unavailable" && snapshot.reason !== "reply")
+      )
+        return { snapshot };
+    }
+    // A deleted reply still identifies its position in a certified interval.
+    const snapshot = await read({
+      kind: "aroundCursor",
+      cursor: { id: target.id, createAt: target.createAt },
+    });
+    if (snapshot.kind !== "missing") return { snapshot };
+    retained = undefined;
+  }
   const { place, lastViewedAt } = savedThreadPosition(
     retained,
     mark,
@@ -219,6 +239,10 @@ export function threadHistoryAccount(
       const signed = page;
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
+      const pagingPosition = query.cursor && {
+        kind: "aroundCursor" as const,
+        cursor: { id: query.cursor.id, createAt: query.cursor.createAt },
+      };
       function requestPosition(): ThreadWindowQuery["position"] {
         // A tail check uses the cursor only for sorting. It can disappear
         // before the signed page is projected through SQLite.
@@ -229,7 +253,7 @@ export function threadHistoryAccount(
           (query.direction === "down" && !signed.next && !signed.replies.length)
         )
           return { kind: "latest" };
-        if (query.cursor) return { kind: "around", postId: query.cursor.id };
+        if (pagingPosition) return pagingPosition;
         if (query.fromCreateAt)
           return {
             kind: "unread",
@@ -256,7 +280,9 @@ export function threadHistoryAccount(
           limit,
         });
       const continuation =
-        signed.replies.length && !verifyTail ? query.cursor : undefined;
+        signed.replies.length && !verifyTail
+          ? pagingPosition?.cursor
+          : undefined;
       let snapshot = await readWindow(position);
       const refused = new Set<string>();
       // Only a refusal of the request cursor can restrict that edge. A page
@@ -352,7 +378,7 @@ export function threadHistoryAccount(
           throw new Error("Committed thread window is no longer available.");
         if (continuation && middle?.id !== continuation.id) {
           const access = await readWindow(
-            { kind: "around", postId: continuation.id },
+            { kind: "aroundCursor", cursor: continuation },
             1,
           );
           signal?.throwIfAborted();

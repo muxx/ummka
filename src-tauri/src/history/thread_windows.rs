@@ -277,16 +277,8 @@ pub(super) fn record(
         };
         if let Some(key) = touch
             && is_mattermost_id(&key.id)
-            && (super::posts::channel_post_revoked(tx, channel, &key.id, Some(root))?
-                || super::read_access::known_hidden(tx, &key.id)?
-                || super::read_access::document_cutoff(
-                    tx,
-                    channel,
-                    &key.id,
-                    Some(root),
-                    key.create_at,
-                    stamp.min(observation),
-                )?)
+            && read::cursor_access(tx, channel, root, key, Some(stamp.min(observation)))?
+                == read::CursorAccess::Restricted
         {
             // The cursor is excluded from both responses and cannot connect
             // them across an exact refusal, even when its ID still matches.

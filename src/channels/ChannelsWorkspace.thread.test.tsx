@@ -1166,6 +1166,376 @@ test("updates an addressed reply in place and opens a new window for a different
   expect(open.mock.lastCall?.[2]).toMatchObject({ id: later.id });
 });
 
+test.each([
+  "root",
+  "reply",
+  "opening root",
+  "opening reply",
+  "opening denied reply",
+  "opening historical reply",
+  "opening thread cutoff",
+  "opening restored cutoff",
+  "opening saved restored cutoff",
+  "opening denied restored cutoff",
+  "opening deleted root cutoff",
+  "mounted deleted root cutoff",
+  "hidden reply",
+] as const)(
+  "jumping to latest keeps the linked thread and observes a committed %s removal",
+  async (removed) => {
+    let reachEarlier: (() => void) | undefined;
+    if (
+      removed === "opening saved restored cutoff" ||
+      removed === "opening denied restored cutoff"
+    ) {
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          constructor(private callback: IntersectionObserverCallback) {}
+          observe(target: Element) {
+            if (target.getAttribute("data-thread-edge") === "up")
+              reachEarlier = () =>
+                this.callback(
+                  [
+                    {
+                      target,
+                      isIntersecting: true,
+                    } as IntersectionObserverEntry,
+                  ],
+                  this as unknown as IntersectionObserver,
+                );
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+    }
+    const account = mount(true, true, { rootAuthor: foreign });
+    const linked = { ...reply, userId: foreign };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, userId: foreign },
+      replies: [linked],
+    });
+    await screen.findByText(root.message);
+    const oldRoot = {
+      ...root,
+      userId: foreign,
+      rootId: null,
+      messageSource: null,
+    };
+    const last = {
+      ...oldRoot,
+      id: "z".repeat(26),
+      message: "Latest channel message",
+      createAt: root.createAt + 10000,
+    };
+    account.readChannelWindow.mockImplementation(async (query) => ({
+      posts: query.kind === "latest" ? [last] : [oldRoot],
+      older: { kind: "end" },
+      newer:
+        query.kind === "latest"
+          ? { kind: "end" }
+          : { kind: "more", postId: last.id },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const opening = deferred<void>();
+    if (removed.startsWith("opening")) {
+      const read = account.readThreadWindow.getMockImplementation();
+      if (!read) throw Error("Missing saved thread");
+      account.readThreadWindow.mockImplementationOnce(async (...args) => {
+        const result = await read(...args);
+        await opening.promise;
+        if (removed === "opening denied restored cutoff")
+          return { kind: "unavailable", reason: "root" };
+        if (removed === "opening saved restored cutoff")
+          return {
+            kind: "ready",
+            root: oldRoot,
+            replies: [{ ...linked, messageSource: null }],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          };
+        return removed === "opening denied reply"
+          ? { kind: "unavailable", reason: "reply" }
+          : result;
+      });
+    }
+    account.setPosition({
+      request: {
+        kind: "focus",
+        requestId: 1,
+        rid: account.rid,
+        teamId: team.id,
+        post: { ...linked, messageSource: null },
+      },
+      membership: "",
+    });
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const addressed = removed.startsWith("opening")
+      ? undefined
+      : await within(thread).findByText(reply.message);
+    if (!addressed)
+      await waitFor(() => expect(account.readThreadWindow).toHaveBeenCalled());
+    account.readChannelWindow.mockClear();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    );
+    await screen.findByText(last.message);
+    if (addressed)
+      expect(within(thread).getByText(reply.message)).toBe(addressed);
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
+    expect(account.readChannelWindow.mock.calls.map(([q]) => q.kind)).toEqual([
+      "latest",
+    ]);
+    const channelPane = screen.getByRole("region", {
+      name: "Channel messages",
+    });
+    Object.defineProperty(channelPane, "clientHeight", {
+      configurable: true,
+      value: removed === "hidden reply" ? 0 : 300,
+    });
+    if (removed.endsWith("cutoff")) {
+      if (removed === "mounted deleted root cutoff") {
+        const input = within(thread).getByRole<HTMLTextAreaElement>("textbox", {
+          name: "Reply in thread…",
+        });
+        fireEvent.change(input, {
+          target: { value: "Unsent before the cutoff" },
+        });
+        expect(input.value).toBe("Unsent before the cutoff");
+      }
+      await act(async () =>
+        account.notifyChannelHistoryChanged(
+          general,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          [{ kind: "cutoff", rootId: root.id, time: root.createAt }],
+        ),
+      );
+      if (removed.endsWith("deleted root cutoff")) {
+        account.readThreadWindow.mockResolvedValue({
+          kind: "unavailable",
+          reason: "root",
+        });
+        await act(async () =>
+          account.notifyChannelHistoryChanged(general, undefined, [
+            { kind: "remove", channelId: general, id: root.id },
+          ]),
+        );
+        await act(async () => opening.resolve());
+        expect(screen.getByText(last.message)).toBeTruthy();
+        expect(await within(thread).findByRole("alert")).toBeTruthy();
+        expect(within(thread).queryByText("Message deleted")).toBeNull();
+        expect(within(thread).queryByRole("textbox")).toBeNull();
+        expect(
+          within(thread).queryByText("Unsent before the cutoff"),
+        ).toBeNull();
+        return;
+      }
+      if (removed.endsWith("restored cutoff")) {
+        const savedReply = { ...linked, messageSource: null };
+        const olderReply = {
+          ...savedReply,
+          id: "v".repeat(26),
+          createAt: savedReply.createAt - 1,
+          message: "Older saved reply",
+        };
+        if (removed !== "opening restored cutoff") {
+          account.readThreadWindow.mockImplementation(async ({ position }) => ({
+            kind: "ready",
+            root: oldRoot,
+            replies: position.kind === "before" ? [olderReply] : [savedReply],
+            up:
+              position.kind === "before"
+                ? { kind: "end" }
+                : {
+                    kind: "local",
+                    cursor: {
+                      id: savedReply.id,
+                      createAt: savedReply.createAt,
+                    },
+                  },
+            down: { kind: "end" },
+          }));
+          account.readThreadPage.mockRejectedValue(new Error("Offline"));
+          vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+        }
+        await act(async () =>
+          account.notifyChannelHistoryChanged(general, undefined, [
+            { ...oldRoot, kind: "save" },
+            { ...linked, kind: "save", messageSource: null },
+          ]),
+        );
+        await act(async () => opening.resolve());
+        expect(screen.getByText(last.message)).toBeTruthy();
+        expect(await within(thread).findByText(reply.message)).toBeTruthy();
+        expect(within(thread).getByText(root.message)).toBeTruthy();
+        if (removed !== "opening restored cutoff") {
+          await waitFor(() => expect(reachEarlier).toBeDefined());
+          await act(async () => reachEarlier?.());
+          expect(
+            await within(thread).findByText(olderReply.message),
+          ).toBeTruthy();
+          expect(
+            account.readThreadWindow.mock.calls.some(
+              ([q]) => q.position.kind === "before",
+            ),
+          ).toBe(true);
+        }
+        return;
+      }
+      await act(async () => opening.resolve());
+      expect(screen.getByText(last.message)).toBeTruthy();
+      expect(within(thread).queryByText(root.message)).toBeNull();
+      expect(within(thread).queryByText(reply.message)).toBeNull();
+      return;
+    }
+    const neighbor = {
+      ...linked,
+      id: "n".repeat(26),
+      createAt: linked.createAt + 1,
+      message: "Saved historical neighbor",
+      messageSource: null,
+    };
+    if (removed === "opening historical reply") {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      account.readThreadPage.mockRejectedValue(new Error("Offline"));
+      account.readThreadWindow.mockImplementation(async ({ position }) => {
+        if (
+          position.kind === "aroundCursor" &&
+          position.cursor.id === linked.id &&
+          position.cursor.createAt === linked.createAt
+        )
+          return {
+            kind: "ready",
+            root: oldRoot,
+            replies: [neighbor],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          };
+        return { kind: "missing" };
+      });
+    }
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [
+        {
+          kind: "remove",
+          channelId: general,
+          id: removed.endsWith("reply") ? reply.id : root.id,
+        },
+      ]),
+    );
+    await act(async () => opening.resolve());
+    expect(screen.getByText(last.message)).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
+    expect(within(thread).queryByText(reply.message)).toBeNull();
+    if (removed === "opening historical reply") {
+      expect(await within(thread).findByText(neighbor.message)).toBeTruthy();
+      expect(
+        account.readThreadWindow.mock.calls.some(
+          ([q]) => q.position.kind === "latest",
+        ),
+      ).toBe(false);
+    }
+    if (removed.endsWith("root")) {
+      expect(await within(thread).findByText("Message deleted")).toBeTruthy();
+      expect(within(thread).queryByText(root.message)).toBeNull();
+    } else expect(within(thread).getByText(root.message)).toBeTruthy();
+  },
+);
+
+test.each(["before", "at"] as const)(
+  "a cutoff %s the saved root governs a draft when the first reply page is pending",
+  async (boundary) => {
+    const account = mount(true, true, { rootAuthor: foreign });
+    await screen.findByText(root.message);
+    const parent = {
+      ...root,
+      userId: foreign,
+      rootId: null,
+      messageSource: null,
+    };
+    const last = {
+      ...parent,
+      id: "z".repeat(26),
+      createAt: parent.createAt + 10000,
+      message: "Current channel tail",
+    };
+    account.readChannelWindow.mockImplementation(async ({ kind }) => ({
+      posts: kind === "latest" ? [last] : [parent],
+      older: { kind: "end" },
+      newer:
+        kind === "latest" ? { kind: "end" } : { kind: "more", postId: last.id },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.readSavedPost.mockResolvedValue(parent);
+    account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+    account.readThreadPage.mockReturnValue(new Promise(() => {}));
+    account.setPosition({
+      request: {
+        kind: "focus",
+        requestId: 1,
+        rid: account.rid,
+        teamId: team.id,
+        post: { ...reply, userId: foreign, messageSource: null },
+      },
+      membership: "",
+    });
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(parent.message);
+    const editor = await pane.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(editor, { target: { value: "My unsent reply" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    );
+    await screen.findByText(last.message);
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [
+          {
+            kind: "cutoff",
+            rootId: parent.id,
+            time: parent.createAt - (boundary === "before" ? 1 : 0),
+          },
+        ],
+      ),
+    );
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [
+        { kind: "remove", channelId: general, id: parent.id },
+      ]),
+    );
+    if (boundary === "before") {
+      const current = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      const field = await current.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Reply in thread…",
+        description: "Message deleted",
+      });
+      expect(field.readOnly).toBe(true);
+      expect(field.value).toBe("My unsent reply");
+    } else {
+      expect(await pane.findByRole("alert")).toBeTruthy();
+      expect(pane.queryByRole("textbox")).toBeNull();
+    }
+  },
+);
+
 test("keeps the Saved reminder while the return bar moves to the thread", async () => {
   const account = mount(true);
   await screen.findByText(root.message);
