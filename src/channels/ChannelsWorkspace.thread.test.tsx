@@ -1172,6 +1172,7 @@ test.each([
   "opening root",
   "opening reply",
   "opening denied reply",
+  "opening historical reply",
   "opening thread cutoff",
   "opening restored cutoff",
   "opening saved restored cutoff",
@@ -1393,6 +1394,32 @@ test.each([
       expect(within(thread).queryByText(reply.message)).toBeNull();
       return;
     }
+    const neighbor = {
+      ...linked,
+      id: "n".repeat(26),
+      createAt: linked.createAt + 1,
+      message: "Saved historical neighbor",
+      messageSource: null,
+    };
+    if (removed === "opening historical reply") {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      account.readThreadPage.mockRejectedValue(new Error("Offline"));
+      account.readThreadWindow.mockImplementation(async ({ position }) => {
+        if (
+          position.kind === "aroundCursor" &&
+          position.cursor.id === linked.id &&
+          position.cursor.createAt === linked.createAt
+        )
+          return {
+            kind: "ready",
+            root: oldRoot,
+            replies: [neighbor],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          };
+        return { kind: "missing" };
+      });
+    }
     await act(async () =>
       account.notifyChannelHistoryChanged(general, undefined, [
         {
@@ -1406,6 +1433,14 @@ test.each([
     expect(screen.getByText(last.message)).toBeTruthy();
     expect(screen.getByRole("complementary", { name: "Thread" })).toBe(thread);
     expect(within(thread).queryByText(reply.message)).toBeNull();
+    if (removed === "opening historical reply") {
+      expect(await within(thread).findByText(neighbor.message)).toBeTruthy();
+      expect(
+        account.readThreadWindow.mock.calls.some(
+          ([q]) => q.position.kind === "latest",
+        ),
+      ).toBe(false);
+    }
     if (removed.endsWith("root")) {
       expect(await within(thread).findByText("Message deleted")).toBeTruthy();
       expect(within(thread).queryByText(root.message)).toBeNull();

@@ -1149,12 +1149,62 @@ test.each([
       : { kind, lastViewedAt: mark.lastViewedAt },
   );
   expect(Boolean(opened.place)).toBe(kind === "around");
-  await readSavedThread(account, address, place, reply.id, mark, signal);
+  await readSavedThread(account, address, place, reply, mark, signal);
   expect(account.readThreadWindow.mock.lastCall?.[0].position).toEqual({
     kind: "around",
     postId: reply.id,
   });
 });
+
+test.each(["ready", "missing", "unavailable"] as const)(
+  "a deleted addressed reply uses its saved position when the interval is %s",
+  async (kind) => {
+    const target = { id: "x".repeat(26), createAt: 123 };
+    const window = {
+      kind: "ready",
+      root,
+      replies: [reply],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    } as const;
+    const result =
+      kind === "ready"
+        ? window
+        : kind === "missing"
+          ? { kind }
+          : { kind, reason: "channel" };
+    const account = {
+      readThreadWindow: vi
+        .fn()
+        .mockResolvedValueOnce(result)
+        .mockResolvedValueOnce(window),
+      readThreadPage: vi.fn(),
+      readPostAnchor: vi.fn(),
+      readPostDestination: vi.fn(),
+    };
+    const opened = await readSavedThread(
+      account,
+      { ...scope, teamId: "t".repeat(26) },
+      undefined,
+      target,
+      undefined,
+      new AbortController().signal,
+      "open",
+      true,
+      new Set([target.id]),
+    );
+    expect(opened.snapshot).toEqual(kind === "missing" ? window : result);
+    expect(
+      account.readThreadWindow.mock.calls.map(([q]) => q.position),
+    ).toEqual([
+      { kind: "aroundCursor", cursor: target },
+      ...(kind === "missing" ? [{ kind: "latest" }] : []),
+    ]);
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+  },
+);
 
 test("a missing confirmed unread boundary opens with the root even when the parked replies are cached", async () => {
   const account = {

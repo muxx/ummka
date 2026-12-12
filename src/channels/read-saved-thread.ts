@@ -54,7 +54,7 @@ export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
   retained: ThreadReadingPlace | undefined,
-  replyId: string | undefined,
+  target: Pick<LocalPost, "id" | "createAt"> | undefined,
   mark: ThreadOpeningMark | undefined,
   signal: AbortSignal,
   phase: "prepare" | "open" = "open",
@@ -74,8 +74,9 @@ export async function readSavedThread(
     if (
       result.kind !== "unavailable" ||
       result.reason === "deleted" ||
+      position.kind === "aroundCursor" ||
       (result.reason === "reply" &&
-        (savedPlace || (replyId && removedDuringOpen?.has(replyId)))) ||
+        (savedPlace || (target && removedDuringOpen?.has(target.id)))) ||
       phase === "prepare" ||
       snapshotSuperseded?.() ||
       rechecked ||
@@ -125,16 +126,21 @@ export async function readSavedThread(
       throw error;
     }
   }
-  if (replyId) {
-    const snapshot = await read({ kind: "around", postId: replyId });
-    if (
-      snapshot.kind !== "unavailable" ||
-      snapshot.reason !== "reply" ||
-      !removedDuringOpen?.has(replyId)
-    )
-      return { snapshot };
-    // The target was deleted during this visit. Establish the root's own
-    // readable window before opening the surviving discussion.
+  if (target) {
+    if (!removedDuringOpen?.has(target.id)) {
+      const snapshot = await read({ kind: "around", postId: target.id });
+      if (
+        !removedDuringOpen?.has(target.id) ||
+        (snapshot.kind === "unavailable" && snapshot.reason !== "reply")
+      )
+        return { snapshot };
+    }
+    // A deleted reply still identifies its position in a certified interval.
+    const snapshot = await read({
+      kind: "aroundCursor",
+      cursor: { id: target.id, createAt: target.createAt },
+    });
+    if (snapshot.kind !== "missing") return { snapshot };
     retained = undefined;
   }
   const { place, lastViewedAt } = savedThreadPosition(
