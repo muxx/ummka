@@ -12,8 +12,8 @@ use std::{
 pub(crate) mod checks;
 
 mod visibility;
-pub(crate) use visibility::VisibilityWrite;
 pub use visibility::{ConversationVisibility, VisibilityObservation, VisibilityVersion};
+pub(crate) use visibility::{VisibilityReservation, VisibilityWrite};
 mod attachments;
 pub(crate) use attachments::text_document;
 pub(crate) use attachments::{AttachmentFormat, VideoType};

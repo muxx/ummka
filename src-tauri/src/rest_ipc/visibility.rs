@@ -1,16 +1,15 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{VisibilityObservation, VisibilityVersion, VisibilityWrite},
+    history::{VisibilityObservation, VisibilityReservation, VisibilityVersion, VisibilityWrite},
     rest::TransportError,
     sessions::AccountSessions,
 };
 use serde::Serialize;
-use std::fs::File;
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
 struct ReservedWrite {
-    _file: File,
+    _file: VisibilityReservation,
     team: String,
     channel: String,
     marker: String,

@@ -48,11 +48,24 @@ pub struct VisibilityVersion {
     pub(crate) uncertain: Option<String>,
 }
 
+pub(crate) struct VisibilityReservation(File);
+
+impl Drop for VisibilityReservation {
+    fn drop(&mut self) {
+        // A child starting concurrently can still hold a duplicate descriptor.
+        // Release ownership now even if that descriptor hasn't closed on exec yet.
+        #[cfg(target_os = "android")]
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+        #[cfg(not(target_os = "android"))]
+        let _ = self.0.unlock();
+    }
+}
+
 pub(crate) enum VisibilityWrite {
     Busy,
     AlreadyShown,
     Reserved {
-        file: File,
+        file: VisibilityReservation,
         version: String,
         marker: String,
         needs_verification: bool,
@@ -295,6 +308,7 @@ impl AccountHistory {
         if !try_exclusive(&file).map_err(|_| HistoryError::Storage)? {
             return Ok(Some(VisibilityWrite::Busy));
         }
+        let file = VisibilityReservation(file);
         self.write(|tx| {
             if !channel_key(tx, team, channel, &user)?
                 .is_some_and(|(current_kind, current_name)| current_kind == kind && current_name == name)
