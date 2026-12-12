@@ -72,7 +72,7 @@ fn source<'a>(revision: Option<&'a str>) -> ScheduleSource<'a> {
     }
 }
 
-fn ready(reservation: ScheduleReservation<File>) -> ScheduleAttempt {
+fn ready(reservation: ScheduleReservation<FileReservation>) -> ScheduleAttempt {
     let ScheduleReservation::Ready { attempt, .. } = reservation else {
         panic!("expected a new reservation, got {reservation:?}");
     };

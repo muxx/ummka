@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     history::{
-        AccountHistory, ComposerPreferenceChange, ComposerPreferencesLoad, HistoryError,
-        ObservedComposerPreferences, RecentSchedule, RecentScheduleAction,
+        AccountHistory, ComposerPreferenceChange, ComposerPreferencesLoad, FileReservation,
+        HistoryError, ObservedComposerPreferences, RecentSchedule, RecentScheduleAction,
         SavedComposerPreferences,
     },
     rest::TransportError,
@@ -13,18 +13,15 @@ use crate::{
 };
 use reqwest::{Method, Request};
 use serde::{Deserialize, Serialize, Serializer};
-use std::{
-    fs::File,
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
 };
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
 struct ReservedComposerPreference {
-    _file: File,
+    _file: FileReservation,
     update: PreferenceUpdate,
     released: CancellationToken,
 }

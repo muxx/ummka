@@ -28,6 +28,7 @@ pub(crate) use composer_preferences::{
 };
 mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};
+pub(crate) use file_reservation::FileReservation;
 mod departure;
 pub use departure::ChannelMembershipUpdate;
 mod directory;

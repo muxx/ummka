@@ -1,13 +1,13 @@
 use super::{
     AccountHistory, HistoryError, SidebarPreferences,
-    file_reservation::{directory, private_file, try_exclusive},
+    file_reservation::{FileReservation, directory},
     hex,
 };
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs::File};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -52,7 +52,7 @@ pub(crate) enum VisibilityWrite {
     Busy,
     AlreadyShown,
     Reserved {
-        file: File,
+        file: FileReservation,
         version: String,
         marker: String,
         needs_verification: bool,
@@ -287,14 +287,12 @@ impl AccountHistory {
         }
         // The name is stable across windows and login generations. Keep the empty file
         // so a caller that already opened it always competes for the same inode.
-        let file = private_file()
-            .create(true)
-            .truncate(false)
-            .open(reservation_root.join(hex(&identity.finalize())))
-            .map_err(|_| HistoryError::Storage)?;
-        if !try_exclusive(&file).map_err(|_| HistoryError::Storage)? {
+        let Some(file) =
+            FileReservation::try_open(&reservation_root.join(hex(&identity.finalize())))
+                .map_err(|_| HistoryError::Storage)?
+        else {
             return Ok(Some(VisibilityWrite::Busy));
-        }
+        };
         self.write(|tx| {
             if !channel_key(tx, team, channel, &user)?
                 .is_some_and(|(current_kind, current_name)| current_kind == kind && current_name == name)
