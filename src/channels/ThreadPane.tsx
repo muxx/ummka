@@ -23,7 +23,10 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LiveHistoryAccess,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import type {
   AccountThreadReads,
   ThreadReadVisit,
@@ -288,7 +291,10 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
-    takeRemovals?: () => { kind: "remove"; channelId: string; id: string }[];
+    takeChanges?: () => {
+      removed: { kind: "remove"; channelId: string; id: string }[];
+      access: LiveHistoryAccess[];
+    };
   }>();
   const [openingFailure, setOpeningFailure] = useState<
     "storage" | "forbidden"
@@ -325,22 +331,27 @@ export function ThreadPane(props: Props) {
       return;
     }
     // A saved window can resolve before its reader mounts. Carry committed
-    // removals across that handoff so the older snapshot cannot restore a reply.
+    // removals and access boundaries across that handoff before publishing it.
     const removed = new Set<string>();
+    const access: LiveHistoryAccess[] = [];
     const unwatch = connection.subscribeToChannelHistory(
       initial.post.channelId,
-      (_source, changes) => {
+      (_source, changes, _order, _dispatch, _reaction, restrictions) => {
+        if (restrictions) access.push(...restrictions);
         for (const change of changes ?? [])
           if (change.kind === "remove") removed.add(change.id);
       },
     );
-    const takeRemovals = () => {
+    const takeChanges = () => {
       unwatch();
-      return Array.from(removed, (id) => ({
-        kind: "remove" as const,
-        channelId: initial.post.channelId,
-        id,
-      }));
+      return {
+        access,
+        removed: Array.from(removed, (id) => ({
+          kind: "remove" as const,
+          channelId: initial.post.channelId,
+          id,
+        })),
+      };
     };
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
@@ -356,7 +367,7 @@ export function ThreadPane(props: Props) {
       }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
-        takeRemovals,
+        takeChanges,
         post:
           updatedRoot && !("deleted" in initial.post) && !initial.post.rootId
             ? mergePostObservation(initial.post, updatedRoot, "refresh")
@@ -416,7 +427,8 @@ export function ThreadPane(props: Props) {
     const published = "deleted" in initialPost ? undefined : initialPost;
     const scope = { channelId, rootId, collapsedThreads };
     const account = threadHistoryAccount(connection, teamId);
-    const removed = opening.takeRemovals?.();
+    const changes = opening.takeChanges?.();
+    const removed = changes?.removed;
     let reader =
       prepared ??
       openThreadReplyWindow(
@@ -457,6 +469,7 @@ export function ThreadPane(props: Props) {
         rootId: null,
       });
     else if (removed?.length) reader.confirmBodies(removed);
+    for (const access of changes?.access ?? []) reader.restrictHistory(access);
     const follow = (current: Reader) =>
       collapsedThreads
         ? openThreadFollowControl(

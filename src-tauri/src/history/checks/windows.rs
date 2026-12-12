@@ -3831,6 +3831,55 @@ mod thread_evidence {
     }
 
     #[test]
+    fn deleted_position_uses_the_last_body_confirmation_for_cutoffs() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        let signed = signed_page(&[(D, 10), (C, 10), (B, 10)]);
+        apply(&mut db, &signed)?;
+        let mut cutoff = page(
+            WindowSource::Thread {
+                root_id: A.into(),
+                page: None,
+            },
+            &[],
+        );
+        cutoff.first_inaccessible_post_time = Some(15);
+        apply(&mut db, &cutoff)?;
+        apply(&mut db, &signed)?;
+        let mut removal = page(WindowSource::Since { since: 9 }, &[]);
+        removal.changes.push(PostChange::Remove {
+            id: C.into(),
+            channel_id: CHANNEL.into(),
+        });
+        apply(&mut db, &removal)?;
+        for (side, id) in [("before", B), ("after", D)] {
+            let Slice::Ready { replies, .. } = read(
+                &mut db,
+                json!({"kind":side,"cursor":{"id":C,"createAt":10}}),
+                60,
+            )?
+            else {
+                panic!("previously restored {side} was lost")
+            };
+            assert_eq!(
+                replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                [id]
+            );
+        }
+        apply(&mut db, &cutoff)?;
+        assert!(matches!(
+            read(
+                &mut db,
+                json!({"kind":"before","cursor":{"id":C,"createAt":10}}),
+                60
+            )?,
+            Slice::Unavailable { .. }
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn deleted_cursor_reads_its_saved_interval_by_exact_order_after_reopen()
     -> Result<(), HistoryError> {
         let dir = tempfile::tempdir().unwrap();

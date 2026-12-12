@@ -151,17 +151,21 @@ pub(super) fn cursor_access(
 ) -> rusqlite::Result<CursorAccess> {
     let deletion = tx
         .prepare_cached(
-            "SELECT NOT d.is_root AND NOT EXISTS(SELECT 1 FROM history_body_access b
-         WHERE b.post_id=d.post_id AND b.denied_at>=b.confirmed_at)
-         FROM history_post_deletion d WHERE d.channel_id=?1 AND d.post_id=?2",
+            "SELECT NOT d.is_root AND NOT coalesce(b.denied_at>=b.confirmed_at,0),
+                    coalesce(b.confirmed_at,0)
+             FROM history_post_deletion d LEFT JOIN history_body_access b
+             ON b.post_id=d.post_id AND b.channel_id=d.channel_id
+             WHERE d.channel_id=?1 AND d.post_id=?2",
         )?
-        .query_row(params![channel, cursor.id], |r| r.get::<_, bool>(0))
+        .query_row(params![channel, cursor.id], |r| {
+            Ok((r.get::<_, bool>(0)?, r.get::<_, i64>(1)?))
+        })
         .optional()?;
     // A confirmed deletion keeps the order key. An exact refusal or an
     // applicable cutoff still ends the readable interval.
     let (access, check_since) = match deletion {
-        Some(false) => return Ok(CursorAccess::Restricted),
-        Some(true) => (CursorAccess::Deleted, Some(0)),
+        Some((false, _)) => return Ok(CursorAccess::Restricted),
+        Some((true, last_confirmed)) => (CursorAccess::Deleted, Some(last_confirmed)),
         None => {
             if posts::channel_post_revoked(tx, channel, &cursor.id, Some(root))?
                 || read_access::known_hidden(tx, &cursor.id)?

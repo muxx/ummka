@@ -1172,6 +1172,7 @@ test.each([
   "opening root",
   "opening reply",
   "opening denied reply",
+  "opening thread cutoff",
   "hidden reply",
 ] as const)(
   "jumping to latest keeps the linked thread and observes a committed %s removal",
@@ -1252,6 +1253,23 @@ test.each([
       configurable: true,
       value: removed === "hidden reply" ? 0 : 300,
     });
+    if (removed === "opening thread cutoff") {
+      await act(async () =>
+        account.notifyChannelHistoryChanged(
+          general,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          [{ kind: "cutoff", rootId: root.id, time: root.createAt }],
+        ),
+      );
+      await act(async () => opening.resolve());
+      expect(screen.getByText(last.message)).toBeTruthy();
+      expect(within(thread).queryByText(root.message)).toBeNull();
+      expect(within(thread).queryByText(reply.message)).toBeNull();
+      return;
+    }
     await act(async () =>
       account.notifyChannelHistoryChanged(general, undefined, [
         {
