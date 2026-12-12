@@ -47,7 +47,7 @@ impl BrowserSignIn {
             enabled: String,
         }
         let unsupported = SystemSignInError::Browser(PresentationError::Unsupported);
-        if self.provider != BrowserProvider::GitLab || !self.client.base.starts_with("https://") {
+        if self.provider != BrowserProvider::GitLab {
             return Err(unsupported);
         }
         let request = self

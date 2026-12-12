@@ -82,6 +82,12 @@ export function explainSignInError(
     return error.revocation_confirmed === true
       ? text.notSaved
       : text.unconfirmed;
+  if (
+    error.kind === "transport" &&
+    "cause" in error &&
+    error.cause === "cleartext_denied"
+  )
+    return text.insecureConnection;
   if (error.kind === "registry") return text.storage;
   if (
     error.kind === "server" &&

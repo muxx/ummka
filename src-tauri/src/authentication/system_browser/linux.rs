@@ -172,37 +172,28 @@ fn present(
         if let Some(raw) = uri {
             if raw.split(['?', '#']).next() == Some(CALLBACK) {
                 decision.ignore();
-                if action.is_some_and(|action| {
+                let clicked = action.is_some_and(|action| {
                     action.is_user_gesture()
                         && action.navigation_type() == NavigationType::LinkClicked
-                }) {
-                    finish(
-                        id,
-                        if manual.selected(web, &raw) {
-                            Ok(raw.to_string())
-                        } else {
-                            Err(PresentationError::Unavailable)
-                        },
-                    );
+                });
+                if let Some(result) = manual.decide(web, clicked, &raw) {
+                    finish(id, result);
                 }
                 return true;
             }
-            if let Ok(url) = Url::parse(&raw) {
-                if url.scheme() == "https" && !has_credentials(&url) {
-                    return false;
-                }
-                if url.scheme() == "http" {
-                    decision.ignore();
-                    finish(id, Err(PresentationError::InsecureConnection));
-                    return true;
-                }
+            if Url::parse(&raw).is_ok_and(|url| url.scheme() == "https" && !has_credentials(&url)) {
+                return false;
             }
         }
         decision.ignore();
         true
     });
-    web.connect_load_failed(move |_, _, _, err| {
-        if !err.matches(webkit2gtk::NetworkError::Cancelled)
+    // Navigation policy is shared by the main document and subframes. Only a
+    // failed main load should end the entire sign-in presentation.
+    web.connect_load_failed(move |_, _, uri, err| {
+        if Url::parse(uri).is_ok_and(|url| url.scheme() == "http") {
+            finish(id, Err(PresentationError::InsecureConnection));
+        } else if !err.matches(webkit2gtk::NetworkError::Cancelled)
             && !err.matches(webkit2gtk::PolicyError::FrameLoadInterruptedByPolicyChange)
         {
             finish(id, Err(PresentationError::Unavailable));

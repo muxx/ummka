@@ -886,20 +886,23 @@ linux.each([false, true])(
   },
 );
 
-linux(
-  "Linux GitLab reports a blocked insecure connection and uses the active entry language",
-  async () => {
-    signIn.mockRejectedValue({ kind: "browser", cause: "insecure_connection" });
+linux.each([
+  [profile.serverUrl, { kind: "browser", cause: "insecure_connection" }],
+  ["http://chat.example.test", { kind: "transport", cause: "cleartext_denied" }],
+] as const)(
+  "Linux GitLab explains an insecure connection on %s in the active entry language",
+  async (serverUrl, error) => {
+    signIn.mockRejectedValue(error);
     render(
       <SignInMethods
-        profile={{ ...profile, version: "10.10.3" }}
+        profile={{ ...profile, serverUrl, version: "10.10.3" }}
         language="ru"
         onAccountChanged={changed}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
     expect(signIn).toHaveBeenCalledWith(
-      profile.serverUrl,
+      serverUrl,
       "gitlab",
       expect.any(Function),
       "ru",

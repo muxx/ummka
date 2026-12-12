@@ -31,7 +31,10 @@ fn issued(start: &Url, complete: &Url, from: &str, status: u32, target: &str) ->
         || Url::parse(from).ok().as_ref() != Some(start)
         || url.scheme() != "https"
         || has_credentials(&url)
-        || unique_parameter(&url, "redirect_uri").as_deref() != Some(complete.as_str())
+        || Url::parse(&unique_parameter(&url, "redirect_uri")?)
+            .ok()
+            .as_ref()
+            != Some(complete)
     {
         return None;
     }
@@ -50,6 +53,36 @@ fn completion(complete: &Url, expected: Option<State>, status: u32, address: &st
                 && !url.query_pairs().any(|(name, _)| name == "error")
                 && state(&url) == expected
         })
+}
+
+struct MainDocument {
+    issuance: Option<gtk::glib::GString>,
+}
+
+impl MainDocument {
+    fn current(web: &WebView, attempt: &ManualReturn) -> Option<Self> {
+        let response = web.main_resource()?.response()?;
+        let address = response.uri()?;
+        if web.uri().as_deref() != Some(address.as_str()) {
+            return None;
+        }
+        Self::from_response(attempt, &address, response.status_code(), || {
+            response
+                .http_headers()
+                .and_then(|headers| headers.list("Token"))
+        })
+    }
+
+    fn from_response(
+        attempt: &ManualReturn,
+        address: &str,
+        status: u32,
+        issuance: impl FnOnce() -> Option<gtk::glib::GString>,
+    ) -> Option<Self> {
+        completion(&attempt.complete, attempt.issued.get(), status, address).then(|| Self {
+            issuance: issuance(),
+        })
+    }
 }
 
 pub(super) struct ManualReturn {
@@ -114,13 +147,9 @@ impl ManualReturn {
             } else if event != LoadEvent::Finished {
                 return;
             }
-            if let Some(response) = observer.main_response(web) {
+            if let Some(response) = MainDocument::current(web, &observer) {
                 on_completion.set(true);
-                if response
-                    .http_headers()
-                    .and_then(|headers| headers.one("Token"))
-                    .is_some()
-                {
+                if response.issuance.is_some() {
                     notice.show();
                 }
             }
@@ -128,29 +157,32 @@ impl ManualReturn {
         pending
     }
 
-    fn main_response(&self, web: &WebView) -> Option<URIResponse> {
-        let response = web.main_resource()?.response()?;
-        let address = response.uri()?;
-        (web.uri().as_deref() == Some(address.as_str())
-            && completion(
-                &self.complete,
-                self.issued.get(),
-                response.status_code(),
-                &address,
-            ))
-        .then_some(response)
+    pub(super) fn decide(
+        &self,
+        web: &WebView,
+        clicked: bool,
+        raw: &str,
+    ) -> Option<super::super::Returned> {
+        self.clicked_return(clicked, raw, || MainDocument::current(web, self))
     }
 
-    pub(super) fn selected(&self, web: &WebView, raw: &str) -> bool {
-        let Some(response) = self.main_response(web) else {
-            return false;
-        };
-        // Mattermost DoLogin sets Token only after creating the new session. Use it
-        // solely as evidence for the private return the person actually selected.
-        response
-            .http_headers()
-            .and_then(|headers| headers.list("Token"))
-            .is_some_and(|issued| matches_issued_session(&self.base, raw, issued.as_bytes()))
+    fn clicked_return(
+        &self,
+        clicked: bool,
+        raw: &str,
+        document: impl FnOnce() -> Option<MainDocument>,
+    ) -> Option<super::super::Returned> {
+        if !clicked {
+            return None;
+        }
+        let matches = document()
+            .and_then(|page| page.issuance)
+            .is_some_and(|issued| matches_issued_session(&self.base, raw, issued.as_bytes()));
+        Some(if matches {
+            Ok(raw.to_owned())
+        } else {
+            Err(PresentationError::Unavailable)
+        })
     }
 }
 
@@ -165,7 +197,10 @@ mod tests {
         provider
             .query_pairs_mut()
             .append_pair("state", "attempt")
-            .append_pair("redirect_uri", complete.as_str());
+            .append_pair(
+                "redirect_uri",
+                "https://chat.example.test:443/team/signup/gitlab/complete",
+            );
         let expected = issued(&start, &complete, start.as_str(), 302, provider.as_str()).unwrap();
         let mut returned = complete.clone();
         returned
@@ -189,5 +224,36 @@ mod tests {
             200,
             returned.as_str()
         ));
+    }
+    #[test]
+    fn only_a_selected_return_matching_the_issued_session_finishes_sign_in() {
+        let base = "https://chat.example.test/team";
+        let complete = Url::parse(&format!("{base}/signup/gitlab/complete")).unwrap();
+        let returned = format!("{complete}?code=test&state=attempt");
+        let attempt = ManualReturn {
+            issued: Cell::new(Some(Sha256::digest(b"attempt").into())),
+            complete,
+            base: base.to_owned(),
+        };
+        let raw = format!(
+            "{}?MMAUTHTOKEN=test-session&MMCSRF=test-csrf",
+            crate::authentication::browser::CALLBACK
+        );
+        let decide = |clicked, value: Option<&str>| {
+            attempt.clicked_return(clicked, &raw, || {
+                MainDocument::from_response(&attempt, &returned, 200, || value.map(Into::into))
+            })
+        };
+        assert_eq!(decide(true, Some("test-session")), Some(Ok(raw.clone())));
+        // Mattermost's error page has the same URL and HTTP 200, but no issuance.
+        assert_eq!(
+            decide(true, None),
+            Some(Err(PresentationError::Unavailable))
+        );
+        assert_eq!(
+            decide(true, Some("other")),
+            Some(Err(PresentationError::Unavailable))
+        );
+        assert_eq!(decide(false, Some("test-session")), None);
     }
 }
