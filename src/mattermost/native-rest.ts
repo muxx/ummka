@@ -209,6 +209,7 @@ import {
   type CommandIntent,
   executeSavedCommand,
 } from "./execute-saved-command.ts";
+import { isGifId } from "./giphy.ts";
 import {
   clearImageDisclosure,
   disclosureScope,
@@ -1487,6 +1488,7 @@ export async function openAccountRestConnection(
     | "minimumHashtagLength"
     | "linkPreviewsEnabled"
     | "emojiPickerEnabled"
+    | "gifPicker"
     | "notificationDelivery"
     | "emailInvitationsEnabled"
     | "guestInvitationsEnabled"
@@ -4013,6 +4015,25 @@ export async function openAccountRestConnection(
         });
       });
     },
+    readGifFavorites() {
+      return readWhileOpen(() =>
+        invoke<string[]>("read_gif_favorites", { rid }),
+      );
+    },
+    addGifFavorite(id: string) {
+      return withAccountLifetime(async (active) => {
+        if (!isGifId(id)) throw new TypeError("Invalid GIPHY ID.");
+        active.throwIfAborted();
+        return invoke<void>("add_gif_favorite", { rid, id });
+      });
+    },
+    removeGifFavorite(id: string) {
+      return withAccountLifetime(async (active) => {
+        if (!isGifId(id)) throw new TypeError("Invalid GIPHY ID.");
+        active.throwIfAborted();
+        return invoke<void>("remove_gif_favorite", { rid, id });
+      });
+    },
     readRecentTeamSearches(teamId: string) {
       return readWhileOpen(() =>
         invoke<string[]>("read_recent_team_searches", { rid, teamId }),
@@ -4358,6 +4379,7 @@ export async function openAccountRestConnection(
                   emailInvitationsEnabled,
                   guestInvitationsEnabled,
                   emojiPickerEnabled,
+                  gifPicker,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
                   postEditWithoutPosting,
@@ -4395,6 +4417,7 @@ export async function openAccountRestConnection(
                     ...(emojiPickerEnabled !== undefined && {
                       emojiPickerEnabled,
                     }),
+                    ...(gifPicker && { gifPicker }),
                     ...(linkPreviewsEnabled !== undefined && {
                       linkPreviewsEnabled,
                     }),

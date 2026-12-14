@@ -32,6 +32,7 @@ pub(crate) use file_reservation::FileReservation;
 mod departure;
 pub use departure::ChannelMembershipUpdate;
 mod directory;
+mod gif_favorites;
 mod recent_emoji;
 pub(crate) use recent_emoji::RecentEmoji;
 mod recent_searches;
@@ -102,6 +103,8 @@ pub enum HistoryError {
     InvalidDirectory,
     InvalidDraft,
     InvalidRecentEmoji,
+    InvalidGifFavorite,
+    GifFavoriteLimit,
     UnsupportedSchema,
     OwnerConflict,
     StaleOwner,
@@ -115,6 +118,8 @@ impl fmt::Display for HistoryError {
             Self::InvalidInstallation => "Invalid canonical HTTPS installation",
             Self::InvalidDraft => "Invalid composer draft key or revision",
             Self::InvalidRecentEmoji => "Invalid recent emoji identity",
+            Self::InvalidGifFavorite => "Invalid favorite GIF identity",
+            Self::GifFavoriteLimit => "The favorite GIF list is full",
             Self::InvalidDirectory => "Invalid directory data",
             Self::InvalidPost => "Invalid channel history record",
             Self::UnsupportedSchema => "Unsupported local history database",

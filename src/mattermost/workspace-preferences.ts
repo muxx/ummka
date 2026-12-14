@@ -22,6 +22,8 @@ type Settings = {
   DefaultClientLocale?: string;
   EnableLinkPreviews?: string;
   EnableEmojiPicker?: string;
+  EnableGifPicker?: string;
+  GiphySdkKey?: string;
   SendPushNotifications?: string;
   SendEmailNotifications?: string;
   EnableEmailInvitations?: string;
@@ -315,11 +317,24 @@ function fileUploadSettings(
     return { kind: "enabled", maxFileBytes };
 }
 
+export type GifPickerPolicy = { key: string };
+
+// Mattermost serves the key with the client configuration. It goes only to GIPHY.
+function gifPickerPolicy(
+  enabled: string | undefined,
+  key: string | undefined,
+): GifPickerPolicy | undefined {
+  if (!configFlag(enabled, "EnableGifPicker") || !key) return undefined;
+  return /^[A-Za-z0-9_-]{1,128}$/.test(key) ? { key } : undefined;
+}
+
 export type ServerPolicy = {
   availableDisplayLanguages?: EntryLanguage[];
   defaultDisplayLanguage?: EntryLanguage;
   linkPreviewsEnabled?: boolean;
   emojiPickerEnabled?: boolean;
+  /** Present only while the server enables GIPHY and supplies its key. */
+  gifPicker?: GifPickerPolicy;
   notificationDelivery?: { push?: boolean; email?: boolean };
   emailInvitationsEnabled?: true;
   guestInvitationsEnabled?: true;
@@ -377,6 +392,7 @@ export function workspaceServerPolicy(
     config.EnableEmojiPicker,
     "EnableEmojiPicker",
   );
+  const gifPicker = gifPickerPolicy(config.EnableGifPicker, config.GiphySdkKey);
   const linkPreviewsEnabled = configFlag(
     config.EnableLinkPreviews,
     "EnableLinkPreviews",
@@ -410,6 +426,7 @@ export function workspaceServerPolicy(
         config.AvailableLocales.split(",").filter(isEntryLanguage),
     }),
     ...(emojiPickerEnabled !== undefined && { emojiPickerEnabled }),
+    ...(gifPicker && { gifPicker }),
     ...(linkPreviewsEnabled !== undefined && { linkPreviewsEnabled }),
     ...((push !== undefined || email !== undefined) && {
       notificationDelivery: { push, email },

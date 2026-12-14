@@ -14,6 +14,27 @@ The Linux attachment image reader decodes PNG with libpng and JPEG with libjpeg,
 
 The Linux image reader builds libheif 1.23.7 from the pinned release archive with its built-in FFmpeg decoder. The deb includes the replaceable shared library, upstream license, corresponding source and the color metadata patch in `/usr/lib/Ummka/image`. Ubuntu supplies libavcodec and libavutil. The reader decodes local HEIC originals on the existing image queue. The release manifest supplies the version for the build and the NVD check in `make check-linux`.
 
+**Images in published messages.** On macOS, Linux and Android the host reads every image that a post names, including Markdown images, link previews and attachment cards, from the signed post at the observed `update_at`. The isolated image reader (the XPC service on macOS, the Linux reader under its syscall filter, the isolated process on Android) decodes the first frame. The WebView receives that frame as a bounded, decoded still: at most 1,048,576 pixels within the requested size, from an original of at most 16 MiB and 33,177,600 source pixels. This is the only form that attachment card roles (author icon, thumbnail, image, footer icon), Open Graph images and Markdown images inside attachments ever take.
+
+Two roles may also send the original encoded bytes to the WebView, and only as a GIF animation:
+
+- a Markdown image of the message, when the signed message text uses the `metadata.images` key as an inline image destination, and
+- an image link preview, when the signed embed has type `image` and the signed message text contains its URL as a bare link.
+
+Mattermost fills `metadata.images` from all of these roles alike ([`getImagesForPost`](https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/post_metadata.go#L360-L427)), so a key alone never establishes the role. The host reads the signed `message` field itself. The reader accepts only plain `![alt](destination)` images and bare links. Code, escapes, links, titles, angle brackets, entities and nested brackets make it refuse the whole message, which leaves its images still. With the image proxy on, Mattermost rewrites the destinations in the text before it builds the keys, so the comparison stays exact. [Reader tests](../src-tauri/src/rest/card_image_sources/message_text.rs)
+
+The still marks itself animated only when its role qualifies, the isolated decoder found a GIF, the signed metadata counts more than one frame and the source has at most 33,177,600 pixels. The WebView then asks for an animation derived from the path of that still grant. It cannot name a URL. The host accepts the request only from the connection that owns the still, while the still is live and was served with status 200. Each read of the animation goes through the observation that served the still. It checks the post version, deletion and membership recorded in history before and after reading the original, and serves the original only when its SHA-256 digest matches the original behind the still, it has at most 16 MiB and it starts with `GIF87a` or `GIF89a`. The response carries `Content-Type: image/gif`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store` and `Content-Security-Policy: sandbox; default-src 'none'`. The animation grant is a child of the still grant, so revoking the still, closing its observation or signing out revokes both. Once the post has a newer version, is deleted or the membership changes, the confirmation fails and the animation address stops serving bytes.
+
+Reduced motion is applied by the interface, not the host. With `prefers-reduced-motion: reduce`, a timeline image never requests its animation and shows a GIF badge on the still. Opening the image in the viewer is an explicit request and plays the animation.
+
+Check these on each platform with four posts that show the same animated GIF: as a Markdown image, as a bare link, only through an Open Graph page, and only in an attachment.
+
+1. Only the first two animate. The others stay on their first frame, including in the viewer.
+2. Edit the post, then delete it, then sign out, each time with an animation on screen. Its address no longer loads, and the edited post shows its new image.
+3. Turn on reduced motion. The timeline shows the still with its badge, and the viewer animates on request.
+
+`cargo test` covers the role reader, the eligibility rule and the response checks. On macOS and Linux desktop builds it also derives and revokes animations against mocked WebView grants. None of the three checks above has been run natively in WebKitGTK on Linux or in Android WebView.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh

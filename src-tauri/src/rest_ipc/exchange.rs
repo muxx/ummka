@@ -27,6 +27,7 @@ pub(crate) enum ExchangeError {
     EventStreamFailed,
     Cancelled,
     SupersededPreference,
+    GifFavoriteLimit,
     #[serde(untagged)]
     Transport(TransportError),
 }

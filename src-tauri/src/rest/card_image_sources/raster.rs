@@ -1,5 +1,5 @@
 use super::{
-    CardImageDeliveryError, CardImageError, CardImageObservation, CardImagePlace, NativeHttp,
+    CardImageDeliveryError, CardImageError, CardImageObservation, NativeHttp, PostImagePlace,
     TransportError, anonymous_client,
 };
 use crate::pdf::{self, CardFrame, CardImageFormat, PdfError};
@@ -18,6 +18,8 @@ pub struct CardImageRaster {
     pub source_width: u32,
     pub source_height: u32,
     pub(crate) format: CardImageFormat,
+    /// Frames counted by the server for a signed source that may animate.
+    pub(crate) animation_frames: Option<u64>,
     pub width: u32,
     pub height: u32,
     /// Top-to-bottom, packed sRGB with straight alpha.
@@ -25,12 +27,17 @@ pub struct CardImageRaster {
 }
 
 impl CardImageRaster {
-    fn from_frame(frame: CardFrame, original_digest: [u8; 32]) -> Self {
+    fn from_frame(
+        frame: CardFrame,
+        original_digest: [u8; 32],
+        animation_frames: Option<u64>,
+    ) -> Self {
         Self {
             original_digest,
             source_width: frame.source_width,
             source_height: frame.source_height,
             format: frame.format,
+            animation_frames,
             width: frame.width,
             height: frame.height,
             rgba: frame.rgba,
@@ -86,7 +93,7 @@ impl CardImageObservation {
     /// Produce the bounded first frame from the selected card and occupied place.
     pub(crate) async fn raster(
         &self,
-        place: CardImagePlace,
+        place: impl Into<PostImagePlace>,
         max_width: i32,
         max_height: i32,
         cancel: &CancellationToken,
@@ -104,19 +111,20 @@ impl CardImageObservation {
 
     async fn raster_with(
         &self,
-        place: CardImagePlace,
+        place: impl Into<PostImagePlace>,
         (width, height): (i32, i32),
         cancel: &CancellationToken,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
         render: impl FnOnce(File, i32, i32) -> Result<CardFrame, PdfError> + Send + 'static,
     ) -> Result<Option<CardImageRaster>, CardImageRasterError> {
+        let place = place.into();
         let decoding = self.lifetime.child_token();
         let _stop_worker = decoding.clone().drop_guard();
         self.while_observed(cancel, CardImageDeliveryError::Cancelled.into(), async {
             if width <= 0 || height <= 0 {
                 return Err(CardImageRasterError::Bounds);
             }
-            let Some(image) = self
+            let Some((source, image)) = self
                 .read_place(
                     place,
                     cancel,
@@ -158,9 +166,26 @@ impl CardImageObservation {
                     .card_image_cache
                     .insert(&url, policy, image.bytes);
             }
-            Ok(Some(CardImageRaster::from_frame(frame, original_digest)))
+            Ok(Some(CardImageRaster::from_frame(
+                frame,
+                original_digest,
+                source.frame_count.filter(|_| source.may_animate),
+            )))
         })
         .await
+    }
+
+    /// Read the original bytes of a place again, preferring a fresh cached response.
+    pub(crate) async fn original(
+        &self,
+        place: PostImagePlace,
+        cancel: &CancellationToken,
+    ) -> Result<Option<std::sync::Arc<Vec<u8>>>, CardImageDeliveryError> {
+        let cache = &self.window.connection.card_image_cache;
+        let image = self
+            .read_place(place, cancel, anonymous_client, Some(cache))
+            .await?;
+        Ok(image.map(|(_, image)| image.bytes))
     }
 }
 
@@ -185,7 +210,10 @@ mod tests {
     #[ignore = "uses the disposable private Mattermost channel and installed Debian reader"]
     async fn installed_private_card_access() -> Result<(), Box<dyn std::error::Error>> {
         use crate::authentication::NativeAuthentication;
-        use crate::rest::{RestConnection, card_image_sources::CardImageRole};
+        use crate::rest::{
+            RestConnection,
+            card_image_sources::{CardImagePlace, CardImageRole},
+        };
         use crate::sessions::fixture::{TestVault, using};
         use std::{env, sync::Arc};
 

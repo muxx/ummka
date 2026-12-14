@@ -3,7 +3,10 @@ use crate::pdf::card_image_pixels;
 use crate::{
     authentication::NativeAuthentication,
     models::LoginRequest,
-    rest::{RestConnection, card_image_sources::CardImageRole},
+    rest::{
+        RestConnection,
+        card_image_sources::{CardImagePlace, CardImageRole},
+    },
     sessions::AccountSessions,
 };
 use reqwest::{Certificate, Method, Request, StatusCode};

@@ -67,6 +67,8 @@ export function loadWorkspaceConfiguration(
           "DefaultClientLocale",
           "EnableLinkPreviews",
           "EnableEmojiPicker",
+          "EnableGifPicker",
+          "GiphySdkKey",
           "SendPushNotifications",
           "SendEmailNotifications",
           "EnableEmailInvitations",

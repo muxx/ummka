@@ -27,6 +27,8 @@ export function PostImageDisclosure({
   addressed,
   eligible = true,
   retain = false,
+  inline = false,
+  placeholder,
   children,
 }: {
   postId: string;
@@ -36,6 +38,10 @@ export function PostImageDisclosure({
   addressed?: boolean;
   eligible?: boolean;
   retain?: boolean;
+  // Uses phrasing elements so the disclosure can sit within a paragraph.
+  inline?: boolean;
+  // Shown beside the Expand control while collapsed, in place of its label.
+  placeholder?: ReactNode;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -54,6 +60,7 @@ export function PostImageDisclosure({
     if (retain && visible) setWasVisible(true);
   }, [retain, visible]);
   if (isMobile || !scope) return children;
+  const Box = inline ? "span" : "div";
   const action =
     language === "ru"
       ? expanded
@@ -63,14 +70,18 @@ export function PostImageDisclosure({
         ? "Collapse"
         : "Expand";
   return (
-    <div
+    <Box
       className={eligible ? "post-image-disclosure" : undefined}
       style={eligible ? undefined : { display: "contents" }}
     >
       {eligible && (
         <button
           type="button"
-          className="post-image-toggle"
+          className={
+            placeholder === undefined
+              ? "post-image-toggle"
+              : "post-image-toggle post-image-toggle--beside"
+          }
           aria-label={action + " " + label}
           title={action + " " + label}
           data-navigation-file={(!expanded && addressed) || undefined}
@@ -88,20 +99,21 @@ export function PostImageDisclosure({
           >
             <path d={expanded ? "m4 6 4 4 4-4" : "m6 4 4 4-4 4"} />
           </svg>
-          {!expanded && label}
+          {!expanded && placeholder === undefined && label}
         </button>
       )}
+      {eligible && !expanded && placeholder}
       {retain ? (
-        <div
+        <Box
           hidden={!visible}
           style={visible ? { display: "contents" } : undefined}
         >
           {(visible || wasVisible) && children}
-        </div>
+        </Box>
       ) : (
         visible && children
       )}
-    </div>
+    </Box>
   );
 }
 

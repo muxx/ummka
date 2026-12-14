@@ -82,6 +82,7 @@ export async function checkPublishedPostDocument(
           kind: "imageDescription",
           text: "price &copy;",
           target: { kind: "web", href: proxy.href },
+          source: proxy.href,
         },
       ],
     },

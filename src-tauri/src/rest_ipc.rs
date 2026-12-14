@@ -14,6 +14,7 @@ pub(crate) mod events;
 mod exchange;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod file_export;
+pub(crate) mod gif_favorites;
 pub(crate) mod history;
 #[cfg(all(
     feature = "webview-check",

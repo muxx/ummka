@@ -451,6 +451,9 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "remember_recent_emoji",
                 json!({"rid":0,"choice":{"kind":"standard","name":"wave"}}),
             ),
+            ("read_gif_favorites", json!({"rid":0})),
+            ("add_gif_favorite", json!({"rid":0,"id":"abc"})),
+            ("remove_gif_favorite", json!({"rid":0,"id":"abc"})),
             ("read_recent_team_searches", json!({"rid":0,"teamId":"x"})),
             (
                 "remember_team_search",
@@ -795,6 +798,9 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
         for command in [
             "read_recent_emoji",
             "remember_recent_emoji",
+            "read_gif_favorites",
+            "add_gif_favorite",
+            "remove_gif_favorite",
             "read_composer_preferences",
             "begin_composer_preferences_read",
             "store_composer_preferences_read",
@@ -806,7 +812,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                     main,
                     command,
                     LOCAL,
-                    json!({"rid":rid,"load":0,"preferences":{},"reservation":0,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"}})
+                    json!({"rid":rid,"load":0,"preferences":{},"reservation":0,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"},"id":"abc"})
                 )
                 .unwrap_err(),
                 expected

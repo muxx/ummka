@@ -198,7 +198,7 @@ async fn signed_stock_posts() -> TestResult {
         .card_image_window(&sessions, &fixture.channel_id, &fixture.root_id)
         .await?;
     let root_view = root.observe(fixture.root_version)?;
-    assert!(root_view.select(&[]).await?.is_empty());
+    assert!(root_view.select::<CardImagePlace>(&[]).await?.is_empty());
     assert_eq!(counts().await?.root, 0);
     let images = root_view
         .select(&[CardImagePlace {

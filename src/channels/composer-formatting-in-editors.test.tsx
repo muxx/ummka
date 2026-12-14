@@ -368,3 +368,38 @@ test.each([false, true])(
     expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(3);
   },
 );
+
+test.each([undefined, { key: "k" }])(
+  "the channel and edit composers offer GIFs only with a picker key (%o)",
+  async (gifPicker) => {
+    const { account } = fixture({ readFormatting: async () => base });
+    const settings = await account.readWorkspaceSettings();
+    settings.server = {
+      ...settings.server,
+      postEditLimitSeconds: "-1",
+      gifPicker,
+    };
+    const roles = await account.readSavedTeamRoles();
+    roles.definitions[0].permissions.push("edit_post");
+    account.readChannelWindow.mockImplementation(async (query) => ({
+      posts: query.channelId === design ? [root] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Root article missing");
+    fireEvent.click(
+      within(row).getByRole("button", { name: /Message actions/ }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Message actions" }),
+      ).getByRole("button", { name: "Edit" }),
+    );
+    await screen.findByRole("textbox", { name: "Edit message" });
+    const shown = screen.queryAllByRole("button", { name: "Insert GIF" });
+    expect(shown).toHaveLength(gifPicker ? 2 : 0);
+  },
+);

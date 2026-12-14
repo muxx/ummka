@@ -1107,6 +1107,7 @@ export function useOwnPublishedPost(settings: Settings) {
     mentions: (post: LocalPost) => settings.mentions?.(post.channelId),
     sessionIssue: settings.sessionIssue,
     emojiAccount: connection,
+    gifPicker: settings.server?.gifPicker,
     editFiles:
       attachments &&
       attachments.key === editKey &&

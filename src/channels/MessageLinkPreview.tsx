@@ -365,8 +365,7 @@ export function MessageLinkPreview({
     <PublishedCardImage
       key={JSON.stringify([images.postKey, card.image.url])}
       images={images}
-      card={0}
-      role="image"
+      place={{ card: 0, role: "image" }}
       hint={card.image.metadata}
       label={label}
       locale={language}

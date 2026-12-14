@@ -14,6 +14,7 @@ import { hasComposerImagePaste, targetPlatform } from "../build-platform.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { composerTextHistory } from "../mattermost/composer-text-history.ts";
+import type { GifPickerPolicy } from "../mattermost/workspace-preferences.ts";
 import type { ComposerEmojiHistoryAccount } from "./composer-emoji-history.ts";
 import {
   type ComposerFormat,
@@ -54,6 +55,7 @@ export function useComposerTools({
   message,
   change,
   emojiAccount,
+  gifPicker,
   formattingKey,
   online,
   disabled,
@@ -69,6 +71,8 @@ export function useComposerTools({
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
+  /** The server's GIPHY policy. Without it the composer offers no GIF picker. */
+  gifPicker?: GifPickerPolicy;
   formattingKey: FormattingBarContext;
   online: boolean;
   disabled: boolean;
@@ -102,7 +106,8 @@ export function useComposerTools({
   );
   const [preview, setPreview] = useState(false);
   const closePreview = useCallback(() => setPreview(false), []);
-  const [emoji, setEmoji] = useState<{
+  const [palette, setPalette] = useState<{
+    kind: "emoji" | "gif";
     anchor: HTMLButtonElement;
     keyboard: boolean;
     account: ComposerEmojiHistoryAccount;
@@ -115,9 +120,13 @@ export function useComposerTools({
   );
   const focus = useRef<"field" | "preview" | HTMLButtonElement | null>(null);
   const canPreview = Boolean(message.trim()) || readyFiles;
-  const availableEmoji =
-    !disabled && emoji?.account === emojiAccount ? emoji : null;
-  if (emoji && !availableEmoji) setEmoji(null);
+  const availablePalette =
+    !disabled &&
+    palette?.account === emojiAccount &&
+    (palette.kind === "emoji" || gifPicker)
+      ? palette
+      : null;
+  if (palette && !availablePalette) setPalette(null);
   if (!canPreview && preview) setPreview(false);
 
   function remember() {
@@ -200,9 +209,14 @@ export function useComposerTools({
       ),
     );
   }
-  function openEmoji(anchor: HTMLButtonElement, keyboard: boolean) {
+  function openPalette(
+    kind: "emoji" | "gif",
+    anchor: HTMLButtonElement,
+    keyboard: boolean,
+  ) {
     const input = field.current;
     if (
+      (kind === "gif" && !gifPicker) ||
       disabled ||
       preview ||
       !input?.isConnected ||
@@ -213,20 +227,29 @@ export function useComposerTools({
       return;
     const source = { text: input.value, range: readSelection(input) };
     selection.current = source;
-    setEmoji({ anchor, keyboard, account: emojiAccount, input, source });
+    setPalette({
+      kind,
+      anchor,
+      keyboard,
+      account: emojiAccount,
+      input,
+      source,
+    });
   }
-  function closeEmoji(choice?: EmojiInsertion) {
-    if (!availableEmoji) return false;
-    setEmoji(null);
-    if (!choice) {
-      focus.current = availableEmoji.anchor;
+  /** Close a palette and insert its text at the selection saved when it opened. */
+  function closePalette(kind: "emoji" | "gif", text?: string) {
+    const opened = availablePalette;
+    if (opened?.kind !== kind) return false;
+    setPalette(null);
+    if (text === undefined) {
+      focus.current = opened.anchor;
       return false;
     }
     focus.current = "field";
     const input = field.current;
-    const { source: saved } = availableEmoji;
+    const { source: saved } = opened;
     if (
-      input !== availableEmoji.input ||
+      input !== opened.input ||
       !input.isConnected ||
       input.hidden ||
       input.disabled ||
@@ -237,10 +260,7 @@ export function useComposerTools({
     )
       return false;
     const [start, end] = saved.range;
-    const insert =
-      (start && !/\s/u.test(saved.text[start - 1]) ? " " : "") +
-      choice.text +
-      " ";
+    const insert = `${start && !/\s/u.test(saved.text[start - 1]) ? " " : ""}${text} `;
     const updated = saved.text.slice(0, start) + insert + saved.text.slice(end);
     const changed = updated !== saved.text;
     if (changed && !change(updated, saved.text)) return false;
@@ -380,7 +400,7 @@ export function useComposerTools({
   }
   function keyDown(event: KeyboardEvent) {
     if (
-      emoji ||
+      palette ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
       event.nativeEvent.keyCode === 229
@@ -485,13 +505,23 @@ export function useComposerTools({
     preview,
     previewRef,
     canPreview,
-    emoji: availableEmoji,
+    emoji: availablePalette?.kind === "emoji" ? availablePalette : null,
+    gif:
+      availablePalette?.kind === "gif" && gifPicker
+        ? { ...availablePalette, key: gifPicker.key }
+        : null,
+    gifAvailable: Boolean(gifPicker),
     toggleFormatting,
     togglePreview,
     closePreview,
     format,
-    openEmoji,
-    closeEmoji,
+    openEmoji: (anchor: HTMLButtonElement, keyboard: boolean) =>
+      openPalette("emoji", anchor, keyboard),
+    closeEmoji: (choice?: EmojiInsertion) =>
+      closePalette("emoji", choice?.text),
+    openGif: (anchor: HTMLButtonElement, keyboard: boolean) =>
+      openPalette("gif", anchor, keyboard),
+    closeGif: (markdown?: string) => closePalette("gif", markdown),
     keyDown,
   };
 }
