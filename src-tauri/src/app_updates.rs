@@ -24,8 +24,6 @@ pub mod linux;
 #[derive(Default)]
 pub struct PendingUpdate {
     candidate: Mutex<Option<Candidate>>,
-    #[cfg(target_os = "linux")]
-    installers: std::sync::Mutex<linux::Installers>,
 }
 
 struct Candidate {
@@ -156,7 +154,7 @@ pub async fn download_app_update(
     let asset = if linux::appimage::active() {
         linux::appimage::ASSET
     } else {
-        "ummka-linux-amd64.deb"
+        linux::DEB_ASSET
     };
     #[cfg(target_os = "linux")]
     if candidate.update.download_url.as_str()
@@ -164,12 +162,20 @@ pub async fn download_app_update(
     {
         return Err("unexpected Linux package URL".into());
     }
+    // Never retain an older archive if a new download fails verification.
+    candidate.archive = None;
     candidate.archive = Some(std::sync::Arc::new(
         candidate
             .update
             .download(|_, _| {}, || {})
             .await
-            .map_err(|e| e.to_string())?,
+            .map_err(|e| {
+                #[cfg(target_os = "linux")]
+                if !linux::appimage::active() {
+                    return linux::download_error(e);
+                }
+                e.to_string()
+            })?,
     ));
     Ok(())
 }

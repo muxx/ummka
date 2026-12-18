@@ -152,6 +152,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "linux")]
             app_updates::linux::installed_app_update,
             #[cfg(target_os = "linux")]
+            app_updates::linux::deb_installer_busy,
+            #[cfg(target_os = "linux")]
+            app_updates::linux::save_deb_update,
+            #[cfg(target_os = "linux")]
             app_updates::linux::install_app_update,
             #[cfg(target_os = "linux")]
             app_updates::linux::restart_app_update,
@@ -639,7 +643,6 @@ pub fn run() {
         match event {
             tauri::RunEvent::Ready => profile_window.ready(app),
             tauri::RunEvent::Exit => {
-                app_updates::linux::clear_installer(app);
                 rest_ipc::linux_notifications::shutdown(app);
             }
             _ => {}
