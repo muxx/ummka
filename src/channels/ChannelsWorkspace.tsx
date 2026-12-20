@@ -416,19 +416,26 @@ function WorkspaceProfiles({
   children: ReactNode;
 }) {
   const { connection, online, policy, sessionIssue, userId } = workspace;
-  const statusProfiles = policy.server.value?.customUserStatusesEnabled
+  const { server } = policy;
+  const statusProfiles = server.value?.customUserStatusesEnabled
     ? authorsFor(connection)
     : undefined;
   const settings = useMemo(
     () => ({
-      workspace: { connection, online, policy, sessionIssue, userId },
+      workspace: {
+        connection,
+        online,
+        policy: { server },
+        sessionIssue,
+        userId,
+      },
       readerZone,
       statusProfiles,
     }),
     [
       connection,
       online,
-      policy,
+      server,
       sessionIssue,
       userId,
       readerZone,

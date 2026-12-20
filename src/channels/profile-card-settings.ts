@@ -11,7 +11,7 @@ export const ProfileCardSettings = createContext<{
   readerZone?: string;
   workspace?: Pick<
     TeamWorkspace,
-    "connection" | "online" | "policy" | "sessionIssue" | "userId"
-  >;
+    "connection" | "online" | "sessionIssue" | "userId"
+  > & { policy: Pick<TeamWorkspace["policy"], "server"> };
   statusProfiles?: ReturnType<typeof authorsFor>;
 }>({});
