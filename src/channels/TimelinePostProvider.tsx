@@ -7,7 +7,10 @@ import {
 } from "react";
 import { PostActionScope } from "./post-action-scope.ts";
 import { OwnPublishedPost } from "./use-own-published-post.ts";
-import { PublishedReactions } from "./use-published-reactions.ts";
+import {
+  PublishedReactions,
+  TimelineReactions,
+} from "./use-published-reactions.ts";
 
 type Actions = NonNullable<ContextType<typeof PostActionScope>>;
 type Revisions = Pick<
@@ -70,7 +73,11 @@ export function TimelinePostProvider({
   return (
     <PostActionScope value={value}>
       <TimelineRowState value={row}>
-        <PostButtons value={buttons}>{children}</PostButtons>
+        <PostButtons value={buttons}>
+          <TimelineReactions value={reactions?.timeline ?? null}>
+            {children}
+          </TimelineReactions>
+        </PostButtons>
       </TimelineRowState>
     </PostActionScope>
   );

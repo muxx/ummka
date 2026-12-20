@@ -3405,6 +3405,8 @@ export function ChannelsWorkspace({
     dialog: setMentionDialog,
   };
   const publishedReactions = usePublishedReactions({
+    channelId: channel?.id,
+    inboxChannelId: inboxRoom?.id,
     account: connection,
     online,
     userId,
