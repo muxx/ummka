@@ -77,7 +77,7 @@ ${pathPatterns(prefix)
   return manifest.replace(manifestMarker, filters.join("\n"));
 }
 
-function treeElements(tree: string, name: string) {
+export function treeElements(tree: string, name: string) {
   // aapt prints one element per line, followed by its indented attributes and children.
   const element = new RegExp(
     `^( +)E: ${name} \\(line=\\d+\\)[^\\n]*\\n((?:\\1 +[^\\n]*\\n)*)`,
@@ -86,7 +86,7 @@ function treeElements(tree: string, name: string) {
   return [...tree.matchAll(element)].map((match) => match[2]);
 }
 
-function stringAttributes(tree: string, attribute: string) {
+export function stringAttributes(tree: string, attribute: string) {
   const field = new RegExp(
     `^ +A: android:${attribute}\\(0x[0-9a-f]+\\)="([^"]*)"`,
     "gmu",

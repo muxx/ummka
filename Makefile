@@ -6,7 +6,7 @@ check: check-js check-macos check-android check-contract check-mattermost
 check-js:
 	npm run lint
 	npm run unused
-	node --test scripts/release-app-links.test.ts
+	node --test scripts/release-app-links.test.ts scripts/release-android-push.test.ts
 	npm test
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.desktop.test.tsx -t "macOS update menu keeps the workspace draft"
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src
