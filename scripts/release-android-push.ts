@@ -24,7 +24,8 @@ export function firebaseResources(json: string) {
       app.startsWith(`1:${project.project_number}:android:`) &&
       /:android:[a-f0-9]+$/u.test(app) &&
       typeof key === "string" &&
-      key.trim()
+      // Firebase Installations 20.0.0, Utils.isValidApiKeyFormat.
+      /^A[\w-]{38}$/u.test(key)
     ) {
       return {
         project_id: project.project_id,
@@ -64,13 +65,20 @@ export function verifyAndroidPush(
       `Signed APK must enable ${name}`,
     );
   }
-  // aapt2 prints the default value on the line following the resource name.
+  // Android may select a qualified resource instead of the default.
+  const lines = resources.split(/\r?\n/u).map((line) => line.trim());
   for (const [name, value] of Object.entries(expected)) {
-    const match = new RegExp(
-      `^ +resource 0x[0-9a-f]+ string/${name}\\n +\\(\\) "([^"]+)"$`,
-      "mu",
-    ).exec(resources);
-    assert(match?.[1] === value, `Signed APK has missing or incorrect ${name}`);
+    const header = new RegExp(`^resource 0x[0-9a-f]+ string/${name}$`, "u");
+    const start = lines.findIndex((line) => header.test(line));
+    const error = `Signed APK has missing or incorrect ${name}`;
+    assert(start >= 0, error);
+    let hasDefault = false;
+    for (let i = start + 1; lines[i]?.startsWith("("); i++) {
+      const row = /^\(([^)]*)\) "([^"]+)"$/u.exec(lines[i]);
+      assert(row && row[2] === value, error);
+      if (!row[1]) hasDefault = true;
+    }
+    assert(hasDefault, error);
   }
 }
 

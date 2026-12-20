@@ -38,6 +38,8 @@ Tag builds check the signed APK for enabled push components and matching Firebas
 
 Follow the [release guide](releasing.md). After CI publishes the release, download `ummka-android-arm64.apk` from GitHub Releases and install it on an ARM64 Android device. The release uses application ID `muxx.ummka`. Earlier `.dev` builds install separately. If you have a debug build of `muxx.ummka`, back up any data you need before uninstalling it to install the release APK signed with your release key.
 
+On a clean ARM64 test device with Google Play services, install the signed release APK, allow notifications and sign in to a [push-enabled Mattermost server](build-from-source.md#optional-android-push). Confirm a new device registration, put Ummka in the background and send a mention from another account in the test channel. Check that the notification arrives once and opens the expected message when tapped.
+
 ## Verify update analytics after upgrade and restore
 
 Use a disposable emulator and a test project token. Trigger a check before and after an in-place APK upgrade and verify that the installation ID stays the same. Restore the app into a fresh installation, trigger another check and verify that it has a new installation ID. Repeat with analytics disabled before backup. The restored app should retain the disabled setting and continue checking for updates without sending events.
