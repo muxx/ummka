@@ -24,9 +24,21 @@ Push a `vX.Y.Z` tag matching `package.json` to publish a signed ARM64 APK and a 
    gh secret list --repo muxx/ummka
    ```
 
+## Configure Android push
+
+Download `google-services.json` for `muxx.ummka` from the `ummka-app` Firebase project. Store the Android client configuration in GitHub Actions. Keep service account credentials on the delivery server.
+
+```sh
+base64 -i google-services.json | gh secret set ANDROID_GOOGLE_SERVICES_BASE64 --repo muxx/ummka
+```
+
+Tag builds check the signed APK for enabled push components and matching Firebase resources before publishing. Pull requests and debug builds need no Firebase credentials.
+
 ## Verify the published APK
 
 Follow the [release guide](releasing.md). After CI publishes the release, download `ummka-android-arm64.apk` from GitHub Releases and install it on an ARM64 Android device. The release uses application ID `muxx.ummka`. Earlier `.dev` builds install separately. If you have a debug build of `muxx.ummka`, back up any data you need before uninstalling it to install the release APK signed with your release key.
+
+On a clean ARM64 test device with Google Play services, install the signed release APK, allow notifications and sign in to a [push-enabled Mattermost server](build-from-source.md#optional-android-push). Confirm a new device registration, put Ummka in the background and send a mention from another account in the test channel. Check that the notification arrives once and opens the expected message when tapped.
 
 ## Verify update analytics after upgrade and restore
 
