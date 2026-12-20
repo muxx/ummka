@@ -15,7 +15,7 @@ import {
 type Actions = NonNullable<ContextType<typeof PostActionScope>>;
 type Revisions = Pick<
   NonNullable<ContextType<typeof OwnPublishedPost>>,
-  "form" | "readings" | "verifications"
+  "inlineEdit" | "readings" | "verifications"
 >;
 
 export const TimelineRowState = createContext<{
@@ -44,7 +44,7 @@ export function TimelinePostProvider({
 }) {
   const own = useContext(OwnPublishedPost);
   const reactions = useContext(PublishedReactions);
-  const form = own?.form ?? null;
+  const inlineEdit = own?.inlineEdit ?? null;
   const readings = own?.readings;
   const verifications = own?.verifications;
   const enabled = Boolean(reactions);
@@ -55,10 +55,12 @@ export function TimelinePostProvider({
       userId,
       cardCommands,
       revisions:
-        readings && verifications ? { form, readings, verifications } : null,
+        readings && verifications
+          ? { inlineEdit, readings, verifications }
+          : null,
       reactions: enabled,
     }),
-    [userId, cardCommands, form, readings, verifications, enabled],
+    [userId, cardCommands, inlineEdit, readings, verifications, enabled],
   );
   const paletteId =
     reactions?.overlay?.kind === "palette"

@@ -360,7 +360,7 @@ test("an own edit keeps its presented body and uses the newer confirmed channel 
     channelMentionsObservation: "21",
   };
   const own = {
-    form: null,
+    inlineEdit: null,
     readings: new Map([[post.id, { kind: "post" as const, post: edit }]]),
   };
   const revision = timelinePostRevision(stored, own, "thread");

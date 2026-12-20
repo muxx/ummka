@@ -4,6 +4,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -1052,13 +1053,18 @@ export function useOwnPublishedPost(settings: Settings) {
     reconcile();
     return stop;
   }, [channelRoot, threadReader]);
+  const editor =
+    presented?.kind === "edit" || presented?.fromEdit ? presented : null;
+  const post = editor?.post;
+  const surface = editor?.surface;
+  const inlineEdit = useMemo(
+    () => (post && surface ? { post, surface } : null),
+    [post, surface],
+  );
   const editPost =
-    presented &&
-    (presented.kind === "edit" || presented.fromEdit) &&
-    presented.problem !== "deleted" &&
-    presented.problem !== "unavailable"
-      ? presented.post
-      : undefined;
+    editor?.problem === "deleted" || editor?.problem === "unavailable"
+      ? undefined
+      : post;
   const editKey = editPost ? presented?.key : undefined;
   const workspace = settings.files;
   const [attachments, setAttachments] = useState<{
@@ -1092,6 +1098,7 @@ export function useOwnPublishedPost(settings: Settings) {
   }
   return {
     form: presented,
+    inlineEdit,
     takeEditFocus,
     verifications,
     readings,
@@ -1155,17 +1162,16 @@ export function useOwnPublishedPost(settings: Settings) {
 // opening geometry while a receipt or another window updates the saved post.
 export function timelinePostRevision(
   stored: TimelineMessage,
-  own: Pick<ReturnType<typeof useOwnPublishedPost>, "form" | "readings"> | null,
+  own: Pick<
+    ReturnType<typeof useOwnPublishedPost>,
+    "inlineEdit" | "readings"
+  > | null,
   surface: PostSurface,
 ) {
   const reading = !stored.outgoing ? own?.readings.get(stored.id) : undefined;
-  const form = own?.form;
+  const inline = own?.inlineEdit;
   const edit =
-    form?.post.id === stored.id &&
-    form.surface === surface &&
-    (form.kind === "edit" || form.fromEdit)
-      ? form
-      : null;
+    inline?.post.id === stored.id && inline.surface === surface ? inline : null;
   const body: TimelineMessage =
     edit?.post ??
     (!stored.outgoing &&
