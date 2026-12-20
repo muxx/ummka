@@ -11,10 +11,7 @@ import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
 import { PublishedMentionProfiles } from "../../src/channels/PublishedMention.tsx";
 import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
 import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
-import {
-  PostActionScope,
-  usePostActionScope,
-} from "../../src/channels/post-action-scope.ts";
+import { usePostActionScope } from "../../src/channels/post-action-scope.ts";
 import { ProfileCardSettings } from "../../src/channels/profile-card-settings.ts";
 import {
   type SidebarCommandContext,
@@ -22,6 +19,7 @@ import {
 } from "../../src/channels/SidebarCommands.tsx";
 import { SidebarConversationRow } from "../../src/channels/SidebarConversationRow.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
+import { TimelinePostProvider } from "../../src/channels/TimelinePostProvider.tsx";
 import {
   PublishedReactions,
   usePublishedReactions,
@@ -260,6 +258,8 @@ function Fixture() {
   const eventReader =
     useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);
   const reactions = usePublishedReactions({
+    channelId,
+    inboxChannelId: undefined,
     account,
     online: true,
     userId,
@@ -301,7 +301,7 @@ function Fixture() {
   return (
     <DisplayPreferences value={display}>
       <PublishedReactions value={reactions}>
-        <PostActionScope value={actions}>
+        <TimelinePostProvider value={actions}>
           <PublishedMentionProfiles
             value={
               params.has("profile")
@@ -356,7 +356,7 @@ function Fixture() {
               )}
             </main>
           </PublishedMentionProfiles>
-        </PostActionScope>
+        </TimelinePostProvider>
       </PublishedReactions>
     </DisplayPreferences>
   );

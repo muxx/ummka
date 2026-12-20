@@ -281,8 +281,8 @@ export function usePublishedReactions({
   route: string;
   threadRootId?: string;
   preferThread: boolean;
-  channelId?: string;
-  inboxChannelId?: string;
+  channelId: string | undefined;
+  inboxChannelId: string | undefined;
   getAccess(channelId: string): PostReactionAccess | undefined;
   participant(
     userId: string,

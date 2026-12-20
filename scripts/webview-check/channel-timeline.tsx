@@ -5,10 +5,8 @@ import { isAndroid, isMobile } from "../../src/build-platform.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
 import { PublishedReaderWindow } from "../../src/channels/PublishedReaderWindow.tsx";
-import {
-  PostActionScope,
-  usePostActionScope,
-} from "../../src/channels/post-action-scope.ts";
+import { usePostActionScope } from "../../src/channels/post-action-scope.ts";
+import { TimelinePostProvider } from "../../src/channels/TimelinePostProvider.tsx";
 import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 import "../../src/channels/draft.css";
@@ -36,7 +34,9 @@ function GroupedMessageActions({ children }: { children: ReactNode }) {
     noChange,
     noChange,
   );
-  return <PostActionScope value={actions}>{children}</PostActionScope>;
+  return (
+    <TimelinePostProvider value={actions}>{children}</TimelinePostProvider>
+  );
 }
 
 export async function checkChannelTimeline() {
