@@ -239,6 +239,26 @@ export const PublishedReactions = createContext<ReturnType<
   typeof usePublishedReactions
 > | null>(null);
 
+export const TimelineReactions = createContext<
+  ReturnType<typeof usePublishedReactions>["timeline"] | null
+>(null);
+
+// The toolbar displays permissions. Commands still check live access at dispatch.
+function useToolbarAccess(
+  channelId: string | undefined,
+  getAccess: (id: string) => PostReactionAccess | undefined,
+) {
+  const access = channelId ? getAccess(channelId) : undefined;
+  const { archived = true, add = "unknown", remove = "unknown" } = access ?? {};
+  return useMemo(
+    () =>
+      channelId && !archived && (add === "allowed" || remove === "allowed")
+        ? { channelId, add, remove }
+        : undefined,
+    [channelId, archived, add, remove],
+  );
+}
+
 export function usePublishedReactions({
   account,
   online,
@@ -247,6 +267,8 @@ export function usePublishedReactions({
   route,
   threadRootId,
   preferThread,
+  channelId,
+  inboxChannelId,
   getAccess,
   participant,
   profileDestination,
@@ -259,6 +281,8 @@ export function usePublishedReactions({
   route: string;
   threadRootId?: string;
   preferThread: boolean;
+  channelId: string | undefined;
+  inboxChannelId: string | undefined;
   getAccess(channelId: string): PostReactionAccess | undefined;
   participant(
     userId: string,
@@ -911,18 +935,49 @@ export function usePublishedReactions({
     [account, userId, text, customEmojiId, openFromToolbar, submitFromToolbar],
   );
 
+  const visibleOverlay =
+    overlay?.presentation === presentation &&
+    !account.lifetime.aborted &&
+    getAccess(overlay.post.channelId)
+      ? overlay
+      : null;
+  const channelAccess = useToolbarAccess(channelId, getAccess);
+  const inboxAccess = useToolbarAccess(inboxChannelId, getAccess);
+  const timeline = useMemo(
+    () => ({
+      toolbar,
+      overlay: visibleOverlay,
+      operation: (postId: string) => operations.get(postId),
+      badges: (postId: string) =>
+        owner.current?.account === account ? badges.get(postId) : undefined,
+      toolbarAccess: (id: string) =>
+        channelAccess?.channelId === id
+          ? channelAccess
+          : inboxAccess?.channelId === id
+            ? inboxAccess
+            : undefined,
+    }),
+    [
+      toolbar,
+      visibleOverlay,
+      operations,
+      account,
+      badges,
+      channelAccess,
+      inboxAccess,
+    ],
+  );
   return {
     userId,
-    toolbar,
+    timeline,
     connectivity,
     language,
     text,
     account,
     getAccess,
     profileDestination: { ...profileDestination, sessionIssue },
-    operation: (postId: string) => operations.get(postId),
-    badges: (postId: string) =>
-      owner.current?.account === account ? badges.get(postId) : undefined,
+    operation: timeline.operation,
+    badges: timeline.badges,
     statusSurface(post: Post) {
       const operation = operations.get(post.id);
       return threadRootId === (post.rootId || post.id) &&
@@ -952,12 +1007,7 @@ export function usePublishedReactions({
         : person && { ...person, initial: person.name };
     },
     notice: notice?.presentation === presentation ? notice : undefined,
-    overlay:
-      overlay?.presentation === presentation &&
-      !account.lifetime.aborted &&
-      getAccess(overlay.post.channelId)
-        ? overlay
-        : null,
+    overlay: visibleOverlay,
     isCurrent,
     open,
     dismiss,

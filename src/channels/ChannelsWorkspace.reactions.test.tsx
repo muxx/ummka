@@ -340,8 +340,8 @@ test("a mounted quick reaction follows connectivity without changing the post", 
   );
 });
 
-test("the first reaction can be picked before any badges exist", async () => {
-  mount(true, true, {
+test("the palette opens both before the first reaction and after the last one disappears", async () => {
+  const account = mount(true, true, {
     directoryPermissions: ["add_reaction"],
     reactions: [],
   });
@@ -349,12 +349,24 @@ test("the first reaction can be picked before any badges exist", async () => {
   if (!row) throw Error("Missing message");
   expect(row.querySelector(".post-reactions")).toBeNull();
   const opener = within(row).getByRole("button", { name: "Add reaction" });
-  fireEvent.click(opener);
-  const palette = await screen.findByRole("dialog", { name: "Add reaction" });
-  expect(opener.getAttribute("aria-expanded")).toBe("true");
-  fireEvent(palette, new Event("cancel", { cancelable: true }));
-  await waitFor(() => expect(palette.isConnected).toBe(false));
-  expect(opener.getAttribute("aria-expanded")).toBe("false");
+  async function checkPalette() {
+    fireEvent.click(opener);
+    const palette = await screen.findByRole("dialog", { name: "Add reaction" });
+    expect(opener.getAttribute("aria-expanded")).toBe("true");
+    fireEvent(palette, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(palette.isConnected).toBe(false));
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
+  }
+  await checkPalette();
+  await act(async () =>
+    account.publishReaction(root.id, [
+      fixtureReaction(root.id, "eyes", foreign),
+    ]),
+  );
+  await within(row).findByRole("button", { name: /^Reaction eyes, 1\b/ });
+  await act(async () => account.publishReaction(root.id, []));
+  await waitFor(() => expect(row.querySelector(".post-reactions")).toBeNull());
+  await checkPalette();
 });
 
 test("the reaction palette marks only its actual source when both panes show the same post", async ({

@@ -148,6 +148,7 @@ import {
   PrivateMessagesWithoutHistory,
 } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
+import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { useAttachmentWindow } from "./PublishedAttachments.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
@@ -170,12 +171,7 @@ import {
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
 import { workspaceWidthClass } from "./pane-widths.ts";
-import {
-  PostActionScope,
-  type QuoteDraft,
-  usePostActionScope,
-} from "./post-action-scope.ts";
-import { ProfileCardSettings } from "./profile-card-settings.ts";
+import { type QuoteDraft, usePostActionScope } from "./post-action-scope.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
@@ -211,6 +207,7 @@ import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
+import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
@@ -311,7 +308,6 @@ import {
 } from "./WorkspaceFeedback.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
-import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -1891,13 +1887,6 @@ export function ChannelsWorkspace({
     }),
     [display, emojiPickerEnabled, timeZone],
   );
-  const statusProfiles = policy.server.value?.customUserStatusesEnabled
-    ? authorsFor(connection)
-    : undefined;
-  const profileCardSettings = useMemo(
-    () => ({ workspace, readerZone: timeZone, statusProfiles }),
-    [workspace, timeZone, statusProfiles],
-  );
   const accountName = own
     ? teammateName(own, settings?.nameFormat ?? "full_name")
     : "";
@@ -3376,6 +3365,8 @@ export function ChannelsWorkspace({
     dialog: setMentionDialog,
   };
   const publishedReactions = usePublishedReactions({
+    channelId: channel?.id,
+    inboxChannelId: inboxRoom?.id,
     account: connection,
     online,
     userId,
@@ -5709,7 +5700,7 @@ export function ChannelsWorkspace({
   );
   const view = (
     <ProfileAvatars account={connection} online={online}>
-      <ProfileCardSettings value={profileCardSettings}>
+      <ProfileCardProvider workspace={workspace} readerZone={timeZone}>
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>
             <PublishedEmojiAccount value={connection}>
@@ -5732,7 +5723,7 @@ export function ChannelsWorkspace({
                                 <MediaPreferences value={mediaPreferences}>
                                   <PermalinkAccount value={permalinkAccount}>
                                     <CardImageConnection value={cardImages}>
-                                      <PostActionScope
+                                      <TimelinePostProvider
                                         value={{
                                           ...actions,
                                           cardCommands,
@@ -5759,7 +5750,7 @@ export function ChannelsWorkspace({
                                         >
                                           {content}
                                         </HideGuestTags>
-                                      </PostActionScope>
+                                      </TimelinePostProvider>
                                     </CardImageConnection>
                                   </PermalinkAccount>
                                 </MediaPreferences>
@@ -5804,7 +5795,7 @@ export function ChannelsWorkspace({
             </PublishedEmojiAccount>
           </PublishedLinkNavigation.Provider>
         </PublishedMentionProfiles>
-      </ProfileCardSettings>
+      </ProfileCardProvider>
     </ProfileAvatars>
   );
   return (

@@ -14,7 +14,10 @@ import { OwnProfileWindow } from "../entry/OwnProfileWindow.tsx";
 import { ownProfileCopy } from "../entry/own-profile-copy.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
 import { ProfileCard } from "./ProfileCard.tsx";
-import { ProfileCardSettings } from "./profile-card-settings.ts";
+import {
+  ProfileCardSettings,
+  ProfileWorkspace,
+} from "./profile-card-settings.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import { currentBadge, type OwnPresence } from "./use-own-presence.ts";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
@@ -89,6 +92,7 @@ export function ReactionParticipantProfile({
 }) {
   const text = copy[language];
   const settings = useContext(ProfileCardSettings);
+  const workspace = useContext(ProfileWorkspace);
   const self = id === userId;
   const [editing, setEditing] = useState(false);
   const afterEditing = useRef(false);
@@ -215,7 +219,7 @@ export function ReactionParticipantProfile({
     account.presence,
     name &&
       online &&
-      settings.workspace?.policy.server.value?.userStatusesEnabled === true
+      workspace?.policy.server.value?.userStatusesEnabled === true
       ? id
       : undefined,
     self,
@@ -242,9 +246,7 @@ export function ReactionParticipantProfile({
         ? text.refreshing
         : "";
   const busy = opening.kind === "creating" || opening.kind === "checking";
-  const actionable = Boolean(
-    name && (self ? settings.workspace : online && !busy),
-  );
+  const actionable = Boolean(name && (self ? workspace : online && !busy));
   const unconfirmed =
     (opening.kind === "missing" || opening.kind === "checking") &&
     "recipientId" in opening.target;
@@ -281,7 +283,7 @@ export function ReactionParticipantProfile({
       language={language}
       presence={presence?.badge}
       lastActiveTime={Boolean(
-        settings.workspace?.policy.server.value?.lastActiveTimeEnabled &&
+        workspace?.policy.server.value?.lastActiveTimeEnabled &&
           name &&
           !person?.isBot &&
           person?.cardDetails?.showLastActive,
@@ -333,10 +335,10 @@ export function ReactionParticipantProfile({
       {!unavailable &&
         editing &&
         person &&
-        settings.workspace &&
+        workspace &&
         createPortal(
           <OwnProfileWindow
-            workspace={settings.workspace}
+            workspace={workspace}
             cached={person}
             language={language}
             back={returnToCard}

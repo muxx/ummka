@@ -18,21 +18,20 @@ export const AvatarPresenceScope = createContext<
 >([]);
 
 export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
-  const { workspace } = useContext(ProfileCardSettings);
+  const { presence } = useContext(ProfileCardSettings);
   const enabled = useContext(DisplayPreferences)?.showPostPresence !== false;
   const scope = useContext(AvatarPresenceScope);
   const target = useRef<HTMLElement>(null);
   const setTarget = useCallback((element: HTMLElement | null) => {
     target.current = element;
   }, []);
-  const observer = workspace?.connection.presence;
-  const self = workspace?.userId === profile?.id;
-  const sessionIssue = workspace?.sessionIssue;
+  const observer = presence?.connection.presence;
+  const self = presence?.userId === profile?.id;
+  const sessionIssue = presence?.sessionIssue;
   const userId =
     enabled &&
     scope !== false &&
-    workspace?.online &&
-    workspace.policy.server.value?.userStatusesEnabled &&
+    presence &&
     !profile?.isBot &&
     !profile?.deleteAt &&
     isMattermostId(profile?.id)

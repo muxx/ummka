@@ -10,10 +10,15 @@ type AccountAuthor = {
   isBot?: boolean;
 };
 
+export type PostAuthorPolicy = Pick<
+  ServerPolicy,
+  "allowPostUsernameOverride" | "allowPostIconOverride"
+>;
+
 export function postAuthor(
   post: Pick<LocalPost, "fromWebhook" | "webhookAuthor"> | undefined,
   account: AccountAuthor | undefined,
-  policy: ServerPolicy | null | undefined,
+  policy: PostAuthorPolicy | null | undefined,
 ) {
   const webhook = post?.fromWebhook === true;
   const bot = webhook || account?.isBot || account?.profile?.isBot;

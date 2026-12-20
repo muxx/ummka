@@ -4,6 +4,7 @@ import {
   type MouseEvent,
   memo,
   type PointerEvent,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -47,7 +48,10 @@ import {
   useStandardEmojiLookupState,
 } from "./standard-emoji-lookup.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
-import { PublishedReactions } from "./use-published-reactions.ts";
+import {
+  PublishedReactions,
+  TimelineReactions,
+} from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import "./published-post-reactions.css";
 
@@ -66,11 +70,8 @@ const unavailableAccess = {
   uniqueLimit: undefined,
 } as const;
 
-function useReactionScope(post: Post) {
-  const scope = useContext(PublishedReactions);
-  return post.type.startsWith("system_") || post.type === "burn_on_read"
-    ? null
-    : scope;
+function supportsReactions(post: Post) {
+  return !post.type.startsWith("system_") && post.type !== "burn_on_read";
 }
 
 function useAcknowledgedReactions(
@@ -322,7 +323,7 @@ function ReactionFace({
   );
 }
 
-export function PostReactionToolbar({
+export const PostReactionToolbar = memo(function PostReactionToolbar({
   post,
   surface,
   menuAnchor,
@@ -333,15 +334,9 @@ export function PostReactionToolbar({
 }) {
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
-  const scope = useReactionScope(post);
-  const access = scope?.getAccess(post.channelId);
-  if (
-    !scope ||
-    !access ||
-    access.archived ||
-    (access.add !== "allowed" && access.remove !== "allowed")
-  )
-    return null;
+  const scope = useContext(TimelineReactions);
+  const access = scope?.toolbarAccess(post.channelId);
+  if (!scope || !access || !supportsReactions(post)) return null;
   return (
     <ReactionToolbar
       scope={scope.toolbar}
@@ -363,7 +358,7 @@ export function PostReactionToolbar({
       dismiss={dismiss}
     />
   );
-}
+});
 const ReactionToolbar = memo(function ReactionToolbar({
   scope,
   showQuick,
@@ -377,7 +372,7 @@ const ReactionToolbar = memo(function ReactionToolbar({
   menuAnchor,
   dismiss,
 }: Source & {
-  scope: Reactions["toolbar"];
+  scope: Reactions["timeline"]["toolbar"];
   showQuick: boolean;
   add: PostReactionAccess["add"];
   remove: PostReactionAccess["remove"];
@@ -501,7 +496,7 @@ export function PostReactionPeopleAction({
   anchor,
   dismiss,
 }: Source & { anchor: HTMLButtonElement; dismiss: () => void }) {
-  const scope = useReactionScope(post);
+  const scope = supportsReactions(post) ? use(PublishedReactions) : null;
   const access = scope?.getAccess(post.channelId) ?? unavailableAccess;
   const { rows } = useAcknowledgedReactions(
     scope?.userId ?? "",
@@ -711,7 +706,18 @@ export function PublishedPostReactions({
   post,
   surface,
 }: Source | { post: Post; surface: "summary" }) {
-  const scope = useReactionScope(post);
+  if (!supportsReactions(post)) return null;
+  // Empty posts still need the first local write and the palette opener.
+  if (surface !== "summary" && !post.reactions?.length) {
+    const activity = use(TimelineReactions);
+    if (
+      !activity?.badges(post.id)?.size &&
+      !activity?.operation(post.id) &&
+      activity?.overlay?.post.id !== post.id
+    )
+      return null;
+  }
+  const scope = use(PublishedReactions);
   if (!scope) return null;
   if (surface === "summary") {
     // Received snapshots contain only peers. Never overlay local writes or
@@ -729,14 +735,6 @@ export function PublishedPostReactions({
       </span>
     );
   }
-  // The toolbar can open a palette before the post has its first reaction.
-  if (
-    !post.reactions?.length &&
-    !scope.badges(post.id)?.size &&
-    !scope.operation(post.id) &&
-    scope.overlay?.post.id !== post.id
-  )
-    return null;
   return <ReactionDetails scope={scope} post={post} surface={surface} />;
 }
 
