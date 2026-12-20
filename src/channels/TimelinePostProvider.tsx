@@ -25,14 +25,12 @@ export const TimelineRowState = createContext<{
   reactions: boolean;
 } | null>(null);
 
+export type PostButtonActions = Pick<
+  Actions,
+  "account" | "online" | "open" | "save" | "text" | "anchor"
+>;
 export const PostButtons = createContext<
-  | (Pick<
-      Actions,
-      "account" | "online" | "open" | "save" | "text" | "anchor"
-    > & {
-      paletteId?: string;
-    })
-  | null
+  (PostButtonActions & { paletteId?: string }) | null
 >(null);
 
 // The open dialog reads the full scope, including the thread's unread action.

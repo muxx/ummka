@@ -1,5 +1,6 @@
 import {
   type ContextType,
+  memo,
   type PointerEvent,
   type ReactNode,
   type Ref,
@@ -40,7 +41,10 @@ import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
 import { ReplyIcon } from "./ReplyIcon.tsx";
-import { PostButtons } from "./TimelinePostProvider.tsx";
+import {
+  type PostButtonActions,
+  PostButtons,
+} from "./TimelinePostProvider.tsx";
 import {
   OwnPublishedPost,
   type PostSurface,
@@ -64,10 +68,21 @@ type PublishedActions = {
 
 export function PublishedPostActions(props: PublishedActions) {
   const buttons = useContext(PostButtons);
-  return buttons && <PostActions {...props} buttons={buttons} />;
+  const id = useId();
+  if (!buttons) return null;
+  const { anchor, paletteId, ...actions } = buttons;
+  return (
+    <PostActions
+      {...props}
+      {...actions}
+      id={id}
+      anchor={anchor?.id === id ? anchor : undefined}
+      ownsPalette={paletteId === id}
+    />
+  );
 }
 
-function PostActions({
+const PostActions = memo(function PostActions({
   post,
   reactionPost = post,
   author,
@@ -79,23 +94,24 @@ function PostActions({
   canQuote,
   postTime,
   editedLabel,
-  buttons,
-}: PublishedActions & {
-  buttons: NonNullable<ContextType<typeof PostButtons>>;
-}) {
-  const id = useId();
-  const ownsPalette = buttons.paletteId === id;
-  const status = useSyncExternalStore(
-    buttons.account.subscribeToSavedPostState,
-    () => buttons.account.getSavedPostPresentation(post.id),
+  id,
+  ownsPalette,
+  anchor,
+  account,
+  text,
+  online,
+  open,
+  save,
+}: PublishedActions &
+  PostButtonActions & { id: string; ownsPalette: boolean }) {
+  const status = useSyncExternalStore(account.subscribeToSavedPostState, () =>
+    account.getSavedPostPresentation(post.id),
   );
-  const { text, online, open, save } = buttons;
   const bookmark = useMemo(
     () => savePresentation(status, { text, online }),
     [status, text, online],
   );
   const thread = post.type === "burn_on_read" ? undefined : openThread;
-  const anchor = buttons.anchor?.id === id ? buttons.anchor : null;
   const scope = anchor ? use(PostActionScope) : null;
   const target = scope?.quoteDrafts?.[surface];
   const quoteDraft =
@@ -186,7 +202,7 @@ function PostActions({
         )}
     </>
   );
-}
+});
 
 function savePresentation(
   status: ReturnType<Scope["account"]["getSavedPostPresentation"]>,
