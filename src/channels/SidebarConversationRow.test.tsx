@@ -18,11 +18,11 @@ import { pictureFormats } from "../mattermost/picture-formats.ts";
 import { AttachmentWindow } from "./attachment-window.ts";
 import { ChannelsFrame } from "./ChannelsFrame.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
+import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import {
   PublishedAttachments,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
-import { ProfileCardSettings } from "./profile-card-settings.ts";
 import {
   type SearchAccount,
   SearchDialog,
@@ -302,7 +302,7 @@ test("shares the avatar setting and pauses a visible peer behind full-screen nav
   };
   const choose = vi.fn();
   const sidebar = (showPostPresence?: false) => (
-    <ProfileCardSettings value={{ workspace }}>
+    <ProfileCardProvider workspace={workspace}>
       <DisplayPreferences
         value={{
           useMilitaryTime: false,
@@ -337,7 +337,7 @@ test("shares the avatar setting and pauses a visible peer behind full-screen nav
           />
         </Sidebar>
       </DisplayPreferences>
-    </ProfileCardSettings>
+    </ProfileCardProvider>
   );
   const view = render(sidebar(false));
   presence.setActive(true);

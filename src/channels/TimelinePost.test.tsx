@@ -6,8 +6,8 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { channelEventDetails } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
 import {
   timelinePostPresentation,
@@ -87,7 +87,7 @@ test("only shows confirmed human author presence and keeps it through a temporar
   } as TeamWorkspace;
   const time = new Intl.DateTimeFormat("en", { timeZone: "UTC" });
   const view = (fromWebhook?: boolean) => (
-    <ProfileCardSettings.Provider value={{ workspace }}>
+    <ProfileCardProvider workspace={workspace}>
       <TimelinePost
         post={{ ...reply, userId: peer, fromWebhook }}
         author={() => ({
@@ -99,7 +99,7 @@ test("only shows confirmed human author presence and keeps it through a temporar
         time={time}
         titleDate={time}
       />
-    </ProfileCardSettings.Provider>
+    </ProfileCardProvider>
   );
   presence.setActive(true);
   const ui = render(view());
@@ -492,14 +492,47 @@ test("the mounted author portrait follows name and custom avatar changes", () =>
   expect(portrait()).toBe("A");
 });
 
+test("a policy refresh keeps the author until the webhook setting changes", () => {
+  const author = vi.fn(() => ({ name: "Vera" }));
+  const post = {
+    ...reply,
+    fromWebhook: true,
+    webhookAuthor: { username: "Build" },
+  };
+  const time = new Intl.DateTimeFormat("en");
+  const connection = {};
+  const view = (
+    status: "ready" | "refreshing",
+    allowPostUsernameOverride?: true,
+  ) => (
+    <ProfileCardProvider
+      workspace={
+        {
+          connection,
+          policy: { server: { status, value: { allowPostUsernameOverride } } },
+        } as TeamWorkspace
+      }
+    >
+      <TimelinePost post={post} author={author} locale="en" time={time} />
+    </ProfileCardProvider>
+  );
+  const ui = render(view("ready", true));
+  expect(ui.getByText("Build")).toBeTruthy();
+  author.mockClear();
+  ui.rerender(view("refreshing", true));
+  expect(author).not.toHaveBeenCalled();
+  ui.rerender(view("ready"));
+  expect(ui.getByText("Vera")).toBeTruthy();
+});
+
 test.each([false, true])(
   "uses the webhook identity only on its post (thread %s)",
   (inThread) => {
     const time = new Intl.DateTimeFormat("en", { timeZone: "UTC" });
     const view = (post: LocalPost, name = true, icon = true, owner = true) => (
-      <ProfileCardSettings
-        value={{
-          workspace: {
+      <ProfileCardProvider
+        workspace={
+          {
             connection: {},
             policy: {
               server: {
@@ -509,8 +542,8 @@ test.each([false, true])(
                 },
               },
             },
-          } as TeamWorkspace,
-        }}
+          } as TeamWorkspace
+        }
       >
         <TimelinePost
           post={post}
@@ -520,7 +553,7 @@ test.each([false, true])(
           time={time}
           titleDate={time}
         />
-      </ProfileCardSettings>
+      </ProfileCardProvider>
     );
     const hook = {
       ...reply,

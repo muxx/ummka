@@ -8,7 +8,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -99,9 +98,7 @@ function renderQuote(
   policy?: Partial<ServerPolicy>,
 ) {
   const open = vi.fn();
-  const workspace = policy
-    ? ({ policy: { server: { value: policy } } } as TeamWorkspace)
-    : undefined;
+
   render(
     <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
       <PermalinkAccount
@@ -112,7 +109,7 @@ function renderQuote(
           team: "sever",
         }}
       >
-        <ProfileCardSettings value={{ statusProfiles, workspace }}>
+        <ProfileCardSettings value={{ statusProfiles, authorPolicy: policy }}>
           <MessageLinkPreview
             card={{ fields: [], linkPreview }}
             images={null}

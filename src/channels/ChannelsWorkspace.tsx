@@ -148,6 +148,7 @@ import {
   PrivateMessagesWithoutHistory,
 } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
+import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { useAttachmentWindow } from "./PublishedAttachments.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
@@ -171,10 +172,6 @@ import {
 } from "./PublishedReadingReturn.tsx";
 import { workspaceWidthClass } from "./pane-widths.ts";
 import { type QuoteDraft, usePostActionScope } from "./post-action-scope.ts";
-import {
-  ProfileCardSettings,
-  ProfileWorkspace,
-} from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
@@ -311,7 +308,6 @@ import {
 } from "./WorkspaceFeedback.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
-import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -405,49 +401,6 @@ function Notice({
 }
 const threadListFeedbackRoute = "thread-list";
 const workingDraftsRoute = "working-drafts";
-
-function WorkspaceProfiles({
-  workspace,
-  readerZone,
-  children,
-}: {
-  workspace: TeamWorkspace;
-  readerZone?: string;
-  children: ReactNode;
-}) {
-  const { connection, online, policy, sessionIssue, userId } = workspace;
-  const { server } = policy;
-  const statusProfiles = server.value?.customUserStatusesEnabled
-    ? authorsFor(connection)
-    : undefined;
-  const settings = useMemo(
-    () => ({
-      workspace: {
-        connection,
-        online,
-        policy: { server },
-        sessionIssue,
-        userId,
-      },
-      readerZone,
-      statusProfiles,
-    }),
-    [
-      connection,
-      online,
-      server,
-      sessionIssue,
-      userId,
-      readerZone,
-      statusProfiles,
-    ],
-  );
-  return (
-    <ProfileWorkspace value={workspace}>
-      <ProfileCardSettings value={settings}>{children}</ProfileCardSettings>
-    </ProfileWorkspace>
-  );
-}
 
 export function ChannelsWorkspace({
   workspace,
@@ -5747,7 +5700,7 @@ export function ChannelsWorkspace({
   );
   const view = (
     <ProfileAvatars account={connection} online={online}>
-      <WorkspaceProfiles workspace={workspace} readerZone={timeZone}>
+      <ProfileCardProvider workspace={workspace} readerZone={timeZone}>
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>
             <PublishedEmojiAccount value={connection}>
@@ -5842,7 +5795,7 @@ export function ChannelsWorkspace({
             </PublishedEmojiAccount>
           </PublishedLinkNavigation.Provider>
         </PublishedMentionProfiles>
-      </WorkspaceProfiles>
+      </ProfileCardProvider>
     </ProfileAvatars>
   );
   return (

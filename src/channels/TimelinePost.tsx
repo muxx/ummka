@@ -365,17 +365,13 @@ export const TimelinePost = memo(function TimelinePost({
   const system = !post.outgoing && isChannelSystemEvent(post.type);
   const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
   const person = author(post.userId);
-  const { workspace } = useContext(ProfileCardSettings);
+  const { authorPolicy } = useContext(ProfileCardSettings);
   const {
     name: authorName,
     bot,
     statusProfile,
     showWebhookIcon,
-  } = postAuthor(
-    post.outgoing ? undefined : post,
-    person,
-    workspace?.policy?.server.value,
-  );
+  } = postAuthor(post.outgoing ? undefined : post, person, authorPolicy);
   const customStatus = useCustomUserStatus(
     !system && !continuation ? statusProfile : undefined,
     locale,

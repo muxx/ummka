@@ -25,6 +25,7 @@ import { accountPresence } from "../mattermost/account-presence.ts";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
+import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { CodePreview, PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import {
   type MentionProfiles,
@@ -171,7 +172,7 @@ function CodeReaderWithPeer({
 }) {
   const reader = usePublishedReaderWindow("general", "General");
   return (
-    <ProfileCardSettings value={{ workspace }}>
+    <ProfileCardProvider workspace={workspace}>
       <PublishedReaderWindow value={reader.value}>
         <ChannelsFrame {...frame()} compact>
           <MessageAuthorAvatar
@@ -190,7 +191,7 @@ function CodeReaderWithPeer({
         </ChannelsFrame>
         <PublishedCodeReader reader={reader} />
       </PublishedReaderWindow>
-    </ProfileCardSettings>
+    </ProfileCardProvider>
   );
 }
 
