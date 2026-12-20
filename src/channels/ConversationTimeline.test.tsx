@@ -30,8 +30,10 @@ import {
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import { type QuoteDraft, usePostActionScope } from "./post-action-scope.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
+import { TimelinePost } from "./TimelinePost.tsx";
+import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import type { TimelineViewport } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -1330,7 +1332,10 @@ const feedbackAccount = {
   setPostSaved: vi.fn(),
 };
 
-function TimelineFeedback({ children }: PropsWithChildren) {
+function TimelineFeedback({
+  children,
+  channel = null,
+}: PropsWithChildren<{ channel?: QuoteDraft | null }>) {
   const { setActiveRoutes, report, notice, announcement } =
     useWorkspaceFeedback(feedbackAccount, "team");
   useLayoutEffect(() => setActiveRoutes(["timeline"]), [setActiveRoutes]);
@@ -1347,12 +1352,37 @@ function TimelineFeedback({ children }: PropsWithChildren) {
     report,
   );
   return (
-    <PostActionScope value={scope}>
+    <TimelinePostProvider
+      value={{ ...scope, quoteDrafts: { channel, thread: null } }}
+    >
       {children}
       <WorkspaceFeedback notice={notice} announcement={announcement} />
-    </PostActionScope>
+    </TimelinePostProvider>
   );
 }
+
+test("an open menu follows the current quote destination without resolving the unchanged author again", async () => {
+  const post = server("p".repeat(26), 100);
+  const author = vi.fn(() => ({ name: "Vera" }));
+  const time = new Intl.DateTimeFormat("en");
+  const insert = vi.fn();
+  const view = (channelId: string) => (
+    <TimelineFeedback channel={{ channelId, insert }}>
+      <TimelinePost post={post} author={author} locale="en" time={time} />
+    </TimelineFeedback>
+  );
+  const ui = render(view("other"));
+  expect(author).toHaveBeenCalled();
+  author.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: /^Message actions/ }));
+  const menu = await screen.findByRole("dialog");
+  expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+  ui.rerender(view(post.channelId));
+  expect(screen.getByRole("dialog")).toBe(menu);
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  expect(insert).toHaveBeenCalledOnce();
+  expect(author).not.toHaveBeenCalled();
+});
 
 test.skipIf(isAndroid)(
   "copies the shown text on desktop including line breaks from an earlier login without network",

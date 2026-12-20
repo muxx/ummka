@@ -46,10 +46,7 @@ import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
-import {
-  canUsePublishedPostActions,
-  PostActionScope,
-} from "./post-action-scope.ts";
+import { canUsePublishedPostActions } from "./post-action-scope.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { initials } from "./profile-initials.ts";
@@ -61,13 +58,13 @@ import {
   useEventProfileFocus,
 } from "./SystemEvent.tsx";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
+import { TimelineRowState } from "./TimelinePostProvider.tsx";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
   OwnPublishedPost,
   timelinePostPresentation,
   timelinePostRevision,
 } from "./use-own-published-post.ts";
-import { PublishedReactions } from "./use-published-reactions.ts";
 import "./grouped-posts.css";
 
 const copy = {
@@ -343,15 +340,17 @@ function useEventGroup(next?: MemberEventGroup) {
   return next;
 }
 
-export function TimelinePost({ author, ...props }: TimelinePostProps) {
+export const TimelinePost = memo(function TimelinePost({
+  author,
+  ...props
+}: TimelinePostProps) {
   const { post: stored, locale, inThread, continuation, ownName } = props;
 
   const text = copy[locale];
   const clickToReply = useContext(DisplayPreferences)?.clickToReply;
   const eventGroup = useEventGroup(props.eventGroup);
-  const actionScope = useContext(PostActionScope);
-  const own = useContext(OwnPublishedPost);
-  const reactionScope = useContext(PublishedReactions);
+  const actionScope = useContext(TimelineRowState);
+  const own = actionScope?.revisions ?? null;
   const surface = inThread ? "thread" : "channel";
   const { body, reading, edit } = timelinePostRevision(stored, own, surface);
   const editing = Boolean(edit);
@@ -426,7 +425,7 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
             quotable &&
             (isMobile || clickToReply !== false),
         )}
-        focusable={Boolean(props.focusable || reactionScope)}
+        focusable={Boolean(props.focusable || actionScope?.reactions)}
         system={system}
         bot={bot}
         name={authorName || accountName || text.unknown}
@@ -437,7 +436,7 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
       />
     </TimelineAuthors>
   );
-}
+});
 
 function TimelineEditor({
   locale,
