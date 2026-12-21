@@ -4567,21 +4567,13 @@ test("stores the exact signed unread counters and skips the POST after losing th
     });
   const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc.mockResolvedValueOnce(39);
-    if (isAndroid) ipc.mockResolvedValueOnce(["generation", []]);
-    ipc.mockResolvedValueOnce({
+    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce({
       memberOrder: "12",
       channel: { id: channelId, ...counts },
     });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toEqual({ channelId, order: "12", counts });
-    if (isAndroid)
-      expect(ipc).toHaveBeenCalledWith("android_push_cards", {
-        rid: 7,
-        remove: [],
-        receipts: [{ channel: channelId, through: 123 }],
-      });
     expect(
       write.mock.calls[0][0].setPostUnreadRequest.collapsedThreadsSupported,
     ).toBe(false);

@@ -161,25 +161,10 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             })?;
             return Ok(());
         }
-        if matches!(step, "receipt" | "thread-receipt" | "unread") {
-            let login = Account::new(&format!("{base}/south"), FIRST)?;
-            let receipt = serde_json::from_value(serde_json::json!({
-                "channel": "j".repeat(26), "through": if step == "unread" { 99 } else { 100 },
-                "thread": (step == "thread-receipt").then(|| "k".repeat(26))
-            }))?;
-            super::push::cards(
-                &login,
-                &SessionToken::new("south")?,
-                None,
-                &[],
-                vec![receipt],
-            )?;
-            return Ok(());
-        }
         if step == "stale" {
             let login = Account::new(&format!("{base}/north"), FIRST)?;
             let previous = SessionToken::new("north")?;
-            let (snapshot, _) = super::push::cards(&login, &previous, None, &[], vec![])?;
+            let (snapshot, _) = super::push::cards(&login, &previous, None, &[])?;
             use crate::registry::{InstallationRegistry, RegistryError};
             let path = store.path.with_extension("push-selection");
             let registry = InstallationRegistry::open(&path)?;
@@ -211,12 +196,8 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             drop(registry);
             std::fs::remove_file(path)?;
             let remove = ["p".repeat(26)];
-            assert!(
-                super::push::cards(&login, &previous, Some(&snapshot), &remove, vec![]).is_err()
-            );
-            assert!(
-                super::push::cards(&login, &replacement, Some(&snapshot), &remove, vec![]).is_err()
-            );
+            assert!(super::push::cards(&login, &previous, Some(&snapshot), &remove).is_err());
+            assert!(super::push::cards(&login, &replacement, Some(&snapshot), &remove).is_err());
             store.save(&login, &previous)?;
             return Ok(());
         }

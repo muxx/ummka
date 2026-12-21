@@ -3326,26 +3326,6 @@ export async function openAccountRestConnection(
     ) {
       return withAccountLifetime(async (signal) => {
         const result = await loadChannelMember(teamId, channelId, signal, {
-          onPrimaryRead(lastViewedAt) {
-            // The server already confirmed the unread marker. The local
-            // membership write can still be pending or superseded.
-            if (isAndroid && lastViewedAt !== null) {
-              void clearAndroidReads(
-                rid,
-                undefined,
-                false,
-                signal,
-                androidReads,
-                {
-                  scope: "channelUnread",
-                  channelId,
-                  lastViewedAt,
-                },
-              ).catch(() => {
-                // A tray update must not interrupt the membership write.
-              });
-            }
-          },
           request: () =>
             channelReads.markPostUnread(
               channelId,

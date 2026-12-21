@@ -13,8 +13,6 @@ export function portraitPost(id: string, channel: string, sender: string) {
   return {
     id,
     channel_id: channel,
-    create_at: 100,
-    root_id: "",
     user_id: sender,
     type: "",
     delete_at: 0,
@@ -38,12 +36,10 @@ export async function checkPortrait(
   const posts = new PostsApi(reader);
   const channels = new ChannelsApi(reader);
   const message = await posts.getPostRaw({ postId: post });
-  const wire = await message.raw.json();
-  assert.ok(Number.isSafeInteger(wire.create_at) && wire.create_at > 0);
-  assert.partialDeepStrictEqual(wire, {
-    ...portraitPost(post, channel, sender),
-    create_at: wire.create_at,
-  });
+  assert.partialDeepStrictEqual(
+    await message.raw.json(),
+    portraitPost(post, channel, sender),
+  );
   const direct = await channels.getChannelRaw({ channelId: channel });
   assert.partialDeepStrictEqual(
     await direct.raw.json(),

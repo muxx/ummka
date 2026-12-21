@@ -16,13 +16,6 @@ use reqwest::StatusCode;
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
-struct Preview {
-    revision: String,
-    post: PortraitPost,
-    // None means no verified DM. An empty image keeps its conversation settings.
-    image: Option<Vec<u8>>,
-}
-
 struct Lookup {
     http: NativeHttp,
     account: Account,
@@ -40,24 +33,26 @@ impl Lookup {
         limited_body(&mut response, limit).await
     }
 
-    async fn portrait(&self, post: &PortraitPost, deadline: Instant) -> Option<Vec<u8>> {
+    async fn direct_message(&self, id: &str) -> Option<(String, String)> {
+        let bytes = self.get("GetPost", id, MAX_POST_BYTES).await?;
+        let post: PortraitPost = serde_json::from_slice(&bytes).ok()?;
         let props = post.props.as_object()?;
-        let sender = post.user_id.as_str();
-        let channel = post.channel_id.as_str();
+        let sender = post.user_id;
+        let channel = post.channel_id;
         let me = self.account.user_id();
-        if post.delete_at != 0
+        if post.id != id
+            || post.delete_at != 0
             || !matches!(post.r#type.as_str(), "" | "me")
             || sender == me
-            || !is_mattermost_id(sender)
+            || !is_mattermost_id(&sender)
+            || !is_mattermost_id(&channel)
             || ["from_webhook", "override_icon_url", "override_username"]
                 .iter()
                 .any(|key| props.contains_key(*key))
         {
             return None;
         }
-        let bytes = timeout_at(deadline, self.get("GetChannel", channel, 128 * 1024))
-            .await
-            .ok()??;
+        let bytes = self.get("GetChannel", &channel, 128 * 1024).await?;
         let dm: PortraitChannel = serde_json::from_slice(&bytes).ok()?;
         if dm.id != channel
             || dm.r#type != "D"
@@ -66,17 +61,25 @@ impl Lookup {
         {
             return None;
         }
+        Some((channel, sender))
+    }
+
+    async fn portrait(&self, post: &str, budget: Duration) -> Option<(String, Vec<u8>)> {
+        let deadline = Instant::now() + budget;
+        let (channel, sender) = timeout_at(deadline, self.direct_message(post))
+            .await
+            .ok()??;
         // A missing image must not make a verified DM lose its Android sound settings.
-        let image = timeout_at(deadline, self.get("GetProfileImage", sender, 512 * 1024))
+        let image = timeout_at(deadline, self.get("GetProfileImage", &sender, 512 * 1024))
             .await
             .ok()
             .flatten()
             .unwrap_or_default();
-        Some(image)
+        Some((channel, image))
     }
 }
 
-fn lookup(registration: &str, post: &str, artwork: bool) -> Option<Preview> {
+fn lookup(registration: &str, post: &str, budget: Duration) -> Option<(String, Vec<u8>)> {
     if !is_mattermost_id(post) {
         return None;
     }
@@ -91,30 +94,7 @@ fn lookup(registration: &str, post: &str, artwork: bool) -> Option<Preview> {
         account,
         token,
     };
-    let result = tauri::async_runtime::block_on(async {
-        let budget = if artwork { 3000 } else { 500 };
-        let deadline = Instant::now() + Duration::from_millis(budget);
-        let bytes = timeout_at(deadline, lookup.get("GetPost", post, MAX_POST_BYTES))
-            .await
-            .ok()??;
-        let signed: PortraitPost = serde_json::from_slice(&bytes).ok()?;
-        if signed.id != post
-            || !is_mattermost_id(&signed.channel_id)
-            || (!signed.root_id.is_empty() && !is_mattermost_id(&signed.root_id))
-        {
-            return None;
-        }
-        let image = if artwork {
-            lookup.portrait(&signed, deadline).await
-        } else {
-            None
-        };
-        Some(Preview {
-            revision: revision.clone(),
-            post: signed,
-            image,
-        })
-    })?;
+    let result = tauri::async_runtime::block_on(lookup.portrait(post, budget))?;
     current().then_some(result)
 }
 
@@ -124,27 +104,22 @@ pub fn portrait<'local>(
     _: JObject<'local>,
     registration: JString<'local>,
     post: JString<'local>,
-    artwork: bool,
+    budget_ms: jni::sys::jlong,
 ) -> jni::sys::jobject {
     env.with_env(|env| {
         let id = registration.try_to_string(env)?;
         let post = post.try_to_string(env)?;
-        let Some(preview) = lookup(&id, &post, artwork) else {
+        let budget = Duration::from_millis(budget_ms.clamp(0, 3000) as u64);
+        let Some((channel, bytes)) = lookup(&id, &post, budget) else {
             return Ok::<_, jni::errors::Error>(std::ptr::null_mut());
         };
-        let revision = env.new_string(preview.revision)?;
-        let channel = env.new_string(preview.post.channel_id)?;
-        let root = env.new_string(preview.post.root_id)?;
-        let image = env.byte_array_from_slice(preview.image.as_deref().unwrap_or_default())?;
+        let channel = env.new_string(channel)?;
+        let image = env.byte_array_from_slice(&bytes)?;
         env.new_object(
             jni_str!("muxx/ummka/PushPortrait"),
-            jni_sig!((JString, JString, JString, long, boolean, [byte]) -> void),
+            jni_sig!((JString, [byte]) -> void),
             &[
-                JValue::Object(revision.as_ref()),
                 JValue::Object(channel.as_ref()),
-                JValue::Object(root.as_ref()),
-                JValue::Long(preview.post.create_at),
-                JValue::Bool(preview.image.is_some()),
                 JValue::Object(image.as_ref()),
             ],
         )

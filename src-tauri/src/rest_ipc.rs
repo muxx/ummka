@@ -671,7 +671,6 @@ pub(crate) async fn android_push_cards<R: Runtime>(
     rid: ResourceId,
     snapshot: Option<String>,
     remove: Vec<String>,
-    receipts: Option<Vec<crate::credentials::android::push::Receipt>>,
 ) -> Result<(String, Vec<String>), &'static str> {
     let source = session(&webview, rid).map_err(|_| "unknown_connection")?;
     let login = source.http.push_session().ok_or("unsigned_connection")?;
@@ -684,7 +683,6 @@ pub(crate) async fn android_push_cards<R: Runtime>(
                     &token,
                     snapshot.as_deref(),
                     &remove,
-                    receipts.unwrap_or_default(),
                 )
             })
             .await

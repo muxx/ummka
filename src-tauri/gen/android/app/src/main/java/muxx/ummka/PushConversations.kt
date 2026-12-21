@@ -16,10 +16,7 @@ import muxx.ummka.push.PushEvent
 import java.security.MessageDigest
 
 @Keep
-internal class PushPortrait(
-    val revision: String, val channel: String, val root: String, val created: Long,
-    val direct: Boolean, val image: ByteArray
-)
+internal class PushPortrait(val channel: String, val image: ByteArray)
 
 @RequiresApi(30)
 internal object PushConversations {
@@ -42,10 +39,11 @@ internal object PushConversations {
 
     // Look up the conversation before the single alert. Android chooses its channel
     // at notify time and treats a later update to a dismissed card as a new alert.
-    fun prepare(event: PushEvent, intent: Intent, card: NotificationCompat.Builder, context: Context, portrait: PushPortrait): ShortcutInfoCompat? {
-        val registration = event.destination?.registration ?: return null
+    fun prepare(event: PushEvent, intent: Intent, card: NotificationCompat.Builder, context: Context): ShortcutInfoCompat? {
+        val (registration, post) = event.destination ?: return null
         val name = event.title ?: return null
         val text = event.body ?: return null
+        val portrait = PushAccounts.portrait(registration, post, 3000) ?: return null
         val id = scope(registration) + hash("$registration.${portrait.channel}")
         card.setShortcutId(id)
         if (portrait.image.isEmpty()) return null

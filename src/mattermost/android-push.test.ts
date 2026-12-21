@@ -40,10 +40,7 @@ it("clears only confirmed posts of this login through the channel view", async (
     read,
   );
   expect(invoke.mock.calls).toEqual([
-    [
-      "android_push_cards",
-      { rid: 12, remove: [], receipts: [{ channel: channelId, through: 100 }] },
-    ],
+    ["android_push_cards", { rid: 12, remove: [] }],
     ["android_push_cards", { rid: 12, snapshot: "snapshot", remove: [rootId] }],
   ]);
   expect(read.thread).not.toHaveBeenCalled();
@@ -235,72 +232,3 @@ it.each(["D", "G", "O"])(
     });
   },
 );
-
-it("passes an explicit thread boundary even before the next broadcast arrives", async () => {
-  invoke.mockResolvedValueOnce(["snapshot", []]);
-  await clearAndroidReads(
-    12,
-    undefined,
-    true,
-    new AbortController().signal,
-    read,
-    { scope: "thread", threadId: rootId, timestamp: 100 },
-  );
-  expect(invoke).toHaveBeenCalledWith("android_push_cards", {
-    rid: 12,
-    remove: [],
-    receipts: [{ thread: rootId, through: 100 }],
-  });
-});
-
-it("a confirmed mark-unread supersedes a view while its post read is held", async () => {
-  const signal = new AbortController().signal;
-  let release!: () => void;
-  let entered!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const account = {
-    ...read,
-    async post(id: string) {
-      entered();
-      await gate;
-      return read.post(id);
-    },
-  };
-  invoke.mockResolvedValue(["snapshot", [rootId]]);
-  const view = clearAndroidReads(
-    12,
-    { [channelId]: 100 },
-    false,
-    signal,
-    account,
-  );
-  await started;
-  await clearRemoteAndroidReads(
-    12,
-    {
-      kind: "ownReadChange",
-      scope: "channelUnread",
-      channelId,
-      postId: rootId,
-      lastViewedAt: 99,
-      msgCount: 0,
-      msgCountRoot: 0,
-      mentionCount: 1,
-      mentionCountRoot: 1,
-      urgentMentionCount: 0,
-    },
-    signal,
-    account,
-  );
-  release();
-  await view;
-  expect(invoke.mock.calls.map(([, args]) => args)).toEqual([
-    { rid: 12, remove: [], receipts: [{ channel: channelId, through: 100 }] },
-    { rid: 12, remove: [], receipts: [{ channel: channelId, through: 99 }] },
-  ]);
-});

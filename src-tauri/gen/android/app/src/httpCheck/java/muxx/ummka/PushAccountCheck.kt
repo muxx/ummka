@@ -129,7 +129,7 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
         stage("push-portrait-fallback")
         for (marker in listOf("g", "w", "x")) {
-            check(PushAccounts.portrait(south, marker.repeat(26), true)?.direct != true)
+            check(PushAccounts.portrait(south, marker.repeat(26), 3000) == null)
         }
     }
     stage("push-tags")
@@ -161,16 +161,12 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
         stage("push-normal-priority")
         val normal = "f".repeat(26)
-        fun broadcast(message: String, priority: String) {
-            val intent = Intent("com.google.android.c2dm.intent.RECEIVE")
-                .setClassName(app, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
-                .putExtra("google.priority", "high")
-                .putExtra("google.delivered_priority", priority)
-            if (priority == "high") intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            payload(south, message).forEach { (key, value) -> intent.putExtra(key, value) }
-            app.sendBroadcast(intent)
-        }
-        broadcast(normal, "normal")
+        val broadcast = Intent("com.google.android.c2dm.intent.RECEIVE")
+            .setClassName(app, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
+            .putExtra("google.priority", "high")
+            .putExtra("google.delivered_priority", "normal")
+        payload(south, normal).forEach { (key, value) -> broadcast.putExtra(key, value) }
+        app.sendBroadcast(broadcast)
         waitFor(1)
         val ordinary = messages().single().notification
         check(ordinary.shortcutId == null && ordinary.extras.getString("ummka.post") == normal)
@@ -239,57 +235,6 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(snapshot(read) == newer && submitted == setOf("later"))
         check(snapshot("", mapOf("later" to newer)) == newer)
         check(snapshot("").isEmpty())
-        stage("push-mixed-priority")
-        broadcast(read, "high")
-        vault("held:$port")
-        val third = "l".repeat(26)
-        broadcast(second, "normal")
-        broadcast(third, "high")
-        vault("receipt:$port")
-        // The separate app-side post request is still pending. No removal IDs yet.
-        check(read in sessions.pushCards(south, "").split(','))
-        vault("release:$port")
-        // These broadcasts were not visible to any earlier snapshot.
-        val late = "d".repeat(26)
-        broadcast(late, "normal")
-        broadcast(newer, "high")
-        // A foreground broadcast may overtake a normal one. Wait for a newer
-        // delivery on each path before asserting the final pending and active sets.
-        val ordinaryNew = "q".repeat(26)
-        broadcast(ordinaryNew, "normal")
-        waitFor(2)
-        val expected = setOf(newer, ordinaryNew)
-        check(messages().map { it.notification.extras.getString("ummka.post") }.toSet() == expected)
-        check(sessions.pushCards(south, "").split(',').toSet() == expected)
-        check(sessions.pushCards(south, expected.joinToString(",")).isEmpty())
-        waitFor(0)
-        fun submitted(message: String): Boolean {
-            val preview = requireNotNull(PushAccounts.portrait(south, message, false))
-            var posted = false
-            PendingPush(Destination(south, message), "test").use { delivery ->
-                delivery.publish(preview) { posted = true }
-            }
-            sessions.pushCards(south, message)
-            return posted
-        }
-        check(!submitted(late))
-        val reply = "u".repeat(26)
-        check(submitted(reply))
-        vault("thread-receipt:$port")
-        check(!submitted(reply))
-
-        stage("push-mark-unread")
-        // The worker has the signed post, but must use the latest boundary at publication.
-        val changed = PushAccounts.worker.submit { send(south, read) }
-        vault("held:$port")
-        vault("unread:$port")
-        vault("release:$port")
-        changed.get(5, TimeUnit.SECONDS)
-        waitFor(1)
-        check(messages().single().notification.extras.getString("ummka.post") == read)
-        sessions.pushCards(south, read)
-        waitFor(0)
-        check(submitted(late) && !submitted(reply))
     }
     stage("push-renew")
     check(PushAccounts.sync("renewed"))

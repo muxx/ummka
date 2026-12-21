@@ -1,10 +1,4 @@
 mod avatar;
-#[derive(serde::Deserialize, serde::Serialize)]
-pub(crate) struct Receipt {
-    channel: Option<String>,
-    thread: Option<String>,
-    through: i64,
-}
 
 use super::{AndroidCredentialStore as Store, CredentialError, CredentialStore, keystore};
 use crate::{
@@ -139,7 +133,6 @@ pub(crate) fn cards(
     expected: &SessionToken,
     snapshot: Option<&str>,
     remove: &[String],
-    receipts: Vec<Receipt>,
 ) -> Result<(String, Vec<String>), CredentialError> {
     let Some(Binding {
         id: Some(id),
@@ -155,8 +148,7 @@ pub(crate) fn cards(
     if !remove.iter().all(|id| crate::rest::is_mattermost_id(id)) {
         return Err(CredentialError::InvalidEntry);
     }
-    let receipts = serde_json::to_string(&receipts).map_err(|_| CredentialError::InvalidEntry)?;
-    let posts = keystore::cards(&id, &remove.join(","), &revision, &receipts)?;
+    let posts = keystore::cards(&id, &remove.join(","))?;
     Ok((
         revision,
         posts
@@ -270,7 +262,7 @@ pub(super) fn remove_previous(account: &Account, login: &SessionToken) {
 
 pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>) {
     if let Some(id) = id {
-        let _ = keystore::cards(&id, "*", "", "[]");
+        let _ = keystore::cards(&id, "*");
     }
     if let Some((a, token)) = login {
         tauri::async_runtime::spawn(async move {
