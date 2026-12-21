@@ -17,6 +17,7 @@ import {
   PublishedReactions,
   ReactionDisplay,
   ReactionRecovery,
+  type ReactionWrite,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 
@@ -47,7 +48,13 @@ function activeTool<T>() {
   };
 }
 
+export const PostReactionWrite = createContext<ReactionWrite | null>(null);
 export const PostReactionOverlay = createContext<Panel | null>(null);
+
+type Panels = {
+  dialogs: ReturnType<typeof activeTool<Panel>>;
+  writes: ReturnType<typeof postValues<ReactionWrite>>;
+};
 
 export function PostReactionPanel({
   panels,
@@ -55,20 +62,25 @@ export function PostReactionPanel({
   surface,
   children,
 }: {
-  panels: ReturnType<typeof activeTool<Panel>>;
+  panels: Panels;
   postId: string;
   surface: PostSurface;
   children: ReactNode;
 }) {
-  const panel = usePostValue(panels, panelOwner(surface, postId));
-  return <PostReactionOverlay value={panel}>{children}</PostReactionOverlay>;
+  const panel = usePostValue(panels.dialogs, panelOwner(surface, postId));
+  const write = usePostValue(panels.writes, postId);
+  return (
+    <PostReactionOverlay value={panel}>
+      <PostReactionWrite value={write}>{children}</PostReactionWrite>
+    </PostReactionOverlay>
+  );
 }
 
 export const TimelineRowState = createContext<{
   userId: string;
   cardCommands: Actions["cardCommands"];
   revisions: Revisions | null;
-  reactions?: ReturnType<typeof activeTool<Panel>>;
+  reactions?: Panels;
 } | null>(null);
 
 export type PostButtonActions = Pick<
@@ -95,7 +107,7 @@ export function TimelinePostProvider({
   const [menus] = useState(activeTool<HTMLButtonElement>);
   const { userId, cardCommands, account, online, open, save, text, anchor } =
     value;
-  const reactionRows = reactions ? panels : undefined;
+  const writes = reactions?.writes;
   const overlay = reactions?.overlay;
   const owner = overlay && panelOwner(overlay.surface, overlay.post.id);
   const key = overlay?.key;
@@ -114,9 +126,9 @@ export function TimelinePostProvider({
         readings && verifications
           ? { inlineEdit, readings, verifications }
           : null,
-      reactions: reactionRows,
+      reactions: writes ? { dialogs: panels, writes } : undefined,
     }),
-    [userId, cardCommands, inlineEdit, readings, verifications, reactionRows],
+    [userId, cardCommands, inlineEdit, readings, verifications, panels, writes],
   );
   const buttons = useMemo(
     () => ({ account, online, open, save, text, menus }),

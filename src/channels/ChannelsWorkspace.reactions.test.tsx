@@ -13,9 +13,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Profiler } from "react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import * as panels from "./PublishedPostReactions.tsx";
 import * as reactions from "./use-published-reactions.ts";
 import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 import {
@@ -342,7 +344,78 @@ test("a mounted quick reaction follows connectivity without changing the post", 
   );
 });
 
+function observeReactionPanels() {
+  const updates = new Set<string>();
+  const Original = panels.PublishedPostReactions;
+  const spy = vi
+    .spyOn(panels, "PublishedPostReactions")
+    .mockImplementation((props) => (
+      <Profiler
+        id={props.post.id}
+        onRender={(id) => {
+          updates.add(id);
+        }}
+      >
+        <Original {...props} />
+      </Profiler>
+    ));
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  return updates;
+}
+
+test("two simultaneous writes update only the message whose reaction changed", async () => {
+  const updates = observeReactionPanels();
+  const eyes = fixtureReaction(root.id, "eyes", foreign);
+  const wave = fixtureReaction(secondRoot.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [eyes],
+    additionalPosts: [
+      { ...secondRoot, rootId: null, messageSource: null, reactions: [wave] },
+    ],
+  });
+  const first = deferred<Reaction>();
+  const second = deferred<Reaction>();
+  account.readPostReactions
+    .mockResolvedValueOnce([eyes])
+    .mockResolvedValueOnce([wave]);
+  account.addOwnReaction
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const a = await screen.findByRole("button", { name: /^Reaction eyes, 1/ });
+  const b = await screen.findByRole("button", { name: /^Reaction wave, 1/ });
+  // Exclude the initial async emoji catalog load from the measured updates.
+  await waitFor(() =>
+    expect(b.querySelector('[data-face="standard"]')).toBeTruthy(),
+  );
+  updates.clear();
+  fireEvent.click(a);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  expect(a.getAttribute("aria-busy")).toBe("true");
+  expect(updates).toEqual(new Set([root.id]));
+  updates.clear();
+  fireEvent.click(b);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledTimes(2));
+  expect(b.getAttribute("aria-busy")).toBe("true");
+  expect(updates).toEqual(new Set([secondRoot.id]));
+  updates.clear();
+  await act(async () => second.resolve(fixtureReaction(secondRoot.id, "wave")));
+  expect(b.getAttribute("aria-busy")).toBeNull();
+  expect(a.getAttribute("aria-busy")).toBe("true");
+  expect(updates).toEqual(new Set([secondRoot.id]));
+  updates.clear();
+  await act(async () => first.resolve(fixtureReaction(root.id, "eyes")));
+  expect(a.getAttribute("aria-busy")).toBeNull();
+  expect(updates).toEqual(new Set([root.id]));
+});
+
 test("opening and closing a picker or participant list leaves other reaction panels idle", async () => {
+  const updates = observeReactionPanels();
   const renders = vi.spyOn(reactions, "usePublishedReactions");
   onTestFinished(() => {
     renders.mockRestore();
@@ -375,7 +448,7 @@ test("opening and closing a picker or participant list leaves other reaction pan
   if (!opener) throw Error("Missing palette button");
   const initial = renders.mock.results.at(-1)?.value.timeline;
   if (!initial) throw Error("Missing timeline");
-  const reads = vi.spyOn(initial, "badges");
+  updates.clear();
   renders.mockClear();
   for (const name of ["Add reaction", "Reaction participants"]) {
     if (name === "Add reaction") fireEvent.click(opener);
@@ -387,10 +460,8 @@ test("opening and closing a picker or participant list leaves other reaction pan
   expect(renders).toHaveBeenCalled();
   for (const { value } of renders.mock.results)
     expect(value.timeline).toBe(initial);
-  expect(reads).toHaveBeenCalledWith(root.id);
-  expect(reads).not.toHaveBeenCalledWith(secondRoot.id);
+  expect(updates).toEqual(new Set([root.id]));
   expect(check.isConnected).toBe(true);
-  reads.mockRestore();
 });
 
 test("the palette opens both before the first reaction and after the last one disappears", async () => {
@@ -422,14 +493,12 @@ test("the palette opens both before the first reaction and after the last one di
   await checkPalette();
 });
 
-test("the reaction palette marks only its actual source when both panes show the same post", async ({
-  onTestFinished,
-}) => {
+async function openReactionThread() {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   onTestFinished(() => {
     vi.unstubAllGlobals();
   });
-  mount(true, true, {
+  const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "eyes", foreign)],
   });
@@ -442,6 +511,37 @@ test("the reaction palette marks only its actual source when both panes show the
   );
   if (!thread) throw Error("Missing thread root");
 
+  return { account, channel, thread };
+}
+
+test("a pending badge updates both panes and retires with its account", async () => {
+  const { account, channel, thread } = await openReactionThread();
+  const write = deferred<Reaction>();
+  account.readPostReactions.mockResolvedValue([
+    fixtureReaction(root.id, "eyes", foreign),
+  ]);
+  account.addOwnReaction.mockReturnValue(write.promise);
+  const counters = [channel, thread].map((row) =>
+    within(row).getByRole("button", { name: /^Reaction eyes, 1/ }),
+  );
+  fireEvent.click(counters[1]);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  for (const counter of counters) {
+    expect(counter.getAttribute("aria-busy")).toBe("true");
+    expect(counter.getAttribute("aria-pressed")).toBe("true");
+  }
+  await act(async () => account.retire());
+  await act(async () => write.resolve(fixtureReaction(root.id, "eyes")));
+  for (const counter of counters) {
+    expect(counter.isConnected).toBe(true);
+    expect(counter.getAttribute("aria-busy")).toBeNull();
+    expect(counter.getAttribute("aria-pressed")).toBe("false");
+  }
+  expect(account.refreshAcknowledgedPostReactions).not.toHaveBeenCalled();
+});
+
+test("the reaction palette marks only its actual source when both panes show the same post", async () => {
+  const { channel, thread } = await openReactionThread();
   for (const [row, selector] of [
     [channel, ".post-reaction-add"],
     [thread, ".post-reaction-palette"],

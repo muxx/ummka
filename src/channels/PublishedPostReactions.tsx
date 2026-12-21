@@ -48,13 +48,17 @@ import {
   useStandardEmojiLookup,
   useStandardEmojiLookupState,
 } from "./standard-emoji-lookup.ts";
-import { PostReactionOverlay } from "./TimelinePostProvider.tsx";
+import {
+  PostReactionOverlay,
+  PostReactionWrite,
+} from "./TimelinePostProvider.tsx";
 import { useCommittedCallback } from "./use-committed-callback.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
   ReactionDisplay,
   ReactionRecovery,
+  type ReactionWrite,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -84,7 +88,7 @@ function useAcknowledgedReactions(
   userId: string,
   post: Post,
   access: Pick<PostReactionAccess, "archived" | "add" | "remove">,
-  activities: ReturnType<Reactions["badges"]>,
+  activities: ReactionWrite["badges"],
 ) {
   const { id, reactions } = post;
   const { archived, add, remove } = access;
@@ -386,6 +390,7 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const scope = useContext(TimelineReactions);
   const overlay = useContext(PostReactionOverlay);
+  const write = useContext(PostReactionWrite);
   const access = scope?.access(post.channelId);
   if (
     !scope ||
@@ -401,8 +406,8 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
       showQuick={showQuick}
       add={access.add}
       remove={access.remove}
-      activities={scope.badges(post.id)}
-      blocked={scope.operation(post.id)?.kind}
+      activities={write?.badges}
+      blocked={write?.operation?.kind}
       paletteAnchor={overlay?.paletteId}
       post={post}
       surface={surface}
@@ -428,8 +433,8 @@ const ReactionToolbar = memo(function ReactionToolbar({
   showQuick: boolean;
   add: PostReactionAccess["add"];
   remove: PostReactionAccess["remove"];
-  activities: ReturnType<Reactions["badges"]>;
-  blocked?: NonNullable<ReturnType<Reactions["operation"]>>["kind"];
+  activities: ReactionWrite["badges"];
+  blocked?: NonNullable<ReactionWrite["operation"]>["kind"];
   paletteAnchor?: string;
   menuAnchor?: HTMLButtonElement;
   dismiss?: () => void;
@@ -554,7 +559,7 @@ export function PostReactionPeopleAction({
     scope?.userId ?? "",
     post,
     access,
-    scope?.badges(post.id),
+    use(PostReactionWrite)?.badges,
   );
   if (!scope || !rows.length) return null;
   return (
@@ -796,13 +801,9 @@ export function PublishedPostReactions({
   }
   const timeline = use(TimelineReactions);
   if (!timeline) return null;
+  const write = use(PostReactionWrite);
   // Empty posts still need the first local write and the palette opener.
-  if (
-    !post.reactions?.length &&
-    !timeline.badges(post.id)?.size &&
-    !timeline.operation(post.id) &&
-    !use(PostReactionOverlay)
-  )
+  if (!post.reactions?.length && !write && !use(PostReactionOverlay))
     return null;
   const scope = use(ReactionDisplay);
   return (
@@ -810,6 +811,7 @@ export function PublishedPostReactions({
       <ReactionDetails
         scope={scope}
         timeline={timeline}
+        write={write}
         post={post}
         surface={surface}
       />
@@ -820,12 +822,17 @@ export function PublishedPostReactions({
 function ReactionDetails({
   scope,
   timeline,
+  write,
   post,
   surface,
-}: Source & { scope: BadgeScope; timeline: Reactions["timeline"] }) {
+}: Source & {
+  scope: BadgeScope;
+  timeline: Reactions["timeline"];
+  write: ReactionWrite | null;
+}) {
   const paletteId = useId();
   const access = timeline.access(post.channelId) ?? unavailableAccess;
-  const activities = timeline.badges(post.id);
+  const activities = write?.badges;
   const { badges, rows } = useAcknowledgedReactions(
     scope.userId,
     post,
@@ -848,7 +855,7 @@ function ReactionDetails({
   // participants changed and React skipped the badge render.
   const postForAction = useCommittedCallback(() => shownPost);
   const keys = useMemo(() => participantKeys(rows), [rows]);
-  const operation = timeline.operation(post.id);
+  const operation = write?.operation;
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(
     ({ pending, acknowledged }) => !pending && acknowledged?.recovery,
@@ -1055,7 +1062,7 @@ function ReactionPalette({
     () => custom.filter((entry) => names.includes(entry.name)),
     [custom, names],
   );
-  const operation = scope.operation(post.id);
+  const operation = use(PostReactionWrite)?.operation;
   function details(entry: EmojiGridEntry) {
     const target =
       entry.kind === "standard"

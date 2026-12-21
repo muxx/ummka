@@ -22,6 +22,7 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
+import { postValues } from "./post-values.ts";
 import {
   checkSelectedReaction,
   submitSelectedPostReaction,
@@ -120,7 +121,18 @@ type ParticipantRead = {
   channels: Set<string>;
 };
 
+type VisibleBadge = {
+  pending?: Pick<PendingBadge, "action" | "revoked">;
+  acknowledged?: AcknowledgedBadge;
+};
+
+export type ReactionWrite = {
+  operation?: Operation;
+  badges?: ReadonlyMap<string, VisibleBadge>;
+};
+
 type Owner = {
+  writes: ReturnType<typeof postValues<ReactionWrite>>;
   account: WorkspaceConnection;
   lifetime: AbortController;
   operations: Map<string, Operation>;
@@ -128,6 +140,34 @@ type Owner = {
   names: Map<string, Promise<string | undefined>>;
   participantReads: Map<string, ParticipantRead>;
 };
+
+// The command queue keeps intent identity while recovery and permission
+// checks evolve. Publish a fresh snapshot even for these in-place changes.
+function publishWrite(active: Owner, postId: string) {
+  const operation = active.operations.get(postId);
+  const activities = active.badges.get(postId);
+  if (!operation && !activities) {
+    active.writes.set(postId, null);
+    return;
+  }
+  const badges = activities && new Map<string, VisibleBadge>();
+  if (activities && badges) {
+    for (const [name, { pending, acknowledged }] of activities) {
+      const recovery = acknowledged?.recovery;
+      badges.set(name, {
+        pending: pending && {
+          action: pending.action,
+          revoked: pending.revoked,
+        },
+        acknowledged: acknowledged && {
+          ...acknowledged,
+          recovery: recovery && { ...recovery },
+        },
+      });
+    }
+  }
+  active.writes.set(postId, { operation, badges });
+}
 
 export const publishedReactionText = {
   en: {
@@ -350,12 +390,13 @@ export function usePublishedReactions({
   const accessFor = useRef(getAccess);
   const connectivity = useMemo(() => ({ account, online }), [account, online]);
   const connectivityFor = useRef(connectivity);
-  const [operations, setOperations] = useState<ReadonlyMap<string, Operation>>(
-    () => new Map(),
+  const session = useMemo(
+    () => ({ account, writes: postValues<ReactionWrite>() }),
+    [account],
   );
-  const [badges, setBadges] = useState<
-    ReadonlyMap<string, ReadonlyMap<string, BadgeActivity>>
-  >(() => new Map());
+  const [confirmations, setConfirmations] = useState("[]");
+  const watchedConfirmations =
+    owner.current?.account === account ? confirmations : "[]";
   const [overlay, setOverlay] = useState<
     (Overlay & { presentation: typeof presentation }) | null
   >(null);
@@ -370,11 +411,19 @@ export function usePublishedReactions({
     (active: Owner, postId: string, name: string, activity: BadgeActivity) => {
       if (owner.current !== active || active.lifetime.signal.aborted) return;
       const next = new Map(active.badges.get(postId));
+      const previous = next.get(name)?.acknowledged;
       if (activity.pending || activity.acknowledged) next.set(name, activity);
       else next.delete(name);
       if (next.size) active.badges.set(postId, next);
       else active.badges.delete(postId);
-      setBadges(new Map(active.badges));
+      publishWrite(active, postId);
+      if (previous !== activity.acknowledged) {
+        const channels = new Set<string>();
+        for (const activities of active.badges.values())
+          for (const { acknowledged } of activities.values())
+            if (acknowledged) channels.add(acknowledged.channelId);
+        setConfirmations(JSON.stringify([...channels].sort()));
+      }
     },
     [],
   );
@@ -403,7 +452,6 @@ export function usePublishedReactions({
   useLayoutEffect(() => {
     const active = owner.current;
     if (active?.account !== account) return;
-    let revoked = false;
     for (const [postId, activities] of active.badges) {
       for (const { pending, acknowledged } of activities.values()) {
         if (pending) {
@@ -415,7 +463,7 @@ export function usePublishedReactions({
             removeIntent(active, postId, pending);
           else if (deniesBadge(access, pending.action) && !pending.revoked) {
             pending.revoked = true;
-            revoked = true;
+            publishWrite(active, postId);
           }
         }
         if (
@@ -425,21 +473,18 @@ export function usePublishedReactions({
           removeIntent(active, postId, acknowledged);
       }
     }
-    if (revoked) setBadges(new Map(active.badges));
-    let closed = false;
     for (const [postId, operation] of active.operations) {
       if (operation.kind === "pending") continue;
       const { target, action } = operation.receipt;
       if (deniesBadge(getAccess(target.channelId), action)) {
         active.operations.delete(postId);
-        closed = true;
+        publishWrite(active, postId);
       }
     }
-    if (closed) setOperations(new Map(active.operations));
   }, [account, getAccess, removeIntent]);
   useLayoutEffect(() => {
     const active = {
-      account,
+      ...session,
       lifetime: new AbortController(),
       operations: new Map<string, Operation>(),
       badges: new Map<string, Map<string, BadgeActivity>>(),
@@ -447,14 +492,13 @@ export function usePublishedReactions({
       participantReads: new Map<string, ParticipantRead>(),
     };
     owner.current = active;
-    setOperations(active.operations);
-    setBadges(active.badges);
+    setConfirmations("[]");
     const retire = () => {
       active.lifetime.abort();
       active.operations.clear();
       active.badges.clear();
-      setOperations(new Map());
-      setBadges(new Map());
+      active.writes.clear();
+      setConfirmations("[]");
     };
     if (account.lifetime.aborted) retire();
     else account.lifetime.addEventListener("abort", retire, { once: true });
@@ -464,14 +508,8 @@ export function usePublishedReactions({
       owner.current = null;
       active.lifetime.abort();
     };
-  }, [account]);
+  }, [account, session]);
 
-  const confirmationChannels = new Set<string>();
-  if (owner.current?.account === account)
-    for (const activity of badges.values())
-      for (const { acknowledged } of activity.values())
-        if (acknowledged) confirmationChannels.add(acknowledged.channelId);
-  const watchedConfirmations = JSON.stringify([...confirmationChannels].sort());
   const acceptReactions = useEffectEvent(
     (reaction: ReactionPublication, startedAt: number) => {
       const active = owner.current;
@@ -521,7 +559,7 @@ export function usePublishedReactions({
     if (!owns(active)) return;
     if (operation) active.operations.set(postId, operation);
     else active.operations.delete(postId);
-    setOperations(new Map(active.operations));
+    publishWrite(active, postId);
   }
   function dispatchBadge(active: Owner, postId: string) {
     if (!owns(active) || active.operations.has(postId)) return;
@@ -720,7 +758,7 @@ export function usePublishedReactions({
                 ),
             },
           };
-          setBadges(new Map(active.badges));
+          publishWrite(active, post.id);
           say(text.savedWithoutList);
         });
         return;
@@ -800,7 +838,7 @@ export function usePublishedReactions({
     const acknowledged = previous.kind === "acknowledged" ? badge : undefined;
     if (acknowledged) {
       acknowledged.recovery = checking;
-      setBadges(new Map(active.badges));
+      publishWrite(active, post.id);
     } else setOperation(active, post.id, { ...checking, kind: "unconfirmed" });
     const currentCheck = active.operations.get(post.id);
     const stillChecking = () =>
@@ -862,7 +900,7 @@ export function usePublishedReactions({
       };
       if (acknowledged) {
         acknowledged.recovery = failed;
-        setBadges(new Map(active.badges));
+        publishWrite(active, post.id);
       } else setOperation(active, post.id, { ...failed, kind: "unconfirmed" });
     }
   }
@@ -1073,11 +1111,8 @@ export function usePublishedReactions({
           : inboxAccess?.channelId === id
             ? inboxAccess
             : undefined,
-      operation: (postId: string) => operations.get(postId),
-      badges: (postId: string) =>
-        owner.current?.account === account ? badges.get(postId) : undefined,
     }),
-    [toolbar, channelAccess, inboxAccess, operations, account, badges],
+    [toolbar, channelAccess, inboxAccess],
   );
   return {
     userId,
@@ -1088,8 +1123,7 @@ export function usePublishedReactions({
     account,
     getAccess,
     profileDestination: { ...profileDestination, sessionIssue },
-    operation: timeline.operation,
-    badges: timeline.badges,
+    writes: session.writes,
     recovery,
     notice: notice?.presentation === presentation ? notice : undefined,
     overlay: visibleOverlay,
