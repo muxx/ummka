@@ -18,7 +18,8 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
             // X11 and Wayland use the XKB position of KeyV (evdev KEY_V + 8).
             const KEY_V: u16 = 47 + 8;
             let modifiers = gtk::accelerator_get_default_mod_mask() | ModifierType::MOD5_MASK;
-            if event.hardware_keycode() != KEY_V
+            // Shift with Caps Lock can produce lowercase v on another key (Dvorak).
+            if (event.hardware_keycode() != KEY_V && event.keyval() != constants::v)
                 || event.keyval() == constants::V
                 || event.state() & modifiers
                     != (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK)

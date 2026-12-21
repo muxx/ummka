@@ -875,9 +875,9 @@ switch (ARGV[1]) {
           if (imageCount() !== 2)
             throw new Error("Pasting the caption also added an image");
           if (ARGV[1] === "clipboard") {
-            const layout = (name) =>
+            const layout = (...args) =>
               Gio.Subprocess.new(
-                ["setxkbmap", name],
+                ["setxkbmap", ...args],
                 Gio.SubprocessFlags.NONE,
               ).wait_check(null);
             key("ctrl+a");
@@ -897,6 +897,18 @@ switch (ARGV[1]) {
               );
               if (imageCount() !== 2)
                 throw new Error("Plain paste attached an image");
+              key("Home");
+              key("shift+End");
+              layout("us", "dvorak");
+              // Preserve Caps Lock for the chord. Dvorak V is on physical Period.
+              Gio.Subprocess.new(
+                ["xdotool", "key", "Caps_Lock", "ctrl+shift+60", "Caps_Lock"],
+                Gio.SubprocessFlags.NONE,
+              ).wait_check(null);
+              waitFor(
+                (n) => n === field && text() === "Caption",
+                "plain paste with Dvorak V and Caps Lock",
+              );
             } finally {
               layout("us");
             }
