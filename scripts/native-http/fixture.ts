@@ -199,7 +199,7 @@ export async function startFixture(
   let conflict = true;
   let refuseRemoval = true;
   let rejectProbe = false;
-  let holdPortrait = false;
+  let portraitPostId = "";
   let missingPlugin = true;
   let refuseLogout = true;
   const versions = new Map<string, number>();
@@ -222,14 +222,14 @@ export async function startFixture(
           .end(JSON.stringify(body));
       if (route.startsWith("posts/")) {
         const id = route.slice(6);
-        holdPortrait = id === "t".repeat(26);
+        portraitPostId = id;
         if (id === "x".repeat(26)) {
           response.writeHead(403).end();
           return;
         }
         const post = portraitPost(id, id === group ? group : dm, author);
         if (id === "w".repeat(26)) post.props = { from_webhook: "true" };
-        if (holdPortrait) {
+        if (id === "t".repeat(26)) {
           post.type = "me";
           post.props = { attachment: "a".repeat(300 * 1024) };
         }
@@ -246,7 +246,12 @@ export async function startFixture(
       } else {
         assert.equal(route, "users/" + author + "/image");
         // Hold the response until the client cancels its bounded read.
-        if (holdPortrait) return;
+        if (portraitPostId === "t".repeat(26)) return;
+        if (portraitPostId === "r".repeat(26)) {
+          held = () => response.writeHead(404).end();
+          events.emit("/push-check/held");
+          return;
+        }
         response
           .writeHead(200, { "Content-Type": "image/png" })
           .end(

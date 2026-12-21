@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import muxx.ummka.push.Destination
 import muxx.ummka.push.pushEvent
 
 class PushService : FirebaseMessagingService() {
@@ -77,20 +78,52 @@ internal fun Context.presentPush(data: Map<String, String>) {
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
         .setContentIntent(tap)
-    val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null && target != null) {
-        val result = runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
-        if (PushVisibility.visible || !PushAccounts.registered(target.registration)) return
-        result
-    } else null
-    val notification = card.build()
-    if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {
-        PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
+    if (Build.VERSION.SDK_INT >= 30 && event.title != null && target != null) {
+        PendingPush(target).use { delivery ->
+            val shortcut = runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
+            if (!PushAccounts.registered(target.registration)) return
+            val notification = card.build()
+            delivery.publish {
+                if (shortcut == null) manager.notify(event.tag, 1, notification)
+                else PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
+            }
+        }
     } else {
-        manager.notify(event.tag, 1, notification)
+        manager.notify(event.tag, 1, card.build())
     }
     // A database error does not prove that the account signed out.
     if (target != null && PushAccounts.retired(target.registration)) {
         manager.cancel(event.tag, 1)
         if (Build.VERSION.SDK_INT >= 30) PushConversations.prune(this, target.registration)
+    }
+}
+
+// Signed reads must see either the pending delivery or the posted notification.
+// Serialize only the handoff, never the network lookup, with SessionVault.pushCards.
+internal class PendingPush(private val target: Destination) : AutoCloseable {
+    companion object {
+        private val waiting = mutableSetOf<PendingPush>()
+
+        fun reconcile(registration: String, all: Boolean, removing: Set<String>, posts: MutableSet<String>) {
+            waiting.removeAll { delivery ->
+                val target = delivery.target
+                if (target.registration != registration) return@removeAll false
+                if (all || target.post in removing) return@removeAll true
+                posts.add(target.post)
+                false
+            }
+        }
+    }
+
+    init {
+        synchronized(Companion) { waiting.add(this) }
+    }
+
+    fun publish(post: () -> Unit) = synchronized(Companion) {
+        if (waiting.remove(this) && !PushVisibility.visible) post()
+    }
+
+    override fun close() {
+        synchronized(Companion) { waiting.remove(this) }
     }
 }

@@ -156,6 +156,17 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         waitFor(0)
         val shortcuts = app.getSystemService(ShortcutManager::class.java)
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
+        stage("push-read-pending")
+        val read = "r".repeat(26)
+        val delayed = PushAccounts.worker.submit { send(south, read) }
+        vault("held:$port")
+        check(messages().isEmpty() && sessions.pushCards(south, "") == read)
+        sessions.pushCards(north, read)
+        check(sessions.pushCards(south, "") == read)
+        sessions.pushCards(south, read)
+        vault("release:$port")
+        delayed.get(5, TimeUnit.SECONDS)
+        check(sessions.pushCards(south, "").isEmpty())
         // Changing a conversation channel can reclassify its existing notifications.
         // Exercise that policy after completing the original pair's read and tag checks.
         stage("push-quiet-conversation")
@@ -170,6 +181,7 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
             check(card.notification.shortcutId == id)
             check(manager.getNotificationChannel("messages", id)?.importance == NotificationManager.IMPORTANCE_LOW)
             check(card.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
+            check(sessions.pushCards(south, "") == slow)
             manager.cancel(card.tag, card.id)
             waitFor(0)
         } finally {
