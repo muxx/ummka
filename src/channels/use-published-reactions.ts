@@ -10,9 +10,10 @@ import {
 import type { Reaction } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
-import type {
-  ChannelProfile,
-  NameFormat,
+import {
+  type ChannelProfile,
+  type NameFormat,
+  teammateName,
 } from "../mattermost/channel-profiles.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -264,13 +265,25 @@ function reactionAliases(lifetime: AbortSignal) {
         listeners.delete(notify);
       };
     },
-    select(ids: readonly string[]) {
+    select(ids: readonly string[], labelFormat?: NameFormat) {
       let seen: AliasProfiles | undefined;
       let selected = new Map<string, ChannelProfile>();
       return () => {
         if (seen !== profiles) {
           seen = profiles;
-          if (ids.some((id) => selected.get(id) !== profiles?.[id])) {
+          const changed = ids.some((id) => {
+            const previous = selected.get(id);
+            const next = profiles?.[id];
+            if (previous === next) return false;
+            // A saved lookup returns fresh objects. Badges show names only,
+            // while the open roster also needs avatars and profile metadata.
+            if (!labelFormat || !previous || !next) return true;
+            return (
+              teammateName(previous, labelFormat) !==
+              teammateName(next, labelFormat)
+            );
+          });
+          if (changed) {
             selected = new Map();
             for (const id of ids) {
               const profile = profiles?.[id];

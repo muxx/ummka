@@ -330,16 +330,49 @@ test("an equivalent signed refresh keeps labels stable and the next click uses t
   renders.mockRestore();
 });
 
-test("a saved mention supplies a missing reactor until an exact refusal", async () => {
+test("a saved reactor survives unrelated mention reads and disappears on exact refusal", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
   const author = channelProfile({ id: foreign, username: "known" });
   const account = mount(true, false, {
     contents: { message: "Ask @known." },
     additionalProfiles: [author],
+    second: true,
+    secondAuthor: userId,
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "heart", foreign)],
   });
   const badge = await screen.findByLabelText("Reaction heart, 1: known");
   const profiles = accountProfilesFor(account.lifetime);
+  expect(profiles.select([foreign])().has(foreign)).toBe(false);
+  const other = channelProfile({ id: "n".repeat(26), username: "other" });
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [foreign]: { ...author }, [other.id]: other },
+    usernames: { known: foreign, other: other.id },
+  });
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  const read = account.readChannelWindow.getMockImplementation();
+  if (!read) throw Error("Missing channel window");
+  account.readChannelWindow.mockImplementation(async (query) => {
+    const page = await read(query);
+    if (!page) return null;
+    return {
+      ...page,
+      posts: page.posts.map((post) =>
+        post.id === secondRoot.id
+          ? { ...post, message: "Ask @other.", editAt: 500, updateAt: 500 }
+          : post,
+      ),
+    };
+  });
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  expect(account.readSavedProfiles).toHaveBeenCalledWith(
+    expect.objectContaining({
+      usernames: expect.arrayContaining(["known", "other"]),
+    }),
+  );
+  expect(badge.isConnected).toBe(true);
+  expect(label).not.toHaveBeenCalled();
+  label.mockRestore();
   expect(profiles.select([foreign])().has(foreign)).toBe(false);
   const denial = profiles.begin([foreign]);
   act(() => {

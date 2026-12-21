@@ -161,9 +161,14 @@ function useReactionParticipants(
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const { aliases } = scope;
+  const labelFormat = reactions ? undefined : scope.format;
   const selectAliases = useMemo(
-    () => aliases.select(lookupIds.filter((id) => !profiles.has(id))),
-    [aliases, lookupIds, profiles],
+    () =>
+      aliases.select(
+        lookupIds.filter((id) => !profiles.has(id)),
+        labelFormat,
+      ),
+    [aliases, lookupIds, profiles, labelFormat],
   );
   const fallback = useSyncExternalStore(aliases.subscribe, selectAliases);
   const query = useMemo(
