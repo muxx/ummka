@@ -95,3 +95,34 @@ test("a failed write and read preserve the confirmed list and do not affect anot
   expect(peer.rememberRecentEmoji).not.toHaveBeenCalled();
   expect(history.getSnapshot()).toEqual([custom]);
 });
+
+test("quick reactions keep their snapshot when the visible entries are unchanged", async () => {
+  const account = fixture();
+  const history = composerEmojiHistory(account);
+  account.readRecentEmoji.mockResolvedValueOnce([old, custom, variant]);
+  await history.refresh();
+  const initial = history.getQuickReactions();
+  expect(initial).toEqual([old, custom, variant]);
+  account.readRecentEmoji.mockResolvedValueOnce([
+    { ...old },
+    { ...custom },
+    { ...variant },
+  ]);
+  await history.refresh();
+  expect(history.getQuickReactions()).toBe(initial);
+  const later = { kind: "standard", name: "eyes" } as const;
+  account.readRecentEmoji.mockResolvedValueOnce([old, custom, variant, later]);
+  await history.refresh();
+  expect(history.getQuickReactions()).toBe(initial);
+  expect(history.getSnapshot()).toEqual([old, custom, variant, later]);
+  const replacement = { ...custom, id: "n".repeat(26) };
+  account.readRecentEmoji.mockResolvedValueOnce([old, replacement, variant]);
+  await history.refresh();
+  expect(history.getQuickReactions()).toEqual([old, replacement, variant]);
+  account.readRecentEmoji.mockResolvedValueOnce([replacement, old, variant]);
+  await history.refresh();
+  expect(history.getQuickReactions()).toEqual([replacement, old, variant]);
+  account.readRecentEmoji.mockResolvedValueOnce([old]);
+  await history.refresh();
+  expect(history.getQuickReactions()).toEqual([old]);
+});

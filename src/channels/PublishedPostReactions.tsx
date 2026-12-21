@@ -442,7 +442,10 @@ const ReactionToolbar = memo(function ReactionToolbar({
   const paletteId = useId();
   const paletteOpen = paletteAnchor === paletteId;
   const history = composerEmojiHistory(scope.account);
-  const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
+  const recent = useSyncExternalStore(
+    history.subscribe,
+    showQuick ? history.getQuickReactions : () => null,
+  );
   const standard = useStandardEmojiLookup();
   const access = { archived: false, add, remove };
   const { badges } = useAcknowledgedReactions(
@@ -452,8 +455,8 @@ const ReactionToolbar = memo(function ReactionToolbar({
     activities,
   );
   const allowPalette = access.add === "allowed";
-  const quick = showQuick
-    ? recent.slice(0, 3).flatMap((entry) => {
+  const quick = recent
+    ? recent.flatMap((entry) => {
         const target =
           entry.kind === "standard"
             ? resolveStandardReaction(badges, entry.name, standard)?.wire
