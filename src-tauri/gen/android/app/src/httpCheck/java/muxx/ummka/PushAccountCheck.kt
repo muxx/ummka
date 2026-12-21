@@ -1,9 +1,11 @@
 package muxx.ummka
 
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.pm.ShortcutManager
 import android.content.Context
+import android.content.pm.ShortcutManager
+import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.SystemClock
 import java.util.concurrent.TimeUnit
@@ -18,11 +20,11 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     fun messages() = manager.activeNotifications.filterNot {
         it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
     }
-    fun send(id: String) = app.presentPush(buildMap {
+    fun send(id: String, message: String = post) = app.presentPush(buildMap {
         put("type", "message")
         put("event_id", "message_00000001")
         put("registration_id", id)
-        put("post_id", post)
+        put("post_id", message)
         if (id == south) {
             put("preview_title", "Anna")
             put("preview_body", "See you at ten?")
@@ -98,10 +100,6 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     }
     if (Build.VERSION.SDK_INT >= 30) {
         val shortcuts = app.getSystemService(ShortcutManager::class.java)
-        val deadline = SystemClock.elapsedRealtime() + 5000
-        while ((messages().none { it.notification.shortcutId != null } ||
-                shortcuts.dynamicShortcuts.any { it.id.startsWith("ummka.dm.") }) &&
-            SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
         val preview = messages().single { it.notification.publicVersion != null }.notification
         val id = requireNotNull(preview.shortcutId)
         check(preview.contentIntent != null && preview.extras.getString("ummka.registration") == south)
@@ -113,6 +111,20 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(messages().single { it.notification.publicVersion == null }.notification.shortcutId == null)
         check(shortcuts.dynamicShortcuts.none { it.id == id })
         check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        stage("push-unavailable-store")
+        SQLiteDatabase.openDatabase(SessionVault(application).databasePath(), null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            val version = db.version
+            try {
+                db.version = version + 1
+                check(!PushAccounts.registered(south) && !PushAccounts.retired(south))
+                PushAccounts.prune(app)
+            } finally {
+                db.version = version
+            }
+        }
+        check(PushAccounts.registered(south) && messages().size == 2)
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        stage("push-portrait-fallback")
         for (marker in listOf("g", "w", "x")) {
             check(PushAccounts.portrait(south, marker.repeat(26), 3000) == null)
         }
@@ -143,7 +155,27 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         sessions.pushCards(south, post)
         waitFor(0)
         val shortcuts = app.getSystemService(ShortcutManager::class.java)
-        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id.startsWith("ummka.dm.") })
+        val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
+        // Changing a conversation channel can reclassify its existing notifications.
+        // Exercise that policy after completing the original pair's read and tag checks.
+        stage("push-quiet-conversation")
+        val quiet = NotificationChannel("quiet", "Quiet", NotificationManager.IMPORTANCE_LOW)
+        quiet.setConversationId("messages", id)
+        manager.createNotificationChannel(quiet)
+        try {
+            val slow = "t".repeat(26)
+            send(south, slow)
+            waitFor(1)
+            val card = messages().single { it.notification.extras.getString("ummka.post") == slow }
+            check(card.notification.shortcutId == id)
+            check(manager.getNotificationChannel("messages", id)?.importance == NotificationManager.IMPORTANCE_LOW)
+            check(card.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
+            manager.cancel(card.tag, card.id)
+            waitFor(0)
+        } finally {
+            manager.deleteNotificationChannel("quiet")
+        }
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
     }
     stage("push-renew")
     check(PushAccounts.sync("renewed"))

@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -24,9 +23,6 @@ class PushService : FirebaseMessagingService() {
 }
 
 private const val CHANNEL = "messages"
-
-// Serialize card replacement with local read/logout removal, never with network I/O.
-internal val pushCardLock = Any()
 
 private fun Context.ensureChannel(manager: NotificationManager) {
     if (Build.VERSION.SDK_INT >= 26) {
@@ -68,12 +64,10 @@ internal fun Context.presentPush(data: Map<String, String>) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
             .setPublicVersion(generic.build())
     }
-    val delivery = SystemClock.elapsedRealtimeNanos()
     if (target != null) {
         card.addExtras(android.os.Bundle().apply {
             putString("ummka.registration", target.registration)
             putString("ummka.post", target.post)
-            putLong("ummka.delivery", delivery)
         })
     }
     card.setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -83,15 +77,20 @@ internal fun Context.presentPush(data: Map<String, String>) {
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
         .setContentIntent(tap)
-    // Never hold the alert behind profile I/O. Only decorate this delivery,
-    // even if the same post arrives again while the first lookup is running.
-    synchronized(pushCardLock) { manager.notify(event.tag, 1, card.build()) }
-    if (target == null) return
-    if (!PushAccounts.registered(target.registration)) {
-        manager.cancel(event.tag, 1)
-        return
+    val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null && target != null) {
+        val result = runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
+        if (PushVisibility.visible || !PushAccounts.registered(target.registration)) return
+        result
+    } else null
+    val notification = card.build()
+    if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {
+        PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
+    } else {
+        manager.notify(event.tag, 1, notification)
     }
-    if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
-        runCatching { PushPortraitJob.enqueue(this, delivery) }
+    // A database error does not prove that the account signed out.
+    if (target != null && PushAccounts.retired(target.registration)) {
+        manager.cancel(event.tag, 1)
+        if (Build.VERSION.SDK_INT >= 30) PushConversations.prune(this, target.registration)
     }
 }

@@ -1,11 +1,9 @@
 package muxx.ummka
 
-import android.app.Notification
-import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ShortcutManager
 import android.graphics.BitmapFactory
-import android.os.SystemClock
+import android.content.Intent
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
@@ -14,7 +12,7 @@ import androidx.core.content.LocusIdCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import muxx.ummka.push.destination
+import muxx.ummka.push.PushEvent
 import java.security.MessageDigest
 
 @Keep
@@ -39,54 +37,39 @@ internal object PushConversations {
         return IconCompat.createWithAdaptiveBitmap(bitmap)
     }
 
-    fun decorate(context: Context, delivery: Long, running: () -> Boolean) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        fun remaining() = 3000 - (SystemClock.elapsedRealtimeNanos() - delivery) / 1_000_000
-        fun current() = if (!running() || PushVisibility.visible || remaining() <= 0) null else
-            manager.activeNotifications.firstOrNull {
-                it.id == 1 && it.notification.extras.getLong("ummka.delivery") == delivery
-            }
-        val card = current() ?: return
-        if (card.notification.shortcutId != null) return
-        val tag = card.tag ?: return
-        val extras = card.notification.extras
-        val (registration, post) = destination(
-            extras.getString("ummka.registration"), extras.getString("ummka.post")
-        ) ?: return
-        val name = extras.getCharSequence(Notification.EXTRA_TITLE) ?: return
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT) ?: return
-        val portrait = PushAccounts.portrait(registration, post, remaining()) ?: return
-        val icon = icon(portrait.image) ?: return
-        val intent = pushOpenIntent(context).setAction(tag)
-            .putExtra("registration", registration).putExtra("post", post)
+    // Look up the conversation before the single alert. Android chooses its channel
+    // at notify time and treats a later update to a dismissed card as a new alert.
+    fun prepare(event: PushEvent, intent: Intent, card: NotificationCompat.Builder, context: Context): ShortcutInfoCompat? {
+        val (registration, post) = event.destination ?: return null
+        val name = event.title ?: return null
+        val text = event.body ?: return null
+        val portrait = PushAccounts.portrait(registration, post, 3000) ?: return null
         val id = scope(registration) + hash("$registration.${portrait.channel}")
+        card.setShortcutId(id)
+        if (portrait.image.isEmpty()) return null
+        val icon = icon(portrait.image) ?: return null
         val sender = Person.Builder().setKey(id).setName(name).setIcon(icon).build()
-        val style = NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
-            .addMessage(text, card.notification.`when`, sender)
-        val shortcut = ShortcutInfoCompat.Builder(context, id)
+        card.setStyle(NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
+            .addMessage(text, System.currentTimeMillis(), sender))
+        return ShortcutInfoCompat.Builder(context, id)
             .setShortLabel(name).setPerson(sender).setIcon(icon)
             .setIntent(intent).setLongLived(true).setLocusId(LocusIdCompat(id)).build()
-        // Keep the conversation in Android's notification cache, but not in the launcher menu.
-        synchronized(pushCardLock) {
-            if (current() == null || !PushAccounts.registered(registration)) return
-            try {
-                if (!ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)) return
-                val update = NotificationCompat.Builder(context, card.notification)
-                    .setOnlyAlertOnce(true).setStyle(style).setShortcutInfo(shortcut).build()
-                if (current() != null) manager.notify(tag, card.id, update)
-            } finally {
-                runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(id)) }
-                if (!PushAccounts.registered(registration)) {
-                    manager.cancel(tag, card.id)
-                    prune(context, registration)
-                }
-            }
+    }
+
+    @Synchronized
+    fun publish(context: Context, shortcut: ShortcutInfoCompat, post: () -> Unit) {
+        try {
+            runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
+            post()
+        } finally {
+            runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(shortcut.id)) }
         }
     }
 
     // Retire cached conversations even after the user dismissed all notifications.
     // At startup also undo a process death between pushDynamicShortcut and removal.
-    fun prune(context: Context, retired: String? = null): Unit = synchronized(pushCardLock) {
+    @Synchronized
+    fun prune(context: Context, retired: String? = null) {
         runCatching {
             val manager = context.getSystemService(ShortcutManager::class.java)
             val shortcuts = manager.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED or

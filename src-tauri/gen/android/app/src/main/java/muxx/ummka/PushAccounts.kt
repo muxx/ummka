@@ -25,7 +25,7 @@ internal object PushAccounts {
     external fun portrait(registration: String, post: String, budgetMs: Long): PushPortrait?
     external fun registrations(): String?
     external fun open(registration: String, post: String)
-    private external fun retired(registration: String): Boolean
+    external fun retired(registration: String): Boolean
 
     val worker = Executors.newSingleThreadExecutor()
 

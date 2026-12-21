@@ -38,7 +38,6 @@ const resources = `
 const components = [
   ["receiver", "com.google.firebase.iid.FirebaseInstanceIdReceiver"],
   ["receiver", "muxx.ummka.PushBlockReceiver"],
-  ["service", "muxx.ummka.PushPortraitJob"],
   ["service", "muxx.ummka.PushSyncJob"],
   ["service", "muxx.ummka.PushService"],
 ];

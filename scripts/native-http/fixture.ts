@@ -195,6 +195,7 @@ export async function startFixture(
   let conflict = true;
   let refuseRemoval = true;
   let rejectProbe = false;
+  let holdPortrait = false;
   let missingPlugin = true;
   let refuseLogout = true;
   const versions = new Map<string, number>();
@@ -217,6 +218,7 @@ export async function startFixture(
           .end(JSON.stringify(body));
       if (route.startsWith("posts/")) {
         const id = route.slice(6);
+        holdPortrait = id === "t".repeat(26);
         if (id === "x".repeat(26)) {
           response.writeHead(403).end();
           return;
@@ -239,6 +241,8 @@ export async function startFixture(
         });
       } else {
         assert.equal(route, "users/" + author + "/image");
+        // Hold the response until the client cancels its bounded read.
+        if (holdPortrait) return;
         response
           .writeHead(200, { "Content-Type": "image/png" })
           .end(

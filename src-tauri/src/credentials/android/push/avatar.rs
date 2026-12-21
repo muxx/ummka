@@ -1,4 +1,4 @@
-//! Best-effort DM decoration on the Android job worker. Never use a URL from a
+//! Best-effort DM decoration on the Firebase worker. Never use a URL from a
 //! notification or a post, or pass the account credential through JNI.
 use super::{Account, CredentialStore, NativeHttp, SessionToken, Store, owner};
 use crate::{native_http::limited_body, rest::is_mattermost_id};
@@ -11,6 +11,7 @@ use jni::{
 use reqwest::{Method, Request, StatusCode};
 use serde::Deserialize;
 use std::time::Duration;
+use tokio::time::{Instant, timeout_at};
 
 #[derive(Deserialize)]
 struct Post {
@@ -50,7 +51,7 @@ impl Lookup {
         limited_body(&mut response, limit).await
     }
 
-    async fn portrait(&self, id: &str) -> Option<(String, Vec<u8>)> {
+    async fn direct_message(&self, id: &str) -> Option<(String, String)> {
         let bytes = self.get(&format!("posts/{id}"), 256 * 1024).await?;
         let post: Post = serde_json::from_slice(&bytes).ok()?;
         let sender = post.user_id;
@@ -77,9 +78,21 @@ impl Lookup {
         {
             return None;
         }
-        let image = self
-            .get(&format!("users/{sender}/image"), 512 * 1024)
-            .await?;
+        Some((channel, sender))
+    }
+
+    async fn portrait(&self, post: &str, budget: Duration) -> Option<(String, Vec<u8>)> {
+        let deadline = Instant::now() + budget;
+        let (channel, sender) = timeout_at(deadline, self.direct_message(post))
+            .await
+            .ok()??;
+        // A missing image must not make a verified DM lose its Android sound settings.
+        let path = format!("users/{sender}/image");
+        let image = timeout_at(deadline, self.get(&path, 512 * 1024))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         Some((channel, image))
     }
 }
@@ -99,11 +112,7 @@ fn lookup(registration: &str, post: &str, budget: Duration) -> Option<(String, V
         account,
         token,
     };
-    let result = tauri::async_runtime::block_on(async {
-        tokio::time::timeout(budget, lookup.portrait(post))
-            .await
-            .ok()?
-    })?;
+    let result = tauri::async_runtime::block_on(lookup.portrait(post, budget))?;
     current().then_some(result)
 }
 
