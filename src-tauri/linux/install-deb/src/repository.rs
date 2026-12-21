@@ -1,7 +1,7 @@
 //! Read only the opt-in source. Never fall back to stale system lists.
 use super::*;
 use semver::Version;
-use std::os::unix::fs::MetadataExt;
+use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
 const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
 const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
@@ -325,45 +325,52 @@ fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
+const POLICY_PATHS: &[(&str, &str)] = &[
+    ("MAIN", "Dir::Etc::main/f"),
+    ("STATUS", "Dir::State::status/f"),
+    ("LISTS", "Dir::State::lists/d"),
+    ("PREF", "Dir::Etc::preferences/f"),
+    ("PINS", "Dir::Etc::preferencesparts/d"),
+    ("SOURCE", "Dir::Etc::sourcelist/f"),
+    ("PARTS", "Dir::Etc::sourceparts/d"),
+];
+
+fn apt_config(mut command: Command) -> Result<BTreeMap<String, String>, Failure> {
+    for &(name, key) in POLICY_PATHS {
+        command.args([name, key]);
+    }
+    let result = command.output()?;
+    // Unreadable apt.conf.d fragments can produce a warning and exit zero.
+    if !result.status.success() || !result.stderr.is_empty() {
+        return Err(Failure::UnsafePermissions);
+    }
+    let text = String::from_utf8(result.stdout).map_err(|_| Failure::Conflict)?;
+    text.lines()
+        .map(|line| {
+            let (key, quoted) = line.split_once("='").ok_or(Failure::Conflict)?;
+            let value = quoted
+                .strip_suffix('\'')
+                .filter(|v| !v.contains('\''))
+                .ok_or(Failure::Conflict)?;
+            Ok((key.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
 fn policy_lists() -> Result<std::path::PathBuf, Failure> {
+    let programs = ["apt", "apt-get", "apt-cache"];
+    let keys = || {
+        ["Dir", "Dir::State", "Dir::Etc"].into_iter().chain(
+            POLICY_PATHS
+                .iter()
+                .filter_map(|(_, key)| key.split_once('/').map(|(key, _)| key)),
+        )
+    };
     let mut command = system_command("/usr/bin/apt-config");
-    command.args([
-        "shell",
-        "BASE",
-        "Dir/d",
-        "MAIN",
-        "Dir::Etc::main/f",
-        "STATUS",
-        "Dir::State::status/f",
-        "LISTS",
-        "Dir::State::lists/d",
-        "PREF",
-        "Dir::Etc::preferences/f",
-        "PINS",
-        "Dir::Etc::preferencesparts/d",
-        "SOURCE",
-        "Dir::Etc::sourcelist/f",
-        "PARTS",
-        "Dir::Etc::sourceparts/d",
-    ]);
-    // apt-config reports shared paths. A binary-specific override can make
-    // apt-cache evaluate a different policy than apt or apt-get.
-    for program in ["apt", "apt-get", "apt-cache"] {
-        // An archive cache override creates an empty Dir parent. Compare
-        // its resolved directory with the shared one, not its raw value.
-        command
-            .arg("BINARY_DIR")
-            .arg(format!("Binary::{program}::Dir/d"));
+    command.arg("shell");
+    for program in programs {
         for key in [
             "RootDir",
-            "Dir::Etc",
-            "Dir::Etc::preferences",
-            "Dir::Etc::preferencesparts",
-            "Dir::Etc::sourcelist",
-            "Dir::Etc::sourceparts",
-            "Dir::State",
-            "Dir::State::status",
-            "Dir::State::lists",
             "APT::Default-Release",
             "APT::Get::Phase-Policy",
             "APT::Get::Always-Include-Phased-Updates",
@@ -376,55 +383,66 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
                 .arg("OVERRIDE")
                 .arg(format!("Binary::{program}::{key}"));
         }
+        for key in keys() {
+            command
+                .arg(format!("{program}:{key}"))
+                .arg(format!("Binary::{program}::{key}"));
+        }
     }
-    let result = command.output()?;
-    // Unreadable apt.conf.d fragments can produce a warning and exit zero.
-    if !result.status.success() || !result.stderr.is_empty() {
-        return Err(Failure::UnsafePermissions);
-    }
-    let config = String::from_utf8(result.stdout).map_err(|_| Failure::Conflict)?;
-    let base = config
-        .lines()
-        .find_map(|line| line.strip_prefix("BASE="))
-        .ok_or(Failure::Conflict)?;
-    if config.lines().any(|line| {
-        line.starts_with("OVERRIDE=")
-            || line
-                .strip_prefix("BINARY_DIR=")
-                .is_some_and(|dir| dir != base)
-    }) {
+    let config = apt_config(command)?;
+    if config.contains_key("OVERRIDE") {
         return Err(Failure::Conflict);
     }
-    let path = |prefix: &str| {
-        // Only optional main files can be disabled. Keep requiring the
-        // actual list, status and fragment paths for the combined policy.
-        let optional = matches!(prefix, "MAIN='" | "PREF='" | "SOURCE='");
+    let path = |name: &str| {
+        let optional = matches!(name, "MAIN" | "PREF" | "SOURCE");
         config
-            .lines()
-            .find_map(|line| line.strip_prefix(prefix))
-            .and_then(|v| v.strip_suffix('\''))
-            .filter(|v| (optional && v.is_empty()) || (v.starts_with('/') && !v.contains('\'')))
+            .get(name)
+            .filter(|v| (optional && v.is_empty()) || v.starts_with('/'))
             .map(Path::new)
             .ok_or(Failure::Conflict)
     };
+    // Empty parents can come from unrelated settings. Let APT resolve
+    // inherited paths for each command in its working directory (/).
+    for program in programs {
+        let mut query = system_command("/usr/bin/apt-config");
+        for key in keys() {
+            if let Some(value) = config.get(&format!("{program}:{key}")) {
+                query.arg("-o").arg(format!("{key}={value}"));
+            }
+        }
+        if query.get_args().len() == 0 {
+            continue;
+        }
+        query.arg("shell");
+        let resolved = apt_config(query)?;
+        for &(name, _) in POLICY_PATHS {
+            let value = resolved.get(name).ok_or(Failure::Conflict)?;
+            let expected = path(name)?;
+            if value.is_empty() != expected.as_os_str().is_empty()
+                || (!value.is_empty() && Path::new("/").join(value) != expected)
+            {
+                return Err(Failure::Conflict);
+            }
+        }
+    }
     // APT must read installed versions and holds from the same database
     // as dpkg-query, even if a separate status file has identical versions.
     let dpkg = fs::metadata("/var/lib/dpkg/status")?;
-    let apt = fs::metadata(path("STATUS='")?).map_err(|_| Failure::Conflict)?;
+    let apt = fs::metadata(path("STATUS")?).map_err(|_| Failure::Conflict)?;
     if (dpkg.dev(), dpkg.ino()) != (apt.dev(), apt.ino()) {
         return Err(Failure::Conflict);
     }
     for (name, extensions) in [
-        ("MAIN='", &[][..]),
-        ("PREF='", &[][..]),
-        ("PINS='", &["", "pref"][..]),
-        ("SOURCE='", &[][..]),
-        ("PARTS='", &["list", "sources"][..]),
+        ("MAIN", &[][..]),
+        ("PREF", &[][..]),
+        ("PINS", &["", "pref"][..]),
+        ("SOURCE", &[][..]),
+        ("PARTS", &["list", "sources"][..]),
     ] {
         readable_policy(path(name)?, extensions).map_err(|_| Failure::UnsafePermissions)?;
     }
     // A readable directory can still omit the files that source() validated.
-    for (main, parts, expected) in [("PREF='", "PINS='", PIN), ("SOURCE='", "PARTS='", SOURCE)] {
+    for (main, parts, expected) in [("PREF", "PINS", PIN), ("SOURCE", "PARTS", SOURCE)] {
         let expected = Path::new(expected);
         let included = |file: &Path| file.canonicalize().is_ok_and(|p| p == expected);
         let filename = expected.file_name().ok_or(Failure::Conflict)?;
@@ -432,7 +450,7 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
             return Err(Failure::Conflict);
         }
     }
-    Ok(path("LISTS='")?.to_owned())
+    Ok(path("LISTS")?.to_owned())
 }
 
 // APT checks an expiry only when one is present. Require the publisher's

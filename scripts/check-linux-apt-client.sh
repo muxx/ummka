@@ -137,6 +137,12 @@ echo 'Binary::apt::Dir::Cache::archives "/tmp/archives";' > "$cache"
 (cd / && apt -s upgrade) > /tmp/upgrade-with-cache
 grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
 check available
+# An absolute lists path does not inherit the extended-state file's parent.
+echo 'Dir::State::lists "/var/lib/apt/lists";' > "$cache"
+echo 'Binary::apt::Dir::State::extended_states "/tmp/extended_states";' >> "$cache"
+(cd / && apt -s upgrade) > /tmp/upgrade-with-cache
+grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
+check available
 rm "$cache"
 
 # Optional main files can be disabled while the fragments stay active.
