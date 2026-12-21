@@ -324,7 +324,8 @@ test("an equivalent signed refresh keeps labels stable and the next click uses t
   await waitFor(() => {
     const latest = renders.mock.results.at(-1)?.value;
     expect(
-      latest?.badges(root.id)?.get("heart")?.acknowledged?.previousObservation,
+      latest?.writes.row(root.id).snapshot()?.badges?.get("heart")?.acknowledged
+        ?.previousObservation,
     ).toBe("1001");
   });
   renders.mockRestore();

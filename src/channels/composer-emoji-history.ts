@@ -19,8 +19,27 @@ export function composerEmojiHistory(account: ComposerEmojiHistoryAccount) {
   return history;
 }
 
+function sameEntries(
+  previous: readonly RecentEmoji[],
+  next: readonly RecentEmoji[],
+) {
+  return (
+    previous.length === next.length &&
+    previous.every((entry, index) => {
+      const other = next[index];
+      return (
+        entry.name === other.name &&
+        entry.kind === other.kind &&
+        (entry.kind === "standard" ||
+          (other.kind === "custom" && entry.id === other.id))
+      );
+    })
+  );
+}
+
 function createHistory(account: ComposerEmojiHistoryAccount) {
   let entries: readonly RecentEmoji[] = [];
+  let quick: readonly RecentEmoji[] = [];
   let revision = 0;
   let writes = Promise.resolve();
   const listeners = new Set<() => void>();
@@ -33,6 +52,10 @@ function createHistory(account: ComposerEmojiHistoryAccount) {
       if (requested !== revision) return;
       const next = await account.readRecentEmoji();
       if (requested !== revision) return;
+      // Native reads return new objects even when the order is unchanged.
+      if (sameEntries(entries, next)) return;
+      const visible = next.slice(0, 3);
+      if (!sameEntries(quick, visible)) quick = visible;
       entries = next;
       for (const listener of listeners) listener();
     } catch {
@@ -42,6 +65,7 @@ function createHistory(account: ComposerEmojiHistoryAccount) {
 
   return {
     getSnapshot: () => entries,
+    getQuickReactions: () => quick,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {

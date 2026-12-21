@@ -6,9 +6,9 @@ import {
   useLayoutEffect,
   useMemo,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { PostActionScope } from "./post-action-scope.ts";
+import { postValues, usePostValue } from "./post-values.ts";
 import {
   OwnPublishedPost,
   type PostSurface,
@@ -17,6 +17,7 @@ import {
   PublishedReactions,
   ReactionDisplay,
   ReactionRecovery,
+  type ReactionWrite,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 
@@ -35,44 +36,25 @@ function panelOwner(surface: PostSurface, postId: string) {
 // Menus belong to a button, reaction dialogs to a post in one of the panes.
 // Only notify the previous and next owners when the committed selection changes.
 function activeTool<T>() {
-  let active: { owner: string; value: T } | null = null;
-  const listeners = new Map<string, Set<() => void>>();
-  function notify(owner: string) {
-    for (const listener of listeners.get(owner) ?? []) listener();
-  }
+  const values = postValues<T>();
+  let previous: string | undefined;
   return {
-    publish(next: typeof active) {
-      const previous = active?.owner;
-      active = next;
-      if (previous && previous !== active?.owner) notify(previous);
-      if (active) notify(active.owner);
-    },
-    row(owner: string) {
-      return {
-        snapshot: () => (active?.owner === owner ? active.value : null),
-        subscribe(notify: () => void) {
-          const group = listeners.get(owner) ?? new Set<() => void>();
-          group.add(notify);
-          listeners.set(owner, group);
-          return () => {
-            group.delete(notify);
-            if (!group.size) listeners.delete(owner);
-          };
-        },
-      };
+    row: values.row,
+    publish(next: { owner: string; value: T } | null) {
+      if (previous && previous !== next?.owner) values.set(previous, null);
+      if (next) values.set(next.owner, next.value);
+      previous = next?.owner;
     },
   };
 }
 
-export function usePostTool<T>(
-  tools: ReturnType<typeof activeTool<T>>,
-  owner: string,
-) {
-  const row = useMemo(() => tools.row(owner), [tools, owner]);
-  return useSyncExternalStore(row.subscribe, row.snapshot);
-}
-
+export const PostReactionWrite = createContext<ReactionWrite | null>(null);
 export const PostReactionOverlay = createContext<Panel | null>(null);
+
+type Panels = {
+  dialogs: ReturnType<typeof activeTool<Panel>>;
+  writes: ReturnType<typeof postValues<ReactionWrite>>;
+};
 
 export function PostReactionPanel({
   panels,
@@ -80,20 +62,25 @@ export function PostReactionPanel({
   surface,
   children,
 }: {
-  panels: ReturnType<typeof activeTool<Panel>>;
+  panels: Panels;
   postId: string;
   surface: PostSurface;
   children: ReactNode;
 }) {
-  const panel = usePostTool(panels, panelOwner(surface, postId));
-  return <PostReactionOverlay value={panel}>{children}</PostReactionOverlay>;
+  const panel = usePostValue(panels.dialogs, panelOwner(surface, postId));
+  const write = usePostValue(panels.writes, postId);
+  return (
+    <PostReactionOverlay value={panel}>
+      <PostReactionWrite value={write}>{children}</PostReactionWrite>
+    </PostReactionOverlay>
+  );
 }
 
 export const TimelineRowState = createContext<{
   userId: string;
   cardCommands: Actions["cardCommands"];
   revisions: Revisions | null;
-  reactions?: ReturnType<typeof activeTool<Panel>>;
+  reactions?: Panels;
 } | null>(null);
 
 export type PostButtonActions = Pick<
@@ -120,7 +107,7 @@ export function TimelinePostProvider({
   const [menus] = useState(activeTool<HTMLButtonElement>);
   const { userId, cardCommands, account, online, open, save, text, anchor } =
     value;
-  const reactionRows = reactions ? panels : undefined;
+  const writes = reactions?.writes;
   const overlay = reactions?.overlay;
   const owner = overlay && panelOwner(overlay.surface, overlay.post.id);
   const key = overlay?.key;
@@ -139,9 +126,9 @@ export function TimelinePostProvider({
         readings && verifications
           ? { inlineEdit, readings, verifications }
           : null,
-      reactions: reactionRows,
+      reactions: writes ? { dialogs: panels, writes } : undefined,
     }),
-    [userId, cardCommands, inlineEdit, readings, verifications, reactionRows],
+    [userId, cardCommands, inlineEdit, readings, verifications, panels, writes],
   );
   const buttons = useMemo(
     () => ({ account, online, open, save, text, menus }),
