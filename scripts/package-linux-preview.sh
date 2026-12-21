@@ -19,28 +19,37 @@ check=$(mktemp -d)
 trap 'rm -rf "$check"' EXIT
 arch=$(dpkg --print-architecture)
 libs=$(sh scripts/linux-image-dependencies.sh src-tauri/target/linux-image)
-# Only the Ubuntu 24.04 amd64 release build needs a second FFmpeg ABI.
+# The Ubuntu 24.04 amd64 release carries readers for all supported ABIs.
 extra=
+debian=
 case "$build_profile:$arch:$libs" in
     release:amd64:*libavcodec60*)
         sh scripts/package-linux-heif.sh "$check/ffmpeg8"
         extra=$(cat "$check/ffmpeg8")
+        sh scripts/package-linux-debian.sh "$check/debian"
+        debian=$(cat "$check/debian")
         ;;
 esac
-config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" <<'JS'
+config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" "${debian#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
 // Each distribution supplies a matching libavutil through its libavcodec.
 // Keep dpkg's version floors and name Mint's extra codec provider explicitly.
 const provider = dep => dep.replace(/^libavcodec(\d+)( \(>= [^)]+\))?$/, "$& | libavcodec-extra$1$2");
 const imageDeps = process.argv[3].split(", ").map(provider);
+function alternative(other, base, name) {
+    const index = imageDeps.findIndex(dep => dep.split(" ")[0] === base);
+    const match = other.find(dep => dep.split(" ")[0] === name);
+    if (index < 0 || !match) throw new Error(`Missing image dependency for ${base} or ${name}`);
+    imageDeps[index] += " | " + match;
+}
 if (process.argv[4]) {
-    const other = process.argv[4].split(", ").map(provider);
-    for (const [oldName, newName] of [["libavcodec60", "libavcodec62"], ["libavutil58", "libavutil60"]]) {
-        const index = imageDeps.findIndex(dep => dep.split(" ")[0] === oldName);
-        const match = other.find(dep => dep.split(" ")[0] === newName);
-        if (index < 0 || !match) throw new Error(`Missing FFmpeg dependency for ${oldName} or ${newName}`);
-        imageDeps[index] += " | " + match;
-    }
+    const resolute = process.argv[4].split(", ").map(provider);
+    const trixie = process.argv[5].split(", ");
+    alternative(resolute, "libavcodec60", "libavcodec62");
+    alternative(resolute, "libavutil58", "libavutil60");
+    alternative(trixie, "libavcodec60", "libavcodec61");
+    alternative(trixie, "libavutil58", "libavutil59");
+    alternative(trixie, "libjpeg8", "libjpeg62-turbo");
 }
 const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
 if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
