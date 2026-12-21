@@ -71,6 +71,7 @@ export async function checkSystemPostApp(
   const sequence = windowMode
     ? [systemRoot, systemReply]
     : [
+        ...(isAndroid ? [systemRoot] : []),
         systemGroup.id,
         systemDirect.id,
         systemChannel,

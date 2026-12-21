@@ -43,6 +43,15 @@ class HttpCheckInstrumentation : Instrumentation() {
             if (phase == null) reportStage("activity-idle")
             waitForIdleSync()
             if (arguments.getString("checkpoint") == "permalink") {
+                // Leave a real notification behind when this process exits.
+                targetContext.presentPush(mapOf(
+                    "type" to "message",
+                    "event_id" to "message_00000042",
+                    "registration_id" to "b".repeat(64),
+                    "post_id" to requireNotNull(arguments.getString("post")),
+                    "preview_title" to "Open fixture post",
+                    "preview_body" to "Cold start"
+                ), allowPortrait = false)
                 result.putString("checkpoint", "permalink")
                 finish(Activity.RESULT_OK, result)
                 return
