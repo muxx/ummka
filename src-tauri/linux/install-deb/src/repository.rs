@@ -239,10 +239,41 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     if !result.success() {
         return Err(Failure::Apt);
     }
+    // APT can accept a signed release with a different suite or codename.
+    // Ask it for the authenticated Packages target in these fresh lists.
+    let target = output(scoped("/usr/bin/apt-get", lists).args([
+        "indextargets",
+        "--format",
+        "$(SUITE) $(CODENAME) $(TRUSTED)",
+        "Identifier: Packages",
+        "Architecture: amd64",
+        "Component: main",
+    ]))?;
+    if target.trim() != "ummka-stable ummka-stable yes" {
+        return Err(Failure::InvalidPackage);
+    }
+
     let records = output(scoped("/usr/bin/apt-cache", lists).args(["show", "ummka:amd64"]))?;
     let offer = read_record(&records)?;
     let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
-    Ok((next > current).then_some(offer))
+    if next <= current {
+        return Ok(None);
+    }
+
+    // Local preferences can override ummka.pref even when the file is intact.
+    let policy = output(scoped("/usr/bin/apt-cache", lists).args(["policy", "ummka:amd64"]))?;
+    let candidate = policy
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Candidate: "));
+    let version = offer.version.as_str();
+    if candidate != Some(version)
+        || !policy
+            .lines()
+            .any(|line| line.split_whitespace().eq([version, "500"]))
+    {
+        return Err(Failure::Conflict);
+    }
+    Ok(Some(offer))
 }
 
 #[cfg(test)]
@@ -321,6 +352,7 @@ mod tests {
                 sha256: std::env::var("UMMKA_APT_DIGEST").unwrap(),
             })),
             "current" => Ok(None),
+            "conflict" => Err(Failure::Conflict),
             "held" => Err(Failure::Held),
             "unconfigured" => Err(Failure::Unconfigured),
             "invalid" => Err(Failure::InvalidPackage),

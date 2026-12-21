@@ -99,6 +99,10 @@ cp "$work/ummka-apt-dep-1.0.0.deb" "$work/ummka-9.0.0.deb" "$fixtures/distro/"
 cp "$fixtures/second/apt/dists/ummka-stable/Release" "$work/stale"
 sed -i "s/^Valid-Until:.*/Valid-Until: $(date -u -R -d 'yesterday')/" "$work/stale"
 gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/expired" "$work/stale"
+for field in Suite Codename; do
+    sed "s/^$field: ummka-stable$/$field: other/" "$fixtures/second/apt/dists/ummka-stable/Release" > "$work/mismatch"
+    gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/wrong-$field" "$work/mismatch"
+done
 # Give a foreign package the same host and release fields as the real index.
 mkdir "$fixtures/extra"
 cp "$work/ummka-apt-foreign-1.0.0.deb" "$fixtures/extra/"

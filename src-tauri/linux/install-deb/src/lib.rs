@@ -9,6 +9,7 @@ pub enum Failure {
     Install = 1,
     InvalidSignature = 65,
     InvalidPackage = 66,
+    Conflict = 68,
     Space = 69,
     Apt = 71,
     Missing = 72,

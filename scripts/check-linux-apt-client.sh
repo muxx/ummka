@@ -121,6 +121,21 @@ check key
 mv /tmp/original "$key_file"
 test "$(wc -l </tmp/requests)" = "$requests"
 
+admin_pin=/etc/apt/preferences.d/00-local.pref
+for priority in -1 700; do
+    printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: %s\n' "$priority" > "$admin_pin"
+    apt-cache policy ummka:amd64 | grep -E "^ +1\.0\.10 +$priority$"
+    check conflict
+done
+rm "$admin_pin"
+
+release=apt/dists/ummka-stable/InRelease
+for field in Suite Codename; do
+    cp "/fixtures/wrong-$field" "$release"
+    check invalid
+done
+cp "/fixtures/second/$release" "$release"
+
 echo 'APT::Update::Post-Invoke-Success { "touch /tmp/unwanted-hook"; };' >/etc/apt/apt.conf.d/99check
 sha256sum /var/lib/apt/lists/*InRelease >/tmp/system-lists
 check available
