@@ -53,7 +53,9 @@ fi
 [[ $# -eq 0 ]]
 probe=$(cargo test --locked --manifest-path src-tauri/linux/install-deb/Cargo.toml \
     --bin ummka-install-deb --no-run --message-format=json |
-    jq -er 'select(.reason=="compiler-artifact" and .target.name=="ummka-install-deb" and .profile.test) | .executable')
+    jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "ummka-install-deb" and .profile.test) | .executable]
+        | if length == 1 and (.[0] | type == "string" and length > 0) then .[0]
+          else error("Expected one APT test executable") end')
 install -m 755 "$probe" "$fixtures/probe"
 chmod 755 "$fixtures"
 
