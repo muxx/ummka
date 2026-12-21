@@ -60,7 +60,7 @@ UMMKA_APT_DIGEST=$(sha256sum < "/fixtures/second/$archive" | cut -d' ' -f1)
 check() {
     UMMKA_APT_PROBE="$1" setpriv --reuid=nobody --regid=nogroup --clear-groups \
         /fixtures/probe --ignored --exact repository::tests::inside_offline_container |
-        grep -F 'test result: ok. 1 passed'
+        tee /tmp/probe-output | grep -F 'test result: ok. 1 passed' || { cat /tmp/probe-output; return 1; }
 }
 # The distro lists stay current while only the private Ummka index advances.
 test "$(candidate ummka)" = 1.0.9
@@ -130,6 +130,21 @@ echo X >> "$key_file"
 check key
 mv /tmp/original "$key_file"
 test "$(wc -l </tmp/requests)" = "$requests"
+
+mkdir -m 700 /etc/apt/local-policy
+echo 'Dir::Etc::preferences "/etc/apt/local-policy/pins";' > /etc/apt/apt.conf.d/99policy
+printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: -1\n' > /etc/apt/local-policy/pins
+test "$(candidate ummka)" = '(none)'
+check permissions
+chmod 755 /etc/apt/local-policy
+check conflict
+rm /etc/apt/apt.conf.d/99policy
+cp "$pin_file" /etc/apt/local-policy/ummka.pref
+chmod 700 /etc/apt/local-policy
+echo 'Dir::Etc::preferencesparts "/etc/apt/local-policy";' > /etc/apt/apt.conf.d/99policy
+test "$(candidate ummka)" = '(none)'
+check permissions
+rm /etc/apt/apt.conf.d/99policy
 
 admin_pin=/etc/apt/preferences.d/00-local.pref
 for priority in -1 700; do

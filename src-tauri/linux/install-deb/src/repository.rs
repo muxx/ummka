@@ -222,6 +222,7 @@ fn read_record(records: &str) -> Result<Offer, Failure> {
 pub(super) fn check() -> Result<Option<Offer>, Failure> {
     let current = installed()?;
     let (url, host) = source()?;
+    let system = policy_lists()?;
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
@@ -271,13 +272,72 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         return Ok(None);
     }
 
-    check_policy(lists, &url, &offer.version)?;
+    check_policy(lists, &system, &url, &offer.version)?;
     Ok(Some(offer))
+}
+
+// APT can silently skip a policy file behind an inaccessible parent.
+// A missing optional file is normal. A failed access check is not.
+fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let readable = |file: &Path| {
+        if !file.is_file() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        fs::File::open(file).map(drop)
+    };
+    if extensions.is_empty() {
+        return readable(path);
+    }
+    for entry in fs::read_dir(path)? {
+        let file = entry?.path();
+        let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if extensions.contains(&extension) && !file.is_dir() {
+            readable(&file)?;
+        }
+    }
+    Ok(())
+}
+
+fn policy_lists() -> Result<std::path::PathBuf, Failure> {
+    let config = output(system_command("/usr/bin/apt-config").args([
+        "shell",
+        "LISTS",
+        "Dir::State::lists/d",
+        "PREF",
+        "Dir::Etc::preferences/f",
+        "PINS",
+        "Dir::Etc::preferencesparts/d",
+        "SOURCE",
+        "Dir::Etc::sourcelist/f",
+        "PARTS",
+        "Dir::Etc::sourceparts/d",
+    ]))?;
+    let path = |prefix: &str| {
+        config
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .and_then(|v| v.strip_suffix('\''))
+            .filter(|v| v.starts_with('/') && !v.contains('\''))
+            .map(Path::new)
+            .ok_or(Failure::Conflict)
+    };
+    for (name, extensions) in [
+        ("PREF='", &[][..]),
+        ("PINS='", &["", "pref"][..]),
+        ("SOURCE='", &[][..]),
+        ("PARTS='", &["list", "sources"][..]),
+    ] {
+        readable_policy(path(name)?, extensions).map_err(|_| Failure::UnsafePermissions)?;
+    }
+    Ok(path("LISTS='")?.to_owned())
 }
 
 // Only apt-cache reads this combined view. Never run update with links to
 // system lists, or reuse an old Ummka index in another compression format.
-fn check_policy(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {
+fn check_policy(lists: &Path, system: &Path, url: &str, version: &str) -> Result<(), Failure> {
     let prefix = fs::read_dir(lists)?
         .filter_map(Result::ok)
         .find_map(|file| {
@@ -286,16 +346,6 @@ fn check_policy(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {
             Some(format!("{base}_dists_ummka-stable_"))
         })
         .ok_or(Failure::Missing)?;
-    let config = output(system_command("/usr/bin/apt-config").args([
-        "shell",
-        "LISTS",
-        "Dir::State::lists/d",
-    ]))?;
-    let system = config
-        .strip_prefix("LISTS='")
-        .and_then(|v| v.strip_suffix("'\n"))
-        .filter(|v| v.starts_with('/') && !v.contains(['\n', '\'']))
-        .ok_or(Failure::Conflict)?;
     for file in fs::read_dir(system)? {
         let file = file?;
         let name = file.file_name();
