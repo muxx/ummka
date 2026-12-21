@@ -152,6 +152,8 @@ fn private_cache(program: &str, lists: &Path) -> Command {
     let mut command = system_command(program);
     command.args([
         "-o",
+        "APT::Cache::Generate=true",
+        "-o",
         "Dir::Cache::pkgcache=",
         "-o",
         "Dir::Cache::srcpkgcache=",
@@ -324,6 +326,8 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     let mut command = system_command("/usr/bin/apt-config");
     command.args([
         "shell",
+        "BASE",
+        "Dir/d",
         "MAIN",
         "Dir::Etc::main/f",
         "STATUS",
@@ -342,9 +346,13 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     // apt-config reports shared paths. A binary-specific override can make
     // apt-cache evaluate a different policy than apt or apt-get.
     for program in ["apt", "apt-get", "apt-cache"] {
+        // An archive cache override creates an empty Dir parent. Compare
+        // its resolved directory with the shared one, not its raw value.
+        command
+            .arg("BINARY_DIR")
+            .arg(format!("Binary::{program}::Dir/d"));
         for key in [
             "RootDir",
-            "Dir",
             "Dir::Etc",
             "Dir::Etc::preferences",
             "Dir::Etc::preferencesparts",
@@ -372,7 +380,16 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
         return Err(Failure::UnsafePermissions);
     }
     let config = String::from_utf8(result.stdout).map_err(|_| Failure::Conflict)?;
-    if config.lines().any(|line| line.starts_with("OVERRIDE=")) {
+    let base = config
+        .lines()
+        .find_map(|line| line.strip_prefix("BASE="))
+        .ok_or(Failure::Conflict)?;
+    if config.lines().any(|line| {
+        line.starts_with("OVERRIDE=")
+            || line
+                .strip_prefix("BINARY_DIR=")
+                .is_some_and(|dir| dir != base)
+    }) {
         return Err(Failure::Conflict);
     }
     let path = |prefix: &str| {

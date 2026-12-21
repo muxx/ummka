@@ -122,6 +122,23 @@ test "$(candidate ummka)" = 1.0.10
 check available
 rm /etc/apt/apt.conf.d/99display
 
+# System caches may be prebuilt. The private check must use its own lists.
+cache=/etc/apt/apt.conf.d/zzcache
+echo 'Dir::Cache::pkgcache "/tmp/system-cache.bin";' > "$cache"
+apt-cache gencaches >/dev/null
+echo 'Binary::apt-cache::APT::Cache::Generate "false";' >> "$cache"
+(cd / && apt -s upgrade) > /tmp/upgrade-with-cache
+grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
+sha256sum /tmp/system-cache.bin > /tmp/cache.sha256
+check available
+sha256sum --check /tmp/cache.sha256
+# This creates an empty Binary::apt::Dir parent without moving the lists.
+echo 'Binary::apt::Dir::Cache::archives "/tmp/archives";' > "$cache"
+(cd / && apt -s upgrade) > /tmp/upgrade-with-cache
+grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
+check available
+rm "$cache"
+
 # A dash can name a real source directory under Dir::Etc.
 mkdir /etc/apt/-
 cp /etc/apt/sources.list.d/extra.list /etc/apt/-/
