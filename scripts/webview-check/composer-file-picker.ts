@@ -107,25 +107,31 @@ export async function checkSystemPaste(
     "Mixed paste attached an image",
   );
   field.select();
-  const shortcut = {
-    // Dvorak V with Option and Shift.
-    key: "◊",
-    code: "Period",
-    metaKey: true,
-    altKey: true,
-    shiftKey: true,
-  };
-  fireEvent.keyDown(field, shortcut);
-  await invoke("prepare_draft_picker_fixture", {
-    choice: { composerPaste: { mixed: false, plainUrl: true } },
-  });
-  await waitFor(() =>
-    check(
-      field.value === "https://example.com",
-      "Paste and Match Style must insert the literal URL",
-    ),
-  );
-  fireEvent.keyUp(field, shortcut);
+  let chord = false;
+  function observe(event: KeyboardEvent) {
+    chord =
+      event.isTrusted &&
+      event.metaKey &&
+      event.altKey &&
+      event.shiftKey &&
+      event.code === "Period" &&
+      event.key === "◊";
+  }
+  field.addEventListener("keydown", observe);
+  try {
+    await invoke("prepare_draft_picker_fixture", {
+      choice: { composerPaste: { mixed: false, plainUrl: true } },
+    });
+    await waitFor(() => {
+      check(chord, "Expected a native Dvorak Paste and Match Style shortcut");
+      check(
+        field.value === "https://example.com",
+        "Paste and Match Style must insert the literal URL",
+      );
+    });
+  } finally {
+    field.removeEventListener("keydown", observe);
+  }
   flushSync(() => fireEvent.input(field, { target: { value: old } }));
   field.setSelectionRange(Math.min(2, old.length), Math.min(6, old.length));
   const [start, end] = [field.selectionStart, field.selectionEnd];

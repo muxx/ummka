@@ -63,6 +63,7 @@ fn main() {
                 .compile("ummka_check_input");
             println!("cargo:rerun-if-changed=native/check/FinderDrop.m");
             println!("cargo:rerun-if-changed=native/check/Wheel.m");
+            println!("cargo:rustc-link-lib=framework=Carbon");
         }
         cc::Build::new()
             .file("native/notifications/MacNotifications.m")

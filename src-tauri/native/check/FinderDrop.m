@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 
 // Wry reads these two NSDraggingInfo properties from the drag destination callbacks.
 @interface UmmkaFixtureDrag : NSObject
@@ -27,13 +28,43 @@ void ummka_fixture_drop(NSView *view, NSURL *url, double x, double y) {
     }
 }
 
+// Translate physical Period with Apple's Dvorak layout for this event only.
+// Do not change the login session's input source.
+static void pressPlainPaste(NSView *view) {
+    NSDictionary *filter = @{(__bridge NSString *)kTISPropertyInputSourceID: @"com.apple.keylayout.Dvorak"};
+    NSArray *sources = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter, true));
+    if (!sources.count) return;
+    CFDataRef data = TISGetInputSourceProperty((__bridge TISInputSourceRef)sources.firstObject, kTISPropertyUnicodeKeyLayoutData);
+    if (!data) return;
+    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(data);
+    NSString *(^translate)(UInt32) = ^NSString *(UInt32 flags) {
+        UInt32 state = 0;
+        UniChar chars[8];
+        UniCharCount count = 0;
+        if (UCKeyTranslate(layout, kVK_ANSI_Period, kUCKeyActionDown, flags >> 8, LMGetKbdType(),
+                           kUCKeyTranslateNoDeadKeysMask, &state, 8, &count, chars) != noErr) return nil;
+        return [NSString stringWithCharacters:chars length:count];
+    };
+    NSString *key = translate(cmdKey | optionKey | shiftKey);
+    NSString *base = translate(shiftKey);
+    if (!key || ![base isEqualToString:@"V"]) return;
+    NSEvent *(^event)(NSEventType) = ^NSEvent *(NSEventType type) {
+        return [NSEvent keyEventWithType:type location:NSZeroPoint
+            modifierFlags:NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagShift
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:view.window.windowNumber
+            context:nil characters:key charactersIgnoringModifiers:base isARepeat:NO keyCode:kVK_ANSI_Period];
+    };
+    [view keyDown:event(NSEventTypeKeyDown)];
+    dispatch_async(dispatch_get_main_queue(), ^{ [view keyUp:event(NSEventTypeKeyUp)]; });
+}
+
 // This entry point exists only in the isolated webview-check bundle.
 void ummka_fixture_paste(NSView *view, bool mixed, bool plainURL, const unsigned char *icon, size_t iconLength) {
     NSPasteboard *board = [NSPasteboard generalPasteboard];
     if (plainURL) {
         [board clearContents];
         [board setString:@"https://example.com" forType:NSPasteboardTypeString];
-        [NSApp sendAction:@selector(pasteAsPlainText:) to:view from:nil];
+        pressPlainPaste(view);
         return;
     }
     // Mixed paste uses blue/yellow. Only the red/green image is allowed to reach the upload fixture.
