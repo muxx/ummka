@@ -81,12 +81,8 @@ private fun checkReaderReconnect(context: Context, file: File) {
         override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
             check(active == null && connection is ReaderConnection)
             active = connection
-            when (++binds) {
-                1 -> connection.onServiceConnected(name, reader(1))
-                2 -> connection.onServiceConnected(name, reader(3))
-                3 -> connection.onNullBinding(name)
-                else -> error("Unexpected bind")
-            }
+            check(++binds == 1)
+            connection.onServiceConnected(name, reader(1))
             return true
         }
         override fun unbindService(connection: ServiceConnection) {
@@ -103,13 +99,10 @@ private fun checkReaderReconnect(context: Context, file: File) {
             original.onServiceConnected(name, reader(2))
             check(read() == "null" && binds == 1)
             original.onServiceDisconnected(name)
-            check(read() == "null" && binds == 2)
-            checkNotNull(active).onBindingDied(name)
-            original.onServiceConnected(name, reader(99))
             check(JSONObject(read()).getString("error") == "closed")
         }
     }
-    check(calls == 3 && binds == 3 && active == null)
+    check(calls == 2 && binds == 1 && active == null)
 }
 
 // Wait for pixels to reach the pipe, then read an already-open PDF while its consumer pauses.
@@ -145,9 +138,10 @@ internal fun checkImageWhileReadingPdf(context: Context, doc: PdfBinding, png: B
     }
 }
 
-// No disconnect callback. The proxy still looks alive at the second dispatch.
+// Either disconnect between requests or die after a partial second frame.
 internal class DyingReader : IPdfReader.Stub() {
     var calls = 0
+    var afterFirst: (() -> Unit)? = null
 
     override fun open(file: ParcelFileDescriptor, result: PdfOpenResult) = error("Unexpected PDF")
 
@@ -155,6 +149,7 @@ internal class DyingReader : IPdfReader.Stub() {
         val frame = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN).putInt(4).putInt(2).array()
         if (++calls == 1) {
             Os.write(output.fileDescriptor, frame, 0, frame.size)
+            afterFirst?.invoke()
             return null
         }
         Os.lseek(file.fileDescriptor, 0, OsConstants.SEEK_END)

@@ -78,11 +78,13 @@ class PdfBinding(private val context: Context) : AutoCloseable {
     }
 
     private fun reader(): IPdfReader? {
-        val current = connection?.current
-        if (current != null && current.asBinder().isBinderAlive) return current
-
-        // Don't hold the decoder queue waiting for Android's automatic restart.
-        disconnect()
+        // A disconnected or dead proxy takes the same recovery path as a
+        // failed transaction. Rust releases it before checking cancellation.
+        connection?.let { existing ->
+            val current = existing.current
+            if (current == null || !current.asBinder().isBinderAlive) throw RemoteException()
+            return current
+        }
         val fresh = ReaderConnection()
         val intent = Intent(context, PdfReaderService::class.java)
         if (!context.bindService(intent, fresh, Context.BIND_AUTO_CREATE)) return null

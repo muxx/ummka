@@ -20,7 +20,10 @@ class HttpCheckApplication : UmmkaApplication() {
     @Volatile var readerBinds = 0
     @Volatile var readerReleases = 0
 
-    @Volatile internal var nextReader: IPdfReader.Stub? = null
+    @Volatile internal var nextReader: DyingReader? = null
+    @Volatile internal var disconnectAfterFirst = false
+    @Volatile internal var cancelOnRelease = false
+    private external fun cancelPreviews()
     private var simulated: ServiceConnection? = null
 
     override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
@@ -29,14 +32,19 @@ class HttpCheckApplication : UmmkaApplication() {
         if (stub != null) {
             nextReader = null
             simulated = connection
-            connection.onServiceConnected(checkNotNull(service.component), stub)
+            val name = checkNotNull(service.component)
+            if (disconnectAfterFirst) stub.afterFirst = { connection.onServiceDisconnected(name) }
+            connection.onServiceConnected(name, stub)
         } else if (!super.bindService(service, connection, flags)) return false
         readerBinds++
         return true
     }
 
     override fun unbindService(connection: ServiceConnection) {
-        if (connection === simulated) simulated = null else super.unbindService(connection)
+        if (connection === simulated) {
+            simulated = null
+            if (cancelOnRelease) cancelPreviews()
+        } else super.unbindService(connection)
         if (connection is ReaderConnection) readerReleases++
     }
 

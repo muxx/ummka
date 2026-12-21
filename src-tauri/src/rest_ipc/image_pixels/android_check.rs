@@ -1,6 +1,14 @@
 use super::*;
 use crate::{rest::RestConnection, rest_ipc::exchange::Session};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+// Only the final gallery cancels its first session from inside unbindService.
+static PREVIEWS: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
+
+#[jni::jni_mangle("muxx.ummka.HttpCheckApplication")]
+pub fn cancel_previews(_: jni::EnvUnowned<'_>, _: jni::objects::JObject<'_>) {
+    PREVIEWS.cancel();
+}
 
 pub(crate) async fn check_queue(
     source_file: impl Fn(&[u8]) -> std::io::Result<std::fs::File>,
@@ -50,14 +58,22 @@ pub(crate) async fn check_queue(
     // extra reader owner keeping the batch alive on behalf of the test.
     let (png, second, jpeg, third, invalid, recovered, ()) = tokio::join!(
         biased;
-        decode(thumb, CancellationToken::new()),
+        decode(thumb, PREVIEWS.clone()),
         decode_attachment(&other, source_file(thumb)?, 100, 100, CancellationToken::new()),
-        decode(preview, CancellationToken::new()),
+        decode(preview, PREVIEWS.clone()),
         decode_attachment(&other, source_file(preview)?, 100, 100, CancellationToken::new()),
-        decode(b"not a PNG", CancellationToken::new()),
-        decode(thumb, CancellationToken::new()),
+        decode(b"not a PNG", PREVIEWS.clone()),
+        decode(thumb, PREVIEWS.clone()),
         async { release.send(()).unwrap() }
     );
+    if PREVIEWS.is_cancelled() {
+        for frame in [png, jpeg, invalid, recovered] {
+            assert_eq!(frame, Err(PdfError::Closed));
+        }
+        assert!(second.is_ok() && third.is_ok());
+        assert!(batch.upgrade().is_none());
+        return Ok(());
+    }
     assert_eq!(png, second);
     assert_eq!(jpeg, third);
     let png = png.unwrap();

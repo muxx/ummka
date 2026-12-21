@@ -96,6 +96,9 @@ impl ImageReader {
         let mut slot = self.0.lock().unwrap();
         let mut receive = |binding: &Binding, file: &File| {
             raster::receive_image(width, height, |output| {
+                if cancel.is_cancelled() {
+                    return Err(PdfError::Closed);
+                }
                 render_image(&binding.0, file, width, height, output.as_raw_fd(), false)?;
                 before_eof();
                 Ok(())
@@ -109,9 +112,13 @@ impl ImageReader {
         let mut result = receive(&binding, &file);
         // A cached Binder can die before Android reports the disconnect.
         // Discard any partial frame and retry once on a new pipe.
-        if reused && matches!(result, Err(PdfError::Closed)) && !cancel.is_cancelled() {
+        if reused && matches!(result, Err(PdfError::Closed)) {
             drop(binding);
             file.rewind().map_err(|_| PdfError::Storage)?;
+            // Synchronous unbind can outlast the caller.
+            if cancel.is_cancelled() {
+                return Err(PdfError::Closed);
+            }
             binding = Binding::images()?;
             result = receive(&binding, &file);
         }
