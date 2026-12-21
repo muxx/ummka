@@ -294,6 +294,42 @@ test("reply count changes skip unchanged reaction labels on the same post", asyn
   label.mockRestore();
 });
 
+test("an equivalent signed refresh keeps labels stable and the next click uses the latest observation", async () => {
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  const rows = [
+    fixtureReaction(root.id, "heart", foreign),
+    fixtureReaction(root.id, "wave", userId),
+  ];
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: rows,
+  });
+  const heart = await screen.findByLabelText("Reaction heart, 1");
+  await screen.findByLabelText("Reaction wave, 1: You");
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  await act(async () =>
+    account.publishReaction(
+      root.id,
+      rows.map((row) => ({ ...row })),
+    ),
+  );
+  expect(label).not.toHaveBeenCalled();
+  label.mockRestore();
+  account.readPostReactions.mockResolvedValue(rows);
+  account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "heart"));
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(heart);
+  await waitFor(() => {
+    const latest = renders.mock.results.at(-1)?.value;
+    expect(
+      latest?.badges(root.id)?.get("heart")?.acknowledged?.previousObservation,
+    ).toBe("1001");
+  });
+  renders.mockRestore();
+});
+
 test("a saved mention supplies a missing reactor until an exact refusal", async () => {
   const author = channelProfile({ id: foreign, username: "known" });
   const account = mount(true, false, {

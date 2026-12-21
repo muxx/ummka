@@ -48,6 +48,7 @@ import {
   useStandardEmojiLookup,
   useStandardEmojiLookupState,
 } from "./standard-emoji-lookup.ts";
+import { useCommittedCallback } from "./use-committed-callback.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
@@ -110,17 +111,41 @@ function useAcknowledgedReactions(
   }, [id, userId, reactions, activities, archived, add, remove]);
 }
 
+// Keep display order, grouping once per snapshot instead of scanning the post
+// for each badge. Equivalent snapshots produce identical primitive props.
+function participantKeys(rows: Post["reactions"]) {
+  const groups = new Map<string, Set<string>>();
+  for (const { emojiName, userId } of rows ?? empty) {
+    const group = groups.get(emojiName);
+    if (group) group.add(userId);
+    else groups.set(emojiName, new Set([userId]));
+  }
+  return new Map(
+    Array.from(groups, ([name, ids]) => [name, JSON.stringify([...ids])]),
+  );
+}
+
 function useReactionParticipants(
   scope: BadgeScope,
-  post: Post,
   {
+    postId,
+    channelId,
+    participantKey,
     name,
     open,
     viewingProfile = false,
-  }: { name: string | undefined; open: boolean; viewingProfile?: boolean },
+    reactions,
+  }: {
+    postId: string;
+    channelId: string;
+    participantKey: string | undefined;
+    name: string | undefined;
+    open: boolean;
+    viewingProfile?: boolean;
+    reactions?: Post["reactions"];
+  },
 ) {
   const { account, connectivity, loadParticipants, userId } = scope;
-  const { channelId, id: postId, reactions } = post;
   const online = scope.online(channelId);
   const authors = authorsFor(account);
   const view = useMemo(
@@ -129,18 +154,10 @@ function useReactionParticipants(
   );
   const activeView = useRef<typeof view | null>(null);
   const ids = useMemo(
-    () => [
-      ...new Set(
-        (reactions ?? empty)
-          .filter((row) => row.emojiName === name)
-          .map((row) => row.userId),
-      ),
-    ],
-    [reactions, name],
+    (): string[] => (participantKey ? JSON.parse(participantKey) : []),
+    [participantKey],
   );
-  // Live reaction snapshots can replace the array without changing these participants.
-  const idsKey = useMemo(() => JSON.stringify([...ids].sort()), [ids]);
-  const lookupIds = useMemo((): string[] => JSON.parse(idsKey), [idsKey]);
+  const lookupIds = useMemo(() => [...ids].sort(), [ids]);
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const { aliases } = scope;
@@ -174,7 +191,8 @@ function useReactionParticipants(
     ): void => {
       if (activeView.current !== source) return;
       const loaded = authors.select(covered)();
-      const present = new Set((reactions ?? empty).map((row) => row.userId));
+      // The roster can switch emoji tabs. A badge only tracks its own group.
+      const present = new Set(reactions?.map((row) => row.userId) ?? ids);
       setUnresolved((current) => {
         const ids = new Set(
           current?.account === account && current.postId === postId
@@ -553,7 +571,10 @@ export function PostReactionPeopleAction({
 
 const Badge = memo(function Badge({
   scope,
-  post,
+  postId,
+  channelId,
+  participantKey,
+  postForAction,
   name,
   count,
   own,
@@ -563,7 +584,10 @@ const Badge = memo(function Badge({
   pending,
 }: {
   scope: BadgeScope;
-  post: Post;
+  postId: string;
+  channelId: string;
+  participantKey: string | undefined;
+  postForAction?: () => Post;
   name: string;
   count: number;
   own: boolean;
@@ -587,7 +611,10 @@ const Badge = memo(function Badge({
     };
   }, []);
   const current = useRef(scope.isCurrent);
-  const participants = useReactionParticipants(scope, post, {
+  const participants = useReactionParticipants(scope, {
+    postId,
+    channelId,
+    participantKey,
     name,
     open: hintOpen,
   });
@@ -641,10 +668,10 @@ const Badge = memo(function Badge({
   }, []);
 
   function openParticipants(anchor: HTMLElement) {
-    if (surface)
+    if (surface && postForAction)
       scope.open({
         kind: "participants",
-        post,
+        post: postForAction(),
         surface,
         anchor,
         name,
@@ -707,7 +734,7 @@ const Badge = memo(function Badge({
       <span>{count}</span>
     </>
   );
-  return surface && action ? (
+  return surface && action && postForAction ? (
     <button
       {...badge}
       type="button"
@@ -717,7 +744,7 @@ const Badge = memo(function Badge({
       onClick={(event) => {
         if (!blocked && !consumed.current)
           scope.submitBadge(
-            { post, surface, anchor: event.currentTarget },
+            { post: postForAction(), surface, anchor: event.currentTarget },
             name,
             action,
           );
@@ -741,6 +768,7 @@ export function PublishedPostReactions({
   if (surface === "summary") {
     const scope = use(ReactionDisplay);
     if (!scope) return null;
+    const keys = participantKeys(post.reactions);
     // Received snapshots contain only peers. Never overlay local writes or
     // attach post controls inside the button that opens the original.
     const badges = postReactionBadges(
@@ -751,7 +779,15 @@ export function PublishedPostReactions({
     return (
       <span className="post-reactions">
         {Array.from(badges, ([name, badge]) => (
-          <Badge key={name} name={name} {...badge} scope={scope} post={post} />
+          <Badge
+            key={name}
+            name={name}
+            {...badge}
+            scope={scope}
+            postId={post.id}
+            channelId={post.channelId}
+            participantKey={keys.get(name)}
+          />
         ))}
       </span>
     );
@@ -806,6 +842,10 @@ function ReactionDetails({
     }),
     [id, channelId, rootId, type, rows, reactionObservation],
   );
+  // Writes reconcile against the latest committed observation even if no
+  // participants changed and React skipped the badge render.
+  const postForAction = useCommittedCallback(() => shownPost);
+  const keys = useMemo(() => participantKeys(rows), [rows]);
   const operation = timeline.operation(post.id);
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(
@@ -869,7 +909,10 @@ function ReactionDetails({
               count={count}
               own={own}
               scope={scope}
-              post={shownPost}
+              postId={id}
+              channelId={channelId}
+              participantKey={keys.get(name)}
+              postForAction={postForAction}
               surface={surface}
               action={
                 !access.archived && access[action] === "allowed"
@@ -961,6 +1004,7 @@ function ReactionDetails({
         <ReactionPeople
           scope={commands}
           post={shownPost}
+          participantKeys={keys}
           badges={badges}
           overlay={overlay}
         />
@@ -1085,11 +1129,13 @@ function placeRoster(element: HTMLElement, badge: DOMRect) {
 function ReactionPeople({
   scope,
   post,
+  participantKeys,
   badges,
   overlay,
 }: {
   scope: Reactions;
   post: Post;
+  participantKeys: ReadonlyMap<string, string>;
   badges: ReturnType<typeof postReactionBadges>;
   overlay: Extract<NonNullable<Reactions["overlay"]>, { kind: "participants" }>;
 }) {
@@ -1113,15 +1159,15 @@ function ReactionPeople({
   const names = [...badges.keys()];
   const name = selected && badges.has(selected) ? selected : names[0];
   const authors = authorsFor(scope.account);
-  const { ids, person, showUnknown } = useReactionParticipants(
-    scope.display,
-    post,
-    {
-      name,
-      open: true,
-      viewingProfile: Boolean(profile),
-    },
-  );
+  const { ids, person, showUnknown } = useReactionParticipants(scope.display, {
+    postId: post.id,
+    channelId: post.channelId,
+    reactions: post.reactions,
+    participantKey: name === undefined ? undefined : participantKeys.get(name),
+    name,
+    open: true,
+    viewingProfile: Boolean(profile),
+  });
   const rows = ids.map((id) => ({ id, person: person(id) }));
   const participants = rows
     .filter(({ person }) => person !== undefined)
