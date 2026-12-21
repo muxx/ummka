@@ -10,6 +10,20 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
+internal class TrackedBindings(context: Context) : ContextWrapper(context) {
+    var binds = 0
+    var releases = 0
+    val bindings get() = binds - releases
+
+    override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean =
+        super.bindService(service, connection, flags).also { if (it) binds++ }
+
+    override fun unbindService(connection: ServiceConnection) {
+        super.unbindService(connection)
+        releases++
+    }
+}
+
 private fun checkRegion(doc: PdfBinding, number: Int, x: Int, y: Int, size: Int) {
     val (source, output) = ParcelFileDescriptor.createPipe()
     val pixels = FutureTask {
@@ -25,16 +39,7 @@ private fun checkRegion(doc: PdfBinding, number: Int, x: Int, y: Int, size: Int)
 
 internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: ByteArray, unicode: ByteArray, omitted: ByteArray) {
     val original = File.createTempFile("reader-", ".pdf", context.cacheDir)
-    val tracked = object : ContextWrapper(context) {
-        var bindings = 0
-        override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
-            return super.bindService(service, connection, flags).also { if (it) bindings++ }
-        }
-        override fun unbindService(connection: ServiceConnection) {
-            super.unbindService(connection)
-            bindings--
-        }
-    }
+    val tracked = TrackedBindings(context)
     val reader = PdfClient(tracked)
     try {
         original.writeBytes(bytes)

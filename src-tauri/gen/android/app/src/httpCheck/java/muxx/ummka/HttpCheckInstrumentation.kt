@@ -19,6 +19,7 @@ class HttpCheckAdmin : DeviceAdminReceiver()
 class HttpCheckInstrumentation : Instrumentation() {
     private external fun runChecks(ports: String, registryPath: String, accountPort: Int)
     private external fun runCardRaster(base: String, password: String, pem: String, api: Int): String
+    private external fun checkAttachmentQueue(directory: String)
     private external fun checkWebpFrames(directory: String)
     private external fun checkVault(phase: String)
     private lateinit var arguments: Bundle
@@ -72,6 +73,27 @@ class HttpCheckInstrumentation : Instrumentation() {
                     "The PDFium test requires a disconnected device"
                 }
                 System.loadLibrary("pdfium")
+                val owner = app.applicationContext as HttpCheckApplication
+                fun gallery(expected: Int, reader: DyingReader? = null) {
+                    val before = owner.readerBinds
+                    owner.nextReader = reader
+                    checkAttachmentQueue(app.cacheDir.absolutePath)
+                    check(owner.readerBinds == before + expected && owner.readerReleases == owner.readerBinds) {
+                        "Expected $expected more bindings after $before, got ${owner.readerBinds} bound, ${owner.readerReleases} released"
+                    }
+                }
+                gallery(3) // Two sessions plus a fresh bind after the invalid file.
+                val dying = DyingReader()
+                gallery(4, dying)
+                check(dying.calls == 2)
+                owner.disconnectAfterFirst = true
+                val disconnected = DyingReader()
+                gallery(4, disconnected)
+                check(disconnected.calls == 1)
+                owner.disconnectAfterFirst = false
+                owner.cancelOnRelease = true
+                gallery(2, DyingReader()) // No replacement after cancellation.
+                owner.cancelOnRelease = false
                 checkWebpFrames(app.cacheDir.absolutePath)
                 result.putString("webp", "frames-offline")
                 result.putString("pdfium", "loaded-offline")

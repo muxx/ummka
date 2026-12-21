@@ -12,7 +12,7 @@ pub(crate) use decoder::decode_image;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
-pub(crate) use android::{Document, card_image_pixels, image_pixels};
+pub(crate) use android::{Document, ImageReaders, card_image_pixels};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
