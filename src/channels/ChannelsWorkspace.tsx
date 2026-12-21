@@ -404,11 +404,13 @@ const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
   workspace,
+  declineIncomingPost,
   desktopServers,
   teamVerifications,
   language,
 }: {
   workspace: TeamWorkspace;
+  declineIncomingPost?: () => void;
   desktopServers?: Parameters<typeof WorkspaceStatus>[0]["access"];
   teamVerifications: TeamSettingsVerifications;
   language: EntryLanguage;
@@ -1210,10 +1212,15 @@ export function ChannelsWorkspace({
   const closeThread = useCallback(() => {
     cancelPreparation();
     publishedReading?.interrupt();
-    position?.system?.stop("paused");
+    if (
+      position?.request.kind === "focus" &&
+      position.request.post.rootId &&
+      closedRequest !== position.request.requestId
+    )
+      position.system?.stop("paused", "left");
     setThread(null);
     setClosedRequest(position?.request.requestId ?? null);
-  }, [position, publishedReading, cancelPreparation]);
+  }, [position, closedRequest, publishedReading, cancelPreparation]);
   const inboxRoute = useRef<number | undefined>(undefined);
   const inboxMain = useRef<
     Omit<NonNullable<PublishedReadingOrigin["inbox"]>, "list"> | undefined
@@ -1709,6 +1716,7 @@ export function ChannelsWorkspace({
         : undefined;
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
+    if (!returning) declineIncomingPost?.();
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");

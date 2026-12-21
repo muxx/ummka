@@ -18,12 +18,20 @@ export async function openPrivateChannelAccess(
   signal: AbortSignal,
   show: (prompt: AccessPrompt) => void,
   close: () => void,
+  resumePost?: () => void,
 ) {
   let step = initial;
   let draft = "";
   let pending: OwnPendingRequest | null = null;
   let status: AccessStatus = "reading";
   let reason: string | undefined;
+
+  let readingPost = false;
+  function onPost() {
+    if (!resumePost) return;
+    readingPost = true;
+    resumePost();
+  }
 
   function canDismiss() {
     return status !== "sending" && status !== "withdrawing";
@@ -59,7 +67,8 @@ export async function openPrivateChannelAccess(
 
   function readFailure(cause: unknown) {
     signal.throwIfAborted();
-    if (workspaceFailure(cause, "network") !== "network") throw cause;
+    if (readingPost || workspaceFailure(cause, "network") !== "network")
+      throw cause;
   }
 
   function choose() {
@@ -87,7 +96,7 @@ export async function openPrivateChannelAccess(
   async function checkMembership() {
     display("approving");
     try {
-      const membership = await source.inspectDestination(signal);
+      const membership = await source.inspectDestination(signal, onPost);
       signal.throwIfAborted();
       if (membership.kind !== "requestAccess") return finish(membership);
       step = membership;
@@ -126,8 +135,8 @@ export async function openPrivateChannelAccess(
     try {
       const next =
         action.kind === "check"
-          ? await source.inspect(signal)
-          : await source.changeRequest(action, signal);
+          ? await source.inspect(signal, onPost)
+          : await source.changeRequest(action, signal, onPost);
       signal.throwIfAborted();
       reason = undefined;
       if (next.kind === "requestAccess") {

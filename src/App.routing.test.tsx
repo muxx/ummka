@@ -1629,13 +1629,9 @@ test("keeps invitation verification when a system permalink switches servers dur
     name: `Team menu, ${summer.displayName}`,
   });
   expect(regenerateTeamInviteLink.mock.calls[0][1]?.aborted).toBe(true);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Don’t open this link" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Don’t open" }));
   await openServer(origin, user);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Don’t open this link" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Don’t open" }));
   const back = await settings();
   expect(readTeamInviteLink).toHaveBeenCalledOnce();
   expect(back.queryByText(before)).toBeNull();

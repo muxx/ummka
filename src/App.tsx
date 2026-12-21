@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { targetPlatform } from "./build-platform";
@@ -24,7 +25,10 @@ import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { deviceStorageIssue, sessionText } from "./entry/session-text";
-import { useSystemPermalink } from "./entry/use-system-permalink";
+import {
+  useSystemPermalink,
+  type WorkspacePost,
+} from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
 import {
   desktopNotifications,
@@ -162,6 +166,46 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
       </AppUpdates>
     </DesktopStatus>
   );
+}
+// Mount with the workspace so connecting and loading the team directory
+// never consume the post's budget. A team switch keeps the same timer.
+function WorkspacePostWait({
+  post,
+  online,
+  dialog,
+  onElapsed,
+}: {
+  post?: WorkspacePost;
+  online: boolean;
+  dialog: boolean;
+  onElapsed: (token?: symbol) => void;
+}) {
+  const token = post?.token;
+  const pause = post?.pause;
+  const clock = useRef<{ token: symbol; remaining: number } | null>(null);
+  useEffect(() => {
+    // The destination dialog owns connectivity, including pending access writes.
+    if (!online && !dialog) pause?.();
+  }, [online, dialog, pause]);
+  useLayoutEffect(() => {
+    if (!token || dialog) {
+      onElapsed(undefined);
+      return;
+    }
+    if (clock.current?.token !== token)
+      clock.current = { token, remaining: 20_000 };
+    const budget = clock.current;
+    const started = performance.now();
+    const timer = window.setTimeout(() => onElapsed(token), budget.remaining);
+    return () => {
+      window.clearTimeout(timer);
+      budget.remaining = Math.max(
+        0,
+        budget.remaining - (performance.now() - started),
+      );
+    };
+  }, [token, dialog, onElapsed]);
+  return null;
 }
 function EntryRoute({
   accounts,
@@ -307,6 +351,7 @@ function EntryRoute({
         : null,
     [address, inbox.openPost, inbox.openBookmark],
   );
+  const [elapsed, setElapsed] = useState<symbol>();
   if (!inbox.ready)
     return (
       <>
@@ -348,34 +393,42 @@ function EntryRoute({
     inbox.opening?.serverUrl === launch.serverUrl
       ? inbox.opening
       : undefined;
+  const pendingPost =
+    typeof launch === "object" && launch.status === "ready"
+      ? inbox.pendingPostFor(
+          launch.serverUrl,
+          launch.userId,
+          launch.installations,
+        )
+      : undefined;
   const notice =
     launch === "reading" && inbox.entryResult
       ? null
       : inbox.notice(false, {
+          elapsed,
+          workspacePost: pendingPost,
           visibleServer: address,
-          visibleUser: typeof launch === "object" ? launch.userId : undefined,
-          savedServers:
-            typeof launch === "object" ? launch.installations : undefined,
+
           blockingStartup: launch === "reading",
         });
   function screen() {
-    if (launch === "reading")
-      return (
-        <EntryWindow>
-          <p role="status">{text.opening}</p>
-        </EntryWindow>
-      );
     if (typeof launch === "string")
       return (
         <EntryWindow>
-          <p role="alert">{text[launch]}</p>
-          <button
-            className="entry-primary"
-            type="button"
-            onClick={() => reopen()}
-          >
-            {text.retry}
-          </button>
+          {launch === "reading" ? (
+            <p role="status">{text.opening}</p>
+          ) : (
+            <>
+              <p role="alert">{text[launch]}</p>
+              <button
+                className="entry-primary"
+                type="button"
+                onClick={() => reopen()}
+              >
+                {text.retry}
+              </button>
+            </>
+          )}
           {inbox.request && !notice && (
             <button
               type="button"
@@ -426,19 +479,32 @@ function EntryRoute({
             }}
           >
             {(workspace) => (
-              <ChannelsWorkspace
-                key={JSON.stringify([
-                  workspace.connection.rid,
-                  workspace.team.id,
-                ])}
-                workspace={workspace}
-                desktopServers={{
-                  installations: launch.installations,
-                  select: inbox.selectSaved,
-                }}
-                teamVerifications={launch.verifications.teams}
-                language={language}
-              />
+              <>
+                <WorkspacePostWait
+                  post={pendingPost}
+                  online={workspace.online}
+                  dialog={Boolean(
+                    workspace.systemPost &&
+                      !workspace.systemPost.published &&
+                      workspace.messages.dialogOpen,
+                  )}
+                  onElapsed={setElapsed}
+                />
+                <ChannelsWorkspace
+                  declineIncomingPost={pendingPost?.decline}
+                  key={JSON.stringify([
+                    workspace.connection.rid,
+                    workspace.team.id,
+                  ])}
+                  workspace={workspace}
+                  desktopServers={{
+                    installations: launch.installations,
+                    select: inbox.selectSaved,
+                  }}
+                  teamVerifications={launch.verifications.teams}
+                  language={language}
+                />
+              </>
             )}
           </AccountTeamWindow>
         </PublishedLinkNavigation.Provider>
