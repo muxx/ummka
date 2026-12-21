@@ -1,6 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
-import { isAndroid } from "../../src/build-platform.ts";
+import { isAndroid, usesCommandKey } from "../../src/build-platform.ts";
 
 export async function checkComposerTools({
   reply,
@@ -56,7 +56,14 @@ export async function checkComposerTools({
   const marked = `**${selected}**${start.slice(6)}`;
   reply.focus({ preventScroll: true });
   reply.setSelectionRange(0, 6, "backward");
-  flushSync(() => fireEvent.keyDown(reply, { key: "b", ctrlKey: true }));
+  flushSync(() =>
+    fireEvent.keyDown(reply, {
+      key: "и",
+      code: "KeyB",
+      metaKey: usesCommandKey,
+      ctrlKey: !usesCommandKey,
+    }),
+  );
   if (
     reply.value !== marked ||
     reply.selectionStart !== 2 ||

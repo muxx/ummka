@@ -33,6 +33,7 @@ import type { WorkspacePreferences } from "../mattermost/workspace-preferences.t
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
+import { shortcutKey } from "./shortcut-key.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -569,7 +570,8 @@ export function useWorkspaceQuickSwitch(
         event.altKey ||
         event.shiftKey ||
         !hasPrimaryShortcutModifier(event) ||
-        event.code !== "KeyK"
+        event.getModifierState("AltGraph") ||
+        shortcutKey(event) !== "k"
       )
         return;
       if (!open && document.querySelector("dialog[open]")) return;

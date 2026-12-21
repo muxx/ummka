@@ -28,6 +28,7 @@ import {
 } from "./composer-formatting-preferences.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
 import { readClipboardPaste } from "./read-clipboard-paste.ts";
+import { shortcutKey } from "./shortcut-key.ts";
 
 const noFormattingSubscription = () => () => {};
 
@@ -412,13 +413,14 @@ export function useComposerTools({
       emoji ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229
+      event.nativeEvent.keyCode === 229 ||
+      event.getModifierState("AltGraph")
     )
       return;
     const modifier = event.metaKey || event.ctrlKey;
-    const key = event.key.toLowerCase();
+    const key = shortcutKey(event);
     plainPaste.current =
-      modifier && event.shiftKey && (key === "v" || event.code === "KeyV");
+      modifier && event.shiftKey && !event.altKey && key === "v";
     const input = field.current;
     if (
       input &&
@@ -430,10 +432,13 @@ export function useComposerTools({
       !event.altKey &&
       !event.shiftKey
     ) {
-      if (
-        (key === "k" || event.code === "KeyK") &&
-        input.selectionStart !== input.selectionEnd
-      ) {
+      if (key === "b" || key === "i") {
+        event.preventDefault();
+        event.stopPropagation();
+        format(key === "b" ? "bold" : "italic");
+        return;
+      }
+      if (key === "k" && input.selectionStart !== input.selectionEnd) {
         event.preventDefault();
         event.stopPropagation();
         format("link");
@@ -480,16 +485,6 @@ export function useComposerTools({
     } else if (preview && modifier && key === "enter") {
       event.preventDefault();
       if (!disabled && !event.repeat) submit();
-    } else if (
-      event.target === field.current &&
-      !disabled &&
-      modifier &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (key === "b" || key === "i")
-    ) {
-      event.preventDefault();
-      format(key === "b" ? "bold" : "italic");
     }
   }
   return {

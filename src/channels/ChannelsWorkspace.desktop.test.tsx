@@ -199,7 +199,15 @@ test("the conversation shortcut leaves Quick Switch in control", async () => {
   });
   expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
   fireEvent.keyDown(trigger, {
+    key: "t",
     code: "KeyK",
+    metaKey: command,
+    ctrlKey: !command,
+  });
+  expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+  fireEvent.keyDown(trigger, {
+    key: "k",
+    code: "KeyV",
     metaKey: command,
     ctrlKey: !command,
   });
