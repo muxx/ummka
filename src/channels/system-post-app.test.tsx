@@ -438,12 +438,13 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
   },
 );
 
-test.each(["replaced user", "replaced twice", "same user on another server"])(
+test.each(["replaced user", "replaced twice", "retry paused", "new server"])(
   "a cold link rechecks the prepared account (%s)",
   async (change) => {
     const inbox = holdSystemInbox();
-    const replacedAgain = change === "replaced twice";
-    const changedServer = change === "same user on another server";
+    const interrupted = change === "retry paused";
+    const replacedAgain = interrupted || change === "replaced twice";
+    const changedServer = change === "new server";
     const latestServer = changedServer ? nested : base;
     if (!changedServer) device.saved = [base];
     const latestUser = changedServer
@@ -508,6 +509,33 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       await within(notice).findByText("The linked message is waiting.");
       expect(account.readPostAnchor).not.toHaveBeenCalled();
       expect(acks).toEqual([]);
+      if (interrupted) {
+        let online = true;
+        vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+        const held = deferred();
+        const original = account.readPostDestination.getMockImplementation();
+        if (!original) throw Error("Missing destination fixture");
+        account.readPostDestination.mockImplementationOnce(async (...args) => {
+          await held.promise;
+          return original(...args);
+        });
+        fireEvent.click(
+          within(notice).getByRole("button", { name: "Try again" }),
+        );
+        await waitFor(() =>
+          expect(account.readPostDestination).toHaveBeenCalledOnce(),
+        );
+        online = false;
+        act(() => window.dispatchEvent(new Event("offline")));
+        await screen.findByText("No connection. The message didn’t open.");
+        online = true;
+        act(() => window.dispatchEvent(new Event("online")));
+        fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+        await act(async () => held.resolve());
+        await waitFor(() => expect(acks.map((a) => a.id)).toEqual([delivery]));
+        expect(account.readPostAnchor).not.toHaveBeenCalled();
+        return;
+      }
       device.visible = false;
       startPostClock();
       fireEvent.click(
@@ -3660,16 +3688,15 @@ test("a desktop banner in another account offers retry after losing the visible 
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
 });
 
-function holdFirstRegistryRead(operation = "list_installations") {
+function holdRegistryRead(operation = "list_installations", occurrence = 1) {
   const native = vi.mocked(invoke);
   const original = native.getMockImplementation();
   if (!original) throw Error("Missing installation fixture");
   const started = deferred();
   const held = deferred();
-  let first = true;
+  let reads = 0;
   native.mockImplementation(async (command, args, options) => {
-    if (first && command === operation) {
-      first = false;
+    if (command === operation && ++reads === occurrence) {
       started.resolve();
       await held.promise;
     }
@@ -3690,7 +3717,7 @@ test.each([
   async (kind) => {
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
-    const { started } = holdFirstRegistryRead();
+    const { started } = holdRegistryRead();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await act(async () => {
@@ -3797,7 +3824,7 @@ test("an unresolved route lets a published link finish first", async () => {
   const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);
   await openSyntheticDesign();
   const link = await screen.findByRole("link", { name: "Open reply" });
-  const { started, held } = holdFirstRegistryRead();
+  const { started, held } = holdRegistryRead();
   await act(async () => {
     enqueue("incoming", href(root.id));
     await started.promise;
@@ -3978,7 +4005,7 @@ test.each(["decline", "retry"])(
   async (decision) => {
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
-    const { started, held } = holdFirstRegistryRead();
+    const { started, held } = holdRegistryRead();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await act(async () => {
@@ -4074,7 +4101,7 @@ test.each(["held", "released", "other account"] as const)(
 test("a channel choice during registry lookup supersedes a matching notification", async () => {
   const { account } = boot();
   await screen.findByRole("textbox", { name: "Message #Home…" });
-  const { started, held } = holdFirstRegistryRead();
+  const { started, held } = holdRegistryRead();
   await act(async () => {
     queue.push({
       id: "registry",
@@ -4160,15 +4187,18 @@ test("choosing a different channel declines a pending post without a late redire
   ).toBeNull();
 });
 
-test.each(["route", "selection"])(
+test.each(["route", "selection", "verification"])(
   "offline during %s lookup retires the held result and waits for retry",
   async (stage) => {
     let online = true;
     vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
-    const { started, held } = holdFirstRegistryRead(
-      stage === "route" ? "list_installations" : "read_installation_selection",
+    const { started, held } = holdRegistryRead(
+      stage === "selection"
+        ? "read_installation_selection"
+        : "list_installations",
+      stage === "verification" ? 2 : 1,
     );
     await act(async () => {
       queue.push({
@@ -4177,8 +4207,8 @@ test.each(["route", "selection"])(
         recipient: { serverUrl: base, userId: user },
       });
       wake?.();
-      await started.promise;
     });
+    await started.promise;
     online = false;
     act(() => window.dispatchEvent(new Event("offline")));
     const notice = await screen.findByRole("complementary", {

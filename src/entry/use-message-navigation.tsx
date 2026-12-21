@@ -287,8 +287,8 @@ export function useMessageNavigation(
       returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
   }, [modal]);
-  const abortRequest = useCallback((cause?: "offline") => {
-    external.current?.stop("paused", cause);
+  const abortRequest = useCallback((connection?: "offline") => {
+    external.current?.stop("paused", connection);
     external.current = null;
     current.current?.controller.abort();
     current.current = null;
@@ -378,12 +378,6 @@ export function useMessageNavigation(
     if (source && !directory.teams.some(({ id }) => id === source.teamId))
       revokeSaved(position, false);
   }, [directory, position, revokeSaved]);
-  // Positioning ends the navigation task, but the row may still be loading.
-  const positioned = position?.system;
-  useEffect(() => {
-    if (!online && positioned?.target.postId && !positioned.published)
-      positioned.stop("paused", "offline");
-  }, [online, positioned]);
   useEffect(() => {
     if (online || !current.current || modal?.kind === "access") return;
     if (current.current.kind === "reading") {

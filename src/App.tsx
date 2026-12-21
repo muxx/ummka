@@ -390,7 +390,6 @@ function EntryRoute({
           elapsed,
           workspacePost: pendingPost,
           visibleServer: address,
-          visibleUser: typeof launch === "object" ? launch.userId : undefined,
 
           blockingStartup: launch === "reading",
         });

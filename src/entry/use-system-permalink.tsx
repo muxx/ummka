@@ -112,7 +112,8 @@ type Routing = {
   waitToken: symbol;
   decide: (action: Decision) => void;
 };
-type PostWait = { token: symbol; expectedUserId?: string };
+type PostAccount = { expectedUserId?: string };
+type PostWait = PostAccount & { token: symbol };
 type State =
   | {
       kind: "switching";
@@ -125,7 +126,7 @@ type State =
       serverUrl?: string;
       memberships?: readonly MembershipReceipt[];
       offline?: boolean;
-      switched?: boolean;
+      recovery?: PostAccount;
     }
   | (RejectedLink & { id: string; close: () => void })
   | {
@@ -451,6 +452,7 @@ export function useSystemPermalink(
       gate.controller = controller;
       const { signal } = controller;
       let launchingExternal = false;
+      let recovery: PostAccount | undefined;
       try {
         if (gate.source) await lastSelection.current.catch(() => {});
         signal.throwIfAborted();
@@ -527,6 +529,7 @@ export function useSystemPermalink(
         const wait = waitToken
           ? { token: waitToken, expectedUserId: userId }
           : undefined;
+        recovery = wait;
         // A pending manual selection still owns the server picker. Only a
         // timed post for the open account can offer actions during this wait.
         if (!gate.source) {
@@ -564,6 +567,7 @@ export function useSystemPermalink(
           return;
         }
         if (selected !== target.serverUrl) {
+          recovery = undefined;
           setState({ kind: "switching", serverUrl: target.serverUrl });
           const selection = enqueueSelection(() => {
             signal.throwIfAborted();
@@ -718,7 +722,9 @@ export function useSystemPermalink(
                   memberships: [...gate.memberships.values()],
                 }),
                 offline: detail === "offline",
-                switched,
+                // An external retry can match a newer login. Notifications
+                // always retain their original recipient.
+                recovery: recovery && { expectedUserId: userId },
               });
           },
         };
@@ -741,6 +747,7 @@ export function useSystemPermalink(
           } else {
             setState({
               kind: launchingExternal ? "external" : "failed",
+              recovery,
               serverUrl: gate.route?.target.serverUrl,
             });
           }
@@ -981,17 +988,26 @@ export function useSystemPermalink(
     }
     if (!gate || gate.source || route?.target.serverUrl !== serverUrl) return;
     const decline = () => finish(gate, "dismissed");
-    if (!wait) {
-      if (
-        (active?.kind === "paused" || active?.kind === "failed") &&
-        !active.switched &&
-        isAccountPost(route, serverUrl, userId)
-      )
-        return { decline };
+    const account =
+      wait ??
+      (active?.kind === "paused" || active?.kind === "failed"
+        ? active.recovery
+        : undefined);
+    if (
+      !account ||
+      (account.expectedUserId !== undefined &&
+        account.expectedUserId !== userId)
+    )
       return;
+    if (!wait) return { decline };
+    if (active?.kind === "target") {
+      const { request } = active;
+      return {
+        token: wait.token,
+        decline,
+        pause: () => request.stop("paused", "offline"),
+      };
     }
-    if (wait.expectedUserId !== undefined && wait.expectedUserId !== userId)
-      return;
     function pauseSelection() {
       if (
         !gate ||
@@ -1002,25 +1018,23 @@ export function useSystemPermalink(
       )
         return;
       gate.controller?.abort();
-      setState({ kind: "paused", offline: true, serverUrl });
+      setState({ kind: "paused", offline: true, serverUrl, recovery: wait });
     }
     return {
       token: wait.token,
       decline,
-      pause: active?.kind === "switching" ? pauseSelection : undefined,
+      pause: pauseSelection,
     };
   }
   function notice(
     needsSignIn: boolean,
     {
       visibleServer,
-      visibleUser,
       blockingStartup,
       elapsed,
       workspacePost,
     }: {
       visibleServer?: string | null;
-      visibleUser?: string;
       blockingStartup?: boolean;
       elapsed?: symbol;
       workspacePost?: WorkspacePost;
@@ -1092,12 +1106,7 @@ export function useSystemPermalink(
     function currentPostMessage() {
       if (pending?.offline) return text.offlinePost;
       if (pending || slowPost) return text.slowPost;
-      if (
-        source ||
-        !isAccountPost(route, visibleServer, visibleUser) ||
-        (state && "switched" in state && state.switched)
-      )
-        return;
+      if (source || !workspacePost) return;
       if (state?.kind === "failed") return text.failedPost;
       if (state?.kind === "paused" && state.offline) return text.offlinePost;
     }
@@ -1188,8 +1197,8 @@ export function useSystemPermalink(
 
 function isAccountPost(
   route: Gate["route"] | undefined,
-  serverUrl?: string | null,
-  userId?: string,
+  serverUrl: string,
+  userId: string,
 ) {
   return (
     route?.status === "ready" &&
