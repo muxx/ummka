@@ -636,8 +636,13 @@ const Badge = memo(function Badge({
   blocked?: boolean;
   pending?: boolean;
 }) {
-  const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
-  const consumed = useRef(false);
+  const touch = useRef<{
+    x: number;
+    y: number;
+    timer: number;
+    ownsRoute: ReturnType<BadgeScope["captureRoute"]>;
+    consumed: boolean;
+  }>(undefined);
   const node = useRef<HTMLElement>(null);
   const [hintOpen, setHintOpen] = useState(false);
   const registerHint = useCallback((element: HTMLElement | null) => {
@@ -681,9 +686,17 @@ const Badge = memo(function Badge({
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
       : formatList(scope.language, visibleNames);
 
-  function clearHold() {
+  function clearHoldTimer() {
     window.clearTimeout(touch.current?.timer);
-    touch.current = undefined;
+  }
+  // The WebView can send contextmenu or click after pointerup cancels the timer.
+  function consumeTouch(anchor: HTMLElement) {
+    const press = touch.current;
+    if (!press) return true;
+    clearHoldTimer();
+    if (press.consumed || !press.ownsRoute(anchor)) return false;
+    press.consumed = true;
+    return true;
   }
   useEffect(() => () => window.clearTimeout(touch.current?.timer), []);
   useLayoutEffect(() => {
@@ -715,17 +728,17 @@ const Badge = memo(function Badge({
       });
   }
   function pointerDown(event: PointerEvent<HTMLElement>) {
-    clearHold();
-    consumed.current = false;
+    clearHoldTimer();
+    touch.current = undefined;
     if (event.pointerType !== "touch" || !event.isPrimary) return;
     const { clientX: x, clientY: y, currentTarget } = event;
-    const ownsPress = captureRoute();
     touch.current = {
       x,
       y,
+      ownsRoute: captureRoute(),
+      consumed: false,
       timer: window.setTimeout(() => {
-        consumed.current = true;
-        if (ownsPress(currentTarget)) openParticipants(currentTarget);
+        if (consumeTouch(currentTarget)) openParticipants(currentTarget);
       }, 350),
     };
   }
@@ -737,16 +750,20 @@ const Badge = memo(function Badge({
         press &&
         Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8
       )
-        clearHold();
+        clearHoldTimer();
     },
-    onPointerUp: clearHold,
-    onPointerCancel: clearHold,
+    onPointerUp: clearHoldTimer,
+    onPointerCancel: clearHoldTimer,
     onContextMenu(event: MouseEvent<HTMLElement>) {
       event.preventDefault();
-      if (!consumed.current) openParticipants(event.currentTarget);
+      if (consumeTouch(event.currentTarget))
+        openParticipants(event.currentTarget);
     },
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
-      if (event.shiftKey && event.key === "F10") {
+      if (
+        event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10")
+      ) {
         event.preventDefault();
         event.stopPropagation();
         openParticipants(event.currentTarget);
@@ -780,13 +797,17 @@ const Badge = memo(function Badge({
       aria-disabled={blocked || undefined}
       aria-busy={pending || undefined}
       onClick={(event) => {
-        if (!blocked && !consumed.current)
+        if (event.detail !== 0) {
+          const accepted = consumeTouch(event.currentTarget);
+          touch.current = undefined;
+          if (!accepted) return;
+        }
+        if (!blocked)
           scope.submitBadge(
             { post: postForAction(), surface, anchor: event.currentTarget },
             name,
             action,
           );
-        consumed.current = false;
       }}
     >
       {inside}

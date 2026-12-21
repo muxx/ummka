@@ -444,10 +444,17 @@ test("thread transitions leave neighboring channel controls idle and usable", as
   await screen.findByRole("dialog", { name: "Reaction participants" });
 });
 
-test.each(["reaction", "message"])(
-  "a %s press started before a thread transition cannot open a dialog afterwards",
-  async (target) => {
-    const { badge, other } = await mountNeighboringPosts();
+test.each([
+  ["message", "hold"],
+  ["reaction", "hold"],
+  ["reaction", "tap"],
+  ["reaction", "context menu"],
+  ["reaction", "cancel"],
+])(
+  "a %s press started before a thread transition ignores a stale %s",
+  async (target, gesture) => {
+    const { account, badge, other } = await mountNeighboringPosts();
+    account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
     const held = target === "reaction" ? badge : screen.getByText(root.message);
     const neighbor = other.closest("article");
     if (!neighbor) throw Error("Missing neighboring message");
@@ -461,18 +468,37 @@ test.each(["reaction", "message"])(
       fireEvent.pointerDown(held, touch);
       // Keyboard activation leaves the pending pointer gesture in place.
       fireEvent.click(opener, { detail: 0 });
-      await act(async () => vi.advanceTimersByTime(400));
+      const early = gesture === "tap" || gesture === "context menu";
+      await act(async () => vi.advanceTimersByTime(early ? 100 : 400));
       const pane = screen.getByRole("complementary", { name: "Thread" });
       expect(held.isConnected).toBe(true);
+      if (gesture === "context menu") fireEvent.contextMenu(held);
+      if (gesture === "cancel") {
+        fireEvent.pointerCancel(held, touch);
+      } else {
+        fireEvent.pointerUp(held, touch);
+        fireEvent.click(held, { detail: 1 });
+      }
+      await act(async () => vi.advanceTimersByTime(400));
       expect(
         screen.queryByRole("dialog", { name: "Message actions" }),
       ).toBeNull();
       expect(
         screen.queryByRole("dialog", { name: "Reaction participants" }),
       ).toBeNull();
-      fireEvent.pointerUp(held, touch);
-      fireEvent.click(held, { detail: 1 });
       expect(within(pane).getByText(secondRoot.message)).toBeTruthy();
+      expect(account.addOwnReaction).not.toHaveBeenCalled();
+      if (target === "message") return;
+      if (gesture === "cancel") {
+        badge.focus();
+        fireEvent.click(badge, { detail: 0 });
+      } else {
+        fireEvent.pointerDown(badge, touch);
+        fireEvent.pointerUp(badge, touch);
+        fireEvent.click(badge, { detail: 1 });
+      }
+      await act(async () => vi.advanceTimersByTime(0));
+      expect(account.addOwnReaction).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }
