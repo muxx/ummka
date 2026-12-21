@@ -119,9 +119,10 @@ internal fun Context.presentPush(
     }
     (queued ?: PendingPush(target, event.tag)).use { delivery ->
         val shortcut = if (allowPortrait && Build.VERSION.SDK_INT >= 30 && event.title != null) {
-            runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
+            val prepared = runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
+            if (!PushAccounts.registered(target.registration)) return
+            prepared
         } else null
-        if (!PushAccounts.registered(target.registration)) return
         val notification = card.build()
         val notify = { manager.notify(event.tag, 1, notification) }
         if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {

@@ -1,5 +1,6 @@
 package muxx.ummka
 
+import android.app.Instrumentation
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +15,7 @@ import muxx.ummka.push.Destination
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Unit, stage: (String) -> Unit) {
+internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault: (String) -> Unit, stage: (String) -> Unit) {
     val north = "a".repeat(64)
     val south = "b".repeat(64)
     val post = "p".repeat(26)
@@ -220,7 +221,15 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
             waitFor(1)
             val card = messages().single { it.notification.extras.getString("ummka.post") == slow }
             check(card.notification.shortcutId == id)
-            check(manager.getNotificationChannel("messages", id)?.importance == NotificationManager.IMPORTANCE_LOW)
+            val channel = manager.getNotificationChannel(card.notification.channelId, id)
+            check(channel?.id == quiet.id && channel.importance == NotificationManager.IMPORTANCE_LOW)
+            // Check the actual first post on the pinned API 36 emulator, before cancellation.
+            val dump = uiAutomation.executeShellCommand("dumpsys notification")
+            val ranked = android.os.ParcelFileDescriptor.AutoCloseInputStream(dump).bufferedReader().useLines { lines ->
+                lines.any { line -> line.contains("NotificationRecord(") &&
+                    line.contains("importance=${NotificationManager.IMPORTANCE_LOW} key=${card.key}: ") }
+            }
+            check(ranked)
             check(card.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
             check(sessions.pushCards(south, "") == slow)
             manager.cancel(card.tag, card.id)
