@@ -881,14 +881,18 @@ switch (ARGV[1]) {
                 Gio.SubprocessFlags.NONE,
               ).wait_check(null);
             key("ctrl+a");
-            layout("ru");
+            layout("de", "neo");
             try {
               const text = () =>
                 Atspi.Text.prototype.get_text.call(field, 0, -1);
+              // Right Alt maps physical V to Enter. The selection must survive
+              // Ctrl+Shift+Enter so the next command wraps the original caption.
+              key("ctrl+shift+108+55");
+              layout("ru");
               key("ctrl+56"); // Physical B, Cyrillic и.
               waitFor(
                 (n) => n === field && text() === "**Keep Caption**",
-                "bold text with the Russian layout",
+                "Russian bold on the intact selection after Neo 2 Enter",
               );
               key("ctrl+shift+55"); // Physical V, Cyrillic М.
               waitFor(

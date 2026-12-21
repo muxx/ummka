@@ -17,7 +17,10 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
             // WebKitGTK binds PasteAsPlainText to the translated uppercase V.
             // X11 and Wayland use the XKB position of KeyV (evdev KEY_V + 8).
             const KEY_V: u16 = 47 + 8;
-            let modifiers = gtk::accelerator_get_default_mod_mask() | ModifierType::MOD5_MASK;
+            // Layout layers can use Mod3 (Neo 2 navigation) or Mod5 (AltGr).
+            let modifiers = gtk::accelerator_get_default_mod_mask()
+                | ModifierType::MOD3_MASK
+                | ModifierType::MOD5_MASK;
             // Shift with Caps Lock can produce lowercase v on another key (Dvorak).
             if (event.hardware_keycode() != KEY_V && event.keyval() != constants::v)
                 || event.keyval() == constants::V
