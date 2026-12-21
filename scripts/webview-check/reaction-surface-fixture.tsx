@@ -111,6 +111,11 @@ if (params.has("profile")) {
     });
   }
 }
+const aliasProfiles = params.has("profile")
+  ? Object.fromEntries(
+      post.reactions.map(({ userId }) => [userId, fixtureProfile(userId)]),
+    )
+  : undefined;
 const continuation: LocalPost = {
   ...post,
   id: "f".repeat(26),
@@ -274,10 +279,7 @@ function Fixture() {
       remove: "allowed",
       uniqueLimit: 50,
     }),
-    participant: () =>
-      params.has("profile")
-        ? { name: "Fixture reader", username: "reader" }
-        : undefined,
+    aliasProfiles,
     profileDestination: {
       format: bot ? "full_name" : "username",
       directory: { status: "loading", value: null },

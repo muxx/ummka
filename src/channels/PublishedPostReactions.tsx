@@ -21,6 +21,7 @@ import { isMobile } from "../build-platform.ts";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
+import { teammateName } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   ComposerEmojiPicker,
@@ -47,15 +48,18 @@ import {
   useStandardEmojiLookup,
   useStandardEmojiLookupState,
 } from "./standard-emoji-lookup.ts";
+import { useCommittedCallback } from "./use-committed-callback.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
+  ReactionDisplay,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import "./published-post-reactions.css";
 
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
+type BadgeScope = Reactions["display"];
 type Post = Pick<
   LocalPost,
   "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
@@ -107,18 +111,42 @@ function useAcknowledgedReactions(
   }, [id, userId, reactions, activities, archived, add, remove]);
 }
 
+// Keep display order, grouping once per snapshot instead of scanning the post
+// for each badge. Equivalent snapshots produce identical primitive props.
+function participantKeys(rows: Post["reactions"]) {
+  const groups = new Map<string, Set<string>>();
+  for (const { emojiName, userId } of rows ?? empty) {
+    const group = groups.get(emojiName);
+    if (group) group.add(userId);
+    else groups.set(emojiName, new Set([userId]));
+  }
+  return new Map(
+    Array.from(groups, ([name, ids]) => [name, JSON.stringify([...ids])]),
+  );
+}
+
 function useReactionParticipants(
-  scope: Reactions,
-  post: Post,
+  scope: BadgeScope,
   {
+    postId,
+    channelId,
+    participantKey,
     name,
     open,
     viewingProfile = false,
-  }: { name: string | undefined; open: boolean; viewingProfile?: boolean },
+    reactions,
+  }: {
+    postId: string;
+    channelId: string;
+    participantKey: string | undefined;
+    name: string | undefined;
+    open: boolean;
+    viewingProfile?: boolean;
+    reactions?: Post["reactions"];
+  },
 ) {
   const { account, connectivity, loadParticipants, userId } = scope;
-  const { channelId, id: postId, reactions } = post;
-  const online = scope.getAccess(channelId)?.online === true;
+  const online = scope.online(channelId);
   const authors = authorsFor(account);
   const view = useMemo(
     () => ({ account, postId, open, pending: new Set<string>() }),
@@ -126,20 +154,23 @@ function useReactionParticipants(
   );
   const activeView = useRef<typeof view | null>(null);
   const ids = useMemo(
-    () => [
-      ...new Set(
-        (reactions ?? empty)
-          .filter((row) => row.emojiName === name)
-          .map((row) => row.userId),
-      ),
-    ],
-    [reactions, name],
+    (): string[] => (participantKey ? JSON.parse(participantKey) : []),
+    [participantKey],
   );
-  // Live reaction snapshots can replace the array without changing these participants.
-  const idsKey = useMemo(() => JSON.stringify([...ids].sort()), [ids]);
-  const lookupIds = useMemo((): string[] => JSON.parse(idsKey), [idsKey]);
+  const lookupIds = useMemo(() => [...ids].sort(), [ids]);
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
+  const { aliases } = scope;
+  const labelFormat = reactions ? undefined : scope.format;
+  const selectAliases = useMemo(
+    () =>
+      aliases.select(
+        lookupIds.filter((id) => !profiles.has(id)),
+        labelFormat,
+      ),
+    [aliases, lookupIds, profiles, labelFormat],
+  );
+  const fallback = useSyncExternalStore(aliases.subscribe, selectAliases);
   const query = useMemo(
     () => ({ channelId, name, connectivity, view, viewingProfile }),
     [channelId, name, connectivity, view, viewingProfile],
@@ -165,7 +196,8 @@ function useReactionParticipants(
     ): void => {
       if (activeView.current !== source) return;
       const loaded = authors.select(covered)();
-      const present = new Set((reactions ?? empty).map((row) => row.userId));
+      // The roster can switch emoji tabs. A badge only tracks its own group.
+      const present = new Set(reactions?.map((row) => row.userId) ?? ids);
       setUnresolved((current) => {
         const ids = new Set(
           current?.account === account && current.postId === postId
@@ -236,7 +268,23 @@ function useReactionParticipants(
     },
     person(id: string) {
       const observed = profiles.get(id);
-      return observed === null ? null : scope.participant(id, observed);
+      if (observed === null) return null;
+      const profile = observed ?? fallback.get(id);
+      const person = profile
+        ? {
+            name: teammateName(profile, scope.format),
+            username: profile.username,
+            profile,
+          }
+        : undefined;
+      return id === userId
+        ? {
+            name: scope.text.you,
+            username: person?.username,
+            initial: person?.name,
+            profile: person?.profile,
+          }
+        : person && { ...person, initial: person.name };
     },
   };
 }
@@ -335,8 +383,15 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const scope = useContext(TimelineReactions);
-  const access = scope?.toolbarAccess(post.channelId);
-  if (!scope || !access || !supportsReactions(post)) return null;
+  const access = scope?.access(post.channelId);
+  if (
+    !scope ||
+    !access ||
+    access.archived ||
+    (access.add !== "allowed" && access.remove !== "allowed") ||
+    !supportsReactions(post)
+  )
+    return null;
   return (
     <ReactionToolbar
       scope={scope.toolbar}
@@ -519,28 +574,33 @@ export function PostReactionPeopleAction({
   );
 }
 
-function Badge({
+const Badge = memo(function Badge({
   scope,
-  post,
+  postId,
+  channelId,
+  participantKey,
+  postForAction,
   name,
   count,
   own,
-  controls,
+  surface,
+  action,
+  blocked,
+  pending,
 }: {
-  scope: Reactions;
-  post: Post;
+  scope: BadgeScope;
+  postId: string;
+  channelId: string;
+  participantKey: string | undefined;
+  postForAction?: () => Post;
   name: string;
   count: number;
   own: boolean;
-  controls?: {
-    surface: PostSurface;
-    action: "add" | "remove";
-    interactive: boolean;
-    blocked: boolean;
-    pending: boolean;
-  };
+  surface?: PostSurface;
+  action?: "add" | "remove";
+  blocked?: boolean;
+  pending?: boolean;
 }) {
-  const { blocked, pending } = controls ?? {};
   const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
   const consumed = useRef(false);
   const node = useRef<HTMLElement>(null);
@@ -556,7 +616,10 @@ function Badge({
     };
   }, []);
   const current = useRef(scope.isCurrent);
-  const participants = useReactionParticipants(scope, post, {
+  const participants = useReactionParticipants(scope, {
+    postId,
+    channelId,
+    participantKey,
     name,
     open: hintOpen,
   });
@@ -610,11 +673,11 @@ function Badge({
   }, []);
 
   function openParticipants(anchor: HTMLElement) {
-    if (controls)
+    if (surface && postForAction)
       scope.open({
         kind: "participants",
-        post,
-        surface: controls.surface,
+        post: postForAction(),
+        surface,
         anchor,
         name,
       });
@@ -668,7 +731,7 @@ function Badge({
     "data-reaction-name": name,
     "aria-label": label,
     "data-tooltip": participantHint,
-    ...(controls && { ...handlers, "aria-keyshortcuts": "Shift+F10" }),
+    ...(surface && { ...handlers, "aria-keyshortcuts": "Shift+F10" }),
   };
   const inside = (
     <>
@@ -676,7 +739,7 @@ function Badge({
       <span>{count}</span>
     </>
   );
-  return controls?.interactive ? (
+  return surface && action && postForAction ? (
     <button
       {...badge}
       type="button"
@@ -686,9 +749,9 @@ function Badge({
       onClick={(event) => {
         if (!blocked && !consumed.current)
           scope.submitBadge(
-            { post, surface: controls.surface, anchor: event.currentTarget },
+            { post: postForAction(), surface, anchor: event.currentTarget },
             name,
-            controls.action,
+            action,
           );
         consumed.current = false;
       }}
@@ -700,26 +763,17 @@ function Badge({
       {inside}
     </span>
   );
-}
+});
 
 export function PublishedPostReactions({
   post,
   surface,
 }: Source | { post: Post; surface: "summary" }) {
   if (!supportsReactions(post)) return null;
-  // Empty posts still need the first local write and the palette opener.
-  if (surface !== "summary" && !post.reactions?.length) {
-    const activity = use(TimelineReactions);
-    if (
-      !activity?.badges(post.id)?.size &&
-      !activity?.operation(post.id) &&
-      activity?.overlay?.post.id !== post.id
-    )
-      return null;
-  }
-  const scope = use(PublishedReactions);
-  if (!scope) return null;
   if (surface === "summary") {
+    const scope = use(ReactionDisplay);
+    if (!scope) return null;
+    const keys = participantKeys(post.reactions);
     // Received snapshots contain only peers. Never overlay local writes or
     // attach post controls inside the button that opens the original.
     const badges = postReactionBadges(
@@ -730,30 +784,74 @@ export function PublishedPostReactions({
     return (
       <span className="post-reactions">
         {Array.from(badges, ([name, badge]) => (
-          <Badge key={name} name={name} {...badge} scope={scope} post={post} />
+          <Badge
+            key={name}
+            name={name}
+            {...badge}
+            scope={scope}
+            postId={post.id}
+            channelId={post.channelId}
+            participantKey={keys.get(name)}
+          />
         ))}
       </span>
     );
   }
-  return <ReactionDetails scope={scope} post={post} surface={surface} />;
+  const timeline = use(TimelineReactions);
+  if (!timeline) return null;
+  // Empty posts still need the first local write and the palette opener.
+  if (
+    !post.reactions?.length &&
+    !timeline.badges(post.id)?.size &&
+    !timeline.operation(post.id) &&
+    timeline.overlay?.post.id !== post.id
+  )
+    return null;
+  const scope = use(ReactionDisplay);
+  return (
+    scope && (
+      <ReactionDetails
+        scope={scope}
+        timeline={timeline}
+        post={post}
+        surface={surface}
+      />
+    )
+  );
 }
 
 function ReactionDetails({
   scope,
+  timeline,
   post,
   surface,
-}: Source & { scope: Reactions }) {
+}: Source & { scope: BadgeScope; timeline: Reactions["timeline"] }) {
   const paletteId = useId();
-  const access = scope.getAccess(post.channelId) ?? unavailableAccess;
-  const activities = scope.badges(post.id);
+  const access = timeline.access(post.channelId) ?? unavailableAccess;
+  const activities = timeline.badges(post.id);
   const { badges, rows } = useAcknowledgedReactions(
     scope.userId,
     post,
     access,
     activities,
   );
-  const shownPost = { ...post, reactions: rows };
-  const operation = scope.operation(post.id);
+  const { id, channelId, rootId, type, reactionObservation } = post;
+  const shownPost = useMemo<Post>(
+    () => ({
+      id,
+      channelId,
+      rootId,
+      type,
+      reactions: rows,
+      reactionObservation,
+    }),
+    [id, channelId, rootId, type, rows, reactionObservation],
+  );
+  // Writes reconcile against the latest committed observation even if no
+  // participants changed and React skipped the badge render.
+  const postForAction = useCommittedCallback(() => shownPost);
+  const keys = useMemo(() => participantKeys(rows), [rows]);
+  const operation = timeline.operation(post.id);
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(
     ({ pending, acknowledged }) => !pending && acknowledged?.recovery,
@@ -786,18 +884,23 @@ function ReactionDetails({
         ]
       : [];
   });
+  const overlay =
+    timeline.overlay?.post.id === post.id &&
+    timeline.overlay.surface === surface
+      ? timeline.overlay
+      : null;
+  const commands =
+    overlay || recovery || operation?.kind === "unconfirmed"
+      ? use(PublishedReactions)
+      : null;
   const status =
     operation?.kind === "unconfirmed"
-      ? surface === scope.statusSurface(post)
+      ? surface === commands?.statusSurface(post)
         ? operation
         : undefined
       : recovery;
   const showStatus =
     status && !access.archived && access[status.receipt.action] === "allowed";
-  const overlay =
-    scope.overlay?.post.id === post.id && scope.overlay.surface === surface
-      ? scope.overlay
-      : null;
   const paletteOpen =
     overlay?.kind === "palette" && overlay.anchor.id === paletteId;
   return (
@@ -811,15 +914,20 @@ function ReactionDetails({
               count={count}
               own={own}
               scope={scope}
-              post={shownPost}
-              controls={{
-                action,
-                pending,
-                surface,
-                interactive: !access.archived && access[action] === "allowed",
-                blocked:
-                  pending || Boolean(operation && operation.kind !== "pending"),
-              }}
+              postId={id}
+              channelId={channelId}
+              participantKey={keys.get(name)}
+              postForAction={postForAction}
+              surface={surface}
+              action={
+                !access.archived && access[action] === "allowed"
+                  ? action
+                  : undefined
+              }
+              pending={pending}
+              blocked={
+                pending || Boolean(operation && operation.kind !== "pending")
+              }
             />
           ))}
           {!access.archived && access.add === "allowed" && (
@@ -849,7 +957,7 @@ function ReactionDetails({
           )}
         </div>
       )}
-      {showStatus && (
+      {showStatus && commands && (
         <div
           className="post-reaction-status"
           data-confirmed={status.kind === "acknowledged" || undefined}
@@ -873,10 +981,12 @@ function ReactionDetails({
           <button
             type="button"
             aria-busy={status.reading || undefined}
-            aria-disabled={status.reading || !access.online || undefined}
+            aria-disabled={
+              status.reading || !scope.online(post.channelId) || undefined
+            }
             onClick={(event) => {
               if (!status.reading)
-                void scope.check({
+                void commands.check({
                   post,
                   surface,
                   anchor: event.currentTarget,
@@ -887,18 +997,19 @@ function ReactionDetails({
           </button>
         </div>
       )}
-      {overlay?.kind === "palette" && (
+      {overlay?.kind === "palette" && commands && (
         <ReactionPalette
-          scope={scope}
+          scope={commands}
           post={post}
           badges={badges}
           overlay={overlay}
         />
       )}
-      {overlay?.kind === "participants" && (
+      {overlay?.kind === "participants" && commands && (
         <ReactionPeople
-          scope={scope}
+          scope={commands}
           post={shownPost}
+          participantKeys={keys}
           badges={badges}
           overlay={overlay}
         />
@@ -1023,11 +1134,13 @@ function placeRoster(element: HTMLElement, badge: DOMRect) {
 function ReactionPeople({
   scope,
   post,
+  participantKeys,
   badges,
   overlay,
 }: {
   scope: Reactions;
   post: Post;
+  participantKeys: ReadonlyMap<string, string>;
   badges: ReturnType<typeof postReactionBadges>;
   overlay: Extract<NonNullable<Reactions["overlay"]>, { kind: "participants" }>;
 }) {
@@ -1051,7 +1164,11 @@ function ReactionPeople({
   const names = [...badges.keys()];
   const name = selected && badges.has(selected) ? selected : names[0];
   const authors = authorsFor(scope.account);
-  const { ids, person, showUnknown } = useReactionParticipants(scope, post, {
+  const { ids, person, showUnknown } = useReactionParticipants(scope.display, {
+    postId: post.id,
+    channelId: post.channelId,
+    reactions: post.reactions,
+    participantKey: name === undefined ? undefined : participantKeys.get(name),
     name,
     open: true,
     viewingProfile: Boolean(profile),

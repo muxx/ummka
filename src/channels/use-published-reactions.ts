@@ -22,7 +22,6 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
-import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import {
   checkSelectedReaction,
   submitSelectedPostReaction,
@@ -243,20 +242,73 @@ export const TimelineReactions = createContext<
   ReturnType<typeof usePublishedReactions>["timeline"] | null
 >(null);
 
-// The toolbar displays permissions. Commands still check live access at dispatch.
-function useToolbarAccess(
+export const ReactionDisplay = createContext<
+  ReturnType<typeof usePublishedReactions>["display"] | null
+>(null);
+
+type AliasProfiles = Readonly<Record<string, ChannelProfile>>;
+
+// Only username lookups can supply people missing from the account ID store.
+// Publish committed aliases without invalidating unrelated badges or toolbars.
+function reactionAliases(lifetime: AbortSignal) {
+  let profiles: AliasProfiles | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    publish(next: AliasProfiles | undefined) {
+      if (lifetime.aborted || profiles === next) return;
+      profiles = next;
+      for (const notify of listeners) notify();
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+    select(ids: readonly string[], labelFormat?: NameFormat) {
+      let seen: AliasProfiles | undefined;
+      let selected = new Map<string, ChannelProfile>();
+      return () => {
+        if (seen !== profiles) {
+          seen = profiles;
+          const changed = ids.some((id) => {
+            const previous = selected.get(id);
+            const next = profiles?.[id];
+            if (previous === next) return false;
+            // A saved lookup returns fresh objects. Badges show names only,
+            // while the open roster also needs avatars and profile metadata.
+            if (!labelFormat || !previous || !next) return true;
+            return (
+              teammateName(previous, labelFormat) !==
+              teammateName(next, labelFormat)
+            );
+          });
+          if (changed) {
+            selected = new Map();
+            for (const id of ids) {
+              const profile = profiles?.[id];
+              if (profile) selected.set(id, profile);
+            }
+          }
+        }
+        return selected;
+      };
+    },
+  };
+}
+
+// Display only. Commands still check live access at dispatch.
+function useTimelineAccess(
   channelId: string | undefined,
   getAccess: (id: string) => PostReactionAccess | undefined,
 ) {
   const access = channelId ? getAccess(channelId) : undefined;
   const { archived = true, add = "unknown", remove = "unknown" } = access ?? {};
-  return useMemo(
-    () =>
-      channelId && !archived && (add === "allowed" || remove === "allowed")
-        ? { channelId, add, remove }
-        : undefined,
+  const permissions = useMemo(
+    () => (channelId ? { channelId, archived, add, remove } : undefined),
     [channelId, archived, add, remove],
   );
+  return [permissions, access?.online === true] as const;
 }
 
 export function usePublishedReactions({
@@ -270,7 +322,7 @@ export function usePublishedReactions({
   channelId,
   inboxChannelId,
   getAccess,
-  participant,
+  aliasProfiles,
   profileDestination,
   sessionIssue,
 }: {
@@ -284,11 +336,7 @@ export function usePublishedReactions({
   channelId: string | undefined;
   inboxChannelId: string | undefined;
   getAccess(channelId: string): PostReactionAccess | undefined;
-  participant(
-    userId: string,
-  ):
-    | { name: string; username: string; profile?: ProfileAvatarIdentity }
-    | undefined;
+  aliasProfiles?: AliasProfiles;
   profileDestination: Omit<ReactionProfileDestination, "sessionIssue">;
   sessionIssue(issue: "session" | "unauthorized"): void;
 }) {
@@ -457,9 +505,11 @@ export function usePublishedReactions({
     };
   }, [account, watchedConfirmations]);
 
-  function isCurrent(anchor?: HTMLElement) {
-    return current.current === presentation && (!anchor || anchor.isConnected);
-  }
+  const isCurrent = useCallback(
+    (anchor?: HTMLElement) =>
+      current.current === presentation && (!anchor || anchor.isConnected),
+    [presentation],
+  );
   function owns(active: Owner) {
     return owner.current === active && !active.lifetime.signal.aborted;
   }
@@ -529,14 +579,17 @@ export function usePublishedReactions({
       }));
     }
   }
-  function open(
-    source:
-      | Omit<Overlay & { kind: "palette" }, "key">
-      | Omit<Overlay & { kind: "participants" }, "key">,
-  ) {
-    if (!isCurrent(source.anchor)) return;
-    setOverlay({ ...source, key: {}, presentation });
-  }
+  const open = useCallback(
+    (
+      source:
+        | Omit<Overlay & { kind: "palette" }, "key">
+        | Omit<Overlay & { kind: "participants" }, "key">,
+    ) => {
+      if (!isCurrent(source.anchor)) return;
+      setOverlay({ ...source, key: {}, presentation });
+    },
+    [isCurrent, presentation],
+  );
   function dismiss(key: object) {
     setOverlay((previous) => (previous?.key === key ? null : previous));
   }
@@ -921,7 +974,7 @@ export function usePublishedReactions({
     [account, connectivity, sessionIssue],
   );
 
-  const openFromToolbar = useCommittedCallback(open);
+  const submitFromBadge = useCommittedCallback(submitBadge);
   const submitFromToolbar = useCommittedCallback(submit);
   const toolbar = useMemo(
     () => ({
@@ -929,10 +982,10 @@ export function usePublishedReactions({
       userId,
       text,
       customEmojiId,
-      open: openFromToolbar,
+      open,
       submit: submitFromToolbar,
     }),
-    [account, userId, text, customEmojiId, openFromToolbar, submitFromToolbar],
+    [account, userId, text, customEmojiId, open, submitFromToolbar],
   );
 
   const visibleOverlay =
@@ -941,36 +994,87 @@ export function usePublishedReactions({
     getAccess(overlay.post.channelId)
       ? overlay
       : null;
-  const channelAccess = useToolbarAccess(channelId, getAccess);
-  const inboxAccess = useToolbarAccess(inboxChannelId, getAccess);
+  const [channelAccess, channelOnline] = useTimelineAccess(
+    channelId,
+    getAccess,
+  );
+  const [inboxAccess, inboxOnline] = useTimelineAccess(
+    inboxChannelId,
+    getAccess,
+  );
+  const aliases = useMemo(
+    () => reactionAliases(account.lifetime),
+    [account.lifetime],
+  );
+  useLayoutEffect(
+    () => aliases.publish(aliasProfiles),
+    [aliases, aliasProfiles],
+  );
+  const { format } = profileDestination;
+  const display = useMemo(
+    () => ({
+      account,
+      userId,
+      language,
+      text,
+      connectivity,
+      customEmojiId,
+      isCurrent,
+      open,
+      submitBadge: submitFromBadge,
+      online: (id: string) =>
+        id === channelId ? channelOnline : id === inboxChannelId && inboxOnline,
+      loadParticipants,
+      aliases,
+      format,
+    }),
+    [
+      account,
+      userId,
+      language,
+      text,
+      connectivity,
+      customEmojiId,
+      isCurrent,
+      open,
+      submitFromBadge,
+      channelId,
+      inboxChannelId,
+      channelOnline,
+      inboxOnline,
+      loadParticipants,
+      aliases,
+      format,
+    ],
+  );
   const timeline = useMemo(
     () => ({
       toolbar,
-      overlay: visibleOverlay,
-      operation: (postId: string) => operations.get(postId),
-      badges: (postId: string) =>
-        owner.current?.account === account ? badges.get(postId) : undefined,
-      toolbarAccess: (id: string) =>
+      access: (id: string) =>
         channelAccess?.channelId === id
           ? channelAccess
           : inboxAccess?.channelId === id
             ? inboxAccess
             : undefined,
+      overlay: visibleOverlay,
+      operation: (postId: string) => operations.get(postId),
+      badges: (postId: string) =>
+        owner.current?.account === account ? badges.get(postId) : undefined,
     }),
     [
       toolbar,
+      channelAccess,
+      inboxAccess,
       visibleOverlay,
       operations,
       account,
       badges,
-      channelAccess,
-      inboxAccess,
     ],
   );
   return {
     userId,
     timeline,
-    connectivity,
+    display,
     language,
     text,
     account,
@@ -988,31 +1092,12 @@ export function usePublishedReactions({
         ? "thread"
         : "channel";
     },
-    loadParticipants,
-    participant(id: string, observed?: ChannelProfile) {
-      const person = observed
-        ? {
-            name: teammateName(observed, profileDestination.format),
-            username: observed.username,
-            profile: observed,
-          }
-        : participant(id);
-      return id === userId
-        ? {
-            name: text.you,
-            username: person?.username,
-            initial: person?.name,
-            profile: person?.profile,
-          }
-        : person && { ...person, initial: person.name };
-    },
     notice: notice?.presentation === presentation ? notice : undefined,
     overlay: visibleOverlay,
     isCurrent,
     open,
     dismiss,
     submit,
-    submitBadge,
     check,
     customEmojiId,
   };

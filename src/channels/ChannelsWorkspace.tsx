@@ -3387,13 +3387,7 @@ export function ChannelsWorkspace({
         }
       );
     },
-    participant(id) {
-      const profile = profiles.byId.get(id);
-      const name = author(id)?.name;
-      return name && profile
-        ? { name, username: profile.username, profile }
-        : undefined;
-    },
+    aliasProfiles: authorNameFormat ? authorsByName.profiles : undefined,
     profileDestination,
     sessionIssue,
   });
