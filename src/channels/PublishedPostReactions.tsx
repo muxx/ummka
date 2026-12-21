@@ -650,7 +650,7 @@ const Badge = memo(function Badge({
       setHintOpen(false);
     };
   }, []);
-  const current = useRef(scope.isCurrent);
+  const { captureRoute } = scope;
   const participants = useReactionParticipants(scope, {
     postId,
     channelId,
@@ -687,14 +687,11 @@ const Badge = memo(function Badge({
   }
   useEffect(() => () => window.clearTimeout(touch.current?.timer), []);
   useLayoutEffect(() => {
-    current.current = scope.isCurrent;
-  }, [scope.isCurrent]);
-  useLayoutEffect(() => {
     const button = node.current;
     const row = button?.closest("article");
     return () => {
       if (!row || !button || document.activeElement !== button) return;
-      const ownsRow = current.current;
+      const ownsRow = captureRoute();
       requestAnimationFrame(() => {
         if (!ownsRow(row) || document.activeElement !== document.body) return;
         const action = [
@@ -705,7 +702,7 @@ const Badge = memo(function Badge({
         (action ?? row).focus({ preventScroll: true });
       });
     };
-  }, []);
+  }, [captureRoute]);
 
   function openParticipants(anchor: HTMLElement) {
     if (surface && postForAction)
@@ -722,12 +719,13 @@ const Badge = memo(function Badge({
     consumed.current = false;
     if (event.pointerType !== "touch" || !event.isPrimary) return;
     const { clientX: x, clientY: y, currentTarget } = event;
+    const ownsPress = captureRoute();
     touch.current = {
       x,
       y,
       timer: window.setTimeout(() => {
         consumed.current = true;
-        openParticipants(currentTarget);
+        if (ownsPress(currentTarget)) openParticipants(currentTarget);
       }, 350),
     };
   }

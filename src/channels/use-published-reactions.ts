@@ -648,7 +648,7 @@ export function usePublishedReactions({
   function say(message: string) {
     if (isCurrent()) presentation.feedback.current?.(message);
   }
-  const open = useCallback(
+  const open = useCommittedCallback(
     (
       source:
         | Omit<Overlay & { kind: "palette" }, "key">
@@ -657,7 +657,6 @@ export function usePublishedReactions({
       if (!isCurrent(source.anchor)) return;
       setOverlay({ ...source, key: {}, presentation });
     },
-    [isCurrent, presentation],
   );
   const dismiss = useCallback((key: object) => {
     setOverlay((previous) => (previous?.key === key ? null : previous));
@@ -1093,6 +1092,8 @@ export function usePublishedReactions({
     [aliases, aliasProfiles],
   );
   const { format } = profileDestination;
+  // Holds and delayed focus must still belong to the route where they began.
+  const captureRoute = useCommittedCallback(() => isCurrent);
   const display = useMemo(
     () => ({
       account,
@@ -1101,7 +1102,7 @@ export function usePublishedReactions({
       text,
       connectivity,
       customEmojiId,
-      isCurrent,
+      captureRoute,
       open,
       submitBadge: submitFromBadge,
       online: (id: string) =>
@@ -1117,7 +1118,7 @@ export function usePublishedReactions({
       text,
       connectivity,
       customEmojiId,
-      isCurrent,
+      captureRoute,
       open,
       submitFromBadge,
       channelId,
@@ -1148,7 +1149,7 @@ export function usePublishedReactions({
       timeline,
       display,
       language: display.language,
-      isCurrent: display.isCurrent,
+      isCurrent,
       getAccess: accessForChannel(channelDialog, inboxDialog),
       profileDestination: {
         format: display.format,
@@ -1176,6 +1177,7 @@ export function usePublishedReactions({
       recovery,
       presentation.feedback,
       visibleOverlay,
+      isCurrent,
       dismiss,
     ],
   );
