@@ -30,6 +30,7 @@ import type { TimelineAuthor } from "./TimelinePost.tsx";
 import {
   OwnPublishedPost,
   type PostSurface,
+  type TimelinePostRevision,
   timelinePostRevision,
 } from "./use-own-published-post.ts";
 
@@ -134,6 +135,11 @@ function eligibleMemberEvent(post: TimelineMessage) {
     : undefined;
 }
 
+export type TimelineDayPost = TimelinePostRevision & {
+  continuation: boolean;
+  eventGroup?: MemberEventGroup;
+};
+
 type Props = {
   notices?: readonly PrivateNotice[];
   surface?: PostSurface;
@@ -146,12 +152,7 @@ type Props = {
   eventJumpId?: string;
   unknownDate: string;
   separateEvents?: ReadonlySet<string | undefined>;
-  children: (
-    post: TimelineMessage,
-    continuation: boolean,
-    hasContinuation: boolean,
-    group?: MemberEventGroup,
-  ) => ReactNode;
+  children: (row: TimelineDayPost, hasContinuation: boolean) => ReactNode;
 };
 
 function separatesGroup(post: Pick<LocalPost, "fromWebhook" | "type">) {
@@ -292,14 +293,7 @@ export function TimelineDays({
     full: string;
     label: string;
     iso?: string;
-    rows: (
-      | {
-          post: TimelineMessage;
-          continuation: boolean;
-          group?: MemberEventGroup;
-        }
-      | { node: ReactNode }
-    )[];
+    rows: (TimelineDayPost | { node: ReactNode })[];
   };
   const days: Day[] = [];
   const occurrences = new Map<string, number>();
@@ -360,9 +354,9 @@ export function TimelineDays({
       calendar,
       valid,
     } = dayFor(post.createAt, messageDays[index]);
-    const revision = own && timelinePostRevision(post, own, surface);
-    const member = groupMember(revision?.body ?? post);
-    const reading = revision?.reading?.kind;
+    const revision = timelinePostRevision(post, own, surface);
+    const member = groupMember(revision.body);
+    const { placeholder } = revision;
     const first =
       separateEvents &&
       !separateEvents.has(post.id) &&
@@ -409,9 +403,9 @@ export function TimelineDays({
           for (const id of ids) if (!revealedIds.has(id)) newlyVisible.push(id);
         }
         currentDay.rows.push({
-          post,
+          ...revision,
           continuation: false,
-          group: {
+          eventGroup: {
             members: participants,
             expanded,
             reveal: remember,
@@ -423,11 +417,11 @@ export function TimelineDays({
       }
     }
     currentDay.rows.push({
-      post,
+      ...revision,
       continuation:
         !groupStarts?.has(post.id) &&
-        reading !== "deleted" &&
-        reading !== "unavailable" &&
+        placeholder !== "deleted" &&
+        placeholder !== "unavailable" &&
         continues(previous, member, author),
     });
     previous = valid ? member : undefined;
@@ -462,10 +456,8 @@ export function TimelineDays({
                 if ("node" in row) return row.node;
                 const next = rows[index + 1];
                 return children(
-                  row.post,
-                  row.continuation,
+                  row,
                   !!next && "continuation" in next && next.continuation,
-                  row.group,
                 );
               })}
             </div>

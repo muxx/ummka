@@ -70,7 +70,11 @@ import {
 } from "./reading-disclosure.ts";
 import { ThreadActions } from "./ThreadActions.tsx";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
-import { captureTimelineDayFocus, TimelineDays } from "./TimelineDays.tsx";
+import {
+  captureTimelineDayFocus,
+  type TimelineDayPost,
+  TimelineDays,
+} from "./TimelineDays.tsx";
 import {
   formatReplyCount,
   type TimelineAuthor,
@@ -125,7 +129,11 @@ import {
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
-import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import {
+  OwnPublishedPost,
+  retainPostRows,
+  timelinePostRevision,
+} from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
 import { useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
@@ -1524,19 +1532,16 @@ function ThreadContent({
           resolve,
         )
       : null;
-  function renderReply(
-    row: TimelineMessage,
-    continuation: boolean,
-    hasContinuation: boolean,
-  ) {
+  function renderReply(row: TimelineDayPost, hasContinuation: boolean) {
     return (
-      <div key={articleKey(row)} className="thread-reply">
-        {row.id === divider && <LiveUnreadDivider language={locale} thread />}
+      <div key={articleKey(row.post)} className="thread-reply">
+        {row.post.id === divider && (
+          <LiveUnreadDivider language={locale} thread />
+        )}
         <TimelinePost
-          post={row}
-          continuation={continuation}
+          {...row}
           hasContinuation={hasContinuation}
-          addressed={row.id === post.id}
+          addressed={row.post.id === post.id}
           focusable
           inThread
           threadInbox={Boolean(inboxWindow)}
@@ -1623,7 +1628,7 @@ function ThreadContent({
               {ownRoot?.kind === "deleted" ||
               ownRoot?.kind === "unavailable" ? (
                 <TimelinePost
-                  post={ownRoot.post}
+                  {...timelinePostRevision(ownRoot.post, own, "thread")}
                   inThread
                   threadInbox={Boolean(inboxWindow)}
                   locale={locale}
@@ -1650,7 +1655,7 @@ function ThreadContent({
                 <LiveUnreadDivider language={locale} thread />
               )}
               <TimelinePost
-                post={root}
+                {...timelinePostRevision(root, own, "thread")}
                 inThread
                 threadInbox={Boolean(inboxWindow)}
                 locale={locale}

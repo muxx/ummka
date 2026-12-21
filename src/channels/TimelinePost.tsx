@@ -65,8 +65,8 @@ import {
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
   OwnPublishedPost,
+  type TimelinePostRevision,
   timelinePostPresentation,
-  timelinePostRevision,
 } from "./use-own-published-post.ts";
 import "./grouped-posts.css";
 
@@ -345,20 +345,21 @@ function useEventGroup(next?: MemberEventGroup) {
 
 export const TimelinePost = memo(function TimelinePost({
   author,
+  body,
+  editing = false,
+  hasVerification = false,
+  placeholder,
   ...props
-}: TimelinePostProps) {
+}: TimelinePostProps & Partial<TimelinePostRevision>) {
   const { post: stored, locale, inThread, continuation, ownName } = props;
 
   const text = copy[locale];
   const clickToReply = useContext(DisplayPreferences)?.clickToReply;
   const eventGroup = useEventGroup(props.eventGroup);
   const actionScope = useContext(TimelineRowState);
-  const own = actionScope?.revisions ?? null;
   const surface = inThread ? "thread" : "channel";
-  const { body, reading, edit } = timelinePostRevision(stored, own, surface);
-  const editing = Boolean(edit);
   const post = useMemo(
-    () => timelinePostPresentation(stored, body, editing),
+    () => timelinePostPresentation(stored, body ?? stored, editing),
     [stored, body, editing],
   );
   const commands = actionScope?.cardCommands;
@@ -383,7 +384,6 @@ export const TimelinePost = memo(function TimelinePost({
     actionScope &&
       (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
   );
-  const placeholder = reading?.kind === "post" ? undefined : reading?.kind;
   const accountName = person?.name || (post.outgoing && ownName);
   const profile = person?.profile;
   const customAvatar = person?.avatar;
@@ -407,13 +407,11 @@ export const TimelinePost = memo(function TimelinePost({
         post={post}
         stored={stored}
         editing={editing}
-        hasVerification={
-          !stored.outgoing && !!own?.verifications.has(stored.id)
-        }
+        hasVerification={hasVerification}
         placeholder={placeholder}
         hasCards={
           !placeholder &&
-          !edit &&
+          !editing &&
           !post.outgoing &&
           (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
         }
