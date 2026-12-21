@@ -58,9 +58,26 @@ test.each(["channel", "thread"])(
     onTestFinished(() => {
       author.mockRestore();
     });
+    const joins = ["amy", "bob"].map((name, index) => ({
+      ...root,
+      id: name[0].repeat(26),
+      userId: String(index + 1).repeat(26),
+      type: "system_join_channel",
+      rootId: null,
+      messageSource: null,
+      createAt: 300 + index,
+      channelEvent: {
+        kind: "member" as const,
+        memberId: String(index + 1).repeat(26),
+        memberName: name,
+        actorName: name,
+      },
+      threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+    }));
     const account = mount(true, true, {
       directoryPermissions: ownPostRights,
       second: true,
+      additionalPosts: joins.reverse(),
     });
     account.editPublishedPostMessage.mockResolvedValue({
       ...localRoot(),
@@ -70,11 +87,16 @@ test.each(["channel", "thread"])(
       editAt: 300,
     });
     await screen.findByText(secondRoot.message);
-    const neighborRendered = () =>
+    const group = await screen.findByRole("article", { name: "System event" });
+    expect(group.textContent).toContain("@amy and @bob joined the channel.");
+    const rendered = (id: string) =>
       author.mock.calls.some(
-        ([post]) => post && "id" in post && post.id === secondRoot.id,
+        ([post]) => post && "id" in post && post.id === id,
       );
-    expect(neighborRendered()).toBe(true);
+    const groupId = group.dataset.postId;
+    if (!groupId) throw Error("Missing membership event");
+    expect(rendered(secondRoot.id)).toBe(true);
+    expect(rendered(groupId)).toBe(true);
     const original = await screen.findByText(root.message);
     if (surface === "thread") {
       fireEvent.click(
@@ -91,7 +113,8 @@ test.each(["channel", "thread"])(
       await invokeOwnAction(root.message, "Edit", pane);
       const field = await pane.findByRole("textbox", { name: "Edit message" });
       if (surface === "thread") expect(original.isConnected).toBe(true);
-      expect(neighborRendered()).toBe(false);
+      expect(rendered(secondRoot.id)).toBe(false);
+      expect(rendered(groupId)).toBe(false);
       fireEvent.change(field, { target: { value: "Saved edit" } });
       const form = field.closest("form");
       if (!form) throw Error("Missing inline editor");
@@ -105,7 +128,8 @@ test.each(["channel", "thread"])(
           surface === "thread" ? 2 : 1,
         );
       }
-      expect(neighborRendered()).toBe(false);
+      expect(rendered(secondRoot.id)).toBe(false);
+      expect(rendered(groupId)).toBe(false);
     }
   },
 );
