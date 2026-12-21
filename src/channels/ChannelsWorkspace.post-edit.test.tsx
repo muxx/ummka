@@ -1587,8 +1587,9 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   fireEvent.click(tools.getByRole("button", { name: "Preview" }));
   const preview = tools.getByRole("region", { name: "Message preview" });
   expect(preview.querySelector("strong")?.textContent).toBe("Selected");
-  fireEvent.keyDown(preview, { key: "Escape" });
+  fireEvent.keyDown(preview, { key: "Escape", code: "KeyZ" });
   expect(document.activeElement).toBe(changed);
+  expect(changed.value).toBe(marked);
   expect([
     changed.selectionStart,
     changed.selectionEnd,

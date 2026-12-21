@@ -881,10 +881,13 @@ switch (ARGV[1]) {
                 Gio.SubprocessFlags.NONE,
               ).wait_check(null);
             key("ctrl+a");
-            layout("de", "neo");
+            layout("de");
             try {
               const text = () =>
                 Atspi.Text.prototype.get_text.call(field, 0, -1);
+              // Ctrl+AltGr+B produces a quotation mark, not a bold command.
+              key("ctrl+108+56");
+              layout("de", "neo");
               // Right Alt maps physical V to Enter. The selection must survive
               // Ctrl+Shift+Enter so the next command wraps the original caption.
               key("ctrl+shift+108+55");

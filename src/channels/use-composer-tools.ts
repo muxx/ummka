@@ -416,6 +416,14 @@ export function useComposerTools({
       event.nativeEvent.keyCode === 229
     )
       return;
+    // Neo 2 produces Escape on physical Z. Close only the preview, even
+    // when the browser exposes the layout modifier as AltGraph.
+    if (preview && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      togglePreview();
+      return;
+    }
     const modifier = event.metaKey || event.ctrlKey;
     const key = shortcutKey(event.nativeEvent, "composer");
     // Option can turn V into a symbol on any key. If Cocoa sends a paste
@@ -477,11 +485,7 @@ export function useComposerTools({
     if (key === "p" && hasPreviewModifiers(event.nativeEvent)) {
       event.preventDefault();
       togglePreview();
-    } else if (preview && key === "escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      togglePreview();
-    } else if (preview && modifier && key === "enter") {
+    } else if (preview && modifier && event.key === "Enter") {
       event.preventDefault();
       if (!disabled && !event.repeat) submit();
     }

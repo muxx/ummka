@@ -551,7 +551,7 @@ test("format and preview return the source selection without saving or submittin
   expect(document.activeElement).toBe(preview);
   expect(message.hidden).toBe(true);
   expect(preview.querySelector("strong")?.textContent).toBe("🎉");
-  fireEvent.keyDown(preview, { key: "Escape" });
+  fireEvent.keyDown(preview, { key: "Escape", code: "KeyZ" });
   expect(document.activeElement).toBe(message);
   expect([message.selectionStart, message.selectionEnd]).toEqual(range);
   expect(message.value).toBe(marked);
