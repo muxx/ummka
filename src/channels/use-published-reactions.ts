@@ -246,6 +246,10 @@ export const ReactionDisplay = createContext<
   ReturnType<typeof usePublishedReactions>["display"] | null
 >(null);
 
+export const ReactionRecovery = createContext<
+  ReturnType<typeof usePublishedReactions>["recovery"] | null
+>(null);
+
 type AliasProfiles = Readonly<Record<string, ChannelProfile>>;
 
 // Only username lookups can supply people missing from the account ID store.
@@ -974,6 +978,19 @@ export function usePublishedReactions({
     [account, connectivity, sessionIssue],
   );
 
+  const checkReaction = useCommittedCallback(check);
+  const recovery = useMemo(
+    () => ({
+      check: checkReaction,
+      statusSurface(post: Post, origin: PostSurface): PostSurface {
+        return threadRootId === (post.rootId || post.id) &&
+          (preferThread || origin === "thread")
+          ? "thread"
+          : "channel";
+      },
+    }),
+    [checkReaction, threadRootId, preferThread],
+  );
   const submitFromBadge = useCommittedCallback(submitBadge);
   const submitFromToolbar = useCommittedCallback(submit);
   const toolbar = useMemo(
@@ -1073,23 +1090,13 @@ export function usePublishedReactions({
     profileDestination: { ...profileDestination, sessionIssue },
     operation: timeline.operation,
     badges: timeline.badges,
-    statusSurface(post: Post) {
-      const operation = operations.get(post.id);
-      return threadRootId === (post.rootId || post.id) &&
-        (preferThread ||
-          (operation &&
-            operation.kind !== "pending" &&
-            operation.surface === "thread"))
-        ? "thread"
-        : "channel";
-    },
+    recovery,
     notice: notice?.presentation === presentation ? notice : undefined,
     overlay: visibleOverlay,
     isCurrent,
     open,
     dismiss,
     submit,
-    check,
     customEmojiId,
   };
 }

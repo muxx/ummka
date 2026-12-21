@@ -16,6 +16,7 @@ import {
 import {
   PublishedReactions,
   ReactionDisplay,
+  ReactionRecovery,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 
@@ -152,7 +153,9 @@ export function TimelinePostProvider({
         <PostButtons value={buttons}>
           <TimelineReactions value={reactions?.timeline ?? null}>
             <ReactionDisplay value={reactions?.display ?? null}>
-              {children}
+              <ReactionRecovery value={reactions?.recovery ?? null}>
+                {children}
+              </ReactionRecovery>
             </ReactionDisplay>
           </TimelineReactions>
         </PostButtons>

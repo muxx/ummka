@@ -27,6 +27,7 @@ import {
   reply,
   replyNotification,
   root,
+  secondRoot,
   team,
 } from "./workspace-thread.test-utils.ts";
 import {
@@ -343,11 +344,28 @@ test("a mounted quick reaction follows connectivity without changing the post", 
 
 test("opening and closing a picker or participant list leaves other reaction panels idle", async () => {
   const renders = vi.spyOn(reactions, "usePublishedReactions");
-  mount(true, true, {
+  onTestFinished(() => {
+    renders.mockRestore();
+  });
+  const peer = fixtureReaction(secondRoot.id, "wave", foreign);
+  const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "eyes", foreign)],
-    second: true,
+    additionalPosts: [
+      { ...secondRoot, rootId: null, messageSource: null, reactions: [peer] },
+    ],
   });
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(
+    fixtureReaction(secondRoot.id, "wave"),
+  );
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Reaction wave, 1/ }),
+  );
+  const check = await screen.findByRole("button", { name: "Check" });
   const badge = await screen.findByRole("button", {
     name: /^Reaction eyes, 1/,
   });
@@ -356,7 +374,8 @@ test("opening and closing a picker or participant list leaves other reaction pan
   const opener = row.querySelector<HTMLButtonElement>(".post-reaction-palette");
   if (!opener) throw Error("Missing palette button");
   const initial = renders.mock.results.at(-1)?.value.timeline;
-  expect(initial).toBeDefined();
+  if (!initial) throw Error("Missing timeline");
+  const reads = vi.spyOn(initial, "badges");
   renders.mockClear();
   for (const name of ["Add reaction", "Reaction participants"]) {
     if (name === "Add reaction") fireEvent.click(opener);
@@ -368,7 +387,10 @@ test("opening and closing a picker or participant list leaves other reaction pan
   expect(renders).toHaveBeenCalled();
   for (const { value } of renders.mock.results)
     expect(value.timeline).toBe(initial);
-  renders.mockRestore();
+  expect(reads).toHaveBeenCalledWith(root.id);
+  expect(reads).not.toHaveBeenCalledWith(secondRoot.id);
+  expect(check.isConnected).toBe(true);
+  reads.mockRestore();
 });
 
 test("the palette opens both before the first reaction and after the last one disappears", async () => {

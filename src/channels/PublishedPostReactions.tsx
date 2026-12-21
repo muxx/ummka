@@ -54,6 +54,7 @@ import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
   ReactionDisplay,
+  ReactionRecovery,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -881,9 +882,10 @@ function ReactionDetails({
       : [];
   });
   const selected = use(PostReactionOverlay);
-  const commands =
-    selected || recovery || operation?.kind === "unconfirmed"
-      ? use(PublishedReactions)
+  const commands = selected ? use(PublishedReactions) : null;
+  const checks =
+    recovery || operation?.kind === "unconfirmed"
+      ? use(ReactionRecovery)
       : null;
   const overlay =
     selected && commands?.overlay?.key === selected.key
@@ -891,7 +893,7 @@ function ReactionDetails({
       : null;
   const status =
     operation?.kind === "unconfirmed"
-      ? surface === commands?.statusSurface(post)
+      ? surface === checks?.statusSurface(post, operation.surface)
         ? operation
         : undefined
       : recovery;
@@ -953,7 +955,7 @@ function ReactionDetails({
           )}
         </div>
       )}
-      {showStatus && commands && (
+      {showStatus && checks && (
         <div
           className="post-reaction-status"
           data-confirmed={status.kind === "acknowledged" || undefined}
@@ -982,7 +984,7 @@ function ReactionDetails({
             }
             onClick={(event) => {
               if (!status.reading)
-                void commands.check({
+                void checks.check({
                   post,
                   surface,
                   anchor: event.currentTarget,
