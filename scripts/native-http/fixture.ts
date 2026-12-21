@@ -222,6 +222,11 @@ export async function startFixture(
           .end(JSON.stringify(body));
       if (route.startsWith("posts/")) {
         const id = route.slice(6);
+        assert.notEqual(
+          id,
+          "f".repeat(26),
+          "Normal priority must skip portrait I/O",
+        );
         portraitPostId = id;
         if (id === "x".repeat(26)) {
           response.writeHead(403).end();

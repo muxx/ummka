@@ -50,7 +50,10 @@ open class PushService : FirebaseMessagingService() {
         ensureChannel(getSystemService(NotificationManager::class.java))
     }
 
-    override fun onMessageReceived(message: RemoteMessage) = presentPush(message.data, processing.get())
+    // A normal-priority broadcast can hold the next delivery until this
+    // callback returns. Never wait for optional artwork in that receiver.
+    override fun onMessageReceived(message: RemoteMessage) =
+        presentPush(message.data, processing.get(), message.priority == RemoteMessage.PRIORITY_HIGH)
 }
 
 private const val CHANNEL = "messages"
@@ -63,7 +66,9 @@ private fun Context.ensureChannel(manager: NotificationManager) {
     }
 }
 
-internal fun Context.presentPush(data: Map<String, String>, queued: PendingPush? = null) {
+internal fun Context.presentPush(
+    data: Map<String, String>, queued: PendingPush? = null, allowPortrait: Boolean = true
+) {
     val event = pushEvent(data) ?: return
     if (PushVisibility.visible || queued?.accepts(event.tag) == false) return
     if (Build.VERSION.SDK_INT >= 33 &&
@@ -113,7 +118,7 @@ internal fun Context.presentPush(data: Map<String, String>, queued: PendingPush?
         return
     }
     (queued ?: PendingPush(target, event.tag)).use { delivery ->
-        val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
+        val shortcut = if (allowPortrait && Build.VERSION.SDK_INT >= 30 && event.title != null) {
             runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
         } else null
         if (!PushAccounts.registered(target.registration)) return

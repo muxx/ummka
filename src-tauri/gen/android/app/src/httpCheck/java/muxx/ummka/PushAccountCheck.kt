@@ -159,6 +159,19 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         waitFor(0)
         val shortcuts = app.getSystemService(ShortcutManager::class.java)
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
+        stage("push-normal-priority")
+        val normal = "f".repeat(26)
+        val broadcast = Intent("com.google.android.c2dm.intent.RECEIVE")
+            .setClassName(app, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
+            .putExtra("google.priority", "high")
+            .putExtra("google.delivered_priority", "normal")
+        payload(south, normal).forEach { (key, value) -> broadcast.putExtra(key, value) }
+        app.sendBroadcast(broadcast)
+        waitFor(1)
+        val ordinary = messages().single().notification
+        check(ordinary.shortcutId == null && ordinary.extras.getString("ummka.post") == normal)
+        sessions.pushCards(south, normal)
+        waitFor(0)
         stage("push-read-pending")
         val read = "r".repeat(26)
         val service = object : PushService() {
@@ -166,6 +179,7 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         }
         fun enqueue(message: String): Intent {
             val intent = Intent("com.google.android.c2dm.intent.RECEIVE")
+            intent.putExtra("google.delivered_priority", "high")
             payload(south, message).forEach { (key, value) -> intent.putExtra(key, value) }
             check(!service.handleIntentOnMainThread(intent))
             return intent
