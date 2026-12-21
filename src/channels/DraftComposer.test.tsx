@@ -421,20 +421,26 @@ test("keeps Dvorak cut and copy, AltGr, IME and ordinary typing available", asyn
   expect(input.hidden).toBe(false);
 });
 
-test("plain paste leaves the clipboard to the system until keyup", async () => {
-  const { connection } = storage();
-  render(<DraftComposer {...inputs(connection)} online />);
-  const input = await field();
-  const getData = vi.fn(() => "original");
-  const clipboardData = { types: ["text/plain"], files: [], getData };
-  const shortcut = { key: "М", code: "KeyV", ctrlKey: true, shiftKey: true };
-  fireEvent.keyDown(input, shortcut);
-  expect(fireEvent.paste(input, { clipboardData })).toBe(true);
-  expect(getData).not.toHaveBeenCalled();
-  fireEvent.keyUp(input, shortcut);
-  fireEvent.paste(input, { clipboardData });
-  expect(getData).toHaveBeenCalledWith("text/plain");
-});
+test.each([
+  { key: "М", code: "KeyV", ctrlKey: true, shiftKey: true },
+  { key: "V", code: "KeyV", metaKey: true, shiftKey: true, altKey: true },
+  { key: "v", code: "Period", metaKey: true, shiftKey: true, altKey: true },
+])(
+  "plain paste leaves the clipboard to the system until keyup ($code, $key)",
+  async (shortcut) => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    const getData = vi.fn(() => "original");
+    const clipboardData = { types: ["text/plain"], files: [], getData };
+    fireEvent.keyDown(input, shortcut);
+    expect(fireEvent.paste(input, { clipboardData })).toBe(true);
+    expect(getData).not.toHaveBeenCalled();
+    fireEvent.keyUp(input, shortcut);
+    fireEvent.paste(input, { clipboardData });
+    expect(getData).toHaveBeenCalledWith("text/plain");
+  },
+);
 
 test("opens and closes preview across keyboard layouts", async () => {
   const { connection } = storage();

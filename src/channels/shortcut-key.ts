@@ -19,7 +19,7 @@ export function shortcutKey(
       return key;
     if (key === "c" && window.getSelection()?.isCollapsed === false) return key;
   }
-  if (event.shiftKey && !event.altKey && key === "v") return key;
+  if (event.shiftKey && key === "v") return key;
   if (key === "p" && hasPreviewModifiers(event)) return key;
   return event.code.slice(3).toLowerCase();
 }

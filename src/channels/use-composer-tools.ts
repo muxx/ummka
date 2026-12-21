@@ -413,14 +413,14 @@ export function useComposerTools({
       emoji ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229 ||
-      event.getModifierState("AltGraph")
+      event.nativeEvent.keyCode === 229
     )
       return;
     const modifier = event.metaKey || event.ctrlKey;
     const key = shortcutKey(event.nativeEvent, "composer");
-    plainPaste.current =
-      modifier && event.shiftKey && !event.altKey && key === "v";
+    // Cocoa can bind Paste and Match Style to Command+Option+Shift+V.
+    plainPaste.current = modifier && event.shiftKey && key === "v";
+    if (event.getModifierState("AltGraph")) return;
     const input = field.current;
     if (
       input &&
