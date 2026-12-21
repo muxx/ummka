@@ -3364,6 +3364,19 @@ export function ChannelsWorkspace({
     destination: profileDestination,
     dialog: setMentionDialog,
   };
+  const reactionParticipant = useCallback(
+    (id: string) => {
+      const person = author(id);
+      return person?.name
+        ? {
+            name: person.name,
+            username: person.profile.username,
+            profile: person.profile,
+          }
+        : undefined;
+    },
+    [author],
+  );
   const publishedReactions = usePublishedReactions({
     channelId: channel?.id,
     inboxChannelId: inboxRoom?.id,
@@ -3387,13 +3400,7 @@ export function ChannelsWorkspace({
         }
       );
     },
-    participant(id) {
-      const profile = profiles.byId.get(id);
-      const name = author(id)?.name;
-      return name && profile
-        ? { name, username: profile.username, profile }
-        : undefined;
-    },
+    participant: reactionParticipant,
     profileDestination,
     sessionIssue,
   });

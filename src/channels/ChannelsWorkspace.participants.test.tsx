@@ -205,6 +205,46 @@ test.each(["before", "after"] as const)(
   },
 );
 
+test("an open reaction hint follows profile changes without refetching on workspace updates", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  const person = channelProfile({
+    id: foreign,
+    username: "reactor",
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    Promise.resolve(ids.includes(foreign) ? [person] : []),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  openReactionHint(counter);
+  const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+  await waitFor(() => expect(tooltip?.textContent).toBe("reactor"));
+  account.setOnline(true);
+  const update = accountProfilesFor(account.lifetime).begin([foreign]);
+  act(() => {
+    update.publish(
+      [foreign],
+      () => ({ ...person, username: "renamed" }),
+      "exact",
+    );
+    update.stop();
+  });
+  await waitFor(() => expect(tooltip?.textContent).toBe("renamed"));
+  expect(tooltip?.hidden).toBe(false);
+  expect(
+    screen.getByRole("button", { name: "Reaction heart, 1: renamed" }),
+  ).toBe(counter);
+  expect(
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    ),
+  ).toHaveLength(1);
+});
+
 test("an unrelated live reaction preserves a failed profile lookup in the open hint", async () => {
   const heart = fixtureReaction(root.id, "heart", foreign);
   const account = mount(true, true, {

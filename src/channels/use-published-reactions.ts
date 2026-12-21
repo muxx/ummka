@@ -243,19 +243,22 @@ export const TimelineReactions = createContext<
   ReturnType<typeof usePublishedReactions>["timeline"] | null
 >(null);
 
-// The toolbar displays permissions. Commands still check live access at dispatch.
-function useToolbarAccess(
+// Display only. Commands still check live access at dispatch.
+function useTimelineAccess(
   channelId: string | undefined,
   getAccess: (id: string) => PostReactionAccess | undefined,
 ) {
   const access = channelId ? getAccess(channelId) : undefined;
-  const { archived = true, add = "unknown", remove = "unknown" } = access ?? {};
+  const {
+    online = false,
+    archived = true,
+    add = "unknown",
+    remove = "unknown",
+  } = access ?? {};
   return useMemo(
     () =>
-      channelId && !archived && (add === "allowed" || remove === "allowed")
-        ? { channelId, add, remove }
-        : undefined,
-    [channelId, archived, add, remove],
+      channelId ? { channelId, online, archived, add, remove } : undefined,
+    [channelId, online, archived, add, remove],
   );
 }
 
@@ -457,9 +460,11 @@ export function usePublishedReactions({
     };
   }, [account, watchedConfirmations]);
 
-  function isCurrent(anchor?: HTMLElement) {
-    return current.current === presentation && (!anchor || anchor.isConnected);
-  }
+  const isCurrent = useCallback(
+    (anchor?: HTMLElement) =>
+      current.current === presentation && (!anchor || anchor.isConnected),
+    [presentation],
+  );
   function owns(active: Owner) {
     return owner.current === active && !active.lifetime.signal.aborted;
   }
@@ -529,14 +534,17 @@ export function usePublishedReactions({
       }));
     }
   }
-  function open(
-    source:
-      | Omit<Overlay & { kind: "palette" }, "key">
-      | Omit<Overlay & { kind: "participants" }, "key">,
-  ) {
-    if (!isCurrent(source.anchor)) return;
-    setOverlay({ ...source, key: {}, presentation });
-  }
+  const open = useCallback(
+    (
+      source:
+        | Omit<Overlay & { kind: "palette" }, "key">
+        | Omit<Overlay & { kind: "participants" }, "key">,
+    ) => {
+      if (!isCurrent(source.anchor)) return;
+      setOverlay({ ...source, key: {}, presentation });
+    },
+    [isCurrent, presentation],
+  );
   function dismiss(key: object) {
     setOverlay((previous) => (previous?.key === key ? null : previous));
   }
@@ -921,7 +929,7 @@ export function usePublishedReactions({
     [account, connectivity, sessionIssue],
   );
 
-  const openFromToolbar = useCommittedCallback(open);
+  const submitFromBadge = useCommittedCallback(submitBadge);
   const submitFromToolbar = useCommittedCallback(submit);
   const toolbar = useMemo(
     () => ({
@@ -929,10 +937,10 @@ export function usePublishedReactions({
       userId,
       text,
       customEmojiId,
-      open: openFromToolbar,
+      open,
       submit: submitFromToolbar,
     }),
-    [account, userId, text, customEmojiId, openFromToolbar, submitFromToolbar],
+    [account, userId, text, customEmojiId, open, submitFromToolbar],
   );
 
   const visibleOverlay =
@@ -941,36 +949,76 @@ export function usePublishedReactions({
     getAccess(overlay.post.channelId)
       ? overlay
       : null;
-  const channelAccess = useToolbarAccess(channelId, getAccess);
-  const inboxAccess = useToolbarAccess(inboxChannelId, getAccess);
-  const timeline = useMemo(
+  const channelAccess = useTimelineAccess(channelId, getAccess);
+  const inboxAccess = useTimelineAccess(inboxChannelId, getAccess);
+  const { format } = profileDestination;
+  const display = useMemo(
     () => ({
-      toolbar,
-      overlay: visibleOverlay,
-      operation: (postId: string) => operations.get(postId),
-      badges: (postId: string) =>
-        owner.current?.account === account ? badges.get(postId) : undefined,
-      toolbarAccess: (id: string) =>
+      account,
+      userId,
+      language,
+      text,
+      connectivity,
+      customEmojiId,
+      isCurrent,
+      open,
+      submitBadge: submitFromBadge,
+      access: (id: string) =>
         channelAccess?.channelId === id
           ? channelAccess
           : inboxAccess?.channelId === id
             ? inboxAccess
             : undefined,
+      loadParticipants,
+      participant(id: string, observed?: ChannelProfile) {
+        const person = observed
+          ? {
+              name: teammateName(observed, format),
+              username: observed.username,
+              profile: observed,
+            }
+          : participant(id);
+        return id === userId
+          ? {
+              name: text.you,
+              username: person?.username,
+              initial: person?.name,
+              profile: person?.profile,
+            }
+          : person && { ...person, initial: person.name };
+      },
     }),
     [
-      toolbar,
-      visibleOverlay,
-      operations,
       account,
-      badges,
+      userId,
+      language,
+      text,
+      connectivity,
+      customEmojiId,
+      isCurrent,
+      open,
+      submitFromBadge,
       channelAccess,
       inboxAccess,
+      loadParticipants,
+      format,
+      participant,
     ],
+  );
+  const timeline = useMemo(
+    () => ({
+      toolbar,
+      display,
+      overlay: visibleOverlay,
+      operation: (postId: string) => operations.get(postId),
+      badges: (postId: string) =>
+        owner.current?.account === account ? badges.get(postId) : undefined,
+    }),
+    [toolbar, display, visibleOverlay, operations, account, badges],
   );
   return {
     userId,
     timeline,
-    connectivity,
     language,
     text,
     account,
@@ -988,31 +1036,12 @@ export function usePublishedReactions({
         ? "thread"
         : "channel";
     },
-    loadParticipants,
-    participant(id: string, observed?: ChannelProfile) {
-      const person = observed
-        ? {
-            name: teammateName(observed, profileDestination.format),
-            username: observed.username,
-            profile: observed,
-          }
-        : participant(id);
-      return id === userId
-        ? {
-            name: text.you,
-            username: person?.username,
-            initial: person?.name,
-            profile: person?.profile,
-          }
-        : person && { ...person, initial: person.name };
-    },
     notice: notice?.presentation === presentation ? notice : undefined,
     overlay: visibleOverlay,
     isCurrent,
     open,
     dismiss,
     submit,
-    submitBadge,
     check,
     customEmojiId,
   };
