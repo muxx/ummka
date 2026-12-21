@@ -36,6 +36,7 @@ import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
+import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import {
   restoreDisclosurePosition,
@@ -173,6 +174,7 @@ export type TimelineProps = {
 };
 
 type ScrollProps = {
+  ownsRoute?: () => boolean;
   channelId: string;
   timeZone?: string;
   label: string;
@@ -303,7 +305,10 @@ class TimelineScroller extends Component<ScrollProps> {
       focusedEdge.focus({ preventScroll: true });
     this.props.onAutoPage?.(direction, postId, "scroll");
   }
-  private readonly postTouch = createTimelinePostTouch(true);
+  private readonly postTouch = createTimelinePostTouch(
+    true,
+    () => this.props.ownsRoute,
+  );
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
   private observedContent = new Set<Element>();
@@ -1044,6 +1049,7 @@ export function ChannelTimeline({
       />
     );
   }
+  const ownsRoute = useContext(PostActionScope)?.ownsRoute;
   const own = useContext(OwnPublishedPost);
   const feed: readonly TimelineMessage[] =
     messages ?? [...(page?.posts ?? [])].reverse();
@@ -1167,6 +1173,7 @@ export function ChannelTimeline({
         </div>
       )}
       <TimelineScroller
+        ownsRoute={ownsRoute}
         ref={scroller}
         channelId={channelId}
         timeZone={time.timeZone}

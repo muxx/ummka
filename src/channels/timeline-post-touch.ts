@@ -80,7 +80,10 @@ function suppressReleaseClick() {
   );
 }
 
-export function createTimelinePostTouch(inChannel = false) {
+export function createTimelinePostTouch(
+  inChannel = false,
+  captureRoute?: () => (() => boolean) | undefined,
+) {
   let press: {
     hit: ReturnType<typeof hitPost>;
     touch: boolean;
@@ -89,6 +92,7 @@ export function createTimelinePostTouch(inChannel = false) {
     y: number;
     selected: boolean;
     blocked: boolean;
+    ownsRoute?: () => boolean;
     timer?: ReturnType<typeof setTimeout>;
   } | null = null;
   function cancel() {
@@ -103,6 +107,7 @@ export function createTimelinePostTouch(inChannel = false) {
       press.blocked ||
       press.selected ||
       press.hit.more ||
+      press.ownsRoute?.() === false ||
       !press.hit.row.isConnected
     )
       return;
@@ -139,6 +144,7 @@ export function createTimelinePostTouch(inChannel = false) {
         y: event.clientY,
         selected: selecting(),
         blocked: false,
+        ownsRoute: captureRoute?.(),
       };
       if (touch && hit && !hit.more && !press.selected)
         press.timer = setTimeout(showMenu, 200);
@@ -160,6 +166,7 @@ export function createTimelinePostTouch(inChannel = false) {
         event.currentTarget,
       );
       if (
+        press.ownsRoute?.() === false ||
         hit?.row !== press.hit?.row ||
         hit?.more !== press.hit?.more ||
         Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8
@@ -208,7 +215,13 @@ export function createTimelinePostTouch(inChannel = false) {
         event.preventDefault();
         event.stopPropagation();
       }
-      if (gesture?.blocked || gesture?.selected || selecting()) return;
+      if (
+        gesture?.blocked ||
+        gesture?.selected ||
+        gesture?.ownsRoute?.() === false ||
+        selecting()
+      )
+        return;
       if (hit.more) {
         hit.row.querySelector<HTMLButtonElement>(action)?.click();
       } else if (

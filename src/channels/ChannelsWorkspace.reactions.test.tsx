@@ -444,25 +444,40 @@ test("thread transitions leave neighboring channel controls idle and usable", as
   await screen.findByRole("dialog", { name: "Reaction participants" });
 });
 
-test("a reaction press started before a thread transition cannot open a dialog afterwards", async () => {
-  const { badge, other } = await mountNeighboringPosts();
-  mockPointerHit(() => badge);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
-    fireEvent.pointerDown(badge, touch);
-    fireEvent.click(other, { detail: 1 });
-    await act(async () => vi.advanceTimersByTime(400));
-    expect(screen.getByRole("complementary", { name: "Thread" })).toBeTruthy();
-    expect(badge.isConnected).toBe(true);
-    expect(
-      screen.queryByRole("dialog", { name: "Reaction participants" }),
-    ).toBeNull();
-    fireEvent.pointerUp(badge, touch);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+test.each(["reaction", "message"])(
+  "a %s press started before a thread transition cannot open a dialog afterwards",
+  async (target) => {
+    const { badge, other } = await mountNeighboringPosts();
+    const held = target === "reaction" ? badge : screen.getByText(root.message);
+    const neighbor = other.closest("article");
+    if (!neighbor) throw Error("Missing neighboring message");
+    const opener = within(neighbor).getByRole("button", {
+      name: /Open thread/,
+    });
+    mockPointerHit(() => held);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+      fireEvent.pointerDown(held, touch);
+      // Keyboard activation leaves the pending pointer gesture in place.
+      fireEvent.click(opener, { detail: 0 });
+      await act(async () => vi.advanceTimersByTime(400));
+      const pane = screen.getByRole("complementary", { name: "Thread" });
+      expect(held.isConnected).toBe(true);
+      expect(
+        screen.queryByRole("dialog", { name: "Message actions" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("dialog", { name: "Reaction participants" }),
+      ).toBeNull();
+      fireEvent.pointerUp(held, touch);
+      fireEvent.click(held, { detail: 1 });
+      expect(within(pane).getByText(secondRoot.message)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("two simultaneous writes update only the message whose reaction changed", async () => {
   const updates = observeReactionPanels();
