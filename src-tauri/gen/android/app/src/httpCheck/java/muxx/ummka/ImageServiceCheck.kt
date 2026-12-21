@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.DeadObjectException
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import java.io.DataInputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -139,5 +142,23 @@ internal fun checkImageWhileReadingPdf(context: Context, doc: PdfBinding, png: B
         }
     } finally {
         file.delete()
+    }
+}
+
+// No disconnect callback. The proxy still looks alive at the second dispatch.
+internal class DyingReader : IPdfReader.Stub() {
+    var calls = 0
+
+    override fun open(file: ParcelFileDescriptor, result: PdfOpenResult) = error("Unexpected PDF")
+
+    override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor, card: Boolean): String? {
+        val frame = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN).putInt(4).putInt(2).array()
+        if (++calls == 1) {
+            Os.write(output.fileDescriptor, frame, 0, frame.size)
+            return null
+        }
+        Os.lseek(file.fileDescriptor, 0, OsConstants.SEEK_END)
+        Os.write(output.fileDescriptor, frame, 0, 4)
+        throw DeadObjectException()
     }
 }

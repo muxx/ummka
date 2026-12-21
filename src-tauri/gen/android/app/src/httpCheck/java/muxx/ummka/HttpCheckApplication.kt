@@ -20,11 +20,23 @@ class HttpCheckApplication : UmmkaApplication() {
     @Volatile var readerBinds = 0
     @Volatile var readerReleases = 0
 
-    override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean =
-        super.bindService(service, connection, flags).also { if (it && connection is ReaderConnection) readerBinds++ }
+    @Volatile internal var nextReader: IPdfReader.Stub? = null
+    private var simulated: ServiceConnection? = null
+
+    override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+        if (connection !is ReaderConnection) return super.bindService(service, connection, flags)
+        val stub = nextReader
+        if (stub != null) {
+            nextReader = null
+            simulated = connection
+            connection.onServiceConnected(checkNotNull(service.component), stub)
+        } else if (!super.bindService(service, connection, flags)) return false
+        readerBinds++
+        return true
+    }
 
     override fun unbindService(connection: ServiceConnection) {
-        super.unbindService(connection)
+        if (connection === simulated) simulated = null else super.unbindService(connection)
         if (connection is ReaderConnection) readerReleases++
     }
 

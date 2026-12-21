@@ -74,9 +74,15 @@ class HttpCheckInstrumentation : Instrumentation() {
                 }
                 System.loadLibrary("pdfium")
                 val owner = app.applicationContext as HttpCheckApplication
+                // Two sessions, plus one fresh bind after the invalid file.
                 checkAttachmentQueue(app.cacheDir.absolutePath)
-                // One binding until the invalid image, then a fresh one for recovery.
-                check(owner.readerBinds == 2 && owner.readerReleases == 2) {
+                check(owner.readerBinds == 3 && owner.readerReleases == 3)
+                val dying = DyingReader()
+                owner.nextReader = dying
+                checkAttachmentQueue(app.cacheDir.absolutePath)
+                check(dying.calls == 2)
+                // The second gallery also replaces a dead Binder mid-frame.
+                check(owner.readerBinds == 7 && owner.readerReleases == 7) {
                     "Unexpected attachment bindings: ${owner.readerBinds} bound, ${owner.readerReleases} released"
                 }
                 checkWebpFrames(app.cacheDir.absolutePath)

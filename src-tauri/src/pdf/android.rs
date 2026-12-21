@@ -9,6 +9,7 @@ use jni::{
 use serde::Deserialize;
 use std::{
     fs::File,
+    io::Seek,
     os::fd::AsRawFd,
     sync::{Arc, Mutex, OnceLock, Weak},
 };
@@ -72,29 +73,49 @@ impl ImageReaders {
 pub(crate) struct ImageReader(Mutex<Option<Binding>>);
 
 impl ImageReader {
-    pub(crate) fn read(&self, file: File, width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
-        self.read_frame(file, width, height, || {})
-    }
-
-    pub(crate) fn read_frame(
+    pub(crate) fn read(
         &self,
         file: File,
         width: i32,
         height: i32,
-        before_eof: impl FnOnce(),
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u8>, PdfError> {
+        self.read_frame(file, width, height, cancel, || {})
+    }
+
+    pub(crate) fn read_frame(
+        &self,
+        mut file: File,
+        width: i32,
+        height: i32,
+        cancel: &tokio_util::sync::CancellationToken,
+        mut before_eof: impl FnMut(),
     ) -> Result<Vec<u8>, PdfError> {
         // Only the worker holding the decoder permit reaches Binder. A failed
         // read drops its connection, so the next file can start a fresh service.
         let mut slot = self.0.lock().unwrap();
-        let binding = match slot.take() {
+        let mut receive = |binding: &Binding, file: &File| {
+            raster::receive_image(width, height, |output| {
+                render_image(&binding.0, file, width, height, output.as_raw_fd(), false)?;
+                before_eof();
+                Ok(())
+            })
+        };
+        let reused = slot.is_some();
+        let mut binding = match slot.take() {
             Some(binding) => binding,
             None => Binding::images()?,
         };
-        let pixels = raster::receive_image(width, height, |output| {
-            render_image(&binding.0, &file, width, height, output.as_raw_fd(), false)?;
-            before_eof();
-            Ok(())
-        })?;
+        let mut result = receive(&binding, &file);
+        // A cached Binder can die before Android reports the disconnect.
+        // Discard any partial frame and retry once on a new pipe.
+        if reused && matches!(result, Err(PdfError::Closed)) && !cancel.is_cancelled() {
+            drop(binding);
+            file.rewind().map_err(|_| PdfError::Storage)?;
+            binding = Binding::images()?;
+            result = receive(&binding, &file);
+        }
+        let pixels = result?;
         *slot = Some(binding);
         Ok(pixels)
     }

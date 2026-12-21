@@ -311,20 +311,17 @@ pub(super) async fn representation<'a, R: Runtime>(
         #[cfg(target_os = "linux")]
         let resources = app.path().resource_dir().map_err(|_| ImageError::Storage)?;
         #[cfg(target_os = "android")]
-        let reader = owner.image_readers.acquire();
-        pdf::decode_image(cancel.clone(), move || {
+        let frame = decode_attachment(owner, file, width, height, cancel.clone());
+        #[cfg(not(target_os = "android"))]
+        let frame = pdf::decode_image(cancel.clone(), move || {
             #[cfg(target_os = "linux")]
             {
                 pdf::image_pixels(&resources, file, width, height)
             }
-            #[cfg(target_os = "android")]
-            {
-                reader.read(file, width, height)
-            }
-            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            #[cfg(not(target_os = "linux"))]
             pdf::image_pixels(file, width, height)
-        })
-        .await?
+        });
+        frame.await?
     } else {
         Vec::new()
     };
@@ -345,3 +342,21 @@ pub(super) async fn representation<'a, R: Runtime>(
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests;
+
+#[cfg(target_os = "android")]
+async fn decode_attachment(
+    owner: &super::exchange::Session,
+    file: std::fs::File,
+    width: i32,
+    height: i32,
+    cancel: CancellationToken,
+) -> Result<Vec<u8>, PdfError> {
+    let reader = owner.image_readers.acquire();
+    pdf::decode_image(cancel.clone(), move || {
+        reader.read(file, width, height, &cancel)
+    })
+    .await
+}
+
+#[cfg(all(target_os = "android", feature = "native-http-check"))]
+pub(crate) mod android_check;

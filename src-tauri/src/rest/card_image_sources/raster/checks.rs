@@ -59,9 +59,6 @@ fn sizes(frame: &CardImageRaster, source: (u32, u32), output: (u32, u32)) {
     assert_eq!(frame.rgba.len(), (output.0 * output.1 * 4) as usize);
 }
 
-#[cfg(target_os = "android")]
-mod attachment_queue;
-
 const THUMB: &[u8] =
     include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png");
 const PREVIEW: &[u8] =
@@ -74,10 +71,12 @@ async fn check_attachment_frames(directory: &Path, cancel: &CancellationToken) -
         let source = private_descriptor(directory, bytes)?;
         #[cfg(target_os = "android")]
         let reader = readers.acquire();
+        #[cfg(target_os = "android")]
+        let active = cancel.clone();
         let attachment = pdf::decode_image(cancel.clone(), move || {
             #[cfg(target_os = "android")]
             {
-                reader.read(source, 100, 100)
+                reader.read(source, 100, 100, &active)
             }
             #[cfg(not(target_os = "android"))]
             pdf::image_pixels(source, 100, 100)
@@ -575,4 +574,30 @@ pub fn run_card_raster<'local>(
         env.new_string(message).map(|text| text.into_raw())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(target_os = "android")]
+#[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
+pub fn check_attachment_queue<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _: jni::objects::JObject<'local>,
+    directory: jni::objects::JString<'local>,
+) {
+    env.with_env(|env| {
+        let directory = directory.try_to_string(env)?;
+        if let Err(error) = tauri::async_runtime::block_on(
+            crate::rest_ipc::image_pixels::android_check::check_queue(
+                |bytes| private_descriptor(Path::new(&directory), bytes),
+                THUMB,
+                PREVIEW,
+            ),
+        ) {
+            env.throw_new(
+                jni::jni_str!("java/lang/AssertionError"),
+                jni::strings::JNIString::from(error.to_string()),
+            )?;
+        }
+        Ok::<(), jni::errors::Error>(())
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
