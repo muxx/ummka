@@ -1,35 +1,20 @@
 //! Best-effort DM decoration on the Firebase worker. Never use a URL from a
 //! notification or a post, or pass the account credential through JNI.
 use super::{Account, CredentialStore, NativeHttp, SessionToken, Store, owner};
-use crate::{native_http::limited_body, rest::is_mattermost_id};
+use crate::{
+    models::{portrait_channel::PortraitChannel, portrait_post::PortraitPost},
+    native_http::limited_body,
+    rest::{MAX_POST_BYTES, is_mattermost_id, portrait_request},
+};
 use jni::{
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     jni_mangle, jni_sig, jni_str,
     objects::{JObject, JString, JValue},
 };
-use reqwest::{Method, Request, StatusCode};
-use serde::Deserialize;
+use reqwest::StatusCode;
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
-
-#[derive(Deserialize)]
-struct Post {
-    id: String,
-    user_id: String,
-    channel_id: String,
-    delete_at: i64,
-    r#type: String,
-    props: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct Channel {
-    id: String,
-    r#type: String,
-    name: String,
-    delete_at: i64,
-}
 
 struct Lookup {
     http: NativeHttp,
@@ -38,11 +23,8 @@ struct Lookup {
 }
 
 impl Lookup {
-    async fn get(&self, path: &str, limit: usize) -> Option<Vec<u8>> {
-        let url = format!("{}/api/v4/{path}", self.account.installation())
-            .parse()
-            .ok()?;
-        let mut request = Request::new(Method::GET, url);
+    async fn get(&self, operation: &str, id: &str, limit: usize) -> Option<Vec<u8>> {
+        let mut request = portrait_request(self.account.installation(), operation, id)?;
         self.token.authorize(&mut request);
         let mut response = self.http.send(request).await.ok()?;
         if response.status() != StatusCode::OK {
@@ -52,25 +34,26 @@ impl Lookup {
     }
 
     async fn direct_message(&self, id: &str) -> Option<(String, String)> {
-        let bytes = self.get(&format!("posts/{id}"), 256 * 1024).await?;
-        let post: Post = serde_json::from_slice(&bytes).ok()?;
+        let bytes = self.get("GetPost", id, MAX_POST_BYTES).await?;
+        let post: PortraitPost = serde_json::from_slice(&bytes).ok()?;
+        let props = post.props.as_object()?;
         let sender = post.user_id;
         let channel = post.channel_id;
         let me = self.account.user_id();
         if post.id != id
             || post.delete_at != 0
-            || !post.r#type.is_empty()
+            || !matches!(post.r#type.as_str(), "" | "me")
             || sender == me
             || !is_mattermost_id(&sender)
             || !is_mattermost_id(&channel)
             || ["from_webhook", "override_icon_url", "override_username"]
                 .iter()
-                .any(|key| post.props.contains_key(*key))
+                .any(|key| props.contains_key(*key))
         {
             return None;
         }
-        let bytes = self.get(&format!("channels/{channel}"), 128 * 1024).await?;
-        let dm: Channel = serde_json::from_slice(&bytes).ok()?;
+        let bytes = self.get("GetChannel", &channel, 128 * 1024).await?;
+        let dm: PortraitChannel = serde_json::from_slice(&bytes).ok()?;
         if dm.id != channel
             || dm.r#type != "D"
             || dm.delete_at != 0
@@ -87,8 +70,7 @@ impl Lookup {
             .await
             .ok()??;
         // A missing image must not make a verified DM lose its Android sound settings.
-        let path = format!("users/{sender}/image");
-        let image = timeout_at(deadline, self.get(&path, 512 * 1024))
+        let image = timeout_at(deadline, self.get("GetProfileImage", &sender, 512 * 1024))
             .await
             .ok()
             .flatten()

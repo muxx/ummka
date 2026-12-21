@@ -106,6 +106,7 @@ import { checkMobileFilePolicy } from "./mobile-file-policy.ts";
 import { checkNamedRoutes } from "./named-channel.ts";
 import { checkOwnChannelJoinRequests } from "./own-channel-join-request.ts";
 import { checkOwnProfileFields } from "./own-profile-fields.ts";
+import { checkPortrait } from "./portrait.ts";
 import { checkPostAcknowledgementRefusals } from "./post-acknowledgements.ts";
 import { checkPostAttributionPriority } from "./post-attribution-priority.ts";
 import {
@@ -1583,6 +1584,18 @@ await checkGroupLink(
 );
 console.log(
   `Mattermost ${version} opened a linked group reply in its addressed team and rejected a post from another channel.`,
+);
+await checkPortrait(
+  groupReader,
+  outsider,
+  reader.id,
+  user.id,
+  dmPost.id,
+  dm.id,
+  group,
+);
+console.log(
+  `Mattermost ${version} verified Android portrait fields, group exclusion and denied DM access.`,
 );
 await checkDirectConversationLink(
   groupReader,

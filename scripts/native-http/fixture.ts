@@ -7,6 +7,10 @@ import http2 from "node:http2";
 import https from "node:https";
 import type { Server, Socket } from "node:net";
 import { join } from "node:path";
+import {
+  portraitChannel,
+  portraitPost,
+} from "../contract/compatibility/portrait.ts";
 import { accountNotificationFixture } from "./account-notifications.ts";
 import { authPrefix, checkAuthVisits, handleAuth } from "./authentication.ts";
 import { eventFixture } from "./channel-events.ts";
@@ -223,22 +227,22 @@ export async function startFixture(
           response.writeHead(403).end();
           return;
         }
-        json({
-          id,
-          type: "",
-          delete_at: 0,
-          user_id: author,
-          channel_id: id === group ? group : dm,
-          props: id === "w".repeat(26) ? { from_webhook: "true" } : {},
-        });
+        const post = portraitPost(id, id === group ? group : dm, author);
+        if (id === "w".repeat(26)) post.props = { from_webhook: "true" };
+        if (holdPortrait) {
+          post.type = "me";
+          post.props = { attachment: "a".repeat(300 * 1024) };
+        }
+        json(post);
       } else if (route === "channels/" + dm || route === "channels/" + group) {
         const id = route.slice(9);
-        json({
-          id,
-          type: id === dm ? "D" : "G",
-          delete_at: 0,
-          name: "Abc01234567890123456789012__" + author,
-        });
+        json(
+          portraitChannel(
+            id,
+            "Abc01234567890123456789012__" + author,
+            id === dm ? "D" : "G",
+          ),
+        );
       } else {
         assert.equal(route, "users/" + author + "/image");
         // Hold the response until the client cancels its bounded read.

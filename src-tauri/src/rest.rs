@@ -25,7 +25,7 @@ pub(crate) mod viewer_file;
 
 // A direct post can carry up to 800,000 serialized property runes and an image
 // metadata map with the original URLs as keys. Keep the complete read bounded.
-const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 
 // Shared by windows and reconnects for the lifetime of the signed account.
 #[derive(Default)]
@@ -393,6 +393,23 @@ static OPERATIONS: LazyLock<Vec<Operation<'static>>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../contracts/mattermost/operations.json"))
         .expect("the verified Mattermost operation catalog must be valid")
 });
+
+#[cfg(target_os = "android")]
+pub(crate) fn portrait_request(base: &str, operation: &str, id: &str) -> Option<Request> {
+    let parameter = match operation {
+        "GetPost" => "{post_id}",
+        "GetChannel" => "{channel_id}",
+        "GetProfileImage" => "{user_id}",
+        _ => return None,
+    };
+    let op = OPERATIONS.iter().find(|op| op.id == operation)?;
+    let path = op.path.replace(parameter, id);
+    if !is_mattermost_id(id) || !op.allows(&reqwest::Method::GET, &path) {
+        return None;
+    }
+    let url = Url::parse(&format!("{base}{path}")).ok()?;
+    Some(Request::new(reqwest::Method::GET, url))
+}
 
 /// The same public operation is used before sign-in and by signed file checks.
 /// The caller controls authorization, cancellation and timeouts.
