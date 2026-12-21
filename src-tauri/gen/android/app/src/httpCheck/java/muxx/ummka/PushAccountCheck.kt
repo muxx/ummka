@@ -1,6 +1,8 @@
 package muxx.ummka
 
+import android.app.Notification
 import android.app.NotificationManager
+import android.content.pm.ShortcutManager
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -12,6 +14,10 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     val south = "b".repeat(64)
     val post = "p".repeat(26)
     val manager = app.getSystemService(NotificationManager::class.java)
+    // Android 16 can add its own group summary while a message becomes a conversation.
+    fun messages() = manager.activeNotifications.filterNot {
+        it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+    }
     fun send(id: String) = app.presentPush(buildMap {
         put("type", "message")
         put("event_id", "message_00000001")
@@ -24,10 +30,10 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     })
     fun waitFor(count: Int) {
         val deadline = SystemClock.elapsedRealtime() + 5000
-        while (manager.activeNotifications.size != count && SystemClock.elapsedRealtime() < deadline) {
+        while (messages().size != count && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(50)
         }
-        check(manager.activeNotifications.size == count)
+        check(messages().size == count)
     }
     vault("push:$port")
     check(PushAccounts.sync("stop"))
@@ -86,13 +92,34 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     send(south)
     waitFor(2)
     if (Build.VERSION.SDK_INT >= 28) {
-        val cards = manager.activeNotifications.map { it.notification }
+        val cards = messages().map { it.notification }
         check(cards.all { it.smallIcon.resId == R.drawable.ic_notification })
         check(cards.single { it.publicVersion != null }.publicVersion.smallIcon.resId == R.drawable.ic_notification)
     }
+    if (Build.VERSION.SDK_INT >= 30) {
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while ((messages().none { it.notification.shortcutId != null } ||
+                shortcuts.dynamicShortcuts.any { it.id.startsWith("ummka.dm.") }) &&
+            SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
+        val preview = messages().single { it.notification.publicVersion != null }.notification
+        val id = requireNotNull(preview.shortcutId)
+        check(preview.contentIntent != null && preview.extras.getString("ummka.registration") == south)
+        check(preview.extras.getString("ummka.post") == post)
+        check(preview.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        check(id.startsWith("ummka.dm.") && !id.contains(south))
+        check(preview.publicVersion.shortcutId == null && preview.publicVersion.getLargeIcon() == null)
+        check(preview.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("MessagingStyle") == true)
+        check(messages().single { it.notification.publicVersion == null }.notification.shortcutId == null)
+        check(shortcuts.dynamicShortcuts.none { it.id == id })
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        for (marker in listOf("g", "w", "x")) {
+            check(PushAccounts.portrait(south, marker.repeat(26), 3000) == null)
+        }
+    }
     stage("push-tags")
-    check(manager.activeNotifications.all { it.tag?.matches(Regex("push[.][0-9a-f]{64}")) == true })
-    check(manager.activeNotifications.map { it.notification.contentIntent }.distinct().size == 2)
+    check(messages().all { it.tag?.matches(Regex("push[.][0-9a-f]{64}")) == true })
+    check(messages().map { it.notification.contentIntent }.distinct().size == 2)
     stage("push-read")
     val sessions = SessionVault(application)
     check(sessions.pushCards(north, "") == post)
@@ -105,16 +132,26 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     waitFor(2)
     stage("push-commit")
     vault("interrupted:$port")
-    check(manager.activeNotifications.size == 2)
+    check(messages().size == 2)
     stage("push-prune")
     PushAccounts.prune(app)
     waitFor(1)
     check(sessions.pushCards(south, "") == post)
     stage("push-restore")
     vault("restore:$port")
+    if (Build.VERSION.SDK_INT >= 30) {
+        sessions.pushCards(south, post)
+        waitFor(0)
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id.startsWith("ummka.dm.") })
+    }
     stage("push-renew")
     check(PushAccounts.sync("renewed"))
     waitFor(0)
+    if (Build.VERSION.SDK_INT >= 30) {
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).none { it.id.startsWith("ummka.dm.") })
+    }
     check(!PushAccounts.registered(north) && !PushAccounts.registered(south))
     check(PushAccounts.registered("c".repeat(64)) && PushAccounts.registered("d".repeat(64)))
     check(PushAccounts.sync(""))

@@ -204,6 +204,54 @@ export async function startFixture(
   const tls = https.createServer(certs.trusted, (request, response) => {
     const path = request.url;
     observe("https", path);
+    if (path?.startsWith("/south/api/v4/")) {
+      assert.equal(request.headers.authorization, "Bearer south");
+      assert.equal(request.method, "GET");
+      const route = path.slice("/south/api/v4/".length);
+      const author = "v".repeat(26);
+      const dm = "j".repeat(26);
+      const group = "g".repeat(26);
+      const json = (body: object) =>
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify(body));
+      if (route.startsWith("posts/")) {
+        const id = route.slice(6);
+        if (id === "x".repeat(26)) {
+          response.writeHead(403).end();
+          return;
+        }
+        json({
+          id,
+          type: "",
+          delete_at: 0,
+          user_id: author,
+          channel_id: id === group ? group : dm,
+          props: id === "w".repeat(26) ? { from_webhook: "true" } : {},
+        });
+      } else if (route === "channels/" + dm || route === "channels/" + group) {
+        const id = route.slice(9);
+        json({
+          id,
+          type: id === dm ? "D" : "G",
+          delete_at: 0,
+          name: "Abc01234567890123456789012__" + author,
+        });
+      } else {
+        assert.equal(route, "users/" + author + "/image");
+        response
+          .writeHead(200, { "Content-Type": "image/png" })
+          .end(
+            readFileSync(
+              new URL(
+                "./fixtures/attachment-images/thumbnail.png",
+                import.meta.url,
+              ),
+            ),
+          );
+      }
+      return;
+    }
     if (path === "/push-check/held" || path === "/push-check/deleted") {
       const ready = path.endsWith("held")
         ? held

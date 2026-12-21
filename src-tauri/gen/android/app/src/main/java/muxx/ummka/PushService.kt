@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -23,6 +24,9 @@ class PushService : FirebaseMessagingService() {
 }
 
 private const val CHANNEL = "messages"
+
+// Serialize card replacement with local read/logout removal, never with network I/O.
+internal val pushCardLock = Any()
 
 private fun Context.ensureChannel(manager: NotificationManager) {
     if (Build.VERSION.SDK_INT >= 26) {
@@ -64,21 +68,30 @@ internal fun Context.presentPush(data: Map<String, String>) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
             .setPublicVersion(generic.build())
     }
+    val delivery = SystemClock.elapsedRealtimeNanos()
     if (target != null) {
         card.addExtras(android.os.Bundle().apply {
             putString("ummka.registration", target.registration)
             putString("ummka.post", target.post)
+            putLong("ummka.delivery", delivery)
         })
     }
-    val notification = card.setCategory(NotificationCompat.CATEGORY_MESSAGE)
+    card.setCategory(NotificationCompat.CATEGORY_MESSAGE)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setDefaults(NotificationCompat.DEFAULT_ALL)
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
         .setContentIntent(tap)
-        .build()
-    manager.notify(event.tag, 1, notification)
-    // Logout may have raced the binder call.
-    if (target != null && !PushAccounts.registered(target.registration)) manager.cancel(event.tag, 1)
+    // Never hold the alert behind profile I/O. Only decorate this delivery,
+    // even if the same post arrives again while the first lookup is running.
+    synchronized(pushCardLock) { manager.notify(event.tag, 1, card.build()) }
+    if (target == null) return
+    if (!PushAccounts.registered(target.registration)) {
+        manager.cancel(event.tag, 1)
+        return
+    }
+    if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
+        runCatching { PushPortraitJob.enqueue(this, delivery) }
+    }
 }
