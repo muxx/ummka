@@ -9,6 +9,7 @@ import {
 } from "react";
 import { PostActionScope } from "./post-action-scope.ts";
 import { postValues, usePostValue } from "./post-values.ts";
+import { useCommittedCallback } from "./use-committed-callback.ts";
 import {
   OwnPublishedPost,
   type PostSurface,
@@ -105,8 +106,11 @@ export function TimelinePostProvider({
   const verifications = own?.verifications;
   const [panels] = useState(activeTool<Panel>);
   const [menus] = useState(activeTool<HTMLButtonElement>);
-  const { userId, cardCommands, account, online, open, save, text, anchor } =
-    value;
+  const { userId, cardCommands, account, online, text, anchor } = value;
+  // Only direct button events follow the current route. An open menu
+  // keeps the original scope for deferred commands and focus restoration.
+  const open = useCommittedCallback(value.open);
+  const save = useCommittedCallback(value.save);
   const writes = reactions?.writes;
   const overlay = reactions?.overlay;
   const owner = overlay && panelOwner(overlay.surface, overlay.post.id);

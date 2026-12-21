@@ -1576,6 +1576,7 @@ function ThreadContent({
         }
       >
         <ThreadFeed
+          ownsRoute={menu?.ownsRoute}
           ref={feedRef}
           reader={reader}
           online={online}
@@ -2059,6 +2060,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  ownsRoute?: () => boolean;
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
@@ -2166,7 +2168,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   };
   private readonly frame = createRef<HTMLDivElement>();
-  private readonly postTouch = createTimelinePostTouch();
+  private readonly postTouch = createTimelinePostTouch(
+    false,
+    () => this.props.ownsRoute,
+  );
   private readonly scrollInput = createTimelineScrollInput(
     () => this.markUserScroll(),
     (pane, input) =>

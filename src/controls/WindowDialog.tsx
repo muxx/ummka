@@ -8,6 +8,7 @@ import {
 } from "react";
 import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
+import { firesTouchEvents } from "./button-activation.ts";
 import "./action-button.css";
 import "./window-dialog.css";
 import "./window-form.css";
@@ -192,12 +193,8 @@ export function WindowDialog({
         if (!legacyInput) return;
         // A compatibility mouse sequence must not turn a canceled tap into
         // a new press. When available the browser identifies real mice.
-        const { sourceCapabilities } =
-          event.nativeEvent as globalThis.MouseEvent & {
-            sourceCapabilities?: { firesTouchEvents: boolean } | null;
-          };
         if (
-          sourceCapabilities?.firesTouchEvents ??
+          firesTouchEvents(event.nativeEvent) ??
           event.timeStamp - lastTouch.current < 500
         )
           return;
