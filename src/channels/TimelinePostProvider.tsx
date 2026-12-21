@@ -10,10 +10,7 @@ import {
 import { PostActionScope } from "./post-action-scope.ts";
 import { postValues, usePostValue } from "./post-values.ts";
 import { useCommittedCallback } from "./use-committed-callback.ts";
-import {
-  OwnPublishedPost,
-  type PostSurface,
-} from "./use-own-published-post.ts";
+import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
   ReactionDisplay,
@@ -23,11 +20,6 @@ import {
 } from "./use-published-reactions.ts";
 
 type Actions = NonNullable<ContextType<typeof PostActionScope>>;
-type Revisions = Pick<
-  NonNullable<ContextType<typeof OwnPublishedPost>>,
-  "inlineEdit" | "readings" | "verifications"
->;
-
 type Panel = { key: object; paletteId?: string };
 
 function panelOwner(surface: PostSurface, postId: string) {
@@ -80,7 +72,6 @@ export function PostReactionPanel({
 export const TimelineRowState = createContext<{
   userId: string;
   cardCommands: Actions["cardCommands"];
-  revisions: Revisions | null;
   reactions?: Panels;
 } | null>(null);
 
@@ -99,11 +90,7 @@ export function TimelinePostProvider({
   value: Actions;
   children: ReactNode;
 }) {
-  const own = useContext(OwnPublishedPost);
   const reactions = useContext(PublishedReactions);
-  const inlineEdit = own?.inlineEdit ?? null;
-  const readings = own?.readings;
-  const verifications = own?.verifications;
   const [panels] = useState(activeTool<Panel>);
   const [menus] = useState(activeTool<HTMLButtonElement>);
   const { userId, cardCommands, account, online, text, anchor } = value;
@@ -126,13 +113,9 @@ export function TimelinePostProvider({
     () => ({
       userId,
       cardCommands,
-      revisions:
-        readings && verifications
-          ? { inlineEdit, readings, verifications }
-          : null,
       reactions: writes ? { dialogs: panels, writes } : undefined,
     }),
-    [userId, cardCommands, inlineEdit, readings, verifications, panels, writes],
+    [userId, cardCommands, panels, writes],
   );
   const buttons = useMemo(
     () => ({ account, online, open, save, text, menus }),

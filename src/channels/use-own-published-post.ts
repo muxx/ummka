@@ -1164,7 +1164,7 @@ export function timelinePostRevision(
   stored: TimelineMessage,
   own: Pick<
     ReturnType<typeof useOwnPublishedPost>,
-    "inlineEdit" | "readings"
+    "inlineEdit" | "readings" | "verifications"
   > | null,
   surface: PostSurface,
 ) {
@@ -1179,8 +1179,18 @@ export function timelinePostRevision(
     reading.post.updateAt >= stored.updateAt
       ? reading.post
       : stored);
-  return { body, reading, edit };
+  // Spread these values into the memoized row. Passing the maps or a new
+  // revision object would update every message when a single edit changes.
+  return {
+    post: stored,
+    body,
+    editing: Boolean(edit),
+    placeholder: reading?.kind === "post" ? undefined : reading?.kind,
+    hasVerification: !stored.outgoing && !!own?.verifications.has(stored.id),
+  };
 }
+
+export type TimelinePostRevision = ReturnType<typeof timelinePostRevision>;
 
 // Grouping needs only the revision. Merge independently observed metadata
 // once per displayed revision, keeping mentions frozen during inline editing.

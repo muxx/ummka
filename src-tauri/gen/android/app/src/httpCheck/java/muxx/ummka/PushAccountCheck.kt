@@ -1,33 +1,46 @@
 package muxx.ummka
 
+import android.app.Instrumentation
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutManager
+import androidx.core.content.pm.ShortcutInfoCompat
+import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.SystemClock
+import muxx.ummka.push.Destination
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Unit, stage: (String) -> Unit) {
+internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault: (String) -> Unit, stage: (String) -> Unit) {
     val north = "a".repeat(64)
     val south = "b".repeat(64)
     val post = "p".repeat(26)
     val manager = app.getSystemService(NotificationManager::class.java)
-    fun send(id: String) = app.presentPush(buildMap {
+    // Android 16 can add its own group summary while a message becomes a conversation.
+    fun messages() = manager.activeNotifications.filterNot {
+        it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+    }
+    fun payload(id: String, message: String) = buildMap {
         put("type", "message")
         put("event_id", "message_00000001")
         put("registration_id", id)
-        put("post_id", post)
+        put("post_id", message)
         if (id == south) {
             put("preview_title", "Anna")
             put("preview_body", "See you at ten?")
         }
-    })
+    }
+    fun send(id: String, message: String = post) = app.presentPush(payload(id, message))
     fun waitFor(count: Int) {
         val deadline = SystemClock.elapsedRealtime() + 5000
-        while (manager.activeNotifications.size != count && SystemClock.elapsedRealtime() < deadline) {
+        while (messages().size != count && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(50)
         }
-        check(manager.activeNotifications.size == count)
+        check(messages().size == count)
     }
     vault("push:$port")
     check(PushAccounts.sync("stop"))
@@ -86,13 +99,44 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     send(south)
     waitFor(2)
     if (Build.VERSION.SDK_INT >= 28) {
-        val cards = manager.activeNotifications.map { it.notification }
+        val cards = messages().map { it.notification }
         check(cards.all { it.smallIcon.resId == R.drawable.ic_notification })
         check(cards.single { it.publicVersion != null }.publicVersion.smallIcon.resId == R.drawable.ic_notification)
     }
+    if (Build.VERSION.SDK_INT >= 30) {
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        val preview = messages().single { it.notification.publicVersion != null }.notification
+        val id = requireNotNull(preview.shortcutId)
+        check(preview.contentIntent != null && preview.extras.getString("ummka.registration") == south)
+        check(preview.extras.getString("ummka.post") == post)
+        check(preview.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        check(id.startsWith("ummka.dm.") && !id.contains(south))
+        check(preview.publicVersion.shortcutId == null && preview.publicVersion.getLargeIcon() == null)
+        check(preview.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("MessagingStyle") == true)
+        check(messages().single { it.notification.publicVersion == null }.notification.shortcutId == null)
+        check(shortcuts.dynamicShortcuts.none { it.id == id })
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        stage("push-unavailable-store")
+        SQLiteDatabase.openDatabase(SessionVault(application).databasePath(), null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            val version = db.version
+            try {
+                db.version = version + 1
+                check(!PushAccounts.registered(south) && !PushAccounts.retired(south))
+                PushAccounts.prune(app)
+            } finally {
+                db.version = version
+            }
+        }
+        check(PushAccounts.registered(south) && messages().size == 2)
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        stage("push-portrait-fallback")
+        for (marker in listOf("g", "w", "x")) {
+            check(PushAccounts.portrait(south, marker.repeat(26), 3000) == null)
+        }
+    }
     stage("push-tags")
-    check(manager.activeNotifications.all { it.tag?.matches(Regex("push[.][0-9a-f]{64}")) == true })
-    check(manager.activeNotifications.map { it.notification.contentIntent }.distinct().size == 2)
+    check(messages().all { it.tag?.matches(Regex("push[.][0-9a-f]{64}")) == true })
+    check(messages().map { it.notification.contentIntent }.distinct().size == 2)
     stage("push-read")
     val sessions = SessionVault(application)
     check(sessions.pushCards(north, "") == post)
@@ -105,16 +149,138 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     waitFor(2)
     stage("push-commit")
     vault("interrupted:$port")
-    check(manager.activeNotifications.size == 2)
+    check(messages().size == 2)
     stage("push-prune")
     PushAccounts.prune(app)
     waitFor(1)
     check(sessions.pushCards(south, "") == post)
     stage("push-restore")
     vault("restore:$port")
+    if (Build.VERSION.SDK_INT >= 30) {
+        sessions.pushCards(south, post)
+        waitFor(0)
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
+        stage("push-normal-priority")
+        val normal = "f".repeat(26)
+        val broadcast = Intent("com.google.android.c2dm.intent.RECEIVE")
+            .setClassName(app, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
+            .putExtra("google.priority", "high")
+            .putExtra("google.delivered_priority", "normal")
+        payload(south, normal).forEach { (key, value) -> broadcast.putExtra(key, value) }
+        app.sendBroadcast(broadcast)
+        waitFor(1)
+        val ordinary = messages().single().notification
+        check(ordinary.shortcutId == null && ordinary.extras.getString("ummka.post") == normal)
+        sessions.pushCards(south, normal)
+        waitFor(0)
+        val unrelated = "m".repeat(26)
+        send(south, unrelated)
+        waitFor(1)
+        val fallback = messages().single().notification
+        check(fallback.shortcutId == null && fallback.getLargeIcon() == null)
+        check(fallback.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
+        sessions.pushCards(south, unrelated)
+        waitFor(0)
+        stage("push-read-pending")
+        val read = "r".repeat(26)
+        val service = object : PushService() {
+            init { attachBaseContext(app) }
+        }
+        fun enqueue(message: String): Intent {
+            val intent = Intent("com.google.android.c2dm.intent.RECEIVE")
+            intent.putExtra("google.delivered_priority", "high")
+            payload(south, message).forEach { (key, value) -> intent.putExtra(key, value) }
+            check(!service.handleIntentOnMainThread(intent))
+            return intent
+        }
+        val first = enqueue(read)
+        val delayed = PushAccounts.worker.submit { service.handleIntent(first) }
+        vault("held:$port")
+        val second = "s".repeat(26)
+        val queued = enqueue(second)
+        val slow = "t".repeat(26)
+        val later = enqueue(slow)
+        val covered = "$read,$second"
+        sessions.pushCards(north, covered)
+        check(messages().isEmpty())
+        check(sessions.pushCards(south, "").split(',').toSet() == setOf(read, second, slow))
+        check(sessions.pushCards(south, covered) == slow)
+        vault("release:$port")
+        delayed.get(5, TimeUnit.SECONDS)
+        PushAccounts.worker.submit { service.handleIntent(queued) }.get(5, TimeUnit.SECONDS)
+        check(messages().isEmpty() && sessions.pushCards(south, "") == slow)
+        // Changing a conversation channel can reclassify its existing notifications.
+        // Exercise that policy after completing the original pair's read and tag checks.
+        stage("push-quiet-conversation")
+        val quiet = NotificationChannel("quiet", "Quiet", NotificationManager.IMPORTANCE_LOW)
+        quiet.setConversationId("messages", id)
+        manager.createNotificationChannel(quiet)
+        try {
+            PushAccounts.worker.submit { service.handleIntent(later) }.get(7, TimeUnit.SECONDS)
+            waitFor(1)
+            val card = messages().single { it.notification.extras.getString("ummka.post") == slow }
+            check(card.notification.shortcutId == id)
+            val channel = manager.getNotificationChannel(card.notification.channelId, id)
+            check(channel?.id == quiet.id && channel.importance == NotificationManager.IMPORTANCE_LOW)
+            // Check the actual first post on the pinned API 36 emulator, before cancellation.
+            val dump = uiAutomation.executeShellCommand("dumpsys notification")
+            val ranked = android.os.ParcelFileDescriptor.AutoCloseInputStream(dump).bufferedReader().useLines { lines ->
+                lines.any { line -> line.contains("NotificationRecord(") &&
+                    line.contains("importance=${NotificationManager.IMPORTANCE_LOW} key=${card.key}: ") }
+            }
+            check(ranked)
+            check(card.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
+            check(sessions.pushCards(south, "") == slow)
+            manager.cancel(card.tag, card.id)
+            waitFor(0)
+        } finally {
+            manager.deleteNotificationChannel("quiet")
+        }
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        // A signed removal must not wait behind shortcut publication.
+        val shortcut = ShortcutInfoCompat.Builder(app, id).setShortLabel("Anna")
+            .setIntent(pushOpenIntent(app).setAction("tap")).build()
+        val notified = AtomicBoolean()
+        PendingPush(Destination(south, read), "blocked").use { delivery ->
+            val worker = Thread { PushConversations.publish(app, shortcut, delivery) { notified.set(true) } }
+            synchronized(PushConversations) {
+                worker.start()
+                val deadline = SystemClock.elapsedRealtime() + 3000
+                while (worker.state != Thread.State.BLOCKED && SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(10)
+                }
+                check(worker.state == Thread.State.BLOCKED)
+                check(PushAccounts.worker.submit<String> { sessions.pushCards(south, read) }
+                    .get(3, TimeUnit.SECONDS).isEmpty())
+            }
+            worker.join(3000)
+            check(!worker.isAlive && !notified.get())
+            check(shortcuts.dynamicShortcuts.none { it.id == id })
+        }
+        stage("push-enqueued")
+        // Simulate notify returning before either tag is visible in the platform snapshot.
+        val submitted = mutableSetOf<String>()
+        val newer = "n".repeat(26)
+        for ((key, message) in listOf("earlier" to read, "later" to newer)) {
+            PendingPush(Destination(south, message), key).use { pending ->
+                pending.publish { submitted.add(key) }
+            }
+        }
+        fun snapshot(remove: String, active: Map<String, String> = emptyMap()) =
+            PendingPush.reconcile(south, remove, active) { submitted.remove(it) }
+        check(snapshot("").split(',').toSet() == setOf(read, newer))
+        check(snapshot(read) == newer && submitted == setOf("later"))
+        check(snapshot("", mapOf("later" to newer)) == newer)
+        check(snapshot("").isEmpty())
+    }
     stage("push-renew")
     check(PushAccounts.sync("renewed"))
     waitFor(0)
+    if (Build.VERSION.SDK_INT >= 30) {
+        val shortcuts = app.getSystemService(ShortcutManager::class.java)
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).none { it.id.startsWith("ummka.dm.") })
+    }
     check(!PushAccounts.registered(north) && !PushAccounts.registered(south))
     check(PushAccounts.registered("c".repeat(64)) && PushAccounts.registered("d".repeat(64)))
     check(PushAccounts.sync(""))

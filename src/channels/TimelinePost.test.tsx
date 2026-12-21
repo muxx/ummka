@@ -361,13 +361,14 @@ test("an own edit keeps its presented body and uses the newer confirmed channel 
   };
   const own = {
     inlineEdit: null,
+    verifications: new Map(),
     readings: new Map([[post.id, { kind: "post" as const, post: edit }]]),
   };
   const revision = timelinePostRevision(stored, own, "thread");
   const presented = timelinePostPresentation(
     stored,
     revision.body,
-    Boolean(revision.edit),
+    revision.editing,
   );
   expect(presented.editAt).toBe(edit.editAt);
   expect(presented).toHaveProperty("channelMentions", {});

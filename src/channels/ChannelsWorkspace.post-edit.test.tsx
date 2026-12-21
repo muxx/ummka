@@ -23,6 +23,7 @@ import { isAndroid, isMobile } from "../build-platform.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import * as updateClient from "../updates/client";
+import * as authors from "./PostAuthor.tsx";
 import {
   observeTimelineOffset,
   setTimelineScrollTop,
@@ -49,6 +50,89 @@ import {
   ownPostRights,
   readyEditFiles,
 } from "./workspace-thread-actions.test-utils.tsx";
+
+test.each(["channel", "thread"])(
+  "an inline edit in the %s skips author work for an unrelated message",
+  async (surface) => {
+    const author = vi.spyOn(authors, "postAuthor");
+    onTestFinished(() => {
+      author.mockRestore();
+    });
+    const joins = ["amy", "bob"].map((name, index) => ({
+      ...root,
+      id: name[0].repeat(26),
+      userId: String(index + 1).repeat(26),
+      type: "system_join_channel",
+      rootId: null,
+      messageSource: null,
+      createAt: 300 + index,
+      channelEvent: {
+        kind: "member" as const,
+        memberId: String(index + 1).repeat(26),
+        memberName: name,
+        actorName: name,
+      },
+      threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+    }));
+    const account = mount(true, true, {
+      directoryPermissions: ownPostRights,
+      second: true,
+      additionalPosts: joins.reverse(),
+    });
+    account.editPublishedPostMessage.mockResolvedValue({
+      ...localRoot(),
+      kind: "save",
+      message: "Saved edit",
+      updateAt: 300,
+      editAt: 300,
+    });
+    await screen.findByText(secondRoot.message);
+    const group = await screen.findByRole("article", { name: "System event" });
+    expect(group.textContent).toContain("@amy and @bob joined the channel.");
+    const rendered = (id: string) =>
+      author.mock.calls.some(
+        ([post]) => post && "id" in post && post.id === id,
+      );
+    const groupId = group.dataset.postId;
+    if (!groupId) throw Error("Missing membership event");
+    expect(rendered(secondRoot.id)).toBe(true);
+    expect(rendered(groupId)).toBe(true);
+    const original = await screen.findByText(root.message);
+    if (surface === "thread") {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    }
+    const pane =
+      surface === "thread"
+        ? within(await screen.findByRole("complementary", { name: "Thread" }))
+        : screen;
+    await pane.findByText(root.message);
+    author.mockClear();
+    for (const action of ["Cancel", "Save"]) {
+      await invokeOwnAction(root.message, "Edit", pane);
+      const field = await pane.findByRole("textbox", { name: "Edit message" });
+      if (surface === "thread") expect(original.isConnected).toBe(true);
+      expect(rendered(secondRoot.id)).toBe(false);
+      expect(rendered(groupId)).toBe(false);
+      fireEvent.change(field, { target: { value: "Saved edit" } });
+      const form = field.closest("form");
+      if (!form) throw Error("Missing inline editor");
+      if (action === "Cancel") {
+        fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+        await pane.findByText(root.message);
+      } else {
+        fireEvent.submit(form);
+        await pane.findByText("Saved edit");
+        expect(screen.getAllByText("Saved edit")).toHaveLength(
+          surface === "thread" ? 2 : 1,
+        );
+      }
+      expect(rendered(secondRoot.id)).toBe(false);
+      expect(rendered(groupId)).toBe(false);
+    }
+  },
+);
 
 test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
   vi.stubGlobal(

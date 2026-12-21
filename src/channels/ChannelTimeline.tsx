@@ -1221,17 +1221,18 @@ export function ChannelTimeline({
           author={author}
           unknownDate={text.unknownDate}
         >
-          {(post, continuation, hasContinuation, group) => (
-            <Fragment key={articleKey(post)}>
-              {page?.gapsBefore?.includes(post.id) && gapMarker(post.id)}
-              {post.id === marker && <LiveUnreadDivider language={locale} />}
+          {(row, hasContinuation) => (
+            <Fragment key={articleKey(row.post)}>
+              {page?.gapsBefore?.includes(row.post.id) &&
+                gapMarker(row.post.id)}
+              {row.post.id === marker && (
+                <LiveUnreadDivider language={locale} />
+              )}
               <TimelinePost
-                post={post}
-                eventGroup={group}
-                continuation={continuation}
+                {...row}
                 hasContinuation={hasContinuation}
                 addressed={
-                  !address?.threadContext && address?.anchorId === post.id
+                  !address?.threadContext && address?.anchorId === row.post.id
                 }
                 focusable
                 locale={locale}
@@ -1241,7 +1242,7 @@ export function ChannelTimeline({
                 menuDate={time}
                 ownName={ownName}
                 onOpenThread={onOpenThread}
-                expanded={openThreadPostId === post.id}
+                expanded={openThreadPostId === row.post.id}
                 collapsedThreads={collapsedThreads}
               />
             </Fragment>

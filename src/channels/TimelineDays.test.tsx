@@ -51,7 +51,7 @@ function timeline(
       unknownDate="Unknown date"
       {...options}
     >
-      {(row, continuation, hasContinuation) => (
+      {({ post: row, continuation }, hasContinuation) => (
         <article
           key={row.id}
           data-continuation={continuation || undefined}

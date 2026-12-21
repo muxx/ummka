@@ -22,14 +22,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object PushAccounts {
     external fun sync(token: String, stopped: AtomicBoolean = AtomicBoolean()): Boolean
     external fun registered(registration: String): Boolean
+    external fun portrait(registration: String, post: String, budgetMs: Long): PushPortrait?
+    external fun registrations(): String?
     external fun open(registration: String, post: String)
-    private external fun retired(registration: String): Boolean
+    external fun retired(registration: String): Boolean
 
     val worker = Executors.newSingleThreadExecutor()
 
     // A previous process may have committed logout or token rotation and died
     // before Android removed the preview. Never remove unrelated notifications.
     fun prune(context: Context) {
+        if (Build.VERSION.SDK_INT >= 30) PushConversations.prune(context)
         val manager = context.getSystemService(NotificationManager::class.java)
         for (card in manager.activeNotifications) {
             val tag = card.tag ?: continue
