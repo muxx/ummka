@@ -418,6 +418,18 @@ function reactionAliases(lifetime: AbortSignal) {
   };
 }
 
+function accessForChannel<T extends { channelId: string }>(
+  channel: T | undefined,
+  inbox: T | undefined,
+) {
+  return (id: string) =>
+    channel?.channelId === id
+      ? channel
+      : inbox?.channelId === id
+        ? inbox
+        : undefined;
+}
+
 // Display only. Commands still check live access at dispatch.
 function useTimelineAccess(
   channelId: string | undefined,
@@ -429,7 +441,16 @@ function useTimelineAccess(
     () => (channelId ? { channelId, archived, add, remove } : undefined),
     [channelId, archived, add, remove],
   );
-  return [permissions, access?.online === true] as const;
+  const online = access?.online;
+  const uniqueLimit = access?.uniqueLimit;
+  const dialogAccess = useMemo(
+    () =>
+      permissions && online !== undefined
+        ? { ...permissions, online, uniqueLimit }
+        : undefined,
+    [permissions, online, uniqueLimit],
+  );
+  return [permissions, online === true, dialogAccess] as const;
 }
 
 export function usePublishedReactions({
@@ -638,9 +659,9 @@ export function usePublishedReactions({
     },
     [isCurrent, presentation],
   );
-  function dismiss(key: object) {
+  const dismiss = useCallback((key: object) => {
     setOverlay((previous) => (previous?.key === key ? null : previous));
-  }
+  }, []);
   function updatePalette(
     key: object,
     details: { issue?: string; waiting?: boolean },
@@ -1055,11 +1076,11 @@ export function usePublishedReactions({
     getAccess(overlay.post.channelId)
       ? overlay
       : null;
-  const [channelAccess, channelOnline] = useTimelineAccess(
+  const [channelAccess, channelOnline, channelDialog] = useTimelineAccess(
     channelId,
     getAccess,
   );
-  const [inboxAccess, inboxOnline] = useTimelineAccess(
+  const [inboxAccess, inboxOnline, inboxDialog] = useTimelineAccess(
     inboxChannelId,
     getAccess,
   );
@@ -1111,32 +1132,51 @@ export function usePublishedReactions({
   const timeline = useMemo(
     () => ({
       toolbar,
-      access: (id: string) =>
-        channelAccess?.channelId === id
-          ? channelAccess
-          : inboxAccess?.channelId === id
-            ? inboxAccess
-            : undefined,
+      access: accessForChannel(channelAccess, inboxAccess),
     }),
     [toolbar, channelAccess, inboxAccess],
   );
-  return {
-    userId,
-    timeline,
-    display,
-    language,
-    text,
-    account,
-    getAccess,
-    profileDestination: { ...profileDestination, sessionIssue },
-    writes: session.writes,
-    recovery,
-    feedback: presentation.feedback,
-    overlay: visibleOverlay,
-    isCurrent,
-    open,
-    dismiss,
-    submit,
-    customEmojiId,
-  };
+  // A signed history update can render the workspace without changing any
+  // dialog inputs. Keep callbacks current without propagating that render.
+  const choose = useCommittedCallback(profileDestination.choose);
+  const refresh = useCommittedCallback(profileDestination.refresh);
+  const report = useCommittedCallback(sessionIssue);
+  const { directory } = profileDestination;
+  return useMemo(
+    () => ({
+      ...timeline.toolbar,
+      timeline,
+      display,
+      language: display.language,
+      isCurrent: display.isCurrent,
+      getAccess: accessForChannel(channelDialog, inboxDialog),
+      profileDestination: {
+        format: display.format,
+        directory,
+        refresh,
+        choose,
+        sessionIssue: report,
+      },
+      writes: session.writes,
+      recovery,
+      feedback: presentation.feedback,
+      overlay: visibleOverlay,
+      dismiss,
+    }),
+    [
+      timeline,
+      display,
+      channelDialog,
+      inboxDialog,
+      directory,
+      refresh,
+      choose,
+      report,
+      session.writes,
+      recovery,
+      presentation.feedback,
+      visibleOverlay,
+      dismiss,
+    ],
+  );
 }
