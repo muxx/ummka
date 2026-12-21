@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { waitFor } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -5,6 +6,7 @@ import { targetPlatform } from "../../src/build-platform.ts";
 import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
 import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
 import { accountEventConnections } from "../../src/mattermost/account-event-connections.ts";
+import { matchesAndroidPush } from "../../src/mattermost/android-push.ts";
 import {
   forgetInstallation,
   rememberInstallation,
@@ -54,6 +56,22 @@ export async function checkAccountHistory(server: string) {
     openAccountRestConnection(server, user),
   );
   try {
+    if (targetPlatform === "android") {
+      const [snapshot] = await invoke<[string, string[]]>(
+        "android_push_cards",
+        {
+          rid: observer.rid,
+          remove: [],
+        },
+      );
+      if (
+        !snapshot ||
+        !(await matchesAndroidPush(observer.rid, snapshot)) ||
+        (await matchesAndroidPush(observer.rid, "different-login"))
+      ) {
+        throw Error("Android notification tap did not verify its login");
+      }
+    }
     const address = {
       channelId,
       teamId: "Team0123456789012345678901",
