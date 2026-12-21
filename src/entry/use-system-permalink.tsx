@@ -934,37 +934,56 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
+  // The workspace can supersede an incoming post even before the registry
+  // has handed it to message navigation. Scope both actions to the same user.
+  function pendingPostFor(
+    serverUrl: string,
+    userId: string,
+    installations: readonly string[],
+  ) {
+    if (routing) {
+      const { recipient, href } = routing.link;
+      if (
+        recipient &&
+        (recipient.serverUrl !== serverUrl || recipient.userId !== userId)
+      )
+        return;
+      if (routing.route === undefined) {
+        const url = parseHttpPathUrl(href);
+        const target =
+          url &&
+          matchSavedChannelsLink(url, installations, recipient?.serverUrl);
+        if (target?.serverUrl !== serverUrl || !isPostTarget(target)) return;
+      } else if (!isAccountPost(routing.route, serverUrl, userId)) return;
+      return {
+        token: routing.waitToken,
+        decline: () => routing.decide("dismiss"),
+      };
+    }
+    if (
+      !gate ||
+      !wait ||
+      (wait.expectedUserId !== undefined && wait.expectedUserId !== userId) ||
+      route?.target.serverUrl !== serverUrl
+    )
+      return;
+    return { token: wait.token, decline: () => finish(gate, "dismissed") };
+  }
   function notice(
     needsSignIn: boolean,
     {
       visibleServer,
       visibleUser,
-      savedServers,
       blockingStartup,
       elapsed,
     }: {
       visibleServer?: string | null;
       visibleUser?: string;
-      savedServers?: readonly string[];
       blockingStartup?: boolean;
       elapsed?: symbol;
     } = {},
   ) {
-    function isOpenAccountPost(resolved: Gate["route"] | undefined) {
-      return (
-        resolved?.status === "ready" &&
-        resolved.userId === visibleUser &&
-        resolved.target.serverUrl === visibleServer &&
-        isPostTarget(resolved.target)
-      );
-    }
-    const slowPost =
-      wait !== undefined &&
-      elapsed === wait.token &&
-      !!visibleUser &&
-      (wait.expectedUserId === undefined ||
-        wait.expectedUserId === visibleUser) &&
-      route?.target.serverUrl === visibleServer;
+    const slowPost = wait !== undefined && elapsed === wait.token;
     const otherServer = Boolean(
       active?.kind === "target" &&
         visibleServer &&
@@ -987,29 +1006,7 @@ export function useSystemPermalink(
             (!visibleServer || active.serverUrl === visibleServer))));
     const state = quiet ? routing : active;
     if (!state) return null;
-    if (state.kind === "routing") {
-      const { recipient, href } = state.link;
-      if (
-        elapsed !== state.waitToken ||
-        !visibleServer ||
-        !visibleUser ||
-        (recipient &&
-          (recipient.serverUrl !== visibleServer ||
-            recipient.userId !== visibleUser))
-      )
-        return null;
-      if (state.route === undefined) {
-        const url = parseHttpPathUrl(href);
-        if (!url || !savedServers) return null;
-        const target = matchSavedChannelsLink(
-          url,
-          savedServers,
-          recipient?.serverUrl,
-        );
-        if (target?.serverUrl !== visibleServer || !isPostTarget(target))
-          return null;
-      } else if (!isOpenAccountPost(state.route)) return null;
-    }
+    if (state.kind === "routing" && elapsed !== state.waitToken) return null;
     const pending = state.kind === "routing" ? state : undefined;
     const target = pending ? undefined : route?.target;
     const place =
@@ -1043,7 +1040,7 @@ export function useSystemPermalink(
       if (pending || slowPost) return text.slowPost;
       if (
         source ||
-        !isOpenAccountPost(route) ||
+        !isAccountPost(route, visibleServer, visibleUser) ||
         (state && "switched" in state && state.switched)
       )
         return;
@@ -1121,7 +1118,7 @@ export function useSystemPermalink(
   }
   return {
     ready,
-    waitToken: routing?.waitToken ?? wait?.token,
+    pendingPostFor,
     request,
     installations,
     openPost,
@@ -1133,6 +1130,19 @@ export function useSystemPermalink(
     restoreSaved,
     opening,
   };
+}
+
+function isAccountPost(
+  route: Gate["route"] | undefined,
+  serverUrl?: string | null,
+  userId?: string,
+) {
+  return (
+    route?.status === "ready" &&
+    route.userId === userId &&
+    route.target.serverUrl === serverUrl &&
+    isPostTarget(route.target)
+  );
 }
 
 function describeRejectedLink(

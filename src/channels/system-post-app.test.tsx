@@ -1844,7 +1844,27 @@ test("a desktop banner releases the queue when its visible reply loses focus dur
   expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
 });
 
-test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
+test("closing the destination thread declines its unseen reply", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({ id: "unseen", href: href(reply.id) });
+  boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      reply.id,
+    ),
+  );
+  expect(acks).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
+  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["unseen"]));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+});
+
+test("closing an alternate timeline thread leaves the pending reply available", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
@@ -1880,6 +1900,11 @@ test("opening another timeline thread during a reply history check lets the next
   act(() => enqueue("first", href(reply.id)));
   await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
   fireEvent.click(await waitFor(alternateOpener));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Close thread",
+    }),
+  );
   await act(async () => releaseHistory?.());
   act(() => enqueue("next", href(root.id)));
   nativeFocus.mockReturnValue(true);
@@ -4045,6 +4070,74 @@ test.each(["held", "released", "other account"] as const)(
     }
   },
 );
+
+test("a channel choice during registry lookup supersedes a matching notification", async () => {
+  const { account } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const { started, held } = holdFirstRegistryRead();
+  await act(async () => {
+    queue.push({
+      id: "registry",
+      href: href(reply.id),
+      recipient: { serverUrl: base, userId: user },
+    });
+    wake?.();
+    await started.promise;
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+  await screen.findByRole("textbox", { name: "Message #Third channel…" });
+  await act(async () => held.resolve());
+  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["registry"]));
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+});
+
+test("loading the team directory does not consume the workspace post deadline", async () => {
+  device.visible = false;
+  startPostClock();
+  queue.push({ id: "cold", href: href(root.id) });
+  const { account } = boot();
+  const held = deferred();
+  const original = account.readJoinedTeams.getMockImplementation();
+  if (!original) throw Error("Missing team directory");
+  account.readJoinedTeams.mockImplementation(async () => {
+    await held.promise;
+    return original();
+  });
+  await waitFor(() => expect(account.readJoinedTeams).toHaveBeenCalled());
+  await act(async () => vi.advanceTimersByTimeAsync(25_000));
+  expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+  await waitForPostActions();
+  closeLink();
+});
+
+test("going offline after positioning pauses an unseen post until explicit retry", async () => {
+  let online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  device.visible = false;
+  queue.push({ id: "positioned", href: href(reply.id) });
+  boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      reply.id,
+    ),
+  );
+  online = false;
+  act(() => window.dispatchEvent(new Event("offline")));
+  await screen.findByText("No connection. The message didn’t open.");
+  online = true;
+  device.visible = true;
+  act(() => window.dispatchEvent(new Event("online")));
+  expect(acks).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
+});
 
 test("choosing a different channel declines a pending post without a late redirect", async () => {
   const { account, targetInfo } = boot();

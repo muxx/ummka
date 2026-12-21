@@ -163,16 +163,21 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
     </DesktopStatus>
   );
 }
-// Cold startup has its own progress and error handling. Keep the same clock
-// while an incoming post moves from registry lookup to its destination.
-function useElapsedPostWait(token?: symbol) {
-  const [elapsed, setElapsed] = useState<symbol>();
+// Mount with the workspace so connecting and loading the team directory
+// never consume the post's budget. A team switch keeps the same timer.
+function PostDeadline({
+  token,
+  onElapsed,
+}: {
+  token?: symbol;
+  onElapsed: (token: symbol) => void;
+}) {
   useEffect(() => {
     if (!token) return;
-    const timer = window.setTimeout(() => setElapsed(token), 20_000);
+    const timer = window.setTimeout(() => onElapsed(token), 20_000);
     return () => window.clearTimeout(timer);
-  }, [token]);
-  return elapsed;
+  }, [token, onElapsed]);
+  return null;
 }
 function EntryRoute({
   accounts,
@@ -318,11 +323,7 @@ function EntryRoute({
         : null,
     [address, inbox.openPost, inbox.openBookmark],
   );
-  const elapsed = useElapsedPostWait(
-    inbox.ready && typeof launch === "object" && launch.status === "ready"
-      ? inbox.waitToken
-      : undefined,
-  );
+  const [elapsed, setElapsed] = useState<symbol>();
   if (!inbox.ready)
     return (
       <>
@@ -364,15 +365,22 @@ function EntryRoute({
     inbox.opening?.serverUrl === launch.serverUrl
       ? inbox.opening
       : undefined;
+  const pendingPost =
+    typeof launch === "object" && launch.status === "ready"
+      ? inbox.pendingPostFor(
+          launch.serverUrl,
+          launch.userId,
+          launch.installations,
+        )
+      : undefined;
   const notice =
     launch === "reading" && inbox.entryResult
       ? null
       : inbox.notice(false, {
-          elapsed,
+          elapsed: pendingPost?.token === elapsed ? elapsed : undefined,
           visibleServer: address,
           visibleUser: typeof launch === "object" ? launch.userId : undefined,
-          savedServers:
-            typeof launch === "object" ? launch.installations : undefined,
+
           blockingStartup: launch === "reading",
         });
   function screen() {
@@ -443,19 +451,26 @@ function EntryRoute({
             }}
           >
             {(workspace) => (
-              <ChannelsWorkspace
-                key={JSON.stringify([
-                  workspace.connection.rid,
-                  workspace.team.id,
-                ])}
-                workspace={workspace}
-                desktopServers={{
-                  installations: launch.installations,
-                  select: inbox.selectSaved,
-                }}
-                teamVerifications={launch.verifications.teams}
-                language={language}
-              />
+              <>
+                <PostDeadline
+                  token={pendingPost?.token}
+                  onElapsed={setElapsed}
+                />
+                <ChannelsWorkspace
+                  declineIncomingPost={pendingPost?.decline}
+                  key={JSON.stringify([
+                    workspace.connection.rid,
+                    workspace.team.id,
+                  ])}
+                  workspace={workspace}
+                  desktopServers={{
+                    installations: launch.installations,
+                    select: inbox.selectSaved,
+                  }}
+                  teamVerifications={launch.verifications.teams}
+                  language={language}
+                />
+              </>
             )}
           </AccountTeamWindow>
         </PublishedLinkNavigation.Provider>
