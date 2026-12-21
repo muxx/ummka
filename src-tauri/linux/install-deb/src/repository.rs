@@ -302,8 +302,11 @@ fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
 }
 
 fn policy_lists() -> Result<std::path::PathBuf, Failure> {
-    let config = output(system_command("/usr/bin/apt-config").args([
+    let mut command = system_command("/usr/bin/apt-config");
+    command.args([
         "shell",
+        "MAIN",
+        "Dir::Etc::main/f",
         "LISTS",
         "Dir::State::lists/d",
         "PREF",
@@ -314,7 +317,33 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
         "Dir::Etc::sourcelist/f",
         "PARTS",
         "Dir::Etc::sourceparts/d",
-    ]))?;
+    ]);
+    // apt-config reports shared paths. A binary-specific override can make
+    // apt-cache evaluate a different policy than apt or apt-get.
+    for program in ["apt", "apt-get", "apt-cache"] {
+        for key in [
+            "Dir::Etc",
+            "Dir::Etc::preferences",
+            "Dir::Etc::preferencesparts",
+            "Dir::Etc::sourcelist",
+            "Dir::Etc::sourceparts",
+            "Dir::State::lists",
+            "APT::Default-Release",
+        ] {
+            command
+                .arg("OVERRIDE")
+                .arg(format!("Binary::{program}::{key}"));
+        }
+    }
+    let result = command.output()?;
+    // Unreadable apt.conf.d fragments can produce a warning and exit zero.
+    if !result.status.success() || !result.stderr.is_empty() {
+        return Err(Failure::UnsafePermissions);
+    }
+    let config = String::from_utf8(result.stdout).map_err(|_| Failure::Conflict)?;
+    if config.lines().any(|line| line.starts_with("OVERRIDE=")) {
+        return Err(Failure::Conflict);
+    }
     let path = |prefix: &str| {
         config
             .lines()
@@ -325,6 +354,7 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
             .ok_or(Failure::Conflict)
     };
     for (name, extensions) in [
+        ("MAIN='", &[][..]),
         ("PREF='", &[][..]),
         ("PINS='", &["", "pref"][..]),
         ("SOURCE='", &[][..]),

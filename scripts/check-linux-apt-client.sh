@@ -136,6 +136,21 @@ echo 'Dir::Etc::preferences "/etc/apt/local-policy/pins";' > /etc/apt/apt.conf.d
 printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: -1\n' > /etc/apt/local-policy/pins
 test "$(candidate ummka)" = '(none)'
 check permissions
+# The setting itself can also be hidden from the desktop user.
+policy=/etc/apt/apt.conf.d/99policy
+chmod 600 "$policy"
+test "$(candidate ummka)" = '(none)'
+check permissions
+chmod 644 "$policy"
+cp "$policy" /etc/apt/local-policy/main
+echo 'Dir::Etc::main "/etc/apt/local-policy/main";' > "$policy"
+test "$(candidate ummka)" = '(none)'
+check permissions
+sed 's/^/Binary::apt-cache::/' /etc/apt/local-policy/main > "$policy"
+echo 'Binary::apt-cache::Dir::Etc "/etc/apt";' >> "$policy"
+test "$(candidate ummka)" = '(none)'
+check conflict
+mv /etc/apt/local-policy/main "$policy"
 chmod 755 /etc/apt/local-policy
 check conflict
 rm /etc/apt/apt.conf.d/99policy
