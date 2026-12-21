@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   firebaseResources,
   verifyAndroidPush,
@@ -106,5 +111,43 @@ test("requires a matching default and rejects conflicting Android variants", () 
       () => verifyAndroidPush(manifest(), dump, json),
       /incorrect google_api_key/u,
     );
+  }
+});
+
+test("verifies the APK manifest and resource dumps passed as files", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ummka-android-push-"));
+  try {
+    mkdirSync(join(cwd, "src-tauri/gen/android/app"), { recursive: true });
+    writeFileSync(
+      join(cwd, "src-tauri/gen/android/app/google-services.json"),
+      json,
+    );
+    writeFileSync(join(cwd, "manifest.txt"), manifest());
+    const resourcePath = join(cwd, "resources.txt");
+    const script = fileURLToPath(
+      new URL("./release-android-push.ts", import.meta.url),
+    );
+    const verify = () =>
+      spawnSync(
+        process.execPath,
+        [script, "verify", "manifest.txt", "resources.txt"],
+        {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+    writeFileSync(resourcePath, resources);
+    const valid = verify();
+    assert.equal(valid.status, 0, valid.stderr);
+    writeFileSync(resourcePath, resources.replace('() "123"', '() "456"'));
+    const invalid = verify();
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.match(
+      invalid.stderr,
+      /Signed APK has missing or incorrect gcm_defaultSenderId/u,
+    );
+  } finally {
+    rmSync(cwd, { recursive: true });
   }
 });
