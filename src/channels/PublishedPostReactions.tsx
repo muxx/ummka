@@ -4,6 +4,7 @@ import {
   type MouseEvent,
   memo,
   type PointerEvent,
+  type TouchEvent,
   use,
   useCallback,
   useContext,
@@ -609,6 +610,95 @@ export function PostReactionPeopleAction({
   );
 }
 
+function useBadgeTouch(
+  captureRoute: BadgeScope["captureRoute"],
+  openParticipants: (anchor: HTMLElement) => void,
+) {
+  const touch = useRef<{
+    x: number;
+    y: number;
+    timer?: number;
+    ownsRoute: ReturnType<BadgeScope["captureRoute"]>;
+    consumed: boolean;
+  }>(undefined);
+  function clearHoldTimer() {
+    window.clearTimeout(touch.current?.timer);
+  }
+  // The WebView can send contextmenu or click after pointerup cancels the timer.
+  function consumeTouch(anchor: HTMLElement) {
+    const press = touch.current;
+    if (!press) return true;
+    clearHoldTimer();
+    if (press.consumed || !press.ownsRoute(anchor)) return false;
+    press.consumed = true;
+    return true;
+  }
+  useEffect(() => () => window.clearTimeout(touch.current?.timer), []);
+
+  function cancel() {
+    clearHoldTimer();
+    if (touch.current) touch.current.consumed = true;
+  }
+  function begin(
+    { clientX: x, clientY: y }: { clientX: number; clientY: number },
+    anchor?: HTMLElement,
+  ) {
+    clearHoldTimer();
+    touch.current = {
+      x,
+      y,
+      ownsRoute: captureRoute(),
+      consumed: false,
+      // Touch-only engines already dispatch the native context menu.
+      timer:
+        anchor &&
+        window.setTimeout(() => {
+          if (consumeTouch(anchor)) openParticipants(anchor);
+        }, 350),
+    };
+  }
+  function move({ clientX, clientY }: { clientX: number; clientY: number }) {
+    const press = touch.current;
+    if (press && Math.hypot(clientX - press.x, clientY - press.y) > 8) cancel();
+  }
+  const legacy = typeof window.PointerEvent !== "function";
+  return {
+    acceptClick(event: MouseEvent<HTMLElement>) {
+      if (!event.detail) return true;
+      const accepted = consumeTouch(event.currentTarget);
+      touch.current = undefined;
+      return accepted;
+    },
+    handlers: {
+      onPointerDown(event: PointerEvent<HTMLElement>) {
+        if (!event.isPrimary) return cancel();
+        if (event.pointerType === "touch") begin(event, event.currentTarget);
+        else {
+          clearHoldTimer();
+          touch.current = undefined;
+        }
+      },
+      onPointerMove: move,
+      onPointerUp: clearHoldTimer,
+      onPointerCancel: cancel,
+      onTouchStart(event: TouchEvent<HTMLElement>) {
+        if (!legacy) return;
+        if (event.touches.length === 1) begin(event.touches[0]);
+        else cancel();
+      },
+      onTouchMove(event: TouchEvent<HTMLElement>) {
+        if (legacy && event.touches.length === 1) move(event.touches[0]);
+      },
+      onTouchCancel: legacy ? cancel : undefined,
+      onContextMenu(event: MouseEvent<HTMLElement>) {
+        event.preventDefault();
+        if (consumeTouch(event.currentTarget))
+          openParticipants(event.currentTarget);
+      },
+    },
+  };
+}
+
 const Badge = memo(function Badge({
   scope,
   postId,
@@ -636,13 +726,6 @@ const Badge = memo(function Badge({
   blocked?: boolean;
   pending?: boolean;
 }) {
-  const touch = useRef<{
-    x: number;
-    y: number;
-    timer: number;
-    ownsRoute: ReturnType<BadgeScope["captureRoute"]>;
-    consumed: boolean;
-  }>(undefined);
   const node = useRef<HTMLElement>(null);
   const [hintOpen, setHintOpen] = useState(false);
   const registerHint = useCallback((element: HTMLElement | null) => {
@@ -686,19 +769,6 @@ const Badge = memo(function Badge({
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
       : formatList(scope.language, visibleNames);
 
-  function clearHoldTimer() {
-    window.clearTimeout(touch.current?.timer);
-  }
-  // The WebView can send contextmenu or click after pointerup cancels the timer.
-  function consumeTouch(anchor: HTMLElement) {
-    const press = touch.current;
-    if (!press) return true;
-    clearHoldTimer();
-    if (press.consumed || !press.ownsRoute(anchor)) return false;
-    press.consumed = true;
-    return true;
-  }
-  useEffect(() => () => window.clearTimeout(touch.current?.timer), []);
   useLayoutEffect(() => {
     const button = node.current;
     const row = button?.closest("article");
@@ -727,38 +797,12 @@ const Badge = memo(function Badge({
         name,
       });
   }
-  function pointerDown(event: PointerEvent<HTMLElement>) {
-    clearHoldTimer();
-    touch.current = undefined;
-    if (event.pointerType !== "touch" || !event.isPrimary) return;
-    const { clientX: x, clientY: y, currentTarget } = event;
-    touch.current = {
-      x,
-      y,
-      ownsRoute: captureRoute(),
-      consumed: false,
-      timer: window.setTimeout(() => {
-        if (consumeTouch(currentTarget)) openParticipants(currentTarget);
-      }, 350),
-    };
-  }
+  const { handlers: touchHandlers, acceptClick } = useBadgeTouch(
+    captureRoute,
+    openParticipants,
+  );
   const handlers = {
-    onPointerDown: pointerDown,
-    onPointerMove(event: PointerEvent<HTMLElement>) {
-      const press = touch.current;
-      if (
-        press &&
-        Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8
-      )
-        clearHoldTimer();
-    },
-    onPointerUp: clearHoldTimer,
-    onPointerCancel: clearHoldTimer,
-    onContextMenu(event: MouseEvent<HTMLElement>) {
-      event.preventDefault();
-      if (consumeTouch(event.currentTarget))
-        openParticipants(event.currentTarget);
-    },
+    ...touchHandlers,
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
       if (
         event.key === "ContextMenu" ||
@@ -797,12 +841,7 @@ const Badge = memo(function Badge({
       aria-disabled={blocked || undefined}
       aria-busy={pending || undefined}
       onClick={(event) => {
-        if (event.detail !== 0) {
-          const accepted = consumeTouch(event.currentTarget);
-          touch.current = undefined;
-          if (!accepted) return;
-        }
-        if (!blocked)
+        if (acceptClick(event) && !blocked)
           scope.submitBadge(
             { post: postForAction(), surface, anchor: event.currentTarget },
             name,

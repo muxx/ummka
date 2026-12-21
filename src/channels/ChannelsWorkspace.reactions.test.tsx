@@ -392,7 +392,10 @@ async function mountNeighboringPosts() {
     name: /^Reaction eyes, 1/,
   });
   const other = await screen.findByText(secondRoot.message);
-  return { account, badge, other };
+  const neighbor = other.closest("article");
+  if (!neighbor) throw Error("Missing neighboring message");
+  const opener = within(neighbor).getByRole("button", { name: /Open thread/ });
+  return { account, badge, other, opener };
 }
 
 test("thread transitions leave neighboring channel controls idle and usable", async () => {
@@ -453,14 +456,9 @@ test.each([
 ])(
   "a %s press started before a thread transition ignores a stale %s",
   async (target, gesture) => {
-    const { account, badge, other } = await mountNeighboringPosts();
+    const { account, badge, opener } = await mountNeighboringPosts();
     account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
     const held = target === "reaction" ? badge : screen.getByText(root.message);
-    const neighbor = other.closest("article");
-    if (!neighbor) throw Error("Missing neighboring message");
-    const opener = within(neighbor).getByRole("button", {
-      name: /Open thread/,
-    });
     mockPointerHit(() => held);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -502,6 +500,48 @@ test.each([
     } finally {
       vi.useRealTimers();
     }
+  },
+);
+
+test.each(["tap", "context menu", "cancel", "scroll"])(
+  "touch-only reaction badge ignores %s after navigation or interruption and accepts the next tap",
+  async (gesture) => {
+    vi.stubGlobal("PointerEvent", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { account, badge, opener } = await mountNeighboringPosts();
+    account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
+    const point = { identifier: 1, clientX: 15, clientY: 15 };
+    const start = () => fireEvent.touchStart(badge, { touches: [point] });
+    const end = () =>
+      fireEvent.touchEnd(badge, { touches: [], changedTouches: [point] });
+    const click = () => {
+      fireEvent.mouseDown(badge);
+      fireEvent.mouseUp(badge);
+      fireEvent.click(badge, { detail: 1 });
+    };
+    start();
+    if (gesture === "tap" || gesture === "context menu") {
+      fireEvent.click(opener, { detail: 0 });
+      const pane = await screen.findByRole("complementary", { name: "Thread" });
+      await within(pane).findByText(secondRoot.message);
+      expect(badge.isConnected).toBe(true);
+      if (gesture === "context menu") fireEvent.contextMenu(badge);
+    } else if (gesture === "scroll") {
+      fireEvent.touchMove(badge, { touches: [{ ...point, clientY: 60 }] });
+    }
+    if (gesture === "cancel") fireEvent.touchCancel(badge);
+    else end();
+    await act(async () => click());
+    expect(
+      screen.queryByRole("dialog", { name: "Reaction participants" }),
+    ).toBeNull();
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
+    start();
+    end();
+    click();
+    await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
   },
 );
 
