@@ -23,19 +23,16 @@ internal class SessionVault(private val context: UmmkaApplication) {
 
     fun pushCards(registration: String, remove: String): String = synchronized(PendingPush) {
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
-        val posts = mutableSetOf<String>()
-        val removing = remove.split(',').toSet()
-        PendingPush.reconcile(registration, remove == "*", removing, posts)
+        val active = mutableMapOf<String, String>()
         for (card in manager.activeNotifications) {
             val tag = card.tag ?: continue
             val extras = card.notification.extras
             if (card.id != 1 || extras.getString("ummka.registration") != registration) continue
-            val post = extras.getString("ummka.post") ?: continue
-            if (remove == "*" || post in removing) manager.cancel(tag, card.id)
-            else posts.add(post)
+            active[tag] = extras.getString("ummka.post") ?: continue
         }
+        val posts = PendingPush.reconcile(registration, remove, active) { manager.cancel(it, 1) }
         if (remove == "*" && android.os.Build.VERSION.SDK_INT >= 30) PushConversations.prune(context, registration)
-        posts.joinToString(",")
+        posts
     }
 
     fun cachePath(): String = context.cacheDir.absolutePath

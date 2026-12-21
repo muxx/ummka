@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -78,40 +80,64 @@ internal fun Context.presentPush(data: Map<String, String>) {
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
         .setContentIntent(tap)
-    if (Build.VERSION.SDK_INT >= 30 && event.title != null && target != null) {
-        PendingPush(target).use { delivery ->
-            val shortcut = runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
-            if (!PushAccounts.registered(target.registration)) return
-            val notification = card.build()
-            delivery.publish {
-                if (shortcut == null) manager.notify(event.tag, 1, notification)
-                else PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
+    if (target == null) {
+        manager.notify(event.tag, 1, card.build())
+        return
+    }
+    PendingPush(target, event.tag).use { delivery ->
+        val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
+            runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
+        } else null
+        if (!PushAccounts.registered(target.registration)) return
+        val notification = card.build()
+        delivery.publish {
+            if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {
+                PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
+            } else {
+                manager.notify(event.tag, 1, notification)
             }
         }
-    } else {
-        manager.notify(event.tag, 1, card.build())
     }
     // A database error does not prove that the account signed out.
-    if (target != null && PushAccounts.retired(target.registration)) {
+    if (PushAccounts.retired(target.registration)) {
         manager.cancel(event.tag, 1)
         if (Build.VERSION.SDK_INT >= 30) PushConversations.prune(this, target.registration)
     }
 }
 
-// Signed reads must see either the pending delivery or the posted notification.
-// Serialize only the handoff, never the network lookup, with SessionVault.pushCards.
-internal class PendingPush(private val target: Destination) : AutoCloseable {
+// notify() returns before Android necessarily exposes the card in activeNotifications.
+// Keep only its routing identity through that handoff, never the message or picture.
+internal class PendingPush(private val target: Destination, private val tag: String) : AutoCloseable {
+    private var submitted = false
+
     companion object {
         private val waiting = mutableSetOf<PendingPush>()
+        private val cleanup = Handler(Looper.getMainLooper())
 
-        fun reconcile(registration: String, all: Boolean, removing: Set<String>, posts: MutableSet<String>) {
+        // SessionVault holds this same lock while taking the platform snapshot.
+        @Synchronized
+        fun reconcile(
+            registration: String, remove: String, active: Map<String, String>, cancel: (String) -> Unit
+        ): String {
+            val removing = remove.split(',').toSet()
+            fun covered(post: String) = remove == "*" || post in removing
+            val posts = mutableSetOf<String>()
+            val cancelled = mutableSetOf<String>()
+            for ((tag, post) in active) {
+                if (covered(post)) cancelled.add(tag) else posts.add(post)
+            }
             waiting.removeAll { delivery ->
                 val target = delivery.target
                 if (target.registration != registration) return@removeAll false
-                if (all || target.post in removing) return@removeAll true
+                if (covered(target.post)) {
+                    if (delivery.submitted) cancelled.add(delivery.tag)
+                    return@removeAll true
+                }
                 posts.add(target.post)
-                false
+                delivery.submitted && delivery.tag in active
             }
+            cancelled.forEach(cancel)
+            return posts.joinToString(",")
         }
     }
 
@@ -120,10 +146,15 @@ internal class PendingPush(private val target: Destination) : AutoCloseable {
     }
 
     fun publish(post: () -> Unit) = synchronized(Companion) {
-        if (waiting.remove(this) && !PushVisibility.visible) post()
+        if (this in waiting && !PushVisibility.visible) {
+            post()
+            submitted = true
+            // A suppressed or quickly dismissed card might never be observed.
+            cleanup.postDelayed({ synchronized(Companion) { waiting.remove(this) } }, 10_000)
+        }
     }
 
     override fun close() {
-        synchronized(Companion) { waiting.remove(this) }
+        synchronized(Companion) { if (!submitted) waiting.remove(this) }
     }
 }

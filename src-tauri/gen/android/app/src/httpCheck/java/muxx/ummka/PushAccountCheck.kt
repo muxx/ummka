@@ -8,6 +8,7 @@ import android.content.pm.ShortcutManager
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.SystemClock
+import muxx.ummka.push.Destination
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -167,6 +168,21 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         vault("release:$port")
         delayed.get(5, TimeUnit.SECONDS)
         check(sessions.pushCards(south, "").isEmpty())
+        stage("push-enqueued")
+        // Simulate notify returning before either tag is visible in the platform snapshot.
+        val submitted = mutableSetOf<String>()
+        val newer = "n".repeat(26)
+        for ((key, message) in listOf("earlier" to read, "later" to newer)) {
+            PendingPush(Destination(south, message), key).use { pending ->
+                pending.publish { submitted.add(key) }
+            }
+        }
+        fun snapshot(remove: String, active: Map<String, String> = emptyMap()) =
+            PendingPush.reconcile(south, remove, active) { submitted.remove(it) }
+        check(snapshot("").split(',').toSet() == setOf(read, newer))
+        check(snapshot(read) == newer && submitted == setOf("later"))
+        check(snapshot("", mapOf("later" to newer)) == newer)
+        check(snapshot("").isEmpty())
         // Changing a conversation channel can reclassify its existing notifications.
         // Exercise that policy after completing the original pair's read and tag checks.
         stage("push-quiet-conversation")
