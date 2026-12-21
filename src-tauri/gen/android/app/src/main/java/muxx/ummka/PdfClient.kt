@@ -26,7 +26,7 @@ class PdfClient(private val context: Context) {
 
 @Keep
 class PdfBinding(private val context: Context) : ServiceConnection, AutoCloseable {
-    private val ready = CompletableFuture<IPdfReader>()
+    @Volatile private var ready = CompletableFuture<IPdfReader>()
     private var document: IPdfDocument? = null
     private var bound = false
     private var count = 0
@@ -36,10 +36,11 @@ class PdfBinding(private val context: Context) : ServiceConnection, AutoCloseabl
         ready.complete(IPdfReader.Stub.asInterface(binder))
     }
     override fun onServiceDisconnected(name: ComponentName) {
-        ready.completeExceptionally(RemoteException())
+        // Android keeps the binding and can deliver a new proxy on this connection.
+        if (ready.isDone) ready = CompletableFuture()
     }
-    override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
-    override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
+    override fun onBindingDied(name: ComponentName) = ready.obtrudeException(RemoteException())
+    override fun onNullBinding(name: ComponentName) = ready.obtrudeException(RemoteException())
 
     // Rust calls open, read and close on a blocking worker. Android delivers
     // ServiceConnection callbacks on the application's main thread.

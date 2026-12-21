@@ -1,6 +1,10 @@
 package muxx.ummka
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.ServiceConnection
 import android.os.ParcelFileDescriptor
 import java.io.DataInputStream
 import java.io.File
@@ -15,6 +19,7 @@ internal fun checkImageService(context: Context, png: ByteArray) {
     val file = File.createTempFile("sample-image", null, context.cacheDir)
     try {
         file.writeBytes(png)
+        checkReaderReconnect(context, file)
         val tracked = TrackedBindings(context)
         val client = PdfClient(tracked)
         val (abandoned, brokenOutput) = ParcelFileDescriptor.createPipe()
@@ -54,6 +59,37 @@ internal fun checkImageService(context: Context, png: ByteArray) {
     } finally {
         file.delete()
     }
+}
+
+// Simulate Android restarting the service on a still-bound connection.
+private fun checkReaderReconnect(context: Context, file: File) {
+    val name = ComponentName(context, PdfReaderService::class.java)
+    var calls = 0
+    fun reader(expected: Int) = object : IPdfReader.Stub() {
+        override fun open(file: ParcelFileDescriptor, result: PdfOpenResult) = error("Unexpected PDF")
+        override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor, card: Boolean): String? {
+            check(++calls == expected) { "Used a stale reader after reconnect" }
+            return null
+        }
+    }
+    val local = object : ContextWrapper(context) {
+        override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+            connection.onServiceConnected(name, reader(1))
+            return true
+        }
+        override fun unbindService(connection: ServiceConnection) = Unit
+    }
+    PdfBinding(local).use { binding ->
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            check(binding.image(fd.fd, 1, 1, fd.fd, false) == "null")
+            binding.onServiceDisconnected(name)
+            binding.onServiceConnected(name, reader(2))
+            check(binding.image(fd.fd, 1, 1, fd.fd, false) == "null")
+            binding.onBindingDied(name)
+            check(JSONObject(binding.image(fd.fd, 1, 1, fd.fd, false)).getString("error") == "closed")
+        }
+    }
+    check(calls == 2)
 }
 
 // Wait for pixels to reach the pipe, then read an already-open PDF while its consumer pauses.
