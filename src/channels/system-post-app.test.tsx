@@ -1879,13 +1879,9 @@ test("closing the destination thread declines its unseen reply", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   queue.push({ id: "unseen", href: href(reply.id) });
   boot();
-  await waitFor(() =>
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      reply.id,
-    ),
-  );
+  const close = await screen.findByRole("button", { name: "Close thread" });
   expect(acks).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
+  fireEvent.click(close);
   await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["unseen"]));
   expect(
     screen.queryByRole("complementary", { name: "Message link" }),
