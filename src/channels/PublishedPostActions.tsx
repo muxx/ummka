@@ -44,6 +44,7 @@ import { ReplyIcon } from "./ReplyIcon.tsx";
 import {
   type PostButtonActions,
   PostButtons,
+  PostReactionOverlay,
 } from "./TimelinePostProvider.tsx";
 import {
   OwnPublishedPost,
@@ -70,14 +71,15 @@ export function PublishedPostActions(props: PublishedActions) {
   const buttons = useContext(PostButtons);
   const id = useId();
   if (!buttons) return null;
-  const { anchor, paletteId, ...actions } = buttons;
+  const { anchor, ...actions } = buttons;
+  const overlay = use(PostReactionOverlay);
   return (
     <PostActions
       {...props}
       {...actions}
       id={id}
       anchor={anchor?.id === id ? anchor : undefined}
-      ownsPalette={paletteId === id}
+      ownsPalette={overlay?.paletteId === id}
     />
   );
 }

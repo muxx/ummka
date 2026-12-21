@@ -58,7 +58,10 @@ import {
   useEventProfileFocus,
 } from "./SystemEvent.tsx";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
-import { TimelineRowState } from "./TimelinePostProvider.tsx";
+import {
+  PostReactionPanel,
+  TimelineRowState,
+} from "./TimelinePostProvider.tsx";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
   OwnPublishedPost,
@@ -396,7 +399,7 @@ export const TimelinePost = memo(function TimelinePost({
       ))
     );
   }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
-  return (
+  const content = (
     <TimelineAuthors value={author}>
       <TimelinePostRow
         {...props}
@@ -431,6 +434,16 @@ export const TimelinePost = memo(function TimelinePost({
         customStatus={customStatus}
       />
     </TimelineAuthors>
+  );
+  if (!actionScope?.reactions) return content;
+  return (
+    <PostReactionPanel
+      panels={actionScope.reactions}
+      postId={stored.id}
+      surface={surface}
+    >
+      {content}
+    </PostReactionPanel>
   );
 });
 

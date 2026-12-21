@@ -16,6 +16,7 @@ import {
 import { expect, onTestFinished, test, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import * as reactions from "./use-published-reactions.ts";
 import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 import {
   foreign,
@@ -338,6 +339,36 @@ test("a mounted quick reaction follows connectivity without changing the post", 
       expect.any(AbortSignal),
     ),
   );
+});
+
+test("opening and closing a picker or participant list leaves other reaction panels idle", async () => {
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "eyes", foreign)],
+    second: true,
+  });
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction eyes, 1/,
+  });
+  const row = badge.closest("article");
+  if (!row) throw Error("Missing message");
+  const opener = row.querySelector<HTMLButtonElement>(".post-reaction-palette");
+  if (!opener) throw Error("Missing palette button");
+  const initial = renders.mock.results.at(-1)?.value.timeline;
+  expect(initial).toBeDefined();
+  renders.mockClear();
+  for (const name of ["Add reaction", "Reaction participants"]) {
+    if (name === "Add reaction") fireEvent.click(opener);
+    else fireEvent.contextMenu(badge);
+    const dialog = await screen.findByRole("dialog", { name });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  }
+  expect(renders).toHaveBeenCalled();
+  for (const { value } of renders.mock.results)
+    expect(value.timeline).toBe(initial);
+  renders.mockRestore();
 });
 
 test("the palette opens both before the first reaction and after the last one disappears", async () => {

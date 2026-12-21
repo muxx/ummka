@@ -48,6 +48,7 @@ import {
   useStandardEmojiLookup,
   useStandardEmojiLookupState,
 } from "./standard-emoji-lookup.ts";
+import { PostReactionOverlay } from "./TimelinePostProvider.tsx";
 import { useCommittedCallback } from "./use-committed-callback.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
@@ -383,6 +384,7 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const scope = useContext(TimelineReactions);
+  const overlay = useContext(PostReactionOverlay);
   const access = scope?.access(post.channelId);
   if (
     !scope ||
@@ -400,13 +402,7 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
       remove={access.remove}
       activities={scope.badges(post.id)}
       blocked={scope.operation(post.id)?.kind}
-      paletteAnchor={
-        scope.overlay?.kind === "palette" &&
-        scope.overlay.post.id === post.id &&
-        scope.overlay.surface === surface
-          ? scope.overlay.anchor.id
-          : undefined
-      }
+      paletteAnchor={overlay?.paletteId}
       post={post}
       surface={surface}
       menuAnchor={menuAnchor}
@@ -804,7 +800,7 @@ export function PublishedPostReactions({
     !post.reactions?.length &&
     !timeline.badges(post.id)?.size &&
     !timeline.operation(post.id) &&
-    timeline.overlay?.post.id !== post.id
+    !use(PostReactionOverlay)
   )
     return null;
   const scope = use(ReactionDisplay);
@@ -884,14 +880,14 @@ function ReactionDetails({
         ]
       : [];
   });
-  const overlay =
-    timeline.overlay?.post.id === post.id &&
-    timeline.overlay.surface === surface
-      ? timeline.overlay
-      : null;
+  const selected = use(PostReactionOverlay);
   const commands =
-    overlay || recovery || operation?.kind === "unconfirmed"
+    selected || recovery || operation?.kind === "unconfirmed"
       ? use(PublishedReactions)
+      : null;
+  const overlay =
+    selected && commands?.overlay?.key === selected.key
+      ? commands.overlay
       : null;
   const status =
     operation?.kind === "unconfirmed"

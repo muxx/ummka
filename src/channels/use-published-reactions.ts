@@ -1056,20 +1056,11 @@ export function usePublishedReactions({
           : inboxAccess?.channelId === id
             ? inboxAccess
             : undefined,
-      overlay: visibleOverlay,
       operation: (postId: string) => operations.get(postId),
       badges: (postId: string) =>
         owner.current?.account === account ? badges.get(postId) : undefined,
     }),
-    [
-      toolbar,
-      channelAccess,
-      inboxAccess,
-      visibleOverlay,
-      operations,
-      account,
-      badges,
-    ],
+    [toolbar, channelAccess, inboxAccess, operations, account, badges],
   );
   return {
     userId,
