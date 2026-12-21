@@ -161,14 +161,14 @@ fn private_cache(program: &str, lists: &Path) -> Command {
     command
 }
 
-fn scoped(program: &str, lists: &Path) -> Command {
+fn scoped(program: &str, lists: &Path, parts: &Path) -> Command {
     let mut command = private_cache(program, lists);
     // The distro target only exists in the full cache used for policy below.
     command.args([
         "-o",
         &format!("Dir::Etc::sourcelist={SOURCE}"),
         "-o",
-        "Dir::Etc::sourceparts=-",
+        &format!("Dir::Etc::sourceparts={}", parts.display()),
         "-o",
         "APT::Default-Release=",
         "-o",
@@ -226,10 +226,14 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
-    let lists = private.path();
+    let lists = private.path().join("lists");
+    let parts = private.path().join("sources");
+    fs::create_dir(&lists)?;
+    fs::create_dir(&parts)?;
+    let lists = lists.as_path();
     // Clear system hooks and all minimum lifetimes, including per-label
     // overrides that would extend the publisher's signed Valid-Until.
-    let config = lists.join("check.conf");
+    let config = private.path().join("check.conf");
     fs::write(
         &config,
         concat!(
@@ -239,7 +243,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
             "#clear Acquire::Min-ValidTime;\n",
         ),
     )?;
-    let mut update = scoped("/usr/bin/apt-get", lists);
+    let mut update = scoped("/usr/bin/apt-get", lists, &parts);
     // A redirect would leave the source named in ummka.pref.
     for method in ["http", "https"] {
         update.args([
@@ -259,7 +263,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     }
     // APT can accept a signed release with a different suite or codename.
     // Ask it for the authenticated Packages target in these fresh lists.
-    let target = output(scoped("/usr/bin/apt-get", lists).args([
+    let target = output(scoped("/usr/bin/apt-get", lists, &parts).args([
         "indextargets",
         "--format",
         "$(SUITE) $(CODENAME) $(TRUSTED)",
@@ -272,7 +276,8 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     }
 
     let prefix = release_prefix(lists)?;
-    let records = output(scoped("/usr/bin/apt-cache", lists).args(["show", "ummka:amd64"]))?;
+    let records =
+        output(scoped("/usr/bin/apt-cache", lists, &parts).args(["show", "ummka:amd64"]))?;
     let offer = read_record(&records)?;
     let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
     if next <= current {
@@ -315,6 +320,8 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
         "shell",
         "MAIN",
         "Dir::Etc::main/f",
+        "STATUS",
+        "Dir::State::status/f",
         "LISTS",
         "Dir::State::lists/d",
         "PREF",
@@ -371,6 +378,13 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
             .map(Path::new)
             .ok_or(Failure::Conflict)
     };
+    // APT must read installed versions and holds from the same database
+    // as dpkg-query, even if a separate status file has identical versions.
+    let dpkg = fs::metadata("/var/lib/dpkg/status")?;
+    let apt = fs::metadata(path("STATUS='")?).map_err(|_| Failure::Conflict)?;
+    if (dpkg.dev(), dpkg.ino()) != (apt.dev(), apt.ino()) {
+        return Err(Failure::Conflict);
+    }
     for (name, extensions) in [
         ("MAIN='", &[][..]),
         ("PREF='", &[][..]),

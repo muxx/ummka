@@ -97,7 +97,22 @@ check held
 apt -s upgrade >/tmp/held
 if grep -q '^Inst ummka ' /tmp/held; then exit 1; fi
 test "$(apt-mark showhold)" = ummka
+cp /var/lib/dpkg/status /tmp/held-status
 apt-mark unhold ummka >/dev/null
+echo 'Dir::State::status "/tmp/held-status";' > /etc/apt/apt.conf.d/99status
+test "$(dpkg-query -W -f='${db:Status-Want}' ummka)" = install
+apt -s upgrade > /tmp/other-status
+if grep -q '^Inst ummka ' /tmp/other-status; then exit 1; fi
+check conflict
+rm /etc/apt/apt.conf.d/99status
+
+# A dash can name a real source directory under Dir::Etc.
+mkdir /etc/apt/-
+cp /etc/apt/sources.list.d/extra.list /etc/apt/-/
+other_requests=$(grep -c '^extra/' /tmp/requests)
+check available
+test "$(grep -c '^extra/' /tmp/requests)" = "$other_requests"
+rm /etc/apt/-/extra.list
 source_file=/etc/apt/sources.list.d/ummka.sources
 key_file=/etc/apt/keyrings/ummka.gpg
 pin_file=/etc/apt/preferences.d/ummka.pref
