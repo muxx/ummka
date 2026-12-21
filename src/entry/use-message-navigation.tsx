@@ -447,6 +447,7 @@ export function useMessageNavigation(
     const text = copy[language];
     const bareLink = system?.request.target.postId === null;
     let joined: MembershipTarget[] = [];
+    const incomingPost = system && !system.request.published && !bareLink;
     let acceptedConsent: DestinationConsent | undefined;
     let presented = false;
     function membershipDetail() {
@@ -509,7 +510,12 @@ export function useMessageNavigation(
             signal.removeEventListener("abort", onAbort);
             if (yes) {
               if (choice.kind === "consent") acceptedConsent = choice;
-              setModal({ kind: "waiting", choice });
+              // A local retry follows a confirmed membership, with no second write.
+              setModal(
+                incomingPost && choice.kind === "localPending"
+                  ? null
+                  : { kind: "waiting", choice },
+              );
             }
             resolve(yes);
           },
@@ -548,7 +554,12 @@ export function useMessageNavigation(
             previousMembership: membershipDetail(),
           }),
         signal,
-        system?.request.rememberMembership,
+        (membership) => {
+          system?.request.rememberMembership(membership);
+          // The write is confirmed. Further reads belong to the incoming
+          // message and may still need retry or dismissal.
+          if (incomingPost) setModal(null);
+        },
       );
       let result: { target: Outcome; joined: MembershipTarget[] } =
         await route.open();
@@ -663,6 +674,8 @@ export function useMessageNavigation(
         }
         return;
       }
+      // Membership may already have changed elsewhere during consent.
+      if (incomingPost && presented) setModal(null);
       let teams = sourceDirectory;
       if (!teams.teams.some((row) => row.id === target.teamId)) {
         await connection.refreshJoinedTeams(signal);

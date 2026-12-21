@@ -3319,6 +3319,18 @@ test("joining a private channel preserves the remaining wait across consent", as
       return pending;
     })
     .mockResolvedValueOnce(pending);
+  const write = deferred();
+  const post = deferred();
+  const read = account.readPostAnchor.getMockImplementation();
+  if (!read) throw Error("Missing post anchor fixture");
+  account.changeOwnMembership.mockImplementationOnce(async () => {
+    await write.promise;
+    return { kind: "applied" as const };
+  });
+  account.readPostAnchor.mockImplementationOnce(async (...args) => {
+    await post.promise;
+    return read(...args);
+  });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     await act(async () => enqueue("private", href(root.id)));
@@ -3331,11 +3343,24 @@ test("joining a private channel preserves the remaining wait across consent", as
     await act(async () => {
       fireEvent.click(join);
     });
+    expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    expect(screen.getByRole("button", { name: "Joining…" })).toBeTruthy();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+    await act(async () => write.resolve());
+    expect(account.readPostAnchor).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(999));
     expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
     expect(acks).toEqual([]);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    await act(async () => post.resolve());
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
   } finally {
     vi.useRealTimers();
