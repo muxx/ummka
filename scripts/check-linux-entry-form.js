@@ -874,6 +874,33 @@ switch (ARGV[1]) {
           );
           if (imageCount() !== 2)
             throw new Error("Pasting the caption also added an image");
+          if (ARGV[1] === "clipboard") {
+            const layout = (name) =>
+              Gio.Subprocess.new(
+                ["setxkbmap", name],
+                Gio.SubprocessFlags.NONE,
+              ).wait_check(null);
+            key("ctrl+a");
+            layout("ru");
+            try {
+              const text = () =>
+                Atspi.Text.prototype.get_text.call(field, 0, -1);
+              key("ctrl+56"); // Physical B, Cyrillic и.
+              waitFor(
+                (n) => n === field && text() === "**Keep Caption**",
+                "bold text with the Russian layout",
+              );
+              key("ctrl+shift+55"); // Physical V, Cyrillic М.
+              waitFor(
+                (n) => n === field && text() === "**Caption**",
+                "plain paste over the selected words with the Russian layout",
+              );
+              if (imageCount() !== 2)
+                throw new Error("Plain paste attached an image");
+            } finally {
+              layout("us");
+            }
+          }
         }
       } finally {
         source.force_exit();

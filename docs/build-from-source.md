@@ -193,6 +193,8 @@ On a Mac with both native toolchains and Docker Compose, `make check` runs the J
 
 ### WebView compatibility
 
+For desktop shortcuts that depend on key translation or native editing, configure the system layout and press the keys through the OS. Check the selection and text in the focused editor. For plain paste, copy different HTML and plain text from another application and verify that only the plain text replaces the selection. The installed Linux check runs this scenario with a Russian XKB layout.
+
 Ummka supports **macOS 14 Sonoma and later on Apple Silicon**. Develop and review against the system WKWebView in Sonoma ([Safari 17.0](https://webkit.org/blog/14445/webkit-features-in-safari-17-0/)). Earlier macOS versions are outside the support window even when the binary can launch there.
 
 We support the current stable macOS release and the three preceding generations. Check [Apple’s version list](https://support.apple.com/en-us/109033) after each major release and review the minimum before the next Ummka release. Keep the README, AGENTS.md and product requirements in sync. Before raising the binary deployment target, verify that installed clients on older systems cannot replace their working copy with an incompatible update.

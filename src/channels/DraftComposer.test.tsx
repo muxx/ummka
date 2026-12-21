@@ -385,6 +385,7 @@ test.each([
   ["B", "KeyN", "**План**"],
   ["i", "KeyK", "_План_"],
   ["k", "KeyB", "[План](https://)"],
+  ["t", "KeyK", "[План](https://)"],
 ])("formats the selection for %s on %s", async (key, code, expected) => {
   const { connection } = storage();
   render(<DraftComposer {...inputs(connection)} online />);
@@ -444,7 +445,7 @@ test("opens and closes preview across keyboard layouts", async () => {
   input.select();
   fireEvent.keyDown(input, { key: "и", code: "KeyB", metaKey: true });
   fireEvent.keyDown(input, {
-    key: "з",
+    key: "l",
     code: "KeyP",
     ctrlKey: true,
     altKey: true,

@@ -1,9 +1,15 @@
-export function shortcutKey({
-  key,
-  code,
-}: Pick<KeyboardEvent, "key" | "code">) {
-  // On Dvorak, physical B and I are X and C. Preserve cut and copy.
-  if (/^[a-z]$/i.test(key) || !/^Key[A-Z]$/.test(code))
-    return key.toLowerCase();
-  return code.slice(3).toLowerCase();
+// On Dvorak, physical B and I are X and C. Keep native editing commands.
+const editingKeys = new Set(["b", "i", "k", "a", "c", "v", "x", "y", "z"]);
+
+export function shortcutKey(event: KeyboardEvent) {
+  const key = event.key.toLowerCase();
+  if (!/^Key[A-Z]$/.test(event.code)) return key;
+  if (!event.altKey && !event.shiftKey && editingKeys.has(key)) return key;
+  if (event.shiftKey && !event.altKey && key === "v") return key;
+  if (key === "p" && hasPreviewModifiers(event)) return key;
+  return event.code.slice(3).toLowerCase();
+}
+
+export function hasPreviewModifiers(event: KeyboardEvent) {
+  return (event.metaKey && event.shiftKey) || (event.ctrlKey && event.altKey);
 }

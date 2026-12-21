@@ -28,7 +28,7 @@ import {
 } from "./composer-formatting-preferences.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
 import { readClipboardPaste } from "./read-clipboard-paste.ts";
-import { shortcutKey } from "./shortcut-key.ts";
+import { hasPreviewModifiers, shortcutKey } from "./shortcut-key.ts";
 
 const noFormattingSubscription = () => () => {};
 
@@ -418,7 +418,7 @@ export function useComposerTools({
     )
       return;
     const modifier = event.metaKey || event.ctrlKey;
-    const key = shortcutKey(event);
+    const key = shortcutKey(event.nativeEvent);
     plainPaste.current =
       modifier && event.shiftKey && !event.altKey && key === "v";
     const input = field.current;
@@ -472,10 +472,7 @@ export function useComposerTools({
         }
       }
     }
-    if (
-      key === "p" &&
-      ((event.metaKey && event.shiftKey) || (event.ctrlKey && event.altKey))
-    ) {
+    if (key === "p" && hasPreviewModifiers(event.nativeEvent)) {
       event.preventDefault();
       togglePreview();
     } else if (preview && key === "escape") {

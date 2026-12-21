@@ -12,6 +12,26 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
         gdk::{ModifierType, keys::constants},
         glib::Propagation,
     };
+    main.with_webview(|native| {
+        native.inner().connect_key_press_event(|view, event| {
+            // WebKitGTK binds PasteAsPlainText to the translated uppercase V.
+            // X11 and Wayland use the XKB position of KeyV (evdev KEY_V + 8).
+            const KEY_V: u16 = 47 + 8;
+            let modifiers = gtk::accelerator_get_default_mod_mask() | ModifierType::MOD5_MASK;
+            if event.hardware_keycode() != KEY_V
+                || event.keyval() == constants::V
+                || event.state() & modifiers
+                    != (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK)
+            {
+                return Propagation::Proceed;
+            }
+            // Let WebKit deliver the normal keydown and paste to the focused field.
+            let mut plain_paste = event.clone();
+            plain_paste.as_mut().keyval = *constants::V;
+            view.event(&plain_paste);
+            Propagation::Stop
+        });
+    })?;
     let app = main.app_handle().clone();
     main.gtk_window()?.connect_key_press_event(move |_, event| {
         if event.state() & gtk::accelerator_get_default_mod_mask() != ModifierType::CONTROL_MASK {
