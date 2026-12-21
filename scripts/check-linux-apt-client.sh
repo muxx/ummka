@@ -167,6 +167,12 @@ for backup in /etc/apt/preferences.d/{.backup.pref,'bad name.pref',backup.} \
     check_upgrade 1.0.10 available
     rm "$backup"
 done
+echo 'Acquire::IndexTargets::deb::Icons::flatMetaKey "icons.tar";' > /etc/apt/apt.conf.d/99icons
+icon=$(apt-get indextargets --no-release-info --format "\$(FILENAME) \$(CREATED_BY)" | awk '/_distro_.* Icons$/ {print $1}')
+test -n "$icon"
+install -m 600 /dev/null "$icon"
+check_upgrade 1.0.10 available
+rm "$icon" /etc/apt/apt.conf.d/99icons
 unused=/var/lib/apt/lists/unused_dists_old_main_binary-amd64_Packages.lz4
 ln -s /missing "$unused"
 check_upgrade 1.0.10 available
@@ -317,6 +323,27 @@ check conflict
 rm "$plain"
 test "$(candidate ummka)" = 1.0.10
 check available
+gzip -c distro/Packages > "$plain.gz"
+cp /fixtures/empty.xz "$plain.xz"
+# Load after the image defaults that append gzip to the shared list.
+order=/etc/apt/apt.conf.d/zzorder
+echo 'Acquire::CompressionTypes::Order "xz";' > "$order"
+echo 'Binary::apt::Acquire::CompressionTypes::Order "gz";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check_upgrade 9.0.0 conflict
+# A per-target order takes precedence over both inherited orders.
+echo 'Acquire::IndexTargets::deb::Packages::CompressionTypes "gz xz lz4 uncompressed";' >> "$order"
+check_upgrade 9.0.0 conflict
+echo 'Acquire::IndexTargets::deb::Packages::CompressionTypes "xz gz lz4 uncompressed";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check available
+# The shared list and the binary-specific scalar agree on XZ.
+echo '#clear Acquire::CompressionTypes::Order;' > "$order"
+echo 'Acquire::CompressionTypes::Order { "xz"; };' >> "$order"
+echo 'Binary::apt::Acquire::CompressionTypes::Order "xz";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check available
+rm "$order" "$plain.xz"
 rm "$plain.gz"
 mv /tmp/original-list "$distro_list"
 # Root can follow this list while the desktop user cannot.

@@ -361,6 +361,32 @@ fn apt_config(mut command: Command) -> Result<BTreeMap<String, String>, Failure>
         .collect()
 }
 
+// APT accepts both a comma-separated scalar and an ordered list. A binary
+// subtree overrides the scalar and appends its children to the shared list.
+const ORDER: &str = "Acquire::CompressionTypes::Order";
+
+fn compression_order(config: &BTreeMap<String, String>, program: &str) -> Result<String, Failure> {
+    let key = format!("Binary::{program}::{ORDER}");
+    if let Some(value) = config
+        .get(&key)
+        .or_else(|| config.get(ORDER))
+        .filter(|v| !v.is_empty())
+    {
+        return Ok(value.clone());
+    }
+    let entries = output(
+        system_command("/usr/bin/apt-config").args(["dump", "--format", "%f=%v%n", ORDER, &key]),
+    )?;
+    let mut types = Vec::new();
+    for line in entries.lines() {
+        let (name, value) = line.split_once('=').ok_or(Failure::Conflict)?;
+        if name.ends_with("::") && !value.is_empty() && !types.contains(&value) {
+            types.push(value);
+        }
+    }
+    Ok(types.join(","))
+}
+
 fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     let programs = ["apt", "apt-get", "apt-cache"];
     let keys = || {
@@ -372,6 +398,7 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     };
     let mut command = system_command("/usr/bin/apt-config");
     command.arg("shell");
+    command.args([ORDER, ORDER]);
     let package_keys = [
         "DefaultEnabled/b",
         "MetaKey",
@@ -389,6 +416,8 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
         }
     }
     for program in programs {
+        let key = format!("Binary::{program}::{ORDER}");
+        command.arg(&key).arg(&key);
         for key in [
             "RootDir",
             "APT::Default-Release",
@@ -412,6 +441,18 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     let config = apt_config(command)?;
     if config.contains_key("OVERRIDE") {
         return Err(Failure::Conflict);
+    }
+    if config.get("CompressionTypes").is_none_or(String::is_empty)
+        && programs
+            .iter()
+            .any(|program| config.contains_key(&format!("Binary::{program}::{ORDER}")))
+    {
+        let expected = compression_order(&config, "apt")?;
+        for program in ["apt-get", "apt-cache"] {
+            if compression_order(&config, program)? != expected {
+                return Err(Failure::Conflict);
+            }
+        }
     }
     let path = |name: &str| {
         let optional = matches!(name, "MAIN" | "PREF" | "SOURCE");
@@ -554,7 +595,7 @@ fn check_policy(
         "indextargets",
         "--no-release-info",
         "--format",
-        "$(FILENAME)|$(METAKEY)|$(COMPRESSIONTYPES)",
+        "$(CREATED_BY)|$(FILENAME)|$(METAKEY)|$(COMPRESSIONTYPES)",
     ]))?;
     let link = |name: &str| -> Result<bool, Failure> {
         if name.contains('/') {
@@ -573,9 +614,12 @@ fn check_policy(
     };
     for target in targets.lines() {
         let fields = target.split('|').collect::<Vec<_>>();
-        let [path, key, formats] = fields.as_slice() else {
+        let [kind, path, key, formats] = fields.as_slice() else {
             return Err(Failure::Conflict);
         };
+        if !matches!(*kind, "Packages" | "Sources" | "Translations") {
+            continue;
+        }
         let (_, file) = path.rsplit_once('/').ok_or(Failure::Conflict)?;
         if file.starts_with(prefix) {
             continue;

@@ -130,6 +130,7 @@ for fixture in extra distro; do (
     mv ../Release .
     gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output InRelease Release
 ); done
+xz -c </dev/null > "$fixtures/empty.xz"
 for image in "${images[@]}"; do
     docker run --rm --pull=never --network none --platform linux/amd64 \
       -v "$fixtures:/fixtures:ro" -i "$image" bash -seu < scripts/check-linux-apt-client.sh
