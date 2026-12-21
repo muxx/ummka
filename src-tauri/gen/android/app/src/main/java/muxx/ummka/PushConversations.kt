@@ -57,10 +57,12 @@ internal object PushConversations {
     }
 
     @Synchronized
-    fun publish(context: Context, shortcut: ShortcutInfoCompat, post: () -> Unit) {
+    fun publish(context: Context, shortcut: ShortcutInfoCompat, delivery: PendingPush, post: () -> Unit) {
+        if (!delivery.accepts()) return
         try {
             runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
-            post()
+            // The shortcut service can block. A read may have cancelled this post in the meantime.
+            delivery.publish(post)
         } finally {
             runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(shortcut.id)) }
         }

@@ -123,12 +123,11 @@ internal fun Context.presentPush(
         } else null
         if (!PushAccounts.registered(target.registration)) return
         val notification = card.build()
-        delivery.publish {
-            if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {
-                PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
-            } else {
-                manager.notify(event.tag, 1, notification)
-            }
+        val notify = { manager.notify(event.tag, 1, notification) }
+        if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {
+            PushConversations.publish(this, shortcut, delivery, notify)
+        } else {
+            delivery.publish(notify)
         }
     }
     // A database error does not prove that the account signed out.
@@ -178,7 +177,7 @@ internal class PendingPush(private val target: Destination, private val tag: Str
         synchronized(Companion) { waiting.add(this) }
     }
 
-    fun accepts(key: String) = synchronized(Companion) { key == tag && this in waiting }
+    fun accepts(key: String = tag) = synchronized(Companion) { key == tag && this in waiting }
 
     fun publish(post: () -> Unit) = synchronized(Companion) {
         if (this in waiting && !PushVisibility.visible) {

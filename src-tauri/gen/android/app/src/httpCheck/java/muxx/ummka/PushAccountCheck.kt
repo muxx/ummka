@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutManager
+import androidx.core.content.pm.ShortcutInfoCompat
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.SystemClock
@@ -220,6 +221,26 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
             manager.deleteNotificationChannel("quiet")
         }
         check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
+        // A signed removal must not wait behind shortcut publication.
+        val shortcut = ShortcutInfoCompat.Builder(app, id).setShortLabel("Anna")
+            .setIntent(pushOpenIntent(app).setAction("tap")).build()
+        val notified = AtomicBoolean()
+        PendingPush(Destination(south, read), "blocked").use { delivery ->
+            val worker = Thread { PushConversations.publish(app, shortcut, delivery) { notified.set(true) } }
+            synchronized(PushConversations) {
+                worker.start()
+                val deadline = SystemClock.elapsedRealtime() + 3000
+                while (worker.state != Thread.State.BLOCKED && SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(10)
+                }
+                check(worker.state == Thread.State.BLOCKED)
+                check(PushAccounts.worker.submit<String> { sessions.pushCards(south, read) }
+                    .get(3, TimeUnit.SECONDS).isEmpty())
+            }
+            worker.join(3000)
+            check(!worker.isAlive && !notified.get())
+            check(shortcuts.dynamicShortcuts.none { it.id == id })
+        }
         stage("push-enqueued")
         // Simulate notify returning before either tag is visible in the platform snapshot.
         val submitted = mutableSetOf<String>()
