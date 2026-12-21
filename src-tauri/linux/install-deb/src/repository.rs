@@ -306,6 +306,9 @@ fn readable(file: &Path) -> io::Result<()> {
 // APT can silently skip a policy file behind an inaccessible parent.
 // A missing optional file is normal. A failed access check is not.
 fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
+    if extensions.is_empty() && (path.as_os_str().is_empty() || path == Path::new("/dev/null")) {
+        return Ok(());
+    }
     if !path.try_exists()? {
         return Ok(());
     }
@@ -393,11 +396,14 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
         return Err(Failure::Conflict);
     }
     let path = |prefix: &str| {
+        // Only optional main files can be disabled. Keep requiring the
+        // actual list, status and fragment paths for the combined policy.
+        let optional = matches!(prefix, "MAIN='" | "PREF='" | "SOURCE='");
         config
             .lines()
             .find_map(|line| line.strip_prefix(prefix))
             .and_then(|v| v.strip_suffix('\''))
-            .filter(|v| v.starts_with('/') && !v.contains('\''))
+            .filter(|v| (optional && v.is_empty()) || (v.starts_with('/') && !v.contains('\'')))
             .map(Path::new)
             .ok_or(Failure::Conflict)
     };

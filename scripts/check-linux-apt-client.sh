@@ -139,6 +139,19 @@ grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
 check available
 rm "$cache"
 
+# Optional main files can be disabled while the fragments stay active.
+for main in /dev/null ""; do
+    printf 'Dir::Etc::sourcelist "%s";\n' "$main" > /etc/apt/apt.conf.d/99optional
+    test "$(candidate ummka)" = 1.0.10
+    apt -s upgrade > /tmp/optional
+    grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/optional
+    check available
+    printf 'Dir::Etc::preferences "%s";\nDir::Etc::main "%s";\n' "$main" "$main" >> /etc/apt/apt.conf.d/99optional
+    check_pins 500
+    check available
+done
+rm /etc/apt/apt.conf.d/99optional
+
 # A dash can name a real source directory under Dir::Etc.
 mkdir /etc/apt/-
 cp /etc/apt/sources.list.d/extra.list /etc/apt/-/
