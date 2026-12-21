@@ -198,6 +198,17 @@ ln -s /var/lib/apt/private/packages "$distro_list"
 test "$(candidate ummka)" = 9.0.0
 check permissions
 mv -T /var/lib/apt/private/packages "$distro_list"
+# apt can inherit a different lists directory from its state path.
+mkdir /var/lib/apt-other
+cp -a /var/lib/apt/lists /var/lib/apt-other/
+echo 'Binary::apt::Dir::State "/var/lib/apt-other";' > "$policy"
+mv "$distro_list" /tmp/distro-list
+test "$(candidate ummka)" = 1.0.10
+(cd / && apt -s upgrade) > /tmp/other-state
+grep -F 'Inst ummka [1.0.9] (9.0.0 ' /tmp/other-state
+check conflict
+mv /tmp/distro-list "$distro_list"
+rm "$policy"
 # Shared policy excludes the phased distro build, but apt can override it.
 phase=/etc/apt/apt.conf.d/99phasing
 echo 'APT::Get::Phase-Policy "true";' > "$phase"
@@ -222,6 +233,10 @@ update
 release=apt/dists/ummka-stable/InRelease
 for field in Suite Codename; do
     cp "/fixtures/wrong-$field" "$release"
+    check invalid
+done
+for index in undated extended; do
+    cp "/fixtures/$index" "$release"
     check invalid
 done
 # Host minimum lifetimes must never extend the signed deadline.

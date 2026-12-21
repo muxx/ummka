@@ -271,6 +271,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         return Err(Failure::InvalidPackage);
     }
 
+    let prefix = release_prefix(lists)?;
     let records = output(scoped("/usr/bin/apt-cache", lists).args(["show", "ummka:amd64"]))?;
     let offer = read_record(&records)?;
     let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
@@ -278,7 +279,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         return Ok(None);
     }
 
-    check_policy(lists, &system, &url, &offer.version)?;
+    check_policy(lists, &system, &prefix, &url, &offer.version)?;
     Ok(Some(offer))
 }
 
@@ -329,11 +330,15 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     // apt-cache evaluate a different policy than apt or apt-get.
     for program in ["apt", "apt-get", "apt-cache"] {
         for key in [
+            "RootDir",
+            "Dir",
             "Dir::Etc",
             "Dir::Etc::preferences",
             "Dir::Etc::preferencesparts",
             "Dir::Etc::sourcelist",
             "Dir::Etc::sourceparts",
+            "Dir::State",
+            "Dir::State::status",
             "Dir::State::lists",
             "APT::Default-Release",
             "APT::Get::Phase-Policy",
@@ -387,17 +392,70 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     Ok(path("LISTS='")?.to_owned())
 }
 
+// APT checks an expiry only when one is present. Require the publisher's
+// seven-day limit in the release APT authenticated in this fresh directory.
+fn release_prefix(lists: &Path) -> Result<String, Failure> {
+    for entry in fs::read_dir(lists)? {
+        let file = entry?;
+        let name = file.file_name();
+        let Some((base, kind)) = name
+            .to_str()
+            .and_then(|n| n.rsplit_once("_dists_ummka-stable_"))
+        else {
+            continue;
+        };
+        if !matches!(kind, "InRelease" | "Release") {
+            continue;
+        }
+        let release = fs::read_to_string(file.path())?;
+        let body = if kind == "InRelease" {
+            release.split_once("\n\n").ok_or(Failure::InvalidPackage)?.1
+        } else {
+            &release
+        };
+        check_lifetime(body)?;
+        return Ok(format!("{base}_dists_ummka-stable_"));
+    }
+    Err(Failure::Missing)
+}
+
+fn check_lifetime(body: &str) -> Result<(), Failure> {
+    use time::{Duration, OffsetDateTime, format_description::well_known::Rfc2822};
+
+    let date = |key: &str| {
+        let mut fields = body
+            .lines()
+            .take_while(|line| !line.is_empty() && !line.starts_with("-----"))
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(name, _)| name.eq_ignore_ascii_case(key));
+        let (_, value) = fields.next().ok_or(Failure::InvalidPackage)?;
+        if fields.next().is_some() {
+            return Err(Failure::InvalidPackage);
+        }
+        OffsetDateTime::parse(value.trim(), &Rfc2822).map_err(|_| Failure::InvalidPackage)
+    };
+    let issued = date("Date")?;
+    let expires = date("Valid-Until")?;
+    let now = OffsetDateTime::now_utc();
+    if issued - now > Duration::seconds(10)
+        || expires <= now
+        || expires <= issued
+        || expires - issued > Duration::days(7)
+    {
+        return Err(Failure::InvalidPackage);
+    }
+    Ok(())
+}
+
 // Only apt-cache reads this combined view. Never run update with links to
 // system lists, or reuse an old Ummka index in another compression format.
-fn check_policy(lists: &Path, system: &Path, url: &str, version: &str) -> Result<(), Failure> {
-    let prefix = fs::read_dir(lists)?
-        .filter_map(Result::ok)
-        .find_map(|file| {
-            let name = file.file_name();
-            let (base, _) = name.to_str()?.rsplit_once("_dists_ummka-stable_")?;
-            Some(format!("{base}_dists_ummka-stable_"))
-        })
-        .ok_or(Failure::Missing)?;
+fn check_policy(
+    lists: &Path,
+    system: &Path,
+    prefix: &str,
+    url: &str,
+    version: &str,
+) -> Result<(), Failure> {
     for file in fs::read_dir(system)? {
         let file = file?;
         let name = file.file_name();
