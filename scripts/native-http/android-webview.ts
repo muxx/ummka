@@ -211,17 +211,24 @@ export async function launchWebview(
         latin,
       );
       const russian = "1983547218"; // LatinIME ru on the API 36 image.
-      const select = async (id: string) => {
+      const activeSubtype = async () => {
+        const state = await adb(
+          "shell",
+          "dumpsys input_method | grep mCurrentSubtype=",
+        );
+        const hash = /InputMethodSubtype@([0-9a-f]+)/u.exec(state)?.[1];
+        // Android prints the signed subtype ID as a hexadecimal Java hash.
+        return hash && String(Number.parseInt(hash, 16) | 0);
+      };
+      // The stored setting can be -1 (automatic) while English is active.
+      const original = await activeSubtype();
+      assert(original, "Missing active keyboard subtype before Ctrl+B");
+      const select = async (id: string, expected = id) => {
         await adb("shell", "settings", "put", ...setting, id);
         // Settings returns before InputMethodManager switches the active subtype.
-        const subtype = "InputMethodSubtype@" + (Number(id) >>> 0).toString(16);
         const deadline = Date.now() + 5000;
-        while (
-          !(
-            await adb("shell", "dumpsys input_method | grep mCurrentSubtype=")
-          ).includes(subtype)
-        ) {
-          assert(Date.now() < deadline, "Android did not activate " + subtype);
+        while ((await activeSubtype()) !== expected) {
+          assert(Date.now() < deadline, "Android did not activate " + expected);
           await delay(50);
         }
       };
@@ -231,7 +238,7 @@ export async function launchWebview(
           "settings",
           "put",
           ...languages,
-          `'${latin};${previous};${russian}'`,
+          `'${latin};${original};${russian}'`,
         );
         await select(russian);
         // Android's input keycombination omits scan codes. Advertising Q (16)
@@ -245,7 +252,7 @@ export async function launchWebview(
         );
       } finally {
         await adb("shell", "settings", "put", ...languages, latin);
-        await select(previous);
+        await select(previous, original);
       }
       return;
     }
