@@ -229,7 +229,7 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
     let result = while_active(&pending.cancel, async {
         let frame = representation(
             webview.app_handle(),
-            &owner.http,
+            &owner,
             &sessions,
             &request,
             &pending.cancel,
@@ -266,7 +266,7 @@ pub(super) struct AttachmentPixels<'a> {
 
 pub(super) async fn representation<'a, R: Runtime>(
     #[allow(unused_variables)] app: &tauri::AppHandle<R>,
-    http: &'a crate::rest::RestConnection,
+    owner: &'a super::exchange::Session,
     sessions: &AccountSessions,
     request: &ImageRequest,
     cancel: &CancellationToken,
@@ -277,6 +277,7 @@ pub(super) async fn representation<'a, R: Runtime>(
     if request.max_width <= 0 || request.max_height <= 0 {
         return Err(ImageError::Bounds);
     }
+    let http = &owner.http;
     let access = http
         .file_access(&request.file_id)
         .ok_or(ImageError::Closed)?;
@@ -309,12 +310,18 @@ pub(super) async fn representation<'a, R: Runtime>(
         let file = held.try_clone().map_err(|_| ImageError::Storage)?;
         #[cfg(target_os = "linux")]
         let resources = app.path().resource_dir().map_err(|_| ImageError::Storage)?;
+        #[cfg(target_os = "android")]
+        let reader = owner.image_readers.acquire();
         pdf::decode_image(cancel.clone(), move || {
             #[cfg(target_os = "linux")]
             {
                 pdf::image_pixels(&resources, file, width, height)
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "android")]
+            {
+                reader.read(file, width, height)
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
             pdf::image_pixels(file, width, height)
         })
         .await?

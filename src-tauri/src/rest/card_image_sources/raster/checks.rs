@@ -10,6 +10,8 @@ use reqwest::{Certificate, Method, Request, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Digest;
+#[cfg(target_os = "android")]
+use std::sync::Arc;
 
 type Check<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -57,6 +59,63 @@ fn sizes(frame: &CardImageRaster, source: (u32, u32), output: (u32, u32)) {
     assert_eq!((frame.source_width, frame.source_height), source);
     assert_eq!((frame.width, frame.height), output);
     assert_eq!(frame.rgba.len(), (output.0 * output.1 * 4) as usize);
+}
+
+async fn check_attachment_frames(directory: &Path, cancel: &CancellationToken) -> Check<()> {
+    // Both attachment representations keep their former frame header.
+    const THUMB: &[u8] = include_bytes!(
+        "../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png"
+    );
+    const PREVIEW: &[u8] =
+        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
+    #[cfg(target_os = "android")]
+    let (readers, batch) = {
+        let readers = pdf::ImageReaders::default();
+        let batch = readers.acquire();
+        assert!(!Arc::ptr_eq(
+            &batch,
+            &pdf::ImageReaders::default().acquire()
+        ));
+        let invalid = private_descriptor(directory, b"not a PNG")?;
+        let reader = readers.acquire();
+        assert_eq!(
+            pdf::decode_image(cancel.clone(), move || reader.read(invalid, 100, 100)).await,
+            Err(PdfError::Invalid)
+        );
+        (readers, batch)
+    };
+    for (bytes, width, height) in [(THUMB, 4u8, 2u8), (PREVIEW, 48, 32)] {
+        let source = private_descriptor(directory, bytes)?;
+        #[cfg(target_os = "android")]
+        let reader = {
+            let reader = readers.acquire();
+            assert!(Arc::ptr_eq(&reader, &batch));
+            reader
+        };
+        let attachment = pdf::decode_image(cancel.clone(), move || {
+            #[cfg(target_os = "android")]
+            {
+                reader.read(source, 100, 100)
+            }
+            #[cfg(not(target_os = "android"))]
+            pdf::image_pixels(source, 100, 100)
+        })
+        .await
+        .map_err(CardImageRasterError::from)?;
+        assert_eq!(&attachment[..8], &[width, 0, 0, 0, height, 0, 0, 0]);
+        assert_eq!(
+            attachment.len(),
+            8 + usize::from(width) * usize::from(height) * 4
+        );
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let released = Arc::downgrade(&batch);
+        drop(batch);
+        assert!(released.upgrade().is_none());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "android")]
@@ -274,25 +333,7 @@ async fn signed_cards(
         check_webp_orientations(store.private_directory(), &cancel).await?;
     }
 
-    // Both attachment representations keep their former frame header.
-    const THUMB: &[u8] = include_bytes!(
-        "../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png"
-    );
-    const PREVIEW: &[u8] =
-        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
-    for (bytes, width, height) in [(THUMB, 4u8, 2u8), (PREVIEW, 48, 32)] {
-        let source = private_descriptor(store.private_directory(), bytes)?;
-        let attachment =
-            pdf::decode_image(cancel.clone(), move || pdf::image_pixels(source, 100, 100))
-                .await
-                .map_err(CardImageRasterError::from)?;
-        assert_eq!(&attachment[..8], &[width, 0, 0, 0, height, 0, 0, 0]);
-        assert_eq!(
-            attachment.len(),
-            8 + usize::from(width) * usize::from(height) * 4
-        );
-    }
-
+    check_attachment_frames(store.private_directory(), &cancel).await?;
     let wide = private_descriptor(
         store.private_directory(),
         include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/wide.png"),
@@ -505,17 +546,19 @@ async fn signed_xpc_card_raster() -> Check<()> {
 
 #[cfg(target_os = "android")]
 #[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
-pub fn check_webp_frames<'local>(
+pub fn check_offline_frames<'local>(
     mut env: jni::EnvUnowned<'local>,
     _: jni::objects::JObject<'local>,
     directory: jni::objects::JString<'local>,
 ) {
     env.with_env(|env| {
         let directory = directory.try_to_string(env)?;
-        let result = tauri::async_runtime::block_on(check_webp_orientations(
-            Path::new(&directory),
-            &CancellationToken::new(),
-        ));
+        let directory = Path::new(&directory);
+        let cancel = CancellationToken::new();
+        let result = tauri::async_runtime::block_on(async {
+            check_attachment_frames(directory, &cancel).await?;
+            check_webp_orientations(directory, &cancel).await
+        });
         if let Err(error) = result {
             env.throw_new(
                 jni::jni_str!("java/lang/AssertionError"),

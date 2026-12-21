@@ -18,12 +18,14 @@ import org.json.JSONObject
 class PdfClient(private val context: Context) {
     fun open(fd: Int): PdfBinding = PdfBinding(context).also { it.open(fd) }
 
+    fun imageBinding(): PdfBinding = PdfBinding(context)
+
     fun image(fd: Int, width: Int, height: Int, output: Int, card: Boolean = false): String =
-        PdfBinding(context).renderImage(fd, width, height, output, card)
+        imageBinding().use { it.image(fd, width, height, output, card) }
 }
 
 @Keep
-class PdfBinding(private val context: Context) : ServiceConnection {
+class PdfBinding(private val context: Context) : ServiceConnection, AutoCloseable {
     private val ready = CompletableFuture<IPdfReader>()
     private var document: IPdfDocument? = null
     private var bound = false
@@ -51,23 +53,20 @@ class PdfBinding(private val context: Context) : ServiceConnection {
         if (failure != null) close()
     }
 
-    internal fun renderImage(fd: Int, width: Int, height: Int, output: Int, card: Boolean): String {
-        try {
-            val error = withReader { reader ->
-                ParcelFileDescriptor.fromFd(fd).use { source ->
-                    ParcelFileDescriptor.fromFd(output).use { sink ->
-                        reader.image(source, width, height, sink, card)?.let { fixedReason(it) }
-                    }
+    // The Rust decoder serializes calls and releases the binding when its queue drains.
+    fun image(fd: Int, width: Int, height: Int, output: Int, card: Boolean): String {
+        val error = withReader { reader ->
+            ParcelFileDescriptor.fromFd(fd).use { source ->
+                ParcelFileDescriptor.fromFd(output).use { sink ->
+                    reader.image(source, width, height, sink, card)?.let { fixedReason(it) }
                 }
             }
-            return error?.let { errorJson(it) } ?: "null"
-        } finally {
-            close()
         }
+        return error?.let { errorJson(it) } ?: "null"
     }
 
     private fun withReader(action: (IPdfReader) -> String?): String? = try {
-        if (!context.bindService(Intent(context, PdfReaderService::class.java), this, Context.BIND_AUTO_CREATE)) {
+        if (!bound && !context.bindService(Intent(context, PdfReaderService::class.java), this, Context.BIND_AUTO_CREATE)) {
             "storage"
         } else {
             bound = true
@@ -122,7 +121,7 @@ class PdfBinding(private val context: Context) : ServiceConnection {
         }
     }
 
-    fun close() {
+    override fun close() {
         try {
             document?.close()
         } catch (_: RemoteException) {

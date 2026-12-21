@@ -15,7 +15,8 @@ internal fun checkImageService(context: Context, png: ByteArray) {
     val file = File.createTempFile("sample-image", null, context.cacheDir)
     try {
         file.writeBytes(png)
-        val client = PdfClient(context)
+        val tracked = TrackedBindings(context)
+        val client = PdfClient(tracked)
         val (abandoned, brokenOutput) = ParcelFileDescriptor.createPipe()
         abandoned.close()
         val brokenResult = brokenOutput.use {
@@ -27,22 +28,29 @@ internal fun checkImageService(context: Context, png: ByteArray) {
             "Expected an image storage error when the consumer closed the pipe, received $brokenResult"
         }
 
-        val (source, output) = ParcelFileDescriptor.createPipe()
-        val read = FutureTask {
-            ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readBytes() }
-        }
-        Thread(read, "test-attachment-image").start()
-        val result = output.use {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
-                client.image(input.fd, 200, 200, output.fd)
+        check(tracked.binds == 1 && tracked.releases == 1)
+        client.imageBinding().use { binding ->
+            repeat(2) {
+                val (source, output) = ParcelFileDescriptor.createPipe()
+                val read = FutureTask {
+                    ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readBytes() }
+                }
+                Thread(read, "test-attachment-image").start()
+                val result = output.use {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+                        binding.image(input.fd, 200, 200, output.fd, false)
+                    }
+                }
+                check(result == "null") { "Image service returned $result" }
+                val bytes = read.get(5, TimeUnit.SECONDS)
+                val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                check(bytes.size == 40 && header.int == 4 && header.int == 2)
+                check(bytes.sliceArray(8..15).contentEquals(byteArrayOf(-1, 0, 0, -1, 0, -1, 0, -128)))
+                check(bytes.sliceArray(24..27).contentEquals(byteArrayOf(12, 50, 100, -1)))
+                check(tracked.binds == 2 && tracked.releases == 1)
             }
         }
-        check(result == "null") { "Image service returned $result" }
-        val bytes = read.get(5, TimeUnit.SECONDS)
-        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        check(bytes.size == 40 && header.int == 4 && header.int == 2)
-        check(bytes.sliceArray(8..15).contentEquals(byteArrayOf(-1, 0, 0, -1, 0, -1, 0, -128)))
-        check(bytes.sliceArray(24..27).contentEquals(byteArrayOf(12, 50, 100, -1)))
+        check(tracked.binds == 2 && tracked.releases == 2)
     } finally {
         file.delete()
     }

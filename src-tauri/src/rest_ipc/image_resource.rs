@@ -467,9 +467,7 @@ pub(crate) fn serve<R: Runtime>(
                     .await
                     .map(|response| (response, None))
                     .map_err(ImageFailure::from),
-                Content::Raster(raster) => {
-                    raster.read(&app, &owner.http, &sessions, &request).await
-                }
+                Content::Raster(raster) => raster.read(&app, &owner, &sessions, &request).await,
             }
         };
         #[cfg(target_os = "android")]
