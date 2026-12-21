@@ -1,7 +1,6 @@
 import {
   createContext,
   useCallback,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -133,6 +132,7 @@ export type ReactionWrite = {
 
 type Owner = {
   writes: ReturnType<typeof postValues<ReactionWrite>>;
+  confirmations: Map<string, () => void>;
   account: WorkspaceConnection;
   lifetime: AbortController;
   operations: Map<string, Operation>;
@@ -167,6 +167,82 @@ function publishWrite(active: Owner, postId: string) {
     }
   }
   active.writes.set(postId, { operation, badges });
+}
+
+function setBadge(
+  active: Owner,
+  postId: string,
+  name: string,
+  activity: BadgeActivity,
+) {
+  if (active.lifetime.signal.aborted) return;
+  const next = new Map(active.badges.get(postId));
+  const previous = next.get(name)?.acknowledged;
+  if (activity.pending || activity.acknowledged) next.set(name, activity);
+  else next.delete(name);
+  if (next.size) active.badges.set(postId, next);
+  else active.badges.delete(postId);
+  publishWrite(active, postId);
+  if (previous?.channelId !== activity.acknowledged?.channelId)
+    watchConfirmations(active);
+}
+
+function removeIntent(active: Owner, postId: string, intent: BadgeIntent) {
+  const activity = active.badges.get(postId)?.get(intent.name);
+  if (activity?.pending === intent)
+    setBadge(active, postId, intent.name, {
+      acknowledged: activity.acknowledged,
+    });
+  else if (activity?.acknowledged === intent)
+    setBadge(active, postId, intent.name, { pending: activity.pending });
+}
+
+function acceptReactions(
+  active: Owner,
+  reaction: ReactionPublication,
+  startedAt: number,
+) {
+  if (active.lifetime.signal.aborted) return;
+  const observation = BigInt(reaction.observation);
+  for (const { acknowledged } of active.badges.get(reaction.postId)?.values() ??
+    []) {
+    if (
+      !acknowledged ||
+      acknowledged.channelId !== reaction.channelId ||
+      startedAt <= acknowledged.acknowledgedAt ||
+      observation <= BigInt(acknowledged.previousObservation ?? "0")
+    )
+      continue;
+    if (acknowledged.recovery?.reading) acknowledged.recovery.covered = true;
+    else removeIntent(active, reaction.postId, acknowledged);
+  }
+}
+
+// Follow outstanding acknowledgements even if all rows in that channel
+// unmount. Subscription changes do not affect the workspace or its dialogs.
+function watchConfirmations(active: Owner) {
+  const channels = new Set<string>();
+  for (const activities of active.badges.values())
+    for (const { acknowledged } of activities.values())
+      if (acknowledged) channels.add(acknowledged.channelId);
+  for (const [id, unsubscribe] of active.confirmations) {
+    if (channels.has(id)) continue;
+    unsubscribe();
+    active.confirmations.delete(id);
+  }
+  for (const id of channels) {
+    if (active.confirmations.has(id)) continue;
+    active.confirmations.set(
+      id,
+      active.account.subscribeToChannelHistory(
+        id,
+        (_source, _posts, _order, signedReadStartedAt, reaction) => {
+          if (reaction && signedReadStartedAt !== undefined)
+            acceptReactions(active, reaction, signedReadStartedAt);
+        },
+      ),
+    );
+  }
 }
 
 export const publishedReactionText = {
@@ -394,9 +470,6 @@ export function usePublishedReactions({
     () => ({ account, writes: postValues<ReactionWrite>() }),
     [account],
   );
-  const [confirmations, setConfirmations] = useState("[]");
-  const watchedConfirmations =
-    owner.current?.account === account ? confirmations : "[]";
   const [overlay, setOverlay] = useState<
     (Overlay & { presentation: typeof presentation }) | null
   >(null);
@@ -407,38 +480,6 @@ export function usePublishedReactions({
   }>();
   const text = publishedReactionText[language];
 
-  const setBadge = useCallback(
-    (active: Owner, postId: string, name: string, activity: BadgeActivity) => {
-      if (owner.current !== active || active.lifetime.signal.aborted) return;
-      const next = new Map(active.badges.get(postId));
-      const previous = next.get(name)?.acknowledged;
-      if (activity.pending || activity.acknowledged) next.set(name, activity);
-      else next.delete(name);
-      if (next.size) active.badges.set(postId, next);
-      else active.badges.delete(postId);
-      publishWrite(active, postId);
-      if (previous !== activity.acknowledged) {
-        const channels = new Set<string>();
-        for (const activities of active.badges.values())
-          for (const { acknowledged } of activities.values())
-            if (acknowledged) channels.add(acknowledged.channelId);
-        setConfirmations(JSON.stringify([...channels].sort()));
-      }
-    },
-    [],
-  );
-  const removeIntent = useCallback(
-    (active: Owner, postId: string, intent: BadgeIntent) => {
-      const activity = active.badges.get(postId)?.get(intent.name);
-      if (activity?.pending === intent)
-        setBadge(active, postId, intent.name, {
-          acknowledged: activity.acknowledged,
-        });
-      else if (activity?.acknowledged === intent)
-        setBadge(active, postId, intent.name, { pending: activity.pending });
-    },
-    [setBadge],
-  );
   useLayoutEffect(() => {
     accessFor.current = getAccess;
     connectivityFor.current = connectivity;
@@ -481,10 +522,11 @@ export function usePublishedReactions({
         publishWrite(active, postId);
       }
     }
-  }, [account, getAccess, removeIntent]);
+  }, [account, getAccess]);
   useLayoutEffect(() => {
     const active = {
       ...session,
+      confirmations: new Map<string, () => void>(),
       lifetime: new AbortController(),
       operations: new Map<string, Operation>(),
       badges: new Map<string, Map<string, BadgeActivity>>(),
@@ -492,13 +534,17 @@ export function usePublishedReactions({
       participantReads: new Map<string, ParticipantRead>(),
     };
     owner.current = active;
-    setConfirmations("[]");
-    const retire = () => {
+    const stop = () => {
       active.lifetime.abort();
+      for (const unsubscribe of active.confirmations.values()) unsubscribe();
+      active.confirmations.clear();
+    };
+    const retire = () => {
+      stop();
       active.operations.clear();
       active.badges.clear();
       active.writes.clear();
-      setConfirmations("[]");
+      setOverlay(null);
     };
     if (account.lifetime.aborted) retire();
     else account.lifetime.addEventListener("abort", retire, { once: true });
@@ -506,46 +552,9 @@ export function usePublishedReactions({
     return () => {
       account.lifetime.removeEventListener("abort", retire);
       owner.current = null;
-      active.lifetime.abort();
+      stop();
     };
   }, [account, session]);
-
-  const acceptReactions = useEffectEvent(
-    (reaction: ReactionPublication, startedAt: number) => {
-      const active = owner.current;
-      if (!active || active.account !== account || !owns(active)) return;
-      const observation = BigInt(reaction.observation);
-      for (const { acknowledged } of active.badges
-        .get(reaction.postId)
-        ?.values() ?? []) {
-        if (
-          !acknowledged ||
-          acknowledged.channelId !== reaction.channelId ||
-          startedAt <= acknowledged.acknowledgedAt ||
-          observation <= BigInt(acknowledged.previousObservation ?? "0")
-        )
-          continue;
-        if (acknowledged.recovery?.reading)
-          acknowledged.recovery.covered = true;
-        else removeIntent(active, reaction.postId, acknowledged);
-      }
-    },
-  );
-  useLayoutEffect(() => {
-    const channels: string[] = JSON.parse(watchedConfirmations);
-    const subscriptions = channels.map((channelId) =>
-      account.subscribeToChannelHistory(
-        channelId,
-        (_source, _posts, _order, signedReadStartedAt, reaction) => {
-          if (reaction && signedReadStartedAt !== undefined)
-            acceptReactions(reaction, signedReadStartedAt);
-        },
-      ),
-    );
-    return () => {
-      for (const unsubscribe of subscriptions) unsubscribe();
-    };
-  }, [account, watchedConfirmations]);
 
   const isCurrent = useCallback(
     (anchor?: HTMLElement) =>
