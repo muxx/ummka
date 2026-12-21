@@ -371,6 +371,22 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     };
     let mut command = system_command("/usr/bin/apt-config");
     command.arg("shell");
+    let package_keys = [
+        "DefaultEnabled/b",
+        "MetaKey",
+        "flatMetaKey",
+        "Identifier",
+        "CompressionTypes",
+    ];
+    for field in package_keys {
+        let key = format!("Acquire::IndexTargets::deb::Packages::{field}");
+        command.arg(field).arg(&key);
+        for program in programs {
+            command
+                .arg(format!("{program}:{field}"))
+                .arg(format!("Binary::{program}::{key}"));
+        }
+    }
     for program in programs {
         for key in [
             "RootDir",
@@ -407,6 +423,15 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     // Empty parents can come from unrelated settings. Let APT resolve
     // inherited paths for each command in its working directory (/).
     for program in programs {
+        for field in package_keys {
+            if let Some(value) = config.get(&format!("{program}:{field}")) {
+                // APT enables Packages by default when the setting is absent.
+                let default = (field == "DefaultEnabled/b").then_some("true");
+                if config.get(field).map(String::as_str).or(default) != Some(value) {
+                    return Err(Failure::Conflict);
+                }
+            }
+        }
         let mut query = system_command("/usr/bin/apt-config");
         for key in keys() {
             if let Some(value) = config.get(&format!("{program}:{key}")) {

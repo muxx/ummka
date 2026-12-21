@@ -127,6 +127,22 @@ check_upgrade() {
     grep -F "Inst ummka [1.0.9] ($1 " /tmp/upgrade
     check "$2"
 }
+# apt-cache still sees the update when apt alone disables Packages.
+target=Acquire::IndexTargets::deb::Packages::DefaultEnabled
+targets=/etc/apt/apt.conf.d/99targets
+for program in apt apt-get apt-cache; do
+    printf 'Binary::%s::%s "false";\n' "$program" "$target" > "$targets"
+    if test "$program" = apt; then
+        test "$(candidate ummka)" = 1.0.10
+        (cd / && apt -s upgrade) > /tmp/upgrade
+        if grep -q '^Inst ummka ' /tmp/upgrade; then exit 1; fi
+    fi
+    check conflict
+    printf 'Binary::%s::%s "true";\n' "$program" "$target" > "$targets"
+    check_upgrade 1.0.10 available
+done
+rm "$targets"
+
 # System caches may be prebuilt. The private check must use its own lists.
 cache=/etc/apt/apt.conf.d/zzcache
 echo 'Dir::Cache::pkgcache "/tmp/system-cache.bin";' > "$cache"
