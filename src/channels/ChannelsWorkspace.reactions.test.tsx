@@ -545,6 +545,57 @@ test.each(["tap", "context menu", "cancel", "scroll"])(
   },
 );
 
+test.each([
+  ["click", false],
+  ["contextmenu", false],
+  ["click", true],
+  ["contextmenu", true],
+] as const)(
+  "a canceled touch leaves the next physical mouse activation independent (%s, firesTouchEvents=%s)",
+  async (type, fromTouch) => {
+    vi.stubGlobal("PointerEvent", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { account, badge } = await mountNeighboringPosts();
+    account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
+    const mouse = (name: string, firesTouchEvents: boolean) => {
+      const event = new MouseEvent(name, {
+        bubbles: true,
+        cancelable: true,
+        button: type === "click" ? 0 : 2,
+        detail: name === "contextmenu" ? 0 : 1,
+      });
+      Object.defineProperty(event, "sourceCapabilities", {
+        value: { firesTouchEvents },
+      });
+      fireEvent(badge, event);
+    };
+    fireEvent.touchStart(badge, {
+      touches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+    });
+    fireEvent.touchCancel(badge);
+    await act(async () => {
+      mouse("mousedown", fromTouch);
+      mouse("mouseup", fromTouch);
+      mouse(type, fromTouch);
+    });
+    if (fromTouch) {
+      expect(
+        screen.queryByRole("dialog", { name: "Reaction participants" }),
+      ).toBeNull();
+      expect(account.addOwnReaction).not.toHaveBeenCalled();
+    } else if (type === "contextmenu") {
+      await screen.findByRole("dialog", { name: "Reaction participants" });
+      expect(account.addOwnReaction).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() =>
+        expect(account.addOwnReaction).toHaveBeenCalledOnce(),
+      );
+    }
+  },
+);
+
 test("two simultaneous writes update only the message whose reaction changed", async () => {
   const updates = observeReactionPanels();
   const eyes = fixtureReaction(root.id, "eyes", foreign);

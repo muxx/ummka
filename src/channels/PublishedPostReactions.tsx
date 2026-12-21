@@ -20,6 +20,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { firesTouchEvents } from "../controls/button-activation.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
@@ -662,9 +663,12 @@ function useBadgeTouch(
     if (press && Math.hypot(clientX - press.x, clientY - press.y) > 8) cancel();
   }
   const legacy = typeof window.PointerEvent !== "function";
+  function independentMouse(event: MouseEvent<HTMLElement>) {
+    return legacy && firesTouchEvents(event.nativeEvent) === false;
+  }
   return {
     acceptClick(event: MouseEvent<HTMLElement>) {
-      if (!event.detail) return true;
+      if (!event.detail || independentMouse(event)) return true;
       const accepted = consumeTouch(event.currentTarget);
       touch.current = undefined;
       return accepted;
@@ -692,7 +696,7 @@ function useBadgeTouch(
       onTouchCancel: legacy ? cancel : undefined,
       onContextMenu(event: MouseEvent<HTMLElement>) {
         event.preventDefault();
-        if (consumeTouch(event.currentTarget))
+        if (independentMouse(event) || consumeTouch(event.currentTarget))
           openParticipants(event.currentTarget);
       },
     },
