@@ -220,7 +220,7 @@ fn read_record(records: &str) -> Result<Offer, Failure> {
 }
 
 pub(super) fn check() -> Result<Option<Offer>, Failure> {
-    let current = installed()?;
+    installed()?;
     let (url, host) = source()?;
     let system = policy_lists()?;
     let private = tempfile::Builder::new()
@@ -276,11 +276,17 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     }
 
     let prefix = release_prefix(lists)?;
-    let records =
-        output(scoped("/usr/bin/apt-cache", lists, &parts).args(["show", "ummka:amd64"]))?;
+    let records = output(scoped("/usr/bin/apt-cache", lists, &parts).args([
+        "-o",
+        "APT::Cache::Show::Version=1",
+        "--all-versions",
+        "show",
+        "ummka:amd64",
+    ]))?;
     let offer = read_record(&records)?;
     let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
-    if next <= current {
+    // A hold or an external upgrade may have arrived during the refresh.
+    if next <= installed()? {
         return Ok(None);
     }
 

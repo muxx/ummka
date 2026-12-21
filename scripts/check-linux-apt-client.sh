@@ -25,6 +25,10 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
             next;
         }
+        # Apply the hold after the initial dpkg query and before the reply.
+        if ($name eq "apt/dists/ummka-stable/InRelease" && unlink "/tmp/hold-on-refresh") {
+            system("apt-mark", "hold", "ummka") == 0 or die;
+        }
         print "$name\n";
         if ($name =~ /\.deb$/) {
             for my $file (glob "/proc/[0-9]*/status") {
@@ -105,6 +109,18 @@ apt -s upgrade > /tmp/other-status
 if grep -q '^Inst ummka ' /tmp/other-status; then exit 1; fi
 check conflict
 rm /etc/apt/apt.conf.d/99status
+
+touch /tmp/hold-on-refresh
+check held
+test "$(apt-mark showhold)" = ummka
+apt -s upgrade > /tmp/held-during-refresh
+if grep -q '^Inst ummka ' /tmp/held-during-refresh; then exit 1; fi
+apt-mark unhold ummka >/dev/null
+
+echo 'APT::Cache::Show::Version "2";' > /etc/apt/apt.conf.d/99display
+test "$(candidate ummka)" = 1.0.10
+check available
+rm /etc/apt/apt.conf.d/99display
 
 # A dash can name a real source directory under Dir::Etc.
 mkdir /etc/apt/-
