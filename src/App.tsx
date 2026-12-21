@@ -24,7 +24,10 @@ import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { deviceStorageIssue, sessionText } from "./entry/session-text";
-import { useSystemPermalink } from "./entry/use-system-permalink";
+import {
+  useSystemPermalink,
+  type WorkspacePost,
+} from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
 import {
   desktopNotifications,
@@ -165,13 +168,20 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
 }
 // Mount with the workspace so connecting and loading the team directory
 // never consume the post's budget. A team switch keeps the same timer.
-function PostDeadline({
-  token,
+function WorkspacePostWait({
+  post,
+  online,
   onElapsed,
 }: {
-  token?: symbol;
+  post?: WorkspacePost;
+  online: boolean;
   onElapsed: (token: symbol) => void;
 }) {
+  const token = post?.token;
+  const pause = post?.pause;
+  useEffect(() => {
+    if (!online) pause?.();
+  }, [online, pause]);
   useEffect(() => {
     if (!token) return;
     const timer = window.setTimeout(() => onElapsed(token), 20_000);
@@ -377,7 +387,8 @@ function EntryRoute({
     launch === "reading" && inbox.entryResult
       ? null
       : inbox.notice(false, {
-          elapsed: pendingPost?.token === elapsed ? elapsed : undefined,
+          elapsed,
+          workspacePost: pendingPost,
           visibleServer: address,
           visibleUser: typeof launch === "object" ? launch.userId : undefined,
 
@@ -452,8 +463,9 @@ function EntryRoute({
           >
             {(workspace) => (
               <>
-                <PostDeadline
-                  token={pendingPost?.token}
+                <WorkspacePostWait
+                  post={pendingPost}
+                  online={workspace.online}
                   onElapsed={setElapsed}
                 />
                 <ChannelsWorkspace

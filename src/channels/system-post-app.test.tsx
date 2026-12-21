@@ -3660,7 +3660,7 @@ test("a desktop banner in another account offers retry after losing the visible 
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
 });
 
-function holdFirstRegistryRead() {
+function holdFirstRegistryRead(operation = "list_installations") {
   const native = vi.mocked(invoke);
   const original = native.getMockImplementation();
   if (!original) throw Error("Missing installation fixture");
@@ -3668,7 +3668,7 @@ function holdFirstRegistryRead() {
   const held = deferred();
   let first = true;
   native.mockImplementation(async (command, args, options) => {
-    if (first && command === "list_installations") {
+    if (first && command === operation) {
       first = false;
       started.resolve();
       await held.promise;
@@ -4160,36 +4160,86 @@ test("choosing a different channel declines a pending post without a late redire
   ).toBeNull();
 });
 
-test("losing connectivity offers an immediate retry for the current account and waits for it", async () => {
-  let online = true;
-  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
-  const { account, targetInfo } = boot();
-  await screen.findByRole("textbox", { name: "Message #Home…" });
-  const held = deferred();
-  account.readPostDestination.mockImplementationOnce(async (postId) => {
-    await held.promise;
-    return { ...targetInfo, postId };
-  });
-  act(() => enqueue("first", href(root.id)));
-  await waitFor(() =>
-    expect(account.readPostDestination).toHaveBeenCalledOnce(),
-  );
-  online = false;
-  act(() => window.dispatchEvent(new Event("offline")));
-  const notice = await screen.findByRole("complementary", {
-    name: "Message link",
-  });
-  expect(within(notice).getByRole("alert").textContent).toBe(
-    "No connection. The message didn’t open.",
-  );
-  online = true;
-  act(() => window.dispatchEvent(new Event("online")));
-  await act(async () => held.resolve());
-  expect(account.readPostAnchor).not.toHaveBeenCalled();
-  expect(acks).toEqual([]);
-  fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["first"]));
-});
+test.each(["route", "selection"])(
+  "offline during %s lookup retires the held result and waits for retry",
+  async (stage) => {
+    let online = true;
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const { started, held } = holdFirstRegistryRead(
+      stage === "route" ? "list_installations" : "read_installation_selection",
+    );
+    await act(async () => {
+      queue.push({
+        id: "registry",
+        href: href(reply.id),
+        recipient: { serverUrl: base, userId: user },
+      });
+      wake?.();
+      await started.promise;
+    });
+    online = false;
+    act(() => window.dispatchEvent(new Event("offline")));
+    const notice = await screen.findByRole("complementary", {
+      name: "Message link",
+    });
+    expect(within(notice).getByRole("alert").textContent).toBe(
+      "No connection. The message didn’t open.",
+    );
+    online = true;
+    act(() => window.dispatchEvent(new Event("online")));
+    await act(async () => held.resolve());
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(acks).toEqual([]);
+    fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["retry", "leave"])(
+  "an interrupted lookup remains actionable until %s",
+  async (action) => {
+    let online = true;
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    const { account, targetInfo } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const held = deferred();
+    account.readPostDestination.mockImplementationOnce(async (postId) => {
+      await held.promise;
+      return { ...targetInfo, postId };
+    });
+    act(() => enqueue("first", href(root.id)));
+    await waitFor(() =>
+      expect(account.readPostDestination).toHaveBeenCalledOnce(),
+    );
+    online = false;
+    act(() => window.dispatchEvent(new Event("offline")));
+    const notice = await screen.findByRole("complementary", {
+      name: "Message link",
+    });
+    expect(within(notice).getByRole("alert").textContent).toBe(
+      "No connection. The message didn’t open.",
+    );
+    online = true;
+    act(() => window.dispatchEvent(new Event("online")));
+    await act(async () => held.resolve());
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(acks).toEqual([]);
+    if (action === "leave")
+      fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+    else
+      fireEvent.click(
+        within(notice).getByRole("button", { name: "Try again" }),
+      );
+    await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["first"]));
+    expect(account.readPostAnchor).toHaveBeenCalledTimes(
+      action === "leave" ? 0 : 1,
+    );
+    expect(notice.isConnected).toBe(false);
+  },
+);
 
 test("a system post waits twenty seconds off screen and clears its actions on visibility", async () => {
   device.visible = false;
