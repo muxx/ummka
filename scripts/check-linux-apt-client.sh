@@ -122,36 +122,45 @@ test "$(candidate ummka)" = 1.0.10
 check available
 rm /etc/apt/apt.conf.d/99display
 
+check_upgrade() {
+    (cd / && apt -s upgrade) > /tmp/upgrade
+    grep -F "Inst ummka [1.0.9] ($1 " /tmp/upgrade
+    check "$2"
+}
 # System caches may be prebuilt. The private check must use its own lists.
 cache=/etc/apt/apt.conf.d/zzcache
 echo 'Dir::Cache::pkgcache "/tmp/system-cache.bin";' > "$cache"
 apt-cache gencaches >/dev/null
 echo 'Binary::apt-cache::APT::Cache::Generate "false";' >> "$cache"
-(cd / && apt -s upgrade) > /tmp/upgrade-with-cache
-grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
 sha256sum /tmp/system-cache.bin > /tmp/cache.sha256
-check available
+check_upgrade 1.0.10 available
 sha256sum --check /tmp/cache.sha256
 # This creates an empty Binary::apt::Dir parent without moving the lists.
 echo 'Binary::apt::Dir::Cache::archives "/tmp/archives";' > "$cache"
-(cd / && apt -s upgrade) > /tmp/upgrade-with-cache
-grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
-check available
+check_upgrade 1.0.10 available
 # An absolute lists path does not inherit the extended-state file's parent.
 echo 'Dir::State::lists "/var/lib/apt/lists";' > "$cache"
 echo 'Binary::apt::Dir::State::extended_states "/tmp/extended_states";' >> "$cache"
-(cd / && apt -s upgrade) > /tmp/upgrade-with-cache
-grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/upgrade-with-cache
-check available
+check_upgrade 1.0.10 available
 rm "$cache"
+
+# Only active fragments need to be readable by the desktop user.
+for backup in preferences.d/.backup.pref sources.list.d/.backup.list 'preferences.d/bad name.pref' preferences.d/backup.; do
+    install -m 600 /dev/null "/etc/apt/$backup"
+    check_upgrade 1.0.10 available
+    rm "/etc/apt/$backup"
+done
+for active in preferences.d/local:pin sources.list.d/local.list; do
+    install -m 600 /dev/null "/etc/apt/$active"
+    check permissions
+    rm "/etc/apt/$active"
+done
 
 # Optional main files can be disabled while the fragments stay active.
 for main in /dev/null ""; do
     printf 'Dir::Etc::sourcelist "%s";\n' "$main" > /etc/apt/apt.conf.d/99optional
     test "$(candidate ummka)" = 1.0.10
-    apt -s upgrade > /tmp/optional
-    grep -F 'Inst ummka [1.0.9] (1.0.10 ' /tmp/optional
-    check available
+    check_upgrade 1.0.10 available
     printf 'Dir::Etc::preferences "%s";\nDir::Etc::main "%s";\n' "$main" "$main" >> /etc/apt/apt.conf.d/99optional
     check_pins 500
     check available
@@ -271,9 +280,7 @@ cp -a /var/lib/apt/lists /var/lib/apt-other/
 echo 'Binary::apt::Dir::State "/var/lib/apt-other";' > "$policy"
 mv "$distro_list" /tmp/distro-list
 test "$(candidate ummka)" = 1.0.10
-(cd / && apt -s upgrade) > /tmp/other-state
-grep -F 'Inst ummka [1.0.9] (9.0.0 ' /tmp/other-state
-check conflict
+check_upgrade 9.0.0 conflict
 mv /tmp/distro-list "$distro_list"
 rm "$policy"
 # Shared policy excludes the phased distro build, but apt can override it.
@@ -284,9 +291,7 @@ test "$(candidate ummka)" = 1.0.10
 check available
 echo 'Binary::apt::APT::Get::Always-Include-Phased-Updates "true";' >> "$phase"
 test "$(candidate ummka)" = 1.0.10
-apt -s upgrade > /tmp/phased
-grep -F 'Inst ummka [1.0.9] (9.0.0 ' /tmp/phased
-check conflict
+check_upgrade 9.0.0 conflict
 rm "$phase"
 rm "$admin_pin"
 

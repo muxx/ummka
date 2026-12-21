@@ -306,10 +306,7 @@ fn readable(file: &Path) -> io::Result<()> {
 // APT can silently skip a policy file behind an inaccessible parent.
 // A missing optional file is normal. A failed access check is not.
 fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
-    if extensions.is_empty() && (path.as_os_str().is_empty() || path == Path::new("/dev/null")) {
-        return Ok(());
-    }
-    if !path.try_exists()? {
+    if !path.try_exists()? || (extensions.is_empty() && path == Path::new("/dev/null")) {
         return Ok(());
     }
     if extensions.is_empty() {
@@ -317,9 +314,15 @@ fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
     }
     for entry in fs::read_dir(path)? {
         let file = entry?.path();
+        // Match APT's GetListOfFilesInDir before opening policy fragments.
+        let name = file.file_name().unwrap_or_default().as_encoded_bytes();
+        let valid = |c: &u8| c.is_ascii_alphanumeric() || b"_.-:".contains(c);
+        if name.starts_with(b".") || name.ends_with(b".") || !name.iter().all(valid) {
+            continue;
+        }
         let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if extensions.contains(&extension) && !file.is_dir() {
-            readable(&file)?;
+        if extensions.contains(&extension) && file.try_exists()? && file.metadata()?.is_file() {
+            fs::File::open(file)?;
         }
     }
     Ok(())
