@@ -37,7 +37,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import {
@@ -1872,21 +1872,41 @@ test("a desktop banner releases the queue when its visible reply loses focus dur
   expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
 });
 
-test("closing the destination thread declines its unseen reply", async () => {
-  vi.stubGlobal("matchMedia", () =>
-    Object.assign(new EventTarget(), { matches: false }),
-  );
-  vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  queue.push({ id: "unseen", href: href(reply.id) });
-  boot();
-  const close = await screen.findByRole("button", { name: "Close thread" });
-  expect(acks).toEqual([]);
-  fireEvent.click(close);
-  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["unseen"]));
-  expect(
-    screen.queryByRole("complementary", { name: "Message link" }),
-  ).toBeNull();
-});
+describe.each(["current account", "saved account switch", "linked sign-in"])(
+  "unseen reply after %s",
+  (entry) => {
+    test.each(["close thread", "change channel"])(
+      "%s declines the delivery",
+      async (action) => {
+        vi.stubGlobal("matchMedia", () =>
+          Object.assign(new EventTarget(), { matches: false }),
+        );
+        device.visible = false;
+        if (entry === "linked sign-in") {
+          signInForPendingPost({ initialTeam: winter }, reply.id);
+          fireEvent.click(await screen.findByRole("button", signInButton));
+        } else {
+          const server = entry === "current account" ? base : nested;
+          queue.push({ id: "first", href: href(reply.id, server) });
+          boot();
+        }
+        const close = await screen.findByRole("button", {
+          name: "Close thread",
+        });
+        expect(acks).toEqual([]);
+        fireEvent.click(
+          action === "close thread"
+            ? close
+            : screen.getByRole("button", { name: /Third channel/ }),
+        );
+        await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["first"]));
+        expect(
+          screen.queryByRole("complementary", { name: "Message link" }),
+        ).toBeNull();
+      },
+    );
+  },
+);
 
 test("closing an alternate timeline thread leaves the pending reply available", async () => {
   vi.stubGlobal("matchMedia", () =>
@@ -2700,9 +2720,12 @@ function acceptCurrentLogin(installation: string, userId: string) {
     );
   }
 }
-function signInForPendingPost(options: Parameters<typeof boot>[0] = {}) {
+function signInForPendingPost(
+  options: Parameters<typeof boot>[0] = {},
+  postId = root.id,
+) {
   sessions.delete(base);
-  queue.push({ id: "first", href: href(root.id) });
+  queue.push({ id: "first", href: href(postId) });
   vi.mocked(inspectInstallation).mockResolvedValue({
     serverUrl: base,
     siteName: "Winter",

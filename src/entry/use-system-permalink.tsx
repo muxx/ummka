@@ -698,9 +698,11 @@ export function useSystemPermalink(
           stop: (kind, detail) => {
             if (signal.aborted || current.current !== gate || gate.finishing)
               return;
-            const leftPost =
-              detail === "left" && matchedAccount && wait && !switched;
-            if (kind === "paused" && (gate.source || leftPost)) {
+            const matchedPost = matchedAccount && isPostTarget(target);
+            if (
+              kind === "paused" &&
+              (gate.source || (detail === "left" && matchedPost))
+            ) {
               finish(gate, "dismissed");
               return;
             }
@@ -724,7 +726,10 @@ export function useSystemPermalink(
                 offline: detail === "offline",
                 // An external retry can match a newer login. Notifications
                 // always retain their original recipient.
-                recovery: recovery && { expectedUserId: userId },
+                recovery:
+                  recovery || matchedPost
+                    ? { expectedUserId: userId }
+                    : undefined,
               });
           },
         };
@@ -987,6 +992,15 @@ export function useSystemPermalink(
       };
     }
     if (!gate || gate.source || route?.target.serverUrl !== serverUrl) return;
+    // Account switches and sign-in own their progress UI. The matched
+    // request still accepts explicit departure from its destination.
+    if (!wait && request && isPostTarget(request.target)) {
+      return {
+        decline: () => {
+          if (gate.membershipUserId === userId) request.stop("paused", "left");
+        },
+      };
+    }
     const decline = () => finish(gate, "dismissed");
     const account =
       wait ?? (active && "recovery" in active ? active.recovery : undefined);
