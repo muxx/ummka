@@ -391,6 +391,15 @@ export async function verifyWorkspaceBack(
       checkComposerTools({
         reply,
         channel,
+        sendBold: mac
+          ? undefined
+          : async () => {
+              const response = await control.fetchApi(
+                `${control.basePath}/api/v4/system/ping?step=composer-bold`,
+              );
+              if (response.status !== 204)
+                throw Error("The Android driver could not send Ctrl+B");
+            },
         dismissKeyboard: mac
           ? undefined
           : (field) => dismissIme("emoji-ime-back", field),

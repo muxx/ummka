@@ -697,7 +697,7 @@ fn clipboard_owner() {
         1,
     )];
     let mode = std::env::var("UMMKA_TEST_CLIPBOARD").unwrap();
-    if mode == "html-image" {
+    if mode == "html-image" || mode == "mixed" {
         formats.push(gtk::TargetEntry::new(
             "text/html",
             gtk::TargetFlags::empty(),

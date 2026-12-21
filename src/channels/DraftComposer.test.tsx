@@ -379,6 +379,126 @@ test("formatting after a retained dash keeps it outside the channel address", as
   expect(search).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["и", "KeyB", "**План**"],
+  ["ι", "KeyI", "_План_"],
+  ["B", "KeyN", "**План**"],
+  ["i", "KeyK", "_План_"],
+  ["k", "KeyB", "[План](https://)"],
+  ["t", "KeyK", "[План](https://)"],
+])("formats the selection for %s on %s", async (key, code, expected) => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  fireEvent.change(input, { target: { value: "План выпуска" } });
+  input.setSelectionRange(0, 4);
+  expect(
+    fireEvent.keyDown(input, {
+      key,
+      code,
+      ctrlKey: !platform.usesCommandKey,
+      metaKey: platform.usesCommandKey,
+    }),
+  ).toBe(false);
+  expect(input.value).toBe(`${expected} выпуска`);
+});
+
+test.skipIf(!platform.usesCommandKey)(
+  "Dvorak Left keeps Control+O for Cocoa and formats with Command",
+  async () => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "План" } });
+    input.select();
+    const key = { key: "o", code: "KeyI" };
+    expect(fireEvent.keyDown(input, { ...key, ctrlKey: true })).toBe(true);
+    expect(input.value).toBe("План");
+    expect(fireEvent.keyDown(input, { ...key, metaKey: true })).toBe(false);
+    expect(input.value).toBe("_План_");
+  },
+);
+
+test("keeps Dvorak cut and copy, AltGr, IME and ordinary typing available", async () => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  fireEvent.change(input, { target: { value: "План" } });
+  input.select();
+  for (const event of [
+    { key: "x", code: "KeyB", ctrlKey: true },
+    { key: "c", code: "KeyI", metaKey: true },
+    { key: "и", code: "KeyB" },
+    { key: "ш", code: "KeyI", ctrlKey: true, isComposing: true },
+    {
+      key: "p",
+      code: "KeyP",
+      ctrlKey: true,
+      altKey: true,
+      modifierAltGraph: true,
+    },
+  ]) {
+    expect(fireEvent.keyDown(input, event)).toBe(true);
+  }
+  expect(input.value).toBe("План");
+  expect(input.hidden).toBe(false);
+});
+
+test.each([
+  { key: "М", code: "KeyV", ctrlKey: true, shiftKey: true },
+  { key: "V", code: "KeyV", metaKey: true, shiftKey: true, altKey: true },
+  { key: "v", code: "Period", metaKey: true, shiftKey: true, altKey: true },
+  { key: "◊", code: "Period", metaKey: true, shiftKey: true, altKey: true },
+])(
+  "plain paste leaves the clipboard to the system until keyup ($code, $key)",
+  async (shortcut) => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    const getData = vi.fn(() => "original");
+    const clipboardData = { types: ["text/plain"], files: [], getData };
+    expect(fireEvent.keyDown(input, shortcut)).toBe(true);
+    expect(fireEvent.paste(input, { clipboardData })).toBe(true);
+    expect(getData).not.toHaveBeenCalled();
+    fireEvent.keyUp(input, shortcut);
+    fireEvent.paste(input, { clipboardData });
+    expect(getData).toHaveBeenCalledWith("text/plain");
+  },
+);
+
+test("opens and closes preview across keyboard layouts", async () => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: "План" } });
+  input.select();
+  fireEvent.keyDown(input, {
+    key: "и",
+    code: "KeyB",
+    metaKey: platform.usesCommandKey,
+    ctrlKey: !platform.usesCommandKey,
+  });
+  fireEvent.keyDown(input, {
+    key: "l",
+    code: "KeyP",
+    ctrlKey: true,
+    altKey: true,
+  });
+  const preview = screen.getByRole("region", {
+    name: "Предпросмотр сообщения",
+  });
+  expect(preview.querySelector("strong")?.textContent).toBe("План");
+  fireEvent.keyDown(preview, {
+    key: "Π",
+    code: "KeyP",
+    metaKey: true,
+    shiftKey: true,
+  });
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 6]);
+});
+
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();
   rows.set("A/", { message: "🎉 первая\nвторая", revision: "1" });
@@ -431,7 +551,7 @@ test("format and preview return the source selection without saving or submittin
   expect(document.activeElement).toBe(preview);
   expect(message.hidden).toBe(true);
   expect(preview.querySelector("strong")?.textContent).toBe("🎉");
-  fireEvent.keyDown(preview, { key: "Escape" });
+  fireEvent.keyDown(preview, { key: "Escape", code: "KeyZ" });
   expect(document.activeElement).toBe(message);
   expect([message.selectionStart, message.selectionEnd]).toEqual(range);
   expect(message.value).toBe(marked);

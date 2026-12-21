@@ -24,7 +24,12 @@ export type TimedAdb = Adb & {
   within(timeout: number, ...args: string[]): Promise<string>;
 };
 export type SendAndroidKey = (
-  key: "KEYCODE_TAB" | "KEYCODE_BACK" | "KEYCODE_DPAD_RIGHT" | "KEYCODE_ENTER",
+  key:
+    | "KEYCODE_TAB"
+    | "KEYCODE_BACK"
+    | "KEYCODE_DPAD_RIGHT"
+    | "KEYCODE_ENTER"
+    | "Ctrl+B",
   backOwner?: "Activity",
 ) => Promise<void>;
 export const clipboardPolicySteps = [
@@ -194,6 +199,65 @@ export async function launchWebview(
     }
   }
   const send: SendAndroidKey = async (key, backOwner) => {
+    if (key === "Ctrl+B") {
+      // A new physical keyboard inherits the active AOSP keyboard language.
+      const setting = ["secure", "selected_input_method_subtype"];
+      const previous = (
+        await adb("shell", "settings", "get", ...setting)
+      ).trim();
+      assert.match(previous, /^-?\d+$/u);
+      const latin = "com.android.inputmethod.latin/.LatinIME";
+      const languages = ["secure", "enabled_input_methods"];
+      assert.equal(
+        (await adb("shell", "settings", "get", ...languages)).trim(),
+        latin,
+      );
+      const russian = "1983547218"; // LatinIME ru on the API 36 image.
+      const activeSubtype = async () => {
+        const state = await adb(
+          "shell",
+          "dumpsys input_method | grep mCurrentSubtype=",
+        );
+        const hash = /InputMethodSubtype@([0-9a-f]+)/u.exec(state)?.[1];
+        // Android prints the signed subtype ID as a hexadecimal Java hash.
+        return hash && String(Number.parseInt(hash, 16) | 0);
+      };
+      // The stored setting can be -1 (automatic) while English is active.
+      const original = await activeSubtype();
+      assert(original, "Missing active keyboard subtype before Ctrl+B");
+      const select = async (id: string, expected = id) => {
+        await adb("shell", "settings", "put", ...setting, id);
+        // Settings returns before InputMethodManager switches the active subtype.
+        const deadline = Date.now() + 5000;
+        while ((await activeSubtype()) !== expected) {
+          assert(Date.now() < deadline, "Android did not activate " + expected);
+          await delay(50);
+        }
+      };
+      try {
+        await adb(
+          "shell",
+          "settings",
+          "put",
+          ...languages,
+          `'${latin};${original};${russian}'`,
+        );
+        await select(russian);
+        // Android's input keycombination omits scan codes. Advertising Q (16)
+        // makes Android apply an alphabetic layout to Ctrl (29) and B (48).
+        await adb(
+          "shell",
+          `echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[16,29,48]}]}
+{"id":1,"command":"delay","duration":300}
+{"id":1,"command":"inject","events":[1,29,1,0,0,0,1,48,1,0,0,0,1,48,0,0,0,0,1,29,0,0,0,0]}
+{"id":1,"command":"delay","duration":100}' | uinput -`,
+        );
+      } finally {
+        await adb("shell", "settings", "put", ...languages, latin);
+        await select(previous, original);
+      }
+      return;
+    }
     let callback: string | undefined;
     if (key === "KEYCODE_BACK") {
       await waitForIme(false, "before app navigation");

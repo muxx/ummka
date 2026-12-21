@@ -340,6 +340,7 @@ export function webviewServers(
   let controlRequests = 0;
   let sendFind: (() => Promise<void>) | undefined;
   let sendRight: (() => Promise<void>) | undefined;
+  let sendBold: (() => Promise<void>) | undefined;
   let releaseRight: (() => Promise<void>) | undefined;
   let sendEnter: (() => Promise<void>) | undefined;
   let linkActivated = false;
@@ -3783,6 +3784,7 @@ export function webviewServers(
           "external-handoff",
           "search-ime-back",
           "composer-ime-back",
+          "composer-bold",
           "composer-media-back",
           "composer-media-select",
           "emoji-ime-back",
@@ -4070,6 +4072,9 @@ export function webviewServers(
         ))
       )
         return;
+    } else if (step === "composer-bold") {
+      assert(sendBold && composerImeClosed);
+      if (!(await press(sendBold))) return;
     } else if (step === "recipient-picker-complete") {
       recipientWindow.verify();
       console.log(
@@ -4506,6 +4511,7 @@ export function webviewServers(
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = (owner) => send("KEYCODE_BACK", owner);
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
+      sendBold = () => send("Ctrl+B");
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {

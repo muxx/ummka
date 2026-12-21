@@ -1576,14 +1576,20 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     new DOMRect(),
   ] as unknown as DOMRectList);
   changed.setSelectionRange(0, "Selected".length, "backward");
-  fireEvent.keyDown(changed, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(changed, {
+    key: "β",
+    code: "KeyB",
+    metaKey: buildPlatform.usesCommandKey,
+    ctrlKey: !buildPlatform.usesCommandKey,
+  });
   const marked = "**Selected** reply";
   expect(changed.value).toBe(marked);
   fireEvent.click(tools.getByRole("button", { name: "Preview" }));
   const preview = tools.getByRole("region", { name: "Message preview" });
   expect(preview.querySelector("strong")?.textContent).toBe("Selected");
-  fireEvent.keyDown(preview, { key: "Escape" });
+  fireEvent.keyDown(preview, { key: "Escape", code: "KeyZ" });
   expect(document.activeElement).toBe(changed);
+  expect(changed.value).toBe(marked);
   expect([
     changed.selectionStart,
     changed.selectionEnd,
