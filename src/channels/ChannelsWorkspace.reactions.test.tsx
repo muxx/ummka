@@ -13,9 +13,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Profiler, type ReactNode } from "react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
+import { isMobile } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import * as actions from "./PublishedPostActions.tsx";
+import * as panels from "./PublishedPostReactions.tsx";
+import * as reactions from "./use-published-reactions.ts";
 import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 import {
   foreign,
@@ -26,10 +31,12 @@ import {
   reply,
   replyNotification,
   root,
+  secondRoot,
   team,
 } from "./workspace-thread.test-utils.ts";
 import {
   fixtureReaction,
+  mockPointerHit,
   openReactionHint,
 } from "./workspace-thread-actions.test-utils.tsx";
 
@@ -340,6 +347,405 @@ test("a mounted quick reaction follows connectivity without changing the post", 
   );
 });
 
+function observeReactionPanels({ includeActions = false } = {}) {
+  const updates = new Set<string>();
+  const record = (id: string, panel: ReactNode) => (
+    <Profiler
+      id={id}
+      onRender={(id) => {
+        updates.add(id);
+      }}
+    >
+      {panel}
+    </Profiler>
+  );
+  const Reactions = panels.PublishedPostReactions;
+  const spy = vi
+    .spyOn(panels, "PublishedPostReactions")
+    .mockImplementation((props) =>
+      record(props.post.id, <Reactions {...props} />),
+    );
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  if (includeActions) {
+    const Actions = actions.PublishedPostActions;
+    const buttons = vi
+      .spyOn(actions, "PublishedPostActions")
+      .mockImplementation((props) =>
+        record(props.post.id, <Actions {...props} />),
+      );
+    onTestFinished(() => {
+      buttons.mockRestore();
+    });
+  }
+  return updates;
+}
+
+async function mountNeighboringPosts() {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "eyes", foreign)],
+    second: true,
+  });
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction eyes, 1/,
+  });
+  const other = await screen.findByText(secondRoot.message);
+  const neighbor = other.closest("article");
+  if (!neighbor) throw Error("Missing neighboring message");
+  const opener = within(neighbor).getByRole("button", { name: /Open thread/ });
+  return { account, badge, other, opener };
+}
+
+test("thread transitions leave neighboring channel controls idle and usable", async () => {
+  const updates = observeReactionPanels({ includeActions: true });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const { account, badge, other } = await mountNeighboringPosts();
+  await waitFor(() =>
+    expect(badge.querySelector('[data-face="standard"]')).toBeTruthy(),
+  );
+  const row = badge.closest("article");
+  if (!row) throw Error("Missing message");
+  const controls = within(row);
+  const menu = controls.getByRole("button", { name: /Message actions/ });
+  expect(updates.has(root.id)).toBe(true);
+  updates.clear();
+  fireEvent.click(other, { detail: 1 });
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await within(pane).findByText(secondRoot.message);
+  expect(updates.has(root.id)).toBe(false);
+  updates.clear();
+  fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
+  await waitFor(() => expect(pane.isConnected).toBe(false));
+  expect(updates.has(root.id)).toBe(false);
+
+  fireEvent.click(menu);
+  const dialog = await screen.findByRole("dialog", { name: "Message actions" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(account.writeSavedPost).toHaveBeenCalledWith(root.id, true),
+  );
+  if (!isMobile) {
+    fireEvent.click(
+      await controls.findByRole("button", { name: "Remove from Saved" }),
+    );
+    await waitFor(() =>
+      expect(account.writeSavedPost).toHaveBeenCalledWith(root.id, false),
+    );
+  }
+  const opener = row.querySelector<HTMLButtonElement>(".post-reaction-palette");
+  if (!opener) throw Error("Missing picker opener");
+  fireEvent.click(opener);
+  const picker = await screen.findByRole("dialog", { name: "Add reaction" });
+  fireEvent(picker, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(picker.isConnected).toBe(false));
+  fireEvent.contextMenu(badge);
+  await screen.findByRole("dialog", { name: "Reaction participants" });
+});
+
+test.each([
+  ["message", "hold"],
+  ["reaction", "hold"],
+  ["reaction", "tap"],
+  ["reaction", "context menu"],
+  ["reaction", "cancel"],
+])(
+  "a %s press started before a thread transition ignores a stale %s",
+  async (target, gesture) => {
+    const { account, badge, opener } = await mountNeighboringPosts();
+    account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
+    const held = target === "reaction" ? badge : screen.getByText(root.message);
+    mockPointerHit(() => held);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+      fireEvent.pointerDown(held, touch);
+      // Keyboard activation leaves the pending pointer gesture in place.
+      fireEvent.click(opener, { detail: 0 });
+      const early = gesture === "tap" || gesture === "context menu";
+      await act(async () => vi.advanceTimersByTime(early ? 100 : 400));
+      const pane = screen.getByRole("complementary", { name: "Thread" });
+      expect(held.isConnected).toBe(true);
+      if (gesture === "context menu") fireEvent.contextMenu(held);
+      if (gesture === "cancel") {
+        fireEvent.pointerCancel(held, touch);
+      } else {
+        fireEvent.pointerUp(held, touch);
+        fireEvent.click(held, { detail: 1 });
+      }
+      await act(async () => vi.advanceTimersByTime(400));
+      expect(
+        screen.queryByRole("dialog", { name: "Message actions" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("dialog", { name: "Reaction participants" }),
+      ).toBeNull();
+      expect(within(pane).getByText(secondRoot.message)).toBeTruthy();
+      expect(account.addOwnReaction).not.toHaveBeenCalled();
+      if (target === "message") return;
+      if (gesture === "cancel") {
+        badge.focus();
+        fireEvent.click(badge, { detail: 0 });
+      } else {
+        fireEvent.pointerDown(badge, touch);
+        fireEvent.pointerUp(badge, touch);
+        fireEvent.click(badge, { detail: 1 });
+      }
+      await act(async () => vi.advanceTimersByTime(0));
+      expect(account.addOwnReaction).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["tap", "context menu", "cancel", "scroll"])(
+  "touch-only reaction badge ignores %s after navigation or interruption and accepts the next tap",
+  async (gesture) => {
+    vi.stubGlobal("PointerEvent", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { account, badge, opener } = await mountNeighboringPosts();
+    account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
+    const point = { identifier: 1, clientX: 15, clientY: 15 };
+    const start = () => fireEvent.touchStart(badge, { touches: [point] });
+    const end = () =>
+      fireEvent.touchEnd(badge, { touches: [], changedTouches: [point] });
+    const click = () => {
+      fireEvent.mouseDown(badge);
+      fireEvent.mouseUp(badge);
+      fireEvent.click(badge, { detail: 1 });
+    };
+    start();
+    if (gesture === "tap" || gesture === "context menu") {
+      fireEvent.click(opener, { detail: 0 });
+      const pane = await screen.findByRole("complementary", { name: "Thread" });
+      await within(pane).findByText(secondRoot.message);
+      expect(badge.isConnected).toBe(true);
+      if (gesture === "context menu") fireEvent.contextMenu(badge);
+    } else if (gesture === "scroll") {
+      fireEvent.touchMove(badge, { touches: [{ ...point, clientY: 60 }] });
+    }
+    if (gesture === "cancel") fireEvent.touchCancel(badge);
+    else end();
+    await act(async () => click());
+    expect(
+      screen.queryByRole("dialog", { name: "Reaction participants" }),
+    ).toBeNull();
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
+    start();
+    end();
+    click();
+    await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  },
+);
+
+test.each([
+  ["click", false],
+  ["contextmenu", false],
+  ["click", true],
+  ["contextmenu", true],
+] as const)(
+  "a canceled touch leaves the next physical mouse activation independent (%s, firesTouchEvents=%s)",
+  async (type, fromTouch) => {
+    vi.stubGlobal("PointerEvent", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { account, badge } = await mountNeighboringPosts();
+    account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
+    const mouse = (name: string, firesTouchEvents: boolean) => {
+      const event = new MouseEvent(name, {
+        bubbles: true,
+        cancelable: true,
+        button: type === "click" ? 0 : 2,
+        detail: name === "contextmenu" ? 0 : 1,
+      });
+      Object.defineProperty(event, "sourceCapabilities", {
+        value: { firesTouchEvents },
+      });
+      fireEvent(badge, event);
+    };
+    fireEvent.touchStart(badge, {
+      touches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+    });
+    fireEvent.touchCancel(badge);
+    await act(async () => {
+      mouse("mousedown", fromTouch);
+      mouse("mouseup", fromTouch);
+      mouse(type, fromTouch);
+    });
+    if (fromTouch) {
+      expect(
+        screen.queryByRole("dialog", { name: "Reaction participants" }),
+      ).toBeNull();
+      expect(account.addOwnReaction).not.toHaveBeenCalled();
+    } else if (type === "contextmenu") {
+      await screen.findByRole("dialog", { name: "Reaction participants" });
+      expect(account.addOwnReaction).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() =>
+        expect(account.addOwnReaction).toHaveBeenCalledOnce(),
+      );
+    }
+  },
+);
+
+test("two simultaneous writes update only the message whose reaction changed", async () => {
+  const updates = observeReactionPanels();
+  const eyes = fixtureReaction(root.id, "eyes", foreign);
+  const wave = fixtureReaction(secondRoot.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [eyes],
+    additionalPosts: [
+      { ...secondRoot, rootId: null, messageSource: null, reactions: [wave] },
+    ],
+  });
+  const first = deferred<Reaction>();
+  const second = deferred<Reaction>();
+  account.readPostReactions
+    .mockResolvedValueOnce([eyes])
+    .mockResolvedValueOnce([wave]);
+  account.addOwnReaction
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const a = await screen.findByRole("button", { name: /^Reaction eyes, 1/ });
+  const b = await screen.findByRole("button", { name: /^Reaction wave, 1/ });
+  // Exclude the initial async emoji catalog load from the measured updates.
+  await waitFor(() =>
+    expect(b.querySelector('[data-face="standard"]')).toBeTruthy(),
+  );
+  updates.clear();
+  fireEvent.click(a);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  expect(a.getAttribute("aria-busy")).toBe("true");
+  expect(updates).toEqual(new Set([root.id]));
+  updates.clear();
+  fireEvent.click(b);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledTimes(2));
+  expect(b.getAttribute("aria-busy")).toBe("true");
+  expect(updates).toEqual(new Set([secondRoot.id]));
+  updates.clear();
+  await act(async () => second.resolve(fixtureReaction(secondRoot.id, "wave")));
+  expect(b.getAttribute("aria-busy")).toBeNull();
+  expect(a.getAttribute("aria-busy")).toBe("true");
+  expect(updates).toEqual(new Set([secondRoot.id]));
+  updates.clear();
+  await act(async () => first.resolve(fixtureReaction(root.id, "eyes")));
+  expect(a.getAttribute("aria-busy")).toBeNull();
+  expect(updates).toEqual(new Set([root.id]));
+});
+
+test.each(["published", "failed"])(
+  "an acknowledgement leaves another message's open palette idle when the refresh is %s",
+  async (result) => {
+    const updates = observeReactionPanels();
+    const mine = fixtureReaction(root.id, "eyes");
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [mine],
+      second: true,
+    });
+    const removal = deferred<void>();
+    const refresh = deferred<boolean>();
+    account.readPostReactions.mockResolvedValue([mine]);
+    account.removeOwnReaction.mockReturnValue(removal.promise);
+    account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
+      void refresh.promise.then((published) => done?.(published));
+    });
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: "eyes" },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove reaction :eyes:" }),
+    );
+    await waitFor(() =>
+      expect(account.removeOwnReaction).toHaveBeenCalledOnce(),
+    );
+    const row = (await screen.findByText(secondRoot.message)).closest(
+      "article",
+    );
+    if (!row) throw Error("Missing second message");
+    fireEvent.click(within(row).getByRole("button", { name: "Add reaction" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add reaction" });
+    await within(dialog).findByRole("gridcell", { name: "eyes" });
+    updates.clear();
+    await act(async () => removal.resolve());
+    expect(account.refreshAcknowledgedPostReactions).toHaveBeenCalledOnce();
+    expect(updates).toEqual(new Set([root.id]));
+    expect(dialog.isConnected).toBe(true);
+    if (result === "published") {
+      await act(async () => account.publishReaction(root.id, []));
+      await act(async () => refresh.resolve(true));
+      expect(screen.queryByRole("button", { name: "Check" })).toBeNull();
+    } else {
+      await act(async () => refresh.resolve(false));
+      await screen.findByRole("button", { name: "Check" });
+    }
+    expect(updates).toEqual(new Set([root.id]));
+    expect(dialog.isConnected).toBe(true);
+  },
+);
+
+test("opening and closing a picker or participant list leaves other reaction panels idle", async () => {
+  const updates = observeReactionPanels();
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  onTestFinished(() => {
+    renders.mockRestore();
+  });
+  const peer = fixtureReaction(secondRoot.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "eyes", foreign)],
+    additionalPosts: [
+      { ...secondRoot, rootId: null, messageSource: null, reactions: [peer] },
+    ],
+  });
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(
+    fixtureReaction(secondRoot.id, "wave"),
+  );
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Reaction wave, 1/ }),
+  );
+  const check = await screen.findByRole("button", { name: "Check" });
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction eyes, 1/,
+  });
+  const row = badge.closest("article");
+  if (!row) throw Error("Missing message");
+  const opener = row.querySelector<HTMLButtonElement>(".post-reaction-palette");
+  if (!opener) throw Error("Missing palette button");
+  const initial = renders.mock.results.at(-1)?.value.timeline;
+  if (!initial) throw Error("Missing timeline");
+  updates.clear();
+  renders.mockClear();
+  for (const name of ["Add reaction", "Reaction participants"]) {
+    if (name === "Add reaction") fireEvent.click(opener);
+    else fireEvent.contextMenu(badge);
+    const dialog = await screen.findByRole("dialog", { name });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  }
+  expect(renders).toHaveBeenCalled();
+  for (const { value } of renders.mock.results)
+    expect(value.timeline).toBe(initial);
+  expect(updates).toEqual(new Set([root.id]));
+  expect(check.isConnected).toBe(true);
+});
+
 test("the palette opens both before the first reaction and after the last one disappears", async () => {
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction"],
@@ -369,16 +775,24 @@ test("the palette opens both before the first reaction and after the last one di
   await checkPalette();
 });
 
-test("the reaction palette marks only its actual source when both panes show the same post", async ({
-  onTestFinished,
-}) => {
+async function openReactionThread(neighbor?: Reaction) {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   onTestFinished(() => {
     vi.unstubAllGlobals();
   });
-  mount(true, true, {
+  const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "eyes", foreign)],
+    additionalPosts: neighbor
+      ? [
+          {
+            ...secondRoot,
+            rootId: null,
+            messageSource: null,
+            reactions: [neighbor],
+          },
+        ]
+      : [],
   });
   const channel = (await screen.findByText(root.message)).closest("article");
   if (!channel) throw Error("Missing channel root");
@@ -389,6 +803,52 @@ test("the reaction palette marks only its actual source when both panes show the
   );
   if (!thread) throw Error("Missing thread root");
 
+  return { account, channel, thread };
+}
+
+test("a pending badge updates both panes and retires with its account", async () => {
+  const peer = fixtureReaction(secondRoot.id, "wave", foreign);
+  const { account, channel, thread } = await openReactionThread(peer);
+  const write = deferred<Reaction>();
+  account.readPostReactions
+    .mockResolvedValueOnce([fixtureReaction(root.id, "eyes", foreign)])
+    .mockResolvedValueOnce([peer]);
+  account.addOwnReaction
+    .mockReturnValueOnce(write.promise)
+    .mockResolvedValueOnce(fixtureReaction(secondRoot.id, "wave"));
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const counters = [channel, thread].map((row) =>
+    within(row).getByRole("button", { name: /^Reaction eyes, 1/ }),
+  );
+  fireEvent.click(counters[1]);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  for (const counter of counters) {
+    expect(counter.getAttribute("aria-busy")).toBe("true");
+    expect(counter.getAttribute("aria-pressed")).toBe("true");
+  }
+  const neighbor = await screen.findByRole("button", {
+    name: /^Reaction wave, 1/,
+  });
+  fireEvent.click(neighbor);
+  const check = await screen.findByRole("button", { name: "Check" });
+  expect(neighbor.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => account.retire());
+  await act(async () => write.resolve(fixtureReaction(root.id, "eyes")));
+  for (const counter of counters) {
+    expect(counter.isConnected).toBe(true);
+    expect(counter.getAttribute("aria-busy")).toBeNull();
+    expect(counter.getAttribute("aria-pressed")).toBe("false");
+  }
+  expect(check.isConnected).toBe(false);
+  expect(neighbor.isConnected).toBe(true);
+  expect(neighbor.getAttribute("aria-pressed")).toBe("false");
+  expect(account.refreshAcknowledgedPostReactions).toHaveBeenCalledOnce();
+});
+
+test("the reaction palette marks only its actual source when both panes show the same post", async () => {
+  const { channel, thread } = await openReactionThread();
   for (const [row, selector] of [
     [channel, ".post-reaction-add"],
     [thread, ".post-reaction-palette"],

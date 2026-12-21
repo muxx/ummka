@@ -160,7 +160,7 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-import { ReactionIcon } from "./PublishedPostReactions.tsx";
+import { ReactionFeedback, ReactionIcon } from "./PublishedPostReactions.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,
@@ -5749,15 +5749,9 @@ export function ChannelsWorkspace({
                                   </PermalinkAccount>
                                 </MediaPreferences>
                               </MediaDownloads>
-                              <div role="status">
-                                {publishedReactions.notice && (
-                                  <FeedbackNotice
-                                    key={publishedReactions.notice.sequence}
-                                  >
-                                    {publishedReactions.notice.text}
-                                  </FeedbackNotice>
-                                )}
-                              </div>
+                              <ReactionFeedback
+                                feedback={publishedReactions.feedback}
+                              />
                             </PublishedReactions>
                             <OwnPostDialogs
                               language={language}

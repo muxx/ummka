@@ -403,8 +403,8 @@ pub fn run_checks<'local>(
             let port = u16::try_from(_account_port).expect("fixture port");
             crate::rest_ipc::seed_check_sessions(&sessions, port)
                 .expect("could not seed Android fixture credentials");
-            crate::credentials::android::checks::reject_webview_account_removal(port)
-                .expect("could not install fixture constraint");
+            crate::credentials::android::checks::prepare_webview_accounts(port)
+                .expect("could not prepare Android WebView accounts");
         }
         let mut report_stage = |name: &str| -> jni::errors::Result<()> {
             let stage = env.new_string(name)?;

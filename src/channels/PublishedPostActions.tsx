@@ -38,12 +38,14 @@ import {
 } from "./PublishedPostReactions.tsx";
 import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
+import { usePostValue } from "./post-values.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
 import { ReplyIcon } from "./ReplyIcon.tsx";
 import {
   type PostButtonActions,
   PostButtons,
+  PostReactionOverlay,
 } from "./TimelinePostProvider.tsx";
 import {
   OwnPublishedPost,
@@ -70,14 +72,13 @@ export function PublishedPostActions(props: PublishedActions) {
   const buttons = useContext(PostButtons);
   const id = useId();
   if (!buttons) return null;
-  const { anchor, paletteId, ...actions } = buttons;
+  const overlay = use(PostReactionOverlay);
   return (
     <PostActions
       {...props}
-      {...actions}
+      {...buttons}
       id={id}
-      anchor={anchor?.id === id ? anchor : undefined}
-      ownsPalette={paletteId === id}
+      ownsPalette={overlay?.paletteId === id}
     />
   );
 }
@@ -96,7 +97,7 @@ const PostActions = memo(function PostActions({
   editedLabel,
   id,
   ownsPalette,
-  anchor,
+  menus,
   account,
   text,
   online,
@@ -112,7 +113,9 @@ const PostActions = memo(function PostActions({
     [status, text, online],
   );
   const thread = post.type === "burn_on_read" ? undefined : openThread;
-  const scope = anchor ? use(PostActionScope) : null;
+  const selected = usePostValue(menus, id);
+  const scope = selected ? use(PostActionScope) : null;
+  const anchor = scope?.anchor === selected ? selected : undefined;
   const target = scope?.quoteDrafts?.[surface];
   const quoteDraft =
     canQuote &&

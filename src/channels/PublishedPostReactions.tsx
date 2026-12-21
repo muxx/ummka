@@ -4,12 +4,14 @@ import {
   type MouseEvent,
   memo,
   type PointerEvent,
+  type TouchEvent,
   use,
   useCallback,
   useContext,
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,6 +20,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { firesTouchEvents } from "../controls/button-activation.ts";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
@@ -48,11 +52,17 @@ import {
   useStandardEmojiLookup,
   useStandardEmojiLookupState,
 } from "./standard-emoji-lookup.ts";
+import {
+  PostReactionOverlay,
+  PostReactionWrite,
+} from "./TimelinePostProvider.tsx";
 import { useCommittedCallback } from "./use-committed-callback.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
   ReactionDisplay,
+  ReactionRecovery,
+  type ReactionWrite,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -82,7 +92,7 @@ function useAcknowledgedReactions(
   userId: string,
   post: Post,
   access: Pick<PostReactionAccess, "archived" | "add" | "remove">,
-  activities: ReturnType<Reactions["badges"]>,
+  activities: ReactionWrite["badges"],
 ) {
   const { id, reactions } = post;
   const { archived, add, remove } = access;
@@ -289,6 +299,34 @@ function useReactionParticipants(
   };
 }
 
+// Keep feedback local to its route. Reporting a failed refresh must not
+// republish the workspace context to an unrelated open picker.
+export function ReactionFeedback({ feedback }: Pick<Reactions, "feedback">) {
+  const [notice, setNotice] = useState<{
+    source: Reactions["feedback"];
+    sequence: number;
+    text: string;
+  }>();
+  useImperativeHandle(
+    feedback,
+    () => (text: string) => {
+      setNotice((previous) => ({
+        source: feedback,
+        sequence: (previous?.sequence ?? 0) + 1,
+        text,
+      }));
+    },
+    [feedback],
+  );
+  return (
+    <div role="status">
+      {notice?.source === feedback && (
+        <FeedbackNotice key={notice.sequence}>{notice.text}</FeedbackNotice>
+      )}
+    </div>
+  );
+}
+
 export function ReactionIcon({ add = false }: { add?: boolean }) {
   return (
     <svg
@@ -383,6 +421,8 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const scope = useContext(TimelineReactions);
+  const overlay = useContext(PostReactionOverlay);
+  const write = useContext(PostReactionWrite);
   const access = scope?.access(post.channelId);
   if (
     !scope ||
@@ -398,15 +438,9 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
       showQuick={showQuick}
       add={access.add}
       remove={access.remove}
-      activities={scope.badges(post.id)}
-      blocked={scope.operation(post.id)?.kind}
-      paletteAnchor={
-        scope.overlay?.kind === "palette" &&
-        scope.overlay.post.id === post.id &&
-        scope.overlay.surface === surface
-          ? scope.overlay.anchor.id
-          : undefined
-      }
+      activities={write?.badges}
+      blocked={write?.operation?.kind}
+      paletteAnchor={overlay?.paletteId}
       post={post}
       surface={surface}
       menuAnchor={menuAnchor}
@@ -431,8 +465,8 @@ const ReactionToolbar = memo(function ReactionToolbar({
   showQuick: boolean;
   add: PostReactionAccess["add"];
   remove: PostReactionAccess["remove"];
-  activities: ReturnType<Reactions["badges"]>;
-  blocked?: NonNullable<ReturnType<Reactions["operation"]>>["kind"];
+  activities: ReactionWrite["badges"];
+  blocked?: NonNullable<ReactionWrite["operation"]>["kind"];
   paletteAnchor?: string;
   menuAnchor?: HTMLButtonElement;
   dismiss?: () => void;
@@ -440,7 +474,10 @@ const ReactionToolbar = memo(function ReactionToolbar({
   const paletteId = useId();
   const paletteOpen = paletteAnchor === paletteId;
   const history = composerEmojiHistory(scope.account);
-  const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
+  const recent = useSyncExternalStore(
+    history.subscribe,
+    showQuick ? history.getQuickReactions : () => null,
+  );
   const standard = useStandardEmojiLookup();
   const access = { archived: false, add, remove };
   const { badges } = useAcknowledgedReactions(
@@ -450,8 +487,8 @@ const ReactionToolbar = memo(function ReactionToolbar({
     activities,
   );
   const allowPalette = access.add === "allowed";
-  const quick = showQuick
-    ? recent.slice(0, 3).flatMap((entry) => {
+  const quick = recent
+    ? recent.flatMap((entry) => {
         const target =
           entry.kind === "standard"
             ? resolveStandardReaction(badges, entry.name, standard)?.wire
@@ -557,7 +594,7 @@ export function PostReactionPeopleAction({
     scope?.userId ?? "",
     post,
     access,
-    scope?.badges(post.id),
+    use(PostReactionWrite)?.badges,
   );
   if (!scope || !rows.length) return null;
   return (
@@ -572,6 +609,98 @@ export function PostReactionPeopleAction({
       {scope.text.view}
     </button>
   );
+}
+
+function useBadgeTouch(
+  captureRoute: BadgeScope["captureRoute"],
+  openParticipants: (anchor: HTMLElement) => void,
+) {
+  const touch = useRef<{
+    x: number;
+    y: number;
+    timer?: number;
+    ownsRoute: ReturnType<BadgeScope["captureRoute"]>;
+    consumed: boolean;
+  }>(undefined);
+  function clearHoldTimer() {
+    window.clearTimeout(touch.current?.timer);
+  }
+  // The WebView can send contextmenu or click after pointerup cancels the timer.
+  function consumeTouch(anchor: HTMLElement) {
+    const press = touch.current;
+    if (!press) return true;
+    clearHoldTimer();
+    if (press.consumed || !press.ownsRoute(anchor)) return false;
+    press.consumed = true;
+    return true;
+  }
+  useEffect(() => () => window.clearTimeout(touch.current?.timer), []);
+
+  function cancel() {
+    clearHoldTimer();
+    if (touch.current) touch.current.consumed = true;
+  }
+  function begin(
+    { clientX: x, clientY: y }: { clientX: number; clientY: number },
+    anchor?: HTMLElement,
+  ) {
+    clearHoldTimer();
+    touch.current = {
+      x,
+      y,
+      ownsRoute: captureRoute(),
+      consumed: false,
+      // Touch-only engines already dispatch the native context menu.
+      timer:
+        anchor &&
+        window.setTimeout(() => {
+          if (consumeTouch(anchor)) openParticipants(anchor);
+        }, 350),
+    };
+  }
+  function move({ clientX, clientY }: { clientX: number; clientY: number }) {
+    const press = touch.current;
+    if (press && Math.hypot(clientX - press.x, clientY - press.y) > 8) cancel();
+  }
+  const legacy = typeof window.PointerEvent !== "function";
+  function independentMouse(event: MouseEvent<HTMLElement>) {
+    return legacy && firesTouchEvents(event.nativeEvent) === false;
+  }
+  return {
+    acceptClick(event: MouseEvent<HTMLElement>) {
+      if (!event.detail || independentMouse(event)) return true;
+      const accepted = consumeTouch(event.currentTarget);
+      touch.current = undefined;
+      return accepted;
+    },
+    handlers: {
+      onPointerDown(event: PointerEvent<HTMLElement>) {
+        if (!event.isPrimary) return cancel();
+        if (event.pointerType === "touch") begin(event, event.currentTarget);
+        else {
+          clearHoldTimer();
+          touch.current = undefined;
+        }
+      },
+      onPointerMove: move,
+      onPointerUp: clearHoldTimer,
+      onPointerCancel: cancel,
+      onTouchStart(event: TouchEvent<HTMLElement>) {
+        if (!legacy) return;
+        if (event.touches.length === 1) begin(event.touches[0]);
+        else cancel();
+      },
+      onTouchMove(event: TouchEvent<HTMLElement>) {
+        if (legacy && event.touches.length === 1) move(event.touches[0]);
+      },
+      onTouchCancel: legacy ? cancel : undefined,
+      onContextMenu(event: MouseEvent<HTMLElement>) {
+        event.preventDefault();
+        if (independentMouse(event) || consumeTouch(event.currentTarget))
+          openParticipants(event.currentTarget);
+      },
+    },
+  };
 }
 
 const Badge = memo(function Badge({
@@ -601,8 +730,6 @@ const Badge = memo(function Badge({
   blocked?: boolean;
   pending?: boolean;
 }) {
-  const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
-  const consumed = useRef(false);
   const node = useRef<HTMLElement>(null);
   const [hintOpen, setHintOpen] = useState(false);
   const registerHint = useCallback((element: HTMLElement | null) => {
@@ -615,7 +742,7 @@ const Badge = memo(function Badge({
       setHintOpen(false);
     };
   }, []);
-  const current = useRef(scope.isCurrent);
+  const { captureRoute } = scope;
   const participants = useReactionParticipants(scope, {
     postId,
     channelId,
@@ -646,20 +773,12 @@ const Badge = memo(function Badge({
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
       : formatList(scope.language, visibleNames);
 
-  function clearHold() {
-    window.clearTimeout(touch.current?.timer);
-    touch.current = undefined;
-  }
-  useEffect(() => () => window.clearTimeout(touch.current?.timer), []);
-  useLayoutEffect(() => {
-    current.current = scope.isCurrent;
-  }, [scope.isCurrent]);
   useLayoutEffect(() => {
     const button = node.current;
     const row = button?.closest("article");
     return () => {
       if (!row || !button || document.activeElement !== button) return;
-      const ownsRow = current.current;
+      const ownsRow = captureRoute();
       requestAnimationFrame(() => {
         if (!ownsRow(row) || document.activeElement !== document.body) return;
         const action = [
@@ -670,7 +789,7 @@ const Badge = memo(function Badge({
         (action ?? row).focus({ preventScroll: true });
       });
     };
-  }, []);
+  }, [captureRoute]);
 
   function openParticipants(anchor: HTMLElement) {
     if (surface && postForAction)
@@ -682,38 +801,17 @@ const Badge = memo(function Badge({
         name,
       });
   }
-  function pointerDown(event: PointerEvent<HTMLElement>) {
-    clearHold();
-    consumed.current = false;
-    if (event.pointerType !== "touch" || !event.isPrimary) return;
-    const { clientX: x, clientY: y, currentTarget } = event;
-    touch.current = {
-      x,
-      y,
-      timer: window.setTimeout(() => {
-        consumed.current = true;
-        openParticipants(currentTarget);
-      }, 350),
-    };
-  }
+  const { handlers: touchHandlers, acceptClick } = useBadgeTouch(
+    captureRoute,
+    openParticipants,
+  );
   const handlers = {
-    onPointerDown: pointerDown,
-    onPointerMove(event: PointerEvent<HTMLElement>) {
-      const press = touch.current;
-      if (
-        press &&
-        Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8
-      )
-        clearHold();
-    },
-    onPointerUp: clearHold,
-    onPointerCancel: clearHold,
-    onContextMenu(event: MouseEvent<HTMLElement>) {
-      event.preventDefault();
-      if (!consumed.current) openParticipants(event.currentTarget);
-    },
+    ...touchHandlers,
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
-      if (event.shiftKey && event.key === "F10") {
+      if (
+        event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10")
+      ) {
         event.preventDefault();
         event.stopPropagation();
         openParticipants(event.currentTarget);
@@ -747,13 +845,12 @@ const Badge = memo(function Badge({
       aria-disabled={blocked || undefined}
       aria-busy={pending || undefined}
       onClick={(event) => {
-        if (!blocked && !consumed.current)
+        if (acceptClick(event) && !blocked)
           scope.submitBadge(
             { post: postForAction(), surface, anchor: event.currentTarget },
             name,
             action,
           );
-        consumed.current = false;
       }}
     >
       {inside}
@@ -799,13 +896,9 @@ export function PublishedPostReactions({
   }
   const timeline = use(TimelineReactions);
   if (!timeline) return null;
+  const write = use(PostReactionWrite);
   // Empty posts still need the first local write and the palette opener.
-  if (
-    !post.reactions?.length &&
-    !timeline.badges(post.id)?.size &&
-    !timeline.operation(post.id) &&
-    timeline.overlay?.post.id !== post.id
-  )
+  if (!post.reactions?.length && !write && !use(PostReactionOverlay))
     return null;
   const scope = use(ReactionDisplay);
   return (
@@ -813,6 +906,7 @@ export function PublishedPostReactions({
       <ReactionDetails
         scope={scope}
         timeline={timeline}
+        write={write}
         post={post}
         surface={surface}
       />
@@ -823,12 +917,17 @@ export function PublishedPostReactions({
 function ReactionDetails({
   scope,
   timeline,
+  write,
   post,
   surface,
-}: Source & { scope: BadgeScope; timeline: Reactions["timeline"] }) {
+}: Source & {
+  scope: BadgeScope;
+  timeline: Reactions["timeline"];
+  write: ReactionWrite | null;
+}) {
   const paletteId = useId();
   const access = timeline.access(post.channelId) ?? unavailableAccess;
-  const activities = timeline.badges(post.id);
+  const activities = write?.badges;
   const { badges, rows } = useAcknowledgedReactions(
     scope.userId,
     post,
@@ -851,7 +950,7 @@ function ReactionDetails({
   // participants changed and React skipped the badge render.
   const postForAction = useCommittedCallback(() => shownPost);
   const keys = useMemo(() => participantKeys(rows), [rows]);
-  const operation = timeline.operation(post.id);
+  const operation = write?.operation;
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(
     ({ pending, acknowledged }) => !pending && acknowledged?.recovery,
@@ -884,18 +983,19 @@ function ReactionDetails({
         ]
       : [];
   });
-  const overlay =
-    timeline.overlay?.post.id === post.id &&
-    timeline.overlay.surface === surface
-      ? timeline.overlay
+  const selected = use(PostReactionOverlay);
+  const commands = selected ? use(PublishedReactions) : null;
+  const checks =
+    recovery || operation?.kind === "unconfirmed"
+      ? use(ReactionRecovery)
       : null;
-  const commands =
-    overlay || recovery || operation?.kind === "unconfirmed"
-      ? use(PublishedReactions)
+  const overlay =
+    selected && commands?.overlay?.key === selected.key
+      ? commands.overlay
       : null;
   const status =
     operation?.kind === "unconfirmed"
-      ? surface === commands?.statusSurface(post)
+      ? surface === checks?.statusSurface(post, operation.surface)
         ? operation
         : undefined
       : recovery;
@@ -957,7 +1057,7 @@ function ReactionDetails({
           )}
         </div>
       )}
-      {showStatus && commands && (
+      {showStatus && checks && (
         <div
           className="post-reaction-status"
           data-confirmed={status.kind === "acknowledged" || undefined}
@@ -986,7 +1086,7 @@ function ReactionDetails({
             }
             onClick={(event) => {
               if (!status.reading)
-                void commands.check({
+                void checks.check({
                   post,
                   surface,
                   anchor: event.currentTarget,
@@ -1057,7 +1157,7 @@ function ReactionPalette({
     () => custom.filter((entry) => names.includes(entry.name)),
     [custom, names],
   );
-  const operation = scope.operation(post.id);
+  const operation = use(PostReactionWrite)?.operation;
   function details(entry: EmojiGridEntry) {
     const target =
       entry.kind === "standard"

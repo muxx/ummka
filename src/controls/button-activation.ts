@@ -11,3 +11,13 @@ export function guardButtonActivation(
   )
     event.preventDefault();
 }
+
+// Chromium distinguishes a mouse from compatibility events after a tap.
+// Other engines can leave the source unknown.
+export function firesTouchEvents(
+  event: MouseEvent & {
+    sourceCapabilities?: { firesTouchEvents: boolean } | null;
+  },
+) {
+  return event.sourceCapabilities?.firesTouchEvents;
+}

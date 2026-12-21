@@ -100,6 +100,7 @@ fn main() {
         "restart_app_update",
         "open_external_post_link",
         "pending_channels_link",
+        "android_push_cards",
         "acknowledge_channels_link",
         "update_own_notification",
         "open_rest_connection",

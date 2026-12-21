@@ -31,8 +31,20 @@ pub(crate) fn allow_commits(db: &Connection) -> rusqlite::Result<()> {
 }
 
 #[cfg(feature = "webview-check")]
-pub(crate) fn reject_webview_account_removal(port: u16) -> Result<(), CredentialError> {
+pub(crate) fn prepare_webview_accounts(port: u16) -> Result<(), CredentialError> {
     let db = AndroidCredentialStore::for_app()?.connect()?;
+    // The local WebView must cross the actual Android push permission boundary.
+    assert_eq!(
+        db.execute(
+            "UPDATE sessions SET push_id=?1 WHERE installation=?2 AND user_id=?3",
+            [
+                "a".repeat(64),
+                format!("https://127.0.0.1:{port}/account-history"),
+                "f".repeat(26)
+            ],
+        )?,
+        1,
+    );
     db.execute_batch(&format!(
         "CREATE TABLE webview_parent (id INTEGER PRIMARY KEY);
         CREATE TABLE webview_child (id INTEGER REFERENCES webview_parent(id) DEFERRABLE INITIALLY DEFERRED);
