@@ -8,10 +8,8 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import androidx.annotation.Keep
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import org.json.JSONObject
 
 @Keep
@@ -24,23 +22,30 @@ class PdfClient(private val context: Context) {
         imageBinding().use { it.image(fd, width, height, output, card) }
 }
 
-@Keep
-class PdfBinding(private val context: Context) : ServiceConnection, AutoCloseable {
-    @Volatile private var ready = CompletableFuture<IPdfReader>()
-    private var document: IPdfDocument? = null
-    private var bound = false
-    private var count = 0
-    private var failure: String? = null
+// A separate callback per bind prevents late callbacks from replacing a newer reader.
+internal class ReaderConnection : ServiceConnection {
+    val ready = CountDownLatch(1)
+    @Volatile var current: IPdfReader? = null
+        private set
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-        ready.complete(IPdfReader.Stub.asInterface(binder))
+        current = IPdfReader.Stub.asInterface(binder)
+        ready.countDown()
     }
     override fun onServiceDisconnected(name: ComponentName) {
-        // Android keeps the binding and can deliver a new proxy on this connection.
-        if (ready.isDone) ready = CompletableFuture()
+        current = null
+        ready.countDown()
     }
-    override fun onBindingDied(name: ComponentName) = ready.obtrudeException(RemoteException())
-    override fun onNullBinding(name: ComponentName) = ready.obtrudeException(RemoteException())
+    override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
+    override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
+}
+
+@Keep
+class PdfBinding(private val context: Context) : AutoCloseable {
+    private var connection: ReaderConnection? = null
+    private var document: IPdfDocument? = null
+    private var count = 0
+    private var failure: String? = null
 
     // Rust calls open, read and close on a blocking worker. Android delivers
     // ServiceConnection callbacks on the application's main thread.
@@ -66,19 +71,31 @@ class PdfBinding(private val context: Context) : ServiceConnection, AutoCloseabl
         return error?.let { errorJson(it) } ?: "null"
     }
 
+    private fun disconnect() {
+        val previous = connection ?: return
+        connection = null
+        context.unbindService(previous)
+    }
+
+    private fun reader(): IPdfReader? {
+        val current = connection?.current
+        if (current != null && current.asBinder().isBinderAlive) return current
+
+        // Don't hold the decoder queue waiting for Android's automatic restart.
+        disconnect()
+        val fresh = ReaderConnection()
+        val intent = Intent(context, PdfReaderService::class.java)
+        if (!context.bindService(intent, fresh, Context.BIND_AUTO_CREATE)) return null
+        connection = fresh
+        if (!fresh.ready.await(10, TimeUnit.SECONDS)) return null
+        return fresh.current ?: throw RemoteException()
+    }
+
     private fun withReader(action: (IPdfReader) -> String?): String? = try {
-        if (!bound && !context.bindService(Intent(context, PdfReaderService::class.java), this, Context.BIND_AUTO_CREATE)) {
-            "storage"
-        } else {
-            bound = true
-            action(ready.get(10, TimeUnit.SECONDS))
-        }
+        val active = reader()
+        if (active == null) "storage" else action(active)
     } catch (_: RemoteException) {
         "closed"
-    } catch (_: ExecutionException) {
-        "closed"
-    } catch (_: TimeoutException) {
-        "storage"
     } catch (_: java.io.IOException) {
         "storage"
     } catch (_: InterruptedException) {
@@ -129,10 +146,7 @@ class PdfBinding(private val context: Context) : ServiceConnection, AutoCloseabl
             // Process death has already closed its handles.
         } finally {
             document = null
-            if (bound) {
-                bound = false
-                context.unbindService(this)
-            }
+            disconnect()
         }
     }
 

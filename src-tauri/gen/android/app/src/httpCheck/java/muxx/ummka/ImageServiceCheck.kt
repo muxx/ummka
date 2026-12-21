@@ -72,24 +72,41 @@ private fun checkReaderReconnect(context: Context, file: File) {
             return null
         }
     }
+    var binds = 0
+    var active: ReaderConnection? = null
     val local = object : ContextWrapper(context) {
         override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
-            connection.onServiceConnected(name, reader(1))
+            check(active == null && connection is ReaderConnection)
+            active = connection
+            when (++binds) {
+                1 -> connection.onServiceConnected(name, reader(1))
+                2 -> connection.onServiceConnected(name, reader(3))
+                3 -> connection.onNullBinding(name)
+                else -> error("Unexpected bind")
+            }
             return true
         }
-        override fun unbindService(connection: ServiceConnection) = Unit
+        override fun unbindService(connection: ServiceConnection) {
+            check(active === connection)
+            active = null
+        }
     }
     PdfBinding(local).use { binding ->
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            check(binding.image(fd.fd, 1, 1, fd.fd, false) == "null")
-            binding.onServiceDisconnected(name)
-            binding.onServiceConnected(name, reader(2))
-            check(binding.image(fd.fd, 1, 1, fd.fd, false) == "null")
-            binding.onBindingDied(name)
-            check(JSONObject(binding.image(fd.fd, 1, 1, fd.fd, false)).getString("error") == "closed")
+            fun read() = binding.image(fd.fd, 1, 1, fd.fd, false)
+            check(read() == "null")
+            val original = checkNotNull(active)
+            original.onServiceDisconnected(name)
+            original.onServiceConnected(name, reader(2))
+            check(read() == "null" && binds == 1)
+            original.onServiceDisconnected(name)
+            check(read() == "null" && binds == 2)
+            checkNotNull(active).onBindingDied(name)
+            original.onServiceConnected(name, reader(99))
+            check(JSONObject(read()).getString("error") == "closed")
         }
     }
-    check(calls == 2)
+    check(calls == 3 && binds == 3 && active == null)
 }
 
 // Wait for pixels to reach the pipe, then read an already-open PDF while its consumer pauses.

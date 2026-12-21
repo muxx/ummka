@@ -21,11 +21,11 @@ class HttpCheckApplication : UmmkaApplication() {
     @Volatile var readerReleases = 0
 
     override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean =
-        super.bindService(service, connection, flags).also { if (it && connection is PdfBinding) readerBinds++ }
+        super.bindService(service, connection, flags).also { if (it && connection is ReaderConnection) readerBinds++ }
 
     override fun unbindService(connection: ServiceConnection) {
         super.unbindService(connection)
-        if (connection is PdfBinding) readerReleases++
+        if (connection is ReaderConnection) readerReleases++
     }
 
     override fun onCreate() {
