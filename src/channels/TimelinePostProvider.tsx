@@ -9,6 +9,7 @@ import { PostActionScope } from "./post-action-scope.ts";
 import { OwnPublishedPost } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
+  ReactionParticipantFallback,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 
@@ -75,7 +76,9 @@ export function TimelinePostProvider({
       <TimelineRowState value={row}>
         <PostButtons value={buttons}>
           <TimelineReactions value={reactions?.timeline ?? null}>
-            {children}
+            <ReactionParticipantFallback value={reactions?.participant ?? null}>
+              {children}
+            </ReactionParticipantFallback>
           </TimelineReactions>
         </PostButtons>
       </TimelineRowState>

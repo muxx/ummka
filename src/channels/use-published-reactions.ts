@@ -10,11 +10,7 @@ import {
 import type { Reaction } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
-import {
-  type ChannelProfile,
-  type NameFormat,
-  teammateName,
-} from "../mattermost/channel-profiles.ts";
+import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
@@ -241,6 +237,10 @@ export const PublishedReactions = createContext<ReturnType<
 
 export const TimelineReactions = createContext<
   ReturnType<typeof usePublishedReactions>["timeline"] | null
+>(null);
+
+export const ReactionParticipantFallback = createContext<
+  ReturnType<typeof usePublishedReactions>["participant"] | null
 >(null);
 
 // Display only. Commands still check live access at dispatch.
@@ -970,23 +970,7 @@ export function usePublishedReactions({
             ? inboxAccess
             : undefined,
       loadParticipants,
-      participant(id: string, observed?: ChannelProfile) {
-        const person = observed
-          ? {
-              name: teammateName(observed, format),
-              username: observed.username,
-              profile: observed,
-            }
-          : participant(id);
-        return id === userId
-          ? {
-              name: text.you,
-              username: person?.username,
-              initial: person?.name,
-              profile: person?.profile,
-            }
-          : person && { ...person, initial: person.name };
-      },
+      format,
     }),
     [
       account,
@@ -1002,7 +986,6 @@ export function usePublishedReactions({
       inboxAccess,
       loadParticipants,
       format,
-      participant,
     ],
   );
   const timeline = useMemo(
@@ -1019,6 +1002,7 @@ export function usePublishedReactions({
   return {
     userId,
     timeline,
+    participant,
     language,
     text,
     account,

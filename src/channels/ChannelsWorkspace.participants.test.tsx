@@ -20,6 +20,7 @@ import { isMobile } from "../build-platform.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
+import * as reactions from "./use-published-reactions.ts";
 import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
 import {
   design,
@@ -204,6 +205,38 @@ test.each(["before", "after"] as const)(
     expect(localReads()).toHaveLength(1);
   },
 );
+
+test("renaming a non-reacting author keeps the reaction timeline context stable", async () => {
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  const author = channelProfile({ id: foreign, username: "before" });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    additionalProfiles: [author],
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    second: true,
+    secondAuthor: userId,
+    reactions: [fixtureReaction(root.id, "heart", userId)],
+  });
+  await screen.findByText("before");
+  await screen.findByRole("button", { name: "Reaction heart, 1: You" });
+  const initial = renders.mock.results.at(-1)?.value.timeline;
+  expect(initial).toBeDefined();
+  renders.mockClear();
+  const update = accountProfilesFor(account.lifetime).begin([foreign]);
+  act(() => {
+    update.publish(
+      [foreign],
+      () => ({ ...author, username: "after" }),
+      "exact",
+    );
+    update.stop();
+  });
+  await screen.findByText("after");
+  expect(renders).toHaveBeenCalled();
+  for (const { value } of renders.mock.results)
+    expect(value.timeline).toBe(initial);
+  renders.mockRestore();
+});
 
 test("an open reaction hint follows profile changes without refetching on workspace updates", async () => {
   const account = mount(true, true, {

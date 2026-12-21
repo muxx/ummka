@@ -21,6 +21,7 @@ import { isMobile } from "../build-platform.ts";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
+import { teammateName } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   ComposerEmojiPicker,
@@ -50,6 +51,7 @@ import {
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
+  ReactionParticipantFallback,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -141,6 +143,8 @@ function useReactionParticipants(
   const lookupIds = useMemo((): string[] => JSON.parse(idsKey), [idsKey]);
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
+  const fallback =
+    profiles.size < lookupIds.length ? use(ReactionParticipantFallback) : null;
   const query = useMemo(
     () => ({ channelId, name, connectivity, view, viewingProfile }),
     [channelId, name, connectivity, view, viewingProfile],
@@ -237,7 +241,22 @@ function useReactionParticipants(
     },
     person(id: string) {
       const observed = profiles.get(id);
-      return observed === null ? null : scope.participant(id, observed);
+      if (observed === null) return null;
+      const person = observed
+        ? {
+            name: teammateName(observed, scope.format),
+            username: observed.username,
+            profile: observed,
+          }
+        : fallback?.(id);
+      return id === userId
+        ? {
+            name: scope.text.you,
+            username: person?.username,
+            initial: person?.name,
+            profile: person?.profile,
+          }
+        : person && { ...person, initial: person.name };
     },
   };
 }
