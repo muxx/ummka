@@ -173,6 +173,14 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(ordinary.shortcutId == null && ordinary.extras.getString("ummka.post") == normal)
         sessions.pushCards(south, normal)
         waitFor(0)
+        val unrelated = "m".repeat(26)
+        send(south, unrelated)
+        waitFor(1)
+        val fallback = messages().single().notification
+        check(fallback.shortcutId == null && fallback.getLargeIcon() == null)
+        check(fallback.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
+        sessions.pushCards(south, unrelated)
+        waitFor(0)
         stage("push-read-pending")
         val read = "r".repeat(26)
         val service = object : PushService() {

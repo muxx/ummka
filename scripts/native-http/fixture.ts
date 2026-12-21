@@ -216,6 +216,7 @@ export async function startFixture(
       const author = "v".repeat(26);
       const dm = "j".repeat(26);
       const group = "g".repeat(26);
+      const mismatched = "m".repeat(26);
       const json = (body: object) =>
         response
           .writeHead(200, { "Content-Type": "application/json" })
@@ -244,11 +245,20 @@ export async function startFixture(
         json(
           portraitChannel(
             id,
-            "Abc01234567890123456789012__" + author,
+            (portraitPostId === mismatched
+              ? "b".repeat(26)
+              : "Abc01234567890123456789012") +
+              "__" +
+              author,
             id === dm ? "D" : "G",
           ),
         );
       } else {
+        assert.notEqual(
+          portraitPostId,
+          mismatched,
+          "Unrelated DM must not fetch artwork",
+        );
         assert.equal(route, "users/" + author + "/image");
         // Hold the response until the client cancels its bounded read.
         if (portraitPostId === "t".repeat(26)) return;
