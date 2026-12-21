@@ -343,6 +343,10 @@ echo 'Acquire::CompressionTypes::Order { "xz"; };' >> "$order"
 echo 'Binary::apt::Acquire::CompressionTypes::Order "xz";' >> "$order"
 test "$(candidate ummka)" = 1.0.10
 check available
+# APT appends bz2 after xz even when the shared order omits it.
+echo 'Binary::apt::Acquire::CompressionTypes::Order "xz,bz2";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check available
 rm "$order" "$plain.xz"
 rm "$plain.gz"
 mv /tmp/original-list "$distro_list"

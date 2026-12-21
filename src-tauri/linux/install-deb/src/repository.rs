@@ -224,7 +224,6 @@ fn read_record(records: &str) -> Result<Offer, Failure> {
 pub(super) fn check() -> Result<Option<Offer>, Failure> {
     installed()?;
     let (url, host) = source()?;
-    let system = policy_lists()?;
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
@@ -233,6 +232,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     fs::create_dir(&lists)?;
     fs::create_dir(&parts)?;
     let lists = lists.as_path();
+    let system = policy_lists(lists)?;
     // Clear system hooks and all minimum lifetimes, including per-label
     // overrides that would extend the publisher's signed Valid-Until.
     let config = private.path().join("check.conf");
@@ -387,7 +387,7 @@ fn compression_order(config: &BTreeMap<String, String>, program: &str) -> Result
     Ok(types.join(","))
 }
 
-fn policy_lists() -> Result<std::path::PathBuf, Failure> {
+fn policy_lists(lists: &Path) -> Result<std::path::PathBuf, Failure> {
     let programs = ["apt", "apt-get", "apt-cache"];
     let keys = || {
         ["Dir", "Dir::State", "Dir::Etc"].into_iter().chain(
@@ -442,16 +442,33 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     if config.contains_key("OVERRIDE") {
         return Err(Failure::Conflict);
     }
-    if config.get("CompressionTypes").is_none_or(String::is_empty)
-        && programs
-            .iter()
-            .any(|program| config.contains_key(&format!("Binary::{program}::{ORDER}")))
+    if programs
+        .iter()
+        .any(|program| config.contains_key(&format!("Binary::{program}::{ORDER}")))
     {
-        let expected = compression_order(&config, "apt")?;
-        for program in ["apt-get", "apt-cache"] {
-            if compression_order(&config, program)? != expected {
-                return Err(Failure::Conflict);
-            }
+        // APT fills in missing formats and honors the target's own order.
+        // A trailing empty item prevents falling back to apt-get's list
+        // when the command being checked has no configured preference.
+        let formats = |program| {
+            let order = compression_order(&config, program)?;
+            output(private_cache("/usr/bin/apt-get", lists).args([
+                "-o",
+                "APT::Default-Release=",
+                "-o",
+                &format!("{ORDER}={order},"),
+                "indextargets",
+                "--no-release-info",
+                "--format",
+                "$(COMPRESSIONTYPES)",
+                "Created-By: Packages",
+            ]))
+        };
+        let expected = formats("apt")?;
+        if expected.trim().is_empty()
+            || formats("apt-get")? != expected
+            || formats("apt-cache")? != expected
+        {
+            return Err(Failure::Conflict);
         }
     }
     let path = |name: &str| {
