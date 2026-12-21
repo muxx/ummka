@@ -161,6 +161,24 @@ test "$(candidate ummka)" = '(none)'
 check permissions
 rm /etc/apt/apt.conf.d/99policy
 
+# A default priority of 500 can hide a disabled ummka.pref.
+mkdir /etc/apt/other-pins
+printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: -1\n' > /etc/apt/other-pins/distro.pref
+echo 'Dir::Etc::preferencesparts "/etc/apt/other-pins";' > "$policy"
+test "$(candidate ummka)" = 1.0.10
+apt-cache policy ummka:amd64 | grep -E '^ +1\.0\.10 +500$'
+test "$(candidate ummka-apt-foreign)" = 1.0.0
+check conflict
+rm "$policy"
+check_pins 500
+
+# A target release can override the general exclusion even with the pin loaded.
+echo 'APT::Default-Release "ummka-stable";' > /etc/apt/apt.conf.d/99target
+test "$(candidate ummka)" = 1.0.10
+test "$(candidate ummka-apt-foreign)" = 1.0.0
+check conflict
+rm /etc/apt/apt.conf.d/99target
+
 admin_pin=/etc/apt/preferences.d/00-local.pref
 for priority in -1 700; do
     printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: %s\n' "$priority" > "$admin_pin"

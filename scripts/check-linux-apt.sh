@@ -51,7 +51,12 @@ if [[ ${1:-} == --release || ${1:-} == --candidate ]]; then
 fi
 
 [[ $# -eq 0 ]]
-probe=$(cargo test --locked --manifest-path src-tauri/linux/install-deb/Cargo.toml \
+# The offline images are always amd64. Cross builds need the matching
+# Rust standard library and GNU linker, even when Docker emulates amd64.
+if [[ $(uname -m) != x86_64 ]]; then
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-x86_64-linux-gnu-gcc}
+fi
+probe=$(cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path src-tauri/linux/install-deb/Cargo.toml \
     --bin ummka-install-deb --no-run --message-format=json |
     jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "ummka-install-deb" and .profile.test) | .executable]
         | if length == 1 and (.[0] | type == "string" and length > 0) then .[0]

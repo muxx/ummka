@@ -368,6 +368,15 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
     ] {
         readable_policy(path(name)?, extensions).map_err(|_| Failure::UnsafePermissions)?;
     }
+    // A readable directory can still omit the files that source() validated.
+    for (main, parts, expected) in [("PREF='", "PINS='", PIN), ("SOURCE='", "PARTS='", SOURCE)] {
+        let expected = Path::new(expected);
+        let included = |file: &Path| file.canonicalize().is_ok_and(|p| p == expected);
+        let filename = expected.file_name().ok_or(Failure::Conflict)?;
+        if !included(path(main)?) && !included(&path(parts)?.join(filename)) {
+            return Err(Failure::Conflict);
+        }
+    }
     Ok(path("LISTS='")?.to_owned())
 }
 
@@ -393,6 +402,14 @@ fn check_policy(lists: &Path, system: &Path, url: &str, version: &str) -> Result
         }
     }
 
+    // Priority 500 alone is also the default for an unrestricted archive.
+    let archives = output(private_cache("/usr/bin/apt-cache", lists).arg("policy"))?;
+    if !archives.lines().any(|line| {
+        line.split_whitespace()
+            .eq(["-1", url, "ummka-stable/main", "amd64", "Packages"])
+    }) {
+        return Err(Failure::Conflict);
+    }
     let cache =
         |action| output(private_cache("/usr/bin/apt-cache", lists).args([action, "ummka:amd64"]));
     let origins = cache("madison")?;
