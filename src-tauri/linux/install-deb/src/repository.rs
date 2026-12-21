@@ -242,6 +242,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
             "#clear APT::Update::Pre-Invoke;\n",
             "#clear APT::Update::Post-Invoke;\n",
             "#clear APT::Update::Post-Invoke-Success;\n",
+            "#clear APT::Update::Post-Invoke-Stats;\n",
             "#clear Acquire::Min-ValidTime;\n",
         ),
     )?;

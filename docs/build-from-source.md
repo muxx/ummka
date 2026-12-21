@@ -43,7 +43,7 @@ GTK 3 can reuse one Wayland drag context for successive gestures on the same sea
 
 The unprivileged check combines a fresh, signed Ummka index with the system indexes for configured sources. Compare the effective paths and enabled package targets for `apt`, `apt-get` and `apt-cache`. APT must load both `ummka.sources` and `ummka.pref` through its active main files or fragments. For each index, APT reads the uncompressed file first, then tries compressed copies in its configured order.
 
-Extend the [signed fixtures](../scripts/check-linux-apt-client.sh) whenever a command-specific setting changes which indexes participate in an upgrade. Compare the offer with `apt -s upgrade`. Disabled optional paths and unrelated files must leave the offer intact. Unreadable active sources, preferences, indexes or release metadata must stop it.
+Extend the [signed fixtures](../scripts/check-linux-apt-client.sh) when changing the private refresh configuration or which indexes a command selects. The private refresh must suppress all system APT update hooks, including `Post-Invoke-Stats` when statistics are enabled. Compare the offer with `apt -s upgrade`. Disabled optional paths and unrelated files must leave the offer intact. Unreadable active sources, preferences, indexes or release metadata must stop it.
 
 **Linux AppImage.** On x86-64, run `make package-linux-appimage` with Docker or `make package-linux-appimage CONTAINER_ENGINE=podman`. The Ubuntu 24.04 container exports an executable preview and zsync file into `artifacts/`. The preview uses its own `io.github.muxx.ummka.appimage` profile, omits URL associations and disables in-app release checks. Keep it separate from installed releases.
 

@@ -373,11 +373,17 @@ done
 rm /etc/apt/apt.conf.d/99lifetime
 cp "/fixtures/second/$release" "$release"
 
-echo 'APT::Update::Post-Invoke-Success { "touch /tmp/unwanted-hook"; };' >/etc/apt/apt.conf.d/99check
+hooks=(Pre-Invoke Post-Invoke Post-Invoke-Success Post-Invoke-Stats)
+{
+    echo 'APT::Cmd::Show-Update-Stats "true";'
+    for hook in "${hooks[@]}"; do
+        printf 'APT::Update::%s { "touch /tmp/unwanted-%s"; };\n' "$hook" "$hook"
+    done
+} > /etc/apt/apt.conf.d/99check
 sha256sum /var/lib/apt/lists/*InRelease >/tmp/system-lists
 check available
 sha256sum --check /tmp/system-lists
-test ! -f /tmp/unwanted-hook
+for hook in "${hooks[@]}"; do test ! -f "/tmp/unwanted-$hook"; done
 rm /etc/apt/apt.conf.d/99check
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$before"
 apt upgrade -y --no-install-recommends >/tmp/upgrade
