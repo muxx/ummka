@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -14,15 +15,42 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import muxx.ummka.push.Destination
 import muxx.ummka.push.pushEvent
+import java.util.concurrent.ConcurrentHashMap
 
-class PushService : FirebaseMessagingService() {
+open class PushService : FirebaseMessagingService() {
+    // Firebase queues the same intent on a serial worker after this hook. Reserve
+    // its identity now so a signed read can cover the entire burst. Firebase
+    // still owns duplicate filtering and decides whether to call onMessageReceived.
+    private val queued = ConcurrentHashMap<Intent, PendingPush>()
+    private val processing = ThreadLocal<PendingPush>()
+
+    override fun handleIntentOnMainThread(intent: Intent): Boolean {
+        if (super.handleIntentOnMainThread(intent)) return true
+        val data = intent.extras?.let { RemoteMessage(it).data } ?: return false
+        val event = pushEvent(data) ?: return false
+        val target = event.destination ?: return false
+        queued.put(intent, PendingPush(target, event.tag))?.close()
+        return false
+    }
+
+    override fun handleIntent(intent: Intent) {
+        queued.remove(intent).use { delivery ->
+            processing.set(delivery)
+            try {
+                super.handleIntent(intent)
+            } finally {
+                processing.remove()
+            }
+        }
+    }
+
     override fun onNewToken(token: String) {
         PushAccounts.schedule(this)
         // Make the channel configurable before the first message. The SDK owns the token.
         ensureChannel(getSystemService(NotificationManager::class.java))
     }
 
-    override fun onMessageReceived(message: RemoteMessage) = presentPush(message.data)
+    override fun onMessageReceived(message: RemoteMessage) = presentPush(message.data, processing.get())
 }
 
 private const val CHANNEL = "messages"
@@ -35,9 +63,9 @@ private fun Context.ensureChannel(manager: NotificationManager) {
     }
 }
 
-internal fun Context.presentPush(data: Map<String, String>) {
+internal fun Context.presentPush(data: Map<String, String>, queued: PendingPush? = null) {
     val event = pushEvent(data) ?: return
-    if (PushVisibility.visible) return
+    if (PushVisibility.visible || queued?.accepts(event.tag) == false) return
     if (Build.VERSION.SDK_INT >= 33 &&
         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) return
@@ -84,7 +112,7 @@ internal fun Context.presentPush(data: Map<String, String>) {
         manager.notify(event.tag, 1, card.build())
         return
     }
-    PendingPush(target, event.tag).use { delivery ->
+    (queued ?: PendingPush(target, event.tag)).use { delivery ->
         val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
             runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
         } else null
@@ -144,6 +172,8 @@ internal class PendingPush(private val target: Destination, private val tag: Str
     init {
         synchronized(Companion) { waiting.add(this) }
     }
+
+    fun accepts(key: String) = synchronized(Companion) { key == tag && this in waiting }
 
     fun publish(post: () -> Unit) = synchronized(Companion) {
         if (this in waiting && !PushVisibility.visible) {

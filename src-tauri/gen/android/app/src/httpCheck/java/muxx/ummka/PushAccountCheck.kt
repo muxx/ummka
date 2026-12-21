@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
@@ -21,7 +22,7 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     fun messages() = manager.activeNotifications.filterNot {
         it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
     }
-    fun send(id: String, message: String = post) = app.presentPush(buildMap {
+    fun payload(id: String, message: String) = buildMap {
         put("type", "message")
         put("event_id", "message_00000001")
         put("registration_id", id)
@@ -30,7 +31,8 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
             put("preview_title", "Anna")
             put("preview_body", "See you at ten?")
         }
-    })
+    }
+    fun send(id: String, message: String = post) = app.presentPush(payload(id, message))
     fun waitFor(count: Int) {
         val deadline = SystemClock.elapsedRealtime() + 5000
         while (messages().size != count && SystemClock.elapsedRealtime() < deadline) {
@@ -159,15 +161,51 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
         stage("push-read-pending")
         val read = "r".repeat(26)
-        val delayed = PushAccounts.worker.submit { send(south, read) }
+        val service = object : PushService() {
+            init { attachBaseContext(app) }
+        }
+        fun enqueue(message: String): Intent {
+            val intent = Intent("com.google.android.c2dm.intent.RECEIVE")
+            payload(south, message).forEach { (key, value) -> intent.putExtra(key, value) }
+            check(!service.handleIntentOnMainThread(intent))
+            return intent
+        }
+        val first = enqueue(read)
+        val delayed = PushAccounts.worker.submit { service.handleIntent(first) }
         vault("held:$port")
-        check(messages().isEmpty() && sessions.pushCards(south, "") == read)
-        sessions.pushCards(north, read)
-        check(sessions.pushCards(south, "") == read)
-        sessions.pushCards(south, read)
+        val second = "s".repeat(26)
+        val queued = enqueue(second)
+        val slow = "t".repeat(26)
+        val later = enqueue(slow)
+        val covered = "$read,$second"
+        sessions.pushCards(north, covered)
+        check(messages().isEmpty())
+        check(sessions.pushCards(south, "").split(',').toSet() == setOf(read, second, slow))
+        check(sessions.pushCards(south, covered) == slow)
         vault("release:$port")
         delayed.get(5, TimeUnit.SECONDS)
-        check(sessions.pushCards(south, "").isEmpty())
+        PushAccounts.worker.submit { service.handleIntent(queued) }.get(5, TimeUnit.SECONDS)
+        check(messages().isEmpty() && sessions.pushCards(south, "") == slow)
+        // Changing a conversation channel can reclassify its existing notifications.
+        // Exercise that policy after completing the original pair's read and tag checks.
+        stage("push-quiet-conversation")
+        val quiet = NotificationChannel("quiet", "Quiet", NotificationManager.IMPORTANCE_LOW)
+        quiet.setConversationId("messages", id)
+        manager.createNotificationChannel(quiet)
+        try {
+            PushAccounts.worker.submit { service.handleIntent(later) }.get(7, TimeUnit.SECONDS)
+            waitFor(1)
+            val card = messages().single { it.notification.extras.getString("ummka.post") == slow }
+            check(card.notification.shortcutId == id)
+            check(manager.getNotificationChannel("messages", id)?.importance == NotificationManager.IMPORTANCE_LOW)
+            check(card.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
+            check(sessions.pushCards(south, "") == slow)
+            manager.cancel(card.tag, card.id)
+            waitFor(0)
+        } finally {
+            manager.deleteNotificationChannel("quiet")
+        }
+        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
         stage("push-enqueued")
         // Simulate notify returning before either tag is visible in the platform snapshot.
         val submitted = mutableSetOf<String>()
@@ -183,27 +221,6 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(snapshot(read) == newer && submitted == setOf("later"))
         check(snapshot("", mapOf("later" to newer)) == newer)
         check(snapshot("").isEmpty())
-        // Changing a conversation channel can reclassify its existing notifications.
-        // Exercise that policy after completing the original pair's read and tag checks.
-        stage("push-quiet-conversation")
-        val quiet = NotificationChannel("quiet", "Quiet", NotificationManager.IMPORTANCE_LOW)
-        quiet.setConversationId("messages", id)
-        manager.createNotificationChannel(quiet)
-        try {
-            val slow = "t".repeat(26)
-            send(south, slow)
-            waitFor(1)
-            val card = messages().single { it.notification.extras.getString("ummka.post") == slow }
-            check(card.notification.shortcutId == id)
-            check(manager.getNotificationChannel("messages", id)?.importance == NotificationManager.IMPORTANCE_LOW)
-            check(card.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.endsWith("BigTextStyle") == true)
-            check(sessions.pushCards(south, "") == slow)
-            manager.cancel(card.tag, card.id)
-            waitFor(0)
-        } finally {
-            manager.deleteNotificationChannel("quiet")
-        }
-        check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
     }
     stage("push-renew")
     check(PushAccounts.sync("renewed"))
