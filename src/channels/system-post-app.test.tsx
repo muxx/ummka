@@ -4249,6 +4249,74 @@ test("returning to channel files preserves an incoming reply during registry loo
   await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
 });
 
+test.each(["change channel", "retry", "other recipient"])(
+  "failed route lookup keeps recovery scoped to the delivery (%s)",
+  async (action) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    native.mockImplementation(async (command, args, options) => {
+      if (command === "list_installations") {
+        native.mockImplementation(original);
+        throw Error("Registry unavailable");
+      }
+      return original(command, args, options);
+    });
+    act(() => {
+      queue.push({
+        id: "failed",
+        href: href(reply.id),
+        recipient: {
+          serverUrl: base,
+          userId: action === "other recipient" ? otherUser : user,
+        },
+      });
+      wake?.();
+    });
+    await screen.findByText("Couldn’t process the incoming link.");
+    expect(acks).toEqual([]);
+    if (action === "retry") {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
+      return;
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    if (action === "other recipient") {
+      expect(acks).toEqual([]);
+      expect(
+        screen.getByText("Couldn’t process the incoming link."),
+      ).toBeTruthy();
+      closeLink();
+    }
+    await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["failed"]));
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+  },
+);
+
+test("a channel choice during verification in the switched account cancels the late post", async () => {
+  const { account } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const { started, held } = holdRegistryRead("list_installations", 2);
+  await act(async () => {
+    queue.push({
+      id: "switched",
+      href: href(reply.id, nested),
+      recipient: { serverUrl: nested, userId: otherUser },
+    });
+    wake?.();
+  });
+  await started.promise;
+  expect(device.selected).toBe(nested);
+  fireEvent.click(await screen.findByRole("button", { name: /Third channel/ }));
+  await screen.findByRole("textbox", { name: "Message #Third channel…" });
+  await act(async () => held.resolve());
+  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["switched"]));
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+});
+
 test("a channel choice during registry lookup supersedes a matching notification", async () => {
   const { account } = boot();
   await screen.findByRole("textbox", { name: "Message #Home…" });

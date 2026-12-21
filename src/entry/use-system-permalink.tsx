@@ -107,7 +107,7 @@ export type WorkspacePost = {
 type Routing = {
   route?: AccountChannelsLink | null;
   kind: "routing";
-  offline?: boolean;
+  interruption?: "offline" | "failed";
   link: SystemChannelsLink;
   waitToken: symbol;
   decide: (action: Decision) => void;
@@ -836,9 +836,12 @@ export function useSystemPermalink(
           const decision = new Promise<Decision>((decide) =>
             setRouting({ kind: "routing", link, waitToken, decide }),
           );
-          const route = await Promise.race([link.resolveRoute(), decision]);
+          const route = await Promise.race([
+            link.resolveRoute().catch(() => "failed" as const),
+            decision,
+          ]);
           if (signal.aborted) return;
-          let action: Decision | undefined;
+          let action: Decision | "failed" | undefined;
           if (typeof route === "string") action = route;
           else {
             // A published link can still own the workspace. Keep this inbox
@@ -854,12 +857,17 @@ export function useSystemPermalink(
               { signal, decision },
             );
           }
-          if (action === "offline" && !signal.aborted) {
+          if (
+            (action === "offline" || action === "failed") &&
+            !signal.aborted
+          ) {
+            const interruption = action;
+            if (interruption === "failed") setReady(true);
             // Retain the delivery, not the held read. Retry resolves the route
             // again and cannot inherit an old login or installation selection.
             action = await new Promise<Decision>((decide) =>
               setRouting(
-                (pending) => pending && { ...pending, offline: true, decide },
+                (pending) => pending && { ...pending, interruption, decide },
               ),
             );
           }
@@ -986,24 +994,24 @@ export function useSystemPermalink(
         if (target?.serverUrl !== serverUrl || !isPostTarget(target)) return;
       } else if (!isAccountPost(routing.route, serverUrl, userId)) return;
       return {
-        token: routing.offline ? undefined : routing.waitToken,
-        pause: routing.offline ? undefined : () => routing.decide("offline"),
+        token: routing.interruption ? undefined : routing.waitToken,
+        pause: routing.interruption
+          ? undefined
+          : () => routing.decide("offline"),
         decline: () => routing.decide("dismiss"),
       };
     }
     if (!gate || gate.source || route?.target.serverUrl !== serverUrl) return;
-    // Account switches and sign-in own their progress UI. The matched
-    // request still accepts explicit departure from its destination.
-    if (!wait && request && isPostTarget(request.target)) {
-      return {
-        decline: () => {
-          if (gate.membershipUserId === userId) request.stop("paused", "left");
-        },
-      };
-    }
     const decline = () => finish(gate, "dismissed");
+    // A saved login identifies the destination even while its verification
+    // is in flight. Its progress UI is independent of the workspace timer.
     const account =
-      wait ?? (active && "recovery" in active ? active.recovery : undefined);
+      wait ??
+      (request && isPostTarget(request.target)
+        ? request
+        : active && "recovery" in active
+          ? active.recovery
+          : undefined);
     if (
       !account ||
       (account.expectedUserId !== undefined &&
@@ -1079,8 +1087,9 @@ export function useSystemPermalink(
     if (!state) return null;
     if (
       state.kind === "routing" &&
+      state.interruption !== "failed" &&
       (!workspacePost ||
-        (!state.offline &&
+        (!state.interruption &&
           (elapsed !== state.waitToken ||
             workspacePost.token !== state.waitToken)))
     )
@@ -1115,7 +1124,8 @@ export function useSystemPermalink(
       state.kind === "inbox" || pending ? undefined : current.current?.source;
     // A matched post in the visible account needs no server disambiguation.
     function currentPostMessage() {
-      if (pending?.offline) return text.offlinePost;
+      if (pending?.interruption === "failed") return text.inbox;
+      if (pending?.interruption === "offline") return text.offlinePost;
       if (pending || slowPost) return text.slowPost;
       if (source || !workspacePost) return;
       if (state?.kind === "failed") return text.failedPost;
@@ -1179,7 +1189,7 @@ export function useSystemPermalink(
       );
     const role =
       state.kind === "target" ||
-      (state.kind === "routing" && !state.offline) ||
+      (state.kind === "routing" && !state.interruption) ||
       state.kind === "switching" ||
       (state.kind === "paused" && !state.offline)
         ? "status"
