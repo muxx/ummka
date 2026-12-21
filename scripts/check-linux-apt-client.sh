@@ -49,9 +49,28 @@ test "$(candidate ummka)" = 1.0.9
 test "$(candidate ummka-apt-foreign)" = '(none)'
 # Simulate a user who installed the first DEB before adding the repository.
 dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
-cp -r /fixtures/second/apt/. apt/
 # Obtain dependencies from a different, trusted system source.
 echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] file:/srv/test/distro ./' > /etc/apt/sources.list.d/distro.list
+update
+archive=apt/pool/main/ummka_1.0.10_amd64.deb
+# Probe as a regular user with a private list directory. Only the test
+# binary accepts this container's loopback HTTP source.
+export UMMKA_APT_DIGEST
+UMMKA_APT_DIGEST=$(sha256sum < "/fixtures/second/$archive" | cut -d' ' -f1)
+check() {
+    UMMKA_APT_PROBE="$1" setpriv --reuid=nobody --regid=nogroup --clear-groups \
+        /fixtures/probe --ignored --exact repository::tests::inside_offline_container |
+        grep -F 'test result: ok. 1 passed'
+}
+# The distro lists stay current while only the private Ummka index advances.
+test "$(candidate ummka)" = 1.0.9
+cp -r /fixtures/second/apt/. apt/
+echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
+other_requests=$(grep -c '^extra/' /tmp/requests)
+check available
+test "$(candidate ummka)" = 1.0.9
+test "$(grep -c '^extra/' /tmp/requests)" = "$other_requests"
+rm /etc/apt/apt.conf.d/99target
 update
 test "$(candidate ummka)" = 1.0.10
 grep -q '/by-hash/SHA256/' /tmp/requests
@@ -65,23 +84,14 @@ check_pins() {
 check_pins 500
 echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
 check_pins 990
+check available
 rm /etc/apt/apt.conf.d/99target
 # A broken mirror must not be able to substitute a DEB of the same size.
-archive=apt/pool/main/ummka_1.0.10_amd64.deb
 printf 'X' | dd of="$archive" bs=1 count=1 conv=notrunc status=none
 if (cd /tmp && apt-get download ummka) >/tmp/out 2>&1; then echo 'Accepted modified DEB' >&2; exit 1; fi
 grep -iq 'hash sum mismatch' /tmp/out
 cp "/fixtures/second/$archive" "$archive"
 before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
-# Probe as a regular user with a private list directory. Only the test
-# binary accepts this container's loopback HTTP source.
-export UMMKA_APT_DIGEST
-UMMKA_APT_DIGEST=$(sha256sum < "$archive" | cut -d' ' -f1)
-check() {
-    UMMKA_APT_PROBE="$1" setpriv --reuid=nobody --regid=nogroup --clear-groups \
-        /fixtures/probe --ignored --exact repository::tests::inside_offline_container |
-        grep -F 'test result: ok. 1 passed'
-}
 apt-mark hold ummka >/dev/null
 check held
 apt -s upgrade >/tmp/held
@@ -137,21 +147,7 @@ echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] file:/srv/test/apt ummka-stabl
 update
 check conflict
 rm /etc/apt/sources.list.d/duplicate.list
-
-# Keep the distro target and a stale system index while the private one advances.
-cp -r /fixtures/first/apt/. apt/
 update
-test "$(candidate ummka)" = 1.0.9
-cp -r /fixtures/second/apt/. apt/
-echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
-other_requests=$(grep -c '^extra/' /tmp/requests)
-check available
-test "$(candidate ummka)" = 1.0.9
-test "$(grep -c '^extra/' /tmp/requests)" = "$other_requests"
-update
-check_pins 990
-check available
-rm /etc/apt/apt.conf.d/99target
 
 release=apt/dists/ummka-stable/InRelease
 for field in Suite Codename; do
