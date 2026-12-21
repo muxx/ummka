@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object PushAccounts {
     external fun sync(token: String, stopped: AtomicBoolean = AtomicBoolean()): Boolean
     external fun registered(registration: String): Boolean
-    external fun portrait(registration: String, post: String, budgetMs: Long): PushPortrait?
+    external fun portrait(registration: String, post: String, artwork: Boolean): PushPortrait?
     external fun registrations(): String?
     external fun open(registration: String, post: String)
     external fun retired(registration: String): Boolean

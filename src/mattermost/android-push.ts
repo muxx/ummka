@@ -64,8 +64,30 @@ export async function clearAndroidReads(
   read: Dependencies,
   remote?: RemoteRead | ThreadReadReceipt,
 ) {
+  // A broadcast can still be queued outside the app when this read arrives.
+  // Retain explicit boundaries only. A collapsed reply needs its own receipt.
+  const receipts =
+    remote?.scope === "thread"
+      ? [
+          {
+            channel: remote.channelId,
+            thread: remote.threadId,
+            through: remote.timestamp,
+          },
+        ]
+      : views && views !== "latest"
+        ? Object.entries(views).map(([channel, through]) => ({
+            channel,
+            through,
+          }))
+        : [];
   const cards = (remove: string[], snapshot?: string) =>
-    invoke<[string, string[]]>("android_push_cards", { rid, remove, snapshot });
+    invoke<[string, string[]]>("android_push_cards", {
+      rid,
+      remove,
+      snapshot,
+      ...(!snapshot && receipts.length ? { receipts } : {}),
+    });
   const [snapshot, posts] = await cards([]);
   const remove: string[] = [];
   const latest = new Map<string, number | undefined>();

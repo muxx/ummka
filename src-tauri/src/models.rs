@@ -30,7 +30,7 @@ pub use login_request::LoginRequest;
 
 // OpenAPI Generator emits an unused models import and constructors for these read-only responses.
 #[cfg(target_os = "android")]
-#[allow(unused_imports, dead_code)]
+#[allow(unused_imports, dead_code, clippy::too_many_arguments)]
 pub(crate) mod portrait_post {
     include!("../../vendor/mattermost-native/portrait_post.rs");
 }

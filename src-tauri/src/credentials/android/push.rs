@@ -1,4 +1,5 @@
 mod avatar;
+pub(crate) use avatar::Receipt;
 
 use super::{AndroidCredentialStore as Store, CredentialError, CredentialStore, keystore};
 use crate::{
@@ -133,6 +134,7 @@ pub(crate) fn cards(
     expected: &SessionToken,
     snapshot: Option<&str>,
     remove: &[String],
+    receipts: Vec<Receipt>,
 ) -> Result<(String, Vec<String>), CredentialError> {
     let Some(Binding {
         id: Some(id),
@@ -147,6 +149,9 @@ pub(crate) fn cards(
     }
     if !remove.iter().all(|id| crate::rest::is_mattermost_id(id)) {
         return Err(CredentialError::InvalidEntry);
+    }
+    if !receipts.is_empty() {
+        avatar::remember(&revision, receipts);
     }
     let posts = keystore::cards(&id, &remove.join(","))?;
     Ok((

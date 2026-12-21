@@ -129,7 +129,7 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
         stage("push-portrait-fallback")
         for (marker in listOf("g", "w", "x")) {
-            check(PushAccounts.portrait(south, marker.repeat(26), 3000) == null)
+            check(PushAccounts.portrait(south, marker.repeat(26), true) == null)
         }
     }
     stage("push-tags")
@@ -161,12 +161,16 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
         stage("push-normal-priority")
         val normal = "f".repeat(26)
-        val broadcast = Intent("com.google.android.c2dm.intent.RECEIVE")
-            .setClassName(app, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
-            .putExtra("google.priority", "high")
-            .putExtra("google.delivered_priority", "normal")
-        payload(south, normal).forEach { (key, value) -> broadcast.putExtra(key, value) }
-        app.sendBroadcast(broadcast)
+        fun broadcast(message: String, priority: String) {
+            val intent = Intent("com.google.android.c2dm.intent.RECEIVE")
+                .setClassName(app, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
+                .putExtra("google.priority", "high")
+                .putExtra("google.delivered_priority", priority)
+            if (priority == "high") intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            payload(south, message).forEach { (key, value) -> intent.putExtra(key, value) }
+            app.sendBroadcast(intent)
+        }
+        broadcast(normal, "normal")
         waitFor(1)
         val ordinary = messages().single().notification
         check(ordinary.shortcutId == null && ordinary.extras.getString("ummka.post") == normal)
@@ -235,6 +239,29 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(snapshot(read) == newer && submitted == setOf("later"))
         check(snapshot("", mapOf("later" to newer)) == newer)
         check(snapshot("").isEmpty())
+        stage("push-mixed-priority")
+        broadcast(read, "high")
+        vault("held:$port")
+        val third = "l".repeat(26)
+        broadcast(second, "normal")
+        broadcast(third, "high")
+        vault("receipt:$port")
+        sessions.pushCards(south, "$covered,$third")
+        vault("release:$port")
+        // These broadcasts were not visible to any earlier snapshot.
+        val late = "d".repeat(26)
+        broadcast(late, "normal")
+        broadcast(newer, "high")
+        waitFor(1)
+        check(messages().single().notification.extras.getString("ummka.post") == newer)
+        check(PushAccounts.portrait(south, third, true)?.read == true)
+        check(PushAccounts.portrait(south, late, false)?.read == true)
+        val reply = "u".repeat(26)
+        check(PushAccounts.portrait(south, reply, true)?.read == false)
+        vault("thread-receipt:$port")
+        check(PushAccounts.portrait(south, reply, true)?.read == true)
+        check(sessions.pushCards(south, newer).isEmpty())
+        waitFor(0)
     }
     stage("push-renew")
     check(PushAccounts.sync("renewed"))

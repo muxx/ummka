@@ -40,7 +40,10 @@ it("clears only confirmed posts of this login through the channel view", async (
     read,
   );
   expect(invoke.mock.calls).toEqual([
-    ["android_push_cards", { rid: 12, remove: [] }],
+    [
+      "android_push_cards",
+      { rid: 12, remove: [], receipts: [{ channel: channelId, through: 100 }] },
+    ],
     ["android_push_cards", { rid: 12, snapshot: "snapshot", remove: [rootId] }],
   ]);
   expect(read.thread).not.toHaveBeenCalled();
@@ -232,3 +235,20 @@ it.each(["D", "G", "O"])(
     });
   },
 );
+
+it("passes an explicit thread boundary even before the next broadcast arrives", async () => {
+  invoke.mockResolvedValueOnce(["snapshot", []]);
+  await clearAndroidReads(
+    12,
+    undefined,
+    true,
+    new AbortController().signal,
+    read,
+    { scope: "thread", threadId: rootId, timestamp: 100 },
+  );
+  expect(invoke).toHaveBeenCalledWith("android_push_cards", {
+    rid: 12,
+    remove: [],
+    receipts: [{ thread: rootId, through: 100 }],
+  });
+});

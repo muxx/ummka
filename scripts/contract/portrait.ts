@@ -31,6 +31,8 @@ writeFileSync(
           "id",
           "user_id",
           "channel_id",
+          "create_at",
+          "root_id",
           "delete_at",
           "type",
           "props",

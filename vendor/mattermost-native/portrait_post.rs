@@ -19,6 +19,11 @@ pub struct PortraitPost {
     pub user_id: String,
     #[serde(rename = "channel_id")]
     pub channel_id: String,
+    /// The time in milliseconds a post was created
+    #[serde(rename = "create_at")]
+    pub create_at: i64,
+    #[serde(rename = "root_id")]
+    pub root_id: String,
     /// The time in milliseconds a post was deleted
     #[serde(rename = "delete_at")]
     pub delete_at: i64,
@@ -33,6 +38,8 @@ impl PortraitPost {
         id: String,
         user_id: String,
         channel_id: String,
+        create_at: i64,
+        root_id: String,
         delete_at: i64,
         r#type: String,
         props: serde_json::Value,
@@ -41,6 +48,8 @@ impl PortraitPost {
             id,
             user_id,
             channel_id,
+            create_at,
+            root_id,
             delete_at,
             r#type,
             props,

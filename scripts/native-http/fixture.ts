@@ -233,6 +233,8 @@ export async function startFixture(
           return;
         }
         const post = portraitPost(id, id === group ? group : dm, author);
+        if (id === "n".repeat(26)) post.create_at = 101;
+        if (id === "u".repeat(26)) post.root_id = "k".repeat(26);
         if (id === "w".repeat(26)) post.props = { from_webhook: "true" };
         if (id === "t".repeat(26)) {
           post.type = "me";

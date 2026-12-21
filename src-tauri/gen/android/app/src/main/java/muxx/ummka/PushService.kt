@@ -51,7 +51,7 @@ open class PushService : FirebaseMessagingService() {
     }
 
     // A normal-priority broadcast can hold the next delivery until this
-    // callback returns. Never wait for optional artwork in that receiver.
+    // callback returns. Skip artwork there, even when checking a recent signed read.
     override fun onMessageReceived(message: RemoteMessage) =
         presentPush(message.data, processing.get(), message.priority == RemoteMessage.PRIORITY_HIGH)
 }
@@ -118,8 +118,12 @@ internal fun Context.presentPush(
         return
     }
     (queued ?: PendingPush(target, event.tag)).use { delivery ->
-        val shortcut = if (allowPortrait && Build.VERSION.SDK_INT >= 30 && event.title != null) {
-            runCatching { PushConversations.prepare(event, intent, card, this) }.getOrNull()
+        val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
+            val result = runCatching {
+                PushAccounts.portrait(target.registration, target.post, allowPortrait)
+            }.getOrNull()
+            if (result?.read == true) return
+            result?.let { runCatching { PushConversations.prepare(event, intent, card, this, it) }.getOrNull() }
         } else null
         if (!PushAccounts.registered(target.registration)) return
         val notification = card.build()
