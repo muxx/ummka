@@ -1676,7 +1676,7 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await act(async () => release());
   await screen.findByText(/outside the available history/);
   expect(acks).toHaveLength(0);
-  closeLink();
+  fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
@@ -3304,6 +3304,44 @@ test.each(["channel", "thread"] as const)(
     await waitFor(() => expect(acks.map((ack) => ack.id)).toEqual(["1"]));
   },
 );
+test("joining a private channel preserves the remaining wait across consent", async () => {
+  device.visible = false;
+  const { account, targetInfo } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const held = deferred();
+  const pending = {
+    ...targetInfo,
+    channel: { ...targetInfo.channel, kind: "P" as const, joined: false },
+  };
+  account.readPostDestination
+    .mockImplementationOnce(async () => {
+      await held.promise;
+      return pending;
+    })
+    .mockResolvedValueOnce(pending);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    await act(async () => enqueue("private", href(root.id)));
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(19_000));
+    await act(async () => held.resolve());
+    const join = screen.getByRole("button", { name: "Join and open" });
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+    await act(async () => {
+      fireEvent.click(join);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
+    expect(acks).toEqual([]);
+    closeLink();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("reloading a WebView with an invisible private post rechecks membership without submitting the join twice", async () => {
   device.visible = false;
   queue.push({ id: "1", href: href(root.id) });
@@ -4097,6 +4135,37 @@ test.each(["held", "released", "other account"] as const)(
     }
   },
 );
+
+test("returning to channel files preserves an incoming reply during registry lookup", async () => {
+  const { account } = boot();
+  await openSyntheticDesign();
+  fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel files" }));
+  const panel = await screen.findByRole("complementary", {
+    name: "Channel files",
+  });
+  fireEvent.click(
+    await within(panel).findByRole("button", { name: "Go to message" }),
+  );
+  const back = await screen.findByRole("button", {
+    name: "Back to channel files",
+  });
+  const { started, held } = holdRegistryRead();
+  await act(async () => {
+    enqueue("next", href(reply.id));
+    await started.promise;
+  });
+  fireEvent.click(back);
+  await screen.findByRole("complementary", { name: "Channel files" });
+  expect(acks).toEqual([]);
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toContain(
+      reply.id,
+    ),
+  );
+  await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
+});
 
 test("a channel choice during registry lookup supersedes a matching notification", async () => {
   const { account } = boot();

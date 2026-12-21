@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { targetPlatform } from "./build-platform";
@@ -171,22 +172,39 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
 function WorkspacePostWait({
   post,
   online,
+  dialog,
   onElapsed,
 }: {
   post?: WorkspacePost;
   online: boolean;
-  onElapsed: (token: symbol) => void;
+  dialog: boolean;
+  onElapsed: (token?: symbol) => void;
 }) {
   const token = post?.token;
   const pause = post?.pause;
+  const clock = useRef<{ token: symbol; remaining: number } | null>(null);
   useEffect(() => {
-    if (!online) pause?.();
-  }, [online, pause]);
-  useEffect(() => {
-    if (!token) return;
-    const timer = window.setTimeout(() => onElapsed(token), 20_000);
-    return () => window.clearTimeout(timer);
-  }, [token, onElapsed]);
+    // The destination dialog owns connectivity, including pending access writes.
+    if (!online && !dialog) pause?.();
+  }, [online, dialog, pause]);
+  useLayoutEffect(() => {
+    if (!token || dialog) {
+      onElapsed(undefined);
+      return;
+    }
+    if (clock.current?.token !== token)
+      clock.current = { token, remaining: 20_000 };
+    const budget = clock.current;
+    const started = performance.now();
+    const timer = window.setTimeout(() => onElapsed(token), budget.remaining);
+    return () => {
+      window.clearTimeout(timer);
+      budget.remaining = Math.max(
+        0,
+        budget.remaining - (performance.now() - started),
+      );
+    };
+  }, [token, dialog, onElapsed]);
   return null;
 }
 function EntryRoute({
@@ -462,20 +480,16 @@ function EntryRoute({
           >
             {(workspace) => (
               <>
-                {/* A destination dialog owns the interaction while it is open.
-                    In particular the access form keeps its draft and any write
-                    in flight across disconnects. Resume waiting after it closes. */}
-                {!(
-                  workspace.systemPost &&
-                  !workspace.systemPost.published &&
-                  workspace.messages.dialogOpen
-                ) && (
-                  <WorkspacePostWait
-                    post={pendingPost}
-                    online={workspace.online}
-                    onElapsed={setElapsed}
-                  />
-                )}
+                <WorkspacePostWait
+                  post={pendingPost}
+                  online={workspace.online}
+                  dialog={Boolean(
+                    workspace.systemPost &&
+                      !workspace.systemPost.published &&
+                      workspace.messages.dialogOpen,
+                  )}
+                  onElapsed={setElapsed}
+                />
                 <ChannelsWorkspace
                   declineIncomingPost={pendingPost?.decline}
                   key={JSON.stringify([

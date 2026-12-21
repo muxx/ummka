@@ -989,10 +989,7 @@ export function useSystemPermalink(
     if (!gate || gate.source || route?.target.serverUrl !== serverUrl) return;
     const decline = () => finish(gate, "dismissed");
     const account =
-      wait ??
-      (active?.kind === "paused" || active?.kind === "failed"
-        ? active.recovery
-        : undefined);
+      wait ?? (active && "recovery" in active ? active.recovery : undefined);
     if (
       !account ||
       (account.expectedUserId !== undefined &&

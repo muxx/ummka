@@ -1716,7 +1716,7 @@ export function ChannelsWorkspace({
         : undefined;
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
-    declineIncomingPost?.();
+    if (!returning) declineIncomingPost?.();
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
