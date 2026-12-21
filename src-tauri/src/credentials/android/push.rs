@@ -1,3 +1,5 @@
+mod avatar;
+
 use super::{AndroidCredentialStore as Store, CredentialError, CredentialStore, keystore};
 use crate::{
     mobile_push,
