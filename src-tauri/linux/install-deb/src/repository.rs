@@ -1,0 +1,334 @@
+//! Read only the opt-in source. Never fall back to stale system lists.
+use super::*;
+use semver::Version;
+use std::os::unix::fs::MetadataExt;
+
+const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
+const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
+const PIN: &str = "/etc/apt/preferences.d/ummka.pref";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Offer {
+    pub version: String,
+    pub sha256: String,
+}
+
+impl Offer {
+    fn parse(line: &str) -> Result<Self, Failure> {
+        let (version, hash) = line.split_once(' ').ok_or(Failure::InvalidPackage)?;
+        if version.len() > 64
+            || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            || semver::Version::parse(version).is_err()
+            || hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(Failure::InvalidPackage);
+        }
+        Ok(Self {
+            version: version.into(),
+            sha256: hash.into(),
+        })
+    }
+}
+
+fn trusted_file(name: &str) -> Result<(), Failure> {
+    for entry in Path::new(name).ancestors() {
+        let metadata = fs::symlink_metadata(entry).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => Failure::Unconfigured,
+            io::ErrorKind::PermissionDenied => Failure::UnsafePermissions,
+            _ => Failure::Permission,
+        })?;
+        if metadata.is_symlink() || (entry == Path::new(name) && !metadata.is_file()) {
+            return Err(Failure::InvalidPackage);
+        }
+        if metadata.uid() != 0
+            || metadata.mode() & 0o022 != 0
+            || (metadata.is_file() && metadata.mode() & 0o004 == 0)
+        {
+            return Err(Failure::UnsafePermissions);
+        }
+    }
+    Ok(())
+}
+
+fn https_host(url: &str) -> Option<&str> {
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    let valid_path = path.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment != "."
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+    });
+    (!host.is_empty()
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        && valid_path
+        && url.ends_with("/apt")
+        && !url.contains(".."))
+    .then_some(host)
+}
+
+fn source() -> Result<String, Failure> {
+    for name in [SOURCE, KEY, PIN] {
+        trusted_file(name)?;
+    }
+    // Only the explicit opt-in files are supported. Reject extra stanzas,
+    // extra options (including Trusted) and any other signing key path.
+    let read = |file: &str| {
+        fs::read_to_string(file).map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => Failure::InvalidPackage,
+            io::ErrorKind::PermissionDenied => Failure::UnsafePermissions,
+            _ => Failure::from(e),
+        })
+    };
+    let file = read(SOURCE)?;
+    let url = file
+        .lines()
+        .nth(1)
+        .and_then(|l| l.strip_prefix("URIs: "))
+        .ok_or(Failure::InvalidPackage)?;
+    let host = https_host(url);
+    #[cfg(test)]
+    let host = host.or_else(|| (url == "http://127.0.0.1:17829/apt").then_some("127.0.0.1"));
+    let host = host.ok_or(Failure::InvalidPackage)?;
+    let expected = format!(
+        "Types: deb\nURIs: {url}\nSuites: ummka-stable\nComponents: main\nArchitectures: amd64\nSigned-By: {KEY}\n"
+    );
+    let pin = format!(
+        "Package: ummka:amd64\nPin: origin \"{host}\"\nPin-Priority: 500\n\nPackage: ummka:amd64\nPin: version *\nPin-Priority: -1\n\nPackage: *\nPin: origin \"{host}\"\nPin-Priority: -1\n"
+    );
+    let extra = file
+        .strip_prefix(&expected)
+        .ok_or(Failure::InvalidPackage)?;
+    if read(PIN)? != pin {
+        return Err(Failure::InvalidPackage);
+    }
+    // Older configurations lack the key checksum. APT still has to verify a fresh index.
+    if fs::metadata(KEY)?.len() == 0 {
+        return Err(Failure::InvalidSignature);
+    }
+    if !extra.is_empty() {
+        let digest = extra
+            .strip_prefix("X-Ummka-Key-SHA256: ")
+            .and_then(|line| line.strip_suffix('\n'))
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or(Failure::InvalidPackage)?;
+        let actual = output(system_command("/usr/bin/sha256sum").arg(KEY))?;
+        if actual.split_whitespace().next() != Some(digest) {
+            return Err(Failure::InvalidSignature);
+        }
+    }
+    Ok(host.into())
+}
+
+fn output(command: &mut Command) -> Result<String, Failure> {
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(Failure::Apt);
+    }
+    String::from_utf8(output.stdout).map_err(|_| Failure::InvalidPackage)
+}
+
+fn installed() -> Result<Version, Failure> {
+    let info = output(system_command("/usr/bin/dpkg-query").args([
+        "-W",
+        "-f=${db:Status-Want} ${db:Status-Eflag} ${db:Status-Status} ${Architecture} ${Version}",
+        "ummka:amd64",
+    ]))?;
+    if info.starts_with("hold ") {
+        return Err(Failure::Held);
+    }
+    let version = info
+        .strip_prefix("install ok installed amd64 ")
+        .ok_or(Failure::Interrupted)?;
+    Version::parse(version).map_err(|_| Failure::InvalidPackage)
+}
+
+fn scoped(program: &str, lists: &Path) -> Command {
+    let mut command = system_command(program);
+    command.args([
+        "-o",
+        &format!("Dir::Etc::sourcelist={SOURCE}"),
+        "-o",
+        "Dir::Etc::sourceparts=-",
+        "-o",
+        "Dir::Cache::pkgcache=",
+        "-o",
+        "Dir::Cache::srcpkgcache=",
+        "-o",
+        "Acquire::Check-Valid-Until=true",
+        "-o",
+        "Acquire::Check-Date=true",
+        "-o",
+        "Acquire::AllowInsecureRepositories=false",
+        "-o",
+        "Acquire::AllowDowngradeToInsecureRepositories=false",
+        "-o",
+        "Acquire::Retries=0",
+        "-o",
+        "Acquire::https::Timeout=30",
+    ]);
+    command.args(["-o", &format!("Dir::State::lists={}", lists.display())]);
+    command
+}
+
+fn read_record(records: &str) -> Result<Offer, Failure> {
+    let mut records = records
+        .split("\n\n")
+        .filter(|record| record.lines().any(|l| l.starts_with("Filename: ")));
+    let record = records.next().ok_or(Failure::Missing)?;
+    if records.next().is_some() {
+        return Err(Failure::InvalidPackage);
+    }
+    let field = |key: &str| {
+        let mut values = record.lines().filter_map(|line| line.strip_prefix(key));
+        let value = values.next().ok_or(Failure::InvalidPackage)?;
+        if values.next().is_some() || value.is_empty() {
+            return Err(Failure::InvalidPackage);
+        }
+        Ok(value)
+    };
+    let version = field("Version: ")?;
+    let filename = field("Filename: ")?;
+    if field("Package: ")? != "ummka"
+        || field("Architecture: ")? != "amd64"
+        || filename != format!("pool/main/ummka_{version}_amd64.deb")
+        || !matches!(field("Size: ")?.parse::<u64>(), Ok(1..=MAX_DEB))
+    {
+        return Err(Failure::InvalidPackage);
+    }
+    let signature = field("X-Ummka-Signature: ")?;
+    if signature.len() > 4096 {
+        return Err(Failure::InvalidSignature);
+    }
+    Offer::parse(&format!("{} {}", version, field("SHA256: ")?))
+}
+
+pub(super) fn check() -> Result<Option<Offer>, Failure> {
+    let current = installed()?;
+    let host = source()?;
+    let private = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let lists = private.path();
+    // Disable system refresh hooks for this private check. Keep proxy settings.
+    let config = lists.join("check.conf");
+    fs::write(
+        &config,
+        "#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n",
+    )?;
+    let mut update = scoped("/usr/bin/apt-get", lists);
+    // A redirect would leave the source named in ummka.pref.
+    for method in ["http", "https"] {
+        update.args([
+            "-o",
+            &format!("Acquire::{method}::{host}::AllowRedirect=false"),
+        ]);
+    }
+    let result = update
+        .arg("-c")
+        .arg(config)
+        .args(["update", "--error-on=any"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !result.success() {
+        return Err(Failure::Apt);
+    }
+    let records = output(scoped("/usr/bin/apt-cache", lists).args(["show", "ummka:amd64"]))?;
+    let offer = read_record(&records)?;
+    let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
+    Ok((next > current).then_some(offer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_sources_require_https_and_the_exact_repository_path() {
+        for url in ["https://repo.example/apt", "https://repo.example/ummka/apt"] {
+            assert_eq!(https_host(url), Some("repo.example"));
+        }
+        for url in [
+            "http://repo.example/apt",
+            "https://apt",
+            "https://repo.example/../apt",
+            "https://repo.example//apt",
+            "https://repo.example/apt?branch=other",
+            "https://repo.example@other/apt",
+            "https://repo.example/other",
+        ] {
+            assert_eq!(https_host(url), None);
+        }
+    }
+
+    #[test]
+    fn only_a_single_release_record_with_the_exact_package_identity_is_eligible() {
+        let record = format!(
+            "Package: ummka\nVersion: 1.0.10\nArchitecture: amd64\nFilename: pool/main/ummka_1.0.10_amd64.deb\nSize: 1024\nSHA256: {}\nX-Ummka-Signature: test\n",
+            "a".repeat(64)
+        );
+        assert_eq!(read_record(&record).unwrap().version, "1.0.10");
+        for invalid in [
+            format!("{record}\n{record}"),
+            format!("{record}Version: 1.0.11\n"),
+            record.replace("amd64", "arm64"),
+            record.replace("Package: ummka", "Package: elsewhere"),
+            record.replace("pool/main", "../pool/main"),
+            record.replace("Size: 1024", "Size: 999999999"),
+            record.replace("X-Ummka-Signature: test", ""),
+            record.replace("Version: 1.0.10", "Version: 1.0.11"),
+        ] {
+            assert!(read_record(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn only_a_stable_version_and_a_digest_can_cross_the_boundary() {
+        for version in [
+            "1",
+            "1.0",
+            "1.0.0-rc",
+            "01.2.3",
+            "-o",
+            "1.0.1\n0.0.2",
+            "../file",
+        ] {
+            assert!(Offer::parse(&format!("{version} {}", "a".repeat(64))).is_err());
+        }
+        for hash in [
+            "a".repeat(63),
+            "x".repeat(64),
+            "../".repeat(22),
+            "b".repeat(65),
+        ] {
+            assert!(Offer::parse(&format!("1.0.0 {hash}")).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "only run in the offline APT containers"]
+    fn inside_offline_container() {
+        assert!(!rustix::process::geteuid().is_root());
+        let expected = match std::env::var("UMMKA_APT_PROBE").unwrap().as_str() {
+            "available" => Ok(Some(Offer {
+                version: "1.0.10".into(),
+                sha256: std::env::var("UMMKA_APT_DIGEST").unwrap(),
+            })),
+            "current" => Ok(None),
+            "held" => Err(Failure::Held),
+            "unconfigured" => Err(Failure::Unconfigured),
+            "invalid" => Err(Failure::InvalidPackage),
+            "permissions" => Err(Failure::UnsafePermissions),
+            "key" => Err(Failure::InvalidSignature),
+            "apt" => Err(Failure::Apt),
+            _ => panic!("unknown APT probe"),
+        };
+        assert_eq!(check(), expected);
+    }
+}

@@ -73,23 +73,76 @@ if (cd /tmp && apt-get download ummka) >/tmp/out 2>&1; then echo 'Accepted modif
 grep -iq 'hash sum mismatch' /tmp/out
 cp "/fixtures/second/$archive" "$archive"
 before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+# Probe as a regular user with a private list directory. Only the test
+# binary accepts this container's loopback HTTP source.
+export UMMKA_APT_DIGEST
+UMMKA_APT_DIGEST=$(sha256sum < "$archive" | cut -d' ' -f1)
+check() {
+    UMMKA_APT_PROBE="$1" setpriv --reuid=nobody --regid=nogroup --clear-groups \
+        /fixtures/probe --ignored --exact repository::tests::inside_offline_container |
+        grep -F 'test result: ok. 1 passed'
+}
 apt-mark hold ummka >/dev/null
+check held
 apt -s upgrade >/tmp/held
 if grep -q '^Inst ummka ' /tmp/held; then exit 1; fi
 test "$(apt-mark showhold)" = ummka
 apt-mark unhold ummka >/dev/null
+source_file=/etc/apt/sources.list.d/ummka.sources
+key_file=/etc/apt/keyrings/ummka.gpg
+pin_file=/etc/apt/preferences.d/ummka.pref
+requests=$(wc -l </tmp/requests)
+for entry in "$source_file" "$pin_file" "$key_file"; do
+    mv "$entry" /tmp/original
+    check unconfigured
+    ln -s /tmp/original "$entry"
+    check invalid
+    mv -T /tmp/original "$entry"
+    chmod 600 "$entry"
+    check permissions
+    chmod 644 "$entry"
+done
+chmod g+w /etc/apt/sources.list.d
+check permissions
+chmod g-w /etc/apt/sources.list.d
+cp "$source_file" /tmp/original
+echo 'Trusted: yes' >> "$source_file"
+check invalid
+sed 's/ummka-stable/stable/' /tmp/original > "$source_file"
+check invalid
+mv /tmp/original "$source_file"
+cp "$pin_file" /tmp/original
+sed -i 's/-1/500/' "$pin_file"
+check invalid
+mv /tmp/original "$pin_file"
+cp "$key_file" /tmp/original
+echo X >> "$key_file"
+check key
+mv /tmp/original "$key_file"
+test "$(wc -l </tmp/requests)" = "$requests"
+
+echo 'APT::Update::Post-Invoke-Success { "touch /tmp/unwanted-hook"; };' >/etc/apt/apt.conf.d/99check
+sha256sum /var/lib/apt/lists/*InRelease >/tmp/system-lists
+check available
+sha256sum --check /tmp/system-lists
+test ! -f /tmp/unwanted-hook
+rm /etc/apt/apt.conf.d/99check
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$before"
 apt upgrade -y --no-install-recommends >/tmp/upgrade
 test "$(cat /usr/share/ummka/version)" = 1.0.10
 test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
 test "$(dpkg-query -W -f='${db:Status-Status} ${Version}' ummka)" = 'installed 1.0.10'
 test -z "$(dpkg --verify ummka)"
+check current
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 grep -q "ummka_1.0.10_amd64.deb uid=$(id -u _apt)$" /tmp/requests
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
+check apt
 if update >/tmp/out 2>&1; then echo 'Accepted modified InRelease' >&2; exit 1; fi
 grep -Eiq 'signature|signed|verification' /tmp/out
 cp /fixtures/expired apt/dists/ummka-stable/InRelease
+check apt
 if update >/tmp/out 2>&1; then echo 'Accepted expired InRelease' >&2; exit 1; fi
 grep -iq 'expired' /tmp/out
 echo 'Upgrade, dependency, hold, pin, sandbox, modified DEB, invalid and expired metadata checks passed.'

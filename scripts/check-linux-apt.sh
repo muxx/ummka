@@ -51,6 +51,12 @@ if [[ ${1:-} == --release || ${1:-} == --candidate ]]; then
 fi
 
 [[ $# -eq 0 ]]
+probe=$(cargo test --locked --manifest-path src-tauri/linux/install-deb/Cargo.toml \
+    --bin ummka-install-deb --no-run --message-format=json |
+    jq -er 'select(.reason=="compiler-artifact" and .target.name=="ummka-install-deb" and .profile.test) | .executable')
+install -m 755 "$probe" "$fixtures/probe"
+chmod 755 "$fixtures"
+
 package() {
     local name=$1 version=$2 dest=$work/$1-$2
     mkdir -p "$dest/DEBIAN" "$dest/usr/share/$name"
