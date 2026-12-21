@@ -455,6 +455,7 @@ export function useMessageNavigation(
     let joined: MembershipTarget[] = [];
     const incomingPost = system && !system.request.published && !bareLink;
     let acceptedConsent: DestinationConsent | undefined;
+    let localSave: DestinationChoice | undefined;
     let presented = false;
     function membershipDetail() {
       return membershipConfirmationText(
@@ -516,9 +517,8 @@ export function useMessageNavigation(
             signal.removeEventListener("abort", onAbort);
             if (yes) {
               if (choice.kind === "consent") acceptedConsent = choice;
-              // Rechecking a link is cancellable. Only the membership write
-              // itself needs to keep the joining dialog locked.
-              setModal(incomingPost ? null : { kind: "waiting", choice });
+              else localSave = choice;
+              setModal(null);
             }
             resolve(yes);
           },
@@ -557,15 +557,11 @@ export function useMessageNavigation(
             previousMembership: membershipDetail(),
           }),
         signal,
-        (membership) => {
-          system?.request.rememberMembership(membership);
-          // The write is confirmed. Further reads belong to the incoming
-          // message and may still need retry or dismissal.
-          if (incomingPost) setModal(null);
-        },
-        () => {
-          if (incomingPost && acceptedConsent)
-            setModal({ kind: "waiting", choice: acceptedConsent });
+        system?.request.rememberMembership,
+        (operation) => {
+          const choice = operation === "save" ? localSave : acceptedConsent;
+          if (!operation) setModal(null);
+          else if (choice) setModal({ kind: "waiting", choice });
         },
       );
       let result: { target: Outcome; joined: MembershipTarget[] } =

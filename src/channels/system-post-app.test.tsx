@@ -3304,9 +3304,10 @@ test.each(["channel", "thread"] as const)(
     await waitFor(() => expect(acks.map((ack) => ack.id)).toEqual(["1"]));
   },
 );
-test.each([0, 1, 2])(
-  "private post resumes the remaining wait across consent with %i membership writes",
-  async (writes) => {
+test.each([0, 1, 2, "local save"] as const)(
+  "private post resumes the remaining wait across consent (%s)",
+  async (mode) => {
+    const writes = mode === "local save" ? 1 : mode;
     device.visible = false;
     const { account, targetInfo } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
@@ -3326,6 +3327,8 @@ test.each([0, 1, 2])(
     if (writes === 2)
       account.readPostDestination.mockResolvedValueOnce(initial);
     if (writes) account.readPostDestination.mockResolvedValueOnce(pending);
+    const save = deferred();
+    const release = vi.fn(async () => {});
     const changes = Array.from({ length: writes }, () => deferred());
     const post = deferred();
     const read = account.readPostAnchor.getMockImplementation();
@@ -3333,6 +3336,15 @@ test.each([0, 1, 2])(
     for (const change of changes)
       account.changeOwnMembership.mockImplementationOnce(async () => {
         await change.promise;
+        if (mode === "local save")
+          return {
+            kind: "localPending" as const,
+            release,
+            retryLocal: async () => {
+              await save.promise;
+              return { kind: "applied" as const };
+            },
+          };
         return { kind: "applied" as const };
       });
     account.readPostAnchor.mockImplementationOnce(async (...args) => {
@@ -3358,6 +3370,19 @@ test.each([0, 1, 2])(
         expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
         expect(acks).toEqual([]);
         await act(async () => write.resolve());
+      }
+      if (mode === "local save") {
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", { name: "Save on this device" }),
+          );
+        });
+        await act(async () => vi.advanceTimersByTimeAsync(25_000));
+        expect(screen.getByText("Saving on this device…")).toBeTruthy();
+        expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+        expect(release).not.toHaveBeenCalled();
+        expect(acks).toEqual([]);
+        await act(async () => save.resolve());
       }
       expect(account.changeOwnMembership).toHaveBeenCalledTimes(writes);
       expect(account.readPostAnchor).toHaveBeenCalledOnce();
@@ -6473,6 +6498,38 @@ test("a message link cannot join a team on the strength of the team name alone",
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(acks).toEqual([]);
 });
+test("going offline during a bare channel recheck leaves retry available without joining", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const room = {
+    ...namedPublic,
+    channel: { ...namedPublic.channel, type: "P", privateAdmission: "confirm" },
+  } as const;
+  const held = deferred();
+  account.readNamedChannelDestination
+    .mockResolvedValueOnce(room)
+    .mockImplementationOnce(async () => {
+      await held.promise;
+      return room;
+    });
+  act(() => enqueue("channel", `${base}/winter/channels/design`));
+  fireEvent.click(await screen.findByRole("button", { name: "Join and open" }));
+  await waitFor(() =>
+    expect(account.readNamedChannelDestination).toHaveBeenCalledTimes(2),
+  );
+  online.mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  online.mockReturnValue(true);
+  act(() => window.dispatchEvent(new Event("online")));
+  await act(async () => held.resolve());
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+  closeLink();
+});
+
 test.each(["Cancel", "Join and open"])(
   "classic private channel asks before joining (%s)",
   async (answer) => {
