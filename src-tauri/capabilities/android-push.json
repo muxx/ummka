@@ -1,0 +1,8 @@
+{
+  "identifier": "android-push",
+  "description": "The local main Android WebView verifies the signed recipient of a notification tap and clears read notifications for that login.",
+  "platforms": ["android"],
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-android-push-cards"]
+}
