@@ -448,6 +448,8 @@ test("an acknowledgement leaves another message's open palette idle", async () =
   expect(dialog.isConnected).toBe(true);
   await act(async () => refresh.resolve(false));
   await screen.findByRole("button", { name: "Check" });
+  expect(updates).toEqual(new Set([root.id]));
+  expect(dialog.isConnected).toBe(true);
 });
 
 test("opening and closing a picker or participant list leaves other reaction panels idle", async () => {

@@ -1,5 +1,6 @@
 import {
   createContext,
+  createRef,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -460,7 +461,14 @@ export function usePublishedReactions({
   profileDestination: Omit<ReactionProfileDestination, "sessionIssue">;
   sessionIssue(issue: "session" | "unauthorized"): void;
 }) {
-  const presentation = useMemo(() => ({ route, account }), [route, account]);
+  const presentation = useMemo(
+    () => ({
+      route,
+      account,
+      feedback: createRef<(message: string) => void>(),
+    }),
+    [route, account],
+  );
   const current = useRef<typeof presentation | null>(null);
   const owner = useRef<Owner | null>(null);
   const accessFor = useRef(getAccess);
@@ -473,11 +481,6 @@ export function usePublishedReactions({
   const [overlay, setOverlay] = useState<
     (Overlay & { presentation: typeof presentation }) | null
   >(null);
-  const [notice, setNotice] = useState<{
-    sequence: number;
-    text: string;
-    presentation: typeof presentation;
-  }>();
   const text = publishedReactionText[language];
 
   useLayoutEffect(() => {
@@ -622,13 +625,7 @@ export function usePublishedReactions({
     dispatchBadge(active, post.id);
   }
   function say(message: string) {
-    if (isCurrent()) {
-      setNotice((previous) => ({
-        sequence: (previous?.sequence ?? 0) + 1,
-        text: message,
-        presentation,
-      }));
-    }
+    if (isCurrent()) presentation.feedback.current?.(message);
   }
   const open = useCallback(
     (
@@ -1134,7 +1131,7 @@ export function usePublishedReactions({
     profileDestination: { ...profileDestination, sessionIssue },
     writes: session.writes,
     recovery,
-    notice: notice?.presentation === presentation ? notice : undefined,
+    feedback: presentation.feedback,
     overlay: visibleOverlay,
     isCurrent,
     open,

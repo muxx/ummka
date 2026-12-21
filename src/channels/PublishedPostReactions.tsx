@@ -10,6 +10,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,6 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
@@ -293,6 +295,34 @@ function useReactionParticipants(
         : person && { ...person, initial: person.name };
     },
   };
+}
+
+// Keep feedback local to its route. Reporting a failed refresh must not
+// republish the workspace context to an unrelated open picker.
+export function ReactionFeedback({ feedback }: Pick<Reactions, "feedback">) {
+  const [notice, setNotice] = useState<{
+    source: Reactions["feedback"];
+    sequence: number;
+    text: string;
+  }>();
+  useImperativeHandle(
+    feedback,
+    () => (text: string) => {
+      setNotice((previous) => ({
+        source: feedback,
+        sequence: (previous?.sequence ?? 0) + 1,
+        text,
+      }));
+    },
+    [feedback],
+  );
+  return (
+    <div role="status">
+      {notice?.source === feedback && (
+        <FeedbackNotice key={notice.sequence}>{notice.text}</FeedbackNotice>
+      )}
+    </div>
+  );
 }
 
 export function ReactionIcon({ add = false }: { add?: boolean }) {
