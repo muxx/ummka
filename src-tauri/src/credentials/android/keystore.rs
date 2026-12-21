@@ -117,16 +117,28 @@ pub(super) fn login_changed() -> Result<bool, CredentialError> {
     })
 }
 
-pub(super) fn cards(id: &str, remove: &str) -> Result<String, CredentialError> {
+pub(super) fn cards(
+    id: &str,
+    remove: &str,
+    revision: &str,
+    receipts: &str,
+) -> Result<String, CredentialError> {
     with_vault(|env, vault| {
         let id = env.new_string(id)?;
         let remove = env.new_string(remove)?;
+        let revision = env.new_string(revision)?;
+        let receipts = env.new_string(receipts)?;
         let value = env
             .call_method(
                 vault,
                 jni_str!("pushCards"),
-                jni_sig!((JString,JString) -> JString),
-                &[JValue::Object(id.as_ref()), JValue::Object(remove.as_ref())],
+                jni_sig!((JString,JString,JString,JString) -> JString),
+                &[
+                    JValue::Object(id.as_ref()),
+                    JValue::Object(remove.as_ref()),
+                    JValue::Object(revision.as_ref()),
+                    JValue::Object(receipts.as_ref()),
+                ],
             )?
             .l()?;
         JString::cast_local(env, value)?.try_to_string(env)

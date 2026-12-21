@@ -161,10 +161,10 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             })?;
             return Ok(());
         }
-        if matches!(step, "receipt" | "thread-receipt") {
+        if matches!(step, "receipt" | "thread-receipt" | "unread") {
             let login = Account::new(&format!("{base}/south"), FIRST)?;
             let receipt = serde_json::from_value(serde_json::json!({
-                "channel": "j".repeat(26), "through": 100,
+                "channel": "j".repeat(26), "through": if step == "unread" { 99 } else { 100 },
                 "thread": (step == "thread-receipt").then(|| "k".repeat(26))
             }))?;
             super::push::cards(

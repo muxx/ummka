@@ -16,7 +16,10 @@ import muxx.ummka.push.PushEvent
 import java.security.MessageDigest
 
 @Keep
-internal class PushPortrait(val channel: String, val image: ByteArray, val read: Boolean)
+internal class PushPortrait(
+    val revision: String, val channel: String, val root: String, val created: Long,
+    val direct: Boolean, val image: ByteArray
+)
 
 @RequiresApi(30)
 internal object PushConversations {

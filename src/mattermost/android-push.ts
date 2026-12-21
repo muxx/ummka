@@ -37,13 +37,24 @@ type Dependencies = {
 
 type RemoteRead = Extract<ChannelEventNotice, { kind: "ownReadChange" }>;
 
+type Unread = {
+  scope: "channelUnread";
+  channelId: string;
+  lastViewedAt: number;
+};
+
+// Serialize only the short native calls for this login. A held post lookup must
+// never delay a subsequent read or mark-unread.
+const pending = new WeakMap<Dependencies, Promise<unknown>>();
+const unread = new WeakMap<Dependencies, Map<string, number>>();
+let sequence = 0;
+
 export function clearRemoteAndroidReads(
   rid: number,
   notice: RemoteRead,
   signal: AbortSignal,
   read: Dependencies,
 ) {
-  if (notice.scope === "channelUnread") return;
   return clearAndroidReads(
     rid,
     notice.scope === "channelViews" ? notice.channelTimes : undefined,
@@ -62,8 +73,15 @@ export async function clearAndroidReads(
   threads: boolean,
   signal: AbortSignal,
   read: Dependencies,
-  remote?: RemoteRead | ThreadReadReceipt,
+  remote?: RemoteRead | ThreadReadReceipt | Unread,
 ) {
+  const started = ++sequence;
+  if (remote?.scope === "channelUnread") {
+    const changes = unread.get(read) ?? new Map<string, number>();
+    changes.set(remote.channelId, started);
+    unread.set(read, changes);
+    views = { [remote.channelId]: remote.lastViewedAt };
+  }
   // A broadcast can still be queued outside the app when this read arrives.
   // Retain explicit boundaries only. A collapsed reply needs its own receipt.
   const receipts =
@@ -81,15 +99,27 @@ export async function clearAndroidReads(
             through,
           }))
         : [];
-  const cards = (remove: string[], snapshot?: string) =>
-    invoke<[string, string[]]>("android_push_cards", {
-      rid,
-      remove,
-      snapshot,
-      ...(!snapshot && receipts.length ? { receipts } : {}),
-    });
+  const cards = async (remove: string[], snapshot?: string) => {
+    const call = () =>
+      invoke<[string, string[]]>("android_push_cards", {
+        rid,
+        remove,
+        snapshot,
+        ...(!snapshot && receipts.length ? { receipts } : {}),
+      });
+    const previous = pending.get(read);
+    const next = previous ? previous.then(call, call) : call();
+    pending.set(read, next);
+    try {
+      return await next;
+    } finally {
+      if (pending.get(read) === next) pending.delete(read);
+    }
+  };
   const [snapshot, posts] = await cards([]);
+  if (remote?.scope === "channelUnread") return;
   const remove: string[] = [];
+  const channels = new Map<string, string>();
   const latest = new Map<string, number | undefined>();
   const contexts = new Map<
     string,
@@ -128,6 +158,7 @@ export async function clearAndroidReads(
           remove.push(id);
         continue;
       }
+      channels.set(id, channelId);
       let through = views === "latest" ? undefined : views?.[channelId];
       let channelReceipt = views === "latest";
       if (rootId && !isMattermostId(rootId)) continue;
@@ -172,5 +203,9 @@ export async function clearAndroidReads(
     }
   }
   signal.throwIfAborted();
-  if (remove.length) await cards(remove, snapshot);
+  // A signed unread can supersede an earlier view during a separate post GET.
+  const current = remove.filter(
+    (id) => (unread.get(read)?.get(channels.get(id) ?? "") ?? 0) <= started,
+  );
+  if (current.length) await cards(current, snapshot);
 }

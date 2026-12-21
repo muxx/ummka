@@ -21,7 +21,10 @@ internal class SessionVault(private val context: UmmkaApplication) {
 
     fun pushLoginChanged() = context.schedulePushSync()
 
-    fun pushCards(registration: String, remove: String): String = synchronized(PendingPush) {
+    fun pushCards(
+        registration: String, remove: String, revision: String = "", receipts: String = "[]"
+    ): String = synchronized(PendingPush) {
+        PendingPush.remember(registration, revision, receipts, remove == "*")
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         val active = mutableMapOf<String, String>()
         for (card in manager.activeNotifications) {

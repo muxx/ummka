@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import org.json.JSONArray
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -118,16 +120,17 @@ internal fun Context.presentPush(
         return
     }
     (queued ?: PendingPush(target, event.tag)).use { delivery ->
-        val shortcut = if (Build.VERSION.SDK_INT >= 30 && event.title != null) {
-            val result = runCatching {
-                PushAccounts.portrait(target.registration, target.post, allowPortrait)
-            }.getOrNull()
-            if (result?.read == true) return
-            result?.let { runCatching { PushConversations.prepare(event, intent, card, this, it) }.getOrNull() }
+        val preview = if (Build.VERSION.SDK_INT >= 30 && event.title != null &&
+            (allowPortrait || PendingPush.hasViews(target.registration))
+        ) runCatching {
+            PushAccounts.portrait(target.registration, target.post, allowPortrait)
+        }.getOrNull() else null
+        val shortcut = if (Build.VERSION.SDK_INT >= 30 && preview?.direct == true) {
+            runCatching { PushConversations.prepare(event, intent, card, this, preview) }.getOrNull()
         } else null
         if (!PushAccounts.registered(target.registration)) return
         val notification = card.build()
-        delivery.publish {
+        delivery.publish(preview) {
             if (Build.VERSION.SDK_INT >= 30 && shortcut != null) {
                 PushConversations.publish(this, shortcut) { manager.notify(event.tag, 1, notification) }
             } else {
@@ -148,6 +151,42 @@ internal class PendingPush(private val target: Destination, private val tag: Str
     private var submitted = false
 
     companion object {
+        // Android may still have the next broadcast outside the service at read time.
+        // Order receipt updates and the final check with publication under this lock.
+        private data class View(val registration: String, val revision: String, val channel: String, val thread: String)
+        private data class Boundary(val through: Long, val expires: Long)
+        private val views = linkedMapOf<View, Boundary>()
+
+        private fun expire() {
+            val now = SystemClock.elapsedRealtime()
+            views.values.removeAll { it.expires <= now }
+        }
+
+        @Synchronized
+        fun hasViews(registration: String): Boolean {
+            expire()
+            return views.keys.any { it.registration == registration }
+        }
+
+        @Synchronized
+        fun remember(registration: String, revision: String, receipts: String, retired: Boolean) {
+            if (retired) views.keys.removeAll { it.registration == registration }
+            if (receipts == "[]") return
+            expire()
+            val rows = JSONArray(receipts)
+            val expires = SystemClock.elapsedRealtime() + 30_000
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val thread = if (row.isNull("thread")) "" else row.getString("thread")
+                // A thread ID is installation-wide. Local thread views can omit the channel.
+                val channel = if (thread.isEmpty()) row.getString("channel") else ""
+                val key = View(registration, revision, channel, thread)
+                views.remove(key)
+                views[key] = Boundary(row.getLong("through"), expires)
+                if (views.size > 256) views.remove(views.keys.first())
+            }
+        }
+
         private val waiting = mutableSetOf<PendingPush>()
         private val cleanup = Handler(Looper.getMainLooper())
 
@@ -184,7 +223,14 @@ internal class PendingPush(private val target: Destination, private val tag: Str
 
     fun accepts(key: String) = synchronized(Companion) { key == tag && this in waiting }
 
-    fun publish(post: () -> Unit) = synchronized(Companion) {
+    fun publish(preview: PushPortrait? = null, post: () -> Unit) = synchronized(Companion) {
+        if (preview != null && preview.created > 0) {
+            val channel = if (preview.root.isEmpty()) preview.channel else ""
+            val view = views[View(target.registration, preview.revision, channel, preview.root)]
+            if (view != null && view.expires > SystemClock.elapsedRealtime() && preview.created <= view.through) {
+                return@synchronized
+            }
+        }
         if (this in waiting && !PushVisibility.visible) {
             post()
             submitted = true
