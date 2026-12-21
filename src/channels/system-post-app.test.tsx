@@ -6870,67 +6870,91 @@ test("checking a lost access-request acknowledgement keeps its text and issues n
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
 
-test("a sent request remains open through dismissal attempts and shows the confirmed result", async () => {
-  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  const { account } = namedPost();
-  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
-    name: "Message #Home…",
-  });
-  account.readNamedChannelDestination.mockResolvedValue(requestable);
-  let finish!: () => void;
-  account.submitOwnChannelJoinRequest.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve({ kind: "pending", request: ownRequest });
+test.each(["channel", "post"])(
+  "a %s access form survives disconnects and dismissal attempts until submission settles",
+  async (kind) => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const { account, targetInfo } = namedPost();
+    const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    account.readNamedChannelDestination.mockResolvedValue(requestable);
+    account.readPostDestination.mockResolvedValue({
+      ...targetInfo,
+      postId: reply.id,
+      channel: { ...targetInfo.channel, kind: "P", joined: false },
+    });
+    let finish!: () => void;
+    account.submitOwnChannelJoinRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ kind: "pending", request: ownRequest });
+        }),
+    );
+    startPostClock();
+    const channel = `${base}/winter/channels/design`;
+    act(() =>
+      enqueue(
+        "late-request",
+        kind === "post" ? `${channel}/${reply.id}` : channel,
+      ),
+    );
+    const modal = await screen.findByRole("dialog", { name: "Design" });
+    const dialog = within(modal);
+    const field = await dialog.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(field, { target: { value: "Need access" } });
+    await act(async () => vi.advanceTimersByTimeAsync(21_000));
+    vi.useRealTimers();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+    online.mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event("offline")));
+    const request = dialog.getByRole("button", { name: "Request access" });
+    expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
+    expect(request.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(request);
+    expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+    expect(field.value).toBe("Need access");
+    online.mockReturnValue(true);
+    act(() => window.dispatchEvent(new Event("online")));
+    fireEvent.click(request);
+    await waitFor(() =>
+      expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledOnce(),
+    );
+    online.mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event("offline")));
+    expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
+    expect(field.value).toBe("Need access");
+    expect(field.readOnly).toBe(true);
+    expect(
+      dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+    const backdrop = { clientX: -1, clientY: -1, isPrimary: true, detail: 1 };
+    fireEvent.pointerDown(modal, backdrop);
+    fireEvent.pointerUp(modal, backdrop);
+    fireEvent.click(modal, backdrop);
+    fireEvent.keyDown(modal, { key: "Escape" });
+    fireEvent(modal, new Event("cancel", { cancelable: true }));
+    expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
+    expect(queue.map(({ id }) => id)).toEqual(["late-request"]);
+    expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    await dialog.findByText(ownRequest.message);
+    fireEvent.click(
+      within(modal.querySelector("footer") as HTMLElement).getByRole("button", {
+        name: "Close",
       }),
-  );
-  act(() => enqueue("late-request", `${base}/winter/channels/design`));
-  const modal = await screen.findByRole("dialog", { name: "Design" });
-  const dialog = within(modal);
-  const field = await dialog.findByRole<HTMLTextAreaElement>("textbox");
-  fireEvent.change(field, { target: { value: "Need access" } });
-  online.mockReturnValue(false);
-  act(() => window.dispatchEvent(new Event("offline")));
-  const request = dialog.getByRole("button", { name: "Request access" });
-  expect(request.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(request);
-  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
-  expect(field.value).toBe("Need access");
-  online.mockReturnValue(true);
-  act(() => window.dispatchEvent(new Event("online")));
-  fireEvent.click(request);
-  await waitFor(() =>
-    expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledOnce(),
-  );
-  expect(field.readOnly).toBe(true);
-  expect(
-    dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled,
-  ).toBe(true);
-  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
-  const backdrop = { clientX: -1, clientY: -1, isPrimary: true, detail: 1 };
-  fireEvent.pointerDown(modal, backdrop);
-  fireEvent.pointerUp(modal, backdrop);
-  fireEvent.click(modal, backdrop);
-  fireEvent.keyDown(modal, { key: "Escape" });
-  fireEvent(modal, new Event("cancel", { cancelable: true }));
-  expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
-  expect(queue.map(({ id }) => id)).toEqual(["late-request"]);
-  expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
-  await act(async () => finish());
-  await dialog.findByText(ownRequest.message);
-  fireEvent.click(
-    within(modal.querySelector("footer") as HTMLElement).getByRole("button", {
-      name: "Close",
-    }),
-  );
-  await waitFor(() => expect(queue).toHaveLength(0));
-  expect(screen.queryByRole("dialog", { name: "Design" })).toBeNull();
-  expect(draft.value).toBe("Original unfinished draft");
-  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
-  expect(account.changeOwnMembership).not.toHaveBeenCalled();
-});
+    );
+    await waitFor(() => expect(queue).toHaveLength(0));
+    expect(screen.queryByRole("dialog", { name: "Design" })).toBeNull();
+    expect(draft.value).toBe("Original unfinished draft");
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
 
 test("an approval response needs fresh membership and its check never repeats a request", async () => {
   const { account, destination } = namedPost();

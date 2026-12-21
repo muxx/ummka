@@ -462,11 +462,20 @@ function EntryRoute({
           >
             {(workspace) => (
               <>
-                <WorkspacePostWait
-                  post={pendingPost}
-                  online={workspace.online}
-                  onElapsed={setElapsed}
-                />
+                {/* A destination dialog owns the interaction while it is open.
+                    In particular the access form keeps its draft and any write
+                    in flight across disconnects. Resume waiting after it closes. */}
+                {!(
+                  workspace.systemPost &&
+                  !workspace.systemPost.published &&
+                  workspace.messages.dialogOpen
+                ) && (
+                  <WorkspacePostWait
+                    post={pendingPost}
+                    online={workspace.online}
+                    onElapsed={setElapsed}
+                  />
+                )}
                 <ChannelsWorkspace
                   declineIncomingPost={pendingPost?.decline}
                   key={JSON.stringify([
