@@ -62,15 +62,17 @@ export async function checkComposerTools({
     const pressed: string[] = [];
     function observe(event: KeyboardEvent) {
       if (event.isTrusted && event.target === reply)
-        pressed.push((event.ctrlKey ? "Ctrl+" : "") + event.code);
+        pressed.push(
+          (event.ctrlKey ? "Ctrl+" : "") + event.code + "/" + event.key,
+        );
     }
     window.addEventListener("keydown", observe, true);
     try {
       await sendBold();
       await waitFor(() => {
-        if (!pressed.includes("Ctrl+KeyB") || reply.value !== marked)
+        if (!pressed.includes("Ctrl+KeyB/и") || reply.value !== marked)
           throw Error(
-            `Expected physical Ctrl+B in the Android reply, got ${pressed.join(", ")} and ${JSON.stringify(reply.value)}`,
+            `Expected Russian Ctrl+KeyB/и in the Android reply, got ${pressed.join(", ")} and ${JSON.stringify(reply.value)}`,
           );
       });
     } finally {

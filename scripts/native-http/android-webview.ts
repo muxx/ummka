@@ -198,19 +198,28 @@ export async function launchWebview(
   }
   const send: SendAndroidKey = async (key, backOwner) => {
     if (key === "Ctrl+B") {
-      // Android's input keycombination sends no scan codes. Register a USB
-      // keyboard with left Control (29) and B (48) for a trusted KeyB event.
-      await adb(
-        "shell",
-        `echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[29,48]}]}
+      // A new physical keyboard inherits the active AOSP keyboard language.
+      const setting = ["secure", "selected_input_method_subtype"];
+      const previous = (
+        await adb("shell", "settings", "get", ...setting)
+      ).trim();
+      assert.match(previous, /^-?\d+$/u);
+      const select = (id: string) =>
+        adb("shell", "settings", "put", ...setting, id);
+      await select("1983547218"); // LatinIME ru on the API 36 image.
+      try {
+        // Android's input keycombination omits scan codes. Advertising Q (16)
+        // makes Android apply an alphabetic layout to Ctrl (29) and B (48).
+        await adb(
+          "shell",
+          `echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[16,29,48]}]}
 {"id":1,"command":"delay","duration":300}
-{"id":1,"command":"inject","events":[1,29,1,0,0,0]}
-{"id":1,"command":"delay","duration":100}
-{"id":1,"command":"inject","events":[1,48,1,0,0,0,1,48,0,0,0,0]}
-{"id":1,"command":"delay","duration":100}
-{"id":1,"command":"inject","events":[1,29,0,0,0,0]}
+{"id":1,"command":"inject","events":[1,29,1,0,0,0,1,48,1,0,0,0,1,48,0,0,0,0,1,29,0,0,0,0]}
 {"id":1,"command":"delay","duration":100}' | uinput -`,
-      );
+        );
+      } finally {
+        await select(previous);
+      }
       return;
     }
     let callback: string | undefined;
