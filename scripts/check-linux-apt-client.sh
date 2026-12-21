@@ -288,10 +288,22 @@ done
 printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: 700\n' > "$admin_pin"
 test "$(candidate ummka)" = 9.0.0
 check conflict
-# Root can follow this list while the desktop user cannot.
 distro_lists=(/var/lib/apt/lists/*_distro_*_Packages*)
 test "${#distro_lists[@]}" = 1
 distro_list=${distro_lists[0]}
+# The plain index selects 9.0.0. The empty gzip copy leaves only the Ummka offer.
+plain=${distro_list%_Packages*}_Packages
+mv "$distro_list" /tmp/original-list
+cp distro/Packages "$plain"
+gzip -c </dev/null > "$plain.gz"
+test "$(candidate ummka)" = 9.0.0
+check conflict
+rm "$plain"
+test "$(candidate ummka)" = 1.0.10
+check available
+rm "$plain.gz"
+mv /tmp/original-list "$distro_list"
+# Root can follow this list while the desktop user cannot.
 mkdir -m 700 /var/lib/apt/private
 mv "$distro_list" /var/lib/apt/private/packages
 ln -s /var/lib/apt/private/packages "$distro_list"

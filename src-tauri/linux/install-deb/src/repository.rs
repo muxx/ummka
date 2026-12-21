@@ -563,13 +563,12 @@ fn check_policy(
         if !link(&format!("{base}_InRelease"))? {
             link(&format!("{base}_Release"))?;
         }
+        // IndexFileName checks the plain list before any compressed copy.
+        if link(file)? {
+            continue;
+        }
         for kind in formats.split_whitespace() {
-            let name = if kind == "uncompressed" {
-                file.into()
-            } else {
-                format!("{file}.{kind}")
-            };
-            if link(&name)? {
+            if link(&format!("{file}.{kind}"))? {
                 break;
             }
         }
