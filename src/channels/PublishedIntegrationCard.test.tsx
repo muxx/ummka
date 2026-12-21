@@ -501,6 +501,38 @@ test("an introduction can show a Markdown rule and an empty fenced code block", 
   ).toBeTruthy();
 });
 
+test("resolves each attachment border independently from its Mattermost color", () => {
+  const cases = [
+    ["good", "rgb(0, 193, 0)"],
+    ["warning", "rgb(222, 222, 1)"],
+    [" danger \n", "rgb(228, 3, 3)"],
+    ["default", "var(--text)"],
+    ["primary", "var(--accent)"],
+    ["success", "var(--profile-presence)"],
+    ["#FF700A", "rgb(255, 112, 10)"],
+    ["Good", ""],
+    ["red", ""],
+    ["var(--accent)", ""],
+  ];
+  const post = PostFromJSON({
+    props: { attachments: cases.map(([color]) => ({ color, title: "Alert" })) },
+    metadata: { embeds: [{ type: "message_attachment" }] },
+  });
+  const { container } = render(
+    <PublishedPostCards
+      cards={receivedIntegrationCards(post, "complete")}
+      locale={locale}
+      authorName={authorName}
+    />,
+  );
+  const cards = container.querySelectorAll<HTMLElement>(
+    "[data-published-card]",
+  );
+  expect(
+    Array.from(cards, (card) => card.style.borderInlineStartColor),
+  ).toEqual(cases.map(([, expected]) => expected));
+});
+
 test("renders ordered, structured, linked card text from the cached data", async () => {
   const open = vi.fn();
   const cards: IntegrationCard[] = [

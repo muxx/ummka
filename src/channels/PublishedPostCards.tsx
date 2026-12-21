@@ -36,6 +36,22 @@ const cardLabel = {
   ru: (index: number, count: number) => `карточка ${index + 1} из ${count}`,
 };
 
+// WebApp's three attachment colors plus Mobile's theme aliases.
+const attachmentColors = new Map([
+  ["good", "#00c100"],
+  ["warning", "#dede01"],
+  ["danger", "#e40303"],
+  ["default", "var(--text)"],
+  ["primary", "var(--accent)"],
+  ["success", "var(--profile-presence)"],
+]);
+
+function attachmentColor(value?: string) {
+  const color = value?.trim();
+  if (!color) return;
+  return /^#[a-f\d]{6}$/iu.test(color) ? color : attachmentColors.get(color);
+}
+
 function CardFields({
   fields,
   locale,
@@ -86,8 +102,7 @@ function PublishedIntegrationCard({
     ? compactPostText(publishedPostDocument({ message: card.footer }))
     : undefined;
   const fields = integrationCardFields(card, inlineMath);
-  const color =
-    card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
+  const color = attachmentColor(card.color);
   const label = heading.text || cardLabel[locale](index, count);
   function slot(role: "image" | "thumbnail" | "authorIcon" | "footerIcon") {
     const resource = card[role];
