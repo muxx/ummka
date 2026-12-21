@@ -98,7 +98,7 @@ if (import.meta.main) {
     case "verify":
       verifyAndroidPush(
         readFileSync(process.argv[3], "utf8"),
-        readFileSync(0, "utf8"),
+        readFileSync(process.argv[4], "utf8"),
         readFileSync(path, "utf8"),
       );
       break;
