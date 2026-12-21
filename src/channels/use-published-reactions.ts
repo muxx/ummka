@@ -241,6 +241,10 @@ export const TimelineReactions = createContext<
   ReturnType<typeof usePublishedReactions>["timeline"] | null
 >(null);
 
+export const ReactionDisplay = createContext<
+  ReturnType<typeof usePublishedReactions>["display"] | null
+>(null);
+
 type AliasProfiles = Readonly<Record<string, ChannelProfile>>;
 
 // Only username lookups can supply people missing from the account ID store.
@@ -286,17 +290,12 @@ function useTimelineAccess(
   getAccess: (id: string) => PostReactionAccess | undefined,
 ) {
   const access = channelId ? getAccess(channelId) : undefined;
-  const {
-    online = false,
-    archived = true,
-    add = "unknown",
-    remove = "unknown",
-  } = access ?? {};
-  return useMemo(
-    () =>
-      channelId ? { channelId, online, archived, add, remove } : undefined,
-    [channelId, online, archived, add, remove],
+  const { archived = true, add = "unknown", remove = "unknown" } = access ?? {};
+  const permissions = useMemo(
+    () => (channelId ? { channelId, archived, add, remove } : undefined),
+    [channelId, archived, add, remove],
   );
+  return [permissions, access?.online === true] as const;
 }
 
 export function usePublishedReactions({
@@ -982,8 +981,14 @@ export function usePublishedReactions({
     getAccess(overlay.post.channelId)
       ? overlay
       : null;
-  const channelAccess = useTimelineAccess(channelId, getAccess);
-  const inboxAccess = useTimelineAccess(inboxChannelId, getAccess);
+  const [channelAccess, channelOnline] = useTimelineAccess(
+    channelId,
+    getAccess,
+  );
+  const [inboxAccess, inboxOnline] = useTimelineAccess(
+    inboxChannelId,
+    getAccess,
+  );
   const aliases = useMemo(
     () => reactionAliases(account.lifetime),
     [account.lifetime],
@@ -1004,12 +1009,8 @@ export function usePublishedReactions({
       isCurrent,
       open,
       submitBadge: submitFromBadge,
-      access: (id: string) =>
-        channelAccess?.channelId === id
-          ? channelAccess
-          : inboxAccess?.channelId === id
-            ? inboxAccess
-            : undefined,
+      online: (id: string) =>
+        id === channelId ? channelOnline : id === inboxChannelId && inboxOnline,
       loadParticipants,
       aliases,
       format,
@@ -1024,8 +1025,10 @@ export function usePublishedReactions({
       isCurrent,
       open,
       submitFromBadge,
-      channelAccess,
-      inboxAccess,
+      channelId,
+      inboxChannelId,
+      channelOnline,
+      inboxOnline,
       loadParticipants,
       aliases,
       format,
@@ -1034,17 +1037,31 @@ export function usePublishedReactions({
   const timeline = useMemo(
     () => ({
       toolbar,
-      display,
+      access: (id: string) =>
+        channelAccess?.channelId === id
+          ? channelAccess
+          : inboxAccess?.channelId === id
+            ? inboxAccess
+            : undefined,
       overlay: visibleOverlay,
       operation: (postId: string) => operations.get(postId),
       badges: (postId: string) =>
         owner.current?.account === account ? badges.get(postId) : undefined,
     }),
-    [toolbar, display, visibleOverlay, operations, account, badges],
+    [
+      toolbar,
+      channelAccess,
+      inboxAccess,
+      visibleOverlay,
+      operations,
+      account,
+      badges,
+    ],
   );
   return {
     userId,
     timeline,
+    display,
     language,
     text,
     account,

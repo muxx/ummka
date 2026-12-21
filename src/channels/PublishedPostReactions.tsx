@@ -51,13 +51,14 @@ import {
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
+  ReactionDisplay,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import "./published-post-reactions.css";
 
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
-type BadgeScope = Reactions["timeline"]["display"];
+type BadgeScope = Reactions["display"];
 type Post = Pick<
   LocalPost,
   "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
@@ -120,7 +121,7 @@ function useReactionParticipants(
 ) {
   const { account, connectivity, loadParticipants, userId } = scope;
   const { channelId, id: postId, reactions } = post;
-  const online = scope.access(channelId)?.online === true;
+  const online = scope.online(channelId);
   const authors = authorsFor(account);
   const view = useMemo(
     () => ({ account, postId, open, pending: new Set<string>() }),
@@ -359,7 +360,7 @@ export const PostReactionToolbar = memo(function PostReactionToolbar({
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const scope = useContext(TimelineReactions);
-  const access = scope?.display.access(post.channelId);
+  const access = scope?.access(post.channelId);
   if (
     !scope ||
     !access ||
@@ -737,10 +738,9 @@ export function PublishedPostReactions({
   surface,
 }: Source | { post: Post; surface: "summary" }) {
   if (!supportsReactions(post)) return null;
-  const timeline = use(TimelineReactions);
-  if (!timeline) return null;
-  const { display: scope } = timeline;
   if (surface === "summary") {
+    const scope = use(ReactionDisplay);
+    if (!scope) return null;
     // Received snapshots contain only peers. Never overlay local writes or
     // attach post controls inside the button that opens the original.
     const badges = postReactionBadges(
@@ -756,6 +756,8 @@ export function PublishedPostReactions({
       </span>
     );
   }
+  const timeline = use(TimelineReactions);
+  if (!timeline) return null;
   // Empty posts still need the first local write and the palette opener.
   if (
     !post.reactions?.length &&
@@ -764,17 +766,27 @@ export function PublishedPostReactions({
     timeline.overlay?.post.id !== post.id
   )
     return null;
-  return <ReactionDetails timeline={timeline} post={post} surface={surface} />;
+  const scope = use(ReactionDisplay);
+  return (
+    scope && (
+      <ReactionDetails
+        scope={scope}
+        timeline={timeline}
+        post={post}
+        surface={surface}
+      />
+    )
+  );
 }
 
 function ReactionDetails({
+  scope,
   timeline,
   post,
   surface,
-}: Source & { timeline: Reactions["timeline"] }) {
-  const { display: scope } = timeline;
+}: Source & { scope: BadgeScope; timeline: Reactions["timeline"] }) {
   const paletteId = useId();
-  const access = scope.access(post.channelId) ?? unavailableAccess;
+  const access = timeline.access(post.channelId) ?? unavailableAccess;
   const activities = timeline.badges(post.id);
   const { badges, rows } = useAcknowledgedReactions(
     scope.userId,
@@ -910,7 +922,9 @@ function ReactionDetails({
           <button
             type="button"
             aria-busy={status.reading || undefined}
-            aria-disabled={status.reading || !access.online || undefined}
+            aria-disabled={
+              status.reading || !scope.online(post.channelId) || undefined
+            }
             onClick={(event) => {
               if (!status.reading)
                 void commands.check({
@@ -1089,7 +1103,7 @@ function ReactionPeople({
   const name = selected && badges.has(selected) ? selected : names[0];
   const authors = authorsFor(scope.account);
   const { ids, person, showUnknown } = useReactionParticipants(
-    scope.timeline.display,
+    scope.display,
     post,
     {
       name,

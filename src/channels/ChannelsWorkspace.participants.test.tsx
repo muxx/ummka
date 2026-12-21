@@ -206,7 +206,7 @@ test.each(["before", "after"] as const)(
   },
 );
 
-test("renaming a non-reacting author keeps the reaction timeline context stable", async () => {
+test("author renames and connectivity changes keep the reaction timeline context stable", async () => {
   const renders = vi.spyOn(reactions, "usePublishedReactions");
   const author = channelProfile({ id: foreign, username: "before" });
   const account = mount(true, true, {
@@ -232,6 +232,8 @@ test("renaming a non-reacting author keeps the reaction timeline context stable"
     update.stop();
   });
   await screen.findByText("after");
+  account.setOnline(false);
+  account.setOnline(true);
   expect(renders).toHaveBeenCalled();
   for (const { value } of renders.mock.results)
     expect(value.timeline).toBe(initial);
