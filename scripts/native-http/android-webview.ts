@@ -22,7 +22,12 @@ export type TimedAdb = Adb & {
   within(timeout: number, ...args: string[]): Promise<string>;
 };
 export type SendAndroidKey = (
-  key: "KEYCODE_TAB" | "KEYCODE_BACK" | "KEYCODE_DPAD_RIGHT" | "KEYCODE_ENTER",
+  key:
+    | "KEYCODE_TAB"
+    | "KEYCODE_BACK"
+    | "KEYCODE_DPAD_RIGHT"
+    | "KEYCODE_ENTER"
+    | "Ctrl+B",
   backOwner?: "Activity",
 ) => Promise<void>;
 export const clipboardPolicySteps = [
@@ -192,6 +197,22 @@ export async function launchWebview(
     }
   }
   const send: SendAndroidKey = async (key, backOwner) => {
+    if (key === "Ctrl+B") {
+      // Android's input keycombination sends no scan codes. Register a USB
+      // keyboard with left Control (29) and B (48) for a trusted KeyB event.
+      await adb(
+        "shell",
+        `echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[29,48]}]}
+{"id":1,"command":"delay","duration":300}
+{"id":1,"command":"inject","events":[1,29,1,0,0,0]}
+{"id":1,"command":"delay","duration":100}
+{"id":1,"command":"inject","events":[1,48,1,0,0,0,1,48,0,0,0,0]}
+{"id":1,"command":"delay","duration":100}
+{"id":1,"command":"inject","events":[1,29,0,0,0,0]}
+{"id":1,"command":"delay","duration":100}' | uinput -`,
+      );
+      return;
+    }
     let callback: string | undefined;
     if (key === "KEYCODE_BACK") {
       await waitForIme(false, "before app navigation");

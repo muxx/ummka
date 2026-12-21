@@ -418,8 +418,10 @@ export function useComposerTools({
       return;
     const modifier = event.metaKey || event.ctrlKey;
     const key = shortcutKey(event.nativeEvent, "composer");
-    // Cocoa can bind Paste and Match Style to Command+Option+Shift+V.
-    plainPaste.current = modifier && event.shiftKey && key === "v";
+    // Option can turn V into a symbol on any key. If Cocoa sends a paste
+    // while Command+Shift is held, let it perform Paste and Match Style.
+    plainPaste.current =
+      event.shiftKey && (event.metaKey || (event.ctrlKey && key === "v"));
     if (event.getModifierState("AltGraph")) return;
     const input = field.current;
     if (

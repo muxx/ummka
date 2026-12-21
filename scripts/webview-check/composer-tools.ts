@@ -5,11 +5,13 @@ import { isAndroid, usesCommandKey } from "../../src/build-platform.ts";
 export async function checkComposerTools({
   reply,
   channel,
+  sendBold,
   dismissKeyboard,
   dismissPicker,
 }: {
   reply: HTMLTextAreaElement;
   channel: HTMLTextAreaElement;
+  sendBold?: () => Promise<void>;
   dismissKeyboard?: (field: HTMLInputElement) => Promise<void>;
   dismissPicker: (dialog: HTMLDialogElement) => Promise<void>;
 }) {
@@ -56,14 +58,34 @@ export async function checkComposerTools({
   const marked = `**${selected}**${start.slice(6)}`;
   reply.focus({ preventScroll: true });
   reply.setSelectionRange(0, 6, "backward");
-  flushSync(() =>
-    fireEvent.keyDown(reply, {
-      key: "и",
-      code: "KeyB",
-      metaKey: usesCommandKey,
-      ctrlKey: !usesCommandKey,
-    }),
-  );
+  if (sendBold) {
+    const pressed: string[] = [];
+    function observe(event: KeyboardEvent) {
+      if (event.isTrusted && event.target === reply)
+        pressed.push((event.ctrlKey ? "Ctrl+" : "") + event.code);
+    }
+    window.addEventListener("keydown", observe, true);
+    try {
+      await sendBold();
+      await waitFor(() => {
+        if (!pressed.includes("Ctrl+KeyB") || reply.value !== marked)
+          throw Error(
+            `Expected physical Ctrl+B in the Android reply, got ${pressed.join(", ")} and ${JSON.stringify(reply.value)}`,
+          );
+      });
+    } finally {
+      window.removeEventListener("keydown", observe, true);
+    }
+  } else {
+    flushSync(() =>
+      fireEvent.keyDown(reply, {
+        key: "и",
+        code: "KeyB",
+        metaKey: usesCommandKey,
+        ctrlKey: !usesCommandKey,
+      }),
+    );
+  }
   if (
     reply.value !== marked ||
     reply.selectionStart !== 2 ||

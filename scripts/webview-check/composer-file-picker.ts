@@ -108,8 +108,9 @@ export async function checkSystemPaste(
   );
   field.select();
   const shortcut = {
-    key: "V",
-    code: "KeyV",
+    // Dvorak V with Option and Shift.
+    key: "◊",
+    code: "Period",
     metaKey: true,
     altKey: true,
     shiftKey: true,

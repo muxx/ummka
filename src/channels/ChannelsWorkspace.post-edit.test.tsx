@@ -1576,7 +1576,12 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     new DOMRect(),
   ] as unknown as DOMRectList);
   changed.setSelectionRange(0, "Selected".length, "backward");
-  fireEvent.keyDown(changed, { key: "β", code: "KeyB", ctrlKey: true });
+  fireEvent.keyDown(changed, {
+    key: "β",
+    code: "KeyB",
+    metaKey: buildPlatform.usesCommandKey,
+    ctrlKey: !buildPlatform.usesCommandKey,
+  });
   const marked = "**Selected** reply";
   expect(changed.value).toBe(marked);
   fireEvent.click(tools.getByRole("button", { name: "Preview" }));

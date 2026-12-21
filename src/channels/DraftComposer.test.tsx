@@ -392,9 +392,32 @@ test.each([
   const input = await field();
   fireEvent.change(input, { target: { value: "План выпуска" } });
   input.setSelectionRange(0, 4);
-  expect(fireEvent.keyDown(input, { key, code, ctrlKey: true })).toBe(false);
+  expect(
+    fireEvent.keyDown(input, {
+      key,
+      code,
+      ctrlKey: !platform.usesCommandKey,
+      metaKey: platform.usesCommandKey,
+    }),
+  ).toBe(false);
   expect(input.value).toBe(`${expected} выпуска`);
 });
+
+test.skipIf(!platform.usesCommandKey)(
+  "Dvorak Left keeps Control+O for Cocoa and formats with Command",
+  async () => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "План" } });
+    input.select();
+    const key = { key: "o", code: "KeyI" };
+    expect(fireEvent.keyDown(input, { ...key, ctrlKey: true })).toBe(true);
+    expect(input.value).toBe("План");
+    expect(fireEvent.keyDown(input, { ...key, metaKey: true })).toBe(false);
+    expect(input.value).toBe("_План_");
+  },
+);
 
 test("keeps Dvorak cut and copy, AltGr, IME and ordinary typing available", async () => {
   const { connection } = storage();
@@ -425,6 +448,7 @@ test.each([
   { key: "М", code: "KeyV", ctrlKey: true, shiftKey: true },
   { key: "V", code: "KeyV", metaKey: true, shiftKey: true, altKey: true },
   { key: "v", code: "Period", metaKey: true, shiftKey: true, altKey: true },
+  { key: "◊", code: "Period", metaKey: true, shiftKey: true, altKey: true },
 ])(
   "plain paste leaves the clipboard to the system until keyup ($code, $key)",
   async (shortcut) => {
@@ -449,7 +473,12 @@ test("opens and closes preview across keyboard layouts", async () => {
   input.focus();
   fireEvent.change(input, { target: { value: "План" } });
   input.select();
-  fireEvent.keyDown(input, { key: "и", code: "KeyB", metaKey: true });
+  fireEvent.keyDown(input, {
+    key: "и",
+    code: "KeyB",
+    metaKey: platform.usesCommandKey,
+    ctrlKey: !platform.usesCommandKey,
+  });
   fireEvent.keyDown(input, {
     key: "l",
     code: "KeyP",

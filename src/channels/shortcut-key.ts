@@ -1,3 +1,5 @@
+import { hasPrimaryShortcutModifier } from "../build-platform.ts";
+
 // On Dvorak, physical B and I are X and C. Keep native editing commands.
 const editingKeys = new Set(["a", "c", "v", "x", "y", "z"]);
 
@@ -18,6 +20,12 @@ export function shortcutKey(
     )
       return key;
     if (key === "c" && window.getSelection()?.isCollapsed === false) return key;
+    // Control+O on macOS is Insert Newline, even on physical I (Dvorak Left).
+    if (
+      (event.code === "KeyB" || event.code === "KeyI") &&
+      !hasPrimaryShortcutModifier(event)
+    )
+      return key;
   }
   if (event.shiftKey && key === "v") return key;
   if (key === "p" && hasPreviewModifiers(event)) return key;
