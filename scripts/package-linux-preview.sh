@@ -33,7 +33,7 @@ esac
 config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" "${debian#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
 // Each distribution supplies a matching libavutil through its libavcodec.
-// Keep dpkg's version floors and name Mint's extra codec provider explicitly.
+// Keep dpkg's version floors and name the extra codec providers explicitly.
 const provider = dep => dep.replace(/^libavcodec(\d+)( \(>= [^)]+\))?$/, "$& | libavcodec-extra$1$2");
 const imageDeps = process.argv[3].split(", ").map(provider);
 function alternative(other, base, name) {
@@ -44,7 +44,7 @@ function alternative(other, base, name) {
 }
 if (process.argv[4]) {
     const resolute = process.argv[4].split(", ").map(provider);
-    const trixie = process.argv[5].split(", ");
+    const trixie = process.argv[5].split(", ").map(provider);
     alternative(resolute, "libavcodec60", "libavcodec62");
     alternative(resolute, "libavutil58", "libavutil60");
     alternative(trixie, "libavcodec60", "libavcodec61");
