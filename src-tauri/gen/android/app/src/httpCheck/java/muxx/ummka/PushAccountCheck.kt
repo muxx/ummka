@@ -2,6 +2,7 @@ package muxx.ummka
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -11,9 +12,16 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     val south = "b".repeat(64)
     val post = "p".repeat(26)
     val manager = app.getSystemService(NotificationManager::class.java)
-    fun send(id: String) = app.presentPush(mapOf(
-        "type" to "message", "event_id" to "message_00000001", "registration_id" to id, "post_id" to post
-    ))
+    fun send(id: String) = app.presentPush(buildMap {
+        put("type", "message")
+        put("event_id", "message_00000001")
+        put("registration_id", id)
+        put("post_id", post)
+        if (id == south) {
+            put("preview_title", "Anna")
+            put("preview_body", "See you at ten?")
+        }
+    })
     fun waitFor(count: Int) {
         val deadline = SystemClock.elapsedRealtime() + 5000
         while (manager.activeNotifications.size != count && SystemClock.elapsedRealtime() < deadline) {
@@ -77,6 +85,11 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     stage("push-display")
     send(south)
     waitFor(2)
+    if (Build.VERSION.SDK_INT >= 28) {
+        val cards = manager.activeNotifications.map { it.notification }
+        check(cards.all { it.smallIcon.resId == R.drawable.ic_notification })
+        check(cards.single { it.publicVersion != null }.publicVersion.smallIcon.resId == R.drawable.ic_notification)
+    }
     stage("push-tags")
     check(manager.activeNotifications.all { it.tag?.matches(Regex("push[.][0-9a-f]{64}")) == true })
     check(manager.activeNotifications.map { it.notification.contentIntent }.distinct().size == 2)

@@ -52,13 +52,13 @@ internal fun Context.presentPush(data: Map<String, String>) {
         }
     }
     val tap = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-    val generic = NotificationCompat.Builder(this, CHANNEL)
-        .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+    fun builder() = NotificationCompat.Builder(this, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notification)
+    val generic = builder()
         .setContentTitle(getString(R.string.app_name))
         .setContentText(getString(R.string.push_new_message))
     val card = if (event.title == null || event.body == null) generic else {
-        NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+        builder()
             .setContentTitle(event.title)
             .setContentText(event.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
