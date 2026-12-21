@@ -9,7 +9,15 @@ export function shortcutKey(
   if (!/^Key[A-Z]$/.test(event.code)) return key;
   if (!event.altKey && !event.shiftKey) {
     if (scope === "composer" && (key === "b" || key === "i")) return key;
-    if (key === "k" || editingKeys.has(key)) return key;
+    if (key === "k") return key;
+    const target = event.target;
+    if (
+      editingKeys.has(key) &&
+      target instanceof HTMLElement &&
+      (target.matches("input, textarea") || target.isContentEditable)
+    )
+      return key;
+    if (key === "c" && window.getSelection()?.isCollapsed === false) return key;
   }
   if (event.shiftKey && !event.altKey && key === "v") return key;
   if (key === "p" && hasPreviewModifiers(event)) return key;
