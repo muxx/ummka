@@ -518,8 +518,9 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
+        const incomingPost = !gate.source && isPostTarget(target);
         const waitToken =
-          !gate.source && isPostTarget(target) && gate.route?.status === "ready"
+          incomingPost && gate.route?.status === "ready"
             ? first
               ? gate.waitToken
               : Symbol()
@@ -698,10 +699,10 @@ export function useSystemPermalink(
           stop: (kind, detail) => {
             if (signal.aborted || current.current !== gate || gate.finishing)
               return;
-            const matchedPost = matchedAccount && isPostTarget(target);
             if (
               kind === "paused" &&
-              (gate.source || (detail === "left" && matchedPost))
+              (gate.source ||
+                (detail === "left" && incomingPost && matchedAccount))
             ) {
               finish(gate, "dismissed");
               return;
@@ -726,10 +727,7 @@ export function useSystemPermalink(
                 offline: detail === "offline",
                 // An external retry can match a newer login. Notifications
                 // always retain their original recipient.
-                recovery:
-                  recovery || matchedPost
-                    ? { expectedUserId: userId }
-                    : undefined,
+                recovery: incomingPost ? { expectedUserId: userId } : undefined,
               });
           },
         };
@@ -1018,15 +1016,14 @@ export function useSystemPermalink(
         account.expectedUserId !== userId)
     )
       return;
-    if (!wait) return { decline };
-    if (active?.kind === "target") {
-      const { request } = active;
+    if (request) {
       return {
-        token: wait.token,
+        token: wait?.token,
         decline,
         pause: () => request.stop("paused", "offline"),
       };
     }
+    if (!wait) return { decline };
     function pauseSelection() {
       if (
         !gate ||

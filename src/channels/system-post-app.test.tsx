@@ -3815,14 +3815,23 @@ function holdRegistryRead(operation = "list_installations", occurrence = 1) {
   const started = deferred();
   const held = deferred();
   let reads = 0;
+  let failed = false;
   native.mockImplementation(async (command, args, options) => {
     if (command === operation && ++reads === occurrence) {
       started.resolve();
       await held.promise;
+      if (failed) throw Error("Registry unavailable");
     }
     return original(command, args, options);
   });
-  return { started, held };
+  return {
+    started,
+    held,
+    fail: () => {
+      failed = true;
+      held.resolve();
+    },
+  };
 }
 
 test.each([
@@ -4254,16 +4263,8 @@ test.each(["change channel", "retry", "other recipient"])(
   async (action) => {
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
-    const native = vi.mocked(invoke);
-    const original = native.getMockImplementation();
-    if (!original) throw Error("Missing installation fixture");
-    native.mockImplementation(async (command, args, options) => {
-      if (command === "list_installations") {
-        native.mockImplementation(original);
-        throw Error("Registry unavailable");
-      }
-      return original(command, args, options);
-    });
+    const { fail } = holdRegistryRead();
+    fail();
     act(() => {
       queue.push({
         id: "failed",
@@ -4296,26 +4297,49 @@ test.each(["change channel", "retry", "other recipient"])(
   },
 );
 
-test("a channel choice during verification in the switched account cancels the late post", async () => {
-  const { account } = boot();
-  await screen.findByRole("textbox", { name: "Message #Home…" });
-  const { started, held } = holdRegistryRead("list_installations", 2);
-  await act(async () => {
-    queue.push({
-      id: "switched",
-      href: href(reply.id, nested),
-      recipient: { serverUrl: nested, userId: otherUser },
+test.each(["change channel", "failure", "offline"])(
+  "verification in the switched account respects %s",
+  async (action) => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const { started, held, fail } = holdRegistryRead("list_installations", 2);
+    await act(async () => {
+      queue.push({
+        id: "switched",
+        href: href(reply.id, nested),
+        recipient: { serverUrl: nested, userId: otherUser },
+      });
+      wake?.();
     });
-    wake?.();
-  });
-  await started.promise;
-  expect(device.selected).toBe(nested);
-  fireEvent.click(await screen.findByRole("button", { name: /Third channel/ }));
-  await screen.findByRole("textbox", { name: "Message #Third channel…" });
-  await act(async () => held.resolve());
-  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["switched"]));
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-});
+    await started.promise;
+    expect(device.selected).toBe(nested);
+    await screen.findByRole("button", { name: /Third channel/ });
+    if (action === "offline") {
+      online.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event("offline")));
+      await screen.findByText("No connection. The message didn’t open.");
+      online.mockReturnValue(true);
+      act(() => window.dispatchEvent(new Event("online")));
+      await act(async () => held.resolve());
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      expect(acks).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
+      return;
+    }
+    if (action === "failure") {
+      await act(async () => fail());
+      await screen.findByText("Couldn’t open the message.");
+      expect(acks).toEqual([]);
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    await act(async () => held.resolve());
+    await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["switched"]));
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+  },
+);
 
 test("a channel choice during registry lookup supersedes a matching notification", async () => {
   const { account } = boot();
@@ -4363,27 +4387,30 @@ test("loading the team directory does not consume the workspace post deadline", 
   closeLink();
 });
 
-test("going offline after positioning pauses an unseen post until explicit retry", async () => {
-  let online = true;
-  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
-  device.visible = false;
-  queue.push({ id: "positioned", href: href(reply.id) });
-  boot();
-  await waitFor(() =>
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      reply.id,
-    ),
-  );
-  online = false;
-  act(() => window.dispatchEvent(new Event("offline")));
-  await screen.findByText("No connection. The message didn’t open.");
-  online = true;
-  device.visible = true;
-  act(() => window.dispatchEvent(new Event("online")));
-  expect(acks).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
-});
+test.each([base, nested])(
+  "going offline after positioning pauses an unseen post on %s until explicit retry",
+  async (server) => {
+    let online = true;
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    device.visible = false;
+    queue.push({ id: "positioned", href: href(reply.id, server) });
+    boot();
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        reply.id,
+      ),
+    );
+    online = false;
+    act(() => window.dispatchEvent(new Event("offline")));
+    await screen.findByText("No connection. The message didn’t open.");
+    online = true;
+    device.visible = true;
+    act(() => window.dispatchEvent(new Event("online")));
+    expect(acks).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(acks.map((a) => a.row)).toEqual([reply.id]));
+  },
+);
 
 test("choosing a different channel declines a pending post without a late redirect", async () => {
   const { account, targetInfo } = boot();
