@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  copyFile,
-  cp,
-  mkdir,
-  readFile,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, cp, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -319,23 +312,10 @@ export async function checkMacWebview(
     }
     // Back needs an active window and an independent event loop, even after
     // the preceding REST and formatting checks have completed successfully.
-    const keyboardHome = join(dir, "keyboard-home");
-    if (isGitHubHostedMac(process.platform, env)) {
-      // Give only this fixture a Cocoa Paste and Match Style binding.
-      const bindings = join(keyboardHome, "Library", "KeyBindings");
-      await mkdir(bindings, { recursive: true });
-      await writeFile(
-        join(bindings, "DefaultKeyBinding.dict"),
-        '{ "@~$V" = "pasteAsPlainText:"; }',
-      );
-    }
     await launch(
       "workspace-back",
       {
         ...env,
-        ...(isGitHubHostedMac(process.platform, env) && {
-          CFFIXED_USER_HOME: keyboardHome,
-        }),
         UMMKA_CHECK_KEY_INPUT: "1",
         UMMKA_CHECK_SCENARIO: "workspace-back",
       },

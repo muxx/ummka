@@ -457,7 +457,7 @@ test.each([
     const input = await field();
     const getData = vi.fn(() => "original");
     const clipboardData = { types: ["text/plain"], files: [], getData };
-    fireEvent.keyDown(input, shortcut);
+    expect(fireEvent.keyDown(input, shortcut)).toBe(true);
     expect(fireEvent.paste(input, { clipboardData })).toBe(true);
     expect(getData).not.toHaveBeenCalled();
     fireEvent.keyUp(input, shortcut);
