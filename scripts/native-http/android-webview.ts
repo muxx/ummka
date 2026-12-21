@@ -4,6 +4,7 @@ import {
   asUmmkaLink,
   coldLink,
   postLinks,
+  systemRoot,
   warmLink,
 } from "../webview-check/link-examples.ts";
 import { checkWebviewFailure } from "../webview-check/webview-receipt.ts";
@@ -15,6 +16,7 @@ import {
   mediaBackTimeout,
   mediaSelectionTimeout,
 } from "./android-media-timing.ts";
+import { nodeCenter } from "./android-node.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -636,6 +638,33 @@ async function isOffline(adb: Adb) {
   );
 }
 
+async function openColdNotification(adb: Adb, app: string) {
+  await adb("shell", "cmd", "statusbar", "expand-notifications");
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const xml = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
+    const tap = nodeCenter(xml, (node) =>
+      node.includes('text="Open fixture post"'),
+    );
+    if (tap) {
+      await adb("shell", "input", "tap", ...tap);
+      break;
+    }
+    assert(Date.now() < deadline, "Missing cold launch notification");
+    await delay(100);
+  }
+  const started = Date.now();
+  while (
+    !(await adb("shell", "ps", "-A", "-o", "NAME")).split(/\s+/u).includes(app)
+  ) {
+    assert(Date.now() - started < 8000, "Notification did not launch the app");
+    await delay(100);
+  }
+  const systemPid = await waitForLinkAck(adb, app, 1);
+  console.log("Cold notification acknowledged in", Date.now() - started, "ms");
+  return systemPid;
+}
+
 async function openSystemLink(
   adb: Adb,
   app: string,
@@ -660,9 +689,18 @@ async function openSystemLink(
     href,
   );
   assert.match(result, /Status: ok/u);
+  return waitForLinkAck(adb, app, id, requireShown);
+}
+
+async function waitForLinkAck(
+  adb: Adb,
+  app: string,
+  id: number,
+  requireShown = false,
+) {
+  const deadline = Date.now() + 45_000;
   const pid = (await adb("shell", "pidof", "-s", app)).trim();
   assert.match(pid, /^\d+$/u);
-  const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
     const output = await adb(
       "logcat",
@@ -674,7 +712,7 @@ async function openSystemLink(
     );
     checkWebviewFailure(
       output,
-      `Waiting for Android ACTION_VIEW acknowledgement ${id}.`,
+      `Waiting for Android system link acknowledgement ${id}.`,
     );
     assert.doesNotMatch(output, /FATAL EXCEPTION/u);
     if (
@@ -687,7 +725,7 @@ async function openSystemLink(
       return pid;
     await delay(100);
   }
-  throw Error(`Android ACTION_VIEW link ${id} was not acknowledged`);
+  throw Error(`Android system link ${id} was not acknowledged`);
 }
 
 export function assertExternalPostLinks(log: string, pid: string) {
@@ -791,14 +829,18 @@ export async function checkWebviewProcesses(
     "-e",
     "checkpoint",
     "permalink",
+    "-e",
+    "post",
+    systemRoot,
     component + "HttpCheckInstrumentation",
   );
   assert.match(restart, /^INSTRUMENTATION_RESULT: checkpoint=permalink\r?$/mu);
   await waitForStop(adb, app);
   const posts = postLinks(dataPort);
-  const systemPid = await openSystemLink(adb, app, activity, posts.group, 1);
+  const systemPid = await openColdNotification(adb, app);
   assert.notEqual(systemPid, seeded);
   const following = [
+    posts.group,
     posts.direct,
     posts.channel,
     posts.cold,
@@ -821,7 +863,7 @@ export async function checkWebviewProcesses(
       systemPid,
     );
   console.log(
-    `Android opened the group at cold launch and a personal conversation in process ${systemPid}. Nine deliveries were acknowledged, including submitting and withdrawing a private access request.`,
+    `Android opened a push at cold launch and a personal conversation in process ${systemPid}. Ten deliveries were acknowledged, including submitting and withdrawing a private access request.`,
   );
   // Android protects the device owner from force-stop. TLS checks have finished
   // using its test CA, so release ownership before testing process restarts.
