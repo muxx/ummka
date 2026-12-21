@@ -73,6 +73,16 @@ pub(crate) struct ImageReader(Mutex<Option<Binding>>);
 
 impl ImageReader {
     pub(crate) fn read(&self, file: File, width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
+        self.read_frame(file, width, height, || {})
+    }
+
+    pub(crate) fn read_frame(
+        &self,
+        file: File,
+        width: i32,
+        height: i32,
+        before_eof: impl FnOnce(),
+    ) -> Result<Vec<u8>, PdfError> {
         // Only the worker holding the decoder permit reaches Binder. A failed
         // read drops its connection, so the next file can start a fresh service.
         let mut slot = self.0.lock().unwrap();
@@ -81,7 +91,9 @@ impl ImageReader {
             None => Binding::images()?,
         };
         let pixels = raster::receive_image(width, height, |output| {
-            render_image(&binding.0, &file, width, height, output.as_raw_fd(), false)
+            render_image(&binding.0, &file, width, height, output.as_raw_fd(), false)?;
+            before_eof();
+            Ok(())
         })?;
         *slot = Some(binding);
         Ok(pixels)

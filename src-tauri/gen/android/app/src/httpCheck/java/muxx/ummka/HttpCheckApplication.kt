@@ -1,5 +1,7 @@
 package muxx.ummka
 
+import android.content.Intent
+import android.content.ServiceConnection
 import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
@@ -14,6 +16,17 @@ class HttpCheckApplication : UmmkaApplication() {
     @Volatile
     internal var acceptPushSync = true
     internal override fun schedulePushSync() = acceptPushSync
+
+    @Volatile var readerBinds = 0
+    @Volatile var readerReleases = 0
+
+    override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean =
+        super.bindService(service, connection, flags).also { if (it && connection is PdfBinding) readerBinds++ }
+
+    override fun unbindService(connection: ServiceConnection) {
+        super.unbindService(connection)
+        if (connection is PdfBinding) readerReleases++
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -19,7 +19,8 @@ class HttpCheckAdmin : DeviceAdminReceiver()
 class HttpCheckInstrumentation : Instrumentation() {
     private external fun runChecks(ports: String, registryPath: String, accountPort: Int)
     private external fun runCardRaster(base: String, password: String, pem: String, api: Int): String
-    private external fun checkOfflineFrames(directory: String)
+    private external fun checkAttachmentQueue(directory: String)
+    private external fun checkWebpFrames(directory: String)
     private external fun checkVault(phase: String)
     private lateinit var arguments: Bundle
 
@@ -72,7 +73,13 @@ class HttpCheckInstrumentation : Instrumentation() {
                     "The PDFium test requires a disconnected device"
                 }
                 System.loadLibrary("pdfium")
-                checkOfflineFrames(app.cacheDir.absolutePath)
+                val owner = app.applicationContext as HttpCheckApplication
+                checkAttachmentQueue(app.cacheDir.absolutePath)
+                // One binding until the invalid image, then a fresh one for recovery.
+                check(owner.readerBinds == 2 && owner.readerReleases == 2) {
+                    "Unexpected attachment bindings: ${owner.readerBinds} bound, ${owner.readerReleases} released"
+                }
+                checkWebpFrames(app.cacheDir.absolutePath)
                 result.putString("webp", "frames-offline")
                 result.putString("pdfium", "loaded-offline")
                 finish(Activity.RESULT_OK, result)

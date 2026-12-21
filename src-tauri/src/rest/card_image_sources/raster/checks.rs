@@ -10,8 +10,6 @@ use reqwest::{Certificate, Method, Request, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Digest;
-#[cfg(target_os = "android")]
-use std::sync::Arc;
 
 type Check<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -61,37 +59,21 @@ fn sizes(frame: &CardImageRaster, source: (u32, u32), output: (u32, u32)) {
     assert_eq!(frame.rgba.len(), (output.0 * output.1 * 4) as usize);
 }
 
+#[cfg(target_os = "android")]
+mod attachment_queue;
+
+const THUMB: &[u8] =
+    include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png");
+const PREVIEW: &[u8] =
+    include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
 async fn check_attachment_frames(directory: &Path, cancel: &CancellationToken) -> Check<()> {
     // Both attachment representations keep their former frame header.
-    const THUMB: &[u8] = include_bytes!(
-        "../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png"
-    );
-    const PREVIEW: &[u8] =
-        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
     #[cfg(target_os = "android")]
-    let (readers, batch) = {
-        let readers = pdf::ImageReaders::default();
-        let batch = readers.acquire();
-        assert!(!Arc::ptr_eq(
-            &batch,
-            &pdf::ImageReaders::default().acquire()
-        ));
-        let invalid = private_descriptor(directory, b"not a PNG")?;
-        let reader = readers.acquire();
-        assert_eq!(
-            pdf::decode_image(cancel.clone(), move || reader.read(invalid, 100, 100)).await,
-            Err(PdfError::Invalid)
-        );
-        (readers, batch)
-    };
+    let readers = pdf::ImageReaders::default();
     for (bytes, width, height) in [(THUMB, 4u8, 2u8), (PREVIEW, 48, 32)] {
         let source = private_descriptor(directory, bytes)?;
         #[cfg(target_os = "android")]
-        let reader = {
-            let reader = readers.acquire();
-            assert!(Arc::ptr_eq(&reader, &batch));
-            reader
-        };
+        let reader = readers.acquire();
         let attachment = pdf::decode_image(cancel.clone(), move || {
             #[cfg(target_os = "android")]
             {
@@ -109,12 +91,6 @@ async fn check_attachment_frames(directory: &Path, cancel: &CancellationToken) -
         );
     }
 
-    #[cfg(target_os = "android")]
-    {
-        let released = Arc::downgrade(&batch);
-        drop(batch);
-        assert!(released.upgrade().is_none());
-    }
     Ok(())
 }
 
@@ -546,19 +522,17 @@ async fn signed_xpc_card_raster() -> Check<()> {
 
 #[cfg(target_os = "android")]
 #[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
-pub fn check_offline_frames<'local>(
+pub fn check_webp_frames<'local>(
     mut env: jni::EnvUnowned<'local>,
     _: jni::objects::JObject<'local>,
     directory: jni::objects::JString<'local>,
 ) {
     env.with_env(|env| {
         let directory = directory.try_to_string(env)?;
-        let directory = Path::new(&directory);
-        let cancel = CancellationToken::new();
-        let result = tauri::async_runtime::block_on(async {
-            check_attachment_frames(directory, &cancel).await?;
-            check_webp_orientations(directory, &cancel).await
-        });
+        let result = tauri::async_runtime::block_on(check_webp_orientations(
+            Path::new(&directory),
+            &CancellationToken::new(),
+        ));
         if let Err(error) = result {
             env.throw_new(
                 jni::jni_str!("java/lang/AssertionError"),
