@@ -37,7 +37,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import {
@@ -91,15 +91,27 @@ function holdSystemInbox() {
   });
   return inbox;
 }
+function startPostClock() {
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout"],
+    shouldAdvanceTime: true,
+  });
+}
 async function waitForPostActions() {
-  await screen.findByText(
-    /The linked message is waiting/,
-    {},
-    { timeout: 4000 },
-  );
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 }
 function closeLink() {
-  fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Don’t open(?: this link)?$/ }),
+  );
 }
 function namedPost(options?: Parameters<typeof boot>[0]) {
   const setup = boot(options);
@@ -497,6 +509,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       expect(account.readPostAnchor).not.toHaveBeenCalled();
       expect(acks).toEqual([]);
       device.visible = false;
+      startPostClock();
       fireEvent.click(
         within(notice).getByRole("button", { name: "Try again" }),
       );
@@ -1663,7 +1676,7 @@ test.each(["up", "down", "both"])(
     await act(async () => release.resolve());
 
     if (failedDirection === "both") {
-      await screen.findByText(/Couldn’t open the linked message/);
+      await screen.findByText(/Couldn’t open the message/);
       expect(acks).toEqual([]);
     } else {
       await waitFor(() =>
@@ -1768,8 +1781,8 @@ test.each(["cached", "up", "down"] as const)(
       expect((document.activeElement as HTMLElement).dataset.postId).toBe(
         reply.id,
       );
-      await act(async () => vi.advanceTimersByTimeAsync(3000));
-      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
       expect(acks.map(({ id }) => id)).toEqual(["notice"]);
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     } finally {
@@ -1828,7 +1841,7 @@ test("a desktop banner releases the queue when its visible reply loses focus dur
       { id: "next", row: root.id, thread: false },
     ]),
   );
-  expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+  expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
 });
 
 test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
@@ -1863,6 +1876,7 @@ test("opening another timeline thread during a reply history check lets the next
     };
   });
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  startPostClock();
   act(() => enqueue("first", href(reply.id)));
   await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
   fireEvent.click(await waitFor(alternateOpener));
@@ -1905,7 +1919,7 @@ test("losing the position before acknowledging a system post offers an explicit 
   device.visible = true;
   account.readChannelWindow.mockResolvedValue(null);
   act(() => account.notifyChannelHistoryChanged(design));
-  await screen.findByText(/Couldn’t open the linked message/);
+  await screen.findByText(/Couldn’t open the message/);
   expect(acks).toHaveLength(0);
   closeLink();
   await waitFor(() => expect(queue).toHaveLength(0));
@@ -1953,6 +1967,43 @@ test("a device launch error lets the user release the queued link", async () => 
   expect(account.readPostDestination).not.toHaveBeenCalled();
   fireEvent.click(decline);
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["launch"]));
+});
+
+test("the wait for a cold post starts when the account opens", async () => {
+  device.visible = false;
+  startPostClock();
+  queue.push({ id: "first", href: href(root.id) });
+  const held = deferred();
+  const launch = vi.fn(async () => {
+    await held.promise;
+    return {
+      status: "ready" as const,
+      serverUrl: base,
+      userId: user,
+      installations: device.saved,
+    };
+  });
+  fixture({ launch });
+  await waitFor(() =>
+    expect(
+      vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+        ?.deliveryId,
+    ).toBe("first"),
+  );
+  expect(launch).toHaveBeenCalledOnce();
+  expect(screen.getByText("Opening Ummka…")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(25_000));
+  expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+  await waitForPostActions();
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
 });
 
 test("a routed cold link can be declined while the device account is still loading", async () => {
@@ -2150,7 +2201,7 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
         new TypeError("offline"),
       );
       act(() => enqueue("failed", href(root.id)));
-      await screen.findByText(/Couldn’t open the linked message/);
+      await screen.findByText(/Couldn’t open the message/);
     }
     measureFeedbackSafeArea();
     const notice = document.querySelector(
@@ -2197,7 +2248,9 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       Number.parseFloat(viewport.style.getPropertyValue("--feedback-inset"));
     expect(bottom).toBeLessThan(composer.getBoundingClientRect().top);
     expect(
-      screen.getByRole("button", { name: "Don’t open this link" }),
+      screen.getByRole("button", {
+        name: source === "system" ? "Don’t open" : "Don’t open this link",
+      }),
     ).toBeTruthy();
     if (source === "system")
       expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
@@ -2242,7 +2295,7 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   });
   account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
   act(() => enqueue("failed", href(root.id)));
-  await screen.findByText(/Couldn’t open the linked message/);
+  await screen.findByText(/Couldn’t open the message/);
   expect(
     document.documentElement.hasAttribute("data-actionable-feedback"),
   ).toBe(false);
@@ -2334,7 +2387,7 @@ test("link recovery keeps compact channel command options inside a scrolled work
   });
   account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
   act(() => enqueue("failed", href(root.id)));
-  await screen.findByText(/Couldn’t open the linked message/);
+  await screen.findByText(/Couldn’t open the message/);
   act(() => draft.focus());
   fireEvent.change(draft, { target: { value: "/he" } });
   const commands = await screen.findByRole("listbox", {
@@ -2395,7 +2448,7 @@ test("a workspace settings failure lets the pending permalink queue advance", as
   account.readWorkspaceSettings.mockRejectedValue(
     new TypeError("storage unavailable"),
   );
-  await screen.findByText(/Couldn’t open the linked message/);
+  await screen.findByText(/Couldn’t open the message/);
   expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
     root.id,
   ]);
@@ -2415,7 +2468,7 @@ test("cached network failure requires an explicit retry", async () => {
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();
   account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
-  await screen.findByText(/Couldn’t open the linked message/);
+  await screen.findByText(/Couldn’t open the message/);
   expect(acks).toEqual([]);
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   fireEvent.click(
@@ -2850,9 +2903,7 @@ test.each(["retry", "decline"] as const)(
       );
       account.readPostDestination.mockRejectedValueOnce("network");
       act(() => enqueue("next", href(reply.id)));
-      const nextFailure = await screen.findByText(
-        /Couldn’t open the linked message/,
-      );
+      const nextFailure = await screen.findByText(/Couldn’t open the message/);
       expect(nextFailure.textContent).not.toContain("You joined the channel.");
       expect(acks.map(({ id }) => id)).toEqual(["first"]);
     } else {
@@ -3190,7 +3241,7 @@ test.each(["channel", "thread"] as const)(
     );
     const reason =
       target === "channel"
-        ? /Couldn’t open the linked message/
+        ? /Couldn’t open the message/
         : /outside the available history/;
     const notice = await screen.findByText(reason);
     expect(notice.textContent).toContain("You joined the channel.");
@@ -3556,7 +3607,7 @@ test.each(["composer", "body"] as const)(
     expect(document.activeElement).toBe(
       nextFocus === "composer" ? composer : document.body,
     );
-    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
   },
 );
 
@@ -3636,8 +3687,8 @@ test.each([
         wake?.();
         await started.promise;
       });
-      await act(async () => vi.advanceTimersByTimeAsync(3000));
-      expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      expect(Boolean(screen.queryByText(/The message hasn’t opened yet/))).toBe(
         kind === "post" || kind === "recorded",
       );
       expect(acks).toEqual([]);
@@ -3687,7 +3738,7 @@ test.each(["desktop banner", "other account post", "channel"])(
         });
         wake?.();
       });
-      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
       if (kind === "desktop banner") {
         expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
         await act(async () => closeLink());
@@ -3765,15 +3816,15 @@ test.each(["retry", "decline"])(
         });
         enqueue("next", href(reply.id));
       });
-      await act(async () => vi.advanceTimersByTimeAsync(2999));
-      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(19_999));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(1));
       const retry = screen.getByRole("button", { name: "Try again" });
       expect(acks).toEqual([]);
       if (decision === "retry") {
         await act(async () => fireEvent.click(retry));
-        expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
-        await act(async () => vi.advanceTimersByTimeAsync(3000));
+        expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+        await act(async () => vi.advanceTimersByTimeAsync(20_000));
       }
       await act(async () => closeLink());
       expect(acks.map(({ id }) => id)).toEqual(["banner"]);
@@ -3814,15 +3865,15 @@ test("when a published link fails its actions cannot dismiss the waiting desktop
       });
       enqueue("next", href(reply.id));
     });
-    await act(async () => vi.advanceTimersByTimeAsync(3000));
-    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
     await act(async () => held.resolve());
     expect(screen.getByText(/Couldn’t open the linked message/)).toBeTruthy();
-    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
     expect(acks).toEqual([]);
     device.visible = false;
     await act(async () => closeLink());
-    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
     expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
       reply.id,
       root.id,
@@ -3914,10 +3965,10 @@ test.each(["decline", "retry"])(
         enqueue("next", href(root.id));
         await started.promise;
       });
-      await act(async () => vi.advanceTimersByTimeAsync(2999));
-      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(19_999));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+      expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
       expect(account.readPostDestination).not.toHaveBeenCalled();
       expect(acks).toEqual([]);
       const retry = screen.getByRole("button", { name: "Try again" });
@@ -3934,7 +3985,7 @@ test.each(["decline", "retry"])(
     expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual(
       decision === "retry" ? [reply.id, root.id] : [root.id],
     );
-    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
   },
 );
 
@@ -3973,10 +4024,10 @@ test.each(["held", "released", "other account"] as const)(
       });
       await act(async () => vi.advanceTimersByTimeAsync(2500));
       if (check === "released") await act(async () => held.resolve());
-      await act(async () => vi.advanceTimersByTimeAsync(499));
-      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(17_499));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
+      expect(Boolean(screen.queryByText(/The message hasn’t opened yet/))).toBe(
         serverUrl === base,
       );
       expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(
@@ -3995,7 +4046,59 @@ test.each(["held", "released", "other account"] as const)(
   },
 );
 
-test("a system post waits three seconds off screen and clears its actions on visibility", async () => {
+test("choosing a different channel declines a pending post without a late redirect", async () => {
+  const { account, targetInfo } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const held = deferred();
+  account.readPostDestination.mockImplementationOnce(async (postId) => {
+    await held.promise;
+    return { ...targetInfo, postId };
+  });
+  act(() => enqueue("first", href(root.id)));
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledOnce(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["first"]));
+  await act(async () => held.resolve());
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+});
+
+test("losing connectivity offers an immediate retry for the current account and waits for it", async () => {
+  let online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  const { account, targetInfo } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const held = deferred();
+  account.readPostDestination.mockImplementationOnce(async (postId) => {
+    await held.promise;
+    return { ...targetInfo, postId };
+  });
+  act(() => enqueue("first", href(root.id)));
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledOnce(),
+  );
+  online = false;
+  act(() => window.dispatchEvent(new Event("offline")));
+  const notice = await screen.findByRole("complementary", {
+    name: "Message link",
+  });
+  expect(within(notice).getByRole("alert").textContent).toBe(
+    "No connection. The message didn’t open.",
+  );
+  online = true;
+  act(() => window.dispatchEvent(new Event("online")));
+  await act(async () => held.resolve());
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+  fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(acks.map((a) => a.id)).toEqual(["first"]));
+});
+
+test("a system post waits twenty seconds off screen and clears its actions on visibility", async () => {
   device.visible = false;
   const { account } = boot();
   await screen.findByRole("textbox", { name: "Message #Home…" });
@@ -4008,10 +4111,16 @@ test("a system post waits three seconds off screen and clears its actions on vis
     );
     if (!row) throw Error("Missing destination row");
     act(() => row.blur());
-    await act(async () => vi.advanceTimersByTimeAsync(2999));
-    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(19_999));
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    const waiting = screen.getByRole("complementary", { name: "Message link" });
+    expect(within(waiting).getByRole("status").textContent).toBe(
+      "The message hasn’t opened yet.",
+    );
+    expect(
+      within(waiting).getByRole("button", { name: "Don’t open" }),
+    ).toBeTruthy();
     expect(acks).toEqual([]);
     device.visible = true;
     fireEvent.scroll(row);
@@ -4020,7 +4129,7 @@ test("a system post waits three seconds off screen and clears its actions on vis
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
     );
     expect(acks.map(({ id }) => id)).toEqual(["slow"]);
-    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
     expect(account.readPostDestination).toHaveBeenCalledOnce();
   } finally {
     vi.useRealTimers();
@@ -4075,7 +4184,7 @@ test.each(["installation read", "destination lookup"] as const)(
     await screen.findByRole("textbox", { name: "Message #Home…" });
     account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
     act(() => enqueue("first", href(reply.id)));
-    await screen.findByText(/Couldn’t open the linked message/);
+    await screen.findByText(/Couldn’t open the message/);
     const held = deferred();
     let started = false;
     const native = vi.mocked(invoke);
@@ -4100,6 +4209,7 @@ test.each(["installation read", "destination lookup"] as const)(
         return readDestination(id);
       });
     }
+    startPostClock();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(started).toBe(true));
     act(() => enqueue("next", href(root.id)));
@@ -4108,7 +4218,7 @@ test.each(["installation read", "destination lookup"] as const)(
       ...(stage === "destination lookup" ? [reply.id] : []),
     ]);
     expect(acks).toEqual([]);
-    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
     await waitForPostActions();
     closeLink();
     await waitFor(() =>
@@ -5382,6 +5492,7 @@ test.each(["already focused", "still loading"] as const)(
         return readChannelWindow(query);
       });
     }
+    startPostClock();
     act(() => enqueue("first", href(root.id)));
     if (position === "already focused") {
       await waitFor(() =>
@@ -5711,6 +5822,7 @@ test("wide Channel info covering a pending reply lets the next link proceed afte
     return readChannelWindow(query);
   });
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  startPostClock();
   act(() => enqueue("first", href(reply.id)));
   await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
   fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));

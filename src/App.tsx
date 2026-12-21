@@ -163,6 +163,17 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
     </DesktopStatus>
   );
 }
+// Cold startup has its own progress and error handling. Keep the same clock
+// while an incoming post moves from registry lookup to its destination.
+function useElapsedPostWait(token?: symbol) {
+  const [elapsed, setElapsed] = useState<symbol>();
+  useEffect(() => {
+    if (!token) return;
+    const timer = window.setTimeout(() => setElapsed(token), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [token]);
+  return elapsed;
+}
 function EntryRoute({
   accounts,
   registerReading,
@@ -307,6 +318,11 @@ function EntryRoute({
         : null,
     [address, inbox.openPost, inbox.openBookmark],
   );
+  const elapsed = useElapsedPostWait(
+    inbox.ready && typeof launch === "object" && launch.status === "ready"
+      ? inbox.waitToken
+      : undefined,
+  );
   if (!inbox.ready)
     return (
       <>
@@ -352,6 +368,7 @@ function EntryRoute({
     launch === "reading" && inbox.entryResult
       ? null
       : inbox.notice(false, {
+          elapsed,
           visibleServer: address,
           visibleUser: typeof launch === "object" ? launch.userId : undefined,
           savedServers:
@@ -359,23 +376,23 @@ function EntryRoute({
           blockingStartup: launch === "reading",
         });
   function screen() {
-    if (launch === "reading")
-      return (
-        <EntryWindow>
-          <p role="status">{text.opening}</p>
-        </EntryWindow>
-      );
     if (typeof launch === "string")
       return (
         <EntryWindow>
-          <p role="alert">{text[launch]}</p>
-          <button
-            className="entry-primary"
-            type="button"
-            onClick={() => reopen()}
-          >
-            {text.retry}
-          </button>
+          {launch === "reading" ? (
+            <p role="status">{text.opening}</p>
+          ) : (
+            <>
+              <p role="alert">{text[launch]}</p>
+              <button
+                className="entry-primary"
+                type="button"
+                onClick={() => reopen()}
+              >
+                {text.retry}
+              </button>
+            </>
+          )}
           {inbox.request && !notice && (
             <button
               type="button"

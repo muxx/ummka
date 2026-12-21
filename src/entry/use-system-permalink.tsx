@@ -89,7 +89,7 @@ export type SystemPostRequest = {
     origin: HTMLAnchorElement,
     route: AccountChannelsLink,
   ) => void;
-  stop: (reason: Stop, connection?: "offline") => void;
+  stop: (reason: Stop, reasonDetail?: "offline" | "left") => void;
 };
 export type SignedLinkOpening = {
   serverUrl: string;
@@ -119,6 +119,7 @@ type State =
       serverUrl?: string;
       memberships?: readonly MembershipReceipt[];
       offline?: boolean;
+      switched?: boolean;
     }
   | (RejectedLink & { id: string; close: () => void })
   | {
@@ -247,6 +248,10 @@ const copy = {
     switching: "Opening the linked server…",
     wait: "Sign in to open the linked message on",
     paused: "The linked message is waiting.",
+    slowPost: "The message hasn’t opened yet.",
+    offlinePost: "No connection. The message didn’t open.",
+    failedPost: "Couldn’t open the message.",
+    declinePost: "Don’t open",
     failed: "Couldn’t open the linked message.",
     unavailable: "This message is unavailable.",
     archived: "This message is outside the available history.",
@@ -262,6 +267,10 @@ const copy = {
     switching: "Открываем сервер из ссылки…",
     wait: "Войдите, чтобы открыть сообщение на",
     paused: "Ссылка на сообщение ожидает продолжения.",
+    slowPost: "Сообщение пока не открылось.",
+    offlinePost: "Нет связи. Сообщение не открыто.",
+    failedPost: "Не удалось открыть сообщение.",
+    declinePost: "Не открывать",
     failed: "Не удалось открыть сообщение по ссылке.",
     unavailable: "Сообщение недоступно.",
     archived: "Сообщение за границей доступной истории.",
@@ -676,9 +685,12 @@ export function useSystemPermalink(
                 if (pendingPost.current === next) pendingPost.current = null;
               });
           },
-          stop: (kind, connection) => {
-            if (signal.aborted || current.current !== gate) return;
-            if (kind === "paused" && gate.source) {
+          stop: (kind, detail) => {
+            if (signal.aborted || current.current !== gate || gate.finishing)
+              return;
+            const leftPost =
+              detail === "left" && matchedAccount && wait && !switched;
+            if (kind === "paused" && (gate.source || leftPost)) {
               finish(gate, "dismissed");
               return;
             }
@@ -699,7 +711,8 @@ export function useSystemPermalink(
                 ...(matchedAccount && {
                   memberships: [...gate.memberships.values()],
                 }),
-                offline: connection === "offline",
+                offline: detail === "offline",
+                switched,
               });
           },
         };
@@ -871,13 +884,6 @@ export function useSystemPermalink(
     active?.kind === "target" || active?.kind === "switching"
       ? active.wait
       : undefined;
-  const [elapsed, setElapsed] = useState<symbol>();
-  const deadline = routing?.waitToken ?? wait?.token;
-  useEffect(() => {
-    if (!deadline) return;
-    const timer = window.setTimeout(() => setElapsed(deadline), 3000);
-    return () => window.clearTimeout(timer);
-  }, [deadline]);
   const installations =
     active?.kind === "target" ? active.installations : undefined;
   const entryResult: EntryLinkResult | undefined =
@@ -935,11 +941,13 @@ export function useSystemPermalink(
       visibleUser,
       savedServers,
       blockingStartup,
+      elapsed,
     }: {
       visibleServer?: string | null;
       visibleUser?: string;
       savedServers?: readonly string[];
       blockingStartup?: boolean;
+      elapsed?: symbol;
     } = {},
   ) {
     function isOpenAccountPost(resolved: Gate["route"] | undefined) {
@@ -964,6 +972,7 @@ export function useSystemPermalink(
     );
     const quiet =
       !active ||
+      (blockingStartup && active.kind === "target" && !!wait) ||
       (active.kind === "target" &&
         !active.actions &&
         !slowPost &&
@@ -1029,14 +1038,28 @@ export function useSystemPermalink(
           : undefined;
     const source =
       state.kind === "inbox" || pending ? undefined : current.current?.source;
+    // A matched post in the visible account needs no server disambiguation.
+    function currentPostMessage() {
+      if (pending || slowPost) return text.slowPost;
+      if (
+        source ||
+        !isOpenAccountPost(route) ||
+        (state && "switched" in state && state.switched)
+      )
+        return;
+      if (state?.kind === "failed") return text.failedPost;
+      if (state?.kind === "paused" && state.offline) return text.offlinePost;
+    }
+    const postMessage = currentPostMessage();
     const message =
-      state.kind === "target" || state.kind === "routing" || slowPost
+      postMessage ??
+      (state.kind === "target" || state.kind === "routing"
         ? needsSignIn
           ? text.wait
           : text.paused
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
-          : text[state.kind];
+          : text[state.kind]);
     const label =
       place?.label ??
       (language === "ru" ? "Ссылка на сообщение" : "Message link");
@@ -1044,7 +1067,7 @@ export function useSystemPermalink(
       <>
         {membership && `${membership} `}
         {message}
-        {address && (
+        {address && !postMessage && (
           <>
             {" "}
             <bdi>{address}</bdi>
@@ -1071,7 +1094,7 @@ export function useSystemPermalink(
             aria-describedby={description}
             onClick={() => (pending ? pending.decide("dismiss") : dismiss())}
           >
-            {text.close}
+            {postMessage ? text.declinePost : text.close}
           </button>
         )}
       </>
@@ -1098,6 +1121,7 @@ export function useSystemPermalink(
   }
   return {
     ready,
+    waitToken: routing?.waitToken ?? wait?.token,
     request,
     installations,
     openPost,

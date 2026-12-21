@@ -287,8 +287,8 @@ export function useMessageNavigation(
       returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
   }, [modal]);
-  const abortRequest = useCallback((connection?: "offline") => {
-    external.current?.stop("paused", connection);
+  const abortRequest = useCallback((cause?: "offline" | "left") => {
+    external.current?.stop("paused", cause);
     external.current = null;
     current.current?.controller.abort();
     current.current = null;
@@ -308,7 +308,9 @@ export function useMessageNavigation(
   );
   function cancelPending() {
     browser.cancelPending();
-    if (current.current) abortRequest();
+    if (current.current) abortRequest("left");
+    else if (external.current?.target.postId)
+      external.current.stop("paused", "left");
     publishedReading?.interrupt();
   }
   function captureTeamChange(teamId: string) {

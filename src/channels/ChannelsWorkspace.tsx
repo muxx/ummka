@@ -1210,7 +1210,7 @@ export function ChannelsWorkspace({
   const closeThread = useCallback(() => {
     cancelPreparation();
     publishedReading?.interrupt();
-    position?.system?.stop("paused");
+    position?.system?.stop("paused", "left");
     setThread(null);
     setClosedRequest(position?.request.requestId ?? null);
   }, [position, publishedReading, cancelPreparation]);
