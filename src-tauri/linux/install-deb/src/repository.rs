@@ -227,11 +227,17 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
     let lists = private.path();
-    // Disable system refresh hooks for this private check. Keep proxy settings.
+    // Clear system hooks and all minimum lifetimes, including per-label
+    // overrides that would extend the publisher's signed Valid-Until.
     let config = lists.join("check.conf");
     fs::write(
         &config,
-        "#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n",
+        concat!(
+            "#clear APT::Update::Pre-Invoke;\n",
+            "#clear APT::Update::Post-Invoke;\n",
+            "#clear APT::Update::Post-Invoke-Success;\n",
+            "#clear Acquire::Min-ValidTime;\n",
+        ),
     )?;
     let mut update = scoped("/usr/bin/apt-get", lists);
     // A redirect would leave the source named in ummka.pref.
@@ -276,18 +282,19 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     Ok(Some(offer))
 }
 
+fn readable(file: &Path) -> io::Result<()> {
+    if !file.is_file() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    fs::File::open(file).map(drop)
+}
+
 // APT can silently skip a policy file behind an inaccessible parent.
 // A missing optional file is normal. A failed access check is not.
 fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
     if !path.try_exists()? {
         return Ok(());
     }
-    let readable = |file: &Path| {
-        if !file.is_file() {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        fs::File::open(file).map(drop)
-    };
     if extensions.is_empty() {
         return readable(path);
     }
@@ -398,6 +405,8 @@ fn check_policy(lists: &Path, system: &Path, url: &str, version: &str) -> Result
             continue;
         }
         if file.file_type()?.is_file() || file.file_type()?.is_symlink() {
+            // APT can silently omit an index behind an unreadable symlink.
+            readable(&file.path()).map_err(|_| Failure::UnsafePermissions)?;
             std::os::unix::fs::symlink(file.path(), lists.join(name))?;
         }
     }

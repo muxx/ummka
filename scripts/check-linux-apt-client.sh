@@ -188,6 +188,16 @@ done
 printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: 700\n' > "$admin_pin"
 test "$(candidate ummka)" = 9.0.0
 check conflict
+# Root can follow this list while the desktop user cannot.
+distro_lists=(/var/lib/apt/lists/*_distro_*_Packages*)
+test "${#distro_lists[@]}" = 1
+distro_list=${distro_lists[0]}
+mkdir -m 700 /var/lib/apt/private
+mv "$distro_list" /var/lib/apt/private/packages
+ln -s /var/lib/apt/private/packages "$distro_list"
+test "$(candidate ummka)" = 9.0.0
+check permissions
+mv -T /var/lib/apt/private/packages "$distro_list"
 # Shared policy excludes the phased distro build, but apt can override it.
 phase=/etc/apt/apt.conf.d/99phasing
 echo 'APT::Get::Phase-Policy "true";' > "$phase"
@@ -214,6 +224,14 @@ for field in Suite Codename; do
     cp "/fixtures/wrong-$field" "$release"
     check invalid
 done
+# Host minimum lifetimes must never extend the signed deadline.
+cp /fixtures/expired "$release"
+check apt
+for key in Acquire::Min-ValidTime Acquire::Min-ValidTime::Ummka Binary::apt-get::Acquire::Min-ValidTime::Ummka; do
+    echo "$key \"604800\";" > /etc/apt/apt.conf.d/99lifetime
+    check apt
+done
+rm /etc/apt/apt.conf.d/99lifetime
 cp "/fixtures/second/$release" "$release"
 
 echo 'APT::Update::Post-Invoke-Success { "touch /tmp/unwanted-hook"; };' >/etc/apt/apt.conf.d/99check
