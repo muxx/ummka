@@ -276,6 +276,24 @@ test("renaming a mentioned author skips badges with unrelated unresolved partici
   label.mockRestore();
 });
 
+test("reply count changes skip unchanged reaction labels on the same post", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart", foreign),
+      fixtureReaction(root.id, "wave", userId),
+    ],
+  });
+  await screen.findByRole("button", { name: /Open thread, 1 reply/ });
+  await screen.findByLabelText("Reaction heart, 1");
+  await screen.findByLabelText("Reaction wave, 1: You");
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  act(() => account.commitRootSummary(2, 400, [foreign]));
+  await screen.findByRole("button", { name: /Open thread, 2 replies/ });
+  expect(label).not.toHaveBeenCalled();
+  label.mockRestore();
+});
+
 test("a saved mention supplies a missing reactor until an exact refusal", async () => {
   const author = channelProfile({ id: foreign, username: "known" });
   const account = mount(true, false, {

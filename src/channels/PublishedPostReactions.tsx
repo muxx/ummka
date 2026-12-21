@@ -794,7 +794,18 @@ function ReactionDetails({
     access,
     activities,
   );
-  const shownPost = useMemo(() => ({ ...post, reactions: rows }), [post, rows]);
+  const { id, channelId, rootId, type, reactionObservation } = post;
+  const shownPost = useMemo<Post>(
+    () => ({
+      id,
+      channelId,
+      rootId,
+      type,
+      reactions: rows,
+      reactionObservation,
+    }),
+    [id, channelId, rootId, type, rows, reactionObservation],
+  );
   const operation = timeline.operation(post.id);
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(
