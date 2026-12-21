@@ -3304,68 +3304,81 @@ test.each(["channel", "thread"] as const)(
     await waitFor(() => expect(acks.map((ack) => ack.id)).toEqual(["1"]));
   },
 );
-test("joining a private channel preserves the remaining wait across consent", async () => {
-  device.visible = false;
-  const { account, targetInfo } = boot();
-  await screen.findByRole("textbox", { name: "Message #Home…" });
-  const held = deferred();
-  const pending = {
-    ...targetInfo,
-    channel: { ...targetInfo.channel, kind: "P" as const, joined: false },
-  };
-  account.readPostDestination
-    .mockImplementationOnce(async () => {
+test.each([0, 1, 2])(
+  "private post resumes the remaining wait across consent with %i membership writes",
+  async (writes) => {
+    device.visible = false;
+    const { account, targetInfo } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const held = deferred();
+    const pending = {
+      ...targetInfo,
+      channel: { ...targetInfo.channel, kind: "P" as const, joined: false },
+    };
+    const initial =
+      writes === 2
+        ? { ...pending, team: { ...targetInfo.team, joined: false } }
+        : pending;
+    account.readPostDestination.mockImplementationOnce(async () => {
       await held.promise;
-      return pending;
-    })
-    .mockResolvedValueOnce(pending);
-  const write = deferred();
-  const post = deferred();
-  const read = account.readPostAnchor.getMockImplementation();
-  if (!read) throw Error("Missing post anchor fixture");
-  account.changeOwnMembership.mockImplementationOnce(async () => {
-    await write.promise;
-    return { kind: "applied" as const };
-  });
-  account.readPostAnchor.mockImplementationOnce(async (...args) => {
-    await post.promise;
-    return read(...args);
-  });
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  try {
-    await act(async () => enqueue("private", href(root.id)));
-    expect(account.readPostDestination).toHaveBeenCalledOnce();
-    await act(async () => vi.advanceTimersByTimeAsync(19_000));
-    await act(async () => held.resolve());
-    const join = screen.getByRole("button", { name: "Join and open" });
-    await act(async () => vi.advanceTimersByTimeAsync(25_000));
-    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
-    await act(async () => {
-      fireEvent.click(join);
+      return initial;
     });
-    expect(account.changeOwnMembership).toHaveBeenCalledOnce();
-    await act(async () => vi.advanceTimersByTimeAsync(25_000));
-    expect(screen.getByRole("button", { name: "Joining…" })).toBeTruthy();
-    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
-    await act(async () => write.resolve());
-    expect(account.readPostAnchor).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await act(async () => vi.advanceTimersByTimeAsync(999));
-    expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
-    expect(acks).toEqual([]);
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-    await act(async () => post.resolve());
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      root.id,
-    );
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-    closeLink();
-  } finally {
-    vi.useRealTimers();
-  }
-});
+    if (writes === 2)
+      account.readPostDestination.mockResolvedValueOnce(initial);
+    if (writes) account.readPostDestination.mockResolvedValueOnce(pending);
+    const changes = Array.from({ length: writes }, () => deferred());
+    const post = deferred();
+    const read = account.readPostAnchor.getMockImplementation();
+    if (!read) throw Error("Missing post anchor fixture");
+    for (const change of changes)
+      account.changeOwnMembership.mockImplementationOnce(async () => {
+        await change.promise;
+        return { kind: "applied" as const };
+      });
+    account.readPostAnchor.mockImplementationOnce(async (...args) => {
+      await post.promise;
+      return read(...args);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await act(async () => enqueue("private", href(root.id)));
+      expect(account.readPostDestination).toHaveBeenCalledOnce();
+      await act(async () => vi.advanceTimersByTimeAsync(19_000));
+      await act(async () => held.resolve());
+      const join = screen.getByRole("button", { name: "Join and open" });
+      await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+      await act(async () => {
+        fireEvent.click(join);
+      });
+      for (const [index, write] of changes.entries()) {
+        expect(account.changeOwnMembership).toHaveBeenCalledTimes(index + 1);
+        await act(async () => vi.advanceTimersByTimeAsync(25_000));
+        expect(screen.getByRole("button", { name: "Joining…" })).toBeTruthy();
+        expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+        expect(acks).toEqual([]);
+        await act(async () => write.resolve());
+      }
+      expect(account.changeOwnMembership).toHaveBeenCalledTimes(writes);
+      expect(account.readPostAnchor).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(999));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText(/The message hasn’t opened yet/)).toBeTruthy();
+      expect(acks).toEqual([]);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      await act(async () => post.resolve());
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        root.id,
+      );
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      closeLink();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("reloading a WebView with an invisible private post rechecks membership without submitting the join twice", async () => {
   device.visible = false;

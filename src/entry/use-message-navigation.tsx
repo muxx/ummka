@@ -379,7 +379,13 @@ export function useMessageNavigation(
       revokeSaved(position, false);
   }, [directory, position, revokeSaved]);
   useEffect(() => {
-    if (online || !current.current || modal?.kind === "access") return;
+    if (
+      online ||
+      !current.current ||
+      modal?.kind === "access" ||
+      modal?.kind === "waiting"
+    )
+      return;
     if (current.current.kind === "reading") {
       current.current.controller.abort();
       current.current = null;
@@ -510,12 +516,9 @@ export function useMessageNavigation(
             signal.removeEventListener("abort", onAbort);
             if (yes) {
               if (choice.kind === "consent") acceptedConsent = choice;
-              // A local retry follows a confirmed membership, with no second write.
-              setModal(
-                incomingPost && choice.kind === "localPending"
-                  ? null
-                  : { kind: "waiting", choice },
-              );
+              // Rechecking a link is cancellable. Only the membership write
+              // itself needs to keep the joining dialog locked.
+              setModal(incomingPost ? null : { kind: "waiting", choice });
             }
             resolve(yes);
           },
@@ -559,6 +562,10 @@ export function useMessageNavigation(
           // The write is confirmed. Further reads belong to the incoming
           // message and may still need retry or dismissal.
           if (incomingPost) setModal(null);
+        },
+        () => {
+          if (incomingPost && acceptedConsent)
+            setModal({ kind: "waiting", choice: acceptedConsent });
         },
       );
       let result: { target: Outcome; joined: MembershipTarget[] } =
@@ -674,7 +681,7 @@ export function useMessageNavigation(
         }
         return;
       }
-      // Membership may already have changed elsewhere during consent.
+      // An access request can also hand control back to message loading.
       if (incomingPost && presented) setModal(null);
       let teams = sourceDirectory;
       if (!teams.teams.some((row) => row.id === target.teamId)) {

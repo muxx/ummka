@@ -34,6 +34,7 @@ export function openPostNavigation(
   confirm: (request: Consent) => Promise<boolean>,
   routeSignal?: AbortSignal,
   onJoined?: (membership: MembershipReceipt) => void,
+  onJoining?: () => void,
 ) {
   const origin = { ...source };
   const lifetime = new AbortController();
@@ -135,6 +136,9 @@ export function openPostNavigation(
           } as const,
           joined,
         };
+      // Consent can cover more than one write. Rechecking the destination
+      // can also skip every write if another device already joined.
+      onJoining?.();
       const result = await account.changeOwnMembership(
         target.kind === "channel"
           ? { ...target, teamId: step.team.id }
