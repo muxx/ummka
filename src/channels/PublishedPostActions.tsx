@@ -38,6 +38,7 @@ import {
 } from "./PublishedPostReactions.tsx";
 import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
+import { usePostValue } from "./post-values.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
 import { ReplyIcon } from "./ReplyIcon.tsx";
@@ -45,7 +46,6 @@ import {
   type PostButtonActions,
   PostButtons,
   PostReactionOverlay,
-  usePostTool,
 } from "./TimelinePostProvider.tsx";
 import {
   OwnPublishedPost,
@@ -113,7 +113,7 @@ const PostActions = memo(function PostActions({
     [status, text, online],
   );
   const thread = post.type === "burn_on_read" ? undefined : openThread;
-  const selected = usePostTool(menus, id);
+  const selected = usePostValue(menus, id);
   const scope = selected ? use(PostActionScope) : null;
   const anchor = scope?.anchor === selected ? selected : undefined;
   const target = scope?.quoteDrafts?.[surface];
