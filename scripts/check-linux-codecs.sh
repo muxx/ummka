@@ -3,15 +3,21 @@ set -eu
 
 # Mint's graphical installer and gdebi both use apt.debfile, unlike apt-get.
 package=$(realpath "${1:?Debian package}")
-photo="$PWD/scripts/native-http/fixtures/attachment-images/card-oriented.heic"
-for release in 24.04 26.04; do
-    docker run --rm -i -v "$package:/tmp/ummka.deb:ro" -v "$photo:/tmp/photo.heic:ro" \
+photos="$PWD/scripts/native-http/fixtures/attachment-images"
+check="$PWD/scripts/check-linux-image-readers.sh"
+for release in ubuntu:24.04 ubuntu:26.04 debian:13-slim; do
+    docker run --rm -i -v "$package:/tmp/ummka.deb:ro" -v "$photos:/photos:ro" \
+        -v "$check:/check.sh:ro" \
         ${UMMKA_APT_CACHE:+-v "$UMMKA_APT_CACHE:/ummka-apt"} \
         -v "$PWD/scripts/check-ubuntu-mirror.sh:/tmp/check-ubuntu-mirror.sh:ro" \
         -v "$PWD/scripts/update-ubuntu-apt.sh:/tmp/update-ubuntu-apt.sh:ro" \
-        "ubuntu:$release" sh -efs <<'CHECK'
+        "$release" sh -efs -- "$release" <<'CHECK'
 export DEBIAN_FRONTEND=noninteractive
-sh /tmp/update-ubuntu-apt.sh -qq
+if [ "$1" = debian:13-slim ]; then
+    apt-get update -qq --error-on=any
+else
+    sh /tmp/update-ubuntu-apt.sh -qq
+fi
 codec=$(apt-cache depends gstreamer1.0-libav | awk '/Depends: libavcodec[0-9]/ { print $2; exit }')
 apt-get install -y --no-install-recommends gdebi-core
 plan=$(gdebi --apt-line /tmp/ummka.deb)
@@ -29,22 +35,32 @@ done
 
 # Exercise the installed worker with the extra provider still in place.
 apt-get install -y --no-install-recommends --no-remove /tmp/ummka.deb
-sh /tmp/update-ubuntu-apt.sh --save
-if [ -d /ummka-apt ]; then sh /tmp/check-ubuntu-mirror.sh seed; fi
-reader=/usr/lib/Ummka/image/ummka-heif-reader
-env -i "$reader" 12 12 original </tmp/photo.heic >/tmp/frame
-# Five 32-bit fields (source size, HEIF format, output size) followed by 6 × 12 RGBA pixels.
-test "$(od -An -tu4 -w20 -N20 /tmp/frame | xargs)" = "24 48 6 6 12"
-test "$(wc -c </tmp/frame)" -eq 308
-# Both SONAME pairs can exist after an upgrade. The other ABI must not be loaded,
-# even if its libraries are present but unusable.
+if [ "$1" != debian:13-slim ]; then
+    sh /tmp/update-ubuntu-apt.sh --save
+    if [ -d /ummka-apt ]; then sh /tmp/check-ubuntu-mirror.sh seed; fi
+fi
+sh /check.sh /tmp/frame
+# Old libraries can survive an upgrade. Do not select an incompatible ABI.
 lib=/usr/lib/x86_64-linux-gnu
+if [ "$codec" = libavcodec61 ]; then
+    touch "$lib/libjpeg.so.8"
+else
+    touch "$lib/libavcodec.so.61" "$lib/libavutil.so.59" "$lib/libjpeg.so.62"
+fi
 case "$codec" in
-    libavcodec60) touch "$lib/libavcodec.so.62" "$lib/libavutil.so.60" ;;
+    libavcodec60|libavcodec61) touch "$lib/libavcodec.so.62" "$lib/libavutil.so.60" ;;
     libavcodec62) touch "$lib/libavcodec.so.60" "$lib/libavutil.so.58" ;;
     *) echo "Unexpected codec package: $codec" >&2; exit 1 ;;
 esac
-env -i "$reader" 12 12 original </tmp/photo.heic >/tmp/mixed
-cmp /tmp/frame /tmp/mixed
+sh /check.sh /tmp/mixed
+cmp /tmp/frame.heic /tmp/mixed.heic
+cmp /tmp/frame.jpg /tmp/mixed.jpg
+if [ "$1" = debian:13-slim ]; then
+    # LMDE 7 names Mint in VERSION_CODENAME and its base in DEBIAN_CODENAME.
+    printf 'VERSION_CODENAME=gigi\nDEBIAN_CODENAME=trixie\n' > /etc/os-release
+    sh /check.sh /tmp/lmde
+    cmp /tmp/frame.heic /tmp/lmde.heic
+    cmp /tmp/frame.jpg /tmp/lmde.jpg
+fi
 CHECK
 done
