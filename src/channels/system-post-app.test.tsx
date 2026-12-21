@@ -7030,6 +7030,77 @@ test("checking a lost access-request acknowledgement keeps its text and issues n
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
 
+test.each(["already joined", "approved"])(
+  "an access recheck resumes the remaining wait before reading the post (%s)",
+  async (mode) => {
+    const { account, targetInfo } = namedPost();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const held = deferred();
+    const post = deferred();
+    const destination = {
+      ...targetInfo,
+      postId: reply.id,
+      channel: { ...targetInfo.channel, kind: "P" as const, joined: true },
+    };
+    const pending = {
+      ...destination,
+      channel: { ...destination.channel, joined: false },
+    };
+    account.readNamedChannelDestination
+      .mockImplementationOnce(async () => {
+        await held.promise;
+        return requestable;
+      })
+      .mockResolvedValue({
+        ...requestable,
+        channel: { ...requestable.channel, membership: "member" },
+      });
+    account.readPostDestination
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue(destination);
+    if (mode === "approved") {
+      account.readNamedChannelDestination.mockResolvedValueOnce(requestable);
+      account.readPostDestination.mockResolvedValueOnce(pending);
+      account.submitOwnChannelJoinRequest.mockResolvedValue({
+        kind: "approved",
+      });
+    }
+    const read = account.readPostAnchor.getMockImplementation();
+    if (!read) throw Error("Missing post anchor fixture");
+    account.readPostAnchor.mockImplementationOnce(async (...args) => {
+      await post.promise;
+      return read(...args);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await act(async () =>
+        enqueue("access", `${base}/winter/channels/design/${reply.id}`),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(19_000));
+      await act(async () => held.resolve());
+      const dialog = within(screen.getByRole("dialog", { name: "Design" }));
+      await act(async () => {
+        fireEvent.click(dialog.getByRole("button", { name: "Request access" }));
+      });
+      expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(
+        mode === "approved" ? 1 : 0,
+      );
+      expect(account.readPostAnchor).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(999));
+      expect(screen.queryByText(/The message hasn’t opened yet/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(acks).toEqual([]);
+      closeLink();
+      await act(async () => post.resolve());
+      expect(acks.map((a) => a.id)).toEqual(["access"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test.each(["channel", "post"])(
   "a %s access form survives disconnects and dismissal attempts until submission settles",
   async (kind) => {

@@ -23,7 +23,7 @@ export function namedChannelNavigation(
   refresh: (signal: AbortSignal) => Promise<Named>,
   scope: ConversationLinkScope = {},
 ) {
-  async function inspectDestination(signal: AbortSignal) {
+  async function inspectDestination(signal: AbortSignal, onPost?: () => void) {
     signal.throwIfAborted();
     const current = await refresh(signal);
     signal.throwIfAborted();
@@ -61,6 +61,7 @@ export function namedChannelNavigation(
     )
       return { kind: "unavailable" } as const;
     if (postId !== null) {
+      if (joined) onPost?.();
       const target = await inspectPostTarget(
         account,
         {
@@ -120,8 +121,8 @@ export function namedChannelNavigation(
     signal.throwIfAborted();
     return { ...state, pending };
   }
-  async function inspect(signal: AbortSignal) {
-    const state = await inspectDestination(signal);
+  async function inspect(signal: AbortSignal, onPost?: () => void) {
+    const state = await inspectDestination(signal, onPost);
     return state.kind === "requestAccess" ? readRequest(state, signal) : state;
   }
   async function changeRequest(
@@ -129,9 +130,10 @@ export function namedChannelNavigation(
       | { kind: "submit"; message: string }
       | { kind: "withdraw"; requestId: string },
     signal: AbortSignal,
+    onPost?: () => void,
   ) {
     // Re-resolve the same link before a write, including the post and the current request.
-    const state = await inspect(signal);
+    const state = await inspect(signal, onPost);
     signal.throwIfAborted();
     if (state.kind === "ready" || state.kind === "channelReady") return state;
     if (state.kind !== "requestAccess")

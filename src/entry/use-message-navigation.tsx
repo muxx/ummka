@@ -599,6 +599,7 @@ export function useMessageNavigation(
             task.abort();
             restore();
           },
+          incomingPost ? () => setModal(null) : undefined,
         );
         if (access === "unauthorized") {
           setModal(null);
@@ -677,8 +678,6 @@ export function useMessageNavigation(
         }
         return;
       }
-      // An access request can also hand control back to message loading.
-      if (incomingPost && presented) setModal(null);
       let teams = sourceDirectory;
       if (!teams.teams.some((row) => row.id === target.teamId)) {
         await connection.refreshJoinedTeams(signal);
