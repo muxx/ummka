@@ -527,28 +527,27 @@ export function PostReactionPeopleAction({
   );
 }
 
-function Badge({
+const Badge = memo(function Badge({
   scope,
   post,
   name,
   count,
   own,
-  controls,
+  surface,
+  action,
+  blocked,
+  pending,
 }: {
   scope: BadgeScope;
   post: Post;
   name: string;
   count: number;
   own: boolean;
-  controls?: {
-    surface: PostSurface;
-    action: "add" | "remove";
-    interactive: boolean;
-    blocked: boolean;
-    pending: boolean;
-  };
+  surface?: PostSurface;
+  action?: "add" | "remove";
+  blocked?: boolean;
+  pending?: boolean;
 }) {
-  const { blocked, pending } = controls ?? {};
   const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
   const consumed = useRef(false);
   const node = useRef<HTMLElement>(null);
@@ -618,11 +617,11 @@ function Badge({
   }, []);
 
   function openParticipants(anchor: HTMLElement) {
-    if (controls)
+    if (surface)
       scope.open({
         kind: "participants",
         post,
-        surface: controls.surface,
+        surface,
         anchor,
         name,
       });
@@ -676,7 +675,7 @@ function Badge({
     "data-reaction-name": name,
     "aria-label": label,
     "data-tooltip": participantHint,
-    ...(controls && { ...handlers, "aria-keyshortcuts": "Shift+F10" }),
+    ...(surface && { ...handlers, "aria-keyshortcuts": "Shift+F10" }),
   };
   const inside = (
     <>
@@ -684,7 +683,7 @@ function Badge({
       <span>{count}</span>
     </>
   );
-  return controls?.interactive ? (
+  return surface && action ? (
     <button
       {...badge}
       type="button"
@@ -694,9 +693,9 @@ function Badge({
       onClick={(event) => {
         if (!blocked && !consumed.current)
           scope.submitBadge(
-            { post, surface: controls.surface, anchor: event.currentTarget },
+            { post, surface, anchor: event.currentTarget },
             name,
-            controls.action,
+            action,
           );
         consumed.current = false;
       }}
@@ -708,7 +707,7 @@ function Badge({
       {inside}
     </span>
   );
-}
+});
 
 export function PublishedPostReactions({
   post,
@@ -760,7 +759,7 @@ function ReactionDetails({
     access,
     activities,
   );
-  const shownPost = { ...post, reactions: rows };
+  const shownPost = useMemo(() => ({ ...post, reactions: rows }), [post, rows]);
   const operation = timeline.operation(post.id);
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(
@@ -825,14 +824,16 @@ function ReactionDetails({
               own={own}
               scope={scope}
               post={shownPost}
-              controls={{
-                action,
-                pending,
-                surface,
-                interactive: !access.archived && access[action] === "allowed",
-                blocked:
-                  pending || Boolean(operation && operation.kind !== "pending"),
-              }}
+              surface={surface}
+              action={
+                !access.archived && access[action] === "allowed"
+                  ? action
+                  : undefined
+              }
+              pending={pending}
+              blocked={
+                pending || Boolean(operation && operation.kind !== "pending")
+              }
             />
           ))}
           {!access.archived && access.add === "allowed" && (
