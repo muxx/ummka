@@ -45,6 +45,7 @@ import {
   type PostButtonActions,
   PostButtons,
   PostReactionOverlay,
+  usePostTool,
 } from "./TimelinePostProvider.tsx";
 import {
   OwnPublishedPost,
@@ -71,14 +72,12 @@ export function PublishedPostActions(props: PublishedActions) {
   const buttons = useContext(PostButtons);
   const id = useId();
   if (!buttons) return null;
-  const { anchor, ...actions } = buttons;
   const overlay = use(PostReactionOverlay);
   return (
     <PostActions
       {...props}
-      {...actions}
+      {...buttons}
       id={id}
-      anchor={anchor?.id === id ? anchor : undefined}
       ownsPalette={overlay?.paletteId === id}
     />
   );
@@ -98,7 +97,7 @@ const PostActions = memo(function PostActions({
   editedLabel,
   id,
   ownsPalette,
-  anchor,
+  menus,
   account,
   text,
   online,
@@ -114,7 +113,9 @@ const PostActions = memo(function PostActions({
     [status, text, online],
   );
   const thread = post.type === "burn_on_read" ? undefined : openThread;
-  const scope = anchor ? use(PostActionScope) : null;
+  const selected = usePostTool(menus, id);
+  const scope = selected ? use(PostActionScope) : null;
+  const anchor = scope?.anchor === selected ? selected : undefined;
   const target = scope?.quoteDrafts?.[surface];
   const quoteDraft =
     canQuote &&

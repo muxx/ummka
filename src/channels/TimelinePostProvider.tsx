@@ -25,37 +25,30 @@ type Revisions = Pick<
   "inlineEdit" | "readings" | "verifications"
 >;
 
-type Overlay = NonNullable<ContextType<typeof PublishedReactions>>["overlay"];
-
-type Panel = { owner: string; key: object; paletteId?: string };
+type Panel = { key: object; paletteId?: string };
 
 function panelOwner(surface: PostSurface, postId: string) {
   return `${surface}:${postId}`;
 }
 
-// The same post may be mounted in both panes. Route only the opener state.
-// The dialog itself reads live commands, progress and errors from PublishedReactions.
-function reactionPanels() {
-  let active: Panel | null = null;
+// Menus belong to a button, reaction dialogs to a post in one of the panes.
+// Only notify the previous and next owners when the committed selection changes.
+function activeTool<T>() {
+  let active: { owner: string; value: T } | null = null;
   const listeners = new Map<string, Set<() => void>>();
   function notify(owner: string) {
     for (const listener of listeners.get(owner) ?? []) listener();
   }
   return {
-    publish(overlay: Overlay) {
-      if (active?.key === overlay?.key) return;
+    publish(next: typeof active) {
       const previous = active?.owner;
-      active = overlay && {
-        owner: panelOwner(overlay.surface, overlay.post.id),
-        key: overlay.key,
-        paletteId: overlay.kind === "palette" ? overlay.anchor.id : undefined,
-      };
+      active = next;
       if (previous && previous !== active?.owner) notify(previous);
       if (active) notify(active.owner);
     },
     row(owner: string) {
       return {
-        snapshot: () => (active?.owner === owner ? active : null),
+        snapshot: () => (active?.owner === owner ? active.value : null),
         subscribe(notify: () => void) {
           const group = listeners.get(owner) ?? new Set<() => void>();
           group.add(notify);
@@ -70,6 +63,14 @@ function reactionPanels() {
   };
 }
 
+export function usePostTool<T>(
+  tools: ReturnType<typeof activeTool<T>>,
+  owner: string,
+) {
+  const row = useMemo(() => tools.row(owner), [tools, owner]);
+  return useSyncExternalStore(row.subscribe, row.snapshot);
+}
+
 export const PostReactionOverlay = createContext<Panel | null>(null);
 
 export function PostReactionPanel({
@@ -78,16 +79,12 @@ export function PostReactionPanel({
   surface,
   children,
 }: {
-  panels: ReturnType<typeof reactionPanels>;
+  panels: ReturnType<typeof activeTool<Panel>>;
   postId: string;
   surface: PostSurface;
   children: ReactNode;
 }) {
-  const row = useMemo(
-    () => panels.row(panelOwner(surface, postId)),
-    [panels, surface, postId],
-  );
-  const panel = useSyncExternalStore(row.subscribe, row.snapshot);
+  const panel = usePostTool(panels, panelOwner(surface, postId));
   return <PostReactionOverlay value={panel}>{children}</PostReactionOverlay>;
 }
 
@@ -95,13 +92,13 @@ export const TimelineRowState = createContext<{
   userId: string;
   cardCommands: Actions["cardCommands"];
   revisions: Revisions | null;
-  reactions?: ReturnType<typeof reactionPanels>;
+  reactions?: ReturnType<typeof activeTool<Panel>>;
 } | null>(null);
 
 export type PostButtonActions = Pick<
   Actions,
-  "account" | "online" | "open" | "save" | "text" | "anchor"
->;
+  "account" | "online" | "open" | "save" | "text"
+> & { menus: ReturnType<typeof activeTool<HTMLButtonElement>> };
 export const PostButtons = createContext<PostButtonActions | null>(null);
 
 // The open dialog reads the full scope, including the thread's unread action.
@@ -118,12 +115,21 @@ export function TimelinePostProvider({
   const inlineEdit = own?.inlineEdit ?? null;
   const readings = own?.readings;
   const verifications = own?.verifications;
-  const [panels] = useState(reactionPanels);
-  const overlay = reactions?.overlay ?? null;
-  useLayoutEffect(() => panels.publish(overlay), [panels, overlay]);
-  const reactionRows = reactions ? panels : undefined;
+  const [panels] = useState(activeTool<Panel>);
+  const [menus] = useState(activeTool<HTMLButtonElement>);
   const { userId, cardCommands, account, online, open, save, text, anchor } =
     value;
+  const reactionRows = reactions ? panels : undefined;
+  const overlay = reactions?.overlay;
+  const owner = overlay && panelOwner(overlay.surface, overlay.post.id);
+  const key = overlay?.key;
+  const paletteId = overlay?.kind === "palette" ? overlay.anchor.id : undefined;
+  useLayoutEffect(() => {
+    panels.publish(owner && key ? { owner, value: { key, paletteId } } : null);
+  }, [panels, owner, key, paletteId]);
+  useLayoutEffect(() => {
+    menus.publish(anchor ? { owner: anchor.id, value: anchor } : null);
+  }, [menus, anchor]);
   const row = useMemo(
     () => ({
       userId,
@@ -137,8 +143,8 @@ export function TimelinePostProvider({
     [userId, cardCommands, inlineEdit, readings, verifications, reactionRows],
   );
   const buttons = useMemo(
-    () => ({ account, online, open, save, text, anchor }),
-    [account, online, open, save, text, anchor],
+    () => ({ account, online, open, save, text, menus }),
+    [account, online, open, save, text, menus],
   );
   return (
     <PostActionScope value={value}>
