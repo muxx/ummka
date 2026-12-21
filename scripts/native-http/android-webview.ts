@@ -204,10 +204,36 @@ export async function launchWebview(
         await adb("shell", "settings", "get", ...setting)
       ).trim();
       assert.match(previous, /^-?\d+$/u);
-      const select = (id: string) =>
-        adb("shell", "settings", "put", ...setting, id);
-      await select("1983547218"); // LatinIME ru on the API 36 image.
+      const latin = "com.android.inputmethod.latin/.LatinIME";
+      const languages = ["secure", "enabled_input_methods"];
+      assert.equal(
+        (await adb("shell", "settings", "get", ...languages)).trim(),
+        latin,
+      );
+      const russian = "1983547218"; // LatinIME ru on the API 36 image.
+      const select = async (id: string) => {
+        await adb("shell", "settings", "put", ...setting, id);
+        // Settings returns before InputMethodManager switches the active subtype.
+        const subtype = "InputMethodSubtype@" + (Number(id) >>> 0).toString(16);
+        const deadline = Date.now() + 5000;
+        while (
+          !(
+            await adb("shell", "dumpsys input_method | grep mCurrentSubtype=")
+          ).includes(subtype)
+        ) {
+          assert(Date.now() < deadline, "Android did not activate " + subtype);
+          await delay(50);
+        }
+      };
       try {
+        await adb(
+          "shell",
+          "settings",
+          "put",
+          ...languages,
+          `'${latin};${previous};${russian}'`,
+        );
+        await select(russian);
         // Android's input keycombination omits scan codes. Advertising Q (16)
         // makes Android apply an alphabetic layout to Ctrl (29) and B (48).
         await adb(
@@ -218,6 +244,7 @@ export async function launchWebview(
 {"id":1,"command":"delay","duration":100}' | uinput -`,
         );
       } finally {
+        await adb("shell", "settings", "put", ...languages, latin);
         await select(previous);
       }
       return;
