@@ -51,7 +51,6 @@ import {
 import type { PostSurface } from "./use-own-published-post.ts";
 import {
   PublishedReactions,
-  ReactionParticipantFallback,
   TimelineReactions,
 } from "./use-published-reactions.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -143,8 +142,12 @@ function useReactionParticipants(
   const lookupIds = useMemo((): string[] => JSON.parse(idsKey), [idsKey]);
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
-  const fallback =
-    profiles.size < lookupIds.length ? use(ReactionParticipantFallback) : null;
+  const { aliases } = scope;
+  const selectAliases = useMemo(
+    () => aliases.select(lookupIds.filter((id) => !profiles.has(id))),
+    [aliases, lookupIds, profiles],
+  );
+  const fallback = useSyncExternalStore(aliases.subscribe, selectAliases);
   const query = useMemo(
     () => ({ channelId, name, connectivity, view, viewingProfile }),
     [channelId, name, connectivity, view, viewingProfile],
@@ -242,13 +245,14 @@ function useReactionParticipants(
     person(id: string) {
       const observed = profiles.get(id);
       if (observed === null) return null;
-      const person = observed
+      const profile = observed ?? fallback.get(id);
+      const person = profile
         ? {
-            name: teammateName(observed, scope.format),
-            username: observed.username,
-            profile: observed,
+            name: teammateName(profile, scope.format),
+            username: profile.username,
+            profile,
           }
-        : fallback?.(id);
+        : undefined;
       return id === userId
         ? {
             name: scope.text.you,

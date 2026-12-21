@@ -238,6 +238,62 @@ test("renaming a non-reacting author keeps the reaction timeline context stable"
   renders.mockRestore();
 });
 
+test("renaming a mentioned author skips badges with unrelated unresolved participants", async () => {
+  const author = channelProfile({ id: foreign, username: "before" });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    contents: { message: "Ask @before." },
+    additionalProfiles: [author],
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    additionalPosts: [
+      {
+        ...secondRoot,
+        userId,
+        messageSource: null,
+        reactions: [fixtureReaction(secondRoot.id, "heart", "n".repeat(26))],
+      },
+    ],
+  });
+  await screen.findByRole("button", { name: "@before" });
+  const badge = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  const update = accountProfilesFor(account.lifetime).begin([foreign]);
+  act(() => {
+    update.publish(
+      [foreign],
+      () => ({ ...author, username: "after" }),
+      "exact",
+    );
+    update.stop();
+  });
+  await screen.findByText("after");
+  expect(label).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Reaction heart, 1" })).toBe(badge);
+  label.mockRestore();
+});
+
+test("a saved mention supplies a missing reactor until an exact refusal", async () => {
+  const author = channelProfile({ id: foreign, username: "known" });
+  const account = mount(true, false, {
+    contents: { message: "Ask @known." },
+    additionalProfiles: [author],
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  const badge = await screen.findByLabelText("Reaction heart, 1: known");
+  const profiles = accountProfilesFor(account.lifetime);
+  expect(profiles.select([foreign])().has(foreign)).toBe(false);
+  const denial = profiles.begin([foreign]);
+  act(() => {
+    denial.publish([foreign], () => undefined, "exact");
+    denial.stop();
+  });
+  expect(await screen.findByLabelText("Reaction heart, 1: 1 more")).toBe(badge);
+  expect(account.refreshSavedProfiles).not.toHaveBeenCalled();
+});
+
 test("an open reaction hint follows profile changes without refetching on workspace updates", async () => {
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],

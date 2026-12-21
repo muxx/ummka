@@ -10,7 +10,10 @@ import {
 import type { Reaction } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
-import type { NameFormat } from "../mattermost/channel-profiles.ts";
+import type {
+  ChannelProfile,
+  NameFormat,
+} from "../mattermost/channel-profiles.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
@@ -18,7 +21,6 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
-import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import {
   checkSelectedReaction,
   submitSelectedPostReaction,
@@ -239,9 +241,44 @@ export const TimelineReactions = createContext<
   ReturnType<typeof usePublishedReactions>["timeline"] | null
 >(null);
 
-export const ReactionParticipantFallback = createContext<
-  ReturnType<typeof usePublishedReactions>["participant"] | null
->(null);
+type AliasProfiles = Readonly<Record<string, ChannelProfile>>;
+
+// Only username lookups can supply people missing from the account ID store.
+// Publish committed aliases without invalidating unrelated badges or toolbars.
+function reactionAliases(lifetime: AbortSignal) {
+  let profiles: AliasProfiles | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    publish(next: AliasProfiles | undefined) {
+      if (lifetime.aborted || profiles === next) return;
+      profiles = next;
+      for (const notify of listeners) notify();
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+    select(ids: readonly string[]) {
+      let seen: AliasProfiles | undefined;
+      let selected = new Map<string, ChannelProfile>();
+      return () => {
+        if (seen !== profiles) {
+          seen = profiles;
+          if (ids.some((id) => selected.get(id) !== profiles?.[id])) {
+            selected = new Map();
+            for (const id of ids) {
+              const profile = profiles?.[id];
+              if (profile) selected.set(id, profile);
+            }
+          }
+        }
+        return selected;
+      };
+    },
+  };
+}
 
 // Display only. Commands still check live access at dispatch.
 function useTimelineAccess(
@@ -273,7 +310,7 @@ export function usePublishedReactions({
   channelId,
   inboxChannelId,
   getAccess,
-  participant,
+  aliasProfiles,
   profileDestination,
   sessionIssue,
 }: {
@@ -287,11 +324,7 @@ export function usePublishedReactions({
   channelId: string | undefined;
   inboxChannelId: string | undefined;
   getAccess(channelId: string): PostReactionAccess | undefined;
-  participant(
-    userId: string,
-  ):
-    | { name: string; username: string; profile?: ProfileAvatarIdentity }
-    | undefined;
+  aliasProfiles?: AliasProfiles;
   profileDestination: Omit<ReactionProfileDestination, "sessionIssue">;
   sessionIssue(issue: "session" | "unauthorized"): void;
 }) {
@@ -951,6 +984,14 @@ export function usePublishedReactions({
       : null;
   const channelAccess = useTimelineAccess(channelId, getAccess);
   const inboxAccess = useTimelineAccess(inboxChannelId, getAccess);
+  const aliases = useMemo(
+    () => reactionAliases(account.lifetime),
+    [account.lifetime],
+  );
+  useLayoutEffect(
+    () => aliases.publish(aliasProfiles),
+    [aliases, aliasProfiles],
+  );
   const { format } = profileDestination;
   const display = useMemo(
     () => ({
@@ -970,6 +1011,7 @@ export function usePublishedReactions({
             ? inboxAccess
             : undefined,
       loadParticipants,
+      aliases,
       format,
     }),
     [
@@ -985,6 +1027,7 @@ export function usePublishedReactions({
       channelAccess,
       inboxAccess,
       loadParticipants,
+      aliases,
       format,
     ],
   );
@@ -1002,7 +1045,6 @@ export function usePublishedReactions({
   return {
     userId,
     timeline,
-    participant,
     language,
     text,
     account,

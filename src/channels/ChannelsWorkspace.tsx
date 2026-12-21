@@ -3364,18 +3364,6 @@ export function ChannelsWorkspace({
     destination: profileDestination,
     dialog: setMentionDialog,
   };
-  // Reaction participants already subscribe to profiles by ID. Only a
-  // username lookup can supply a profile missing from that subscription.
-  const aliasProfiles = authorsByName.profiles;
-  const reactionParticipant = useCallback(
-    (id: string) => {
-      const profile = aliasProfiles[id];
-      const name =
-        profile && authorNameFormat && teammateName(profile, authorNameFormat);
-      return name ? { name, username: profile.username, profile } : undefined;
-    },
-    [aliasProfiles, authorNameFormat],
-  );
   const publishedReactions = usePublishedReactions({
     channelId: channel?.id,
     inboxChannelId: inboxRoom?.id,
@@ -3399,7 +3387,7 @@ export function ChannelsWorkspace({
         }
       );
     },
-    participant: reactionParticipant,
+    aliasProfiles: authorNameFormat ? authorsByName.profiles : undefined,
     profileDestination,
     sessionIssue,
   });
