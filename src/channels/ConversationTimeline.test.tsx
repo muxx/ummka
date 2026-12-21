@@ -866,7 +866,7 @@ test("a retry above the gap and the original outgoing reply never share an artic
         node: <hr key="gap" />,
       }}
     >
-      {(post) => <article key={articleKey(post)}>{post.id}</article>}
+      {({ post }) => <article key={articleKey(post)}>{post.id}</article>}
     </TimelineDays>
   );
   const rendered = render(timeline());
