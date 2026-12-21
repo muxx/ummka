@@ -306,7 +306,7 @@ fn readable(file: &Path) -> io::Result<()> {
 // APT can silently skip a policy file behind an inaccessible parent.
 // A missing optional file is normal. A failed access check is not.
 fn readable_policy(path: &Path, extensions: &[&str]) -> io::Result<()> {
-    if !path.try_exists()? || (extensions.is_empty() && path == Path::new("/dev/null")) {
+    if path == Path::new("/dev/null") || !path.try_exists()? {
         return Ok(());
     }
     if extensions.is_empty() {
@@ -520,16 +520,58 @@ fn check_policy(
     url: &str,
     version: &str,
 ) -> Result<(), Failure> {
-    for file in fs::read_dir(system)? {
-        let file = file?;
-        let name = file.file_name();
-        if name == "lock" || name.as_encoded_bytes().starts_with(prefix.as_bytes()) {
+    // Enumerate configured targets even if APT cannot see a system index
+    // through a protected symlink. Ask before adding any system links.
+    let targets = output(private_cache("/usr/bin/apt-get", lists).args([
+        "-o",
+        "APT::Default-Release=",
+        "indextargets",
+        "--no-release-info",
+        "--format",
+        "$(FILENAME)|$(METAKEY)|$(COMPRESSIONTYPES)",
+    ]))?;
+    let link = |name: &str| -> Result<bool, Failure> {
+        if name.contains('/') {
+            return Err(Failure::Conflict);
+        }
+        let file = system.join(name);
+        if !file.is_symlink() && !file.try_exists().map_err(|_| Failure::UnsafePermissions)? {
+            return Ok(false);
+        }
+        let dest = lists.join(name);
+        if !dest.is_symlink() {
+            readable(&file).map_err(|_| Failure::UnsafePermissions)?;
+            std::os::unix::fs::symlink(file, dest)?;
+        }
+        Ok(true)
+    };
+    for target in targets.lines() {
+        let fields = target.split('|').collect::<Vec<_>>();
+        let [path, key, formats] = fields.as_slice() else {
+            return Err(Failure::Conflict);
+        };
+        let (_, file) = path.rsplit_once('/').ok_or(Failure::Conflict)?;
+        if file.starts_with(prefix) {
             continue;
         }
-        if file.file_type()?.is_file() || file.file_type()?.is_symlink() {
-            // APT can silently omit an index behind an unreadable symlink.
-            readable(&file.path()).map_err(|_| Failure::UnsafePermissions)?;
-            std::os::unix::fs::symlink(file.path(), lists.join(name))?;
+        // APT escapes literal underscores and replaces each slash with one.
+        let (end, _) = file
+            .rmatch_indices('_')
+            .nth(key.matches('/').count())
+            .ok_or(Failure::Conflict)?;
+        let base = &file[..end];
+        if !link(&format!("{base}_InRelease"))? {
+            link(&format!("{base}_Release"))?;
+        }
+        for kind in formats.split_whitespace() {
+            let name = if kind == "uncompressed" {
+                file.into()
+            } else {
+                format!("{file}.{kind}")
+            };
+            if link(&name)? {
+                break;
+            }
         }
     }
 

@@ -144,28 +144,52 @@ echo 'Binary::apt::Dir::State::extended_states "/tmp/extended_states";' >> "$cac
 check_upgrade 1.0.10 available
 rm "$cache"
 
-# Only active fragments need to be readable by the desktop user.
-for backup in preferences.d/.backup.pref sources.list.d/.backup.list 'preferences.d/bad name.pref' preferences.d/backup.; do
-    install -m 600 /dev/null "/etc/apt/$backup"
+# Ignore files outside APT's selection, but require every active input.
+for backup in /etc/apt/preferences.d/{.backup.pref,'bad name.pref',backup.} \
+    /etc/apt/sources.list.d/.backup.list /var/lib/apt/lists/backup; do
+    install -m 600 /dev/null "$backup"
     check_upgrade 1.0.10 available
-    rm "/etc/apt/$backup"
+    rm "$backup"
 done
-for active in preferences.d/local:pin sources.list.d/local.list; do
-    install -m 600 /dev/null "/etc/apt/$active"
+unused=/var/lib/apt/lists/unused_dists_old_main_binary-amd64_Packages.lz4
+ln -s /missing "$unused"
+check_upgrade 1.0.10 available
+rm "$unused"
+for active in /etc/apt/preferences.d/local:pin /etc/apt/sources.list.d/local.list; do
+    install -m 600 /dev/null "$active"
     check permissions
-    rm "/etc/apt/$active"
+    rm "$active"
 done
+chmod 600 /var/lib/apt/lists/*_distro_*_InRelease
+check_upgrade 1.0.10 permissions
+chmod 644 /var/lib/apt/lists/*_distro_*_InRelease
+
+# The dependency must already be installed when only the Ummka source is active.
+dpkg -i distro/ummka-apt-dep-1.0.0.deb >/dev/null
+optional=/etc/apt/apt.conf.d/99optional
+for parts in preferencesparts sourceparts; do
+    printf 'Dir::Etc::%s "/dev/null";\n' "$parts" > "$optional"
+    check conflict
+    if test "$parts" = preferencesparts; then
+        echo 'Dir::Etc::preferences "/etc/apt/preferences.d/ummka.pref";'
+    else
+        echo 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ummka.sources";'
+    fi >> "$optional"
+    check_upgrade 1.0.10 available
+done
+rm "$optional"
+dpkg -r ummka-apt-dep >/dev/null
 
 # Optional main files can be disabled while the fragments stay active.
 for main in /dev/null ""; do
-    printf 'Dir::Etc::sourcelist "%s";\n' "$main" > /etc/apt/apt.conf.d/99optional
+    printf 'Dir::Etc::sourcelist "%s";\n' "$main" > "$optional"
     test "$(candidate ummka)" = 1.0.10
     check_upgrade 1.0.10 available
-    printf 'Dir::Etc::preferences "%s";\nDir::Etc::main "%s";\n' "$main" "$main" >> /etc/apt/apt.conf.d/99optional
+    printf 'Dir::Etc::preferences "%s";\nDir::Etc::main "%s";\n' "$main" "$main" >> "$optional"
     check_pins 500
     check available
 done
-rm /etc/apt/apt.conf.d/99optional
+rm "$optional"
 
 # A dash can name a real source directory under Dir::Etc.
 mkdir /etc/apt/-
