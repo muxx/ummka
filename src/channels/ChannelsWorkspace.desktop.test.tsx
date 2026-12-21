@@ -181,6 +181,24 @@ test("the desktop Find shortcut focuses the scoped query and preserves its draft
   expect(account.readPostSearchPage).not.toHaveBeenCalled();
 });
 
+test("Norman Ctrl+I formats in the composer and opens Quick Switch on its button", async () => {
+  mount(true);
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  const shortcut = { key: "i", code: "KeyK", ...workspaceCommandModifier() };
+  composer.focus();
+  fireEvent.change(composer, { target: { value: "Release" } });
+  composer.select();
+  fireEvent.keyDown(composer, shortcut);
+  expect(composer.value).toBe("_Release_");
+  expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+  const trigger = screen.getByRole("button", { name: "Find a channel" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, shortcut);
+  await screen.findByRole("dialog", { name: "Find a channel" });
+});
+
 test("the conversation shortcut leaves Quick Switch in control", async () => {
   const command = buildPlatform.targetPlatform === "darwin";
   vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);

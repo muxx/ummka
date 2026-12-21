@@ -571,7 +571,7 @@ export function useWorkspaceQuickSwitch(
         event.shiftKey ||
         !hasPrimaryShortcutModifier(event) ||
         event.getModifierState("AltGraph") ||
-        shortcutKey(event) !== "k"
+        shortcutKey(event, "workspace") !== "k"
       )
         return;
       if (!open && document.querySelector("dialog[open]")) return;

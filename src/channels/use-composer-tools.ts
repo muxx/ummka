@@ -418,7 +418,7 @@ export function useComposerTools({
     )
       return;
     const modifier = event.metaKey || event.ctrlKey;
-    const key = shortcutKey(event.nativeEvent);
+    const key = shortcutKey(event.nativeEvent, "composer");
     plainPaste.current =
       modifier && event.shiftKey && !event.altKey && key === "v";
     const input = field.current;
