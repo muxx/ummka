@@ -16,6 +16,7 @@ import {
 import { expect, onTestFinished, test, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import * as reactions from "./use-published-reactions.ts";
 import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 import {
   foreign,
@@ -26,6 +27,7 @@ import {
   reply,
   replyNotification,
   root,
+  secondRoot,
   team,
 } from "./workspace-thread.test-utils.ts";
 import {
@@ -338,6 +340,57 @@ test("a mounted quick reaction follows connectivity without changing the post", 
       expect.any(AbortSignal),
     ),
   );
+});
+
+test("opening and closing a picker or participant list leaves other reaction panels idle", async () => {
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  onTestFinished(() => {
+    renders.mockRestore();
+  });
+  const peer = fixtureReaction(secondRoot.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "eyes", foreign)],
+    additionalPosts: [
+      { ...secondRoot, rootId: null, messageSource: null, reactions: [peer] },
+    ],
+  });
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(
+    fixtureReaction(secondRoot.id, "wave"),
+  );
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Reaction wave, 1/ }),
+  );
+  const check = await screen.findByRole("button", { name: "Check" });
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction eyes, 1/,
+  });
+  const row = badge.closest("article");
+  if (!row) throw Error("Missing message");
+  const opener = row.querySelector<HTMLButtonElement>(".post-reaction-palette");
+  if (!opener) throw Error("Missing palette button");
+  const initial = renders.mock.results.at(-1)?.value.timeline;
+  if (!initial) throw Error("Missing timeline");
+  const reads = vi.spyOn(initial, "badges");
+  renders.mockClear();
+  for (const name of ["Add reaction", "Reaction participants"]) {
+    if (name === "Add reaction") fireEvent.click(opener);
+    else fireEvent.contextMenu(badge);
+    const dialog = await screen.findByRole("dialog", { name });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  }
+  expect(renders).toHaveBeenCalled();
+  for (const { value } of renders.mock.results)
+    expect(value.timeline).toBe(initial);
+  expect(reads).toHaveBeenCalledWith(root.id);
+  expect(reads).not.toHaveBeenCalledWith(secondRoot.id);
+  expect(check.isConnected).toBe(true);
+  reads.mockRestore();
 });
 
 test("the palette opens both before the first reaction and after the last one disappears", async () => {
