@@ -127,7 +127,31 @@ for priority in -1 700; do
     apt-cache policy ummka:amd64 | grep -E "^ +1\.0\.10 +$priority$"
     check conflict
 done
+printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: 700\n' > "$admin_pin"
+test "$(candidate ummka)" = 9.0.0
+check conflict
 rm "$admin_pin"
+
+# A second source for the same version is ambiguous even at priority 500.
+echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] file:/srv/test/apt ummka-stable main' >/etc/apt/sources.list.d/duplicate.list
+update
+check conflict
+rm /etc/apt/sources.list.d/duplicate.list
+
+# Keep the distro target and a stale system index while the private one advances.
+cp -r /fixtures/first/apt/. apt/
+update
+test "$(candidate ummka)" = 1.0.9
+cp -r /fixtures/second/apt/. apt/
+echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
+other_requests=$(grep -c '^extra/' /tmp/requests)
+check available
+test "$(candidate ummka)" = 1.0.9
+test "$(grep -c '^extra/' /tmp/requests)" = "$other_requests"
+update
+check_pins 990
+check available
+rm /etc/apt/apt.conf.d/99target
 
 release=apt/dists/ummka-stable/InRelease
 for field in Suite Codename; do

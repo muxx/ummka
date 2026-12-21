@@ -72,7 +72,7 @@ fn https_host(url: &str) -> Option<&str> {
     .then_some(host)
 }
 
-fn source() -> Result<String, Failure> {
+fn source() -> Result<(String, String), Failure> {
     for name in [SOURCE, KEY, PIN] {
         trusted_file(name)?;
     }
@@ -122,7 +122,7 @@ fn source() -> Result<String, Failure> {
             return Err(Failure::InvalidSignature);
         }
     }
-    Ok(host.into())
+    Ok((url.into(), host.into()))
 }
 
 fn output(command: &mut Command) -> Result<String, Failure> {
@@ -148,17 +148,29 @@ fn installed() -> Result<Version, Failure> {
     Version::parse(version).map_err(|_| Failure::InvalidPackage)
 }
 
-fn scoped(program: &str, lists: &Path) -> Command {
+fn private_cache(program: &str, lists: &Path) -> Command {
     let mut command = system_command(program);
+    command.args([
+        "-o",
+        "Dir::Cache::pkgcache=",
+        "-o",
+        "Dir::Cache::srcpkgcache=",
+        "-o",
+        &format!("Dir::State::lists={}", lists.display()),
+    ]);
+    command
+}
+
+fn scoped(program: &str, lists: &Path) -> Command {
+    let mut command = private_cache(program, lists);
+    // The distro target only exists in the full cache used for policy below.
     command.args([
         "-o",
         &format!("Dir::Etc::sourcelist={SOURCE}"),
         "-o",
         "Dir::Etc::sourceparts=-",
         "-o",
-        "Dir::Cache::pkgcache=",
-        "-o",
-        "Dir::Cache::srcpkgcache=",
+        "APT::Default-Release=",
         "-o",
         "Acquire::Check-Valid-Until=true",
         "-o",
@@ -172,7 +184,6 @@ fn scoped(program: &str, lists: &Path) -> Command {
         "-o",
         "Acquire::https::Timeout=30",
     ]);
-    command.args(["-o", &format!("Dir::State::lists={}", lists.display())]);
     command
 }
 
@@ -210,7 +221,7 @@ fn read_record(records: &str) -> Result<Offer, Failure> {
 
 pub(super) fn check() -> Result<Option<Offer>, Failure> {
     let current = installed()?;
-    let host = source()?;
+    let (url, host) = source()?;
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
@@ -260,12 +271,61 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         return Ok(None);
     }
 
-    // Local preferences can override ummka.pref even when the file is intact.
-    let policy = output(scoped("/usr/bin/apt-cache", lists).args(["policy", "ummka:amd64"]))?;
+    check_policy(lists, &url, &offer.version)?;
+    Ok(Some(offer))
+}
+
+// Only apt-cache reads this combined view. Never run update with links to
+// system lists, or reuse an old Ummka index in another compression format.
+fn check_policy(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {
+    let prefix = fs::read_dir(lists)?
+        .filter_map(Result::ok)
+        .find_map(|file| {
+            let name = file.file_name();
+            let (base, _) = name.to_str()?.rsplit_once("_dists_ummka-stable_")?;
+            Some(format!("{base}_dists_ummka-stable_"))
+        })
+        .ok_or(Failure::Missing)?;
+    let config = output(system_command("/usr/bin/apt-config").args([
+        "shell",
+        "LISTS",
+        "Dir::State::lists/d",
+    ]))?;
+    let system = config
+        .strip_prefix("LISTS='")
+        .and_then(|v| v.strip_suffix("'\n"))
+        .filter(|v| v.starts_with('/') && !v.contains(['\n', '\'']))
+        .ok_or(Failure::Conflict)?;
+    for file in fs::read_dir(system)? {
+        let file = file?;
+        let name = file.file_name();
+        if name == "lock" || name.as_encoded_bytes().starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        if file.file_type()?.is_file() || file.file_type()?.is_symlink() {
+            std::os::unix::fs::symlink(file.path(), lists.join(name))?;
+        }
+    }
+
+    let cache =
+        |action| output(private_cache("/usr/bin/apt-cache", lists).args([action, "ummka:amd64"]));
+    let origins = cache("madison")?;
+    let mut matching = origins
+        .lines()
+        .filter(|line| line.split('|').nth(1).map(str::trim) == Some(version));
+    if matching
+        .next()
+        .and_then(|line| line.split('|').nth(2))
+        .and_then(|source| source.split_whitespace().next())
+        != Some(url)
+        || matching.next().is_some()
+    {
+        return Err(Failure::Conflict);
+    }
+    let policy = cache("policy")?;
     let candidate = policy
         .lines()
         .find_map(|line| line.trim().strip_prefix("Candidate: "));
-    let version = offer.version.as_str();
     if candidate != Some(version)
         || !policy
             .lines()
@@ -273,7 +333,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
     {
         return Err(Failure::Conflict);
     }
-    Ok(Some(offer))
+    Ok(())
 }
 
 #[cfg(test)]
