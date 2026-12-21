@@ -170,6 +170,18 @@ done
 printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: 700\n' > "$admin_pin"
 test "$(candidate ummka)" = 9.0.0
 check conflict
+# Shared policy excludes the phased distro build, but apt can override it.
+phase=/etc/apt/apt.conf.d/99phasing
+echo 'APT::Get::Phase-Policy "true";' > "$phase"
+echo 'APT::Get::Never-Include-Phased-Updates "true";' >> "$phase"
+test "$(candidate ummka)" = 1.0.10
+check available
+echo 'Binary::apt::APT::Get::Always-Include-Phased-Updates "true";' >> "$phase"
+test "$(candidate ummka)" = 1.0.10
+apt -s upgrade > /tmp/phased
+grep -F 'Inst ummka [1.0.9] (9.0.0 ' /tmp/phased
+check conflict
+rm "$phase"
 rm "$admin_pin"
 
 # A second source for the same version is ambiguous even at priority 500.

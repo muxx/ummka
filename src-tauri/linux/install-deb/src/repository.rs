@@ -329,6 +329,12 @@ fn policy_lists() -> Result<std::path::PathBuf, Failure> {
             "Dir::Etc::sourceparts",
             "Dir::State::lists",
             "APT::Default-Release",
+            "APT::Get::Phase-Policy",
+            "APT::Get::Always-Include-Phased-Updates",
+            "APT::Get::Never-Include-Phased-Updates",
+            "Update-Manager::Always-Include-Phased-Updates",
+            "Update-Manager::Never-Include-Phased-Updates",
+            "APT::Machine-ID",
         ] {
             command
                 .arg("OVERRIDE")

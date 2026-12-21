@@ -69,6 +69,7 @@ package() {
         echo 'Architecture: amd64'
         echo 'Maintainer: Test <apt@example.invalid>'
         echo 'Description: Offline APT test'
+        if [[ $version == 9.0.0 ]]; then echo 'Phased-Update-Percentage: 0'; fi
         if [[ $version == 1.0.10 ]]; then echo 'Depends: ummka-apt-dep'; fi
     } > "$dest/DEBIAN/control"
     dpkg-deb --root-owner-group -b "$dest" "$dest.deb" > /dev/null
