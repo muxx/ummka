@@ -3930,14 +3930,19 @@ export function ChannelsWorkspace({
       setClosedRequest(position?.request.requestId ?? null);
       collections.close(false);
       info.discard();
+      // A read thread opened from the channel still needs its point check.
+      // Reuse the local rows without authorizing a premature latest-page read.
+      if (
+        !activeThread &&
+        opening &&
+        "result" in opening &&
+        !opening.confirmedMark?.unreadReplies
+      )
+        opening = { ...opening, confirmedMark: undefined };
       setThread({ post, opening });
     };
-    if (
-      !post.rootId &&
-      (activeThread || inbox.model?.currentMembership(post.id)?.unreadReplies)
-    ) {
-      void inbox.prepareChannelThread(post, show);
-    } else show();
+    if (post.rootId) show();
+    else void inbox.prepareChannelThread(post, show);
   });
   if (openingDestination)
     return (
@@ -4936,7 +4941,16 @@ export function ChannelsWorkspace({
                         ? undefined
                         : visibleLinkPlacement?.thread
                     }
-                    preparedRoot={visibleLinkPlacement?.threadRoot}
+                    preparedRoot={
+                      visibleLinkPlacement?.threadRoot ??
+                      (panePost.rootId &&
+                      !selection &&
+                      focusRequest?.post.id === panePost.id
+                        ? timeline.page?.posts.find(
+                            (row) => row.id === panePost.rootId,
+                          )
+                        : undefined)
+                    }
                     returningToLink={Boolean(visibleLinkPlacement)}
                     arrivalRequest={
                       timeline.focus?.focusedReply === panePost &&

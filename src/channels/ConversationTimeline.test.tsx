@@ -861,10 +861,9 @@ test("a retry above the gap and the original outgoing reply never share an artic
       locale="en"
       author={() => undefined}
       unknownDate="Unknown"
-      boundary={{
-        index: hook.result.current.messages.length,
-        node: <hr key="gap" />,
-      }}
+      boundaries={
+        new Map([[hook.result.current.messages.length, <hr key="gap" />]])
+      }
     >
       {({ post }) => <article key={articleKey(post)}>{post.id}</article>}
     </TimelineDays>

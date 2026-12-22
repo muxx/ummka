@@ -678,7 +678,11 @@ export function ThreadPane(props: Props) {
       />
     );
   if (!session)
-    return <ReadingPaneLoading message={copy[props.locale].loading} />;
+    return (
+      <ReadingPaneLoading
+        message={workspaceCopy[props.locale].loadingHistory}
+      />
+    );
   // Recovery creates a new history window even when this visit originally had parked replies.
   const observeBeforeOpen = Boolean(
     props.reading?.inbox &&
@@ -1238,7 +1242,7 @@ function ThreadContent({
     feedRef,
   ]);
   const published = "deleted" in post ? undefined : post;
-  const candidate = state.root ?? (post.rootId ? undefined : published);
+  const candidate = state.root ?? (post.rootId ? preparedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
   const historyCutoff = Math.max(
     historyAccess?.cutoff ?? 0,
@@ -1521,13 +1525,30 @@ function ThreadContent({
               state.up.status === "loading" &&
               state.up.initial))));
   // The summary covers unloaded replies and can lag behind visible replies.
-  const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
+  const shownReplyCount =
+    replyCount !== undefined ||
+    (state.up.status === "end" && state.down.status === "end")
+      ? Math.max(replyCount ?? 0, visibleReplyCount)
+      : 0;
+  if (
+    post.rootId &&
+    !root &&
+    !deletedRoot &&
+    online &&
+    !localFailure &&
+    !reader.hasReadPage() &&
+    state.up.status !== "error" &&
+    state.down.status !== "error" &&
+    !retryObservation
+  )
+    return <ReadingPaneLoading message={workspace.loadingHistory} />;
   const waitingForReplies =
     !deletedRoot &&
     online &&
     !reader.hasStoredWindow &&
     state.replies.length === 0 &&
     (waitingForMark ||
+      (!reader.hasReadPage() && state.up.status === "ready") ||
       inboxWindow?.opening ||
       state.up.status === "loading" ||
       state.down.status === "loading");
@@ -1541,6 +1562,34 @@ function ThreadContent({
           resolve,
         )
       : null;
+  const earlierEdge = !waitingForReplies && (
+    <ThreadEdge
+      key="earlier-replies"
+      gap={!!state.earlier}
+      reader={reader}
+      direction="up"
+      hold={openingPreview !== undefined}
+      edge={state.up}
+      online={online && !waitingForMark}
+      locale={locale}
+    />
+  );
+  const context = state.earlier?.replies ?? [];
+  const boundaries = new Map<number, ReactNode>();
+  if (context.length) boundaries.set(context.length, earlierEdge);
+  if (!waitingForReplies && !deletedRoot)
+    boundaries.set(
+      context.length + liveRows.length,
+      <ThreadEdge
+        key="reply-window-boundary"
+        reader={reader}
+        direction="down"
+        edge={state.down}
+        online={online && !waitingForMark}
+        locale={locale}
+        gap={outgoing.afterGap.length > 0}
+      />,
+    );
   function renderReply(row: TimelineDayPost, hasContinuation: boolean) {
     return (
       <div key={articleKey(row.post)} className="thread-reply">
@@ -1704,56 +1753,18 @@ function ThreadContent({
               <ReadingPaneLoading message={workspace.loadingHistory} />
             )
           )}
-          {state.earlier && (
-            <TimelineDays
-              surface="thread"
-              messages={state.earlier.replies}
-              locale={locale}
-              author={resolve}
-              unknownDate={text.unknownDate}
-            >
-              {renderReply}
-            </TimelineDays>
-          )}
-          {!waitingForReplies && (
-            <ThreadEdge
-              gap={!!state.earlier}
-              reader={reader}
-              direction="up"
-              hold={openingPreview !== undefined}
-              edge={state.up}
-              online={online && !waitingForMark}
-              locale={locale}
-            />
-          )}
+          {!state.earlier && earlierEdge}
           {outgoing.localNotice}
           <OutgoingRecoveryActions value={outgoing.recoveryActions}>
             <TimelineDays
               notices={personal.feed}
               surface="thread"
-              messages={messages}
+              messages={context.length ? [...context, ...messages] : messages}
               locale={locale}
               author={resolve}
               groupStarts={new Set([divider])}
               unknownDate={text.unknownDate}
-              boundary={
-                !waitingForReplies && !deletedRoot
-                  ? {
-                      index: liveRows.length,
-                      node: (
-                        <ThreadEdge
-                          key="reply-window-boundary"
-                          reader={reader}
-                          direction="down"
-                          edge={state.down}
-                          online={online && !waitingForMark}
-                          locale={locale}
-                          gap={outgoing.afterGap.length > 0}
-                        />
-                      ),
-                    }
-                  : undefined
-              }
+              boundaries={boundaries}
             >
               {renderReply}
             </TimelineDays>
@@ -2032,6 +2043,10 @@ function ThreadEdge({
     edge.status === "restricted" ||
     (pendingTail !== undefined && edge.status !== "error")
   )
+    return null;
+  // An initial read around an available post can have two requests.
+  // Only an actual gap needs an inline progress indicator.
+  if (!gap && edge.status === "loading" && edge.initial && !edge.retrying)
     return null;
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move

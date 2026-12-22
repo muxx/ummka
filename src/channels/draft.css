@@ -241,6 +241,15 @@
     content: "";
   }
 }
+@media (max-width: 740px) {
+  .draft-wrap {
+    padding-inline: 8px;
+    padding-block-end: 6px;
+  }
+  .draft-send-row {
+    padding-block-start: 2px;
+  }
+}
 .draft-submit-error {
   color: var(--text);
   font-size: 0.85rem;

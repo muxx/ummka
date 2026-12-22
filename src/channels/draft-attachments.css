@@ -365,16 +365,6 @@ button.draft-attachment__name:hover span,
     padding: 0 0 16px 16px;
   }
 }
-@media (max-width: 740px) {
-  .draft-wrap:has(.draft-attach, .draft-attachments, .draft-attachment-hold) {
-    padding-inline: 8px;
-    padding-block-end: 6px;
-  }
-  .draft-box:has(.draft-attach, .draft-attachments, .draft-attachment-hold)
-    .draft-send-row {
-    padding-block-start: 2px;
-  }
-}
 @media (max-height: 255px) {
   .draft-wrap:has(.draft-attachments) {
     padding-bottom: 0;

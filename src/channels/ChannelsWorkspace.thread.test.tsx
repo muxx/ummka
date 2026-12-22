@@ -497,7 +497,7 @@ test.each(["before", "at"] as const)(
   },
 );
 
-test("keeps the Saved reminder while the return bar moves to the thread", async () => {
+test("keeps the Saved reminder and return bar in the reserved thread pane", async () => {
   const account = mount(true);
   await screen.findByText(root.message);
   let resume!: () => void;
@@ -533,7 +533,7 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   });
   const back = { name: "Back to saved messages in team “Summer”" };
   const initial = await screen.findByRole("button", back);
-  expect(initial.closest(".channels-conversation")).not.toBeNull();
+  expect(initial.closest(".channels-thread")).not.toBeNull();
   fireEvent.keyDown(window, {
     code: "KeyG",
     metaKey: usesMacOSOverlay,
@@ -543,8 +543,7 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   const reminder = await screen.findByText(copy);
   await act(async () => resume());
   const thread = await screen.findByRole("complementary", { name: "Thread" });
-  expect(within(thread).getByRole("button", back)).not.toBe(initial);
-  expect(initial.isConnected).toBe(false);
+  expect(within(thread).getByRole("button", back)).toBe(initial);
   expect(screen.getByText(copy)).toBe(reminder);
 
   const panes = thread.closest(".channels-panes");
@@ -1404,7 +1403,9 @@ test("a missing root keeps the reply editor closed and a later history limit ove
   if (!row) throw new Error("Missing channel reply");
   fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
   const pane = await screen.findByRole("complementary", { name: "Thread" });
-  await within(pane).findByText(reply.message);
+  await waitFor(() => expect(connection.readThreadPage).toHaveBeenCalled());
+  expect(within(pane).getAllByText("Loading messages…")).toHaveLength(1);
+  expect(within(pane).queryByText(reply.message)).toBeNull();
   expect(within(pane).queryByRole("textbox")).toBeNull();
   await act(async () =>
     limit({ kind: "inaccessible", firstInaccessiblePostTime: 200 }),
