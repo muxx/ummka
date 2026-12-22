@@ -3618,7 +3618,7 @@ export function ChannelsWorkspace({
       : null,
     collectionList:
       collections.view && !position ? () => collections.close() : null,
-    thread: activeThread ? closeThread : null,
+    thread: activeThread || pendingReply ? closeThread : null,
     openDrawer:
       isAndroid &&
       compact &&

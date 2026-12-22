@@ -8163,9 +8163,14 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
-test.each([390, 1400])(
-  "a cold reply skips the restored conversation and reserves its pane during the channel read at %i px",
-  async (width) => {
+test.each([
+  [390, false],
+  [1400, false],
+  [390, true],
+  [1400, true],
+] as const)(
+  "a cold reply skips the restored conversation and reserves its pane during the channel read at %i px (Back %s)",
+  async (width, back) => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
       function (this: Element) {
         return this.classList.contains("workspace-window") ? width : 0;
@@ -8199,6 +8204,15 @@ test.each([390, 1400])(
         .filter((node) => node.textContent === "Loading messages…"),
     ).toHaveLength(1);
     expect(acks).toEqual([]);
+    if (back) {
+      pressBack();
+      expect(pane.isConnected).toBe(false);
+      await act(async () => history.resolve());
+      expect(
+        screen.queryByRole("complementary", { name: "Thread" }),
+      ).toBeNull();
+      return;
+    }
     await act(async () => history.resolve());
     await waitFor(() =>
       expect(acks).toEqual([
