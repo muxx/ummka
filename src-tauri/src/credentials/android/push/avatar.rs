@@ -92,12 +92,17 @@ impl Lookup {
             "G" | "O" | "P" => None,
             _ => return None,
         };
-        // A missing image must not make a verified DM lose its Android sound settings.
-        let image = timeout_at(deadline, self.get("GetProfileImage", &sender, 512 * 1024))
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        // A props replacement on 10.10 can erase the webhook marker before
+        // delivery. Keep a verified DM's sound settings even without a photo.
+        let image = if post.create_at > 0 && post.create_at == post.update_at {
+            timeout_at(deadline, self.get("GetProfileImage", &sender, 512 * 1024))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Some(Portrait::Profile {
             direct_channel,
             image,

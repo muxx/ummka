@@ -59,6 +59,8 @@ export async function checkPostWebhookOrigin(
   );
   assert.ok(attached?.id);
   const signed = await posts.getPost({ postId: attached.id });
+  assert.ok(signed.createAt && signed.createAt > 0);
+  assert.equal(signed.updateAt, signed.createAt);
   assert.equal(signed.type, "slack_attachment");
   assert.equal(marker(signed.props), "true");
   assert.equal(marker(hookPost.props), "true");
@@ -145,6 +147,10 @@ export async function checkPostWebhookOrigin(
   assert.ok(replaced.updateAt > hookPost.updateAt);
   // The older server honors the map replacement. The newer server
   // restores the verified integration identity for a regular edit.
+  const delayed = await posts.getPost({ postId: webhookId });
+  assert.ok(
+    delayed.createAt && delayed.updateAt && delayed.updateAt > delayed.createAt,
+  );
   const flagAfterReplacement = version === "12.1.0";
   assert.equal(
     marker(replaced.props),

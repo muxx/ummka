@@ -220,6 +220,7 @@ export async function startFixture(
       const open = "o".repeat(26);
       const closed = "c".repeat(26);
       const botPosts = [closed, group];
+      const edited = "e".repeat(26);
       const hooks = ["w".repeat(26), "h".repeat(26)];
       const mismatched = "m".repeat(26);
       const json = (body: object) =>
@@ -238,11 +239,12 @@ export async function startFixture(
           response.writeHead(403).end();
           return;
         }
-        const channel = hooks.includes(id)
-          ? open
-          : [open, closed, group].includes(id)
-            ? id
-            : dm;
+        const channel =
+          id === edited || hooks.includes(id)
+            ? open
+            : [open, closed, group].includes(id)
+              ? id
+              : dm;
         const post = portraitPost(
           id,
           channel,
@@ -261,7 +263,12 @@ export async function startFixture(
           post.type = "me";
           post.props = { attachment: "a".repeat(300 * 1024) };
         }
-        json(id === open ? { ...post, root_id: "a".repeat(26) } : post);
+        json({
+          ...post,
+          create_at: 100,
+          update_at: id === edited ? 200 : 100,
+          root_id: id === open ? "a".repeat(26) : "",
+        });
       } else if (
         route === "channels/" + open ||
         route === "channels/" + closed
@@ -288,7 +295,7 @@ export async function startFixture(
           "Unrelated DM must not fetch artwork",
         );
         assert.ok(
-          !hooks.includes(portraitPostId),
+          !hooks.includes(portraitPostId) && portraitPostId !== edited,
           "Never fetch a webhook owner's photo",
         );
         const sender = botPosts.includes(portraitPostId) ? bot : author;

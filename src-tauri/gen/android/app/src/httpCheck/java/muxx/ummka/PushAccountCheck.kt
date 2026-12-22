@@ -193,6 +193,18 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
             sessions.pushCards(south, message)
             waitFor(0)
         }
+        // The server lost the original webhook properties after dispatch.
+        val edited = "e".repeat(26)
+        app.presentPush(payload(south, edited) + mapOf(
+            "preview_title" to "releases", "preview_body" to "Builds: Original preview"
+        ))
+        waitFor(1)
+        val editedCard = messages().single().notification
+        check(editedCard.getLargeIcon() == null && editedCard.shortcutId == null)
+        check(editedCard.extras.getCharSequence(Notification.EXTRA_TITLE).toString() == "releases")
+        check(editedCard.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString() == "Builds: Original preview")
+        sessions.pushCards(south, edited)
+        waitFor(0)
         stage("push-normal-priority")
         val normal = "f".repeat(26)
         val broadcast = Intent("com.google.android.c2dm.intent.RECEIVE")
