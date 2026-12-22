@@ -3,10 +3,9 @@ import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-type Account = Pick<
-  Awaited<ReturnType<typeof openAccountRestConnection>>,
-  "setThreadFollowing" | "readThreadPage"
->;
+type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type Account = Pick<Connection, "setThreadFollowing" | "readThreadPage"> &
+  Partial<Pick<Connection, "lifetime">>;
 type Reader = Pick<
   ReturnType<typeof openThreadReplyWindow>,
   "getSnapshot" | "subscribe" | "unavailable" | "rememberFollowing"
@@ -17,6 +16,23 @@ type State = {
   phase: "pending" | "ready" | "saving" | "checking" | "refused" | "unknown";
 };
 
+type SubscriptionOperation = {
+  state?: State;
+  observe?: () => void;
+  listeners: Set<() => void>;
+};
+const accountOperations = new WeakMap<
+  object,
+  Map<string, SubscriptionOperation>
+>();
+
+export function observeThreadFollowWrite(account: Account, rootId: string) {
+  accountOperations
+    .get(account.lifetime ?? account)
+    ?.get(rootId)
+    ?.observe?.();
+}
+
 /** A followed list row already supplies the initial membership. */
 export function openThreadFollowControl(
   account: Account,
@@ -26,6 +42,14 @@ export function openThreadFollowControl(
   source: Reader | Pick<Reader, "unavailable">,
   confirmed: (id: string, following: boolean) => void,
 ) {
+  const key = account.lifetime ?? account;
+  const operations =
+    accountOperations.get(key) ?? new Map<string, SubscriptionOperation>();
+  accountOperations.set(key, operations);
+  const operation: SubscriptionOperation = operations.get(rootId) ?? {
+    listeners: new Set(),
+  };
+  operations.set(rootId, operation);
   const reader = "getSnapshot" in source ? source : undefined;
   let state: State = reader
     ? { phase: "pending" }
@@ -36,9 +60,14 @@ export function openThreadFollowControl(
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const listeners = new Set<() => void>();
+  function notify() {
+    for (const listener of operation.listeners) listener();
+  }
   function publish(next: State) {
     state = next;
-    for (const listener of listeners) listener();
+    if (running && (next.phase === "checking" || next.phase === "saving"))
+      operation.state = next;
+    notify();
   }
   function observe() {
     const page = reader?.getSnapshot();
@@ -90,12 +119,20 @@ export function openThreadFollowControl(
   }
 
   async function execute(wanted?: boolean): Promise<void> {
-    if (signal.aborted || running) return;
+    if (
+      signal.aborted ||
+      operation.observe ||
+      (wanted !== undefined && operation.state?.phase === "unknown")
+    )
+      return;
     observingPage = false;
     running = true;
+    operation.observe = () => {
+      readAfter = true;
+    };
     // A parked window cannot retain the previous value across an uncertain action.
     reader?.rememberFollowing(undefined);
-    const attempted = wanted ?? state.wanted;
+    const attempted = wanted ?? operation.state?.wanted ?? state.wanted;
     publish({
       value: state.value,
       phase: wanted === undefined ? "checking" : "saving",
@@ -155,6 +192,12 @@ export function openThreadFollowControl(
       confirmed(rootId, following);
     } finally {
       running = false;
+      operation.observe = undefined;
+      operation.state =
+        attempted !== undefined && (signal.aborted || state.phase === "unknown")
+          ? { phase: "unknown", wanted: attempted }
+          : undefined;
+      notify();
       if (readAfter && !signal.aborted) {
         readAfter = false;
         await execute();
@@ -194,11 +237,13 @@ export function openThreadFollowControl(
       if (running || atSend !== state) refresh();
       else applyMembership(true);
     },
-    getSnapshot: () => state,
+    getSnapshot: () => operation.state ?? state,
     subscribe(listener: () => void) {
       listeners.add(listener);
+      operation.listeners.add(listener);
       return () => {
         listeners.delete(listener);
+        operation.listeners.delete(listener);
       };
     },
     toggle() {
@@ -210,11 +255,15 @@ export function openThreadFollowControl(
         return Promise.resolve();
       return execute(!state.value);
     },
-    check: () => (state.phase === "pending" ? Promise.resolve() : execute()),
+    check: () =>
+      (operation.state ?? state).phase === "pending"
+        ? Promise.resolve()
+        : execute(),
     acceptedReply: refresh,
     close() {
       lifetime.abort();
       unsubscribe?.();
+      for (const listener of listeners) operation.listeners.delete(listener);
       listeners.clear();
     },
   };

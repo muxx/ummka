@@ -144,6 +144,72 @@ test("a confirmed refusal keeps the previous value for an explicit retry", async
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
 });
 
+test("the header and a remounted list row share the same pending write", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValue(page(true));
+  await account.reader.open();
+  let release!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const openRow = (team = teamId) =>
+    openThreadFollowControl(
+      account,
+      team,
+      channelId,
+      rootId,
+      { unavailable: vi.fn() },
+      account.confirmed,
+    );
+  const write = openRow().toggle();
+  const remounted = openRow("p".repeat(26));
+  expect(account.control.getSnapshot()).toMatchObject({
+    phase: "saving",
+    wanted: false,
+  });
+  expect(remounted.getSnapshot()).toMatchObject({ phase: "saving" });
+  await account.control.toggle();
+  await remounted.toggle();
+  release();
+  await write;
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+});
+
+test("closing the header leaves a read-only check for the same inbox row", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValue(page(true));
+  await account.reader.open();
+  let release!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const write = account.control.toggle();
+  account.control.close();
+  release();
+  await write;
+  const row = openThreadFollowControl(
+    account,
+    teamId,
+    channelId,
+    rootId,
+    { unavailable: vi.fn() },
+    account.confirmed,
+  );
+  expect(row.getSnapshot()).toEqual({ phase: "unknown", wanted: false });
+  await row.toggle();
+  account.readThreadPage.mockResolvedValueOnce(page(false));
+  await row.check();
+  expect(row.getSnapshot()).toEqual({ phase: "ready", value: false });
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+});
+
 test.each([
   [401, "unauthorized"],
   [403, "forbidden"],

@@ -251,14 +251,12 @@ export function ThreadActions({
     );
   }
   async function unfollow() {
-    if (!openFollowing || unavailableUnfollow || !available()) return;
+    if (!following || unavailableUnfollow || !available()) return;
     closeMenu();
-    const control = following ?? openFollowing(rootId, channelId);
-    if (!following) setFollowing(control);
-    if (checking) await control.check();
-    else await control.toggle();
+    if (checking) await following.check();
+    else await following.toggle();
     if (!available()) return;
-    const result = control.getSnapshot();
+    const result = following.getSnapshot();
     if (result.phase === "ready" && result.value === false)
       report(text.unfollowed, "success");
     else if (result.phase === "unknown") report(text.unfollowUnknown);
@@ -369,7 +367,11 @@ export function ThreadActions({
         aria-expanded={menu}
         aria-controls={menu ? id : undefined}
         onKeyDown={guardButtonActivation}
-        onClick={() => setMenu(true)}
+        onClick={() => {
+          if (openFollowing && !following)
+            setFollowing(openFollowing(rootId, channelId));
+          setMenu(true);
+        }}
       >
         <svg
           width="18"
