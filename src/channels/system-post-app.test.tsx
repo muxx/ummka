@@ -934,6 +934,10 @@ for (const surface of ["channel", "thread"] as const) {
                       : top;
               if (!gesture.includes("before reveal")) fireEvent.scroll(pane);
               top = 600;
+              // Force a layout restore between the native focus reveal and
+              // the first placement frame, even when React batches updates.
+              if (gesture === "swipe" || gesture === "focus inline link")
+                fireEvent(document, new Event("visibilitychange"));
               if (gesture.startsWith("Ctrl+")) {
                 fireEvent.keyDown(active, {
                   ctrlKey: true,

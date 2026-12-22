@@ -2697,6 +2697,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       top: pane.scrollTop,
       atEnd: atThreadEnd(pane),
     };
+    // Focus can reveal the row before the first placement frame. That
+    // transient offset is not a reading anchor if input cancels placement.
+    if (this.openingLink && this.centering.pending) return place;
     const linked = this.openingLink && this.postRow(pane, this.openingLink);
     if (linked) {
       const box = linked.getBoundingClientRect();
