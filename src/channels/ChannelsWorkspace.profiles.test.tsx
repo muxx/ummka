@@ -1827,6 +1827,89 @@ test("the card can confirm a punctuated name before the event reader starts", as
   expect(owners().get("vera.")?.omitted).toBe(false);
 });
 
+test.each(["!", "."])(
+  "a settled mention card renews its confirmation when the queue changes (%s)",
+  async (suffix) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: `Ask @vera${suffix}` },
+    });
+    const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
+    if (!reader || !audience) throw Error("Missing observer");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera") ? [vera] : [],
+    );
+    const latest = deferred<typeof vera>();
+    account.refreshVisiblePerson
+      .mockResolvedValueOnce(vera)
+      .mockReturnValueOnce(latest.promise);
+    fireEvent.click(await screen.findByRole("button", { name: "@Vera North" }));
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    const action = () => card.getByRole("button", { name: "Send message" });
+    await waitFor(() =>
+      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
+    );
+    await card.findByText("Vera North");
+    expect(action().hasAttribute("aria-disabled")).toBe(false);
+    await act(async () =>
+      audience({
+        kind: "policyChanged",
+        policyGeneration: 1,
+        freshQueue: true,
+      }),
+    );
+    expect(card.queryByText("Vera North")).toBeNull();
+    expect(action().getAttribute("aria-disabled")).toBe("true");
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+    await act(async () => latest.resolve(vera));
+    await card.findByText("Vera North");
+    expect(action().hasAttribute("aria-disabled")).toBe(false);
+  },
+);
+
+test.each(["vera", "vera."])(
+  "a later refusal of %s blocks an in-flight ID response",
+  async (name) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: "Ask @vera." },
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera") ? [vera] : [],
+    );
+    const exact = deferred<typeof vera>();
+    account.refreshVisiblePerson.mockReturnValueOnce(exact.promise);
+    fireEvent.click(await screen.findByRole("button", { name: "@Vera North" }));
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    await waitFor(() =>
+      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
+    );
+    const authors = accountProfilesFor(account.lifetime);
+    act(() => authors.rememberMention(name, authors.nextMentionOrder()));
+    expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+    expect(card.queryByText("Vera North")).toBeNull();
+    await act(async () => exact.resolve(vera));
+    await card.findByText("Profile unavailable");
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  },
+);
+
 test.each([true, false])(
   "a replacement queue keeps a plain mention pending until a new ID response (fresh at click %s)",
   async (fresh) => {

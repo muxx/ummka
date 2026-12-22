@@ -31,8 +31,11 @@ export function observeVisiblePerson(
   let status: Snapshot["status"] = "loading";
   let state: Snapshot = { status, value: null };
   let running = false;
+  let readyGap: number | undefined;
   const mayShowCached = () =>
-    !confirmation || confirmation.cachedThrough === authors.mentionGap();
+    !confirmation ||
+    (confirmation.cachedThrough === authors.mentionGap() &&
+      confirmation.stillCurrent?.() !== false);
 
   function publish(next = status) {
     status = next;
@@ -107,7 +110,10 @@ export function observeVisiblePerson(
         if (confirmation && exact?.username !== confirmation.username) {
           if (exact) authors.retireMention(confirmation.username, id);
           publish("forbidden");
-        } else publish("ready");
+        } else {
+          readyGap = gap;
+          publish("ready");
+        }
         return;
       }
     } catch (error) {
@@ -132,7 +138,15 @@ export function observeVisiblePerson(
     authors.pin(owner, [id]);
     const unsubscribe = authors.subscribe(() => {
       if (authors.isClosed()) lifetime.abort();
-      else if (!signal.aborted) publish();
+      else if (!signal.aborted) {
+        if (
+          confirmation &&
+          state.status === "ready" &&
+          readyGap !== authors.mentionGap()
+        ) {
+          void retry(true);
+        } else publish();
+      }
     });
     signal.addEventListener(
       "abort",

@@ -182,7 +182,12 @@ export function createWarmAuthorProfiles() {
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
     verified?: boolean;
-    check?: { at: number; order: number; id: string | null };
+    check?: {
+      at: number;
+      order: number;
+      id: string | null;
+      ownership?: bigint;
+    };
   };
   const mentionOwners = new Map<string, Binding>();
   let observingMentions = false;
@@ -194,10 +199,11 @@ export function createWarmAuthorProfiles() {
     previous: Binding["check"],
     order: number,
     id: string | null,
+    ownership?: bigint,
   ) {
     return previous && previous.order >= order
       ? previous
-      : { at: Date.now(), order, id };
+      : { at: Date.now(), order, id, ownership };
   }
   function freshMention(name: string) {
     const check = mentionOwners.get(name)?.check;
@@ -209,7 +215,10 @@ export function createWarmAuthorProfiles() {
     lastGap = ++observationOrder;
     changed();
   }
-  function acceptsOmission(name: string, omission: Binding["omission"]) {
+  function acceptsOmission(
+    name: string,
+    omission: { order: number; ownership?: bigint } | undefined,
+  ) {
     const binding = mentionOwners.get(name);
     return Boolean(
       binding &&
@@ -765,12 +774,22 @@ export function createWarmAuthorProfiles() {
     acceptsOmission,
     mentionGap: () => lastGap,
     markMentionGap,
+    mentionConflicts(name: string, id: string) {
+      const owner = mentionOwners.get(name);
+      return Boolean(
+        owner?.refused ||
+          owner?.ambiguous ||
+          (owner?.id && owner.id !== id) ||
+          (owner?.matchedId && owner.matchedId !== id),
+      );
+    },
     needsMentionConfirmation(name: string, id: string | null) {
       const owner = mentionOwners.get(name);
       return (
         (owner?.id ?? null) !== id ||
         owner?.check?.id !== id ||
         owner.check.order <= lastGap ||
+        (id === null && !acceptsOmission(name, owner.check)) ||
         !freshMention(name)
       );
     },
@@ -1040,7 +1059,8 @@ export function createWarmAuthorProfiles() {
             }
             if (order < binding.order || order < (binding.omission?.order ?? 0))
               continue;
-            binding.check = mentionCheck(binding.check, order, id);
+            const ownership = id === null ? omissionRevision(name) : undefined;
+            binding.check = mentionCheck(binding.check, order, id, ownership);
             if (id !== null) {
               binding.order = order;
               binding.matchedId = id;
@@ -1049,7 +1069,6 @@ export function createWarmAuthorProfiles() {
                 added = true;
               }
             } else {
-              const ownership = omissionRevision(name);
               if (observingMentions && ownership !== undefined) {
                 binding.omission = { order, ownership };
                 added = true;

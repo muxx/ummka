@@ -232,6 +232,13 @@
   background: var(--accent-tint);
   border-radius: 4px;
 }
+/* Saved and interactive names must break at the same place. */
+.published-post .published-mention[data-kind="person"],
+.system-event__text .published-mention[data-kind="person"] {
+  display: inline-block;
+  max-width: 100%;
+  text-align: center;
+}
 .published-post button.published-mention,
 .system-event__text button.published-mention {
   border: 0;

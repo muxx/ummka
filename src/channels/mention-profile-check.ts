@@ -66,7 +66,9 @@ export function mentionConfirmation(
     !longer.some(needsCheck) && !authors.needsMentionConfirmation(username, id)
       ? authors.mentionGap()
       : undefined;
-  if (!longer.length) return { username, cachedThrough };
+  const sameOwner = () => !authors.mentionConflicts(username, id);
+  if (!longer.length)
+    return { username, cachedThrough, stillCurrent: sameOwner };
   const owners = authors.selectMentionOwners(new Set(longer));
   // A signed negative result can authorize this visit before the live
   // reader starts. Other panes still need the account's shared evidence.
@@ -76,7 +78,7 @@ export function mentionConfirmation(
     (cachedThrough === authors.mentionGap() ||
       owners().get(name)?.omitted ||
       authors.acceptsOmission(name, local.get(name)));
-  const stillCurrent = () => longer.every(eligible);
+  const stillCurrent = () => sameOwner() && longer.every(eligible);
   return {
     username,
     cachedThrough,
@@ -103,7 +105,7 @@ export function mentionConfirmation(
                 !read.observeMentionLookup(
                   batch,
                   read.order,
-                  (name) => before.get(name)?.ownershipRevision,
+                  (name) => before.get(name)?.ownershipRevision ?? 0n,
                 )
               )
                 return;
