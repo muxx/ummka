@@ -263,7 +263,7 @@ export function ThreadActions({
     else if (checkingFollow) {
       if (result.value === true) report(text.followConfirmed, "success");
       else report(text.followFailed);
-    } else if (result.value !== false) report(text.unfollowFailed);
+    } else if (result.phase === "refused") report(text.unfollowFailed);
   }
   async function run() {
     if (

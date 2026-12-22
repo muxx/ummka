@@ -152,10 +152,12 @@ export function openThreadFollowControl(
       return;
     observingPage = false;
     running = true;
+    let observedWrite = false;
     let conflictingEvent = false;
     let checkSuperseded = false;
     operation.observe = (following) => {
       if (operation.state?.phase === "saving") {
+        observedWrite = true;
         if (following !== wanted) conflictingEvent = true;
       } else checkSuperseded = true;
     };
@@ -242,11 +244,13 @@ export function openThreadFollowControl(
         else if (failure?.kind === "refused") {
           reader?.rememberFollowing(state.value);
           publish({ value: state.value, phase: "refused", wanted });
-        } else
+        } else {
           publish({
             phase: "unknown",
             ...(attempted !== undefined && { wanted: attempted }),
           });
+          if (requested !== undefined && observedWrite) readAfter = true;
+        }
         return;
       }
     } finally {
@@ -267,7 +271,7 @@ export function openThreadFollowControl(
 
   function refresh() {
     if (signal.aborted) return;
-    if (running) readAfter = true;
+    if (running && operation.state?.phase === "saving") readAfter = true;
     else if (operation.observe) operation.observe();
     else void execute();
   }

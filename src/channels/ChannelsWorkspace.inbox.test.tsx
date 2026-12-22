@@ -247,6 +247,53 @@ test.skipIf(isMobile).each([true, false])(
   },
 );
 
+test.skipIf(isMobile)(
+  "the header check reports a menu unfollow that did not take effect",
+  async () => {
+    const account = mount(true);
+    const source = unreadInbox(account);
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: {
+        ...source,
+        rootId: "",
+        messageSource: undefined,
+        isFollowing: true,
+      },
+    });
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByRole("button", { name: "Follow thread", pressed: true });
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Unfollow thread" }),
+    );
+    fireEvent.click(
+      await pane.findByRole("button", { name: "Check subscription" }),
+    );
+
+    await screen.findByText("Couldn’t unfollow this thread.");
+    await pane.findByRole("button", { name: "Follow thread", pressed: true });
+    expect(row.isConnected).toBe(true);
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  },
+);
+
 test("the active inbox receives a direct thread's acknowledged unfollow", async () => {
   const account = mount(true);
   inboxRow(account, true);

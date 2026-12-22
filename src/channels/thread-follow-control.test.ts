@@ -297,8 +297,14 @@ test.each([true, false])(
 test.each<{
   outcome: string;
   settle: () => ReturnType<Account["readThreadPage"]>;
+  reply?: boolean;
 }>([
   { outcome: "value", settle: () => Promise.resolve(page(false)) },
+  {
+    outcome: "older value after a reply",
+    settle: () => Promise.resolve(page(false)),
+    reply: true,
+  },
   {
     outcome: "transport error",
     settle: () => Promise.reject(new TypeError("Disconnected")),
@@ -314,7 +320,7 @@ test.each<{
   },
 ])(
   "a newer follow supersedes a pending menu check returning $outcome",
-  async ({ settle }) => {
+  async ({ settle, reply }) => {
     const account = setup();
     const confirmedInInbox = vi.fn();
     const stop = subscribeThreadFollowing(account, confirmedInInbox);
@@ -341,8 +347,9 @@ test.each<{
             releaseSecond = resolve;
           }),
       );
-    const checking = row.check();
-    expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
+    const checking = reply ? account.control.check() : row.check();
+    if (reply) account.control.acceptedReply();
+    else expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
     releaseFirst();
     await vi.waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(2),
@@ -362,6 +369,30 @@ test.each<{
     stop();
   },
 );
+
+test("the bell checks an uncertain unfollow after seeing its matching event", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  account.readThreadPage.mockClear().mockResolvedValueOnce(page(false));
+  let loseResponse!: (reason: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        loseResponse = reject;
+      }),
+  );
+  const unfollow = account.control.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  loseResponse(new TypeError("Disconnected"));
+  await unfollow;
+  expect(account.readThreadPage).toHaveBeenCalledOnce();
+  expect(account.confirmed).toHaveBeenCalledExactlyOnceWith(rootId, false);
+  expect(account.control.getSnapshot()).toEqual({
+    value: false,
+    phase: "ready",
+  });
+});
 
 test("a reply confirmed by the header queues a read on the pending inbox unfollow", async () => {
   const account = setup();

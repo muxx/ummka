@@ -3226,14 +3226,23 @@ export function ChannelsWorkspace({
     () =>
       subscribeThreadFollowing(connection, (id, following, menuUnfollow) => {
         confirmFollowing(id, following);
-        if (menuUnfollow && !following)
-          reportFeedback(inboxText.unfollowed, {
-            announcementOnly: true,
-            tone: "success",
-            route: threadListFeedbackRoute,
-          });
+        if (menuUnfollow)
+          reportFeedback(
+            following ? inboxText.unfollowFailed : inboxText.unfollowed,
+            {
+              announcementOnly: !following,
+              tone: following ? "error" : "success",
+              route: threadListFeedbackRoute,
+            },
+          );
       }),
-    [connection, confirmFollowing, reportFeedback, inboxText.unfollowed],
+    [
+      connection,
+      confirmFollowing,
+      reportFeedback,
+      inboxText.unfollowFailed,
+      inboxText.unfollowed,
+    ],
   );
   const actions = usePostActionScope(
     presentationScope,
