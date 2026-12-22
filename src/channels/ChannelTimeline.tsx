@@ -704,6 +704,9 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const pane = this.pane.current;
     if (previous.channelId !== this.props.channelId) {
+      // The pane is reused. A pending native scroll belongs to the old
+      // channel and must not suppress the new visit's unread position.
+      if (pane) observeTimelineOffset(pane);
       this.readingPlace = undefined;
     }
     if (previous.viewport !== this.props.viewport) {

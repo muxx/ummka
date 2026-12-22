@@ -3481,10 +3481,11 @@ test.each(["older", "newer"] as const)(
   },
 );
 
-test.each(["delivered", "pending", "none"] as const)(
+test.each(["delivered", "pending", "previous channel", "none"] as const)(
   "a late unread marker respects reader movement (%s)",
   (movement) => {
     const scrolled = movement !== "none";
+    const switched = movement === "previous channel";
     const unread = createLiveUnread();
     const older = post("read", 1),
       first = post("unread", 2);
@@ -3492,6 +3493,7 @@ test.each(["delivered", "pending", "none"] as const)(
     const show = (initialUnreadId: string | null) => (
       <ChannelTimeline
         {...base}
+        channelId={switched && !initialUnreadId ? "previous" : base.channelId}
         page={initial}
         unread={unread}
         initialUnreadId={initialUnreadId}
@@ -3526,7 +3528,7 @@ test.each(["delivered", "pending", "none"] as const)(
     }
     view.rerender(show(first.id));
     expect(pane.querySelector("[data-live-unread]")).toBeTruthy();
-    expect(pane.scrollTop).toBe(scrolled ? 230 : 732);
+    expect(pane.scrollTop).toBe(scrolled && !switched ? 230 : 732);
   },
 );
 
