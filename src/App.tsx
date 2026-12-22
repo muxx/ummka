@@ -122,6 +122,7 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
   useEffect(() => () => displayLanguages.close(), [displayLanguages]);
   const [entry, setEntry] = useState<{
     attempt: number;
+    recheckingStartup?: boolean;
     signedIn?: SignedInPresentation;
   }>({ attempt: 0 });
   const reopen = useCallback(
@@ -132,19 +133,23 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
     },
     [accountVerifications],
   );
-  const recheckPrepared = useCallback(() => {
-    setEntry((current) =>
-      current === entry
-        ? {
-            attempt: current.attempt + 1,
-            signedIn: current.signedIn && {
-              ...current.signedIn,
-              restored: undefined,
-            },
-          }
-        : current,
-    );
-  }, [entry]);
+  const recheckPrepared = useCallback(
+    (starting: boolean) => {
+      setEntry((current) =>
+        current === entry
+          ? {
+              attempt: current.attempt + 1,
+              recheckingStartup: starting,
+              signedIn: current.signedIn && {
+                ...current.signedIn,
+                restored: undefined,
+              },
+            }
+          : current,
+      );
+    },
+    [entry],
+  );
   const inbox = useSystemPermalink(language, reopen);
   return (
     <DesktopStatus notifications={notifications} language={language}>
@@ -157,6 +162,7 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
           onDisplayLanguageChanged={setAccountLanguage}
           reopen={reopen}
           recheckPrepared={recheckPrepared}
+          recheckingStartup={entry.recheckingStartup}
           inbox={inbox}
           signedIn={entry.signedIn}
           threadReads={threadReads}
@@ -214,6 +220,7 @@ function EntryRoute({
   onDisplayLanguageChanged,
   reopen,
   recheckPrepared,
+  recheckingStartup,
   inbox,
   signedIn,
   threadReads,
@@ -225,7 +232,8 @@ function EntryRoute({
   language: EntryLanguage;
   onDisplayLanguageChanged: (locale: EntryLanguage | undefined) => void;
   reopen: (signedIn?: SignedInPresentation) => void;
-  recheckPrepared: () => void;
+  recheckPrepared: (starting: boolean) => void;
+  recheckingStartup?: boolean;
   inbox: ReturnType<typeof useSystemPermalink>;
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
@@ -235,7 +243,7 @@ function EntryRoute({
   const [requestAtStart] = useState(inbox.request);
   // An account recheck can remount this route after the system inbox
   // is ready, with the original cold request still awaiting verification.
-  const [starting] = useState(!inbox.ready || !!requestAtStart);
+  const [starting] = useState(!inbox.ready || recheckingStartup === true);
   const [preparingServer, setPreparingServer] = useState<string | null>();
   const [prepared, setPrepared] = useState<{
     launch: Launch | ReturnType<typeof deviceStorageIssue>;
@@ -320,7 +328,7 @@ function EntryRoute({
         anotherInstallation ||
         differentSavedUser
       ) {
-        recheckPrepared();
+        recheckPrepared(starting);
         return;
       }
     }
@@ -332,6 +340,7 @@ function EntryRoute({
     preparingServer,
     recheckPrepared,
     requestAtStart,
+    starting,
   ]);
   const launch = prepared?.routed ? prepared.launch : "reading";
   useEffect(() => {
