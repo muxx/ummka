@@ -1,4 +1,4 @@
-//! Best-effort DM decoration on the Firebase worker. Never use a URL from a
+//! Best-effort sender artwork on the Firebase worker. Never use a URL from a
 //! notification or a post, or pass the account credential through JNI.
 use super::{Account, CredentialStore, NativeHttp, SessionToken, Store, owner};
 use crate::{
@@ -22,6 +22,14 @@ struct Lookup {
     token: SessionToken,
 }
 
+enum Portrait {
+    Webhook,
+    Profile {
+        direct_channel: Option<String>,
+        image: Vec<u8>,
+    },
+}
+
 impl Lookup {
     async fn get(&self, operation: &str, id: &str, limit: usize) -> Option<Vec<u8>> {
         let mut request = portrait_request(self.account.installation(), operation, id)?;
@@ -33,8 +41,11 @@ impl Lookup {
         limited_body(&mut response, limit).await
     }
 
-    async fn direct_message(&self, id: &str) -> Option<(String, String)> {
-        let bytes = self.get("GetPost", id, MAX_POST_BYTES).await?;
+    async fn portrait(&self, id: &str, budget: Duration) -> Option<Portrait> {
+        let deadline = Instant::now() + budget;
+        let bytes = timeout_at(deadline, self.get("GetPost", id, MAX_POST_BYTES))
+            .await
+            .ok()??;
         let post: PortraitPost = serde_json::from_slice(&bytes).ok()?;
         let props = post.props.as_object()?;
         let sender = post.user_id;
@@ -43,43 +54,57 @@ impl Lookup {
         if post.id != id
             || post.delete_at != 0
             || !matches!(post.r#type.as_str(), "" | "me")
-            || sender == me
             || !is_mattermost_id(&sender)
             || !is_mattermost_id(&channel)
-            || ["from_webhook", "override_icon_url", "override_username"]
-                .iter()
-                .any(|key| props.contains_key(*key))
         {
             return None;
         }
-        let bytes = self.get("GetChannel", &channel, 128 * 1024).await?;
-        let dm: PortraitChannel = serde_json::from_slice(&bytes).ok()?;
-        if dm.id != channel
-            || dm.r#type != "D"
-            || dm.delete_at != 0
-            || (dm.name != format!("{me}__{sender}") && dm.name != format!("{sender}__{me}"))
+        // An integration may post as the recipient. Never use its owner's profile.
+        if props.get("from_webhook").and_then(|v| v.as_str()) == Some("true") {
+            return Some(Portrait::Webhook);
+        }
+        if sender == me
+            || [
+                "from_webhook",
+                "override_icon_url",
+                "override_icon_emoji",
+                "override_username",
+            ]
+            .iter()
+            .any(|key| props.contains_key(*key))
         {
             return None;
         }
-        Some((channel, sender))
-    }
-
-    async fn portrait(&self, post: &str, budget: Duration) -> Option<(String, Vec<u8>)> {
-        let deadline = Instant::now() + budget;
-        let (channel, sender) = timeout_at(deadline, self.direct_message(post))
+        let bytes = timeout_at(deadline, self.get("GetChannel", &channel, 128 * 1024))
             .await
             .ok()??;
+        let chat: PortraitChannel = serde_json::from_slice(&bytes).ok()?;
+        if chat.id != channel || chat.delete_at != 0 {
+            return None;
+        }
+        let direct_channel = match chat.r#type.as_str() {
+            "D" if chat.name == format!("{me}__{sender}")
+                || chat.name == format!("{sender}__{me}") =>
+            {
+                Some(channel)
+            }
+            "G" | "O" | "P" => None,
+            _ => return None,
+        };
         // A missing image must not make a verified DM lose its Android sound settings.
         let image = timeout_at(deadline, self.get("GetProfileImage", &sender, 512 * 1024))
             .await
             .ok()
             .flatten()
             .unwrap_or_default();
-        Some((channel, image))
+        Some(Portrait::Profile {
+            direct_channel,
+            image,
+        })
     }
 }
 
-fn lookup(registration: &str, post: &str, budget: Duration) -> Option<(String, Vec<u8>)> {
+fn lookup(registration: &str, post: &str, budget: Duration) -> Option<Portrait> {
     if !is_mattermost_id(post) {
         return None;
     }
@@ -110,17 +135,28 @@ pub fn portrait<'local>(
         let id = registration.try_to_string(env)?;
         let post = post.try_to_string(env)?;
         let budget = Duration::from_millis(budget_ms.clamp(0, 3000) as u64);
-        let Some((channel, bytes)) = lookup(&id, &post, budget) else {
+        let Some(portrait) = lookup(&id, &post, budget) else {
             return Ok::<_, jni::errors::Error>(std::ptr::null_mut());
         };
-        let channel = env.new_string(channel)?;
+        let (direct, bytes, webhook) = match portrait {
+            Portrait::Webhook => (None, vec![], true),
+            Portrait::Profile {
+                direct_channel,
+                image,
+            } => (direct_channel, image, false),
+        };
+        let channel = match direct {
+            Some(id) => JObject::from(env.new_string(id)?),
+            None => JObject::null(),
+        };
         let image = env.byte_array_from_slice(&bytes)?;
         env.new_object(
             jni_str!("muxx/ummka/PushPortrait"),
-            jni_sig!((JString, [byte]) -> void),
+            jni_sig!((JString, [byte], boolean) -> void),
             &[
-                JValue::Object(channel.as_ref()),
+                JValue::Object(&channel),
                 JValue::Object(image.as_ref()),
+                JValue::Bool(webhook),
             ],
         )
         .map(|object| object.into_raw())

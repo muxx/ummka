@@ -216,6 +216,9 @@ export async function startFixture(
       const author = "v".repeat(26);
       const dm = "j".repeat(26);
       const group = "g".repeat(26);
+      const open = "o".repeat(26);
+      const closed = "c".repeat(26);
+      const hook = "w".repeat(26);
       const mismatched = "m".repeat(26);
       const json = (body: object) =>
         response
@@ -233,13 +236,26 @@ export async function startFixture(
           response.writeHead(403).end();
           return;
         }
-        const post = portraitPost(id, id === group ? group : dm, author);
-        if (id === "w".repeat(26)) post.props = { from_webhook: "true" };
+        const channel =
+          id === hook ? open : [open, closed, group].includes(id) ? id : dm;
+        const post = portraitPost(id, channel, author);
+        if (id === hook)
+          post.props = {
+            from_webhook: "true",
+            override_icon_url: "https://ignored.invalid/icon",
+          };
+        if (id === "u".repeat(26)) post.props = { from_webhook: true };
         if (id === "t".repeat(26)) {
           post.type = "me";
           post.props = { attachment: "a".repeat(300 * 1024) };
         }
-        json(post);
+        json(id === open ? { ...post, root_id: "a".repeat(26) } : post);
+      } else if (
+        route === "channels/" + open ||
+        route === "channels/" + closed
+      ) {
+        const id = route.slice(9);
+        json(portraitChannel(id, "releases", id === open ? "O" : "P"));
       } else if (route === "channels/" + dm || route === "channels/" + group) {
         const id = route.slice(9);
         json(
@@ -258,6 +274,11 @@ export async function startFixture(
           portraitPostId,
           mismatched,
           "Unrelated DM must not fetch artwork",
+        );
+        assert.notEqual(
+          portraitPostId,
+          hook,
+          "Never fetch a webhook owner's photo",
         );
         assert.equal(route, "users/" + author + "/image");
         // Hold the response until the client cancels its bounded read.
