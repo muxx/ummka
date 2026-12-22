@@ -1857,7 +1857,11 @@ function ThreadContent({
             )
           )}
           {state.earlier && state.earlier.up.status !== "end" && (
-            <PageEdge surface="history" description={text.up} />
+            <PageEdge
+              surface="history"
+              description={text.up}
+              announce={false}
+            />
           )}
           {!state.earlier && earlierEdge}
           {outgoing.localNotice}

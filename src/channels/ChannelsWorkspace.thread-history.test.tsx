@@ -2642,6 +2642,12 @@ test("an earlier fragment with its own local continuation preserves the root and
   expect(start.querySelector("button")).toBeTruthy();
   const gap = within(feed).getByText("Earlier replies haven’t been loaded.");
   expect(
+    within(feed)
+      .getAllByRole("status")
+      .map((node) => node.textContent)
+      .filter(Boolean),
+  ).toEqual(["Loading messages…"]);
+  expect(
     gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
