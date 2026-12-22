@@ -82,6 +82,9 @@ export function createTimelineScrollInput(
     onScroll(pane, target, delta);
   }
   return {
+    get touching() {
+      return !!touchPoint;
+    },
     resetTouch() {
       touchPoint = undefined;
     },
@@ -105,6 +108,12 @@ export function createTimelineScrollInput(
             delta: deltaY,
             pixelWheel: event.deltaMode === 0,
           });
+      },
+      onTouchEndCapture() {
+        touchPoint = undefined;
+      },
+      onTouchCancelCapture() {
+        touchPoint = undefined;
       },
       onTouchStartCapture({ touches }: TouchEvent<HTMLElement>) {
         const finger = touches[0];

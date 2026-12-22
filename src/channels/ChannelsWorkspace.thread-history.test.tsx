@@ -1,3 +1,4 @@
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   type Connection,
   deferred,
@@ -2132,6 +2133,7 @@ async function openLinkedReply(
     short?: boolean;
     earlierCommitted?: boolean;
     shortAppend?: boolean;
+    largePage?: boolean;
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2158,6 +2160,15 @@ async function openLinkedReply(
     createAt: 150,
     updateAt: 150,
   };
+  const olderRows = options.largePage
+    ? Array.from({ length: 116 }, (_, index) => ({
+        ...earlier,
+        id: String(index + 1).padStart(26, "e"),
+        message: index === 0 ? earlier.message : `Entry ${index}`,
+        createAt: earlier.createAt,
+        updateAt: earlier.updateAt,
+      }))
+    : [earlier];
   const older =
     options.more === "up"
       ? { id: earlier.id, createAt: earlier.createAt }
@@ -2188,7 +2199,7 @@ async function openLinkedReply(
     kind: "ready",
     root: post,
     replies: [
-      ...(up ? [earlier] : []),
+      ...(up ? olderRows : []),
       incoming,
       ...((continuation && down) || live ? [later] : []),
     ].map((r) => ({
@@ -2212,7 +2223,7 @@ async function openLinkedReply(
       ...page,
       root: { ...root, message: post.message, isFollowing: true },
       replies:
-        direction === "up" ? [earlier] : continuation || live ? [later] : [],
+        direction === "up" ? olderRows : continuation || live ? [later] : [],
       next: direction === "up" ? older : continuation,
     };
   });
@@ -2230,7 +2241,7 @@ async function openLinkedReply(
     !options.short && feed.textContent?.includes(earlier.message);
   let top = 0;
   Object.defineProperties(feed, {
-    clientHeight: { value: 300 },
+    clientHeight: { value: options.largePage ? 640 : 300 },
     scrollTop: {
       get: () => top,
       set: (value: number) => {
@@ -2242,21 +2253,28 @@ async function openLinkedReply(
     },
     scrollHeight: {
       get: () =>
-        expanded()
-          ? 1200
-          : !options.shortAppend &&
-              feed.textContent?.includes(later.message) &&
-              live
-            ? 550
-            : 300,
+        options.largePage
+          ? expanded()
+            ? 9740
+            : 720
+          : expanded()
+            ? 1200
+            : !options.shortAppend &&
+                feed.textContent?.includes(later.message) &&
+                live
+              ? 550
+              : 300,
     },
   });
-  feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+  feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, feed.clientHeight);
   row.getBoundingClientRect = () =>
-    new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
+    options.largePage
+      ? new DOMRect(0, (expanded() ? 9540 : 520) - feed.scrollTop, 400, 190)
+      : new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
   const start = feed.querySelector<HTMLElement>(".thread-root [data-post-id]");
   if (!start) throw Error("Missing opening root");
-  start.getBoundingClientRect = () => new DOMRect(0, -feed.scrollTop, 400, 70);
+  start.getBoundingClientRect = () =>
+    new DOMRect(0, -feed.scrollTop, 400, options.largePage ? 405 : 70);
 
   return {
     feed,
@@ -2491,5 +2509,38 @@ test.runIf(isMobile)(
     await waitFor(() => expect(document.activeElement === control).toBe(true));
     expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
     await settle("down");
+  },
+);
+
+test.each(["before scroll", "after scroll", "wheel", "key", "touch"] as const)(
+  "a notification in a thread with 117 replies preserves the reader's choice (%s)",
+  async (mode) => {
+    const { feed, row, settle } = await openLinkedReply({ largePage: true });
+    setTimelineScrollTop(feed, 80);
+    const tick = () =>
+      act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    await tick();
+    await settle("down");
+    await tick();
+    expect(row.getBoundingClientRect().top).toBe(440);
+    if (mode === "wheel") fireEvent.wheel(feed, { deltaY: -8 });
+    if (mode === "key") fireEvent.keyDown(feed, { key: "ArrowUp" });
+    if (mode === "touch") {
+      fireEvent.touchStart(feed, { touches: [{ clientX: 0, clientY: 10 }] });
+      fireEvent.touchMove(feed, { touches: [{ clientX: 0, clientY: 18 }] });
+    }
+    feed.scrollTop = 72;
+    if (mode !== "before scroll") fireEvent.scroll(feed);
+    await settle("up");
+    await tick();
+    expect(feed.querySelectorAll(".thread-reply [data-post-id]")).toHaveLength(
+      117,
+    );
+    expect(row.isConnected).toBe(true);
+    if (mode === "before scroll" || mode === "after scroll")
+      expect(row.getBoundingClientRect().top).toBe(440);
+    else expect(feed.scrollTop).toBe(72);
   },
 );

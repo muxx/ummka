@@ -2228,7 +2228,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       this.restorePlace(
         pane,
         place,
-        place.atEnd && this.props.state.down.status === "end",
+        place.atEnd &&
+          !this.openingLink &&
+          this.props.state.down.status === "end",
       );
     this.rememberPlace();
     this.observeUnread();
@@ -2264,6 +2266,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private userNavigated = false;
   private markUserScroll = () => {
     this.centering.cancel();
+    if (this.openingLink) {
+      this.readingPlace = undefined;
+      this.lastCorrection = undefined;
+    }
     this.userNavigated = true;
     this.jumping?.abort();
     this.positionOpeningReply = false;
@@ -2309,7 +2315,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       );
       this.placeUnread();
     } else {
-      this.centerOpeningReply(true);
+      this.centerOpeningReply();
       this.placeOpeningEnd();
       this.placeUnread();
     }
@@ -2434,36 +2440,43 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
 
-  private centerOpeningReply(focus: boolean) {
+  private centerOpeningReply() {
     const pane = this.pane.current;
     if (!pane || !this.props.focusedId) return;
     const row = this.postRow(pane, this.props.focusedId);
-    if (row && (focus || document.activeElement === row)) {
-      if (focus) {
-        this.clearArrival?.();
-        row.focus({ preventScroll: true });
-      }
-      this.centering.schedule(pane, row, () => {
-        if (!focus && document.activeElement !== row) return;
-        observeTimelineOffset(pane);
-        this.lastCorrection = undefined;
-        positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
-        this.rememberPlace();
-        this.observeUnread();
-      });
-      if (focus) {
-        this.lastArrival = this.props.arrivalRequest;
-        this.clearArrival = showPostArrival(row);
-      }
-    }
+    if (!row) return;
+    this.clearArrival?.();
+    row.focus({ preventScroll: true });
+    this.centering.schedule(pane, row, () => {
+      observeTimelineOffset(pane);
+      this.lastCorrection = undefined;
+      positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
+      this.rememberPlace();
+      this.observeUnread();
+    });
+    this.lastArrival = this.props.arrivalRequest;
+    this.clearArrival = showPostArrival(row);
   }
-  private pageSettled(previous: FeedProps) {
-    const { state } = this.props;
+
+  // While a linked reply opens, focus and layout can move the native scroll
+  // offset without a gesture. Wheel, touch, keys and scrollbar presses release
+  // the link directly, even before the browser delivers the scroll event.
+  private get openingLink() {
+    return this.positionOpeningReply && this.props.focusedId;
+  }
+
+  private awaitingContext({ up, down } = this.props.state) {
     return (
-      (previous.state.up.status === "loading" &&
-        state.up.status !== "loading") ||
-      (previous.state.down.status === "loading" &&
-        state.down.status !== "loading")
+      !!this.openingLink &&
+      (up.status === "loading" || down.status === "loading")
+    );
+  }
+
+  private holdsOpeningPlace(state = this.props.state) {
+    return (
+      this.awaitingContext(state) &&
+      !this.scrollInput.touching &&
+      this.readingPlace?.id === this.props.focusedId
     );
   }
 
@@ -2478,6 +2491,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       Boolean(edge) ||
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
+      previous.state,
     );
     if (!place || !pane) return null;
     const append =
@@ -2525,14 +2539,20 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         focusOwner.getAttribute("data-post-id") !== focusedId;
       const row = explicitFocus
         ? focusOwner.closest<HTMLElement>("[data-post-id]")
-        : !followsReply && this.pageSettled(previous)
+        : !followsReply
           ? this.postRow(pane, focusedId)
           : null;
       if (row?.dataset.postId) {
         const bounds = pane.getBoundingClientRect();
         const box = row.getBoundingClientRect();
         const offset = box.top - threadReplyEntranceY(row) - bounds.top;
-        if (offset < bounds.height && offset + box.height > 0)
+        if (
+          !explicitFocus &&
+          place.id === focusedId &&
+          place.offset !== undefined
+        )
+          openingAnchor = { id: focusedId, offset: place.offset };
+        else if (offset < bounds.height && offset + box.height > 0)
           openingAnchor = { id: row.dataset.postId, offset };
       }
     }
@@ -2558,23 +2578,28 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
-  private savedPlaceAtOffset(pane: HTMLElement) {
+  private savedPlaceAtOffset(pane: HTMLElement, state = this.props.state) {
     const movement = pendingTimelineMovement(pane);
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
     // The browser may have applied the reader's scroll before dispatching its event.
     // Focus can reveal the row before the scheduled center. Explicit input
     // cancels centering first, so that movement still belongs to the reader.
-    if (movement && !samePosition && !this.centering.pending)
+    if (movement && !samePosition && !this.centering.pending) {
+      if (this.holdsOpeningPlace(state)) return this.readingPlace;
       this.markUserScroll();
+    }
     return samePosition ? this.readingPlace : undefined;
   }
 
-  private currentPlace(preserveFirstReply = false): FeedPlace | null {
+  private currentPlace(
+    preserveFirstReply = false,
+    state = this.props.state,
+  ): FeedPlace | null {
     const pane = this.pane.current;
     if (!pane) return null;
     if (this.readingPlace && !isReadingVisible(pane)) return this.readingPlace;
-    const saved = this.savedPlaceAtOffset(pane);
+    const saved = this.savedPlaceAtOffset(pane, state);
     if (!saved) return this.capturePlace(preserveFirstReply);
     if (
       preserveFirstReply &&
@@ -2595,6 +2620,13 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       top: pane.scrollTop,
       atEnd: atThreadEnd(pane),
     };
+    const linked = this.openingLink && this.postRow(pane, this.openingLink);
+    if (linked) {
+      const box = linked.getBoundingClientRect();
+      const offset = box.top - threadReplyEntranceY(linked) - bounds.top;
+      if (offset < bounds.height && offset + box.height > 0)
+        return { ...place, id: linked.dataset.postId, offset };
+    }
     const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
     if (root) {
       const rootBounds = root.getBoundingClientRect();
@@ -2789,21 +2821,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       this.lastArrival !== this.props.arrivalRequest
     ) {
       this.positionOpeningReply = true;
-      this.centerOpeningReply(true);
+      this.centerOpeningReply();
     }
     this.placeOpeningEnd();
     this.placeUnread();
     this.placeAcceptedReply();
-    if (this.positionOpeningReply && this.pageSettled(previous)) {
-      if (!followsReply) this.centerOpeningReply(false);
-      if (
-        this.props.focusedId &&
-        state.up.status !== "loading" &&
-        state.down.status !== "loading"
-      )
-        this.positionOpeningReply = false;
-    }
     this.rememberPlace();
+    if (this.awaitingContext(previous.state) && !this.awaitingContext())
+      this.positionOpeningReply = false;
     this.observeUnread();
     if (document.activeElement === document.body) {
       // A page can remove a focused root or supersede a failed edge.
@@ -2865,7 +2890,12 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         <section
           ref={this.pane}
           onPointerDown={(event) => {
-            if (startsTimelineDrag(event, this.centering.pending))
+            if (
+              startsTimelineDrag(
+                event,
+                this.centering.pending || this.awaitingContext(),
+              )
+            )
               this.markUserScroll();
           }}
           {...this.scrollInput.handlers}
@@ -2881,6 +2911,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               return;
             }
             if (movement && !this.centering.pending) {
+              if (this.holdsOpeningPlace()) {
+                this.restoreLayout(undefined, this.readingPlace);
+                return;
+              }
               this.markUserScroll();
               if (this.props.onEnd && !this.isReadingAtEnd())
                 this.props.onEnd(undefined);
