@@ -106,7 +106,7 @@ import { checkMobileFilePolicy } from "./mobile-file-policy.ts";
 import { checkNamedRoutes } from "./named-channel.ts";
 import { checkOwnChannelJoinRequests } from "./own-channel-join-request.ts";
 import { checkOwnProfileFields } from "./own-profile-fields.ts";
-import { checkPortrait } from "./portrait.ts";
+import { checkPortrait, portraitChannel } from "./portrait.ts";
 import { checkPostAcknowledgementRefusals } from "./post-acknowledgements.ts";
 import { checkPostAttributionPriority } from "./post-attribution-priority.ts";
 import {
@@ -1592,10 +1592,15 @@ await checkPortrait(
   user.id,
   dmPost.id,
   dm.id,
-  group,
+  [
+    portraitChannel(group.id, group.name, "G"),
+    portraitChannel(channelId, "town-square", "O"),
+    portraitChannel(closed.id, closed.name, "P"),
+  ],
+  bot.user_id,
 );
 console.log(
-  `Mattermost ${version} verified Android portrait fields, group exclusion and denied DM access.`,
+  `Mattermost ${version} verified Android portrait fields in all channel types, bot photos and denied DM access.`,
 );
 await checkDirectConversationLink(
   groupReader,
