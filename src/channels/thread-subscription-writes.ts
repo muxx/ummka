@@ -1,4 +1,15 @@
-type Observation = { following?: boolean };
+type Observation = {
+  following?: boolean;
+  sawUnfollow?: boolean;
+  laterFollow?: boolean;
+};
+type Removal = {
+  teamId: string;
+  lastReplyAt?: number;
+  observedMissing: boolean;
+  sawUnfollow: boolean;
+  laterFollow: boolean;
+};
 
 type Operation = (
   check: boolean,
@@ -19,7 +30,7 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
       retry?: Operation;
     }
   >();
-  const unfollowed = new Map<string, { observedMissing: boolean }>();
+  const unfollowed = new Map<string, Removal>();
   const listeners = new Set<() => void>();
   const confirmations = new Set<Confirmation>();
   const publish = () => {
@@ -64,8 +75,20 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
     },
     observe(id: string, following: boolean) {
       const entry = writes.get(id);
-      if (entry) entry.observation = { following };
-      if (following) unfollowed.delete(id);
+      if (entry) {
+        const sawUnfollow = !following || entry.observation.sawUnfollow;
+        entry.observation = {
+          following,
+          sawUnfollow,
+          laterFollow: following && sawUnfollow,
+        };
+      }
+      const removal = unfollowed.get(id);
+      if (!removal) return true;
+      if (!following) removal.sawUnfollow = true;
+      removal.laterFollow = following && removal.sawUnfollow;
+      // The WebSocket event alone has no version to compare with the DELETE.
+      return !following;
     },
     hiddenCheckState(visible: ReadonlySet<string>) {
       const checks = [...writes].filter(
@@ -86,35 +109,51 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
         ),
       );
     },
-    startList() {
-      const receipts = new Map(unfollowed);
-      const previouslyMissing = new Set(
+    startList(teamId: string) {
+      const receipts = new Map(
+        [...unfollowed].filter(([, receipt]) => receipt.teamId === teamId),
+      );
+      const restorable = new Set(
         [...receipts]
-          .filter(([, receipt]) => receipt.observedMissing)
+          .filter(
+            ([, receipt]) => receipt.observedMissing || receipt.laterFollow,
+          )
           .map(([id]) => id),
       );
       const seen = new Set<string>();
+      let oldest = Infinity;
       return {
-        observe(id: string) {
+        observe(id: string, lastReplyAt: number) {
           seen.add(id);
+          oldest = Math.min(oldest, lastReplyAt);
           const current = unfollowed.get(id);
-          if (
-            current &&
-            current === receipts.get(id) &&
-            previouslyMissing.has(id)
-          )
+          if (current && current === receipts.get(id) && restorable.has(id))
             unfollowed.delete(id);
         },
-        complete() {
+        complete(hasContinuation: boolean) {
           for (const [id, receipt] of receipts) {
-            if (!seen.has(id) && unfollowed.get(id) === receipt)
+            if (
+              unfollowed.get(id) === receipt &&
+              !seen.has(id) &&
+              (!hasContinuation ||
+                (receipt.lastReplyAt !== undefined &&
+                  oldest < receipt.lastReplyAt))
+            )
               receipt.observedMissing = true;
           }
         },
       };
     },
-    hasObservedRemoval(id: string) {
-      return unfollowed.get(id)?.observedMissing ?? true;
+    rememberBoundary(id: string, teamId: string, lastReplyAt: number) {
+      const receipt = unfollowed.get(id);
+      if (receipt?.teamId === teamId) receipt.lastReplyAt = lastReplyAt;
+    },
+    reconcileHeader(id: string, following: boolean) {
+      const receipt = unfollowed.get(id);
+      if (!following || !receipt) return following;
+      if (!receipt.laterFollow && !receipt.observedMissing) return false;
+      unfollowed.delete(id);
+      return true;
     },
     isUnfollowing: (id: string) => !!writes.get(id)?.retry,
     isUnfollowed: (id: string) => unfollowed.has(id),
@@ -133,10 +172,16 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
         confirmations.delete(listener);
       };
     },
-    async confirm(id: string, following: boolean) {
+    async confirm(id: string, following: boolean, teamId: string) {
       if (lifetime?.aborted) return;
       if (following) unfollowed.delete(id);
-      else unfollowed.set(id, { observedMissing: false });
+      else
+        unfollowed.set(id, {
+          teamId,
+          observedMissing: false,
+          sawUnfollow: writes.get(id)?.observation.sawUnfollow ?? false,
+          laterFollow: false,
+        });
       await Promise.all(
         [...confirmations].map((listener) => listener(id, following)),
       );

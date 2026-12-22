@@ -228,7 +228,14 @@ test("the unfollow stays pending when another tab remounts the row", async () =>
 
 test
   .skipIf(isMobile)
-  .each(["confirmed", "lost", "refollowed", "echoed", "header retry"] as const)(
+  .each([
+    "confirmed",
+    "lost",
+    "refollowed",
+    "echoed",
+    "header retry",
+    "ordered refollow",
+  ] as const)(
   "a list unfollow with a %s response preserves the open pane and reflects signed membership",
   async (outcome) => {
     const { account, target } = liveWorkspace();
@@ -271,7 +278,11 @@ test
     expect(bell.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(bell);
     expect(account.setThreadFollowing).toHaveBeenCalledOnce();
-    if (outcome === "refollowed" || outcome === "echoed") {
+    if (
+      outcome === "refollowed" ||
+      outcome === "echoed" ||
+      outcome === "ordered refollow"
+    ) {
       const owner = target();
       if (outcome === "echoed") {
         account.readFollowedThreads.mockResolvedValue({
@@ -279,13 +290,26 @@ test
           nextBefore: null,
         });
       }
+      if (outcome === "ordered refollow") {
+        await act(() =>
+          owner.apply(
+            {
+              kind: "followedThreadsChanged",
+              change: "following",
+              threadId: source.id,
+              following: false,
+            },
+            owner.signal,
+          ),
+        );
+      }
       await act(() =>
         owner.apply(
           {
             kind: "followedThreadsChanged",
             change: "following",
             threadId: source.id,
-            following: outcome === "refollowed",
+            following: outcome !== "echoed",
           },
           owner.signal,
         ),
@@ -363,6 +387,35 @@ test
       await act(() => owner.apply({ kind: "reconcile" }, owner.signal));
       expect(bell.getAttribute("aria-pressed")).toBe("false");
       expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+      account.setThreadFollowing.mockRejectedValueOnce(
+        new TypeError("Follow response lost"),
+      );
+      fireEvent.click(bell);
+      const verifyFollow = await pane.findByRole("button", {
+        name: "Check subscription",
+      });
+      fireEvent.click(verifyFollow);
+      await pane.findByRole("button", { name: "Follow thread", pressed: true });
+      expect(account.setThreadFollowing).toHaveBeenCalledTimes(2);
+      expect(account.setThreadFollowing.mock.calls[1]?.[2]).toBe(true);
+    }
+    if (outcome === "confirmed") {
+      const owner = target();
+      await act(() =>
+        owner.apply(
+          {
+            kind: "followedThreadsChanged",
+            change: "following",
+            threadId: source.id,
+            following: true,
+          },
+          owner.signal,
+        ),
+      );
+      expect(bell.getAttribute("aria-pressed")).toBe("false");
+      expect(
+        screen.queryByRole("button", { name: /Review this build/ }),
+      ).toBeNull();
     }
   },
 );
@@ -550,6 +603,42 @@ test.each(["replica lag", "verification failed"] as const)(
   },
 );
 
+test("another team's empty list cannot retire a confirmed removal", async () => {
+  const account = mount(true);
+  const source = inboxRow(account);
+  async function threads() {
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  }
+  await threads();
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(
+    within(row.closest("li") as HTMLElement).getByRole("button", {
+      name: "Discussion actions",
+    }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" }),
+  );
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  const otherTeam = "n".repeat(26);
+  account.readFollowedThreads.mockImplementation(async ({ teamId }) => ({
+    items: teamId === otherTeam ? [] : [inboxItem(source)],
+    nextBefore: null,
+  }));
+  await act(async () => account.setDirectoryScope({ teamId: otherTeam }));
+  await threads();
+  await screen.findByText("No followed threads yet.");
+  await act(async () => account.setDirectoryScope({ teamId: team.id }));
+  await threads();
+  await screen.findByText("No followed threads yet.");
+  expect(
+    screen.queryByRole("button", { name: /Review this build/ }),
+  ).toBeNull();
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+});
+
 test("the unfollowed row and unread count reconcile when the replica catches up and the user re-follows while offline", async () => {
   const account = mount(true);
   const source = inboxRow(account);
@@ -575,13 +664,25 @@ test("the unfollowed row and unread count reconcile when the replica catches up 
   expect(screen.getByRole("tab", { name: /^Unread/ }).textContent).toBe(
     "Unread",
   );
+  const older = {
+    ...inboxItem({ ...localRoot(), message: "Earlier followed discussion" }),
+    lastReplyAt: source.createAt - 1,
+  };
   account.readFollowedThreads.mockResolvedValue({
-    items: [],
-    nextBefore: null,
+    items: [older],
+    nextBefore: older.id,
   });
+  account.readFollowedThreadTotals.mockClear();
+  await waitFor(
+    () => expect(account.readFollowedThreadTotals).toHaveBeenCalled(),
+    { timeout: 3500 },
+  );
+  expect(screen.getByRole("tab", { name: /^Unread/ }).textContent).toBe(
+    "Unread",
+  );
   account.readFollowedThreadTotals.mockResolvedValue({
-    total: 0,
-    totalUnreadThreads: 0,
+    total: 2,
+    totalUnreadThreads: 2,
     totalUnreadMentions: 0,
     totalUnreadUrgentMentions: 0,
   });
@@ -592,10 +693,15 @@ test("the unfollowed row and unread count reconcile when the replica catches up 
   expect(
     screen.queryByRole("button", { name: /Review this build/ }),
   ).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: /^Unread/ }).textContent).toBe(
+      "Unread1",
+    ),
+  );
   await act(async () => account.setOnline(false));
   account.readFollowedThreads.mockResolvedValue({
-    items: [inboxItem(source)],
-    nextBefore: null,
+    items: [inboxItem(source), older],
+    nextBefore: older.id,
   });
   await act(async () => account.setOnline(true));
   expect(

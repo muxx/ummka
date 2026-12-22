@@ -208,14 +208,15 @@ export function useWorkspaceEventTarget({
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
         ) {
-          threadSubscriptionWrites(connection).observe(
+          const accept = threadSubscriptionWrites(connection).observe(
             notice.threadId,
             notice.following,
           );
-          eventThread.current?.following?.confirmMembership(
-            notice.threadId,
-            notice.following,
-          );
+          if (accept)
+            eventThread.current?.following?.confirmMembership(
+              notice.threadId,
+              notice.following,
+            );
         }
         if (
           notice.kind === "postActivity" &&

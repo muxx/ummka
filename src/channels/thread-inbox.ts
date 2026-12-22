@@ -361,6 +361,19 @@ export function openThreadInbox(
       }
     }
     if (!boundaries.size && !gainedUnread && !unfollowTotals) return counts;
+    const listedUnread = new Set<string>();
+    if (unfollowTotals) {
+      for (const filter of tabs) {
+        for (const row of pages[filter].rows ?? []) {
+          if (
+            row.unreadReplies > 0 &&
+            !boundaries.has(row.id) &&
+            !subscriptions?.isUnfollowed(row.id)
+          )
+            listedUnread.add(row.id);
+        }
+      }
+    }
     return {
       ...counts,
       value: {
@@ -373,6 +386,7 @@ export function openThreadInbox(
         }),
         totalUnreadThreads: Math.max(
           visibleUnread,
+          Math.min(listedUnread.size, counts.value.totalUnreadThreads),
           Math.min(
             counts.value.totalUnreadThreads + gainedUnread - read,
             unfollowTotals ? unfollowTotals.threads + gainedUnread : Infinity,
@@ -831,9 +845,6 @@ export function openThreadInbox(
   function refreshTotals() {
     return run("totals", async (signal) => {
       const receipt = unfollowTotals;
-      const settledList =
-        receipt &&
-        [...receipt.roots].every((id) => subscriptions?.hasObservedRemoval(id));
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
@@ -849,7 +860,6 @@ export function openThreadInbox(
           if (
             (value.totalUnreadThreads <= receipt.threads &&
               value.totalUnreadMentions <= receipt.mentions) ||
-            (receipt.retried && settledList) ||
             [...receipt.roots].every((id) => !subscriptions?.isUnfollowed(id))
           ) {
             unfollowTotals = undefined;
@@ -931,7 +941,7 @@ export function openThreadInbox(
           ? new Map(cursors[filter])
           : new Map<string, number>();
         const observed = new Map<string, Row>();
-        const subscriptionList = subscriptions?.startList();
+        const subscriptionList = subscriptions?.startList(teamId);
         // Mattermost applies Before to LastReplyAt before limiting the page.
         // A remote read can move an older unread row into a refreshed page.
         const earlierThan = earlier?.beforeTime;
@@ -951,7 +961,7 @@ export function openThreadInbox(
               if (signal.aborted) return;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
-                subscriptionList?.observe(row.id);
+                subscriptionList?.observe(row.id, row.lastReplyAt);
                 if (subscriptions?.isUnfollowed(row.id)) continue;
                 observed.set(row.id, row);
                 observeMembership(row, order);
@@ -980,8 +990,8 @@ export function openThreadInbox(
         // A ready page must be able to start its next read immediately, even
         // when totals publish while this request is settling.
         return () => {
-          if (filter === "followed" && !before && !nextBefore)
-            subscriptionList?.complete();
+          if (filter === "followed" && !before)
+            subscriptionList?.complete(!!nextBefore);
           const previous = (pages[filter].rows ?? []).filter(
             (row) => !subscriptions?.isUnfollowed(row.id),
           );
@@ -1627,6 +1637,7 @@ export function openThreadInbox(
       const row =
         pages.followed.rows?.find((row) => row.id === id) ??
         pages.unread.rows?.find((row) => row.id === id);
+      if (row) subscriptions?.rememberBoundary(id, teamId, row.lastReplyAt);
       const total = projectedTotals().value;
       if (
         subscriptions?.isUnfollowed(id) &&

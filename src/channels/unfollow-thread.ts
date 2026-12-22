@@ -106,11 +106,11 @@ export async function unfollowThread({
         notify(text.unfollowUnknown);
         return "check";
       }
-      if (verify && following) {
+      if (verify && following !== Boolean(observation().laterFollow)) {
         notify(text.unfollowUnknown);
         return "check";
       }
-      const refreshed = writes.confirm(rootId, following);
+      const refreshed = writes.confirm(rootId, following, teamId);
       if (!following) notify(text.unfollowed, "success");
       await refreshed;
     },

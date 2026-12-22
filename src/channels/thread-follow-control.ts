@@ -25,7 +25,7 @@ export function openThreadFollowControl(
   rootId: string,
   reader: Reader,
   confirmed: (id: string, following: boolean) => void,
-  isUnfollowed?: () => boolean,
+  reconcileFollowing?: (following: boolean) => boolean,
 ) {
   let state: State = { phase: "pending" };
   let observingPage = true;
@@ -56,7 +56,7 @@ export function openThreadFollowControl(
   const unsubscribe = reader.subscribe(observe);
   observe();
 
-  async function request(wanted?: boolean) {
+  async function request(wanted?: boolean, verifyFollow = false) {
     if (wanted !== undefined) {
       await account.setThreadFollowing(
         teamId,
@@ -83,7 +83,9 @@ export function openThreadFollowControl(
     }
     if (typeof page.root.isFollowing !== "boolean")
       throw new TypeError("Missing collapsed thread subscription.");
-    return page.root.isFollowing && !isUnfollowed?.();
+    return verifyFollow
+      ? page.root.isFollowing
+      : (reconcileFollowing?.(page.root.isFollowing) ?? page.root.isFollowing);
   }
 
   async function execute(wanted?: boolean): Promise<void> {
@@ -101,7 +103,7 @@ export function openThreadFollowControl(
     try {
       let following: boolean | undefined;
       try {
-        following = await request(wanted);
+        following = await request(wanted, attempted === true);
       } catch (error) {
         if (signal.aborted) return;
         // Read a write refusal before workspaceFailure releases the response body.
@@ -114,7 +116,7 @@ export function openThreadFollowControl(
         if (wanted !== undefined && issue === "forbidden") {
           try {
             // A write refusal can leave the thread readable. Verify the existing root.
-            const actual = await request();
+            const actual = await request(undefined, wanted);
             if (signal.aborted || actual === undefined) return;
             reader.rememberFollowing(actual);
             if (failure?.kind === "refused") {

@@ -538,7 +538,11 @@ export function ThreadPane(props: Props) {
         rootId,
         current,
         confirmFollowing,
-        () => threadSubscriptionWrites(connection).isUnfollowed(rootId),
+        (following) =>
+          threadSubscriptionWrites(connection).reconcileHeader(
+            rootId,
+            following,
+          ),
       );
       if (threadSubscriptionWrites(connection).isUnfollowed(rootId))
         control.confirmMembership(rootId, false);
