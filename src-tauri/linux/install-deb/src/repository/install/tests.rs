@@ -182,6 +182,22 @@ fn reads_the_specific_apt_error_after_verbose_output_and_before_the_summary() {
 }
 
 #[test]
+fn selects_only_the_planned_dependency() {
+    assert_eq!(
+        dependency_selector("libtest+1_2%3a1.2~rc-1_amd64.deb").unwrap(),
+        "libtest+1:amd64=2:1.2~rc-1"
+    );
+    for name in [
+        "ummka_1.0.10_amd64.deb",
+        "../file.deb",
+        "-o_1_all.deb",
+        "lib_1_*_all.deb",
+    ] {
+        assert!(dependency_selector(name).is_err());
+    }
+}
+
+#[test]
 fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
     let cmd = transaction(
         "repo.example.org",
@@ -200,6 +216,7 @@ fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
         "APT::Get::Force-Yes=false",
         "APT::Get::ReInstall=false",
         "APT::Update=false",
+        "APT::Get::AutomaticRemove=false",
         "APT::Get::Fix-Policy-Broken=false",
         "APT::Get::Fix-Broken=false",
         "Dir::Cache::archives=/var/tmp/private cache",
@@ -308,6 +325,9 @@ fn inside_offline_container() {
                 let mut bytes = fs::read(dep).unwrap();
                 bytes[0] ^= 1;
                 fs::write(dep, bytes).unwrap();
+            }
+            if stage == "installing" && mode == "alternate" {
+                fs::rename("/srv/test/alternate", "/srv/test/offline").unwrap();
             }
             if stage == "installing" && mode == "local" {
                 fs::rename("/srv/test/distro", "/srv/test/offline").unwrap();

@@ -89,6 +89,8 @@ fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
         "-o",
         "APT::Update=false",
         "-o",
+        "APT::Get::AutomaticRemove=false",
+        "-o",
         "APT::Get::Fix-Policy-Broken=false",
         "-o",
         "APT::Get::Fix-Broken=false",
@@ -205,38 +207,84 @@ const CHECK_ARCHIVE: &str = concat!(
     r#"{ echo 'Ummka: unexpected DEB' >&2; exit 1; }"#,
 );
 
-// APT validates file: archives in place during --download-only. Copy them
-// with APT's expected SHA256 so the offline pass never needs the mirror.
-fn stage_local(plan: &str, cache: &Path) -> Result<(), Failure> {
-    for line in plan.lines().filter_map(|line| line.strip_prefix("'file:")) {
-        let (path, fields) = line.rsplit_once("' ").ok_or(Failure::Dependencies)?;
+// APT names cached archives package_version_arch.deb and escapes epoch colons.
+fn dependency_selector(name: &str) -> Result<String, Failure> {
+    let invalid = Failure::Dependencies;
+    let mut fields = name.strip_suffix(".deb").ok_or(invalid)?.split('_');
+    let package = fields.next().ok_or(invalid)?;
+    let version = fields
+        .next()
+        .ok_or(invalid)?
+        .replace("%3a", ":")
+        .replace("%3A", ":");
+    let arch = fields.next().ok_or(invalid)?;
+    if fields.next().is_some()
+        || package == "ummka"
+        || !package.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !package
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+        || !version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"+.~-:".contains(&c))
+        || arch.is_empty()
+        || !arch.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err(invalid);
+    }
+    Ok(format!("{package}:{arch}={version}"))
+}
+
+// APT may use a file: mirror in place even when the plan named another
+// mirror. Ask APT to stage only missing dependencies from the same lists.
+fn stage_dependencies(plan: &str, cache: &Path, ummka: &str) -> Result<(), Failure> {
+    for line in plan.lines().filter(|l| l.starts_with('\'')) {
+        let (uri, fields) = line.rsplit_once("' ").ok_or(Failure::Dependencies)?;
+        if uri.strip_prefix('\'') == Some(ummka) {
+            continue;
+        }
         let mut fields = fields.split_whitespace();
         let name = fields
             .next()
             .filter(|s| !s.contains('/') && s.ends_with(".deb"))
             .ok_or(Failure::Dependencies)?;
+        let archive = cache.join(name);
+        if !archive.try_exists()? {
+            let partial = cache.join("partial");
+            let mut download = private_cache("/usr/bin/apt-get", &cache.join("lists"));
+            download
+                .current_dir(&partial)
+                .args([
+                    "-o",
+                    "APT::Update=false",
+                    "--no-allow-unauthenticated",
+                    "download",
+                    "--",
+                ])
+                .arg(dependency_selector(name)?);
+            run_apt(download, None).map_err(|reason| match reason {
+                Failure::Network | Failure::Missing => Failure::Dependencies,
+                other => other,
+            })?;
+            fs::rename(partial.join(name), &archive)?;
+        }
+        let metadata = fs::symlink_metadata(&archive)?;
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.uid() != 0
+            || metadata.mode() & 0o022 != 0
+        {
+            return Err(Failure::InvalidPackage);
+        }
         let hash = fields
             .nth(1)
-            .filter(|s| {
-                s.strip_prefix("SHA256:")
-                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()))
-            })
-            .ok_or(Failure::Dependencies)?;
-        // APT may have already fetched this dependency from another mirror.
-        let archive = cache.join(name);
-        if archive.try_exists()? {
-            let digest = output(system_command("/usr/bin/sha256sum").arg(&archive))?;
-            if digest.split_whitespace().next() != hash.strip_prefix("SHA256:") {
-                return Err(Failure::InvalidSignature);
-            }
-            continue;
+            .and_then(|s| s.strip_prefix("SHA256:"))
+            .ok_or(Failure::InvalidSignature)?;
+        let digest = output(system_command("/usr/bin/sha256sum").arg(&archive))?;
+        if digest.split_whitespace().next() != Some(hash) {
+            return Err(Failure::InvalidSignature);
         }
-        let mut copy = system_command("/usr/lib/apt/apt-helper");
-        copy.arg("download-file")
-            .arg(format!("copy:{path}"))
-            .arg(archive)
-            .arg(hash);
-        run_apt(copy, None)?;
     }
     Ok(())
 }
@@ -327,7 +375,7 @@ pub(crate) fn update(
     }
     #[cfg(test)]
     progress("staging");
-    stage_local(&plan, cache)?;
+    stage_dependencies(&plan, cache, uri.trim_matches('\''))?;
     let (_private, path) = protect(&package, cache, key)?;
     let archive = cache.join(format!("ummka_{next}_amd64.deb"));
     // Reuse the verified inode and the already acquired dependencies. Refuse a

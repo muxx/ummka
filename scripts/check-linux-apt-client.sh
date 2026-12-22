@@ -619,29 +619,45 @@ test "$(cat /usr/share/ummka/version)" = 1.0.10
 # Disconnect the signed local mirror after downloads but before dpkg.
 dpkg --purge ummka ummka-apt-dep >/dev/null
 dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
-sed -i 's|http://localhost:17829/distro|file:/srv/test/distro|' "$distro_file"
+ln -s distro 'local +repo'
+sed -i 's|http://localhost:17829/distro|file:/srv/test/local%20%2brepo|' "$distro_file"
 update
 UMMKA_APT_PROBE=local-changed probe
 test "$(cat /usr/share/ummka/version)" = 1.0.9
 test ! -f /usr/share/ummka-apt-dep/version
 cp /fixtures/distro/ummka-apt-dep-1.0.0.deb distro/
+# System cleanup must not run as part of the scoped upgrade.
+apt-mark auto ummka-unrelated >/dev/null
+echo 'APT::Get::AutomaticRemove "true";' >/etc/apt/apt.conf.d/99cleanup
+apt-get -s autoremove >/tmp/cleanup
+grep -q '^Remv ummka-unrelated ' /tmp/cleanup
 UMMKA_APT_PROBE=local probe
+test "$(cat /usr/share/ummka-unrelated/version)" = 1.0.0
+rm /etc/apt/apt.conf.d/99cleanup
 mv offline distro
 test "$(cat /usr/share/ummka/version)" = 1.0.10
 test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
 # APT can fall back to another mirror for the same authenticated dependency.
-dpkg --purge ummka ummka-apt-dep >/dev/null
-dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
 cp -r distro alternate
-echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] copy:/srv/test/alternate ./' >/etc/apt/sources.list.d/zz-alternate.list
-update
-mv "distro/$dep" /tmp/
-apt-get --print-uris -y install --only-upgrade ummka:amd64 >/tmp/plan
-grep -Fq "file:/srv/test/distro/./$dep" /tmp/plan
-UMMKA_APT_PROBE=alternate probe
-test "$(cat /usr/share/ummka/version)" = 1.0.10
-test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
-mv "/tmp/$dep" distro/
+for mirrors in file:copy copy:file file:file; do
+    dpkg --purge ummka ummka-apt-dep >/dev/null
+    dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+    echo "deb [signed-by=/etc/apt/keyrings/ummka.gpg] ${mirrors%:*}:/srv/test/distro ./" > "$distro_file"
+    echo "deb [signed-by=/etc/apt/keyrings/ummka.gpg] ${mirrors#*:}:/srv/test/alternate ./" >/etc/apt/sources.list.d/zz-alternate.list
+    update
+    mv "distro/$dep" /tmp/
+    apt-get --print-uris -y install --only-upgrade ummka:amd64 >/tmp/plan
+    grep -Fq "${mirrors%:*}:/srv/test/distro/./$dep" /tmp/plan
+    before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+    UMMKA_APT_PROBE=alternate probe
+    test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+    test "$(cat /usr/share/ummka/version)" = 1.0.10
+    test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+    mv "/tmp/$dep" distro/
+    mv offline alternate
+done
+# Restore the normal mirror for the remaining index checks.
+rm /etc/apt/sources.list.d/zz-alternate.list
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
 check apt
