@@ -33,6 +33,7 @@ import {
   general,
   inboxItem,
   liveReply,
+  localRoot,
   page,
   reply,
   root,
@@ -49,7 +50,7 @@ test.each(["Followed threads", "Unread"])(
   async (tab) => {
     const account = mount(true);
     const source = inboxRow(account);
-    const neighbor = { ...root, message: "Another inbox discussion" };
+    const neighbor = { ...localRoot(), message: "Another inbox discussion" };
     const following = deferred<void>();
     account.setThreadFollowing.mockReturnValue(following.promise);
     account.readFollowedThreads.mockResolvedValue({
@@ -107,7 +108,7 @@ test.each(["Followed threads", "Unread"])(
 
     account.readFollowedThreads.mockClear();
     const earlier = {
-      ...root,
+      ...localRoot(),
       id: "e".repeat(26),
       message: "Earlier discussion",
     };
