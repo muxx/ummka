@@ -24,6 +24,7 @@ import {
   watchReactionViewport,
 } from "./reaction-viewport.ts";
 import type { OpenThreadSession } from "./ThreadPane.tsx";
+import { observeThreadFollowWrite } from "./thread-follow-control.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -206,11 +207,19 @@ export function useWorkspaceEventTarget({
         if (
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
-        )
-          eventThread.current?.following?.confirmMembership(
-            notice.threadId,
-            notice.following,
-          );
+        ) {
+          if (
+            !observeThreadFollowWrite(
+              connection,
+              notice.threadId,
+              notice.following,
+            )
+          )
+            eventThread.current?.following?.confirmMembership(
+              notice.threadId,
+              notice.following,
+            );
+        }
         if (
           notice.kind === "postActivity" &&
           notice.post &&

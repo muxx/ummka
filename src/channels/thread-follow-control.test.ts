@@ -1,6 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { openThreadFollowControl } from "./thread-follow-control.ts";
+import {
+  observeThreadFollowWrite,
+  openThreadFollowControl,
+  subscribeThreadFollowing,
+} from "./thread-follow-control.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 
 type Account = Parameters<typeof openThreadFollowControl>[0];
@@ -120,7 +124,7 @@ test("a lost acknowledgement requires a read and never automatically repeats the
   expect(control.getSnapshot()).toEqual({ phase: "unknown", wanted: true });
   await control.check();
   expect(readThreadPage).toHaveBeenLastCalledWith(
-    { ...scope, direction: "down", perPage: 1 },
+    { ...scope, direction: "down", perPage: 1, purpose: "subscription" },
     expect.any(AbortSignal),
   );
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
@@ -142,6 +146,478 @@ test("a confirmed refusal keeps the previous value for an explicit retry", async
   expect(confirmed).not.toHaveBeenCalled();
   await control.toggle();
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+});
+
+test("a refused bell write reconciles a membership event without reporting write success", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  let refuse!: (error: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+  );
+  const writing = account.control.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  refuse(rejection(400));
+  await writing;
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(account.reader.getSnapshot().isFollowing).toBe(false);
+  expect(account.control.getSnapshot()).toEqual({
+    value: false,
+    phase: "refused",
+    wanted: false,
+  });
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+    rootId,
+    false,
+    undefined,
+  );
+  stop();
+});
+
+test.each(["membership", "reply"] as const)(
+  "a failed read after a refusal overlapping a %s keeps only the subscription check available",
+  async (event) => {
+    const account = setup();
+    account.readThreadPage.mockResolvedValueOnce(page(true));
+    await account.reader.open();
+    const confirmedInInbox = vi.fn();
+    const stop = subscribeThreadFollowing(account, confirmedInInbox);
+    const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+      unavailable: vi.fn(),
+    });
+    let refuse!: (error: Error) => void;
+    account.setThreadFollowing.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    account.readThreadPage.mockRejectedValueOnce(rejection(503));
+    const writing = event === "reply" ? account.control.toggle() : row.toggle();
+    if (event === "reply") account.control.acceptedReply();
+    else expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+    refuse(rejection(400));
+    await writing;
+    expect(row.getSnapshot()).toEqual({
+      phase: "unknown",
+      wanted: false,
+      refused: true,
+    });
+    expect(account.control.getSnapshot()).toEqual(row.getSnapshot());
+    await row.toggle();
+    await row.check();
+    expect(row.getSnapshot()).toEqual({ value: false, phase: "ready" });
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+      rootId,
+      false,
+      undefined,
+    );
+    stop();
+  },
+);
+
+test("a header unread receipt checks membership before an overlapping list unfollow settles", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValue(page(true));
+  await account.reader.open();
+  const headerAtSend = account.control.getSnapshot();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  let release!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const writing = row.toggle();
+  account.control.confirmUnread(headerAtSend);
+  release();
+  await writing;
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(row.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, false);
+  stop();
+});
+
+test("closing the bell during verification preserves the refusal for the list", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  let refuse!: (error: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+  );
+  account.readThreadPage.mockImplementationOnce(
+    (_query, signal) =>
+      new Promise((_resolve, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      ),
+  );
+  const writing = account.control.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  refuse(rejection(400));
+  await vi.waitFor(() => expect(row.getSnapshot().phase).toBe("checking"));
+  account.control.close();
+  await writing;
+  expect(row.getSnapshot()).toEqual({
+    phase: "unknown",
+    wanted: false,
+    refused: true,
+  });
+  await row.check();
+  expect(row.getSnapshot()).toEqual({ value: false, phase: "ready" });
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+    rootId,
+    false,
+    undefined,
+  );
+  stop();
+});
+
+test("the header and a remounted list row share the same pending write", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValue(page(true));
+  await account.reader.open();
+  let release!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const openRow = (team = teamId) =>
+    openThreadFollowControl(
+      account,
+      team,
+      channelId,
+      rootId,
+      { unavailable: vi.fn() },
+      account.confirmed,
+    );
+  const write = openRow().toggle();
+  const remounted = openRow("p".repeat(26));
+  expect(account.control.getSnapshot()).toMatchObject({
+    phase: "saving",
+    wanted: false,
+  });
+  expect(remounted.getSnapshot()).toMatchObject({ phase: "saving" });
+  await account.control.toggle();
+  await remounted.toggle();
+  release();
+  await write;
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+});
+
+test("closing the header leaves a read-only check for the same inbox row", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValue(page(true));
+  await account.reader.open();
+  let release!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const write = account.control.toggle();
+  account.control.close();
+  release();
+  await write;
+  const row = openThreadFollowControl(
+    account,
+    teamId,
+    channelId,
+    rootId,
+    { unavailable: vi.fn() },
+    account.confirmed,
+  );
+  expect(row.getSnapshot()).toEqual({ phase: "unknown", wanted: false });
+  await row.toggle();
+  account.readThreadPage.mockResolvedValueOnce(page(false));
+  await row.check();
+  expect(row.getSnapshot()).toEqual({ phase: "ready", value: false });
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+});
+
+test.each([true, false])(
+  "a check in the header settles the menu operation as %s",
+  async (following) => {
+    const account = setup();
+    account.readThreadPage.mockResolvedValue(page(true));
+    await account.reader.open();
+    const confirmedInInbox = vi.fn();
+    const stop = subscribeThreadFollowing(account, confirmedInInbox);
+    const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+      unavailable: vi.fn(),
+    });
+    const unsubscribe = row.subscribe(vi.fn());
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    await row.toggle();
+    expect(account.control.getSnapshot().phase).toBe("unknown");
+    account.readThreadPage.mockResolvedValueOnce(page(following));
+    await account.control.check();
+    expect(row.getSnapshot()).toEqual({ value: following, phase: "ready" });
+    expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+      rootId,
+      following,
+      false,
+    );
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    unsubscribe();
+    stop();
+  },
+);
+
+test.each([true, false])(
+  "an unfollow confirms only after reconciling a conflicting event (event follows: %s)",
+  async (eventFollowing) => {
+    const account = setup();
+    const confirmed = vi.fn();
+    const row = openThreadFollowControl(
+      account,
+      teamId,
+      channelId,
+      rootId,
+      {
+        unavailable: vi.fn(),
+      },
+      confirmed,
+    );
+    let release!: () => void;
+    account.setThreadFollowing.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    let check!: (value: ReturnType<typeof page>) => void;
+    account.readThreadPage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          check = resolve;
+        }),
+    );
+    const write = row.toggle();
+    expect(observeThreadFollowWrite(account, rootId, eventFollowing)).toBe(
+      true,
+    );
+    release();
+    if (eventFollowing) {
+      await vi.waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledOnce(),
+      );
+      expect(confirmed).not.toHaveBeenCalled();
+      check(page(true));
+    }
+    await write;
+    expect(account.readThreadPage).toHaveBeenCalledTimes(
+      Number(eventFollowing),
+    );
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith(rootId, eventFollowing);
+  },
+);
+
+test.each<{
+  outcome: string;
+  settle: () => ReturnType<Account["readThreadPage"]>;
+  reply?: boolean;
+  response?: boolean;
+}>([
+  { outcome: "value", settle: () => Promise.resolve(page(false)) },
+  {
+    outcome: "older value after a reply",
+    settle: () => Promise.resolve(page(false)),
+    reply: true,
+  },
+  {
+    outcome: "transport error",
+    settle: () => Promise.reject(new TypeError("Disconnected")),
+  },
+  {
+    outcome: "HTTP error with a response body",
+    settle: () => Promise.resolve(page(false)),
+    response: true,
+  },
+  { outcome: "forbidden", settle: () => Promise.reject(rejection(403)) },
+  {
+    outcome: "inaccessible",
+    settle: () =>
+      Promise.resolve({
+        kind: "inaccessible" as const,
+        firstInaccessiblePostTime: 50,
+      }),
+  },
+])(
+  "a newer follow supersedes a pending menu check returning $outcome",
+  async ({ settle, reply, response }) => {
+    const account = setup();
+    const confirmedInInbox = vi.fn();
+    const stop = subscribeThreadFollowing(account, confirmedInInbox);
+    const unavailable = vi.fn();
+    const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+      unavailable,
+    });
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    await row.toggle();
+
+    let releaseFirst!: () => void;
+    let releaseSecond!: (result: ReturnType<typeof page>) => void;
+    const cancel = vi.fn();
+    account.readThreadPage
+      .mockImplementationOnce(() =>
+        new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        }).then(() => {
+          if (response)
+            throw new ResponseError(
+              new Response(new ReadableStream({ cancel }), { status: 503 }),
+            );
+          return settle();
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseSecond = resolve;
+          }),
+      );
+    const checking = reply ? account.control.check() : row.check();
+    if (reply) account.control.acceptedReply();
+    else expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
+    expect(account.readThreadPage.mock.calls[0][1]?.aborted).toBe(true);
+    releaseFirst();
+    await vi.waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    expect(row.getSnapshot().phase).toBe("checking");
+    expect(confirmedInInbox).not.toHaveBeenCalled();
+    expect(unavailable).not.toHaveBeenCalled();
+
+    releaseSecond(page(true));
+    await checking;
+    expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+      rootId,
+      true,
+      false,
+    );
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    if (response) expect(cancel).toHaveBeenCalledOnce();
+    stop();
+  },
+);
+
+test("the bell checks an uncertain unfollow after seeing its matching event", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  account.readThreadPage.mockClear().mockResolvedValueOnce(page(false));
+  let loseResponse!: (reason: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        loseResponse = reject;
+      }),
+  );
+  const unfollow = account.control.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  loseResponse(new TypeError("Disconnected"));
+  await unfollow;
+  expect(account.readThreadPage).toHaveBeenCalledOnce();
+  expect(account.confirmed).toHaveBeenCalledExactlyOnceWith(rootId, false);
+  expect(account.control.getSnapshot()).toEqual({
+    value: false,
+    phase: "ready",
+  });
+});
+
+test("a reply confirmed by the header queues a read on the pending inbox unfollow", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  account.readThreadPage.mockClear();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  let acknowledge!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        acknowledge = resolve;
+      }),
+  );
+  let verify!: (result: ReturnType<typeof page>) => void;
+  account.readThreadPage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        verify = resolve;
+      }),
+  );
+  const unfollow = row.toggle();
+  account.control.acceptedReply();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+  acknowledge();
+  await vi.waitFor(() => expect(account.readThreadPage).toHaveBeenCalledOnce());
+  expect(confirmedInInbox).not.toHaveBeenCalled();
+  verify(page(true));
+  await unfollow;
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, false);
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  stop();
+});
+
+test("a delayed matching event settles an uncertain bell write for both controls", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  const unsubscribe = row.subscribe(vi.fn());
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new TypeError("Disconnected"),
+  );
+  await account.control.toggle();
+  expect(row.getSnapshot()).toEqual({ phase: "unknown", wanted: false });
+
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(false);
+  account.control.confirmMembership(rootId, false);
+  expect(account.control.getSnapshot()).toEqual({
+    phase: "ready",
+    value: false,
+  });
+  expect(row.getSnapshot()).toEqual({ phase: "ready", value: false });
+  expect(account.confirmed).toHaveBeenCalledExactlyOnceWith(rootId, false);
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  unsubscribe();
 });
 
 test.each([
@@ -253,6 +729,36 @@ test("a write refusal with read access leaves the thread available for an explic
   expect(confirmed).not.toHaveBeenCalled();
   await control.toggle();
   expect(confirmed).toHaveBeenCalledExactlyOnceWith(rootId, true);
+});
+
+test("a refusal shares verified membership with the bell even when it matches the row", async () => {
+  const account = setup();
+  await account.reader.open();
+  expect(account.control.getSnapshot().value).toBe(false);
+  const unsubscribe = account.control.subscribe(vi.fn());
+  const row = openThreadFollowControl(
+    account,
+    teamId,
+    channelId,
+    rootId,
+    { unavailable: vi.fn() },
+    account.confirmed,
+  );
+  account.setThreadFollowing.mockRejectedValueOnce(rejection(403));
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await row.toggle();
+
+  expect(row.getSnapshot()).toEqual({
+    value: true,
+    phase: "refused",
+    wanted: false,
+  });
+  expect(account.control.getSnapshot()).toEqual({
+    value: true,
+    phase: "ready",
+  });
+  expect(account.confirmed).not.toHaveBeenCalled();
+  unsubscribe();
 });
 
 test.each([false, true])(

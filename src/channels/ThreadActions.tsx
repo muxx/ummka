@@ -27,6 +27,10 @@ import {
   SidebarActionMenu,
   SidebarMenuItem,
 } from "./SidebarActionMenu.tsx";
+import {
+  observeThreadFollowWrite,
+  type openThreadFollowControl,
+} from "./thread-follow-control.ts";
 import { hasThreadReadPreview } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { useThreadActionState } from "./use-thread-pane-read.ts";
@@ -35,7 +39,15 @@ import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 
 const noSubscription = () => () => {};
+const noFollowing = () => undefined;
 const inaccessiblePage = Symbol("Inaccessible thread page");
+
+export function threadSubscriptionFeedbackKey(
+  rootId: string,
+  following: boolean,
+) {
+  return `thread-subscription:${rootId}:${following}`;
+}
 
 export type ThreadReadCommands = {
   account: Pick<
@@ -48,8 +60,21 @@ export type ThreadReadCommands = {
 };
 
 type Placement =
-  | { placement: "header"; status: (text: string) => void }
-  | { placement: "list"; status: ReportWorkspaceFeedback };
+  | {
+      placement: "header";
+      status: (text: string) => void;
+      openFollowing?: never;
+    }
+  | {
+      placement: "list";
+      status: ReportWorkspaceFeedback;
+      openFollowing?: OpenListThreadFollowing;
+    };
+
+export type OpenListThreadFollowing = (
+  rootId: string,
+  channelId: string,
+) => ReturnType<typeof openThreadFollowControl>;
 
 export function ThreadActions({
   commands,
@@ -64,6 +89,7 @@ export function ThreadActions({
   currentLastReply,
   placement,
   status,
+  openFollowing,
 }: {
   commands: ThreadReadCommands;
   root: LocalPost;
@@ -90,6 +116,18 @@ export function ThreadActions({
     root.rootId === null &&
     canUsePublishedPostActions(root, scope.userId);
   const [menu, setMenu] = useState(false);
+  const [following, setFollowing] =
+    useState<ReturnType<typeof openThreadFollowControl>>();
+  const subscription = useSyncExternalStore(
+    following?.subscribe ?? noSubscription,
+    following?.getSnapshot ?? noFollowing,
+  );
+  const checking = subscription?.phase === "unknown";
+  const unavailableUnfollow =
+    !online ||
+    subscription?.value === false ||
+    subscription?.phase === "saving" ||
+    subscription?.phase === "checking";
   const previewRead = useSyncExternalStore(
     model?.subscribe ?? noSubscription,
     () => {
@@ -129,12 +167,14 @@ export function ThreadActions({
   function report(
     value: string,
     kind: "progress" | "success" | "issue" = "issue",
+    key?: string,
   ) {
     if (placement === "list") {
       if (kind !== "progress")
         status(value, {
           announcementOnly: kind === "success",
           tone: kind === "success" ? "success" : "error",
+          ...(key && { key }),
         });
     } else setFeedback({ value, transient: kind === "success" });
   }
@@ -222,6 +262,28 @@ export function ThreadActions({
       copied ? "success" : "error",
     );
   }
+  async function unfollow() {
+    if (!following || unavailableUnfollow || !available()) return;
+    const checkingFollow = checking && subscription?.wanted === true;
+    const key = threadSubscriptionFeedbackKey(rootId, checkingFollow);
+    closeMenu();
+    if (checking) await following.check();
+    else await following.toggle();
+    if (!available()) return;
+    const result = following.getSnapshot();
+    if (result.phase === "refused" || result.refused)
+      report(
+        checkingFollow ? text.followFailed : text.unfollowFailed,
+        "issue",
+        key,
+      );
+    else if (result.phase === "unknown")
+      report(
+        checkingFollow ? text.followUnknown : text.unfollowUnknown,
+        "issue",
+        key,
+      );
+  }
   async function run() {
     if (
       !model ||
@@ -269,6 +331,8 @@ export function ThreadActions({
                 },
             unknown,
           );
+          if (result.kind === "confirmed" && placement === "list" && !unread)
+            observeThreadFollowWrite(account, rootId, true);
           if (!available()) return;
           if (result.kind === "confirmed") {
             refreshed = model.confirmRead(result.mark);
@@ -308,7 +372,7 @@ export function ThreadActions({
       setWorking(false);
     }
   }
-  if (!markAction && !canCopy) {
+  if (!markAction && !canCopy && !openFollowing) {
     if (menu) setMenu(false);
     return null;
   }
@@ -327,7 +391,11 @@ export function ThreadActions({
         aria-expanded={menu}
         aria-controls={menu ? id : undefined}
         onKeyDown={guardButtonActivation}
-        onClick={() => setMenu(true)}
+        onClick={() => {
+          if (openFollowing && !following)
+            setFollowing(openFollowing(rootId, channelId));
+          setMenu(true);
+        }}
       >
         <svg
           width="18"
@@ -381,6 +449,16 @@ export function ThreadActions({
               label={scope.text.copy}
               option="copy-link"
               onClick={() => void copyLink()}
+            />
+          )}
+          {openFollowing && (
+            <SidebarMenuItem
+              icon="bellOff"
+              label={checking ? text.checkSubscription : text.unfollow}
+              option="unfollow"
+              destructive={!checking}
+              unavailable={unavailableUnfollow}
+              onClick={() => void unfollow()}
             />
           )}
         </SidebarActionMenu>

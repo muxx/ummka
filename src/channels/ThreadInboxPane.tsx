@@ -22,7 +22,11 @@ import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
-import { ThreadActions, type ThreadReadCommands } from "./ThreadActions.tsx";
+import {
+  type OpenListThreadFollowing,
+  ThreadActions,
+  type ThreadReadCommands,
+} from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import { hasThreadReadPreview, type ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -204,7 +208,10 @@ export function ThreadInboxPane({
   selected?: string;
   selectionOffset?: number;
   threadOpen?: boolean;
-  readCommands?: ThreadReadCommands & { report: ReportWorkspaceFeedback };
+  readCommands?: ThreadReadCommands & {
+    report: ReportWorkspaceFeedback;
+    openFollowing?: OpenListThreadFollowing;
+  };
   compact?: boolean;
   choose: (
     row: ThreadInboxRow,
@@ -852,6 +859,7 @@ export function ThreadInboxPane({
                       online={online}
                       locale={locale}
                       status={readCommands.report}
+                      openFollowing={readCommands.openFollowing}
                     />
                   )}
                 </li>

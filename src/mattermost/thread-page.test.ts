@@ -787,6 +787,131 @@ test("replacing a signed thread refusal with a failed SQLite write releases the 
   }
 });
 
+test.each(["denial", "cutoff", "cutoff during storage"] as const)(
+  "a retired subscription check cannot publish a thread %s",
+  async (restriction) => {
+    const controller = new AbortController();
+    const superseded = new Error("Newer subscription event");
+    const previewAccess = {
+      channelId,
+      threadId: rootId,
+      bodies: { [rootId]: null },
+    };
+    const data = {
+      ...page([rootId]),
+      posts: {
+        [rootId]: {
+          ...root,
+          userId: "m".repeat(26),
+          updateAt: root.createAt,
+          editAt: 0,
+          type: "",
+          hashtags: "",
+          isPinned: false,
+          isFollowing: true,
+        },
+      },
+    };
+    let finishHistory!: (value: PostList) => void;
+    let finishCheck!: (value: PostList | PromiseLike<PostList>) => void;
+    const fetch = vi
+      .spyOn(PostsApi.prototype, "getPostThread")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishHistory = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishCheck = resolve;
+          }),
+      )
+      .mockResolvedValue(data);
+    vi.mocked(invoke).mockImplementation(async (op, args) => {
+      switch (op) {
+        case "open_rest_connection":
+        case "begin_channel_history_load":
+          return 7;
+        case "store_channel_history_page":
+          if (
+            restriction === "cutoff during storage" &&
+            (args as { page: { firstInaccessiblePostTime?: number } }).page
+              .firstInaccessiblePostTime
+          ) {
+            controller.abort(superseded);
+            return { kind: "thread", previewAccess };
+          }
+          return {
+            kind: "thread",
+            confirmed: [rootId],
+            cards: [null],
+            reactions: [null],
+            acknowledgements: [null],
+          };
+        case "cancel_channel_history_load":
+        case "close_rest_connection":
+          return;
+        default:
+          throw Error(`Unexpected native call ${op}`);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://subscription.fixture.test",
+      "m".repeat(26),
+    );
+    const notify = vi.fn();
+    const applyPreview = vi.fn();
+    account.subscribeToChannelHistory(channelId, notify, {
+      current: () => [{ id: rootId, channelId, createAt: 1, updateAt: 1 }],
+      apply: applyPreview,
+    });
+    const query = { ...request, perPage: 1 };
+    const subscriptionQuery = { ...query, purpose: "subscription" as const };
+    const historyRead = account.readThreadPage(query);
+    try {
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      const check = account.readThreadPage(
+        subscriptionQuery,
+        controller.signal,
+      );
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      if (restriction !== "cutoff during storage") controller.abort(superseded);
+      const denial = new ResponseError(new Response(null, { status: 403 }));
+      finishCheck(
+        restriction === "denial"
+          ? Promise.reject(denial)
+          : { order: [], posts: {}, firstInaccessiblePostTime: 50 },
+      );
+      await expect(check).rejects.toBe(
+        restriction === "denial" ? denial : superseded,
+      );
+      expect(notify).not.toHaveBeenCalled();
+      expect(applyPreview).not.toHaveBeenCalled();
+      expect(vi.mocked(invoke).mock.calls.map(([op]) => op)).not.toContain(
+        "store_channel_history_changes",
+      );
+      await expect(
+        account.readThreadPage(subscriptionQuery),
+      ).resolves.toMatchObject({
+        kind: "page",
+        root: { isFollowing: true },
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      finishHistory(data);
+      await expect(historyRead).resolves.toMatchObject({ kind: "page" });
+      expect(notify.mock.calls.flatMap((call) => call[5] ?? [])).toEqual([]);
+    } finally {
+      controller.abort();
+      finishCheck?.(data);
+      finishHistory?.(data);
+      await historyRead.catch(() => {});
+      await account.close();
+    }
+  },
+);
+
 test.each(["summary", "capped"] as const)(
   "a %s read checks saved visibility and requests just the signed thread head",
   async (mode) => {

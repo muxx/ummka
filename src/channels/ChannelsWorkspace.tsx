@@ -207,6 +207,7 @@ import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
 import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
+import { threadSubscriptionFeedbackKey } from "./ThreadActions.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import {
   type OpenThreadSession,
@@ -216,6 +217,10 @@ import {
 import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
+import {
+  openThreadFollowControl,
+  subscribeThreadFollowing,
+} from "./thread-follow-control.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type {
@@ -3248,6 +3253,39 @@ export function ChannelsWorkspace({
         : [presentationScope],
     );
   }, [setActiveRoutes, presentationScope, inbox.visible]);
+  const { confirmFollowing } = inbox;
+  useLayoutEffect(
+    () =>
+      subscribeThreadFollowing(connection, (id, following, menuWanted) => {
+        confirmFollowing(id, following);
+        if (menuWanted === undefined) return;
+        const messages = menuWanted
+          ? {
+              success: inboxText.followConfirmed,
+              failure: inboxText.followFailed,
+            }
+          : {
+              success: inboxText.unfollowed,
+              failure: inboxText.unfollowFailed,
+            };
+        const settled = following === menuWanted;
+        reportFeedback(settled ? messages.success : messages.failure, {
+          announcementOnly: settled,
+          key: threadSubscriptionFeedbackKey(id, menuWanted),
+          tone: settled ? "success" : "error",
+          route: threadListFeedbackRoute,
+        });
+      }),
+    [
+      connection,
+      confirmFollowing,
+      reportFeedback,
+      inboxText.followConfirmed,
+      inboxText.followFailed,
+      inboxText.unfollowFailed,
+      inboxText.unfollowed,
+    ],
+  );
   const actions = usePostActionScope(
     presentationScope,
     workspace.serverUrl,
@@ -4953,7 +4991,6 @@ export function ChannelsWorkspace({
                     post={(!selection && keptAddress?.removedRoot) || panePost}
                     teamId={team.id}
                     controlsHost={threadControls}
-                    confirmFollowing={inbox.confirmFollowing}
                     prepared={
                       keptAddress?.removedRoot && !selection
                         ? undefined
@@ -5124,6 +5161,21 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
+                openFollowing: (rootId, channelId) =>
+                  openThreadFollowControl(
+                    connection,
+                    team.id,
+                    channelId,
+                    rootId,
+                    {
+                      unavailable(issue) {
+                        if (issue === "session" || issue === "unauthorized")
+                          sessionIssue(issue);
+                        else if (issue === "forbidden" || issue === "limited")
+                          inbox.hideRoot(rootId, issue);
+                      },
+                    },
+                  ),
                 report: (message, options) =>
                   reportFeedback(message, {
                     ...options,

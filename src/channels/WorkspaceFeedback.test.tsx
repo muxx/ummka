@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -19,6 +20,33 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+test.each(["matching", "unrelated"])(
+  "a keyed announcement only clears a matching notice (%s error)",
+  (error) => {
+    const account = {};
+    const { result } = renderHook(() => useWorkspaceFeedback(account, "team"));
+    act(() => {
+      result.current.report("The request was not confirmed.", {
+        key: error === "matching" ? "thread" : "another thread",
+        tone: "error",
+      });
+    });
+    act(() => {
+      result.current.report("Thread updated.", {
+        key: "thread",
+        tone: "success",
+        announcementOnly: true,
+      });
+    });
+    expect(result.current.announcement?.message).toBe("Thread updated.");
+    if (error === "matching") expect(result.current.notice).toBeNull();
+    else
+      expect(result.current.notice?.message).toBe(
+        "The request was not confirmed.",
+      );
+  },
+);
 
 function Workspace({
   account,

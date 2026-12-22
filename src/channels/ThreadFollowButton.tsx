@@ -55,7 +55,7 @@ export function ThreadFollowButton({
   online: boolean;
 }) {
   const state = useSyncExternalStore(control.subscribe, control.getSnapshot);
-  const { value, phase, wanted } = state;
+  const { value, phase, wanted, refused } = state;
   const button = useRef<HTMLButtonElement>(null);
   const previous = useRef(state);
   useLayoutEffect(() => {
@@ -92,19 +92,20 @@ export function ThreadFollowButton({
           : value
             ? text.off
             : text.on;
-  const detail = check
-    ? !online
+  const detail =
+    check && !online
       ? text.offline
-      : wanted === undefined
-        ? text.unknown
-        : wanted
-          ? text.lostOn
-          : text.lostOff
-    : phase === "refused"
-      ? wanted
-        ? text.refusedOn
-        : text.refusedOff
-      : null;
+      : phase === "refused" || refused
+        ? wanted
+          ? text.refusedOn
+          : text.refusedOff
+        : check
+          ? wanted === undefined
+            ? text.unknown
+            : wanted
+              ? text.lostOn
+              : text.lostOff
+          : null;
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     if (!detail) {

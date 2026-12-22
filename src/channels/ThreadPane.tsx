@@ -242,7 +242,6 @@ type Props = {
   collapsedThreads: boolean;
   teamId: string;
   controlsHost: HTMLDivElement | null;
-  confirmFollowing: (id: string, following: boolean) => void;
   locale: EntryLanguage;
   online: boolean;
   author: TimelineAuthor;
@@ -316,7 +315,6 @@ export function ThreadPane(props: Props) {
     userId,
     teamId,
     prepared,
-    confirmFollowing,
     eventReader,
     historyByChannel,
   } = props;
@@ -569,7 +567,6 @@ export function ThreadPane(props: Props) {
             channelId,
             rootId,
             current,
-            confirmFollowing,
           )
         : undefined;
     let following = follow(reader);
@@ -729,7 +726,6 @@ export function ThreadPane(props: Props) {
     userId,
     prepared,
     teamId,
-    confirmFollowing,
     eventReader,
     registerWindow,
     park,

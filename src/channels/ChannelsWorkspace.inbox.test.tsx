@@ -33,6 +33,7 @@ import {
   general,
   inboxItem,
   liveReply,
+  localRoot,
   page,
   reply,
   root,
@@ -43,6 +44,411 @@ import {
   liveWorkspace,
   mockPointerHit,
 } from "./workspace-thread-actions.test-utils.tsx";
+
+test.each(["Followed threads", "Unread"])(
+  "unfollowing from %s keeps the row until confirmation and moves focus to the next discussion",
+  async (tab) => {
+    const account = mount(true);
+    const source = inboxRow(account);
+    const neighbor = { ...localRoot(), message: "Another inbox discussion" };
+    const following = deferred<void>();
+    account.setThreadFollowing.mockReturnValue(following.promise);
+    account.readFollowedThreads.mockResolvedValue({
+      items: [
+        { ...inboxItem(source), unreadReplies: 1, lastReplyAt: 300 },
+        { ...inboxItem(neighbor), unreadReplies: 1, lastReplyAt: 200 },
+      ],
+      nextBefore: neighbor.id,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("tab", {
+        name: tab === "Unread" ? /^Unread/ : tab,
+      }),
+    );
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    const list = row.closest<HTMLElement>(".inbox-scroll");
+    if (!list) throw Error("Missing thread list");
+    const bounds = vi
+      .spyOn(list, "getClientRects")
+      .mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    onTestFinished(() => bounds.mockRestore());
+    const trigger = within(row.closest("li") as HTMLElement).getByRole(
+      "button",
+      { name: "Discussion actions" },
+    );
+    async function action() {
+      fireEvent.click(trigger);
+      return within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Unfollow thread" });
+    }
+
+    const command = await action();
+    expect(command.getAttribute("data-destructive")).toBe("true");
+    command.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(account.setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      { id: source.id, rootId: null },
+      false,
+      expect.any(AbortSignal),
+    );
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    const pending = await action();
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    const markRead = within(
+      screen.getByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Mark as read" });
+    expect(markRead.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(pending);
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    handleEscape();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+    account.readFollowedThreads.mockClear();
+    const earlier = {
+      ...localRoot(),
+      id: "e".repeat(26),
+      message: "Earlier discussion",
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [
+        { ...inboxItem(neighbor), unreadReplies: 1, lastReplyAt: 200 },
+        { ...inboxItem(earlier), unreadReplies: 1, lastReplyAt: 100 },
+      ],
+      nextBefore: null,
+    });
+    await act(async () => following.resolve());
+    await waitFor(() => expect(row.isConnected).toBe(false));
+    expect(
+      await screen.findByRole("button", { name: /Earlier discussion/ }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /Review this build/ }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /Another inbox discussion/ }),
+    );
+    expect(account.readFollowedThreads.mock.calls[0]?.[0]).toMatchObject({
+      teamId: team.id,
+      unread: tab === "Unread",
+      before: undefined,
+    });
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+  },
+);
+
+test("the list checks a lost unfollow response with the follow control", async () => {
+  const account = mount(true);
+  const source = inboxRow(account);
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new TypeError("Disconnected"),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  async function choose(label: string) {
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: label }),
+    );
+  }
+  await choose("Unfollow thread");
+  const uncertainty = "The server did not confirm the unfollow.";
+  await screen.findByText(uncertainty);
+  expect(row.isConnected).toBe(true);
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: {
+      ...source,
+      rootId: "",
+      messageSource: undefined,
+      isFollowing: false,
+    },
+  });
+  account.readFollowedThreads.mockResolvedValue({
+    items: [],
+    nextBefore: null,
+  });
+  await choose("Check subscription");
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  await screen.findByText("Unfollowed thread.");
+  expect(screen.queryByText(uncertainty)).toBeNull();
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(account.readThreadPage).toHaveBeenCalledExactlyOnceWith(
+    {
+      channelId: source.channelId,
+      rootId: source.id,
+      collapsedThreads: true,
+      direction: "down",
+      perPage: 1,
+      purpose: "subscription",
+    },
+    expect.any(AbortSignal),
+  );
+});
+
+test.skipIf(isMobile).each([
+  { following: true, retryFromHeader: false },
+  { following: false, retryFromHeader: false },
+  { following: true, retryFromHeader: true },
+])(
+  "the list reports a subscription change started by the bell (following: $following, header retry: $retryFromHeader)",
+  async ({ following, retryFromHeader }) => {
+    const account = mount(true);
+    const source = unreadInbox(account);
+    const subscribedPage = (isFollowing: boolean) => ({
+      ...page,
+      root: { ...source, rootId: "", messageSource: undefined, isFollowing },
+    });
+    account.readThreadPage.mockResolvedValue(subscribedPage(!following));
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    fireEvent.click(
+      await pane.findByRole("button", {
+        name: "Follow thread",
+        pressed: !following,
+      }),
+    );
+    await pane.findByRole("button", { name: "Check subscription" });
+    if (retryFromHeader)
+      account.readThreadPage.mockRejectedValueOnce(
+        new TypeError("Disconnected"),
+      );
+    account.readThreadPage.mockResolvedValue(subscribedPage(following));
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Check subscription" }),
+    );
+    if (retryFromHeader) {
+      await screen.findByText("The server did not confirm the follow.");
+      fireEvent.click(
+        await pane.findByRole("button", { name: "Check subscription" }),
+      );
+    }
+
+    await screen.findByText(
+      following ? "Followed thread." : "Unfollowed thread.",
+    );
+    expect(
+      screen.queryByText("The server did not confirm the follow."),
+    ).toBeNull();
+    expect(screen.queryByText("Couldn’t unfollow this thread.")).toBeNull();
+    expect(account.setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      { id: source.id, rootId: null },
+      following,
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test("a refused menu unfollow reports only the refusal while applying the signed membership", async () => {
+  const account = mount(true);
+  const source = inboxRow(account);
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new ResponseError(
+      new Response(
+        JSON.stringify({ id: "fixture.refused", status_code: 403 }),
+        { status: 403 },
+      ),
+    ),
+  );
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: {
+      ...source,
+      rootId: "",
+      messageSource: undefined,
+      isFollowing: false,
+    },
+  });
+  await userEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  await userEvent.click(
+    within(row.closest("li") as HTMLElement).getByRole("button", {
+      name: "Discussion actions",
+    }),
+  );
+  await userEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" }),
+  );
+
+  await screen.findByText("Couldn’t unfollow this thread.");
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  expect(screen.queryByText("Unfollowed thread.")).toBeNull();
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(account.readThreadPage).toHaveBeenCalledOnce();
+});
+
+test.skipIf(isMobile)(
+  "the header check reports a menu unfollow that did not take effect",
+  async () => {
+    const account = mount(true);
+    const source = unreadInbox(account);
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: {
+        ...source,
+        rootId: "",
+        messageSource: undefined,
+        isFollowing: true,
+      },
+    });
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByRole("button", { name: "Follow thread", pressed: true });
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Unfollow thread" }),
+    );
+    fireEvent.click(
+      await pane.findByRole("button", { name: "Check subscription" }),
+    );
+
+    await screen.findByText("Couldn’t unfollow this thread.");
+    await pane.findByRole("button", { name: "Follow thread", pressed: true });
+    expect(row.isConnected).toBe(true);
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  },
+);
+
+test("marking a row unread reconciles the subscription before a pending unfollow settles", async () => {
+  const account = mount(true);
+  const source = unreadInbox(account);
+  const item = { ...inboxItem(source), unreadReplies: 0 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  const last = {
+    ...reply,
+    channelId: source.channelId,
+    rootId: source.id,
+    createAt: 202,
+  };
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: {
+      ...source,
+      rootId: "",
+      messageSource: undefined,
+      isFollowing: true,
+    },
+    replies: [last],
+  });
+  const write = deferred<void>();
+  account.setThreadFollowing.mockReturnValueOnce(write.promise);
+  account.markThreadUnreadFromPost.mockResolvedValue({
+    id: source.id,
+    lastViewedAt: last.createAt - 1,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  async function choose(label: string) {
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: label }),
+    );
+  }
+  await choose("Unfollow thread");
+  await choose("Mark as unread");
+  await screen.findByText("Marked as unread.");
+  await act(async () => write.resolve());
+
+  await screen.findByText("Couldn’t unfollow this thread.");
+  expect(row.isConnected).toBe(true);
+  expect(screen.queryByText("Unfollowed thread.")).toBeNull();
+  expect(account.readThreadPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rootId: source.id,
+      direction: "down",
+      perPage: 1,
+      purpose: "subscription",
+    }),
+    expect.any(AbortSignal),
+  );
+});
+
+test("the active inbox receives a direct thread's acknowledged unfollow", async () => {
+  const account = mount(true);
+  inboxRow(account, true);
+  const write = deferred<void>();
+  account.setThreadFollowing.mockReturnValueOnce(write.promise);
+  const openThreads = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    return screen.findByRole("button", { name: /Review this build/ });
+  };
+  const original = await openThreads();
+  fireEvent.click(
+    within(original.closest("li") as HTMLElement).getByRole("button", {
+      name: "Discussion actions",
+    }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" }),
+  );
+  await act(async () => account.setDirectoryScope({ teamId: "n".repeat(26) }));
+  const active = await openThreads();
+  expect(active).not.toBe(original);
+  await act(async () => write.resolve());
+  await waitFor(() => expect(active.isConnected).toBe(false));
+  await screen.findByText("Unfollowed thread.");
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+});
 
 test("a read-only member can open a root with no replies through its message menu", async () => {
   const account = mount(true, true, { second: true, writable: false });
@@ -1511,6 +1917,7 @@ test.each([
           collapsedThreads: true,
           direction: "down",
           perPage: 1,
+          purpose: "subscription",
         },
         expect.any(AbortSignal),
       );
