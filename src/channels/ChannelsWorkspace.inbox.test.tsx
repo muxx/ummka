@@ -164,7 +164,8 @@ test("the list checks a lost unfollow response with the follow control", async (
     );
   }
   await choose("Unfollow thread");
-  await screen.findByText("The server did not confirm the unfollow.");
+  const uncertainty = "The server did not confirm the unfollow.";
+  await screen.findByText(uncertainty);
   expect(row.isConnected).toBe(true);
   account.readThreadPage.mockResolvedValue({
     ...page,
@@ -181,6 +182,8 @@ test("the list checks a lost unfollow response with the follow control", async (
   });
   await choose("Check subscription");
   await waitFor(() => expect(row.isConnected).toBe(false));
+  await screen.findByText("Unfollowed thread.");
+  expect(screen.queryByText(uncertainty)).toBeNull();
   expect(account.setThreadFollowing).toHaveBeenCalledOnce();
   expect(account.readThreadPage).toHaveBeenCalledExactlyOnceWith(
     {

@@ -225,15 +225,22 @@ export function useWorkspaceFeedback(
       )
         shared.expire(visibleAccount.current);
       setState((current) => {
+        const notice =
+          options.key !== undefined &&
+          current.notice?.owner === owner &&
+          current.notice.options.route === options.route &&
+          current.notice.options.key === options.key
+            ? null
+            : current.notice;
         const keepError =
           options.tone !== "error" &&
           (accountError ||
-            (current.notice?.owner === owner &&
-              current.notice.shown &&
-              current.notice.options.tone === "error"));
+            (notice?.owner === owner &&
+              notice.shown &&
+              notice.options.tone === "error"));
         const slot =
           options.announcementOnly || keepError ? "announcement" : "notice";
-        return { ...current, [slot]: next };
+        return { ...current, notice, [slot]: next };
       });
     },
     [owner, shared],

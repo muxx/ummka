@@ -39,6 +39,13 @@ const noSubscription = () => () => {};
 const noFollowing = () => undefined;
 const inaccessiblePage = Symbol("Inaccessible thread page");
 
+export function threadSubscriptionFeedbackKey(
+  rootId: string,
+  following: boolean,
+) {
+  return `thread-subscription:${rootId}:${following}`;
+}
+
 export type ThreadReadCommands = {
   account: Pick<
     Awaited<ReturnType<typeof openAccountRestConnection>>,
@@ -157,12 +164,14 @@ export function ThreadActions({
   function report(
     value: string,
     kind: "progress" | "success" | "issue" = "issue",
+    key?: string,
   ) {
     if (placement === "list") {
       if (kind !== "progress")
         status(value, {
           announcementOnly: kind === "success",
           tone: kind === "success" ? "success" : "error",
+          ...(key && { key }),
         });
     } else setFeedback({ value, transient: kind === "success" });
   }
@@ -253,16 +262,21 @@ export function ThreadActions({
   async function unfollow() {
     if (!following || unavailableUnfollow || !available()) return;
     const checkingFollow = checking && subscription?.wanted === true;
+    const key = threadSubscriptionFeedbackKey(rootId, checkingFollow);
     closeMenu();
     if (checking) await following.check();
     else await following.toggle();
     if (!available()) return;
     const result = following.getSnapshot();
     if (result.phase === "unknown")
-      report(checkingFollow ? text.followUnknown : text.unfollowUnknown);
+      report(
+        checkingFollow ? text.followUnknown : text.unfollowUnknown,
+        "issue",
+        key,
+      );
     else if (checkingFollow) {
-      if (result.value === true) report(text.followConfirmed, "success");
-      else report(text.followFailed);
+      if (result.value === true) report(text.followConfirmed, "success", key);
+      else report(text.followFailed, "issue", key);
     } else if (result.phase === "refused") report(text.unfollowFailed);
   }
   async function run() {

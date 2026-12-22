@@ -205,6 +205,7 @@ import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
 import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
+import { threadSubscriptionFeedbackKey } from "./ThreadActions.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
 import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
@@ -3231,6 +3232,7 @@ export function ChannelsWorkspace({
             following ? inboxText.unfollowFailed : inboxText.unfollowed,
             {
               announcementOnly: !following,
+              key: threadSubscriptionFeedbackKey(id, false),
               tone: following ? "error" : "success",
               route: threadListFeedbackRoute,
             },
