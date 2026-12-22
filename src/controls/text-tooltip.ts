@@ -1,4 +1,4 @@
-import { coverTooltipScrollbars } from "./overlay-scrollbars.ts";
+import { coverOverlayScrollbars } from "./overlay-scrollbars.ts";
 
 const attribute = "data-tooltip";
 const overflowAttribute = "data-tooltip-overflow";
@@ -194,7 +194,7 @@ export function observeTextTooltips(target: Window) {
       const height = tip.offsetHeight;
       tip.style.left = `${placeRight ? rect.right : rect.left - tip.offsetWidth}px`;
       tip.style.top = `${Math.max(top + edge, Math.min(y - height / 2, bottom - edge - height))}px`;
-      restoreScrollbars = coverTooltipScrollbars(content);
+      restoreScrollbars = coverOverlayScrollbars(content, "tooltip");
       return;
     }
     const above = rect.top - top - edge - gap;
@@ -216,7 +216,7 @@ export function observeTextTooltips(target: Window) {
     const x = (rect.left + rect.right - width) / 2;
     tip.style.left = `${Math.max(left + edge, Math.min(x, right - edge - width))}px`;
     tip.style.top = `${up ? rect.top - height : rect.bottom}px`;
-    restoreScrollbars = coverTooltipScrollbars(content);
+    restoreScrollbars = coverOverlayScrollbars(content, "tooltip");
   }
 
   function request(

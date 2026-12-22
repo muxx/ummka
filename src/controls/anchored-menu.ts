@@ -1,3 +1,4 @@
+import { coverOverlayScrollbars } from "./overlay-scrollbars.ts";
 import "./anchored-menu.css";
 
 type MenuAnchor = {
@@ -28,17 +29,22 @@ export function observeAnchoredMenu(
   getAnchor: () => MenuAnchor | undefined,
   {
     actionSheet,
+    background,
     belowClearance = edge,
     onCompactChange,
   }: {
     actionSheet?: () => boolean;
+    background?: Element | null;
     belowClearance?: number;
     onCompactChange?: (compact: boolean, focused: Element | null) => void;
   } = {},
 ) {
   const viewport = window.visualViewport;
   const scrollport = menu.querySelector<HTMLElement>(".anchored-menu__actions");
+  let restoreScrollbars: (() => void) | undefined;
   function position() {
+    restoreScrollbars?.();
+    restoreScrollbars = undefined;
     const wasCompact = menu.hasAttribute(compactAttribute);
     const previousFocus = document.activeElement;
     const sheet = actionSheet?.();
@@ -92,6 +98,8 @@ export function observeAnchoredMenu(
           ".anchored-menu__heading > button:enabled",
         )
         ?.focus({ preventScroll: true });
+    if (background)
+      restoreScrollbars = coverOverlayScrollbars(menu, "menu", background);
     const compact = menu.hasAttribute(compactAttribute);
     if (compact !== wasCompact) {
       onCompactChange?.(compact, previousFocus);
@@ -105,6 +113,7 @@ export function observeAnchoredMenu(
       revealFocusedAction(scrollport);
   });
   observer.observe(menu);
+  if (background) observer.observe(background);
   if (scrollport) observer.observe(scrollport);
   const anchor = getAnchor();
   if (anchor) observer.observe(anchor.element);
@@ -112,6 +121,7 @@ export function observeAnchoredMenu(
   viewport?.addEventListener("resize", position);
   viewport?.addEventListener("scroll", position);
   return () => {
+    restoreScrollbars?.();
     menu.removeAttribute("data-anchored-menu-positioned");
     observer.disconnect();
     window.removeEventListener("resize", position);

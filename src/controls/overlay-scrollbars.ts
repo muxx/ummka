@@ -39,25 +39,30 @@ export function observeOverlayScrollbars() {
   };
 }
 
-// A tooltip can cross a pane boundary. Test the scrollbar edge, not just
-// the tooltip's source, and keep the tooltip's own scroll area untouched.
-export function coverTooltipScrollbars(content: HTMLElement) {
+// Floating controls can cross pane boundaries. Measure the edges behind
+// each control independently, so dismissing a tooltip keeps the menu intact.
+export function coverOverlayScrollbars(
+  content: HTMLElement,
+  layer: "tooltip" | "menu",
+  background?: Element,
+) {
   const document = content.ownerDocument;
   if (!document.documentElement.hasAttribute("data-overlay-scrollbars")) return;
-  const tip = content.getBoundingClientRect();
-  const host = content.closest("dialog") ?? document.body;
+  const bounds = content.getBoundingClientRect();
+  const attribute = `data-behind-${layer}`;
+  const host = background ?? content.closest("dialog") ?? document.body;
   const covered: Element[] = [];
   function inspect(area: Element) {
-    if (area === content || !area.clientHeight) return;
+    if (!area.clientHeight || content.contains(area)) return;
     const vertical = area.scrollHeight > area.clientHeight;
     const horizontal = area.scrollWidth > area.clientWidth;
     if (!vertical && !horizontal) return;
     const box = area.getBoundingClientRect();
     if (
-      box.left >= tip.right ||
-      box.right <= tip.left ||
-      box.top >= tip.bottom ||
-      box.bottom <= tip.top
+      box.left >= bounds.right ||
+      box.right <= bounds.left ||
+      box.top >= bounds.bottom ||
+      box.bottom <= bounds.top
     )
       return;
     // The thin GTK thumb is inset from the edge of its scrollport.
@@ -65,20 +70,20 @@ export function coverTooltipScrollbars(content: HTMLElement) {
     const style = getComputedStyle(area);
     const edge =
       style.direction === "rtl"
-        ? box.left + inset >= tip.left
-        : box.right - inset <= tip.right;
+        ? box.left + inset >= bounds.left
+        : box.right - inset <= bounds.right;
     if (
       (vertical && edge && /^(auto|scroll)$/.test(style.overflowY)) ||
       (horizontal &&
-        box.bottom - inset <= tip.bottom &&
+        box.bottom - inset <= bounds.bottom &&
         /^(auto|scroll)$/.test(style.overflowX))
     )
       covered.push(area);
   }
   inspect(host);
   host.querySelectorAll("*").forEach(inspect);
-  for (const area of covered) area.setAttribute("data-behind-tooltip", "");
+  for (const area of covered) area.setAttribute(attribute, "");
   return () => {
-    for (const area of covered) area.removeAttribute("data-behind-tooltip");
+    for (const area of covered) area.removeAttribute(attribute);
   };
 }

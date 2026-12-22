@@ -7,6 +7,7 @@ import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
 import { checkPostLists, listSample } from "../post-lists.ts";
 import { checkScrollbarColors } from "../scrollbar-colors.ts";
 import { checkSingleThreadHeader } from "../single-thread-header.tsx";
+import { checkChannelMenu } from "./channel-menu.tsx";
 import { checkOverlayScrollbars } from "./overlay-scrollbars.ts";
 import { checkSearchScrollbars } from "./search-scrollbars.tsx";
 
@@ -58,6 +59,7 @@ async function check() {
   checkScrollbarColors(host);
   await checkOverlayScrollbars();
   await checkSearchScrollbars(false);
+  await checkChannelMenu();
   const nested = host.querySelector(
     ".channel-field-text .post-loose-list > li > ul",
   );
