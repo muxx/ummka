@@ -489,7 +489,21 @@ test.each(["replaced user", "replaced twice", "retry paused", "new server"])(
       sessions.set(nested, user);
       device.selected = nested;
     } else sessions.set(base, otherUser);
+    const checked = deferred();
+    if (changedServer) {
+      const lookup = account.readPostAnchor.getMockImplementation();
+      if (!lookup) throw Error("Missing destination lookup");
+      account.readPostAnchor.mockImplementationOnce(async (...args) => {
+        await checked.promise;
+        return lookup(...args);
+      });
+    }
     await act(async () => inbox.resolve());
+    if (changedServer) {
+      await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+      expect(document.querySelector(".workspace-window")).toBeNull();
+      await act(async () => checked.resolve());
+    }
 
     expect(retired.readJoinedTeams).not.toHaveBeenCalled();
     const peerCalls =
@@ -934,6 +948,10 @@ for (const surface of ["channel", "thread"] as const) {
                       : top;
               if (!gesture.includes("before reveal")) fireEvent.scroll(pane);
               top = 600;
+              // Force a layout restore between the native focus reveal and
+              // the first placement frame, even when React batches updates.
+              if (gesture === "swipe" || gesture === "focus inline link")
+                fireEvent(document, new Event("visibilitychange"));
               if (gesture.startsWith("Ctrl+")) {
                 fireEvent.keyDown(active, {
                   ctrlKey: true,
@@ -1052,6 +1070,8 @@ for (const surface of ["channel", "thread"] as const) {
           return new DOMRect(0, 50, 400 * zoom, 300 * zoom);
         }
         const pane = this.closest<HTMLElement>(selector);
+        if (pane && this.matches(".timeline-day"))
+          return new DOMRect(0, 50, 400 * zoom, 35 * zoom);
         if (pane && this.getAttribute("data-post-id") === post.id)
           return new DOMRect(
             0,
@@ -8140,5 +8160,74 @@ test.skipIf(!usesMacOSOverlay)(
     await screen.findByText(
       "Couldn’t read or save this device’s account data.",
     );
+  },
+);
+
+test.each([
+  [390, false],
+  [1400, false],
+  [390, true],
+  [1400, true],
+] as const)(
+  "a cold reply skips the restored conversation and reserves its pane during the channel read at %i px (Back %s)",
+  async (width, back) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+      function (this: Element) {
+        return this.classList.contains("workspace-window") ? width : 0;
+      },
+    );
+    queue.push({ id: "first-reply", href: href(reply.id) });
+    const { account } = boot();
+    const address = deferred();
+    const history = deferred();
+    const anchor = account.readPostAnchor.getMockImplementation();
+    const windowRead = account.readChannelWindow.getMockImplementation();
+    if (!anchor || !windowRead) throw Error("Missing history fixture");
+    account.readPostAnchor.mockImplementationOnce(async (...args) => {
+      await address.promise;
+      return anchor(...args);
+    });
+    account.readChannelWindow.mockImplementationOnce(async (...args) => {
+      await history.promise;
+      return windowRead(...args);
+    });
+    await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+    expect(document.querySelector(".channel-composer")).toBeNull();
+    expect(account.readChannelWindow).not.toHaveBeenCalled();
+    await act(async () => address.resolve());
+    await waitFor(() => expect(account.readChannelWindow).toHaveBeenCalled());
+    const pane = screen.getByRole("complementary", { name: "Thread" });
+    expect(within(pane).getByText("Loading messages…")).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("status")
+        .filter((node) => node.textContent === "Loading messages…"),
+    ).toHaveLength(1);
+    expect(
+      pane.querySelector(
+        ".thread-window > .draft-opening[inert] textarea:disabled",
+      ),
+    ).toBeTruthy();
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+    expect(account.readDraft.mock.calls.some(([place]) => place.rootId)).toBe(
+      false,
+    );
+    expect(acks).toEqual([]);
+    if (back) {
+      pressBack();
+      expect(pane.isConnected).toBe(false);
+      await act(async () => history.resolve());
+      expect(
+        screen.queryByRole("complementary", { name: "Thread" }),
+      ).toBeNull();
+      return;
+    }
+    await act(async () => history.resolve());
+    await waitFor(() =>
+      expect(acks).toEqual([
+        { id: "first-reply", row: reply.id, thread: true },
+      ]),
+    );
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
   },
 );

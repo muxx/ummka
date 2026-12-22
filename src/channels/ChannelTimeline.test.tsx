@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -2756,6 +2757,24 @@ test("scroll keys on message links and buttons page the channel without activati
   ]);
 });
 
+function observeTimelineSizes() {
+  const observers = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(node: Element) {
+        observers.set(node, this.callback);
+      }
+      unobserve(node: Element) {
+        observers.delete(node);
+      }
+      disconnect() {}
+    },
+  );
+  return observers;
+}
+
 test.each([
   { offset: 60, height: 300, tap: false, continued: false },
   { offset: 180, height: 400, tap: false, continued: false },
@@ -2764,20 +2783,7 @@ test.each([
 ])(
   "a scrollbar drag sampled by frame resize at $offset pages older rows at height $height (tap $tap, continued $continued)",
   async ({ offset, height, tap, continued }) => {
-    const observers = new Map<Element, ResizeObserverCallback>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private callback: ResizeObserverCallback) {}
-        observe(node: Element) {
-          observers.set(node, this.callback);
-        }
-        unobserve(node: Element) {
-          observers.delete(node);
-        }
-        disconnect() {}
-      },
-    );
+    const observers = observeTimelineSizes();
     const read = vi.fn();
     const load = vi.fn(
       (signal: AbortSignal) =>
@@ -3472,5 +3478,183 @@ test.each(["older", "newer"] as const)(
     setTimelineScrollTop(pane, top(180));
     fireEvent.scroll(pane);
     expect(read).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["delivered", "pending", "previous channel", "none"] as const)(
+  "a late unread marker respects reader movement (%s)",
+  (movement) => {
+    const scrolled = movement !== "none";
+    const switched = movement === "previous channel";
+    const unread = createLiveUnread();
+    const older = post("read", 1),
+      first = post("unread", 2);
+    const initial = page(first, older);
+    const show = (initialUnreadId: string | null) => (
+      <ChannelTimeline
+        {...base}
+        channelId={switched && !initialUnreadId ? "previous" : base.channelId}
+        page={initial}
+        unread={unread}
+        initialUnreadId={initialUnreadId}
+      />
+    );
+    const view = render(show(null));
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 1600 },
+      clientHeight: { value: 400 },
+    });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.hasAttribute("data-live-unread"))
+          return new DOMRect(0, 800 - pane.scrollTop, 400, 20);
+        if (this === pane) return new DOMRect(0, 0, 400, 400);
+        if (this.dataset.postId)
+          return new DOMRect(
+            0,
+            (this.dataset.postId === first.id ? 820 : 100) - pane.scrollTop,
+            400,
+            700,
+          );
+        return original.call(this);
+      },
+    );
+    if (scrolled) {
+      if (movement === "delivered") fireEvent.wheel(pane, { deltaY: -10 });
+      pane.scrollTop = 230;
+      if (movement === "delivered") fireEvent.scroll(pane);
+    }
+    view.rerender(show(first.id));
+    expect(pane.querySelector("[data-live-unread]")).toBeTruthy();
+    expect(pane.scrollTop).toBe(scrolled && !switched ? 230 : 732);
+  },
+);
+
+test.each([
+  ["linked", 1, 308],
+  ["reflow", 2, 154],
+  ["focus earlier", 2, 358],
+  ["history control", 2, 358],
+  ["own control", 2, 154],
+  ["resize", 2, 358],
+  ["overlay", 2, 358],
+  ["pending", 2, 358],
+  // Once released, the regular Android follow distance is 60 physical px.
+  ["overlay", 1, isAndroid ? 8 : 358],
+  ["pending", 1, isAndroid ? 8 : 358],
+] as const)(
+  "a channel permalink respects movement across a live append (%s, density %i)",
+  async (mode, density, expected) => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(density);
+    const observers = observeTimelineSizes();
+    const linked = post("linked", 2);
+    const older = post("older", 1);
+    const address = { requestId: 1, anchorId: linked.id };
+    const initial = page(linked, older);
+    const next = page(post("arrival", 3), linked, older);
+    if (mode === "history control")
+      initial.older = next.older = { kind: "more", postId: "before" };
+    const props = { ...base, onReadEdge: vi.fn() };
+    const view = render(<ChannelTimeline {...props} page={initial} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    let top = 0;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      clientWidth: { value: 500 },
+      scrollHeight: {
+        get: () =>
+          pane.querySelector('[data-post-id="arrival"]') ? 1300 : 1000,
+      },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, pane.scrollHeight - 400);
+        },
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 500, 400),
+    );
+    const row = within(pane).getByText("linked").closest("article");
+    if (!row) throw Error("Missing linked post");
+    const frame = pane.parentElement;
+    if (!frame) throw Error("Missing frame");
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 400),
+    );
+    const reflow = mode === "reflow" || mode === "own control";
+    let rowTop = reflow ? 600 : 908;
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, rowTop - top, 500, 92),
+    );
+    view.rerender(
+      <ChannelTimeline {...props} page={initial} address={address} />,
+    );
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
+    expect(row.getBoundingClientRect().top).toBe(reflow ? 154 : 308);
+    if (mode === "overlay")
+      fireEvent.pointerDown(pane, {
+        pointerType: "mouse",
+        button: 0,
+        clientX: 495,
+      });
+    const earlier = within(pane).getByText("older").closest("article");
+    if (!earlier) throw Error("Missing earlier post");
+    const control =
+      mode === "history control"
+        ? within(pane).getByRole("button", { name: "Show earlier messages" })
+        : earlier;
+    if (mode === "focus earlier" || mode === "history control") {
+      vi.spyOn(control, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, 560 - top, 500, 92),
+      );
+      fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
+      if (control === earlier) earlier.tabIndex = -1;
+      act(() => control.focus());
+      top -= 50;
+      fireEvent.scroll(pane);
+      expect(control.getBoundingClientRect().top).toBe(10);
+    } else if (reflow) {
+      if (mode === "own control") {
+        const button = row.appendChild(document.createElement("button"));
+        act(() => button.focus());
+        expect(document.activeElement).toBe(button);
+      }
+      rowTop += 30;
+    } else if (mode !== "linked") top -= 50;
+    const resize = (target: Element) => {
+      const notify = observers.get(target);
+      if (!notify) throw Error("Missing observer");
+      act(() =>
+        notify(
+          [
+            {
+              target,
+              contentRect: new DOMRect(0, 0, 501, 400),
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
+            },
+          ],
+          {} as ResizeObserver,
+        ),
+      );
+    };
+    if (mode === "resize") {
+      resize(frame);
+      expect(row.getBoundingClientRect().top).toBe(expected);
+    }
+    view.rerender(<ChannelTimeline {...props} page={next} address={address} />);
+    if (reflow) resize(row);
+    if (mode === "focus earlier" || mode === "history control") {
+      resize(frame);
+      expect(document.activeElement).toBe(control);
+      expect(control.getBoundingClientRect().top).toBe(10);
+    }
+    expect(row.getBoundingClientRect().top).toBe(expected);
   },
 );

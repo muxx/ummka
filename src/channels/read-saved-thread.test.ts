@@ -1744,3 +1744,85 @@ test("a missing confirmed unread boundary opens with the root even when the park
     { kind: "unread", lastViewedAt: 39 },
   ]);
 });
+
+test.each([
+  "older",
+  "overlap",
+  "later",
+  "other thread",
+  "other channel",
+  "empty",
+  "denied",
+  "deleted",
+] as const)(
+  "a missing linked reply probes one local interval (%s)",
+  async (kind) => {
+    const address = {
+      teamId: "t".repeat(26),
+      channelId: root.channelId,
+      rootId: root.id,
+      collapsedThreads: true,
+    };
+    const target = { ...reply, id: "m".repeat(26) };
+    const earlier = { ...reply, id: "a".repeat(26) };
+    const invalid = { ...earlier, id: "z".repeat(26) };
+    const replies =
+      kind === "empty"
+        ? []
+        : kind === "overlap"
+          ? [earlier, target]
+          : kind === "later"
+            ? [earlier, invalid]
+            : kind === "other thread"
+              ? [{ ...earlier, rootId: invalid.id }]
+              : kind === "other channel"
+                ? [{ ...earlier, channelId: invalid.id }]
+                : [earlier];
+    const latest = {
+      kind: "ready",
+      root,
+      replies,
+      up: { kind: "end" },
+      down: { kind: "end" },
+    };
+    const denial = { kind: "unavailable", reason: "channel" };
+    const missing = { kind: "missing" };
+    const account = {
+      readThreadWindow: vi
+        .fn()
+        .mockResolvedValueOnce(missing)
+        .mockResolvedValueOnce(kind === "denied" ? denial : latest),
+      prepareOpeningPosts: vi.fn(),
+      readThreadPage: vi.fn(),
+      readPostAnchor: vi.fn(),
+      readPostDestination: vi.fn(),
+    };
+    const signal = new AbortController().signal;
+    const result = await readSavedThread(
+      account,
+      address,
+      undefined,
+      target,
+      undefined,
+      signal,
+      "open",
+      true,
+      kind === "deleted" ? new Set([target.id]) : undefined,
+    );
+    if (kind !== "deleted") {
+      expect(result.snapshot).toEqual(missing);
+      expect(await result.readContext?.()).toEqual(
+        kind === "denied" ? denial : kind === "older" ? latest : missing,
+      );
+      expect(
+        account.readThreadWindow.mock.calls.map(([q]) => q.position),
+      ).toEqual([{ kind: "around", postId: target.id }, { kind: "latest" }]);
+    } else
+      expect(account.readThreadWindow.mock.calls[0][0].position.kind).toBe(
+        "aroundCursor",
+      );
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+  },
+);

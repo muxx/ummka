@@ -66,6 +66,7 @@ import {
 } from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
+  focusOutsideTimelinePost,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -164,7 +165,8 @@ export type TimelineProps = {
   messages?: readonly TimelineMessage[];
   ownName?: string;
   localNotice?: ReactNode;
-  waitingMessage?: string;
+  // null reserves an empty channel while the reply pane announces loading.
+  waitingMessage?: string | null;
   unread?: LiveUnread;
   onOpenUnread?: (candidates: readonly string[]) => Promise<boolean>;
   onLoadLatest?: (signal: AbortSignal) => Promise<string | null>;
@@ -220,6 +222,7 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private readonly scrollInput = createTimelineScrollInput(
     (pane, target, delta) => {
+      this.linkedPost = undefined;
       this.centering.cancel();
       this.props.onScrollIntent?.();
       this.finishFocusScroll();
@@ -314,7 +317,9 @@ class TimelineScroller extends Component<ScrollProps> {
   private observedContent = new Set<Element>();
   private readonly centering = new PostCentering();
   private clearArrival?: () => void;
+  private linkedPost?: string;
   cancelArrival() {
+    this.linkedPost = undefined;
     this.centering.cancel();
     this.clearArrival?.();
     this.clearArrival = undefined;
@@ -350,6 +355,7 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection = undefined;
       this.followedEndAt = undefined;
       positionTimelineTarget(pane, row, "center");
+      this.linkedPost = id;
       this.rememberReading(pane);
     });
     if (!threadContext) this.clearArrival = showPostArrival(row);
@@ -363,6 +369,15 @@ class TimelineScroller extends Component<ScrollProps> {
     const divider = row?.previousElementSibling;
     if (!pane?.clientHeight || !divider?.matches("[data-live-unread]"))
       return false;
+    // The native scrollbar can move before scroll is delivered. Leave
+    // the delta for the scroll handler so edge paging still works.
+    if (
+      pendingTimelineMovement(pane) &&
+      !isTimelineRangeClamp(pane, this.readingPlace)
+    ) {
+      this.props.onScrollIntent?.();
+      return false;
+    }
     positionTimelineTarget(
       pane,
       divider,
@@ -530,12 +545,13 @@ class TimelineScroller extends Component<ScrollProps> {
   private beforeLayout(pane: HTMLElement, historical: boolean) {
     const saved = this.readingPlace;
     // A row can grow before React appends a post and before ResizeObserver
-    // sees the growth. Keep the last live end unless the reader moved.
+    // sees the growth. Keep the link or live end unless the reader moved.
     if (
-      saved?.place === null &&
-      !historical &&
+      saved &&
       isReadingVisible(pane) &&
-      isTimelineScrollPosition(pane, saved)
+      isTimelineScrollPosition(pane, saved) &&
+      ((this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
+        (!historical && saved.place === null))
     )
       return saved;
     // Responsive rows can already have reflowed at the old pane width.
@@ -555,6 +571,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!movement || this.focusFrame !== undefined) return;
     if (this.centering.pending && this.centering.isZoomRounding(pane, movement))
       return;
+    this.linkedPost = undefined;
     this.centering.cancel();
     this.props.onScrollIntent?.();
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
@@ -574,6 +591,7 @@ class TimelineScroller extends Component<ScrollProps> {
     // nearby pages at the fitted height. The later scroll event sees no delta.
     const movement = observeTimelineOffset(pane);
     const dragged = movement && !isTimelineRangeClamp(pane, this.readingPlace);
+    if (dragged) this.linkedPost = undefined;
     const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
@@ -608,7 +626,16 @@ class TimelineScroller extends Component<ScrollProps> {
         : undefined;
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
+    // A native scrollbar drag can precede its scroll event. Do not
+    // clamp a partially visible link back into the pane during that gap.
+    if (
+      this.linkedPost &&
+      pendingTimelineMovement(pane) &&
+      !isTimelineRangeClamp(pane, this.readingPlace)
+    )
+      this.linkedPost = undefined;
     const historical =
+      !!this.linkedPost ||
       previous.historical ||
       this.props.historical ||
       edgeLoading(previous.edgeReads) ||
@@ -648,11 +675,12 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private place(pane: HTMLElement, historical: boolean) {
-    const place = measureTimeline(pane, !historical);
+    const followEnd = !historical && !this.linkedPost;
+    const place = measureTimeline(pane, followEnd);
     // Content can grow before React's next update while the scrollTop stays
     // where the reader last followed the end.
     if (
-      !historical &&
+      followEnd &&
       (place.atBottom ||
         (isReadingVisible(pane) &&
           this.followedEndAt !== undefined &&
@@ -660,6 +688,12 @@ class TimelineScroller extends Component<ScrollProps> {
     )
       return null;
     this.followedEndAt = undefined;
+    if (this.linkedPost) {
+      const index = place.anchors.findIndex(
+        (anchor) => anchor.id === this.linkedPost,
+      );
+      if (index > 0) place.anchors.unshift(...place.anchors.splice(index, 1));
+    }
     return place;
   }
 
@@ -670,6 +704,9 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const pane = this.pane.current;
     if (previous.channelId !== this.props.channelId) {
+      // The pane is reused. A pending native scroll belongs to the old
+      // channel and must not suppress the new visit's unread position.
+      if (pane) observeTimelineOffset(pane);
       this.readingPlace = undefined;
     }
     if (previous.viewport !== this.props.viewport) {
@@ -818,7 +855,13 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection = restoreTimelineAnchor(
         pane,
         reading.node,
-        { top: place.top, offset: reading.offset },
+        {
+          top: place.top,
+          offset: reading.offset,
+          keepVisible:
+            !!this.linkedPost &&
+            reading.node.dataset.postId === this.linkedPost,
+        },
         correction,
       );
     } else setTimelineScrollTop(pane, place.top);
@@ -840,7 +883,14 @@ class TimelineScroller extends Component<ScrollProps> {
           tabIndex={0}
           ref={this.pane}
           onPointerDown={(event) => {
-            if (!startsTimelineDrag(event, this.centering.pending)) return;
+            if (
+              !startsTimelineDrag(
+                event,
+                this.centering.pending || !!this.linkedPost,
+              )
+            )
+              return;
+            this.linkedPost = undefined;
             this.centering.cancel();
             this.finishFocusScroll();
           }}
@@ -853,6 +903,11 @@ class TimelineScroller extends Component<ScrollProps> {
             }
             observeTimelineOffset(currentTarget);
             if (target !== currentTarget) {
+              if (
+                this.linkedPost &&
+                focusOutsideTimelinePost(currentTarget, target, this.linkedPost)
+              )
+                this.linkedPost = undefined;
               // WebKit can reveal a newly focused control after focusin.
               this.focusFrame = requestAnimationFrame(this.finishFocusScroll);
             }
@@ -1185,7 +1240,11 @@ export function ChannelTimeline({
         onPrepareEdge={onPrepareEdge}
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
-        onScrollIntent={cancelLatestJump}
+        onScrollIntent={() => {
+          // A late divider can still appear, but this visit has already landed.
+          landedVisit.current = { channelId, unread };
+          cancelLatestJump();
+        }}
         messages={ordered}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}
@@ -1249,6 +1308,7 @@ export function ChannelTimeline({
           )}
         </TimelineDays>
         {!ordered.length &&
+          waitingMessage !== null &&
           (waitingMessage !== undefined ? (
             <ReadingPaneLoading message={waitingMessage} />
           ) : (

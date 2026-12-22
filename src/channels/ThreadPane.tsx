@@ -15,7 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { targetPlatform } from "../build-platform.ts";
+import { isMobile, targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
@@ -33,6 +33,7 @@ import type {
 } from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { articleKey } from "./conversation-rows.ts";
+import { DraftPlaceholder } from "./DraftComposer.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
@@ -45,6 +46,7 @@ import {
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OutgoingRecoveryActions } from "./OutgoingRowActions.tsx";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
+import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
@@ -115,6 +117,7 @@ import {
 } from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
+  focusOutsideTimelinePost,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -143,7 +146,7 @@ import type {
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 import "./thread-pane.css";
 
 const copy = {
@@ -151,7 +154,6 @@ const copy = {
     replies: "Replies",
     latestError: "Couldn’t load the latest replies.",
     unknownDate: "Unknown date",
-    loading: "Loading replies…",
     empty: "No replies yet.",
     up: "Earlier replies haven’t been loaded.",
     down: "Later replies haven’t been loaded.",
@@ -179,7 +181,6 @@ const copy = {
     replies: "Ответы",
     latestError: "Не удалось загрузить последние ответы.",
     unknownDate: "Дата неизвестна",
-    loading: "Загружаем ответы…",
     empty: "Пока нет ответов.",
     up: "Ответы выше ещё не загружены.",
     down: "Ответы ниже ещё не загружены.",
@@ -206,6 +207,7 @@ const copy = {
   },
 } as const;
 type Reader = ReturnType<typeof openThreadReplyWindow>;
+type LocalOpening = Awaited<ReturnType<typeof readSavedThread>>;
 export type OpenThreadSession = {
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
@@ -277,6 +279,35 @@ type HistoryListener = Parameters<
 const noReview = () => undefined;
 const noSubscription = () => () => {};
 
+export function ReplyOpening({
+  locale,
+  online,
+  typing,
+}: Pick<Props, "locale" | "online"> & { typing: boolean }) {
+  return (
+    <div className="thread-window">
+      <ReadingPaneLoading message={workspaceCopy[locale].loadingHistory} />
+      <DraftPlaceholder
+        language={locale}
+        label={draftCopy[locale].reply}
+        online={online}
+        formattingKey="comment"
+        typingLine={
+          typing && (
+            <div
+              className={
+                isMobile
+                  ? "composer-typing composer-typing--above"
+                  : "composer-typing"
+              }
+            />
+          )
+        }
+      />
+    </div>
+  );
+}
+
 export function ThreadPane(props: Props) {
   const {
     connection,
@@ -303,6 +334,7 @@ export function ThreadPane(props: Props) {
     reader: Reader;
     following?: Following;
     restoredRoot?: LocalPost;
+    waitingForContext?: boolean;
     retained?: ThreadVisitPlace;
   } | null>(null);
   const rootId = post.rootId ?? post.id;
@@ -322,6 +354,7 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
+    readContext?: LocalOpening["readContext"];
     removed?: ReadonlySet<string>;
     current?: () => boolean;
     handoff?: (listener: HistoryListener) => void;
@@ -395,7 +428,7 @@ export function ThreadPane(props: Props) {
     };
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
-      { snapshot, place }: Awaited<ReturnType<typeof readSavedThread>>,
+      { snapshot, place, readContext }: LocalOpening,
       at: number,
       updatedRoot?: LocalPost,
     ) => {
@@ -422,6 +455,7 @@ export function ThreadPane(props: Props) {
       }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
+        readContext,
         removed,
         current,
         handoff,
@@ -539,7 +573,56 @@ export function ThreadPane(props: Props) {
           )
         : undefined;
     let following = follow(reader);
-    setSession({ reader, following, retained });
+    let changedDuringRead = opening.readContext ? new Set<string>() : undefined;
+    setSession({
+      reader,
+      following,
+      retained,
+      waitingForContext: !!opening.readContext,
+    });
+    // A signed page can win while SQLite looks for an older interval.
+    // Only changes to the sampled posts or their access invalidate the fragment.
+    async function prepareContext(
+      current: Reader,
+      readContext: NonNullable<LocalOpening["readContext"]>,
+    ) {
+      const active = () => !current.signal.aborted && !current.hasReadPage();
+      try {
+        const context = await readContext();
+        if (!active()) return;
+        if (context.kind === "unavailable") {
+          if (context.reason !== "reply") rejectLocalRead();
+          setOpeningFailure("forbidden");
+          current.close();
+        } else if (
+          changedDuringRead &&
+          context.kind === "ready" &&
+          !changedDuringRead.has(rootId) &&
+          !changedDuringRead.has(initialPost.id) &&
+          !context.replies.some((row) => changedDuringRead?.has(row.id))
+        ) {
+          current.showEarlier(
+            savedThreadSeed(connection, { ...scope, teamId }, context),
+          );
+        }
+      } catch (error) {
+        // An optional cache miss must not cancel usable signed pages.
+        // Session and access failures still retire the reader.
+        if (active() && !mayKeepCache(workspaceFailure(error, "storage"))) {
+          openingError(error);
+          current.close();
+        }
+      } finally {
+        changedDuringRead = undefined;
+        if (active())
+          setSession((previous) =>
+            previous?.reader === current
+              ? { ...previous, waitingForContext: false }
+              : previous,
+          );
+      }
+    }
+    if (opening.readContext) void prepareContext(reader, opening.readContext);
     eventReader.current = { reader, following };
     const apply: HistoryListener = (
       _source,
@@ -550,6 +633,20 @@ export function ThreadPane(props: Props) {
       access,
     ) => {
       if (connection.lifetime.aborted) return;
+      if (changedDuringRead) {
+        if (reader.hasReadPage() || affectsThreadAccess(rootId, access))
+          changedDuringRead = undefined;
+        else {
+          if (reaction) changedDuringRead.add(reaction.postId);
+          for (const row of changes ?? [])
+            if (
+              row.kind === "remove" ||
+              row.id === rootId ||
+              row.rootId === rootId
+            )
+              changedDuringRead.add(row.id);
+        }
+      }
       for (const restriction of access ?? [])
         reader.restrictHistory(restriction);
       if (changes?.some((row) => row.kind === "remove" && row.id === rootId))
@@ -673,7 +770,17 @@ export function ThreadPane(props: Props) {
       />
     );
   if (!session)
-    return <ReadingPaneLoading message={copy[props.locale].loading} />;
+    return post.rootId ? (
+      <ReplyOpening
+        locale={props.locale}
+        online={props.online}
+        typing={!!connection.incomingTyping}
+      />
+    ) : (
+      <ReadingPaneLoading
+        message={workspaceCopy[props.locale].loadingHistory}
+      />
+    );
   // Recovery creates a new history window even when this visit originally had parked replies.
   const observeBeforeOpen = Boolean(
     props.reading?.inbox &&
@@ -762,6 +869,7 @@ export function ThreadPane(props: Props) {
 
 function ThreadContent({
   reader,
+  waitingForContext,
   following,
   controlsHost,
   reading,
@@ -817,6 +925,7 @@ function ThreadContent({
   readVisit?: ThreadReadVisit;
   checkView?: ReturnType<typeof useThreadPaneRead>["checkView"];
   reader: Reader;
+  waitingForContext?: boolean;
   following?: Following;
   retained?: ThreadVisitPlace;
   feedRef: { current: ThreadFeed | null };
@@ -836,11 +945,24 @@ function ThreadContent({
     reader: Reader;
     id: string;
   }>();
+  // With only the linked reply, prepending a full page can force it to
+  // the bottom. Let the already pending forward page supply the missing
+  // scroll range. Only defer presentation, never commits or access changes.
+  const [shortOpening, setShortOpening] = useState<Reader>();
   const announcedBy = useRef<Reader>(undefined);
   const subscribe = useCallback(
     (changed: () => void) =>
       reader.subscribe(() => {
-        const incoming = reader.getSnapshot().newReply;
+        const next = reader.getSnapshot();
+        if (
+          next.down.status === "loading" &&
+          next.down.initial &&
+          next.up.status !== "loading" &&
+          next.replies.length > 1 &&
+          feedRef.current?.isShortOpening()
+        )
+          setShortOpening(reader);
+        const incoming = next.newReply;
         if (incoming?.source === "reopened" && announcedBy.current !== reader) {
           announcedBy.current = reader;
           if (feedRef.current?.isReadingAtEnd() === false)
@@ -1233,7 +1355,7 @@ function ThreadContent({
     feedRef,
   ]);
   const published = "deleted" in post ? undefined : post;
-  const candidate = state.root ?? (post.rootId ? undefined : published);
+  const candidate = state.root ?? (post.rootId ? preparedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
   const historyCutoff = Math.max(
     historyAccess?.cutoff ?? 0,
@@ -1311,7 +1433,23 @@ function ThreadContent({
     root !== null &&
     root.type !== "burn_on_read" &&
     root.type !== "system_fake_parent_deleted";
-  const history = useMemo(() => [...state.replies].reverse(), [state.replies]);
+  const holdOlder =
+    online &&
+    shortOpening === reader &&
+    state.down.status === "loading" &&
+    state.down.initial &&
+    !state.down.retrying &&
+    state.replies.at(-1)?.id === post.id;
+  useEffect(() => {
+    if (!holdOlder) return;
+    // Coalesce nearby page commits without waiting for a network timeout.
+    const timer = setTimeout(() => setShortOpening(undefined), 150);
+    return () => clearTimeout(timer);
+  }, [holdOlder]);
+  const history = useMemo(
+    () => (holdOlder ? state.replies.slice(-1) : [...state.replies].reverse()),
+    [holdOlder, state.replies],
+  );
   const contentRef = useRef<HTMLDivElement>(null);
   const wantedFocus = inboxWindow?.restoreFocus
     ? retained?.place.focus
@@ -1416,6 +1554,7 @@ function ThreadContent({
           ...new Set(
             [
               ...(root ? eventProfileIds(root) : []),
+              ...(state.earlier?.replies.flatMap(eventProfileIds) ?? []),
               ...state.replies.flatMap(eventProfileIds),
             ].filter((id) => !author(id)),
           ),
@@ -1502,23 +1641,50 @@ function ThreadContent({
   // An earlier server page inserts above the first reply too. Keeping the
   // root pinned above its marker would immediately request the next page.
   const showStart =
-    !reader.hasLocalEdge("up") &&
-    (!online ||
-      !state.replies.length ||
-      state.up.status === "end" ||
-      state.up.status === "restricted" ||
-      (!reader.hasStoredWindow &&
-        (!reader.hasReadPage() ||
-          // A forward page can already project older rows from SQLite.
-          (post.rootId && state.up.status === "loading" && state.up.initial))));
+    holdOlder ||
+    !!state.earlier ||
+    (!reader.hasLocalEdge("up") &&
+      (!online ||
+        !state.replies.length ||
+        state.up.status === "end" ||
+        state.up.status === "restricted" ||
+        (!reader.hasStoredWindow &&
+          (!reader.hasReadPage() ||
+            // A forward page can already project older rows from SQLite.
+            (post.rootId &&
+              state.up.status === "loading" &&
+              state.up.initial)))));
   // The summary covers unloaded replies and can lag behind visible replies.
-  const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
+  const shownReplyCount =
+    replyCount !== undefined ||
+    (state.up.status === "end" && state.down.status === "end")
+      ? Math.max(replyCount ?? 0, visibleReplyCount)
+      : 0;
+  if (
+    post.rootId &&
+    (!root || waitingForContext) &&
+    !deletedRoot &&
+    (online || waitingForContext) &&
+    !localFailure &&
+    !reader.hasReadPage() &&
+    state.up.status !== "error" &&
+    state.down.status !== "error" &&
+    !retryObservation
+  )
+    return (
+      <ReplyOpening
+        locale={locale}
+        online={online}
+        typing={!!connection.incomingTyping}
+      />
+    );
   const waitingForReplies =
     !deletedRoot &&
     online &&
     !reader.hasStoredWindow &&
     state.replies.length === 0 &&
     (waitingForMark ||
+      (!reader.hasReadPage() && state.up.status === "ready") ||
       inboxWindow?.opening ||
       state.up.status === "loading" ||
       state.down.status === "loading");
@@ -1532,6 +1698,41 @@ function ThreadContent({
           resolve,
         )
       : null;
+  const earlierEdge = !holdOlder && !waitingForReplies && (
+    <ThreadEdge
+      key="earlier-replies"
+      gap={
+        !!state.earlier ||
+        (!!showStart &&
+          !!post.rootId &&
+          state.up.status === "loading" &&
+          state.up.initial &&
+          state.down.status !== "loading")
+      }
+      reader={reader}
+      direction="up"
+      hold={openingPreview !== undefined}
+      edge={state.up}
+      online={online && !waitingForMark}
+      locale={locale}
+    />
+  );
+  const context = state.earlier?.replies ?? [];
+  const boundaries = new Map<number, ReactNode>();
+  if (context.length) boundaries.set(context.length, earlierEdge);
+  if (!waitingForReplies && !deletedRoot)
+    boundaries.set(
+      context.length + liveRows.length,
+      <ThreadEdge
+        key="reply-window-boundary"
+        reader={reader}
+        direction="down"
+        edge={state.down}
+        online={online && !waitingForMark}
+        locale={locale}
+        gap={outgoing.afterGap.length > 0}
+      />,
+    );
   function renderReply(row: TimelineDayPost, hasContinuation: boolean) {
     return (
       <div key={articleKey(row.post)} className="thread-reply">
@@ -1593,6 +1794,9 @@ function ThreadContent({
             uncertainty?.action === "auto"
               ? setReached
               : undefined
+          }
+          releaseOlder={
+            holdOlder ? () => setShortOpening(undefined) : undefined
           }
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}
@@ -1695,44 +1899,25 @@ function ThreadContent({
               <ReadingPaneLoading message={workspace.loadingHistory} />
             )
           )}
-          {!waitingForReplies && (
-            <ThreadEdge
-              reader={reader}
-              direction="up"
-              hold={openingPreview !== undefined}
-              edge={state.up}
-              online={online && !waitingForMark}
-              locale={locale}
+          {state.earlier && state.earlier.up.status !== "end" && (
+            <PageEdge
+              surface="history"
+              description={text.up}
+              announce={false}
             />
           )}
+          {!state.earlier && earlierEdge}
           {outgoing.localNotice}
           <OutgoingRecoveryActions value={outgoing.recoveryActions}>
             <TimelineDays
               notices={personal.feed}
               surface="thread"
-              messages={messages}
+              messages={context.length ? [...context, ...messages] : messages}
               locale={locale}
               author={resolve}
               groupStarts={new Set([divider])}
               unknownDate={text.unknownDate}
-              boundary={
-                !waitingForReplies && !deletedRoot
-                  ? {
-                      index: liveRows.length,
-                      node: (
-                        <ThreadEdge
-                          key="reply-window-boundary"
-                          reader={reader}
-                          direction="down"
-                          edge={state.down}
-                          online={online && !waitingForMark}
-                          locale={locale}
-                          gap={outgoing.afterGap.length > 0}
-                        />
-                      ),
-                    }
-                  : undefined
-              }
+              boundaries={boundaries}
             >
               {renderReply}
             </TimelineDays>
@@ -2012,6 +2197,10 @@ function ThreadEdge({
     (pendingTail !== undefined && edge.status !== "error")
   )
     return null;
+  // An initial read around an available post can have two requests.
+  // Only an actual gap needs an inline progress indicator.
+  if (!gap && edge.status === "loading" && edge.initial && !edge.retrying)
+    return null;
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
@@ -2023,7 +2212,7 @@ function ThreadEdge({
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && !local;
   const description = loading
-    ? text.loading
+    ? workspaceCopy[locale].loadingHistory
     : failed
       ? historyPageError(
           locale,
@@ -2072,6 +2261,7 @@ type FeedProps = {
   measureLinkedEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
+  releaseOlder?: () => void;
   membershipAt?: number;
   outgoingTail: boolean;
   messages: readonly TimelineMessage[];
@@ -2180,7 +2370,13 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private readonly scrollInput = createTimelineScrollInput(
     () => this.markUserScroll(),
     (pane, input) =>
-      this.centering.watchGesture(pane, input, this.markUserScroll),
+      this.centering.watchGesture(
+        pane,
+        input,
+        this.centering.pending || this.awaitingContext()
+          ? this.markUserScroll
+          : undefined,
+      ),
   );
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
@@ -2228,7 +2424,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       this.restorePlace(
         pane,
         place,
-        place.atEnd && this.props.state.down.status === "end",
+        place.atEnd &&
+          !this.openingLink &&
+          this.props.state.down.status === "end",
       );
     this.rememberPlace();
     this.observeUnread();
@@ -2262,8 +2460,28 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private placedUnread = false;
   private acceptedReply?: { postId: string; pendingId?: string };
   private userNavigated = false;
+  isShortOpening() {
+    const { state } = this.props;
+    const pane = this.pane.current;
+    return (
+      this.openingLink &&
+      !state.earlier &&
+      state.replies.length === 1 &&
+      state.up.status === "loading" &&
+      state.up.initial &&
+      pane &&
+      pane.clientHeight > 0 &&
+      pane.scrollHeight <= pane.clientHeight
+    );
+  }
+
   private markUserScroll = () => {
+    this.props.releaseOlder?.();
     this.centering.cancel();
+    if (this.openingLink) {
+      this.readingPlace = undefined;
+      this.lastCorrection = undefined;
+    }
     this.userNavigated = true;
     this.jumping?.abort();
     this.positionOpeningReply = false;
@@ -2309,7 +2527,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       );
       this.placeUnread();
     } else {
-      this.centerOpeningReply(true);
+      this.centerOpeningReply();
       this.placeOpeningEnd();
       this.placeUnread();
     }
@@ -2434,36 +2652,48 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
 
-  private centerOpeningReply(focus: boolean) {
+  private centerOpeningReply() {
     const pane = this.pane.current;
     if (!pane || !this.props.focusedId) return;
     const row = this.postRow(pane, this.props.focusedId);
-    if (row && (focus || document.activeElement === row)) {
-      if (focus) {
-        this.clearArrival?.();
-        row.focus({ preventScroll: true });
-      }
-      this.centering.schedule(pane, row, () => {
-        if (!focus && document.activeElement !== row) return;
-        observeTimelineOffset(pane);
-        this.lastCorrection = undefined;
-        positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
-        this.rememberPlace();
-        this.observeUnread();
-      });
-      if (focus) {
-        this.lastArrival = this.props.arrivalRequest;
-        this.clearArrival = showPostArrival(row);
-      }
-    }
+    if (!row) return;
+    this.clearArrival?.();
+    row.focus({ preventScroll: true });
+    this.centering.schedule(pane, row, () => {
+      observeTimelineOffset(pane);
+      this.lastCorrection = undefined;
+      positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
+      this.rememberPlace();
+      this.observeUnread();
+    });
+    this.lastArrival = this.props.arrivalRequest;
+    this.clearArrival = showPostArrival(row);
   }
-  private pageSettled(previous: FeedProps) {
-    const { state } = this.props;
+
+  // While a linked reply opens, focus and layout can move the native scroll
+  // offset without a gesture. Wheel, touch, keys and scrollbar presses release
+  // the link directly, even before the browser delivers the scroll event.
+  private get openingLink() {
+    return this.positionOpeningReply && this.props.focusedId;
+  }
+
+  private awaitingContext({ up, down } = this.props.state) {
     return (
-      (previous.state.up.status === "loading" &&
-        state.up.status !== "loading") ||
-      (previous.state.down.status === "loading" &&
-        state.down.status !== "loading")
+      !!this.openingLink &&
+      (up.status === "loading" || down.status === "loading")
+    );
+  }
+
+  private holdsOpeningPlace(state = this.props.state) {
+    const pane = this.pane.current;
+    const id = this.openingLink;
+    if (!pane || !id || !this.awaitingContext(state)) return false;
+    if (focusOutsideTimelinePost(pane, pane.ownerDocument.activeElement, id))
+      return false;
+    return (
+      !this.scrollInput.touching &&
+      !this.centering.readerMoved(pane) &&
+      this.readingPlace?.id === this.props.focusedId
     );
   }
 
@@ -2478,6 +2708,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       Boolean(edge) ||
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
+      previous.state,
     );
     if (!place || !pane) return null;
     const append =
@@ -2494,21 +2725,27 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const reading = append ? { ...place, atEnd: append === "end" } : place;
     // A page can include an already committed tail before its live event.
     const arrival = this.props.state.newReply;
+    // Losing DOM focus is not a reading decision. A reader composing
+    // at the verified end still follows incoming replies.
+    const composing =
+      focused instanceof HTMLTextAreaElement &&
+      pane.closest(".thread-window")?.contains(focused);
+    const keepLink = !!this.openingLink && !composing;
     const followsReply =
-      append === "end" ||
-      Boolean(
-        arrival && arrival.id !== previous.state.newReply?.id && reading.atEnd,
-      );
+      !keepLink &&
+      (append === "end" ||
+        Boolean(
+          arrival &&
+            arrival.id !== previous.state.newReply?.id &&
+            reading.atEnd,
+        ));
     // Keep an explicitly focused post in view before following the tail.
-    // With focus in the editor or on the feed, only anchor a page arrival
-    // that does not append at the verified end.
+    // A verified append can follow the tail while composing.
     const { focusedId } = previous;
     const opening =
-      this.positionOpeningReply &&
       focusedId &&
       focusedId === this.props.focusedId &&
-      (previous.state.up.status === "loading" ||
-        previous.state.down.status === "loading") &&
+      (keepLink || this.awaitingContext(previous.state)) &&
       isReadingVisible(pane);
     // Portaled dialogs restore focus to their opener without scrolling.
     const focusOwner =
@@ -2517,22 +2754,27 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         : focused;
     let openingAnchor: FeedSnapshot["openingAnchor"];
     if (opening) {
-      // The linked article receives focus automatically on entry.
-      const explicitFocus =
-        focusOwner &&
-        focusOwner !== pane &&
-        pane.contains(focusOwner) &&
-        focusOwner.getAttribute("data-post-id") !== focusedId;
+      const explicitFocus = focusOutsideTimelinePost(
+        pane,
+        focusOwner,
+        focusedId,
+      );
       const row = explicitFocus
-        ? focusOwner.closest<HTMLElement>("[data-post-id]")
-        : !followsReply && this.pageSettled(previous)
+        ? explicitFocus.closest<HTMLElement>("[data-post-id]")
+        : !followsReply
           ? this.postRow(pane, focusedId)
           : null;
       if (row?.dataset.postId) {
         const bounds = pane.getBoundingClientRect();
         const box = row.getBoundingClientRect();
         const offset = box.top - threadReplyEntranceY(row) - bounds.top;
-        if (offset < bounds.height && offset + box.height > 0)
+        if (
+          !explicitFocus &&
+          place.id === focusedId &&
+          place.offset !== undefined
+        )
+          openingAnchor = { id: focusedId, offset: place.offset };
+        else if (offset < bounds.height && offset + box.height > 0)
           openingAnchor = { id: row.dataset.postId, offset };
       }
     }
@@ -2558,23 +2800,28 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
-  private savedPlaceAtOffset(pane: HTMLElement) {
+  private savedPlaceAtOffset(pane: HTMLElement, state = this.props.state) {
     const movement = pendingTimelineMovement(pane);
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
     // The browser may have applied the reader's scroll before dispatching its event.
     // Focus can reveal the row before the scheduled center. Explicit input
     // cancels centering first, so that movement still belongs to the reader.
-    if (movement && !samePosition && !this.centering.pending)
+    if (movement && !samePosition && !this.centering.pending) {
+      if (this.holdsOpeningPlace(state)) return this.readingPlace;
       this.markUserScroll();
+    }
     return samePosition ? this.readingPlace : undefined;
   }
 
-  private currentPlace(preserveFirstReply = false): FeedPlace | null {
+  private currentPlace(
+    preserveFirstReply = false,
+    state = this.props.state,
+  ): FeedPlace | null {
     const pane = this.pane.current;
     if (!pane) return null;
     if (this.readingPlace && !isReadingVisible(pane)) return this.readingPlace;
-    const saved = this.savedPlaceAtOffset(pane);
+    const saved = this.savedPlaceAtOffset(pane, state);
     if (!saved) return this.capturePlace(preserveFirstReply);
     if (
       preserveFirstReply &&
@@ -2595,6 +2842,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       top: pane.scrollTop,
       atEnd: atThreadEnd(pane),
     };
+    // Focus can reveal the row before the first placement frame. That
+    // transient offset is not a reading anchor if input cancels placement.
+    if (this.openingLink && this.centering.pending) return place;
+    const linked = this.openingLink && this.postRow(pane, this.openingLink);
+    if (linked) {
+      const box = linked.getBoundingClientRect();
+      const offset = box.top - threadReplyEntranceY(linked) - bounds.top;
+      if (offset < bounds.height && offset + box.height > 0)
+        return { ...place, id: linked.dataset.postId, offset };
+    }
     const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
     if (root) {
       const rootBounds = root.getBoundingClientRect();
@@ -2697,6 +2954,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         top: place.top,
         offset:
           (part?.offset ?? place.offset ?? 0) + threadReplyEntranceY(anchor),
+        keepVisible: !part && place.id === this.openingLink,
       });
       // A reopened thread uses the row offset after its card changed height.
       const offset =
@@ -2706,6 +2964,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               row.getBoundingClientRect().top)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
+      // Keep the intended offset through fractional writes. A physical
+      // clamp or a resized viewport establishes a new reading position.
+      if (
+        this.openingLink &&
+        place.id === this.openingLink &&
+        (this.lastCorrection.clamped || !this.lastCorrection.remainder)
+      )
+        this.lastCorrection = undefined;
     } else {
       setTimelineScrollTop(pane, place.top);
       // The root can occupy the entire viewport. Keep its requested offset
@@ -2750,12 +3016,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     if (isReadingVisible(pane)) {
       const row = openingAnchor && this.postRow(pane, openingAnchor.id);
       if (openingAnchor && row) {
-        restoreTimelineAnchor(pane, row, {
-          top: place.top,
-          offset: openingAnchor.offset + threadReplyEntranceY(row),
+        this.restorePlace(pane, {
+          ...place,
+          ...openingAnchor,
+          fragment: undefined,
         });
-        // Remeasure the actual viewport, including the verified end.
-        this.lastCorrection = undefined;
       } else {
         this.restorePlace(pane, place, liveEnd || followsReply);
       }
@@ -2789,21 +3054,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       this.lastArrival !== this.props.arrivalRequest
     ) {
       this.positionOpeningReply = true;
-      this.centerOpeningReply(true);
+      this.centerOpeningReply();
     }
     this.placeOpeningEnd();
     this.placeUnread();
     this.placeAcceptedReply();
-    if (this.positionOpeningReply && this.pageSettled(previous)) {
-      if (!followsReply) this.centerOpeningReply(false);
-      if (
-        this.props.focusedId &&
-        state.up.status !== "loading" &&
-        state.down.status !== "loading"
-      )
-        this.positionOpeningReply = false;
-    }
     this.rememberPlace();
+    if (followsReply && this.props.focusedId && !this.awaitingContext())
+      this.positionOpeningReply = false;
     this.observeUnread();
     if (document.activeElement === document.body) {
       // A page can remove a focused root or supersede a failed edge.
@@ -2865,7 +3123,12 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         <section
           ref={this.pane}
           onPointerDown={(event) => {
-            if (startsTimelineDrag(event, this.centering.pending))
+            if (
+              startsTimelineDrag(
+                event,
+                this.centering.pending || this.awaitingContext(),
+              )
+            )
               this.markUserScroll();
           }}
           {...this.scrollInput.handlers}
@@ -2881,6 +3144,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               return;
             }
             if (movement && !this.centering.pending) {
+              if (this.holdsOpeningPlace()) {
+                this.restoreLayout(undefined, this.readingPlace);
+                return;
+              }
               this.markUserScroll();
               if (this.props.onEnd && !this.isReadingAtEnd())
                 this.props.onEnd(undefined);

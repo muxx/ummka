@@ -854,6 +854,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
                 <button
                   type="button"
                   className="timeline-open-thread"
+                  data-post-focus="thread-replies"
                   aria-label={text.open}
                   data-tooltip={text.open}
                   aria-expanded={expanded}

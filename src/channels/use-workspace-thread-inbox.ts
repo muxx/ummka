@@ -101,14 +101,23 @@ export function useWorkspaceThreadInbox(
   const [slowRoot, setSlowRoot] = useState<string>();
   const opening = useRef<Opening>(null);
   const preparing = useRef<Opening>(null);
-  const cancelOpening = useCallback((id?: string) => {
-    for (const owner of [preparing, opening]) {
-      if (owner.current && (id === undefined || owner.current.id === id)) {
-        owner.current.controller.abort();
-        owner.current = null;
-      }
-    }
+  const [pendingChannelRoot, setPendingChannelRoot] = useState<string>();
+  const cancelPreparation = useCallback(() => {
+    if (!preparing.current) return;
+    preparing.current.controller.abort();
+    preparing.current = null;
+    setPendingChannelRoot(undefined);
   }, []);
+  const cancelOpening = useCallback(
+    (id?: string) => {
+      if (id === undefined || preparing.current?.id === id) cancelPreparation();
+      if (opening.current && (id === undefined || opening.current.id === id)) {
+        opening.current.controller.abort();
+        opening.current = null;
+      }
+    },
+    [cancelPreparation],
+  );
   const parkCurrent = useRef<{ id: string; capture: () => void }>(null);
   const registerWindow = useCallback((id: string, capture: () => void) => {
     const registration = { id, capture };
@@ -482,8 +491,7 @@ export function useWorkspaceThreadInbox(
     const address = removedRoot ?? row.post;
     if (!address || (!removedRoot && inbox.isRootUnavailable(row.id))) return;
     if (preparing.current?.id === row.id) return;
-    preparing.current?.controller.abort();
-    preparing.current = null;
+    cancelPreparation();
     if (
       selection?.id === row.id &&
       !selection.issue &&
@@ -597,10 +605,6 @@ export function useWorkspaceThreadInbox(
     if (!returning && (!selection || selection.id === id)) return open();
     return prepare(request, parked, open, row);
   }
-  const cancelPreparation = useCallback(() => {
-    preparing.current?.controller.abort();
-    preparing.current = null;
-  }, []);
   async function prepare(
     request: Opening,
     parked: ThreadVisitPlace | undefined,
@@ -609,6 +613,7 @@ export function useWorkspaceThreadInbox(
   ) {
     cancelPreparation();
     preparing.current = request;
+    if (!cached) setPendingChannelRoot(request.id);
     const { channelId, id: rootId, controller } = request;
     const { signal } = controller;
     const touched = new Set<string>();
@@ -708,7 +713,10 @@ export function useWorkspaceThreadInbox(
       } while (changed);
       preparing.current = null;
       // Install the pane's history listener in the same turn as accepting the snapshot.
-      return flushSync(() => show(opening));
+      return flushSync(() => {
+        if (!cached) setPendingChannelRoot(undefined);
+        return show(opening);
+      });
     } finally {
       signal.removeEventListener("abort", unsubscribe);
       unsubscribe();
@@ -780,6 +788,13 @@ export function useWorkspaceThreadInbox(
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
     cancelPreparation,
+    pendingChannelRoot,
+    preparingChannelThread(post: LocalPost) {
+      return (
+        preparing.current?.channelId === post.channelId &&
+        preparing.current.id === post.id
+      );
+    },
     prepareChannelThread(
       post: LocalPost,
       show: (opening?: ThreadOpeningResult) => void,

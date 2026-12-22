@@ -134,7 +134,8 @@
   align-items: center;
 }
 .thread-feed > .reading-pane-loading {
-  margin: 0;
+  flex: 1;
+  align-items: center;
 }
 .panel-state {
   display: grid;

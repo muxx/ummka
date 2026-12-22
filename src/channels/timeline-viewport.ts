@@ -174,6 +174,26 @@ export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   record.top = pane.scrollTop;
 }
 
+// Only the linked article (including its controls) receives automatic focus.
+// Let the browser reveal other posts and history controls during paging.
+export function focusOutsideTimelinePost(
+  pane: HTMLElement,
+  focus: Element | null,
+  id: string,
+) {
+  if (!focus || focus === pane || !pane.contains(focus)) return null;
+  return focus.closest<HTMLElement>("[data-post-id]")?.dataset.postId === id
+    ? null
+    : focus;
+}
+
+function dateInset(row: Element, height: number) {
+  const day = row
+    .closest(".timeline-day-group")
+    ?.querySelector(":scope > .timeline-day");
+  return Math.min(day?.getBoundingClientRect().height ?? 0, height / 2);
+}
+
 // DOM rectangles include CSS zoom. scrollTop, the requested inset and
 // the temporary entrance translation are all in layout pixels.
 export function positionTimelineTarget(
@@ -190,7 +210,10 @@ export function positionTimelineTarget(
   const zoom = pane.currentCSSZoom ?? 1;
   const inset =
     position === "center"
-      ? (viewport.height - bounds.height) / (2 * zoom)
+      ? Math.max(
+          dateInset(target, viewport.height),
+          (viewport.height - bounds.height) / 2,
+        ) / zoom
       : position;
   setTimelineScrollTop(
     pane,
@@ -386,18 +409,30 @@ export type TimelineScrollCorrection = {
 export function restoreTimelineAnchor(
   pane: HTMLElement,
   row: HTMLElement,
-  place: { top: number; offset: number },
+  place: { top: number; offset: number; keepVisible?: boolean },
   correction?: TimelineScrollCorrection,
 ): TimelineScrollCorrection {
   // WebKit quantizes scrollTop. Carry the unapplied fraction while the reader stays put.
   const remainder = correction?.top === place.top ? correction.remainder : 0;
-  const offset =
-    row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  const box = row.getBoundingClientRect();
+  const viewport = pane.getBoundingClientRect();
+  const offset = box.top - viewport.top;
+  // A keyboard or taller card can put the old offset outside the new pane.
+  // Keep the entire target (or the same slice of an oversized post) visible.
+  const room = viewport.height - box.height;
+  let wanted = place.offset;
+  if (place.keepVisible) {
+    const inset = dateInset(row, viewport.height);
+    wanted =
+      room < 0 && place.offset < 0
+        ? Math.max(room, place.offset)
+        : Math.max(inset, Math.min(place.offset, room));
+  }
   const current = pane.scrollTop;
-  if (offset === place.offset) return { top: current, remainder };
+  if (offset === wanted) return { top: current, remainder };
   // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
   const desired =
-    current + (offset - place.offset) / (pane.currentCSSZoom ?? 1) + remainder;
+    current + (offset - wanted) / (pane.currentCSSZoom ?? 1) + remainder;
   const target = Math.min(
     Math.max(0, desired),
     pane.scrollHeight - pane.clientHeight,

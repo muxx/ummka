@@ -6,6 +6,7 @@ import {
   isWithinFollowDistance,
   measureTimeline,
   positionTimelineTarget,
+  restoreTimelineAnchor,
 } from "./timeline-viewport.ts";
 
 const platform = vi.hoisted(() => ({ isAndroid: false, isMobile: false }));
@@ -30,7 +31,7 @@ function viewport(distance: number, zoom = 1) {
 }
 
 test.each([1, 1.25, 4])(
-  "centers a tall reply and offsets unread dividers at zoom %s",
+  "shows the start of a tall reply and offsets unread dividers at zoom %s",
   (zoom) => {
     const pane = viewport(760, zoom);
     const row = document.createElement("article");
@@ -42,7 +43,7 @@ test.each([1, 1.25, 4])(
         new DOMRect(0, 40 + (500 - pane.scrollTop + 3) * zoom, 300, 420 * zoom),
     );
     positionTimelineTarget(pane, row, "center", 3);
-    expect(pane.scrollTop).toBeCloseTo(550);
+    expect(pane.scrollTop).toBeCloseTo(500);
     for (const inset of [64, 95]) {
       positionTimelineTarget(pane, row, inset, 3);
       expect(pane.scrollTop).toBeCloseTo(500 - inset);
@@ -202,3 +203,57 @@ test("a hidden timeline does not read rows, even during a selection animation", 
   expect(measureTimeline(pane).anchors).toEqual([]);
   expect(measure).not.toHaveBeenCalled();
 });
+
+test.each([1, 1.25, 2])(
+  "a linked target stays visible when the keyboard reduces the viewport at zoom %s",
+  (zoom) => {
+    const pane = viewport(760, zoom);
+    const row = document.createElement("article");
+    pane.getBoundingClientRect = () => new DOMRect(0, 40, 300, 320 * zoom);
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 40 + (600 - pane.scrollTop) * zoom, 300, 80 * zoom);
+    restoreTimelineAnchor(pane, row, {
+      top: pane.scrollTop,
+      offset: 480 * zoom,
+      keepVisible: true,
+    });
+    expect(row.getBoundingClientRect().bottom).toBeCloseTo(
+      pane.getBoundingClientRect().bottom,
+    );
+    restoreTimelineAnchor(pane, row, {
+      top: pane.scrollTop,
+      offset: 110 * zoom,
+      keepVisible: true,
+    });
+    expect(pane.scrollTop).toBeCloseTo(490);
+  },
+);
+
+test.each([1, 1.25, 2])(
+  "a linked card clears the sticky day on placement and reflow at zoom %s",
+  (zoom) => {
+    const pane = viewport(760, zoom);
+    const group = document.createElement("section");
+    const day = document.createElement("header");
+    const row = document.createElement("article");
+    group.className = "timeline-day-group";
+    day.className = "timeline-day";
+    group.append(day, row);
+    pane.append(group);
+    pane.getBoundingClientRect = () => new DOMRect(0, 40, 300, 320 * zoom);
+    day.getBoundingClientRect = () => new DOMRect(0, 40, 300, 34 * zoom);
+    let height = 316;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 40 + (600 - pane.scrollTop) * zoom, 300, height * zoom);
+    positionTimelineTarget(pane, row, "center");
+    expect(pane.scrollTop).toBeCloseTo(566);
+    for (height of [316, 275, 420]) {
+      restoreTimelineAnchor(pane, row, {
+        top: pane.scrollTop,
+        offset: 2 * zoom,
+        keepVisible: true,
+      });
+      expect(pane.scrollTop).toBeCloseTo(566);
+    }
+  },
+);

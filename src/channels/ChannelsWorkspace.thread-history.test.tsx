@@ -1,3 +1,4 @@
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   type Connection,
   deferred,
@@ -2132,6 +2133,8 @@ async function openLinkedReply(
     short?: boolean;
     earlierCommitted?: boolean;
     shortAppend?: boolean;
+    largePage?: boolean;
+    savedContext?: true | "partial";
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2158,6 +2161,15 @@ async function openLinkedReply(
     createAt: 150,
     updateAt: 150,
   };
+  const olderRows = options.largePage
+    ? Array.from({ length: 116 }, (_, index) => ({
+        ...earlier,
+        id: String(index + 1).padStart(26, "e"),
+        message: index === 0 ? earlier.message : `Entry ${index}`,
+        createAt: earlier.createAt,
+        updateAt: earlier.updateAt,
+      }))
+    : [earlier];
   const older =
     options.more === "up"
       ? { id: earlier.id, createAt: earlier.createAt }
@@ -2176,6 +2188,17 @@ async function openLinkedReply(
   let up = options.earlierCommitted ?? false;
   let down = false;
   account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+  if (options.savedContext)
+    account.readThreadWindow.mockResolvedValueOnce({
+      kind: "ready",
+      root: post,
+      replies: [{ ...earlier, messageSource: null }],
+      up:
+        options.savedContext === "partial"
+          ? { kind: "local", cursor: earlier }
+          : { kind: "end" },
+      down: { kind: "end" },
+    });
   const boundary = (loaded: boolean, next: typeof continuation) => {
     const cursor = loaded
       ? next
@@ -2188,7 +2211,7 @@ async function openLinkedReply(
     kind: "ready",
     root: post,
     replies: [
-      ...(up ? [earlier] : []),
+      ...(up ? olderRows : []),
       incoming,
       ...((continuation && down) || live ? [later] : []),
     ].map((r) => ({
@@ -2212,7 +2235,7 @@ async function openLinkedReply(
       ...page,
       root: { ...root, message: post.message, isFollowing: true },
       replies:
-        direction === "up" ? [earlier] : continuation || live ? [later] : [],
+        direction === "up" ? olderRows : continuation || live ? [later] : [],
       next: direction === "up" ? older : continuation,
     };
   });
@@ -2230,8 +2253,9 @@ async function openLinkedReply(
     !options.short && feed.textContent?.includes(earlier.message);
   let top = 0;
   Object.defineProperties(feed, {
-    clientHeight: { value: 300 },
+    clientHeight: { value: options.largePage ? 640 : 300 },
     scrollTop: {
+      configurable: true,
       get: () => top,
       set: (value: number) => {
         top = Math.max(
@@ -2241,22 +2265,30 @@ async function openLinkedReply(
       },
     },
     scrollHeight: {
+      configurable: true,
       get: () =>
-        expanded()
-          ? 1200
-          : !options.shortAppend &&
-              feed.textContent?.includes(later.message) &&
-              live
-            ? 550
-            : 300,
+        options.largePage
+          ? expanded()
+            ? 9740
+            : 720
+          : expanded()
+            ? 1200
+            : !options.shortAppend &&
+                feed.textContent?.includes(later.message) &&
+                live
+              ? 550
+              : 300,
     },
   });
-  feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+  feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, feed.clientHeight);
   row.getBoundingClientRect = () =>
-    new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
+    options.largePage
+      ? new DOMRect(0, (expanded() ? 9540 : 520) - feed.scrollTop, 400, 190)
+      : new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
   const start = feed.querySelector<HTMLElement>(".thread-root [data-post-id]");
   if (!start) throw Error("Missing opening root");
-  start.getBoundingClientRect = () => new DOMRect(0, -feed.scrollTop, 400, 70);
+  start.getBoundingClientRect = () =>
+    new DOMRect(0, -feed.scrollTop, 400, options.largePage ? 405 : 70);
 
   return {
     feed,
@@ -2264,6 +2296,11 @@ async function openLinkedReply(
     editor,
     start,
     settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
+    async failNewer() {
+      await act(async () =>
+        gates.down.reject(new TypeError("Connection lost")),
+      );
+    },
     async failOlder() {
       await act(async () =>
         gates.up.reject(new ResponseError(new Response(null, { status: 503 }))),
@@ -2493,3 +2530,383 @@ test.runIf(isMobile)(
     await settle("down");
   },
 );
+
+test.each([
+  "before scroll",
+  "own control",
+  "after scroll",
+  "wheel",
+  "diagonal",
+  "nested",
+  "key",
+  "touch",
+] as const)(
+  "a notification in a thread with 117 replies preserves the reader's choice (%s)",
+  async (mode) => {
+    const { feed, row, settle } = await openLinkedReply({ largePage: true });
+    setTimelineScrollTop(feed, 80);
+    const tick = () =>
+      act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    await tick();
+    await settle("down");
+    await tick();
+    expect(row.getBoundingClientRect().top).toBe(440);
+    if (mode === "wheel") fireEvent.wheel(feed, { deltaY: -8 });
+    if (mode === "diagonal") fireEvent.wheel(feed, { deltaX: 12, deltaY: -8 });
+    if (mode === "nested") {
+      const code = row.appendChild(document.createElement("pre"));
+      Object.defineProperty(code, "scrollWidth", { value: 500 });
+      fireEvent.wheel(code, { deltaX: 12, deltaY: -8 });
+      code.scrollLeft = 12;
+    }
+    if (mode === "key") fireEvent.keyDown(feed, { key: "ArrowUp" });
+    if (mode === "touch") {
+      fireEvent.touchStart(feed, { touches: [{ clientX: 0, clientY: 10 }] });
+      fireEvent.touchMove(feed, { touches: [{ clientX: 0, clientY: 18 }] });
+    }
+    if (mode === "own control") {
+      const button = row.querySelector("button");
+      if (!button) throw Error("Missing reply control");
+      act(() => button.focus({ preventScroll: true }));
+    }
+    feed.scrollTop = 72;
+    if (mode !== "before scroll" && mode !== "own control")
+      fireEvent.scroll(feed);
+    await settle("up");
+    await tick();
+    expect(feed.querySelectorAll(".thread-reply [data-post-id]")).toHaveLength(
+      117,
+    );
+    expect(row.isConnected).toBe(true);
+    if (
+      mode === "before scroll" ||
+      mode === "own control" ||
+      mode === "after scroll" ||
+      mode === "nested"
+    )
+      expect(row.getBoundingClientRect().top).toBe(440);
+    else expect(feed.scrollTop).toBe(72);
+  },
+);
+
+test.each(["up", "down"] as const)(
+  "a disjoint saved page precedes the linked reply until history joins (%s first)",
+  async (first) => {
+    const { feed, row, settle } = await openLinkedReply({ savedContext: true });
+    const earlier = () => within(feed).getByText("Earlier reply");
+    const gap = () => feed.querySelector('[data-thread-edge="up"]');
+    const marker = gap();
+    if (!marker) throw Error("Missing history gap");
+    expect(within(feed).getAllByText("Loading messages…")).toHaveLength(1);
+    expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
+    expect(
+      earlier().compareDocumentPosition(marker) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await settle(first);
+    if (first === "down") expect(gap()).toBeTruthy();
+    expect(earlier()).toBeTruthy();
+    await settle(first === "up" ? "down" : "up");
+    expect(gap()).toBeNull();
+    expect(earlier()).toBeTruthy();
+    expect(row.isConnected).toBe(true);
+  },
+);
+
+test.each(["page", "failure", "reader"] as const)(
+  "a short linked opening combines both halves until the next %s",
+  async (release) => {
+    const { feed, row, settle, failNewer } = await openLinkedReply({
+      more: "down",
+    });
+    await settle("up");
+    expect(within(feed).queryByText("Earlier reply")).toBeNull();
+    expect(row.getBoundingClientRect().top).toBe(120);
+    if (release === "reader") fireEvent.wheel(feed, { deltaY: -1 });
+    else if (release === "failure") await failNewer();
+    else await settle("down");
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    if (release === "reader") await settle("down");
+  },
+);
+
+test("an earlier fragment with its own local continuation preserves the root and both gaps", async () => {
+  const { feed, start, settle } = await openLinkedReply({
+    savedContext: "partial",
+  });
+  expect(start.querySelector("button")).toBeTruthy();
+  const gap = within(feed).getByText("Earlier replies haven’t been loaded.");
+  expect(
+    within(feed)
+      .getAllByRole("status")
+      .map((node) => node.textContent)
+      .filter(Boolean),
+  ).toEqual(["Loading messages…"]);
+  expect(
+    gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(feed.querySelectorAll('[data-thread-edge="up"]')).toHaveLength(1);
+  await settle("up");
+  await settle("down");
+  expect(gap.isConnected).toBe(false);
+});
+test.each(["root", "retry"])(
+  "a native focus reveal in the %s wins over the linked reply while paging",
+  async (owner) => {
+    const { feed, row, start, settle, failOlder } = await openLinkedReply({
+      largePage: true,
+    });
+    setTimelineScrollTop(feed, 80);
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
+    if (owner === "root") await settle("down");
+    else await failOlder();
+    const button =
+      owner === "root"
+        ? start.querySelector("button")
+        : await within(feed).findByRole("button", {
+            name: /load earlier replies.*Try again/i,
+          });
+    if (!button) throw Error("Missing root control");
+    fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
+    act(() => button.focus());
+    feed.scrollTop = 0;
+    fireEvent.scroll(feed);
+    expect(feed.scrollTop).toBe(0);
+    await settle(owner === "root" ? "up" : "down");
+    expect(document.activeElement).toBe(button);
+    expect(feed.scrollTop).toBe(0);
+  },
+);
+
+test.each(["focused", "blurred"])(
+  "a live append preserves the linked reply after both pages settle (%s)",
+  async (mode) => {
+    const { feed, row, settle, append } = await openLinkedReply({
+      short: true,
+    });
+    await settle("down");
+    await settle("up");
+    expect(document.activeElement).toBe(row);
+    if (mode === "blurred") act(() => row.blur());
+    expect(row.getBoundingClientRect().top).toBe(120);
+    await append("event");
+    expect(feed.scrollHeight - feed.clientHeight).toBe(250);
+    expect(row.getBoundingClientRect().top).toBe(120);
+  },
+);
+const contextCases = [
+  "slow",
+  "storage",
+  "denied",
+  "unrelated deletion",
+  "deleted context",
+  "unrelated reaction",
+] as const;
+test.each(contextCases)(
+  "signed history and a supplemental local thread read (%s)",
+  async (mode) => {
+    const { account } = liveWorkspace(true, false);
+    const incoming = { ...reply, userId: foreign };
+    const parent = localRoot();
+    const gate = deferred<void>();
+    const network = deferred<void>();
+    notificationMembership(
+      account,
+      parent,
+      incoming,
+      "notification",
+    ).state.unreadReplies = 1;
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.readThreadWindow
+      .mockResolvedValueOnce({ kind: "missing" })
+      .mockImplementationOnce(async () => {
+        await gate.promise;
+        if (mode === "denied")
+          return { kind: "unavailable", reason: "channel" };
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [
+            {
+              ...incoming,
+              id: "a".repeat(26),
+              message: "Late stale context",
+              messageSource: null,
+              createAt: 110,
+            },
+          ],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      })
+      .mockResolvedValue({
+        kind: "ready",
+        root: parent,
+        replies: [{ ...incoming, messageSource: null }],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      });
+    account.readThreadPage.mockImplementation(async () => {
+      await network.promise;
+      return { ...page, root: { ...root, isFollowing: true }, replies: [] };
+    });
+    await screen.findByText(root.message);
+    account.setPosition(replyNotification(account.rid, incoming));
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    if (
+      mode === "unrelated deletion" ||
+      mode === "deleted context" ||
+      mode === "unrelated reaction"
+    ) {
+      const id = (mode === "deleted context" ? "a" : "z").repeat(26);
+      act(() => {
+        if (mode === "unrelated reaction") account.publishReaction(id, []);
+        else
+          account.notifyChannelHistoryChanged(
+            parent.channelId,
+            new AbortController().signal,
+            [{ kind: "remove", id, channelId: parent.channelId }],
+          );
+      });
+      await act(async () => gate.resolve());
+      const feed = await screen.findByRole("region", { name: "Replies" });
+      await within(feed).findByText(incoming.message);
+      const context = within(feed).queryByText("Late stale context");
+      if (mode === "deleted context") expect(context).toBeNull();
+      else expect(context).toBeTruthy();
+      await act(async () => network.resolve());
+      return;
+    }
+    if (mode === "denied") {
+      await act(async () => gate.resolve());
+      await act(async () => network.resolve());
+      expect(screen.queryByRole("region", { name: "Replies" })).toBeNull();
+      expect(screen.queryByText(incoming.message)).toBeNull();
+      return;
+    }
+    if (mode === "storage")
+      await act(async () =>
+        gate.reject(new Error("Optional cache read failed")),
+      );
+    await act(async () => network.resolve());
+    const feed = await screen.findByRole("region", { name: "Replies" });
+    await within(feed).findByText(incoming.message);
+    expect(
+      account.readThreadPage.mock.calls
+        .filter(([query]) => query.cursor?.id === incoming.id)
+        .map(([query]) => query.direction)
+        .sort(),
+    ).toEqual(["down", "up"]);
+    await act(async () => gate.resolve());
+    expect(within(feed).queryByText("Late stale context")).toBeNull();
+    expect(within(feed).getByText(incoming.message)).toBeTruthy();
+  },
+);
+
+test("an oversized linked reply starts below the date through both page commits", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { feed, row, settle } = await openLinkedReply({ short: true });
+  Object.defineProperty(feed, "scrollHeight", {
+    value: 1600,
+    configurable: true,
+  });
+  const day = feed.querySelector<HTMLElement>(".timeline-day");
+  if (!day) throw Error("Missing date");
+  day.getBoundingClientRect = () => new DOMRect(0, 0, 400, 34);
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 500 - feed.scrollTop, 400, 700);
+  act(() => vi.advanceTimersToNextFrame());
+  expect(row.getBoundingClientRect().top).toBe(34);
+  await settle("down");
+  await settle("up");
+  expect(row.getBoundingClientRect().top).toBe(34);
+});
+test("fractional reflows keep a linked reply at its original offset", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { feed, row, settle } = await openLinkedReply({ short: true });
+  let shift = 0,
+    offset = 0;
+  Object.defineProperties(feed, {
+    scrollHeight: { value: 1600 },
+    scrollTop: {
+      get: () => offset,
+      set: (value: number) => {
+        offset = Math.round(value);
+      },
+    },
+  });
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 500 + shift - feed.scrollTop, 400, 60);
+  act(() => vi.advanceTimersToNextFrame());
+  expect(row.getBoundingClientRect().top).toBe(120);
+  for (let i = 0; i < 20; i++) {
+    shift += 0.25;
+    fireEvent(document, new Event("visibilitychange"));
+  }
+  expect(Math.abs(row.getBoundingClientRect().top - 120)).toBeLessThanOrEqual(
+    1,
+  );
+  await settle("up");
+  await settle("down");
+  expect(row.getBoundingClientRect().top).toBe(120);
+});
+test.each(["down", undefined] as const)(
+  "a forward page alone leaves one boundary above the linked reply (continuation %s)",
+  async (more) => {
+    const { feed, row, settle } = await openLinkedReply({ more });
+    await settle("down");
+    const marker = within(feed).getByText("Loading messages…");
+    expect(
+      marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await settle("up");
+    expect(marker.isConnected).toBe(false);
+  },
+);
+
+test("a stalled forward request cannot hide committed earlier replies", async ({
+  onTestFinished,
+}) => {
+  const { feed, row, settle } = await openLinkedReply({ more: "down" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  await settle("up");
+  expect(within(feed).queryByText("Earlier reply")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+  const top = row.getBoundingClientRect().top;
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    feed.clientHeight,
+  );
+  await settle("down");
+  expect(row.getBoundingClientRect().top).toBe(top);
+});

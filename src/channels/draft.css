@@ -241,6 +241,16 @@
     content: "";
   }
 }
+@media (max-width: 740px) {
+  .draft-wrap {
+    padding-right: 8px;
+    padding-bottom: 6px;
+    padding-left: 8px;
+  }
+  .draft-send-row {
+    padding-top: 2px;
+  }
+}
 .draft-submit-error {
   color: var(--text);
   font-size: 0.85rem;

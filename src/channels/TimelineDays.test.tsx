@@ -38,7 +38,7 @@ function timeline(
   options?: Partial<
     Pick<
       Parameters<typeof TimelineDays>[0],
-      "timeZone" | "author" | "boundary" | "groupStarts"
+      "timeZone" | "author" | "boundaries" | "groupStarts"
     >
   >,
 ) {
@@ -81,22 +81,21 @@ test("starts after the exact threshold, local day, and a supplied separator", ()
     post("across divider", midnight + 600_000),
     post("after divider", midnight + 600_001),
   ];
-  const boundary = {
-    index: 4,
-    node: <hr aria-label="Unread replies" key="unread" />,
-  };
-  const { rerender } = render(timeline(rows, { boundary }));
+  const boundaries = new Map([
+    [4, <hr aria-label="Unread replies" key="unread" />],
+  ]);
+  const { rerender } = render(timeline(rows, { boundaries }));
   expect(continued()).toEqual([false, false, true, false, false, true]);
   expect(followed()).toEqual([false, true, false, false, true, false]);
   expect(
     screen.getByRole("separator", { name: "Unread replies" }).nextElementSibling
       ?.textContent,
   ).toBe("across divider");
-  rerender(timeline(rows, { boundary, timeZone: "America/Los_Angeles" }));
+  rerender(timeline(rows, { boundaries, timeZone: "America/Los_Angeles" }));
   expect(continued()).toEqual([false, true, true, false, false, true]);
   expect(followed()).toEqual([true, true, false, false, true, false]);
   rerender(
-    timeline(rows, { boundary, groupStarts: new Set(["below threshold"]) }),
+    timeline(rows, { boundaries, groupStarts: new Set(["below threshold"]) }),
   );
   expect(continued()).toEqual([false, false, false, false, false, true]);
   expect(followed()).toEqual([false, false, false, false, true, false]);

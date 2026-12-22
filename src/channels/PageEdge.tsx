@@ -16,7 +16,7 @@ export function PageEdge({
   description?: string;
   loading?: boolean;
   failed?: boolean;
-  announce?: "alert" | "status";
+  announce?: "alert" | "status" | false;
 }) {
   return (
     <div
@@ -27,7 +27,7 @@ export function PageEdge({
       data-failed={failed || undefined}
     >
       {description !== undefined && (
-        <span className="page-edge__caption" role={announce}>
+        <span className="page-edge__caption" role={announce || undefined}>
           {description}
         </span>
       )}

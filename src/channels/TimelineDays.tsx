@@ -172,7 +172,7 @@ type Props = {
   locale: string;
   timeZone?: string;
   author: TimelineAuthor;
-  boundary?: { index: number; node: ReactNode };
+  boundaries?: ReadonlyMap<number, ReactNode>;
   groupStarts?: ReadonlySet<string | null | undefined>;
   eventJumpId?: string;
   unknownDate: string;
@@ -257,7 +257,7 @@ export function TimelineDays({
   locale,
   timeZone: zone,
   author,
-  boundary,
+  boundaries,
   separateEvents,
   groupStarts,
   eventJumpId,
@@ -374,8 +374,8 @@ export function TimelineDays({
   }
   for (let index = 0; index < messages.length; index++) {
     const post = messages[index];
-    if (index === boundary?.index) {
-      day?.rows.push({ node: boundary.node });
+    if (boundaries?.has(index)) {
+      day?.rows.push({ node: boundaries.get(index) });
       previous = undefined;
     }
     insertNotices(post.createAt);
@@ -407,7 +407,7 @@ export function TimelineDays({
               next.createAt - first.createAt >= 300_000)) ||
           next.channelId !== first.channelId ||
           (nextIndex > index &&
-            (nextIndex === boundary?.index ||
+            (boundaries?.has(nextIndex) ||
               groupStarts?.has(next.id) ||
               next.id === eventJumpId)) ||
           separateEvents.has(next.id) ||
@@ -467,7 +467,7 @@ export function TimelineDays({
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
       <OutgoingBodies value={outgoingBodies}>
         <EventProfileFocus.Provider value={setProfileGroup}>
-          {boundary?.index === 0 && boundary.node}
+          {boundaries?.get(0)}
           {days.map(({ key, full, label, iso, rows }) => (
             <div key={key} className="timeline-day-group">
               <div className="timeline-day">
@@ -493,10 +493,7 @@ export function TimelineDays({
               })}
             </div>
           ))}
-          {boundary &&
-            boundary.index > 0 &&
-            boundary.index === messages.length &&
-            boundary.node}
+          {messages.length > 0 && boundaries?.get(messages.length)}
         </EventProfileFocus.Provider>
       </OutgoingBodies>
       {dialog.card}

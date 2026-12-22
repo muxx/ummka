@@ -2910,6 +2910,7 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       if (path === "failed") throw Error("offline");
       return { ...page([last]), stored };
     });
+    const earlier = { ...stored, replies: [local("earlier", 110)] };
     const reader = openThreadReplyWindow(
       {
         readThreadPage,
@@ -2919,7 +2920,9 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       first,
       parent,
     );
+    reader.showEarlier(earlier);
     const before = reader.getSnapshot();
+    expect(before.earlier).toEqual(earlier);
     expect(await reader.jumpToLatest(attempt.signal, path !== "offline")).toBe(
       path === "online" || path === "offline",
     );
@@ -2927,6 +2930,7 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       path === "offline" ? [] : [{ ...scope, direction: "up" }],
     );
     if (path === "online") {
+      expect(reader.getSnapshot().earlier).toBeUndefined();
       expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
         last.id,
       ]);
@@ -3256,6 +3260,52 @@ test.each([true, false])(
       cards: [],
       cardRevision: cleared.cardRevision,
     });
+    reader.close();
+  },
+);
+
+test.each(["save", "socket"])(
+  "edits to display-only context respect revision order via %s",
+  async (path) => {
+    const parent = { ...root, rootId: null, messageSource: null };
+    const linked = local("b", 120);
+    const earlier = local("a", 110);
+    const context = threadHistorySeed(
+      {
+        kind: "ready",
+        root: parent,
+        replies: [earlier],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      },
+      async () => ({ kind: "missing" }),
+    );
+    const reader = openThreadReplyWindow(
+      { readThreadPage: vi.fn() },
+      scope,
+      linked,
+      parent,
+    );
+    reader.showEarlier(context);
+    const fresh = {
+      ...earlier,
+      kind: "save" as const,
+      message: "edited",
+      updateAt: 130,
+    };
+    const stale = { ...fresh, updateAt: 111, message: "stale" };
+    for (const row of [fresh, stale]) {
+      if (path === "save") reader.confirmBodies([row]);
+      else
+        await reader.refreshEvents(
+          false,
+          [{ kind: "edited", channelId, postId: row.id, rootId }],
+          [row],
+          new AbortController().signal,
+        );
+      expect(reader.getSnapshot().earlier?.replies[0].message).toBe("edited");
+      expect(reader.getSnapshot().replies).toEqual([linked]);
+    }
     reader.close();
   },
 );
