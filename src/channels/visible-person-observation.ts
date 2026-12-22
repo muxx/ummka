@@ -18,6 +18,7 @@ export function observeVisiblePerson(
   id: string,
   source: AbortSignal,
   online: boolean,
+  confirmUsername?: string,
 ) {
   if (!isMattermostId(id)) throw TypeError("Invalid Mattermost profile ID.");
   const authors = authorsFor(account);
@@ -35,8 +36,20 @@ export function observeVisiblePerson(
     const known = select().get(id);
     const visible =
       next !== "closed" && next !== "unauthorized" && next !== "session";
-    const settled = visible && known === null ? "forbidden" : next;
-    const value = visible && settled !== "forbidden" ? (known ?? null) : null;
+    // After missed directory events the cached label is still useful, but
+    // the profile and its actions must wait for the exact ID read.
+    const mismatch =
+      confirmUsername &&
+      next === "ready" &&
+      known?.username !== confirmUsername;
+    const settled =
+      visible && (known === null || mismatch) ? "forbidden" : next;
+    const value =
+      visible &&
+      settled !== "forbidden" &&
+      (!confirmUsername || next === "ready")
+        ? (known ?? null)
+        : null;
     if (state.status !== settled || state.value !== value) {
       state =
         settled === "closed"
@@ -53,7 +66,7 @@ export function observeVisiblePerson(
     signal.addEventListener("abort", read.stop, { once: true });
     let stage: "storage" | "network" = "storage";
     try {
-      if (!authors.knows(id)) {
+      if (!confirmUsername && !authors.knows(id)) {
         publish("loading");
         const cached = await account.readSavedProfiles({
           ids: [id],
@@ -73,7 +86,10 @@ export function observeVisiblePerson(
       if (exact && exact.id !== id)
         throw TypeError("Unexpected Mattermost profile identity.");
       read.publish([id], () => exact ?? undefined, "exact");
-      publish("ready");
+      if (confirmUsername && exact?.username !== confirmUsername) {
+        if (exact) authors.retireMention(confirmUsername, id);
+        publish("forbidden");
+      } else publish("ready");
     } catch (error) {
       if (signal.aborted) return;
       const failure = workspaceFailure(error, stage);

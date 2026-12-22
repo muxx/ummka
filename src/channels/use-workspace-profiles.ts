@@ -123,8 +123,8 @@ export function useWorkspaceProfiles(
               if (verified) mentionAliases.add(username);
             }
             return (
-              mentionAliases.has(username) ||
-              (labelNames.has(username) && eligible)
+              eligible &&
+              (mentionNames.has(username) || labelNames.has(username))
             );
           })
         : [];
@@ -161,8 +161,10 @@ export function useWorkspaceProfiles(
   } | null>(null);
   useLayoutEffect(() => {
     const seen = checked.current;
-    if (!online && seen?.connection === connection && seen.online)
-      authors.clearWarmMentionProfiles();
+    if (!online && seen?.connection === connection && seen.online) {
+      authors.markMentionGap();
+      if (!authors.observesMentions()) authors.clearWarmMentionProfiles();
+    }
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);
     for (const name of seen.names)
@@ -292,6 +294,7 @@ export function useWorkspaceProfiles(
       const known = (name: string) => !!owners.get(name)?.verified;
       function needsLookup(name: string) {
         if (!mentionNames.has(name)) return !seen.names.has(name);
+        if (!authors.freshMention(name)) return true;
         if (seen.mentions.has(name)) return false;
         // Outside a live reader, a second pane cannot rely on events to
         // invalidate the first pane's owner.
@@ -525,12 +528,14 @@ export function useWorkspaceProfiles(
   return useMemo<
     SavedProfiles & {
       mentionUsernames?: SavedProfiles["usernames"];
+      savedMentions?: ReadonlyMap<string, ChannelProfile>;
       unmatchedMentions?: ReadonlySet<string>;
     }
   >(() => {
     const profiles: SavedProfiles["profiles"] = {};
     const usernames: SavedProfiles["usernames"] = {};
     const mentionUsernames: SavedProfiles["usernames"] = {};
+    const savedMentions = new Map<string, ChannelProfile>();
     const claimedMentions = new Set<string>();
     for (const id of keys.ids) {
       if (refused?.has(id)) continue;
@@ -542,7 +547,8 @@ export function useWorkspaceProfiles(
         !profile ||
         !online ||
         refused?.has(profile.id) ||
-        (result &&
+        (!mentionNames.has(name) &&
+          result &&
           result.cycle.connection === connection &&
           result.cycle !== cycle)
       )
@@ -575,6 +581,13 @@ export function useWorkspaceProfiles(
           : knownOwners.get(profile.username)?.profile?.id === profile.id);
       if (mentioned) claimedMentions.add(profile.username);
       if (refused?.has(alias.id)) continue;
+      // A local label can precede the signed owner. Keep it out of the
+      // interactive targets, group lookup and unrelated sidebar profiles.
+      if (!mentioned && mentionNames.has(profile.username)) {
+        if (owner?.profile !== null || owner.lookup?.id === profile.id)
+          savedMentions.set(profile.username, profile);
+        if (!labelNames.has(profile.username)) continue;
+      }
       profiles[profile.id] = profile;
       usernames[profile.username] = profile.id;
       if (mentioned) mentionUsernames[profile.username] = profile.id;
@@ -607,6 +620,7 @@ export function useWorkspaceProfiles(
           profiles,
           usernames,
           mentionUsernames,
+          ...(savedMentions.size && { savedMentions }),
           ...(unmatchedMentions && { unmatchedMentions }),
         }
       : { profiles, usernames };
@@ -614,6 +628,7 @@ export function useWorkspaceProfiles(
     keys,
     aliases,
     mentionAliases,
+    labelNames,
     selected,
     knownOwners,
     connection,

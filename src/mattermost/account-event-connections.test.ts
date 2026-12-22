@@ -958,7 +958,7 @@ test.each([false, true])(
   },
 );
 
-test("a reconnect that crosses desktop view detachment retires confirmed mentions once", async () => {
+test("a reconnect across desktop view detachment keeps labels but requires confirmation on open", async () => {
   let events!: Parameters<Account["observeChannelEvents"]>;
   const lifetime = new AbortController().signal;
   vi.mocked(openAccountRestConnection).mockResolvedValue({
@@ -991,15 +991,15 @@ test("a reconnect that crosses desktop view detachment retires confirmed mention
     authors.rememberMention("vera", authors.nextMentionOrder(), vera, true);
     const select = authors.selectMentionOwners(new Set(["vera"]));
     expect(select().get("vera")?.verified).toBe(true);
-    const invalidate = vi.spyOn(authors, "invalidateMentions");
+    expect(authors.needsMentionConfirmation("vera", vera.id)).toBe(false);
     events[4]?.(false);
     events[2]?.(null);
     owner.abort();
     await watching;
     events[2]?.("resumed");
     events[4]?.(true);
-    expect(select().get("vera")?.profile).toBeFalsy();
-    expect(invalidate).toHaveBeenCalledOnce();
+    expect(select().get("vera")?.profile).toBe(vera);
+    expect(authors.needsMentionConfirmation("vera", vera.id)).toBe(true);
   } finally {
     owner.abort();
     await watching;

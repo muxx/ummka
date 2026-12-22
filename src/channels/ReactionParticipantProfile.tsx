@@ -73,6 +73,7 @@ function profileUnavailable(profile: ReturnType<Observation["getSnapshot"]>) {
 
 export function ReactionParticipantProfile({
   account,
+  confirmUsername,
   userId,
   language,
   id,
@@ -82,6 +83,7 @@ export function ReactionParticipantProfile({
   revoke,
 }: {
   account: WorkspaceConnection;
+  confirmUsername?: string;
   userId: string;
   language: EntryLanguage;
   id: string;
@@ -126,10 +128,16 @@ export function ReactionParticipantProfile({
   useLayoutEffect(() => {
     const source = new AbortController();
     setObservation(
-      observeVisiblePerson(account, id, source.signal, onlineAtOpen()),
+      observeVisiblePerson(
+        account,
+        id,
+        source.signal,
+        onlineAtOpen(),
+        confirmUsername,
+      ),
     );
     return () => source.abort();
-  }, [account, id]);
+  }, [account, id, confirmUsername]);
   const subscribe = useCallback(
     (notify: () => void) => {
       const visit = observation;

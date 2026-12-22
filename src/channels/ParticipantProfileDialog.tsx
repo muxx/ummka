@@ -37,6 +37,7 @@ type ProfileTriggerSource = {
   element: RefObject<HTMLElement | null>;
   fallback?: RefObject<HTMLElement | null>;
   requiresOnline?: boolean;
+  mention?: string;
 };
 
 export function useProfileTrigger(
@@ -50,6 +51,7 @@ export function useProfileTrigger(
     id: string;
     route: string;
     origin: HTMLButtonElement | null;
+    confirmUsername?: string;
     key: string;
   }>();
   const key = source?.key ?? id;
@@ -89,6 +91,11 @@ export function useProfileTrigger(
               account: scope.account,
               id,
               origin: element,
+              confirmUsername:
+                source?.mention &&
+                authors?.needsMentionConfirmation(source.mention, id)
+                  ? source.mention
+                  : undefined,
               route: scope.route,
               key,
             });
@@ -98,6 +105,7 @@ export function useProfileTrigger(
       active?.origin && scope ? (
         <ParticipantProfileDialog
           origin={active.origin}
+          confirmUsername={active.confirmUsername}
           id={active.id}
           scope={scope}
           locale={locale}
@@ -117,6 +125,7 @@ const labels = {
 
 export function ParticipantProfileDialog({
   origin,
+  confirmUsername,
   returnControl,
   id,
   scope,
@@ -125,6 +134,7 @@ export function ParticipantProfileDialog({
   onClose,
 }: {
   origin: HTMLButtonElement;
+  confirmUsername?: string;
   returnControl?: () => HTMLElement | null;
   id: string;
   scope: ProfileTriggerScope;
@@ -213,6 +223,7 @@ export function ParticipantProfileDialog({
       </div>
       <ReactionParticipantProfile
         account={scope.account}
+        confirmUsername={confirmUsername}
         userId={scope.userId}
         language={locale}
         id={id}

@@ -67,6 +67,7 @@ export type OwnProfileEditReceipt = ReturnType<typeof beginOwnProfileEdit>;
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
 const retainedProfiles = 384;
+const mentionCheckInterval = 6 * 60 * 60 * 1000;
 type Source = "saved" | "server" | "exact";
 export type ProfileVisibility = {
   grantedThrough: string;
@@ -181,10 +182,32 @@ export function createWarmAuthorProfiles() {
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
     verified?: boolean;
+    check?: { at: number; order: number; id: string | null };
   };
   const mentionOwners = new Map<string, Binding>();
   let observingMentions = false;
   let interrupted = false;
+  let lastGap = 0;
+  // Only a new network observation starts a window. An echo from
+  // SQLite can replay the same lookup every time the visible posts change.
+  function mentionCheck(
+    previous: Binding["check"],
+    order: number,
+    id: string | null,
+  ) {
+    return previous && previous.order >= order
+      ? previous
+      : { at: Date.now(), order, id };
+  }
+  function freshMention(name: string) {
+    const check = mentionOwners.get(name)?.check;
+    if (!check) return false;
+    const age = Date.now() - check.at;
+    return age >= 0 && age < mentionCheckInterval;
+  }
+  function markMentionGap() {
+    lastGap = ++observationOrder;
+  }
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function isMentionVisible(name: string) {
     return [...visibleNames.values()].some((names) => names.has(name));
@@ -500,6 +523,7 @@ export function createWarmAuthorProfiles() {
         profile: undefined,
         id: undefined,
         invalidated: true,
+        check: undefined,
         omission: undefined,
         matchedId: undefined,
       });
@@ -730,13 +754,38 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
-    observesMentions: () => observingMentions && !closed,
+    freshMention,
+    markMentionGap,
+    needsMentionConfirmation(name: string, id: string) {
+      const owner = mentionOwners.get(name);
+      return (
+        owner?.id !== id ||
+        owner.check?.id !== id ||
+        owner.check.order <= lastGap ||
+        !freshMention(name)
+      );
+    },
+    retireMention(name: string, id: string) {
+      const current = mentionOwners.get(name);
+      if (closed || (current?.id && current.id !== id)) return;
+      invalidateNames(new Set([name]));
+    },
+    observesMentions: () => (observingMentions || interrupted) && !closed,
     // A view can detach between connection loss and recovery. Each reader
     // and socket pair shares a single interruption across view lifetimes.
     mentionConnectionChanged(available: boolean) {
       const reconnect = interrupted && available;
       interrupted = !available;
-      if (reconnect) this.invalidateMentions();
+      if (!available) markMentionGap();
+      if (!reconnect || closed) return;
+      // Recheck expired visible names in the background. A transport gap
+      // alone is no evidence that a known owner lost access.
+      const due = new Set<string>();
+      for (const visible of visibleNames.values())
+        for (const name of visible) if (!freshMention(name)) due.add(name);
+      if (due.size)
+        for (const observer of profileObservers)
+          observer.mentionsInvalidated?.(due);
     },
     setMentionReader(active: boolean) {
       observingMentions = active;
@@ -890,6 +939,8 @@ export function createWarmAuthorProfiles() {
           return;
         if (previous?.profile === profile && previous.order === signedOrder) {
           previous.claimFloor = revision;
+          if (matched)
+            previous.check = mentionCheck(previous.check, order, profile.id);
           if (matched && !previous.verified) {
             previous.verified = true;
             changed();
@@ -901,6 +952,10 @@ export function createWarmAuthorProfiles() {
       mentionOwners.set(name, {
         lookup: previous?.lookup,
         order: signedOrder,
+        check:
+          matched && profile
+            ? mentionCheck(previous?.check, order, profile.id)
+            : previous?.check,
         id: profile?.id,
         profile,
         verified:
@@ -976,6 +1031,7 @@ export function createWarmAuthorProfiles() {
             }
             if (order < binding.order || order < (binding.omission?.order ?? 0))
               continue;
+            binding.check = mentionCheck(binding.check, order, id);
             if (id !== null) {
               binding.order = order;
               binding.matchedId = id;
@@ -1069,6 +1125,9 @@ export function createWarmAuthorProfiles() {
                 )
               )
                 replaced = true;
+              const owner = mentionOwners.get(name);
+              if (confirmed && owner?.id === id)
+                owner.check = mentionCheck(owner.check, readOrder, id);
             } else if (
               snapshot &&
               withholdName(snapshot.binding, revision, ambiguous, withdrawnId)

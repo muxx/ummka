@@ -1352,6 +1352,36 @@ test("the search result keeps one action with the confirmed display name, and hi
   ).toEqual([["unknown", "vera"]]);
 });
 
+test("a saved mention has its display name before the network can confirm the profile", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera North",
+  });
+  const held = deferred<(typeof vera)[]>();
+  const account = mount(true, true, {
+    contents: { message: "Ask @vera!" },
+    threadRootText: "Ask @vera!",
+    directProfile: vera,
+  });
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera") ? held.promise : [],
+  );
+  try {
+    await screen.findByText("@Vera North");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    await within(thread).findAllByText("@Vera North");
+    expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+    expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => held.resolve([vera]));
+  }
+  await screen.findAllByRole("button", { name: "@Vera North" });
+});
+
 test("a published mention opens only the account confirmed after reconnect", async () => {
   const previous = channelProfile({
     id: "v".repeat(26),
@@ -1385,7 +1415,7 @@ test("a published mention opens only the account confirmed after reconnect", asy
   await waitFor(() => expect(matches).toBe(2));
   expect(screen.queryByRole("button", { name: /Vera/ })).toBeNull();
   expect(offlineButton).toBeNull();
-  expect(screen.getByText("@vera")).toBeTruthy();
+  expect(screen.getByText("@Previous Vera")).toBeTruthy();
   expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
 
   account.readSavedProfiles.mockResolvedValue({
@@ -1646,12 +1676,85 @@ test("an active reader reuses verified mentions across channels and rechecks jus
       ["vera", "vera."],
     ]),
   );
-  await screen.findByRole("button", { name: "@vera" });
-  act(() => reader(false));
-  act(() => reader(true));
-  await waitFor(() => expect(names().at(-1)).toEqual(["sam", "vera", "vera."]));
-  await screen.findByRole("button", { name: "@vera" });
+  const button = await screen.findByRole("button", { name: "@vera" });
+  const audience = account.observeChannelEvents.mock.calls[0][3];
+  for (let generation = 1; generation <= 3; generation++) {
+    await act(async () => reader(false));
+    await act(async () => {
+      audience?.({
+        kind: "policyChanged",
+        policyGeneration: generation,
+        freshQueue: true,
+      });
+      reader(true);
+    });
+    expect(screen.getByRole("button", { name: "@vera" })).toBe(button);
+  }
+  await act(async () => reader(false));
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  await act(async () => reader(true));
+  expect(screen.getByRole("button", { name: "@vera" })).toBeTruthy();
+  expect(names()).toHaveLength(2);
+  await act(async () =>
+    audience?.({ kind: "policyChanged", policyGeneration: 4 }),
+  );
+  await waitFor(() => expect(names()).toHaveLength(3));
+  expect(names().at(-1)).toEqual(["sam", "vera", "vera."]);
 });
+
+test.each([true, false])(
+  "opening after a gap verifies the username before showing any cached details (renamed %s)",
+  async (renamed) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+      position: "Private details",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera!" },
+      directProfile: vera,
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    const source = await screen.findByRole("button", { name: "@Vera North" });
+    const held = deferred<typeof vera>();
+    account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+    act(() => reader(false));
+    act(() => reader(true));
+    fireEvent.click(source);
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    expect(card.queryByText("Private details")).toBeNull();
+    expect(
+      card
+        .getByRole("button", { name: "Send message" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+      vera.id,
+      expect.any(AbortSignal),
+    );
+    if (renamed) account.refreshSavedProfiles.mockResolvedValue([]);
+    await act(async () =>
+      held.resolve(renamed ? { ...vera, username: "moved" } : vera),
+    );
+    if (renamed) {
+      await card.findByText("Profile unavailable");
+      expect(card.queryByText("Private details")).toBeNull();
+      expect(screen.queryByText("@Vera North")).toBeNull();
+    } else {
+      await card.findByText("Private details");
+      expect(
+        card
+          .getByRole("button", { name: "Send message" })
+          .hasAttribute("aria-disabled"),
+      ).toBe(false);
+    }
+  },
+);
 
 test.each([
   { hidden: true, source: "directory" },

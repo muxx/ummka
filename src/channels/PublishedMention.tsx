@@ -36,6 +36,7 @@ export type MentionProfiles = ProfileTriggerScope & {
   ) => undefined | (() => void);
   unmatched: (name: string) => boolean;
   groupChannel: string | undefined;
+  savedPerson?: (name: string) => ChannelProfile | undefined;
   person: (name: string) => ChannelProfile | undefined;
   group: (
     name: string,
@@ -74,7 +75,7 @@ function resolveMention(node: Mention, scope: MentionProfiles | null) {
   if (!scope || scope.account.lifetime.aborted) return;
   const target = publishedMentionTarget(
     node,
-    scope.person,
+    (name) => scope.person(name) ?? scope.savedPerson?.(name),
     (name) => scope.group(name, scope.groupChannel),
     scope.unmatched,
   );
@@ -170,10 +171,16 @@ export function PublishedMention({
     source.current = element;
   }, []);
   const { open, card, sourceDenied, retainSource } = useProfileTrigger(
-    person?.id,
+    person && profiles?.person(person.username)?.id,
     interactive ? profiles : null,
     locale,
-    { key: node.text, element: source, fallback: marker, requiresOnline: true },
+    {
+      key: node.text,
+      element: source,
+      fallback: marker,
+      requiresOnline: true,
+      mention: person?.username,
+    },
   );
   const fallback = verified ? (
     <span className="published-mention" data-kind="person">
