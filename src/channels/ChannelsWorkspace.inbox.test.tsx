@@ -706,10 +706,23 @@ test.each([true, false])(
       lastReplyAt: inboxItem(source).lastReplyAt + (covering ? -1 : 1),
       unreadReplies: 0,
     };
-    account.readFollowedThreads.mockResolvedValue({
-      items: [remaining],
-      nextBefore: remaining.id,
-    });
+    const membership = (isFollowing: boolean) =>
+      account.readThreadPage.mockResolvedValue({
+        ...page,
+        root: {
+          ...source,
+          rootId: "",
+          messageSource: undefined,
+          isFollowing,
+        },
+      });
+    const withSource = {
+      items: covering
+        ? [inboxItem(source), remaining]
+        : [remaining, inboxItem(source)],
+      nextBefore: covering ? remaining.id : source.id,
+    };
+    const withoutSource = { items: [remaining], nextBefore: remaining.id };
     account.readFollowedThreadTotals.mockClear();
     await waitFor(
       () => expect(account.readFollowedThreadTotals).toHaveBeenCalled(),
@@ -724,6 +737,22 @@ test.each([true, false])(
       totalUnreadMentions: 0,
       totalUnreadUrgentMentions: 0,
     });
+    membership(true);
+    account.readFollowedThreads.mockResolvedValue(withSource);
+    await act(async () => account.setOnline(false));
+    await act(async () => account.setOnline(true));
+    await screen.findByRole("button", { name: /Earlier followed discussion/ });
+    expect(
+      screen.queryByRole("button", { name: /Review this build/ }),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /^Unread/ }).textContent).toBe(
+        "Unread1",
+      ),
+    );
+
+    account.readFollowedThreads.mockResolvedValue(withoutSource);
+    membership(covering);
     await act(async () => account.setOnline(false));
     account.readFollowedThreads.mockClear();
     await act(async () => account.setOnline(true));
@@ -737,23 +766,8 @@ test.each([true, false])(
       ),
     );
     await act(async () => account.setOnline(false));
-    if (!covering) {
-      account.readThreadPage.mockResolvedValue({
-        ...page,
-        root: {
-          ...source,
-          rootId: "",
-          messageSource: undefined,
-          isFollowing: true,
-        },
-      });
-    }
-    account.readFollowedThreads.mockResolvedValue({
-      items: covering
-        ? [inboxItem(source), remaining]
-        : [remaining, inboxItem(source)],
-      nextBefore: covering ? remaining.id : source.id,
-    });
+    membership(true);
+    account.readFollowedThreads.mockResolvedValue(withSource);
     await act(async () => account.setOnline(true));
     expect(
       await screen.findByRole("button", { name: /Review this build/ }),
@@ -766,6 +780,45 @@ test.each([true, false])(
     expect(account.setThreadFollowing).toHaveBeenCalledOnce();
   },
 );
+
+test("a signed follow restores a direct discussion in another team after ordered events", async () => {
+  const { account, target } = liveWorkspace();
+  const source = inboxRow(account, true);
+  const openThreads = async () =>
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  await openThreads();
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(
+    within(row.closest("li") as HTMLElement).getByRole("button", {
+      name: "Discussion actions",
+    }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" }),
+  );
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  await act(async () => account.setDirectoryScope({ teamId: "n".repeat(26) }));
+  await openThreads();
+  await screen.findByText("No followed threads yet.");
+  for (const following of [false, true]) {
+    const owner = target();
+    await act(() =>
+      owner.apply(
+        {
+          kind: "followedThreadsChanged",
+          change: "following",
+          threadId: source.id,
+          following,
+        },
+        owner.signal,
+      ),
+    );
+  }
+  await screen.findByRole("button", { name: /Review this build/ });
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+});
 
 test.skipIf(isMobile)(
   "a failed header read leaves the inbox unfollow available",

@@ -261,7 +261,7 @@ export function useWorkspaceEventTarget({
         eventThread.current?.following?.reconcile();
         await reconcileReadScopes(signal, [
           history,
-          inbox.model?.refreshReadState(signal, accountSignal),
+          inbox.model?.reconcile(signal, accountSignal),
         ]);
       } else await history;
     },

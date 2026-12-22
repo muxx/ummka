@@ -5,6 +5,7 @@ type Observation = {
 };
 type Removal = {
   teamId: string;
+  channelId: string;
   lastReplyAt?: number;
   observedMissing: boolean;
   sawUnfollow: boolean;
@@ -18,6 +19,18 @@ type TotalsProjection = {
   removals: Map<string, number>;
   retried: boolean;
 };
+type ReadFollowing = (
+  id: string,
+  channelId: string,
+  signal: AbortSignal,
+) => Promise<boolean | undefined>;
+
+function sameTotals(a: UnreadTotals, b: UnreadTotals) {
+  return (
+    a.totalUnreadThreads === b.totalUnreadThreads &&
+    a.totalUnreadMentions === b.totalUnreadMentions
+  );
+}
 
 type Operation = (
   check: boolean,
@@ -133,14 +146,14 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
     },
     startList(teamId: string) {
       const receipts = new Map(
-        [...unfollowed].filter(([, receipt]) => receipt.teamId === teamId),
-      );
-      const restorable = new Set(
-        [...receipts]
-          .filter(
-            ([, receipt]) => receipt.observedMissing || receipt.laterFollow,
-          )
-          .map(([id]) => id),
+        [...unfollowed].map(([id, receipt]) => [
+          id,
+          {
+            receipt,
+            observation: receipt.observation,
+            restorable: receipt.observedMissing || receipt.laterFollow,
+          },
+        ]),
       );
       const seen = new Set<string>();
       let oldest = Infinity;
@@ -148,31 +161,18 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
         observe(id: string, lastReplyAt: number) {
           seen.add(id);
           oldest = Math.min(oldest, lastReplyAt);
-          const current = unfollowed.get(id);
-          if (current && current === receipts.get(id) && restorable.has(id))
+          const entry = receipts.get(id);
+          if (
+            entry?.restorable &&
+            entry.receipt === unfollowed.get(id) &&
+            entry.observation === entry.receipt.observation
+          )
             restoreFromList(id);
         },
-        async verify(
-          id: string,
-          read: () => Promise<boolean | undefined>,
-          signal: AbortSignal,
-        ) {
-          const receipt = receipts.get(id);
-          if (!receipt || receipt !== unfollowed.get(id)) return;
-          const observation = receipt.observation;
-          const following = await read().catch(() => undefined);
-          if (
-            !signal.aborted &&
-            receipt === unfollowed.get(id) &&
-            observation === receipt.observation
-          ) {
-            if (following) restoreFromList(id);
-            else if (following === false) receipt.observedMissing = true;
-          }
-        },
         complete(hasContinuation: boolean) {
-          for (const [id, receipt] of receipts) {
+          for (const [id, { receipt }] of receipts) {
             if (
+              receipt.teamId === teamId &&
               unfollowed.get(id) === receipt &&
               !seen.has(id) &&
               (!hasContinuation ||
@@ -183,6 +183,27 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
           }
         },
       };
+    },
+    async checkAbsences(
+      teamId: string,
+      read: ReadFollowing,
+      signal: AbortSignal,
+    ) {
+      for (const [id, receipt] of unfollowed) {
+        if (signal.aborted) return;
+        if (receipt.teamId !== teamId || receipt.observedMissing) continue;
+        const observation = receipt.observation;
+        const following = await read(id, receipt.channelId, signal).catch(
+          () => undefined,
+        );
+        if (
+          following === false &&
+          !signal.aborted &&
+          receipt === unfollowed.get(id) &&
+          observation === receipt.observation
+        )
+          receipt.observedMissing = true;
+      }
     },
     rememberBoundary(id: string, teamId: string, lastReplyAt: number) {
       const receipt = unfollowed.get(id);
@@ -198,6 +219,17 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
     isUnfollowing: (id: string) => !!writes.get(id)?.retry,
     isUnfollowed: (id: string) => unfollowed.has(id),
     confirmFollow: restore,
+    pendingUnread(teamId: string, value: UnreadTotals) {
+      const projection = teamTotals.get(teamId);
+      if (!projection) return [];
+      const repeatsPreviousTotal = sameTotals(value, projection.before);
+      return [...projection.removals]
+        .filter(
+          ([id]) =>
+            repeatsPreviousTotal || !unfollowed.get(id)?.observedMissing,
+        )
+        .map(([, mentions]) => mentions);
+    },
     teamTotals(teamId: string) {
       return teamTotals.get(teamId);
     },
@@ -224,8 +256,10 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
     ) {
       if (projection !== teamTotals.get(teamId)) return false;
       if (
-        value.totalUnreadThreads === projection.before.totalUnreadThreads &&
-        value.totalUnreadMentions === projection.before.totalUnreadMentions
+        sameTotals(value, projection.before) ||
+        [...projection.removals.keys()].some(
+          (id) => !unfollowed.get(id)?.observedMissing,
+        )
       )
         return true;
       teamTotals.delete(teamId);
@@ -243,12 +277,18 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
         confirmations.delete(listener);
       };
     },
-    async confirm(id: string, following: boolean, teamId: string) {
+    async confirm(
+      id: string,
+      following: boolean,
+      teamId: string,
+      channelId: string,
+    ) {
       if (lifetime?.aborted) return;
       if (following) restore(id);
       else
         unfollowed.set(id, {
           teamId,
+          channelId,
           observedMissing: false,
           sawUnfollow: writes.get(id)?.observation.sawUnfollow ?? false,
           laterFollow: false,

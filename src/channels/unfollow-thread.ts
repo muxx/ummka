@@ -110,7 +110,7 @@ export async function unfollowThread({
         notify(text.unfollowUnknown);
         return "check";
       }
-      const refreshed = writes.confirm(rootId, following, teamId);
+      const refreshed = writes.confirm(rootId, following, teamId, channelId);
       if (!following) notify(text.unfollowed, "success");
       await refreshed;
     },
