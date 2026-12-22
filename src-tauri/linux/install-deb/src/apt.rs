@@ -93,7 +93,7 @@ pub fn setup_stamp() -> Option<String> {
     Setup::read(FILES).stamp()
 }
 
-pub fn installed() -> Result<Version, Failure> {
+fn installed_status() -> Result<String, Failure> {
     let fields =
         "-f=${db:Status-Want} ${db:Status-Eflag} ${db:Status-Status} ${Architecture} ${Version}";
     let output = Command::new("/usr/bin/dpkg-query")
@@ -107,15 +107,26 @@ pub fn installed() -> Result<Version, Failure> {
     if !output.status.success() {
         return Err(Failure::Apt);
     }
-    installed_version(std::str::from_utf8(&output.stdout).map_err(|_| Failure::InvalidPackage)?)
+    String::from_utf8(output.stdout).map_err(|_| Failure::InvalidPackage)
+}
+
+pub fn installed() -> Result<Version, Failure> {
+    installed_version(&installed_status()?)
 }
 
 fn installed_version(info: &str) -> Result<Version, Failure> {
     if info.starts_with("hold ") {
         return Err(Failure::Held);
     }
+    configured_version(info)
+}
+
+// Opening a verified file leaves installation policy to the desktop installer.
+// The APT helper always uses installed(), which rejects held packages.
+fn configured_version(info: &str) -> Result<Version, Failure> {
     let version = info
         .strip_prefix("install ok installed amd64 ")
+        .or_else(|| info.strip_prefix("hold ok installed amd64 "))
         .ok_or(Failure::Interrupted)?;
     Version::parse(version).map_err(|_| Failure::InvalidPackage)
 }
@@ -173,7 +184,12 @@ impl Client {
         let previous = self.pending.take();
         let before = Setup::read(files);
         if before.disconnected() {
-            let id = next_id();
+            // The manifest request can fail offline. Keep the downloaded
+            // archive actionable unless a check observed a source change.
+            let id = match previous {
+                Some(Pending::GitHub(id)) => id,
+                _ => next_id(),
+            };
             self.pending = Some(Pending::GitHub(id.clone()));
             return Ok(Check::GitHub(id));
         }
@@ -215,7 +231,7 @@ impl Client {
     /// Check again before downloading from GitHub and before opening the DEB.
     pub fn guard_github(&mut self, id: &str, running: &Version) -> Result<(), &'static str> {
         self.guard_with(id, FILES)?;
-        let current = installed();
+        let current = installed_status().and_then(|info| configured_version(&info));
         self.guard_with(id, FILES)?;
         let current = current.map_err(|reason| message(reason as i32))?;
         if current > *running {
@@ -276,15 +292,14 @@ impl Client {
             return Ok(());
         }
         let result = apply(package, stamp);
-        if matches!(
+        if result.is_err() && Setup::read(files).stamp().as_ref() != Some(stamp) {
+            self.pending = None;
+            return Err("deb-changed");
+        }
+        if !matches!(
             result,
             Err("deb-cancelled" | "deb-busy" | "deb-authorization" | "deb-network" | "deb-space")
         ) {
-            if Setup::read(files).stamp().as_ref() != Some(stamp) {
-                self.pending = None;
-                return Err("deb-changed");
-            }
-        } else {
             self.pending = None;
         }
         result
@@ -368,6 +383,14 @@ mod tests {
         assert_eq!(
             installed_version("hold ok installed amd64 1.0.9"),
             Err(Failure::Held)
+        );
+        assert_eq!(
+            configured_version("hold ok installed amd64 1.0.9"),
+            Ok(Version::new(1, 0, 9))
+        );
+        assert_eq!(
+            configured_version("hold ok unpacked amd64 1.0.9"),
+            Err(Failure::Interrupted)
         );
         for state in [
             "install ok unpacked amd64 1.0.9",
@@ -501,6 +524,7 @@ mod tests {
                 std::fs::remove_file(file).unwrap();
             }
             let old = github(&mut client, files);
+            assert_eq!(github(&mut client, files), old);
             client.guard_with(&old, files).unwrap();
             for file in files {
                 std::fs::write(file, "connected").unwrap();
@@ -528,6 +552,31 @@ mod tests {
                 Err("deb-changed")
             );
             assert!(client.pending.is_none());
+        });
+    }
+
+    #[test]
+    fn disconnecting_during_a_terminal_failure_requires_a_new_check() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let action = select(&mut client, files);
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| Err("deb-unconfigured")),
+                Err("deb-unconfigured")
+            );
+            assert!(client.pending.is_none());
+            let action = select(&mut client, files);
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| {
+                    for file in files {
+                        std::fs::remove_file(file).unwrap();
+                    }
+                    Err("deb-unconfigured")
+                }),
+                Err("deb-changed")
+            );
+            assert!(client.pending.is_none());
+            github(&mut client, files);
         });
     }
 
