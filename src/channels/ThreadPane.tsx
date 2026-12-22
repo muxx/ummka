@@ -2608,11 +2608,19 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const reading = append ? { ...place, atEnd: append === "end" } : place;
     // A page can include an already committed tail before its live event.
     const arrival = this.props.state.newReply;
+    const linkedFocus =
+      !!this.openingLink &&
+      focused?.closest<HTMLElement>("[data-post-id]")?.dataset.postId ===
+        this.openingLink &&
+      pane.contains(focused);
     const followsReply =
-      append === "end" ||
-      Boolean(
-        arrival && arrival.id !== previous.state.newReply?.id && reading.atEnd,
-      );
+      !linkedFocus &&
+      (append === "end" ||
+        Boolean(
+          arrival &&
+            arrival.id !== previous.state.newReply?.id &&
+            reading.atEnd,
+        ));
     // Keep an explicitly focused post in view before following the tail.
     // With focus in the editor or on the feed, only anchor a page arrival
     // that does not append at the verified end.
@@ -2620,7 +2628,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const opening =
       focusedId &&
       focusedId === this.props.focusedId &&
-      this.awaitingContext(previous.state) &&
+      (linkedFocus || this.awaitingContext(previous.state)) &&
       isReadingVisible(pane);
     // Portaled dialogs restore focus to their opener without scrolling.
     const focusOwner =

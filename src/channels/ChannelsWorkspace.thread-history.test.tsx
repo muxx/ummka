@@ -2660,3 +2660,14 @@ test("a native focus reveal in the root wins over the linked reply while paging"
   expect(document.activeElement).toBe(button);
   expect(feed.scrollTop).toBe(0);
 });
+
+test("a live append respects focus on the linked reply after both pages settle", async () => {
+  const { feed, row, settle, append } = await openLinkedReply({ short: true });
+  await settle("down");
+  await settle("up");
+  expect(document.activeElement).toBe(row);
+  expect(row.getBoundingClientRect().top).toBe(120);
+  await append("event");
+  expect(feed.scrollHeight - feed.clientHeight).toBe(250);
+  expect(row.getBoundingClientRect().top).toBe(120);
+});
