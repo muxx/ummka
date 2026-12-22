@@ -5052,32 +5052,19 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
-                async unfollow(rootId) {
-                  const before = eventThread.current?.following?.getSnapshot();
-                  try {
-                    await connection.setThreadFollowing(
+                unfollow: {
+                  write: (rootId) =>
+                    connection.setThreadFollowing(
                       team.id,
                       { id: rootId, rootId: null },
                       false,
                       connection.lifetime,
-                    );
-                  } catch (error) {
-                    if (
-                      !connection.lifetime.aborted &&
-                      workspaceFailure(error, "network") === "network"
-                    )
-                      eventThread.current?.following?.recheckAfterUnfollow(
-                        rootId,
-                      );
-                    throw error;
-                  }
-                  return (
-                    !connection.lifetime.aborted &&
-                    !eventThread.current?.following?.recheckAfterUnfollow(
+                    ),
+                  confirm: (rootId, value) =>
+                    eventThread.current?.following?.confirmMembership(
                       rootId,
-                      before,
-                    )
-                  );
+                      value,
+                    ),
                 },
                 report: (message, options) =>
                   reportFeedback(message, {

@@ -216,7 +216,10 @@ export function openThreadInbox(
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly ReadPreview[] = [];
-  const pendingUnfollows = new Set<string>();
+  const subscriptionWrites = new Map<
+    string,
+    { pending: boolean; revision: number }
+  >();
   // Absolute team counts also include threads outside the loaded list.
   const pendingCoverage = new Set<{ id: string; through: number }>();
   const confirmedCoverage = new Map<string, number>();
@@ -1410,6 +1413,7 @@ export function openThreadInbox(
     isRootDenied: (id: string) => deniedRoots.has(id),
     isRootLimited: (id: string) => Boolean(roots.get(id)?.limitedChannel),
     isRootUnavailable: (id: string) =>
+      closed ||
       deniedRoots.has(id) ||
       removedRoots.has(id) ||
       roots.get(id)?.post === null,
@@ -1559,15 +1563,32 @@ export function openThreadInbox(
       )
         void this.confirmUnfollow(id);
     },
-    isUnfollowPending: (id: string) => pendingUnfollows.has(id),
-    async withUnfollow(id: string, write: () => Promise<void>) {
-      if (closed || pendingUnfollows.has(id)) return;
-      pendingUnfollows.add(id);
+    subscriptionWriteState(id: string) {
+      const state = subscriptionWrites.get(id);
+      return state?.pending ? "pending" : state ? "check" : "ready";
+    },
+    observeSubscriptionChange(id: string) {
+      const state = subscriptionWrites.get(id);
+      if (state) state.revision++;
+    },
+    async withSubscriptionWrite(
+      id: string,
+      run: (
+        check: boolean,
+        revision: () => number,
+      ) => Promise<"check" | undefined>,
+    ) {
+      const previous = subscriptionWrites.get(id);
+      if (closed || previous?.pending) return;
+      const state = { pending: true, revision: previous?.revision ?? 0 };
+      subscriptionWrites.set(id, state);
       publish();
+      let result: "check" | undefined;
       try {
-        await write();
+        result = await run(!!previous, () => state.revision);
       } finally {
-        pendingUnfollows.delete(id);
+        if (result === "check") state.pending = false;
+        else subscriptionWrites.delete(id);
         if (!closed) publish();
       }
     },

@@ -47,12 +47,17 @@ export type ThreadReadCommands = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
+export type ThreadUnfollowCommands = {
+  write: (rootId: string) => Promise<void>;
+  confirm: (rootId: string, following: boolean) => void;
+};
+
 type Placement =
   | { placement: "header"; status: (text: string) => void; unfollow?: never }
   | {
       placement: "list";
       status: ReportWorkspaceFeedback;
-      unfollow: (rootId: string) => Promise<boolean>;
+      unfollow: ThreadUnfollowCommands;
     };
 
 export function ThreadActions({
@@ -109,14 +114,15 @@ export function ThreadActions({
     },
   );
   const markAction = previewRead ? "unread" : model ? action : undefined;
-  const unfollowPending = useSyncExternalStore(
+  const subscriptionWrite = useSyncExternalStore(
     model?.subscribe ?? noSubscription,
-    () => !!unfollow && (model?.isUnfollowPending(rootId) ?? false),
+    () => model?.subscriptionWriteState(rootId) ?? "ready",
   );
   const [working, setWorking] = useState(false);
   const state = useThreadActionState(reads, rootId);
   const needsCheck = state === "check";
-  const busy = working || unfollowPending || state === "pending";
+  const busy =
+    working || subscriptionWrite === "pending" || state === "pending";
   const [feedback, setFeedback] = useState<{
     value: string;
     transient?: boolean;
@@ -232,36 +238,74 @@ export function ThreadActions({
     );
   }
   async function stopFollowing() {
-    if (
-      !unfollow ||
-      !model ||
-      busy ||
-      model.isUnfollowPending(rootId) ||
-      !available()
-    )
-      return;
+    if (!unfollow || !model || busy || !available()) return;
     closeMenu();
     if (!online) {
       report(text.unfollowOffline);
       return;
     }
-    await model.withUnfollow(rootId, async () => {
+    await model.withSubscriptionWrite(rootId, async (check, revision) => {
+      const beforeWrite = revision();
+      let confirmed = false;
+      if (!check) {
+        try {
+          await unfollow.write(rootId);
+          confirmed = true;
+        } catch (error) {
+          if (!available()) return;
+          const failure = workspaceFailure(error, "network");
+          if (failure === "unauthorized" || failure === "session")
+            sessionIssue(failure);
+          if (failure !== "network") {
+            report(text.unfollowFailed);
+            return;
+          }
+        }
+      }
+      if (!available()) return;
+      let following = false;
       try {
-        const applyReceipt = await unfollow(rootId);
-        if (!available()) return;
-        if (applyReceipt) {
-          void model.confirmUnfollow(rootId);
-          report(text.unfollowed, "success");
-        } else void model.refreshReadState();
+        if (!confirmed || revision() !== beforeWrite) {
+          let previous: number;
+          do {
+            previous = revision();
+            const page = await account.readThreadPage(
+              {
+                channelId,
+                rootId,
+                collapsedThreads: true,
+                direction: "down",
+                perPage: 1,
+              },
+              account.lifetime,
+            );
+            if (!available()) return;
+            if (page.kind === "inaccessible") {
+              report(text.limited);
+              return "check";
+            }
+            if (typeof page.root.isFollowing !== "boolean")
+              throw new TypeError("Missing collapsed thread subscription.");
+            following = page.root.isFollowing;
+          } while (revision() !== previous);
+        }
       } catch (error) {
         if (!available()) return;
         const failure = workspaceFailure(error, "network");
         if (failure === "unauthorized" || failure === "session")
           sessionIssue(failure);
-        if (failure === "network") {
-          void model.refreshReadState();
-          report(text.unfollowUnknown);
-        } else report(text.unfollowFailed);
+        await model.refreshReadState();
+        if (available()) report(text.unfollowUnknown);
+        return "check";
+      }
+      unfollow.confirm(rootId, following);
+      if (following) {
+        await model.refreshReadState();
+        if (!confirmed && available()) report(text.unfollowFailed);
+      } else {
+        const refreshed = model.confirmUnfollow(rootId);
+        report(text.unfollowed, "success");
+        await refreshed;
       }
     });
   }
@@ -428,10 +472,14 @@ export function ThreadActions({
           )}
           {unfollow && (
             <SidebarMenuItem
-              icon="bellOff"
-              label={text.unfollow}
+              icon={subscriptionWrite === "check" ? "bell" : "bellOff"}
+              label={
+                subscriptionWrite === "check"
+                  ? text.checkSubscription
+                  : text.unfollow
+              }
               option="unfollow"
-              destructive
+              destructive={subscriptionWrite !== "check"}
               unavailable={busy}
               onClick={() => void stopFollowing()}
             />

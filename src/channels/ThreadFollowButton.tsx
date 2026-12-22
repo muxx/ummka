@@ -9,6 +9,9 @@ import {
 import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
+import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
+
+const noSubscription = () => () => {};
 
 const copy = {
   en: {
@@ -48,11 +51,15 @@ export function ThreadFollowButton({
   host,
   locale,
   online,
+  inbox,
+  rootId,
 }: {
   control: ReturnType<typeof openThreadFollowControl>;
   host: HTMLDivElement;
   locale: EntryLanguage;
   online: boolean;
+  inbox?: ThreadInboxModel | null;
+  rootId: string;
 }) {
   const state = useSyncExternalStore(control.subscribe, control.getSnapshot);
   const { value, phase, wanted } = state;
@@ -77,15 +84,22 @@ export function ThreadFollowButton({
 
   const id = useId();
   const text = copy[locale];
-  const check = phase === "unknown" || (!online && value === undefined);
-  const reading = !check && (phase === "pending" || phase === "checking");
-  const busy = reading || phase === "saving";
+  const subscriptionWrite = useSyncExternalStore(
+    inbox?.subscribe ?? noSubscription,
+    () => inbox?.subscriptionWriteState(rootId) ?? "ready",
+  );
+  const check =
+    subscriptionWrite === "check" ||
+    phase === "unknown" ||
+    (!online && value === undefined);
+  const reading = phase === "checking" || (phase === "pending" && online);
+  const busy = reading || phase === "saving" || subscriptionWrite === "pending";
   const hint =
     phase === "saving"
       ? wanted
         ? text.starting
         : text.stopping
-      : reading
+      : busy
         ? text.checking
         : check
           ? text.check
@@ -126,6 +140,20 @@ export function ThreadFollowButton({
     };
   }, [detail]);
 
+  async function changeSubscription() {
+    if (!online || busy) return;
+    if (!inbox) {
+      if (check) await control.check();
+      else await control.toggle();
+      return;
+    }
+    await inbox.withSubscriptionWrite(rootId, async (checkFirst) => {
+      if (check || checkFirst) await control.check();
+      else await control.toggle();
+      if (control.getSnapshot().phase === "unknown") return "check";
+    });
+  }
+
   return createPortal(
     <>
       <button
@@ -148,11 +176,7 @@ export function ThreadFollowButton({
           event.stopPropagation();
           event.preventDefault();
         }}
-        onClick={() => {
-          if (!online || busy) return;
-          if (check) void control.check();
-          else void control.toggle();
-        }}
+        onClick={() => void changeSubscription()}
       >
         <svg
           width="18"

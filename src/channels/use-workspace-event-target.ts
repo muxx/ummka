@@ -206,11 +206,13 @@ export function useWorkspaceEventTarget({
         if (
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
-        )
+        ) {
+          inbox.model?.observeSubscriptionChange(notice.threadId);
           eventThread.current?.following?.confirmMembership(
             notice.threadId,
             notice.following,
           );
+        }
         if (
           notice.kind === "postActivity" &&
           notice.post &&

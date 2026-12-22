@@ -1822,6 +1822,8 @@ function ThreadContent({
             host={controlsHost}
             locale={locale}
             online={online}
+            inbox={reading?.inbox}
+            rootId={reader.rootId}
           />
         )}
         {canReply && (

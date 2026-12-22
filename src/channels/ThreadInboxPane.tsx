@@ -22,7 +22,11 @@ import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
-import { ThreadActions, type ThreadReadCommands } from "./ThreadActions.tsx";
+import {
+  ThreadActions,
+  type ThreadReadCommands,
+  type ThreadUnfollowCommands,
+} from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import { hasThreadReadPreview, type ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -206,7 +210,7 @@ export function ThreadInboxPane({
   threadOpen?: boolean;
   readCommands?: ThreadReadCommands & {
     report: ReportWorkspaceFeedback;
-    unfollow: (rootId: string) => Promise<boolean>;
+    unfollow: ThreadUnfollowCommands;
   };
   compact?: boolean;
   choose: (
