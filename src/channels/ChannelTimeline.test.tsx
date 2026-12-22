@@ -2757,6 +2757,24 @@ test("scroll keys on message links and buttons page the channel without activati
   ]);
 });
 
+function observeTimelineSizes() {
+  const observers = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(node: Element) {
+        observers.set(node, this.callback);
+      }
+      unobserve(node: Element) {
+        observers.delete(node);
+      }
+      disconnect() {}
+    },
+  );
+  return observers;
+}
+
 test.each([
   { offset: 60, height: 300, tap: false, continued: false },
   { offset: 180, height: 400, tap: false, continued: false },
@@ -2765,20 +2783,7 @@ test.each([
 ])(
   "a scrollbar drag sampled by frame resize at $offset pages older rows at height $height (tap $tap, continued $continued)",
   async ({ offset, height, tap, continued }) => {
-    const observers = new Map<Element, ResizeObserverCallback>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private callback: ResizeObserverCallback) {}
-        observe(node: Element) {
-          observers.set(node, this.callback);
-        }
-        unobserve(node: Element) {
-          observers.delete(node);
-        }
-        disconnect() {}
-      },
-    );
+    const observers = observeTimelineSizes();
     const read = vi.fn();
     const load = vi.fn(
       (signal: AbortSignal) =>
@@ -3527,6 +3532,8 @@ test.each(["delivered", "pending", "none"] as const)(
 
 test.each([
   ["linked", 1, 308],
+  ["reflow", 2, 154],
+  ["resize", 2, 358],
   ["overlay", 2, 358],
   ["pending", 2, 358],
   // Once released, the regular Android follow distance is 60 physical px.
@@ -3536,6 +3543,7 @@ test.each([
   "a channel permalink respects movement across a live append (%s, density %i)",
   async (mode, density, expected) => {
     vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(density);
+    const observers = observeTimelineSizes();
     const linked = post("linked", 2);
     const older = post("older", 1);
     const address = { requestId: 1, anchorId: linked.id };
@@ -3562,8 +3570,14 @@ test.each([
     );
     const row = within(pane).getByText("linked").closest("article");
     if (!row) throw Error("Missing linked post");
+    const frame = pane.parentElement;
+    if (!frame) throw Error("Missing frame");
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 400),
+    );
+    let rowTop = mode === "reflow" ? 600 : 908;
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, 908 - top, 500, 92),
+      () => new DOMRect(0, rowTop - top, 500, 92),
     );
     view.rerender(
       <ChannelTimeline {...base} page={initial} address={address} />,
@@ -3571,14 +3585,37 @@ test.each([
     await act(async () => {
       await new Promise(requestAnimationFrame);
     });
-    expect(row.getBoundingClientRect().top).toBe(308);
+    expect(row.getBoundingClientRect().top).toBe(mode === "reflow" ? 154 : 308);
     if (mode === "overlay")
       fireEvent.pointerDown(pane, {
         pointerType: "mouse",
         button: 0,
         clientX: 495,
       });
-    if (mode !== "linked") top -= 50;
+    if (mode === "reflow") rowTop += 30;
+    else if (mode !== "linked") top -= 50;
+    const resize = (target: Element) => {
+      const notify = observers.get(target);
+      if (!notify) throw Error("Missing observer");
+      act(() =>
+        notify(
+          [
+            {
+              target,
+              contentRect: new DOMRect(0, 0, 501, 400),
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
+            },
+          ],
+          {} as ResizeObserver,
+        ),
+      );
+    };
+    if (mode === "resize") {
+      resize(frame);
+      expect(row.getBoundingClientRect().top).toBe(expected);
+    }
     view.rerender(
       <ChannelTimeline
         {...base}
@@ -3586,6 +3623,7 @@ test.each([
         address={address}
       />,
     );
+    if (mode === "reflow") resize(row);
     expect(row.getBoundingClientRect().top).toBe(expected);
   },
 );

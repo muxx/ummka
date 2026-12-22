@@ -544,12 +544,13 @@ class TimelineScroller extends Component<ScrollProps> {
   private beforeLayout(pane: HTMLElement, historical: boolean) {
     const saved = this.readingPlace;
     // A row can grow before React appends a post and before ResizeObserver
-    // sees the growth. Keep the last live end unless the reader moved.
+    // sees the growth. Keep the link or live end unless the reader moved.
     if (
-      saved?.place === null &&
-      !historical &&
+      saved &&
       isReadingVisible(pane) &&
-      isTimelineScrollPosition(pane, saved)
+      isTimelineScrollPosition(pane, saved) &&
+      ((this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
+        (!historical && saved.place === null))
     )
       return saved;
     // Responsive rows can already have reflowed at the old pane width.
@@ -589,6 +590,7 @@ class TimelineScroller extends Component<ScrollProps> {
     // nearby pages at the fitted height. The later scroll event sees no delta.
     const movement = observeTimelineOffset(pane);
     const dragged = movement && !isTimelineRangeClamp(pane, this.readingPlace);
+    if (dragged) this.linkedPost = undefined;
     const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
