@@ -5,7 +5,7 @@ test -f /.dockerenv && test -f /fixtures/second/apt/ummka.sources
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 apt --version
 mkdir -p /etc/apt/keyrings /srv/test
-cp -r /fixtures/first/apt /fixtures/extra /fixtures/distro /srv/test/
+cp -r /fixtures/first/apt /fixtures/extra /fixtures/distro /fixtures/foreign /srv/test/
 cd /srv/test
 mv /etc/apt/sources.list.d/*.sources /tmp/
 cp apt/ummka.gpg /etc/apt/keyrings/
@@ -20,8 +20,9 @@ perl -Mstrict -MIO::Socket::INET -e '
     while(my $client=$server->accept()) {
         my $req=<$client> || "";
         while (<$client>) {last if /^\r?\n$/}
-        my ($name)=$req =~ m{^GET /((?:apt|extra)/[a-zA-Z0-9._/-]+) HTTP/};
+        my ($name)=$req =~ m{^GET /((?:apt|extra|foreign|distro)/[a-zA-Z0-9._/-]+) HTTP/};
         if (!$name || $name =~ /\.\./ || !-f $name) {
+            print "missing $name\n" if $name && $name =~ /[.]deb$/;
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
             next;
         }
@@ -30,6 +31,18 @@ perl -Mstrict -MIO::Socket::INET -e '
             system("apt-mark", "hold", "ummka") == 0 or die;
         }
         print "$name\n";
+        if ((-e "/tmp/redirect-index" && $name eq "apt/dists/ummka-stable/InRelease") ||
+            (-e "/tmp/redirect" && $name =~ m{^apt/pool/.*[.]deb$})) {
+            my $target = $name =~ /InRelease$/ ? "same-index" : "same-version.deb";
+            print $client "HTTP/1.0 302 Found\r\nLocation: http://localhost:17829/foreign/$target\r\n\r\n";
+            next;
+        }
+        # Stop the first transfer long enough to attempt a normal system upgrade.
+        if ($name =~ m{^apt/pool/.*[.]deb$} && -e "/tmp/pause-transfer") {
+            open my $signal, ">", "/tmp/in-transfer" or die;
+            close $signal;
+            for (1..200) { last unless -e "/tmp/pause-transfer"; select undef,undef,undef,0.1 }
+        }
         if ($name =~ /\.deb$/) {
             for my $file (glob "/proc/[0-9]*/status") {
                 open my $stats, "<", $file or next;
@@ -425,6 +438,240 @@ test -z "$(dpkg --verify ummka)"
 check current
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 grep -q "ummka_1.0.10_amd64.deb uid=$(id -u _apt)$" /tmp/requests
+probe() {
+    /fixtures/probe --ignored --exact repository::install::tests::inside_offline_container |
+        tee /tmp/install-output | grep -F 'test result: ok. 1 passed' || { cat /tmp/install-output; return 1; }
+}
+UMMKA_APT_PROBE=external probe
+# Reset only the synthetic fixtures to test the installer independently.
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+apt-mark hold ummka >/dev/null
+UMMKA_APT_PROBE=held probe
+apt-mark unhold ummka >/dev/null
+# An interrupted system transaction must not run a third-party postinst.
+dpkg --unpack /fixtures/ummka-unrelated-1.0.0.deb >/dev/null
+UMMKA_APT_PROBE=pending probe
+test "$(dpkg-query -W -f='${db:Status-Status}' ummka-unrelated)" = unpacked
+test ! -e /tmp/configured-unrelated
+dpkg --configure ummka-unrelated >/dev/null
+test -e /tmp/configured-unrelated
+UMMKA_APT_PROBE=busy probe
+echo 'Binary::apt::Dir::Cache::archives "/var/cache/other";' >/etc/apt/apt.conf.d/99cache
+UMMKA_APT_PROBE=other-cache probe
+rm /etc/apt/apt.conf.d/99cache
+# Conversely, an existing system download blocks the helper before its first GET.
+UMMKA_APT_PROBE=archive-lock probe &
+holder=$!
+until test -f /tmp/cache-locked; do kill -0 "$holder"; sleep 0.1; done
+UMMKA_APT_PROBE=archive-busy probe
+rm /tmp/cache-locked
+wait "$holder"
+UMMKA_APT_PROBE=changed probe
+UMMKA_APT_PROBE=mismatch probe
+UMMKA_APT_PROBE=setup-changed probe
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] http://localhost:17829/foreign ./' > /etc/apt/sources.list.d/00-foreign.list
+update
+UMMKA_APT_PROBE=foreign probe
+# The approved source first must not allow a fallback to identical bytes.
+mv /etc/apt/sources.list.d/{00,zz}-foreign.list
+update
+mv "$archive" /tmp/unavailable
+UMMKA_APT_PROBE=foreign probe
+mv /tmp/unavailable "$archive"
+mv /etc/apt/sources.list.d/zz-foreign.list /tmp/
+distro_file=/etc/apt/sources.list.d/distro.list
+update
+for stage in policy plan; do
+    UMMKA_APT_PROBE="external-$stage" probe
+    test "$(cat /usr/share/ummka/version)" = 1.0.10
+    dpkg --purge ummka ummka-apt-dep >/dev/null
+    dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+done
+mv "$distro_file" /tmp/
+UMMKA_APT_PROBE=missing-dependency probe
+mv /tmp/distro.list "$distro_file"
+sed -i 's|file:/srv/test/distro|http://localhost:17829/distro|' "$distro_file"
+update
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+# Neither signed indexes nor packages may redirect to a different host.
+cp apt/dists/ummka-stable/InRelease foreign/same-index
+touch /tmp/redirect-index
+check apt
+rm /tmp/redirect-index
+touch /tmp/redirect
+UMMKA_APT_PROBE=redirect-deb probe
+rm /tmp/redirect
+test "$(grep -c '^foreign/same-' /tmp/requests)" = 0
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 2))"
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+# The private refresh must reach the new package even with stale system lists.
+rm /var/lib/apt/lists/*_apt_dists_ummka-stable_*
+cp -r /fixtures/first/apt/. apt/
+update
+test "$(candidate ummka)" = 1.0.9
+cp -r /fixtures/second/apt/. apt/
+UMMKA_APT_PROBE=wrong-key probe
+test "$(candidate ummka)" = 1.0.9
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 3))"
+update
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+test ! -f /usr/share/ummka-apt-dep/version
+# The final APT hook must reject a replacement between verification and dpkg.
+cat >/etc/apt/apt.conf.d/99probe <<'EOF'
+DPkg::Pre-Install-Pkgs { "ln -sf /dev/null $UMMKA_ARCHIVE"; };
+EOF
+UMMKA_APT_PROBE=replaced probe
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+test ! -f /usr/share/ummka-apt-dep/version
+rm /etc/apt/apt.conf.d/99probe
+# An additional preferences fragment changes the candidate during transfer.
+touch /tmp/pause-transfer
+UMMKA_APT_PROBE=repinned probe &
+installer=$!
+until test -f /tmp/in-transfer; do kill -0 "$installer"; sleep 0.1; done
+printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: -1\n' > "$admin_pin"
+test "$(candidate ummka)" != 1.0.10
+rm /tmp/pause-transfer
+wait "$installer"
+rm /tmp/in-transfer "$admin_pin"
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+
+# Replace a setup file with identical contents after the last preflight.
+UMMKA_APT_PROBE=late-setup probe
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+test ! -f /usr/share/ummka-apt-dep/version
+
+# Leave an unrelated package unpacked between the last audit and APT.
+rm /tmp/configured-unrelated
+UMMKA_APT_PROBE=late-pending probe
+test ! -e /tmp/configured-unrelated
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+dpkg --configure ummka-unrelated >/dev/null
+
+# An unrelated broken package must not add its own dependency to the upgrade.
+dpkg --force-depends -i /fixtures/ummka-broken-1.0.0.deb >/dev/null
+test -z "$(dpkg --audit)"
+echo 'APT::Get::Fix-Policy-Broken "true";' >/etc/apt/apt.conf.d/99repair
+# APT 2 can plan a repair here. Other versions already refuse the upgrade.
+if apt-get -s install --only-upgrade ummka:amd64 >/tmp/repair 2>&1; then
+    grep -q '^Inst ummka-suggested ' /tmp/repair
+else
+    grep -qi 'unmet dependencies' /tmp/repair
+fi
+UMMKA_APT_PROBE=broken probe
+test ! -e /usr/share/ummka-suggested/version
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+rm /etc/apt/apt.conf.d/99repair
+dpkg --purge ummka-broken >/dev/null
+
+# Record the real dpkg input and make the shared cache contain same-size junk.
+cat >/etc/apt/apt.conf.d/99probe <<'EOF'
+APT::Install-Suggests "true";
+APT::Install-Recommends-Sections { "ummka-test"; };
+DPkg::Pre-Install-Pkgs { "cat >/tmp/paths && sha256sum $UMMKA_ARCHIVE >/tmp/digest"; };
+EOF
+# An administrator's optional dependencies apply to system upgrades only.
+apt-get -s --no-install-recommends install --only-upgrade ummka:amd64=1.0.10 >/tmp/optional
+grep -q '^Inst ummka-suggested ' /tmp/optional
+truncate -s "$(stat -c %s "$archive")" /var/cache/apt/archives/ummka_1.0.10_amd64.deb
+before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+# Only the explicit private refresh may fetch an index.
+echo 'APT::Update "true";' >>/etc/apt/apt.conf.d/99probe
+indexes=$(grep -c '/InRelease$' /tmp/requests)
+# A concurrent package manager must fail before either one fetches a second DEB.
+touch /tmp/pause-transfer
+UMMKA_APT_PROBE=install probe &
+installer=$!
+until test -f /tmp/in-transfer; do kill -0 "$installer"; sleep 0.1; done
+if timeout 10 apt -o APT::Update=false -y --download-only upgrade >/tmp/competing 2>&1; then exit 1; fi
+grep -Fq /var/cache/apt/archives/lock /tmp/competing
+rm /tmp/pause-transfer
+wait "$installer"
+test "$(grep -c '/InRelease$' /tmp/requests)" = "$((indexes + 1))"
+test "$(grep '/InRelease$' /tmp/requests | tail -n 1)" = apt/dists/ummka-stable/InRelease
+test ! -e /usr/share/ummka-suggested/version
+test ! -e /usr/share/ummka-recommended/version
+test "$(grep -Ec 'ummka-(suggested|recommended).*\.deb$' /tmp/requests)" = 0
+mv /etc/apt/apt.conf.d/99probe /tmp/
+test "$(cut -d' ' -f1 /tmp/digest)" = "$(sha256sum "$archive" | cut -d' ' -f1)"
+grep -Fxq -- "$(cut -d' ' -f3 /tmp/digest)" /tmp/paths
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+test "$(cat /usr/share/ummka-unrelated/version)" = 1.0.0
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+test "$(grep -c '^foreign/.*[.]deb$' /tmp/requests)" = 0
+test "$(grep '^apt/pool/.*[.]deb uid=' /tmp/requests | tail -n 1)" = "apt/pool/main/ummka_1.0.10_amd64.deb uid=$(id -u _apt)"
+test -z "$(dpkg --verify ummka)"
+echo 'Unprivileged check, external upgrade and scoped installation passed.'
+# The solver sees the dependency but the configured mirror returns 404.
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+dep=ummka-apt-dep-1.0.0.deb
+mv "distro/$dep" /tmp/
+UMMKA_APT_PROBE=dep-404 probe
+mv "/tmp/$dep" distro/
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+
+# A direct dpkg install satisfies the dependency after the first URI plan.
+before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+requests=$(wc -l </tmp/requests)
+UMMKA_APT_PROBE=external-dependency probe
+mv /tmp/installed-dependency.deb "distro/$dep"
+tail -n "+$((requests + 1))" /tmp/requests >/tmp/after-plan
+if grep -Fq "$dep" /tmp/after-plan; then exit 1; fi
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+
+# A direct upgrade can complete while the helper verifies downloads.
+UMMKA_APT_PROBE=external-stage probe
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+# Disconnect the signed local mirror after downloads but before dpkg.
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+ln -s distro 'local +repo'
+sed -i 's|http://localhost:17829/distro|file:/srv/test/local%20%2brepo|' "$distro_file"
+update
+UMMKA_APT_PROBE=local-changed probe
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+test ! -f /usr/share/ummka-apt-dep/version
+cp /fixtures/distro/ummka-apt-dep-1.0.0.deb distro/
+# System cleanup must not run as part of the scoped upgrade.
+apt-mark auto ummka-unrelated >/dev/null
+echo 'APT::Get::AutomaticRemove "true";' >/etc/apt/apt.conf.d/99cleanup
+apt-get -s autoremove >/tmp/cleanup
+grep -q '^Remv ummka-unrelated ' /tmp/cleanup
+UMMKA_APT_PROBE=local probe
+test "$(cat /usr/share/ummka-unrelated/version)" = 1.0.0
+rm /etc/apt/apt.conf.d/99cleanup
+mv offline distro
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+# APT can fall back to another mirror for the same authenticated dependency.
+cp -r distro alternate
+for mirrors in file:copy copy:file file:file; do
+    dpkg --purge ummka ummka-apt-dep >/dev/null
+    dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+    echo "deb [signed-by=/etc/apt/keyrings/ummka.gpg] ${mirrors%:*}:/srv/test/distro ./" > "$distro_file"
+    echo "deb [signed-by=/etc/apt/keyrings/ummka.gpg] ${mirrors#*:}:/srv/test/alternate ./" >/etc/apt/sources.list.d/zz-alternate.list
+    update
+    mv "distro/$dep" /tmp/
+    apt-get --print-uris -y install --only-upgrade ummka:amd64 >/tmp/plan
+    grep -Fq "${mirrors%:*}:/srv/test/distro/./$dep" /tmp/plan
+    before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+    UMMKA_APT_PROBE=alternate probe
+    test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+    test "$(cat /usr/share/ummka/version)" = 1.0.10
+    test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+    mv "/tmp/$dep" distro/
+    mv offline alternate
+done
+# Restore the normal mirror for the remaining index checks.
+rm /etc/apt/sources.list.d/zz-alternate.list
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
 check apt
