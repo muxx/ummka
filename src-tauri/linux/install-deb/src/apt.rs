@@ -1,0 +1,514 @@
+//! Protocol between the unprivileged application and the installed DEB helper.
+use super::{Failure, INVALID_PACKAGE, message};
+use semver::Version;
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::MetadataExt,
+    process::{Command, Stdio},
+};
+
+const HELPER: &str = "/usr/lib/Ummka/ummka-install-deb";
+pub const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
+pub const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
+pub const PIN: &str = "/etc/apt/preferences.d/ummka.pref";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub version: String,
+    pub sha256: String,
+}
+
+impl Offer {
+    pub fn parse(line: &str) -> Result<Self, Failure> {
+        let (version, hash) = line.split_once(' ').ok_or(Failure::InvalidPackage)?;
+        if version.len() > 64
+            || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            || Version::parse(version).is_err()
+            || hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(Failure::InvalidPackage);
+        }
+        Ok(Self {
+            version: version.into(),
+            sha256: hash.into(),
+        })
+    }
+}
+
+// Select a channel, never authorize one. Only the absence of all three
+// opt-in files permits the desktop installer. Broken links and unreadable paths must
+// still go through the helper's full APT checks.
+fn has_configuration(files: [&str; 3]) -> bool {
+    files.iter().any(|name| {
+        !matches!(std::fs::symlink_metadata(name), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+// This only invalidates a previous offer. It cannot grant trust, name a
+// source or replace the helper's independent permission and signature checks.
+pub fn setup_stamp() -> Option<String> {
+    file_stamps(FILES)
+}
+
+fn file_stamps(files: [&str; 3]) -> Option<String> {
+    let mut stamp = String::new();
+    for file in files {
+        let m = std::fs::symlink_metadata(file).ok()?;
+        if !m.is_file() {
+            return None;
+        }
+        stamp.push_str(&format!(
+            "{:016x}{:016x}{:016x}{:016x}",
+            m.dev(),
+            m.ino(),
+            m.ctime(),
+            m.ctime_nsec()
+        ));
+    }
+    Some(stamp)
+}
+
+pub fn installed() -> Result<Version, Failure> {
+    let fields =
+        "-f=${db:Status-Want} ${db:Status-Eflag} ${db:Status-Status} ${Architecture} ${Version}";
+    let output = Command::new("/usr/bin/dpkg-query")
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .args(["-W", fields, "ummka:amd64"])
+        .output()?;
+    if !output.status.success() {
+        return Err(Failure::Apt);
+    }
+    installed_version(std::str::from_utf8(&output.stdout).map_err(|_| Failure::InvalidPackage)?)
+}
+
+fn installed_version(info: &str) -> Result<Version, Failure> {
+    if info.starts_with("hold ") {
+        return Err(Failure::Held);
+    }
+    let version = info
+        .strip_prefix("install ok installed amd64 ")
+        .ok_or(Failure::Interrupted)?;
+    Version::parse(version).map_err(|_| Failure::InvalidPackage)
+}
+
+/// The caller owns a single client under the application update lock. Only a
+/// version crosses the webview boundary. The digest stays in the native client.
+#[derive(Default)]
+pub struct Client {
+    pending: Option<Pending>,
+    // Keep the first digest even when a failed check invalidates the button.
+    pinned: Option<Offer>,
+}
+
+enum Pending {
+    GitHub,
+    Apt { package: Offer, stamp: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Check {
+    GitHub,
+    Apt(Option<String>),
+}
+
+const FILES: [&str; 3] = [SOURCE, KEY, PIN];
+
+impl Client {
+    /// Called only for DEB builds with APT support enabled. The ordinary
+    /// updater continues to handle AppImage and builds without that opt-in.
+    pub fn check(&mut self) -> Result<Check, &'static str> {
+        self.check_with(FILES, || check(&mut Command::new(HELPER)))
+    }
+
+    fn check_with(
+        &mut self,
+        files: [&str; 3],
+        query: impl FnOnce() -> Result<Option<Offer>, &'static str>,
+    ) -> Result<Check, &'static str> {
+        self.pending = None;
+        if !has_configuration(files) {
+            self.pending = Some(Pending::GitHub);
+            return Ok(Check::GitHub);
+        }
+        let before = file_stamps(files);
+        // Even incomplete setups go through the helper for a precise error.
+        let result = query()?;
+        let stamp = before
+            .filter(|s| file_stamps(files).as_ref() == Some(s))
+            .ok_or("deb-changed")?;
+        let Some(package) = result else {
+            return Ok(Check::Apt(None));
+        };
+        if let Some(old) = &self.pinned
+            && old.version == package.version
+            && old.sha256 != package.sha256
+        {
+            return Err(INVALID_PACKAGE);
+        }
+        let version = package.version.clone();
+        self.pinned = Some(package.clone());
+        self.pending = Some(Pending::Apt { package, stamp });
+        Ok(Check::Apt(Some(version)))
+    }
+
+    /// Check again before downloading from GitHub and before opening the DEB.
+    pub fn guard_github(&mut self, running: &Version) -> Result<(), &'static str> {
+        self.guard_with(FILES)?;
+        let current = installed().map_err(|reason| message(reason as i32))?;
+        if current > *running {
+            self.pending = None;
+            return Err("deb-changed");
+        }
+        self.guard_with(FILES)
+    }
+
+    fn guard_with(&mut self, files: [&str; 3]) -> Result<(), &'static str> {
+        if !matches!(self.pending, Some(Pending::GitHub)) {
+            return Err("deb-changed");
+        }
+        if has_configuration(files) {
+            self.pending = None;
+            return Err("deb-changed");
+        }
+        Ok(())
+    }
+
+    /// Authorization is requested only for the checked offer. The caller must
+    /// observe dpkg's installed version before offering a restart.
+    pub fn install(
+        &mut self,
+        version: &str,
+        progress: impl FnMut(Stage),
+    ) -> Result<(), &'static str> {
+        self.install_with(version, FILES, |package, stamp| {
+            let mut command = Command::new("/usr/bin/pkexec");
+            command.args(["--disable-internal-agent", HELPER, "--apt"]);
+            run(command, package, stamp, progress)
+        })
+    }
+
+    fn install_with(
+        &mut self,
+        version: &str,
+        files: [&str; 3],
+        apply: impl FnOnce(&Offer, &str) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let Some(Pending::Apt { package, stamp }) = &self.pending else {
+            return Err("deb-changed");
+        };
+        if version != package.version || file_stamps(files).as_ref() != Some(stamp) {
+            self.pending = None;
+            return Err("deb-changed");
+        }
+        let result = apply(package, stamp);
+        if !matches!(
+            result,
+            Err("deb-cancelled" | "deb-busy" | "deb-authorization" | "deb-network" | "deb-space")
+        ) {
+            self.pending = None;
+        }
+        result
+    }
+}
+
+fn check(command: &mut Command) -> Result<Option<Offer>, &'static str> {
+    let output = command
+        .arg("--check")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| "deb-unconfigured")?;
+    if !output.status.success() {
+        return Err(message(output.status.code().unwrap_or_default()));
+    }
+    if output.stdout.is_empty() {
+        return Ok(None);
+    }
+    let line = std::str::from_utf8(&output.stdout)
+        .ok()
+        .and_then(|line| line.strip_suffix('\n'))
+        .ok_or(INVALID_PACKAGE)?;
+    Offer::parse(line).map(Some).map_err(|_| INVALID_PACKAGE)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stage {
+    Checking,
+    Downloading,
+    Installing,
+    Verifying,
+}
+
+fn run(
+    mut command: Command,
+    offer: &Offer,
+    stamp: &str,
+    mut progress: impl FnMut(Stage),
+) -> Result<(), &'static str> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| "deb-authorization")?;
+    let sent = writeln!(
+        child.stdin.take().expect("piped stdin"),
+        "{} {} {stamp}",
+        offer.version,
+        offer.sha256
+    );
+    for line in BufReader::new(child.stdout.take().expect("piped stdout")).lines() {
+        match line.as_deref() {
+            Ok("checking") => progress(Stage::Checking),
+            Ok("downloading") => progress(Stage::Downloading),
+            Ok("installing") => progress(Stage::Installing),
+            Ok("verifying") => progress(Stage::Verifying),
+            Ok(_) => continue,
+            Err(_) => break,
+        }
+    }
+    let result = child.wait().map_err(|_| "deb-unknown")?;
+    if result.success() && sent.is_ok() {
+        Ok(())
+    } else {
+        Err(message(result.code().unwrap_or_default()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::INVALID_SIGNATURE;
+
+    #[test]
+    fn only_a_configured_amd64_package_permits_installation() {
+        assert_eq!(
+            installed_version("install ok installed amd64 1.0.9"),
+            Ok(Version::new(1, 0, 9))
+        );
+        assert_eq!(
+            installed_version("hold ok installed amd64 1.0.9"),
+            Err(Failure::Held)
+        );
+        for state in [
+            "install ok unpacked amd64 1.0.9",
+            "install reinstreq installed amd64 1.0.9",
+            "install ok installed arm64 1.0.9",
+        ] {
+            assert_eq!(installed_version(state), Err(Failure::Interrupted));
+        }
+    }
+
+    fn offer() -> Offer {
+        Offer::parse(&format!("1.0.10 {}", "a".repeat(64))).unwrap()
+    }
+
+    fn with_setup(test: impl FnOnce([&str; 3])) {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["source", "key", "pin"].map(|name| dir.path().join(name));
+        for file in &files {
+            std::fs::write(file, "original").unwrap();
+        }
+        test(files.each_ref().map(|file| file.to_str().unwrap()));
+    }
+
+    #[test]
+    fn only_a_fully_disconnected_machine_can_use_the_desktop_installer() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            assert_eq!(client.guard_with(files), Err("deb-changed"));
+            for file in files {
+                std::fs::remove_file(file).unwrap();
+            }
+            assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
+            client.guard_with(files).unwrap();
+            assert_eq!(
+                client.install_with("1.0.10", files, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            for file in files {
+                std::os::unix::fs::symlink("missing", file).unwrap();
+                assert_eq!(client.guard_with(files), Err("deb-changed"));
+                assert_eq!(
+                    client.check_with(files, || Err("deb-unconfigured")),
+                    Err("deb-unconfigured")
+                );
+                assert_eq!(
+                    client.check_with(files, || Ok(Some(offer()))),
+                    Err("deb-changed")
+                );
+                std::fs::remove_file(file).unwrap();
+                assert_eq!(client.guard_with(files), Err("deb-changed"));
+                assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
+            }
+        });
+    }
+
+    #[test]
+    fn changed_setup_invalidates_both_the_check_and_the_install() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            for file in files {
+                let replace = || {
+                    std::fs::rename(file, format!("{file}.old")).unwrap();
+                    std::fs::write(file, "replacement").unwrap();
+                };
+                assert_eq!(
+                    client.check_with(files, || {
+                        replace();
+                        Ok(Some(offer()))
+                    }),
+                    Err("deb-changed")
+                );
+                assert_eq!(
+                    client.check_with(files, || Ok(Some(offer()))),
+                    Ok(Check::Apt(Some("1.0.10".into())))
+                );
+                replace();
+                assert_eq!(
+                    client.install_with("1.0.10", files, |_, _| panic!()),
+                    Err("deb-changed")
+                );
+                assert_eq!(client.guard_with(files), Err("deb-changed"));
+            }
+        });
+    }
+
+    #[test]
+    fn retry_reuses_the_checked_record_but_success_consumes_it() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            client.check_with(files, || Ok(Some(offer()))).unwrap();
+            assert_eq!(client.guard_with(files), Err("deb-changed"));
+            assert_eq!(
+                client.install_with("1.0.11", files, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            client.check_with(files, || Ok(Some(offer()))).unwrap();
+            assert_eq!(
+                client.install_with("1.0.10", files, |_, _| Err("deb-cancelled")),
+                Err("deb-cancelled")
+            );
+            client
+                .install_with("1.0.10", files, |package, stamp| {
+                    assert_eq!(package, &offer());
+                    assert_eq!(stamp, file_stamps(files).unwrap());
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(
+                client.install_with("1.0.10", files, |_, _| panic!()),
+                Err("deb-changed")
+            );
+        });
+    }
+
+    #[test]
+    fn a_failed_check_never_enables_github_or_replaces_a_pinned_digest() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            client.check_with(files, || Ok(Some(offer()))).unwrap();
+            assert_eq!(
+                client.check_with(files, || Err(INVALID_SIGNATURE)),
+                Err(INVALID_SIGNATURE)
+            );
+            let changed = Offer {
+                sha256: "b".repeat(64),
+                ..offer()
+            };
+            for _ in 0..2 {
+                assert_eq!(
+                    client.check_with(files, || Ok(Some(changed.clone()))),
+                    Err(INVALID_PACKAGE)
+                );
+                assert_eq!(
+                    client.install_with("1.0.10", files, |_, _| panic!()),
+                    Err("deb-changed")
+                );
+                assert_eq!(client.guard_with(files), Err("deb-changed"));
+            }
+            assert_eq!(client.check_with(files, || Ok(None)), Ok(Check::Apt(None)));
+            assert_eq!(client.guard_with(files), Err("deb-changed"));
+        });
+    }
+
+    #[test]
+    fn only_one_complete_record_from_a_successful_check_is_actionable() {
+        let query = |response: &str, code: u8| {
+            check(
+                Command::new("/bin/sh")
+                    .args([
+                        "-c",
+                        r#"test "$1" = --check || exit 1; printf %s "$response"; exit "$code""#,
+                        "helper",
+                    ])
+                    .env("response", response)
+                    .env("code", code.to_string()),
+            )
+        };
+        let line = format!("1.0.10 {}", offer().sha256);
+        assert_eq!(query("", 0), Ok(None));
+        assert_eq!(query(&format!("{line}\n"), 0), Ok(Some(offer())));
+        assert_eq!(query(&format!("{line}\n"), 78), Err("deb-held"));
+        assert_eq!(query(&line, 0), Err(INVALID_PACKAGE));
+        assert_eq!(query(&format!("{line}\n{line}\n"), 0), Err(INVALID_PACKAGE));
+    }
+
+    #[test]
+    fn only_a_stable_version_and_a_digest_can_cross_the_boundary() {
+        for version in [
+            "1",
+            "1.0",
+            "1.0.0-rc",
+            "01.2.3",
+            "-o",
+            "1.0.1\n0.0.2",
+            "../file",
+        ] {
+            assert!(Offer::parse(&format!("{version} {}", "a".repeat(64))).is_err());
+        }
+        for hash in [
+            "a".repeat(63),
+            "x".repeat(64),
+            "../".repeat(22),
+            "b".repeat(65),
+        ] {
+            assert!(Offer::parse(&format!("1.0.0 {hash}")).is_err());
+        }
+    }
+
+    #[test]
+    fn progress_and_failures_are_distinct_from_the_authorization_prompt() {
+        let offer = Offer::parse(&format!("1.0.10 {}", "a".repeat(64))).unwrap();
+        let mut stages = Vec::new();
+        let mut command = Command::new("/bin/sh");
+        command.env("expected_hash", &offer.sha256).args([
+            "-c",
+            r#"read -r v sha stamp
+            test "$v" = 1.0.10 && test "$sha" = "$expected_hash" && test "$stamp" = expected || exit 1
+            printf '%s\n' checking downloading installing verifying"#,
+        ]);
+        run(command, &offer, "expected", |s| stages.push(s)).unwrap();
+        use Stage::*;
+        assert_eq!(stages, [Checking, Downloading, Installing, Verifying]);
+        for (code, expected) in [
+            (126, "deb-cancelled"),
+            (127, "deb-authorization"),
+            (77, "deb-unconfigured"),
+            (78, "deb-held"),
+            (79, "deb-changed"),
+            (80, "deb-unknown"),
+        ] {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", &format!("exit {code}")]);
+            assert_eq!(
+                run(command, &offer, "expected", |_| panic!()),
+                Err(expected)
+            );
+        }
+    }
+}

@@ -5,33 +5,7 @@ use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
 pub(super) mod install;
 
-const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
-const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
-const PIN: &str = "/etc/apt/preferences.d/ummka.pref";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Offer {
-    pub version: String,
-    pub sha256: String,
-}
-
-impl Offer {
-    fn parse(line: &str) -> Result<Self, Failure> {
-        let (version, hash) = line.split_once(' ').ok_or(Failure::InvalidPackage)?;
-        if version.len() > 64
-            || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-            || semver::Version::parse(version).is_err()
-            || hash.len() != 64
-            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return Err(Failure::InvalidPackage);
-        }
-        Ok(Self {
-            version: version.into(),
-            sha256: hash.into(),
-        })
-    }
-}
+use ummka_install_deb::apt::{KEY, Offer, PIN, SOURCE, installed};
 
 fn trusted_file(name: &str) -> Result<(), Failure> {
     for entry in Path::new(name).ancestors() {
@@ -133,21 +107,6 @@ fn output(command: &mut Command) -> Result<String, Failure> {
         return Err(Failure::Apt);
     }
     String::from_utf8(output.stdout).map_err(|_| Failure::InvalidPackage)
-}
-
-fn installed() -> Result<Version, Failure> {
-    let info = output(system_command("/usr/bin/dpkg-query").args([
-        "-W",
-        "-f=${db:Status-Want} ${db:Status-Eflag} ${db:Status-Status} ${Architecture} ${Version}",
-        "ummka:amd64",
-    ]))?;
-    if info.starts_with("hold ") {
-        return Err(Failure::Held);
-    }
-    let version = info
-        .strip_prefix("install ok installed amd64 ")
-        .ok_or(Failure::Interrupted)?;
-    Version::parse(version).map_err(|_| Failure::InvalidPackage)
 }
 
 fn private_cache(program: &str, lists: &Path) -> Command {
@@ -771,29 +730,6 @@ mod tests {
             record.replace("Version: 1.0.10", "Version: 1.0.11"),
         ] {
             assert!(read_record(&invalid).is_err());
-        }
-    }
-
-    #[test]
-    fn only_a_stable_version_and_a_digest_can_cross_the_boundary() {
-        for version in [
-            "1",
-            "1.0",
-            "1.0.0-rc",
-            "01.2.3",
-            "-o",
-            "1.0.1\n0.0.2",
-            "../file",
-        ] {
-            assert!(Offer::parse(&format!("{version} {}", "a".repeat(64))).is_err());
-        }
-        for hash in [
-            "a".repeat(63),
-            "x".repeat(64),
-            "../".repeat(22),
-            "b".repeat(65),
-        ] {
-            assert!(Offer::parse(&format!("1.0.0 {hash}")).is_err());
         }
     }
 

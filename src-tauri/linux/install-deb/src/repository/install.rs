@@ -6,26 +6,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, symlink},
     path::PathBuf,
 };
-use ummka_install_deb::signature::verify;
-
-fn setup_stamp() -> Option<String> {
-    let files = [SOURCE, KEY, PIN];
-    let mut stamp = String::new();
-    for file in files {
-        let m = std::fs::symlink_metadata(file).ok()?;
-        if !m.is_file() {
-            return None;
-        }
-        stamp.push_str(&format!(
-            "{:016x}{:016x}{:016x}{:016x}",
-            m.dev(),
-            m.ino(),
-            m.ctime(),
-            m.ctime_nsec()
-        ));
-    }
-    Some(stamp)
-}
+use ummka_install_deb::{apt::setup_stamp, signature::verify};
 
 fn require_clean_dpkg() -> Result<(), Failure> {
     if !output(system_command("/usr/bin/dpkg").arg("--audit"))?.is_empty() {
