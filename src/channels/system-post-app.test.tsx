@@ -1070,6 +1070,8 @@ for (const surface of ["channel", "thread"] as const) {
           return new DOMRect(0, 50, 400 * zoom, 300 * zoom);
         }
         const pane = this.closest<HTMLElement>(selector);
+        if (pane && this.matches(".timeline-day"))
+          return new DOMRect(0, 50, 400 * zoom, 35 * zoom);
         if (pane && this.getAttribute("data-post-id") === post.id)
           return new DOMRect(
             0,
