@@ -6,6 +6,7 @@ import {
   type ChannelMenu,
   CollectionChannelMenu,
 } from "../../../src/channels/CollectionChannelMenu.tsx";
+import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
 import { observeOverlayScrollbars } from "../../../src/controls/overlay-scrollbars.ts";
 import "../../../src/channels/draft.css";
 import "../../../src/channels/post-collection-pane.css";
@@ -72,9 +73,20 @@ function ChannelWithInfo() {
     >
       <div className="timeline-scroll">
         <div style={{ height: 1600 }}>Messages</div>
+        <div hidden style={{ paddingBottom: 600 }}>
+          <PublishedPostBody
+            message={`~~~\n${"word ".repeat(70)}\n~~~`}
+            locale="en"
+            authorName="Alex"
+          />
+        </div>
       </div>
     </ChannelsFrame>
   );
+}
+
+async function settle() {
+  for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
 }
 
 export async function checkChannelMenu() {
@@ -92,6 +104,9 @@ export async function checkChannelMenu() {
     );
     const messages = feed?.querySelector("div");
     const draft = host.querySelector("textarea");
+    const code = feed?.querySelector("pre");
+    const post = feed?.querySelector<HTMLElement>("[hidden]");
+    if (!post || !code) throw Error("Missing code post");
     if (!feed || !messages || !draft || !trigger)
       throw Error("Missing channel timeline, composer or title");
     const width = feed.clientWidth;
@@ -108,13 +123,14 @@ export async function checkChannelMenu() {
     );
     if (!menu || !actions)
       throw Error("The channel title did not open its menu");
-    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    await settle();
     // Incoming posts change the scroll range without resizing the pane.
     messages.style.height = "1600px";
+    post.hidden = false;
     feed.scrollTop = 144;
     for (const narrow of [true, false, true]) {
       host.style.width = narrow ? "742px" : "1100px";
-      for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+      await settle();
       const bounds = menu.getBoundingClientRect();
       const expected = overlay && narrow ? "none" : "auto";
       for (const area of [feed, draft]) {
@@ -141,6 +157,27 @@ export async function checkChannelMenu() {
       )
         throw Error("Channel menu changed scrolling or gutter width");
     }
+    host.style.width = "1000px";
+    host.style.setProperty("--app-viewport-height", "780px");
+    code.scrollLeft = 36;
+    await settle();
+    const bottom = menu.getBoundingClientRect().bottom;
+    const start = feed.scrollTop + code.getBoundingClientRect().bottom - bottom;
+    for (const delta of [50, -120, 50]) {
+      feed.scrollTop = Math.round(start - delta);
+      await settle();
+      const edge = code.getBoundingClientRect().bottom;
+      if (
+        Math.abs(edge - bottom - delta) > 1 ||
+        code.scrollLeft !== 36 ||
+        getComputedStyle(code).scrollbarWidth !==
+          (overlay && delta < 0 ? "none" : "auto")
+      )
+        throw Error(
+          `Code edge=${edge} menu=${bottom} delta=${delta} offset=${code.scrollLeft} bar=${getComputedStyle(code).scrollbarWidth}`,
+        );
+    }
+    feed.scrollTop = 144;
     flushSync(() => trigger.click());
     if (
       getComputedStyle(feed).scrollbarWidth !== "auto" ||

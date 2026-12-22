@@ -48,14 +48,14 @@ export function coverOverlayScrollbars(
 ) {
   const document = content.ownerDocument;
   if (!document.documentElement.hasAttribute("data-overlay-scrollbars")) return;
-  const bounds = content.getBoundingClientRect();
   const attribute = `data-behind-${layer}`;
   const host = background ?? content.closest("dialog") ?? document.body;
-  const covered: Element[] = [];
-  function inspect(area: Element) {
+  const scrollable = /^(auto|scroll)$/;
+  let covered: Element[] = [];
+  function overlaps(area: Element, bounds: DOMRect) {
     // A feed can start overflowing while the control stays open, without
     // changing its box. Check the scroll policy even when it still fits.
-    if (content.contains(area)) return;
+    if (content.contains(area)) return false;
     const box = area.getBoundingClientRect();
     if (
       !box.height ||
@@ -65,7 +65,7 @@ export function coverOverlayScrollbars(
       box.top >= bounds.bottom ||
       box.bottom <= bounds.top
     )
-      return;
+      return false;
     // The thin GTK thumb is inset from the edge of its scrollport.
     const inset = 6 * (area.currentCSSZoom ?? 1);
     const style = getComputedStyle(area);
@@ -73,18 +73,46 @@ export function coverOverlayScrollbars(
       style.direction === "rtl"
         ? box.left + inset >= bounds.left
         : box.right - inset <= bounds.right;
-    if (
-      (edge && /^(auto|scroll)$/.test(style.overflowY)) ||
+    return (
+      (edge && scrollable.test(style.overflowY)) ||
       (box.bottom - inset <= bounds.bottom &&
         area.scrollWidth > area.clientWidth &&
-        /^(auto|scroll)$/.test(style.overflowX))
-    )
-      covered.push(area);
+        scrollable.test(style.overflowX))
+    );
   }
-  inspect(host);
-  host.querySelectorAll("*").forEach(inspect);
-  for (const area of covered) area.setAttribute(attribute, "");
+  // The feed can scroll under an open channel menu. Only remeasure its
+  // scrollports on each scroll, even when it contains thousands of nodes.
+  let areas: Element[];
+  function refresh() {
+    const bounds = content.getBoundingClientRect();
+    const next = areas.filter((area) => overlaps(area, bounds));
+    for (const area of covered)
+      if (!next.includes(area)) area.removeAttribute(attribute);
+    for (const area of next)
+      if (!covered.includes(area)) area.setAttribute(attribute, "");
+    covered = next;
+  }
+  function collect() {
+    areas = [host, ...host.querySelectorAll("*")];
+    if (background)
+      areas = areas.filter((area) => {
+        const style = getComputedStyle(area);
+        return (
+          scrollable.test(style.overflowY) || scrollable.test(style.overflowX)
+        );
+      });
+    refresh();
+  }
+  collect();
+  let changes: MutationObserver | undefined;
+  if (background) {
+    changes = new MutationObserver(collect);
+    changes.observe(background, { childList: true, subtree: true });
+    background.addEventListener("scroll", refresh, true);
+  }
   return () => {
+    changes?.disconnect();
+    background?.removeEventListener("scroll", refresh, true);
     for (const area of covered) area.removeAttribute(attribute);
   };
 }
