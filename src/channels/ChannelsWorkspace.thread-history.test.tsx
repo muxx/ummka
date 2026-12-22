@@ -2533,6 +2533,7 @@ test.runIf(isMobile)(
 
 test.each([
   "before scroll",
+  "own control",
   "after scroll",
   "wheel",
   "diagonal",
@@ -2565,8 +2566,14 @@ test.each([
       fireEvent.touchStart(feed, { touches: [{ clientX: 0, clientY: 10 }] });
       fireEvent.touchMove(feed, { touches: [{ clientX: 0, clientY: 18 }] });
     }
+    if (mode === "own control") {
+      const button = row.querySelector("button");
+      if (!button) throw Error("Missing reply control");
+      act(() => button.focus({ preventScroll: true }));
+    }
     feed.scrollTop = 72;
-    if (mode !== "before scroll") fireEvent.scroll(feed);
+    if (mode !== "before scroll" && mode !== "own control")
+      fireEvent.scroll(feed);
     await settle("up");
     await tick();
     expect(feed.querySelectorAll(".thread-reply [data-post-id]")).toHaveLength(
@@ -2575,6 +2582,7 @@ test.each([
     expect(row.isConnected).toBe(true);
     if (
       mode === "before scroll" ||
+      mode === "own control" ||
       mode === "after scroll" ||
       mode === "nested"
     )

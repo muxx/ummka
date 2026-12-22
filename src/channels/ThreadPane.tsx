@@ -2719,7 +2719,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         focusOwner &&
         focusOwner !== pane &&
         pane.contains(focusOwner) &&
-        focusOwner.getAttribute("data-post-id") !== focusedId;
+        focusOwner.closest<HTMLElement>("[data-post-id]")?.dataset.postId !==
+          focusedId;
       const row = explicitFocus
         ? focusOwner.closest<HTMLElement>("[data-post-id]")
         : !followsReply
