@@ -93,16 +93,28 @@ export function observeVisiblePerson(
       // Retry only when an actual gap crossed an in-flight request.
       while (!signal.aborted) {
         const gap = authors.mentionGap();
-        if (confirmation?.checkLonger) {
-          const eligible = await confirmation.checkLonger(signal);
-          signal.throwIfAborted();
-          if (gap !== authors.mentionGap()) continue;
-          if (!eligible) {
-            publish("forbidden");
-            return;
+        let exact: ChannelProfile | null;
+        try {
+          if (confirmation?.checkLonger) {
+            const eligible = await confirmation.checkLonger(signal);
+            signal.throwIfAborted();
+            if (gap !== authors.mentionGap()) continue;
+            if (!eligible) {
+              publish("forbidden");
+              return;
+            }
           }
+          exact = await account.refreshVisiblePerson(id, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (
+            confirmation &&
+            gap !== authors.mentionGap() &&
+            workspaceFailure(error, "network") === "network"
+          )
+            continue;
+          throw error;
         }
-        const exact = await account.refreshVisiblePerson(id, signal);
         signal.throwIfAborted();
         if (exact && exact.id !== id)
           throw TypeError("Unexpected Mattermost profile identity.");

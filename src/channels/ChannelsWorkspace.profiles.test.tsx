@@ -1889,6 +1889,44 @@ test("a failed card renewal resumes automatically when the workspace comes back 
   ).toBe(false);
 });
 
+test.each(["stale", "current", "refused"])(
+  "a failed open card read retries only for an older queue (%s)",
+  async (failure) => {
+    const { vera, account, card } = await openVerifiedMention(".");
+    const audience = account.observeChannelEvents.mock.calls[0][3];
+    if (!audience) throw Error("Missing audience");
+    const gap = (policyGeneration: number) =>
+      act(async () =>
+        audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+      );
+    const lost = deferred<typeof vera>();
+    const latest = deferred<typeof vera>();
+    account.refreshVisiblePerson
+      .mockReturnValueOnce(lost.promise)
+      .mockReturnValueOnce(latest.promise);
+    await gap(1);
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+    if (failure !== "current") await gap(2);
+    await act(async () =>
+      lost.reject(
+        failure === "refused"
+          ? new ResponseError(new Response(null, { status: 403 }))
+          : new Error("offline"),
+      ),
+    );
+    expect(card.queryByText("Vera North")).toBeNull();
+    if (failure === "stale") {
+      expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(3);
+      await act(async () => latest.resolve(vera));
+      await card.findByText("Vera North");
+    } else {
+      expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+      if (failure === "refused") await card.findByText("Profile unavailable");
+      else await card.findByRole("button", { name: "Retry" });
+    }
+  },
+);
+
 test.each(["!", "."])(
   "a settled mention card renews its confirmation when the queue changes (%s)",
   async (suffix) => {

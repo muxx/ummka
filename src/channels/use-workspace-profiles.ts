@@ -164,7 +164,7 @@ export function useWorkspaceProfiles(
     const seen = checked.current;
     if (!online && seen?.connection === connection && seen.online) {
       authors.markMentionGap();
-      if (!authors.observesMentions()) authors.clearWarmMentionProfiles();
+      if (!authors.observesMentions()) authors.demoteMentionProfiles();
     }
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);

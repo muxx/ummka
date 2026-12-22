@@ -890,23 +890,23 @@ export function createWarmAuthorProfiles() {
           if (!userId || name === username) names.add(name);
       invalidateNames(names);
     },
-    clearWarmMentionProfiles() {
-      let removed = false;
-      for (const [name, binding] of mentionOwners) {
+    demoteMentionProfiles() {
+      let updated = false;
+      for (const binding of mentionOwners.values()) {
         if (binding.omission) {
           binding.omission = undefined;
-          removed = true;
+          updated = true;
         }
-        if (binding.profile) {
-          // A disconnect ends the signed lookup cycle. SQLite's ordered
-          // username binding still applies to aliases held by open windows.
-          if (binding.lookup)
-            mentionOwners.set(name, { order: 0, lookup: binding.lookup });
-          else mentionOwners.delete(name);
-          removed = true;
+        // Even before the first reader callback, retain an accessible label
+        // while the pane awaits SQLite. Require a new lookup for its action.
+        if (binding.profile && (binding.verified || !binding.savedOnly)) {
+          binding.savedOnly = true;
+          binding.verified = false;
+          binding.check = undefined;
+          updated = true;
         }
       }
-      if (removed) changed();
+      if (updated) changed();
     },
     observeSavedNames(
       names: readonly string[],
@@ -981,7 +981,11 @@ export function createWarmAuthorProfiles() {
           return;
         if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
-        if (previous?.profile === profile && previous.order === signedOrder) {
+        if (
+          previous?.profile === profile &&
+          !previous.savedOnly &&
+          previous.order === signedOrder
+        ) {
           previous.claimFloor = revision;
           if (matched)
             previous.check = mentionCheck(previous.check, order, profile.id);
