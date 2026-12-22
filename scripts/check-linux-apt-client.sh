@@ -566,15 +566,20 @@ apt-get -s --no-install-recommends install --only-upgrade ummka:amd64=1.0.10 >/t
 grep -q '^Inst ummka-suggested ' /tmp/optional
 truncate -s "$(stat -c %s "$archive")" /var/cache/apt/archives/ummka_1.0.10_amd64.deb
 before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+# Only the explicit private refresh may fetch an index.
+echo 'APT::Update "true";' >>/etc/apt/apt.conf.d/99probe
+indexes=$(grep -c '/InRelease$' /tmp/requests)
 # A concurrent package manager must fail before either one fetches a second DEB.
 touch /tmp/pause-transfer
 UMMKA_APT_PROBE=install probe &
 installer=$!
 until test -f /tmp/in-transfer; do kill -0 "$installer"; sleep 0.1; done
-if timeout 10 apt -y --download-only upgrade >/tmp/competing 2>&1; then exit 1; fi
+if timeout 10 apt -o APT::Update=false -y --download-only upgrade >/tmp/competing 2>&1; then exit 1; fi
 grep -Fq /var/cache/apt/archives/lock /tmp/competing
 rm /tmp/pause-transfer
 wait "$installer"
+test "$(grep -c '/InRelease$' /tmp/requests)" = "$((indexes + 1))"
+test "$(grep '/InRelease$' /tmp/requests | tail -n 1)" = apt/dists/ummka-stable/InRelease
 test ! -e /usr/share/ummka-suggested/version
 test ! -e /usr/share/ummka-recommended/version
 test "$(grep -Ec 'ummka-(suggested|recommended).*\.deb$' /tmp/requests)" = 0

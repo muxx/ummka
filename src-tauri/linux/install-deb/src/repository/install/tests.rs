@@ -177,6 +177,7 @@ fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
         "--no-allow-unauthenticated",
         "APT::Get::Force-Yes=false",
         "APT::Get::ReInstall=false",
+        "APT::Update=false",
         "APT::Get::Fix-Policy-Broken=false",
         "APT::Get::Fix-Broken=false",
         "Dir::Cache::archives=/var/tmp/private cache",

@@ -87,6 +87,8 @@ fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
         "-o",
         "APT::Get::ReInstall=false",
         "-o",
+        "APT::Update=false",
+        "-o",
         "APT::Get::Fix-Policy-Broken=false",
         "-o",
         "APT::Get::Fix-Broken=false",
