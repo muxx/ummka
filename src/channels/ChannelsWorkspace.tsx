@@ -208,7 +208,11 @@ import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
-import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
+import {
+  type OpenThreadSession,
+  ReplyOpening,
+  ThreadPane,
+} from "./ThreadPane.tsx";
 import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
@@ -5080,12 +5084,14 @@ export function ChannelsWorkspace({
                         </button>
                       )}
                   </div>
-                ) : (
-                  <ReadingPaneLoading
-                    message={
-                      pendingReply ? text.loadingHistory : inboxText.opening
-                    }
+                ) : pendingReply ? (
+                  <ReplyOpening
+                    locale={language}
+                    online={online}
+                    typing={!!connection.incomingTyping}
                   />
+                ) : (
+                  <ReadingPaneLoading message={inboxText.opening} />
                 ),
               }
             : undefined

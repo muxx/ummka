@@ -8203,6 +8203,15 @@ test.each([
         .getAllByRole("status")
         .filter((node) => node.textContent === "Loading messages…"),
     ).toHaveLength(1);
+    expect(
+      pane.querySelector(
+        ".thread-window > .draft-opening[inert] textarea:disabled",
+      ),
+    ).toBeTruthy();
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+    expect(account.readDraft.mock.calls.some(([place]) => place.rootId)).toBe(
+      false,
+    );
     expect(acks).toEqual([]);
     if (back) {
       pressBack();

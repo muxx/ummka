@@ -15,7 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { targetPlatform } from "../build-platform.ts";
+import { isMobile, targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
@@ -33,6 +33,7 @@ import type {
 } from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { articleKey } from "./conversation-rows.ts";
+import { DraftPlaceholder } from "./DraftComposer.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
@@ -277,6 +278,35 @@ type HistoryListener = Parameters<
 >[1];
 const noReview = () => undefined;
 const noSubscription = () => () => {};
+
+export function ReplyOpening({
+  locale,
+  online,
+  typing,
+}: Pick<Props, "locale" | "online"> & { typing: boolean }) {
+  return (
+    <div className="thread-window">
+      <ReadingPaneLoading message={workspaceCopy[locale].loadingHistory} />
+      <DraftPlaceholder
+        language={locale}
+        label={draftCopy[locale].reply}
+        online={online}
+        formattingKey="comment"
+        typingLine={
+          typing && (
+            <div
+              className={
+                isMobile
+                  ? "composer-typing composer-typing--above"
+                  : "composer-typing"
+              }
+            />
+          )
+        }
+      />
+    </div>
+  );
+}
 
 export function ThreadPane(props: Props) {
   const {
@@ -740,7 +770,13 @@ export function ThreadPane(props: Props) {
       />
     );
   if (!session)
-    return (
+    return post.rootId ? (
+      <ReplyOpening
+        locale={props.locale}
+        online={props.online}
+        typing={!!connection.incomingTyping}
+      />
+    ) : (
       <ReadingPaneLoading
         message={workspaceCopy[props.locale].loadingHistory}
       />
@@ -1635,7 +1671,13 @@ function ThreadContent({
     state.down.status !== "error" &&
     !retryObservation
   )
-    return <ReadingPaneLoading message={workspace.loadingHistory} />;
+    return (
+      <ReplyOpening
+        locale={locale}
+        online={online}
+        typing={!!connection.incomingTyping}
+      />
+    );
   const waitingForReplies =
     !deletedRoot &&
     online &&

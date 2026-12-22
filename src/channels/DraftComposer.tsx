@@ -1,6 +1,7 @@
 import {
   type DOMAttributes,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useContext,
@@ -238,7 +239,6 @@ function OpeningDraft({
   online,
   formattingKey = rootId ? "comment" : "post",
 }: FieldProps & { rootId?: string; channelId: string }) {
-  const formatting = useComposerFormatting(formattingKey);
   const files = useSyncExternalStore(
     attachments?.subscribe ?? ignoreFileUpdates,
     attachments?.snapshot ?? noFiles,
@@ -256,9 +256,38 @@ function OpeningDraft({
     />
   );
   return (
+    <DraftPlaceholder
+      language={language}
+      label={label}
+      online={online}
+      formattingKey={formattingKey}
+      threadAttachments={!!attachments && !!rootId}
+      showFiles={showFiles}
+      typingLine={typingLine}
+    />
+  );
+}
+
+// Reserve the empty editor without opening a draft or acquiring its files.
+export function DraftPlaceholder({
+  language,
+  label,
+  online,
+  formattingKey,
+  threadAttachments,
+  showFiles,
+  typingLine,
+}: Pick<FieldProps, "language" | "label" | "online"> & {
+  formattingKey: FormattingBarContext;
+  threadAttachments?: boolean;
+  showFiles?: boolean;
+  typingLine?: ReactNode;
+}) {
+  const formatting = useComposerFormatting(formattingKey);
+  return (
     <div
       className="draft-wrap draft-opening"
-      data-thread-attachments={attachments && rootId ? "" : undefined}
+      data-thread-attachments={threadAttachments ? "" : undefined}
       aria-busy="true"
       aria-hidden="true"
       inert
