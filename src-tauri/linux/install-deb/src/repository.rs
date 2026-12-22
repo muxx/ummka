@@ -236,7 +236,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
     let (url, host) = source()?;
-    let package = refresh(private.path(), &url, &host)?;
+    let package = refresh(private.path(), &url, &host, |_| {})?;
     Ok(package.map(|p| p.offer))
 }
 
@@ -250,7 +250,12 @@ fn no_redirects(command: &mut Command, host: &str) {
     }
 }
 
-fn refresh(private: &Path, url: &str, host: &str) -> Result<Option<Package>, Failure> {
+fn refresh(
+    private: &Path,
+    url: &str,
+    host: &str,
+    _progress: impl Fn(&str),
+) -> Result<Option<Package>, Failure> {
     installed()?;
     let lists = private.join("lists");
     let parts = private.join("sources");
@@ -308,12 +313,16 @@ fn refresh(private: &Path, url: &str, host: &str) -> Result<Option<Package>, Fai
     let package = read_record(&records)?;
     let offer = &package.offer;
     let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
-    // A hold or an external upgrade may have arrived during the refresh.
+    #[cfg(test)]
+    _progress("policy");
+    // A hold or an external upgrade can arrive while APT builds the
+    // combined cache. An installed candidate has a different policy row.
+    let policy = check_policy(lists, &system, &prefix, url, &offer.version);
     if next <= installed()? {
         return Ok(None);
     }
 
-    check_policy(lists, &system, &prefix, url, &offer.version)?;
+    policy?;
     Ok(Some(package))
 }
 

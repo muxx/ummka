@@ -281,7 +281,9 @@ fn inside_offline_container() {
         update(request.as_bytes(), key.trim(), |stage| {
             if matches!(
                 (stage, mode.as_str()),
-                ("planning", "external-plan") | ("staging", "external-stage")
+                ("policy", "external-policy")
+                    | ("planning", "external-plan")
+                    | ("staging", "external-stage")
             ) {
                 assert!(
                     system_command("/usr/bin/dpkg")
@@ -331,9 +333,8 @@ fn inside_offline_container() {
         "dep-404" | "missing-dependency" | "broken" => Err(Failure::Dependencies),
         "changed" | "setup-changed" | "late-setup" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
-        "alternate" | "external-stage" | "local" | "external-plan" | "external" | "install" => {
-            Ok(())
-        }
+        "external-policy" | "alternate" | "external-stage" | "local" | "external-plan"
+        | "external" | "install" => Ok(()),
         _ => panic!("unexpected mode"),
     };
     assert_eq!(run(), expected);

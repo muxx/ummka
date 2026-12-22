@@ -284,7 +284,7 @@ pub(crate) fn update(
     let cache = private.path();
     fs::set_permissions(cache, Permissions::from_mode(0o711))?;
     let (url, host) = source()?;
-    let package = refresh(cache, &url, &host)?;
+    let package = refresh(cache, &url, &host, &progress)?;
     let Some(package) = package else {
         return if installed()? >= next {
             Ok(())

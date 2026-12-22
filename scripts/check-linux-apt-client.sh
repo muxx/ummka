@@ -482,10 +482,12 @@ mv /tmp/unavailable "$archive"
 mv /etc/apt/sources.list.d/zz-foreign.list /tmp/
 distro_file=/etc/apt/sources.list.d/distro.list
 update
-UMMKA_APT_PROBE=external-plan probe
-test "$(cat /usr/share/ummka/version)" = 1.0.10
-dpkg --purge ummka ummka-apt-dep >/dev/null
-dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+for stage in policy plan; do
+    UMMKA_APT_PROBE="external-$stage" probe
+    test "$(cat /usr/share/ummka/version)" = 1.0.10
+    dpkg --purge ummka ummka-apt-dep >/dev/null
+    dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+done
 mv "$distro_file" /tmp/
 UMMKA_APT_PROBE=missing-dependency probe
 mv /tmp/distro.list "$distro_file"
