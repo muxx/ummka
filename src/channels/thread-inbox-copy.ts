@@ -2,6 +2,10 @@ export const threadInboxCopy = {
   en: {
     actions: "Discussion actions",
     linkCopied: "Thread link copied.",
+    unfollow: "Unfollow thread",
+    unfollowed: "Unfollowed thread.",
+    unfollowOffline: "Couldn’t unfollow this thread while offline.",
+    unfollowFailed: "Couldn’t unfollow this thread.",
     markRead: "Mark as read",
     markUnread: "Mark as unread",
     marking: "Marking discussion…",
@@ -55,6 +59,10 @@ export const threadInboxCopy = {
   ru: {
     actions: "Действия с обсуждением",
     linkCopied: "Ссылка на тред скопирована.",
+    unfollow: "Перестать отслеживать",
+    unfollowed: "Обсуждение больше не отслеживается.",
+    unfollowOffline: "Не удалось отключить отслеживание: нет связи.",
+    unfollowFailed: "Не удалось отключить отслеживание.",
     markRead: "Отметить прочитанным",
     markUnread: "Отметить непрочитанным",
     marking: "Отправляем отметку…",

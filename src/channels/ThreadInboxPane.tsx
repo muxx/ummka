@@ -204,7 +204,10 @@ export function ThreadInboxPane({
   selected?: string;
   selectionOffset?: number;
   threadOpen?: boolean;
-  readCommands?: ThreadReadCommands & { report: ReportWorkspaceFeedback };
+  readCommands?: ThreadReadCommands & {
+    report: ReportWorkspaceFeedback;
+    unfollow: (rootId: string) => Promise<void>;
+  };
   compact?: boolean;
   choose: (
     row: ThreadInboxRow,
@@ -852,6 +855,7 @@ export function ThreadInboxPane({
                       online={online}
                       locale={locale}
                       status={readCommands.report}
+                      unfollow={readCommands.unfollow}
                     />
                   )}
                 </li>

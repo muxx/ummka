@@ -48,8 +48,12 @@ export type ThreadReadCommands = {
 };
 
 type Placement =
-  | { placement: "header"; status: (text: string) => void }
-  | { placement: "list"; status: ReportWorkspaceFeedback };
+  | { placement: "header"; status: (text: string) => void; unfollow?: never }
+  | {
+      placement: "list";
+      status: ReportWorkspaceFeedback;
+      unfollow: (rootId: string) => Promise<void>;
+    };
 
 export function ThreadActions({
   commands,
@@ -64,6 +68,7 @@ export function ThreadActions({
   currentLastReply,
   placement,
   status,
+  unfollow,
 }: {
   commands: ThreadReadCommands;
   root: LocalPost;
@@ -83,6 +88,7 @@ export function ThreadActions({
   const anchor = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const pendingCopy = useRef<(() => boolean) | null>(null);
+  const pendingUnfollow = useRef(false);
   const id = useId();
   const scope = useContext(PostActionScope);
   const canCopy =
@@ -222,6 +228,33 @@ export function ThreadActions({
       copied ? "success" : "error",
     );
   }
+  async function stopFollowing() {
+    if (!unfollow || !model || busy || pendingUnfollow.current || !available())
+      return;
+    closeMenu();
+    if (!online) {
+      report(text.unfollowOffline);
+      return;
+    }
+    pendingUnfollow.current = true;
+    setWorking(true);
+    try {
+      await unfollow(rootId);
+      if (!available()) return;
+      void model.confirmUnfollow(rootId);
+      report(text.unfollowed, "success");
+    } catch (error) {
+      if (!available()) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "unauthorized" || failure === "session")
+        sessionIssue(failure);
+      else if (failure === "network") void model.refreshReadState();
+      report(text.unfollowFailed);
+    } finally {
+      pendingUnfollow.current = false;
+      setWorking(false);
+    }
+  }
   async function run() {
     if (
       !model ||
@@ -308,7 +341,7 @@ export function ThreadActions({
       setWorking(false);
     }
   }
-  if (!markAction && !canCopy) {
+  if (!markAction && !canCopy && !unfollow) {
     if (menu) setMenu(false);
     return null;
   }
@@ -381,6 +414,16 @@ export function ThreadActions({
               label={scope.text.copy}
               option="copy-link"
               onClick={() => void copyLink()}
+            />
+          )}
+          {unfollow && (
+            <SidebarMenuItem
+              icon="bellOff"
+              label={text.unfollow}
+              option="unfollow"
+              destructive
+              unavailable={busy}
+              onClick={() => void stopFollowing()}
             />
           )}
         </SidebarActionMenu>

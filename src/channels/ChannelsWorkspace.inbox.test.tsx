@@ -44,6 +44,167 @@ import {
   mockPointerHit,
 } from "./workspace-thread-actions.test-utils.tsx";
 
+test.each(["Followed threads", "Unread"])(
+  "unfollowing from %s keeps the row until confirmation and moves focus to the next discussion",
+  async (tab) => {
+    const account = mount(true);
+    const source = inboxRow(account);
+    const neighbor = { ...root, message: "Another inbox discussion" };
+    const following = deferred<void>();
+    account.setThreadFollowing.mockReturnValue(following.promise);
+    account.readFollowedThreads.mockResolvedValue({
+      items: [
+        { ...inboxItem(source), unreadReplies: 1, lastReplyAt: 300 },
+        { ...inboxItem(neighbor), unreadReplies: 1, lastReplyAt: 200 },
+      ],
+      nextBefore: neighbor.id,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("tab", {
+        name: tab === "Unread" ? /^Unread/ : tab,
+      }),
+    );
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    const list = row.closest<HTMLElement>(".inbox-scroll");
+    if (!list) throw Error("Missing thread list");
+    const bounds = vi
+      .spyOn(list, "getClientRects")
+      .mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    onTestFinished(() => bounds.mockRestore());
+    const trigger = within(row.closest("li") as HTMLElement).getByRole(
+      "button",
+      { name: "Discussion actions" },
+    );
+    async function action() {
+      fireEvent.click(trigger);
+      return within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Unfollow thread" });
+    }
+
+    const command = await action();
+    expect(command.getAttribute("data-destructive")).toBe("true");
+    command.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(account.setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      { id: source.id, rootId: null },
+      false,
+      expect.any(AbortSignal),
+    );
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    const pending = await action();
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(pending);
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    handleEscape();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+    account.readFollowedThreads.mockClear();
+    const earlier = {
+      ...root,
+      id: "e".repeat(26),
+      message: "Earlier discussion",
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [
+        { ...inboxItem(neighbor), unreadReplies: 1, lastReplyAt: 200 },
+        { ...inboxItem(earlier), unreadReplies: 1, lastReplyAt: 100 },
+      ],
+      nextBefore: null,
+    });
+    await act(async () => following.resolve());
+    await waitFor(() => expect(row.isConnected).toBe(false));
+    expect(
+      await screen.findByRole("button", { name: /Earlier discussion/ }),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /Another inbox discussion/ }),
+    );
+    expect(account.readFollowedThreads.mock.calls[0]?.[0]).toMatchObject({
+      teamId: team.id,
+      unread: tab === "Unread",
+      before: undefined,
+    });
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+  },
+);
+
+test("a refused list unfollow keeps the discussion and allows another attempt", async () => {
+  const account = mount(true);
+  inboxRow(account);
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  const trigger = within(row.closest("li") as HTMLElement).getByRole("button", {
+    name: "Discussion actions",
+  });
+  async function unfollow() {
+    fireEvent.click(trigger);
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Unfollow thread" }),
+    );
+  }
+  await unfollow();
+  expect(
+    await screen.findByText("Couldn’t unfollow this thread."),
+  ).toBeTruthy();
+  expect(row.isConnected).toBe(true);
+  await unfollow();
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  expect(account.setThreadFollowing).toHaveBeenCalledTimes(2);
+});
+
+test.skipIf(isMobile)(
+  "unfollowing an open discussion from its list keeps the pane and draft",
+  async () => {
+    const account = mount(true);
+    const source = unreadInbox(account);
+    const readThread = account.readThreadPage.getMockImplementation();
+    account.readThreadPage.mockImplementation(async (...args) => {
+      const result = await readThread?.(...args);
+      if (result?.kind !== "page") throw Error("Missing thread page");
+      return { ...result, root: { ...result.root, isFollowing: true } };
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByRole("button", { name: "Follow thread", pressed: true });
+    const draft = await pane.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(draft, { target: { value: "Keep my reply draft" } });
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Unfollow thread" }),
+    );
+    await pane.findByRole("button", { name: "Follow thread", pressed: false });
+    expect(row.isConnected).toBe(false);
+    expect(pane.getByDisplayValue("Keep my reply draft")).toBe(draft);
+    expect(account.setThreadFollowing.mock.calls[0]?.[1].id).toBe(source.id);
+  },
+);
+
 test("a read-only member can open a root with no replies through its message menu", async () => {
   const account = mount(true, true, { second: true, writable: false });
   await screen.findByText("This channel is read-only.");

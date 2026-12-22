@@ -5052,6 +5052,19 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
+                async unfollow(rootId) {
+                  await connection.setThreadFollowing(
+                    team.id,
+                    { id: rootId, rootId: null },
+                    false,
+                    connection.lifetime,
+                  );
+                  if (!connection.lifetime.aborted)
+                    eventThread.current?.following?.confirmMembership(
+                      rootId,
+                      false,
+                    );
+                },
                 report: (message, options) =>
                   reportFeedback(message, {
                     ...options,
