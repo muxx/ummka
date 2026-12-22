@@ -26,6 +26,10 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
             next;
         }
+        if (-e "/tmp/index-unavailable" && $name eq "apt/dists/ummka-stable/InRelease") {
+            close $client;
+            next;
+        }
         # Apply the hold after the initial dpkg query and before the reply.
         if ($name eq "apt/dists/ummka-stable/InRelease" && unlink "/tmp/hold-on-refresh") {
             system("apt-mark", "hold", "ummka") == 0 or die;
@@ -495,6 +499,9 @@ mv /tmp/distro.list "$distro_file"
 sed -i 's|file:/srv/test/distro|http://localhost:17829/distro|' "$distro_file"
 update
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+touch /tmp/index-unavailable
+check network
+rm /tmp/index-unavailable
 # Neither signed indexes nor packages may redirect to a different host.
 cp apt/dists/ummka-stable/InRelease foreign/same-index
 touch /tmp/redirect-index
