@@ -681,6 +681,10 @@ fn check_policy(
         }
     }
 
+    check_candidate(lists, url, version)
+}
+
+fn check_candidate(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {
     // Priority 500 alone is also the default for an unrestricted archive.
     let archives = output(private_cache("/usr/bin/apt-cache", lists).arg("policy"))?;
     if !archives.lines().any(|line| {

@@ -483,6 +483,9 @@ mv /etc/apt/sources.list.d/zz-foreign.list /tmp/
 distro_file=/etc/apt/sources.list.d/distro.list
 update
 UMMKA_APT_PROBE=local probe
+mv "$distro_file" /tmp/
+UMMKA_APT_PROBE=missing-dependency probe
+mv /tmp/distro.list "$distro_file"
 sed -i 's|file:/srv/test/distro|http://localhost:17829/distro|' "$distro_file"
 update
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
@@ -498,6 +501,7 @@ test "$(grep -c '^foreign/same-' /tmp/requests)" = 0
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 2))"
 test "$(cat /usr/share/ummka/version)" = 1.0.9
 # The private refresh must reach the new package even with stale system lists.
+rm /var/lib/apt/lists/*_apt_dists_ummka-stable_*
 cp -r /fixtures/first/apt/. apt/
 update
 test "$(candidate ummka)" = 1.0.9
@@ -515,6 +519,42 @@ EOF
 UMMKA_APT_PROBE=replaced probe
 test "$(cat /usr/share/ummka/version)" = 1.0.9
 test ! -f /usr/share/ummka-apt-dep/version
+rm /etc/apt/apt.conf.d/99probe
+# An additional preferences fragment changes the candidate during transfer.
+touch /tmp/pause-transfer
+UMMKA_APT_PROBE=repinned probe &
+installer=$!
+until test -f /tmp/in-transfer; do kill -0 "$installer"; sleep 0.1; done
+printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: -1\n' > "$admin_pin"
+test "$(candidate ummka)" != 1.0.10
+rm /tmp/pause-transfer
+wait "$installer"
+rm /tmp/in-transfer "$admin_pin"
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+
+# Leave an unrelated package unpacked between the last audit and APT.
+rm /tmp/configured-unrelated
+UMMKA_APT_PROBE=late-pending probe
+test ! -e /tmp/configured-unrelated
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+dpkg --configure ummka-unrelated >/dev/null
+
+# An unrelated broken package must not add its own dependency to the upgrade.
+dpkg --force-depends -i /fixtures/ummka-broken-1.0.0.deb >/dev/null
+test -z "$(dpkg --audit)"
+echo 'APT::Get::Fix-Policy-Broken "true";' >/etc/apt/apt.conf.d/99repair
+# APT 2 can plan a repair here. Other versions already refuse the upgrade.
+if apt-get -s install --only-upgrade ummka:amd64 >/tmp/repair 2>&1; then
+    grep -q '^Inst ummka-suggested ' /tmp/repair
+else
+    grep -qi 'unmet dependencies' /tmp/repair
+fi
+UMMKA_APT_PROBE=broken probe
+test ! -e /usr/share/ummka-suggested/version
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+rm /etc/apt/apt.conf.d/99repair
+dpkg --purge ummka-broken >/dev/null
+
 # Record the real dpkg input and make the shared cache contain same-size junk.
 cat >/etc/apt/apt.conf.d/99probe <<'EOF'
 APT::Install-Suggests "true";

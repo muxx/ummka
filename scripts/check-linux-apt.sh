@@ -80,6 +80,7 @@ package() {
         echo 'Description: Offline APT test'
         if [[ $version == 9.0.0 ]]; then echo 'Phased-Update-Percentage: 0'; fi
         if [[ $version == 1.0.10 ]]; then echo 'Depends: ummka-apt-dep'; fi
+        if [[ $name == ummka-broken ]]; then echo 'Depends: ummka-suggested'; fi
         if [[ $name == ummka-apt-dep ]]; then
             echo 'Section: ummka-test'
             echo 'Recommends: ummka-recommended'
@@ -99,6 +100,7 @@ package ummka-apt-dep 1.0.0
 package ummka-apt-foreign 1.0.0
 package ummka-recommended 1.0.0
 package ummka-suggested 1.0.0
+package ummka-broken 1.0.0
 package ummka-unrelated 1.0.0
 package ummka-unrelated 1.0.1
 package ummka 9.0.0
@@ -119,7 +121,7 @@ for f in "$fixtures/first/apt/dists/ummka-stable/main/binary-amd64/by-hash/SHA25
     cmp "$f" "$fixtures/second/apt/dists/ummka-stable/main/binary-amd64/by-hash/SHA256/${f##*/}"
 done
 mkdir "$fixtures/distro" "$fixtures/foreign"
-cp "$work/ummka-unrelated-1.0.0.deb" "$fixtures/"
+cp "$work/ummka-unrelated-1.0.0.deb" "$work/ummka-broken-1.0.0.deb" "$fixtures/"
 cp "$work/ummka-unrelated-1.0.1.deb" "$work"/ummka-{recommended,suggested}-1.0.0.deb "$fixtures/distro/"
 cp "$new" "$fixtures/foreign/same-version.deb"
 cp "$work/ummka-apt-dep-1.0.0.deb" "$work/ummka-9.0.0.deb" "$fixtures/distro/"

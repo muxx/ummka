@@ -162,7 +162,6 @@ fn reads_the_specific_apt_error_after_verbose_output_and_before_the_summary() {
 #[test]
 fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
     let cmd = transaction(
-        "1.2.3",
         "repo.example.org",
         Path::new("/var/tmp/private cache"),
         "--no-download",
@@ -178,6 +177,8 @@ fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
         "--no-allow-unauthenticated",
         "APT::Get::Force-Yes=false",
         "APT::Get::ReInstall=false",
+        "APT::Get::Fix-Policy-Broken=false",
+        "APT::Get::Fix-Broken=false",
         "Dir::Cache::archives=/var/tmp/private cache",
         "Acquire::https::repo.example.org::AllowRedirect=false",
         CHECK_ARCHIVE,
@@ -189,7 +190,7 @@ fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
         "install",
         "--only-upgrade",
         "--",
-        "ummka:amd64=1.2.3"
+        "ummka:amd64"
     ]));
     for request in [
         "",
@@ -197,7 +198,10 @@ fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
         "1.2.3 digest",
         "../bad\n",
     ] {
-        assert_eq!(update(request.as_bytes(), ""), Err(Failure::InvalidPackage));
+        assert_eq!(
+            update(request.as_bytes(), "", |_| {}),
+            Err(Failure::InvalidPackage)
+        );
     }
 }
 
@@ -248,21 +252,34 @@ fn inside_offline_container() {
         fs::copy(PIN, &replacement).unwrap();
         fs::rename(replacement, PIN).unwrap();
     }
+    let run = || {
+        update(request.as_bytes(), key.trim(), |stage| {
+            if stage == "installing" && mode == "late-pending" {
+                assert!(
+                    system_command("/usr/bin/dpkg")
+                        .args(["--unpack", "/fixtures/ummka-unrelated-1.0.0.deb"])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+        })
+    };
     if mode == "redirect-deb" {
-        assert!(update(request.as_bytes(), key.trim()).is_err());
+        assert!(run().is_err());
         return;
     }
     let expected = match mode.as_str() {
-        "pending" => Err(Failure::Interrupted),
+        "pending" | "late-pending" => Err(Failure::Interrupted),
         "wrong-key" => Err(Failure::InvalidSignature),
-        "foreign" | "other-cache" => Err(Failure::Conflict),
+        "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
-        "local" => Err(Failure::Dependencies),
+        "local" | "missing-dependency" | "broken" => Err(Failure::Dependencies),
         "changed" | "setup-changed" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
         "external" | "install" => Ok(()),
         _ => panic!("unexpected mode"),
     };
-    assert_eq!(update(request.as_bytes(), key.trim()), expected);
+    assert_eq!(run(), expected);
 }

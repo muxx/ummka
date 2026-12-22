@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         Some("--apt") if root && args.next().is_none() => repository::install::update(
             io::stdin().lock(),
             &ummka_install_deb::signature::release_key(),
+            |stage| println!("{stage}"),
         )
         .map(|()| None),
         _ => return ExitCode::FAILURE,

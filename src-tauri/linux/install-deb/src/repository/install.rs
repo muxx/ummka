@@ -71,7 +71,7 @@ fn lock_archives() -> Result<File, Failure> {
     Ok(file)
 }
 
-fn transaction(version: &str, host: &str, cache: &Path, mode: &str) -> Command {
+fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
     let mut command = private_cache("/usr/bin/apt-get", &cache.join("lists"));
     command.arg("-c").arg(cache.join("dependencies.conf"));
     command.args([
@@ -87,6 +87,10 @@ fn transaction(version: &str, host: &str, cache: &Path, mode: &str) -> Command {
         "-o",
         "APT::Get::ReInstall=false",
         "-o",
+        "APT::Get::Fix-Policy-Broken=false",
+        "-o",
+        "APT::Get::Fix-Broken=false",
+        "-o",
         "Acquire::Retries=0",
         "-o",
         "DPkg::Use-Pty=0",
@@ -100,7 +104,9 @@ fn transaction(version: &str, host: &str, cache: &Path, mode: &str) -> Command {
         command.args(["-o", CHECK_ARCHIVE]);
     }
     command.args([mode, "install", "--only-upgrade", "--"]);
-    command.arg(format!("ummka:amd64={version}"));
+    // Let APT select the candidate under its own policy for each pass.
+    // The URI and dpkg hook still require the exact verified archive.
+    command.arg("ummka:amd64");
     command
 }
 
@@ -165,12 +171,20 @@ fn check_package(path: &Path, version: &str) -> Result<(), Failure> {
 // selected path and its target. Keep all paths out of the shell program.
 const CHECK_ARCHIVE: &str = concat!(
     "DPkg::Pre-Install-Pkgs::=",
+    // APT now owns the frontend lock. A direct dpkg operation could have
+    // left pending packages while we waited for that lock.
+    r#"pending=$(/usr/bin/dpkg --audit) && test -z "$pending" || "#,
+    r#"{ echo 'Ummka: pending packages' >&2; exit 1; }; "#,
     r#"test "$UMMKA_ARCHIVE" -ef "$UMMKA_DEB" && "#,
     r#"/usr/bin/grep -Fx -- "$UMMKA_ARCHIVE" >/dev/null || "#,
     r#"{ echo 'Ummka: unexpected DEB' >&2; exit 1; }"#,
 );
 
-pub(crate) fn update(input: impl BufRead, key: &str) -> Result<(), Failure> {
+pub(crate) fn update(
+    input: impl BufRead,
+    key: &str,
+    progress: impl Fn(&str),
+) -> Result<(), Failure> {
     let mut request = String::new();
     // At most 64 version bytes, 64 digest digits and 192 file stamp digits.
     input.take(324).read_line(&mut request)?;
@@ -195,7 +209,7 @@ pub(crate) fn update(input: impl BufRead, key: &str) -> Result<(), Failure> {
         .mode(0o600)
         .open("/run/ummka-apt.lock")?;
     lock.try_lock().map_err(|_| Failure::Busy)?;
-    println!("checking");
+    progress("checking");
     if installed()? >= next {
         return Ok(());
     }
@@ -223,8 +237,12 @@ pub(crate) fn update(input: impl BufRead, key: &str) -> Result<(), Failure> {
         cache.join("dependencies.conf"),
         "#clear APT::Install-Recommends-Sections;\n",
     )?;
-    let command = |mode| transaction(&offered.version, &host, cache, mode);
-    let plan = output(&mut command("--print-uris"))?;
+    let command = |mode| transaction(&host, cache, mode);
+    let plan = command("--print-uris").output()?;
+    if !plan.status.success() {
+        return Err(read_apt_errors(plan.stderr.as_slice())?);
+    }
+    let plan = String::from_utf8(plan.stdout).map_err(|_| Failure::InvalidPackage)?;
     // APT's file: method can leave a dependency outside the transaction cache.
     if plan
         .lines()
@@ -243,7 +261,7 @@ pub(crate) fn update(input: impl BufRead, key: &str) -> Result<(), Failure> {
         return Ok(());
     }
     unchanged()?;
-    println!("downloading");
+    progress("downloading");
     run_apt(command("--download-only"))?;
     if installed()? >= next {
         return Ok(());
@@ -252,13 +270,14 @@ pub(crate) fn update(input: impl BufRead, key: &str) -> Result<(), Failure> {
     let archive = cache.join(format!("ummka_{next}_amd64.deb"));
     // Reuse the verified inode and the already acquired dependencies. Refuse a
     // different archive or a second transfer even if the source order changed.
+    check_candidate(&cache.join("lists"), &url, &offered.version)?;
     let mut apply = command("--no-download");
     apply.env("UMMKA_DEB", &path).env("UMMKA_ARCHIVE", &archive);
     require_clean_dpkg()?;
     unchanged()?;
-    println!("installing");
+    progress("installing");
     run_apt(apply)?;
-    println!("verifying");
+    progress("verifying");
     if installed().is_ok_and(|v| v >= next) {
         Ok(())
     } else {
@@ -315,6 +334,9 @@ fn apt_reason(line: &str) -> Failure {
         || line.contains("don't have enough free space")
     {
         return Failure::Space;
+    }
+    if line.trim_end() == "Ummka: pending packages" {
+        return Failure::Interrupted;
     }
     if line.trim_end() == "Ummka: unexpected DEB" {
         return Failure::InvalidPackage;
