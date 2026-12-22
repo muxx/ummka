@@ -397,6 +397,15 @@ test.each(["retry", "offline check", "new offer"])(
   },
 );
 
+function updateSurfaces(language: "en" | "ru", settings: boolean) {
+  return (
+    <AppUpdates language={language}>
+      <UpdateNotice />
+      {settings && <UpdateSettings language={language} />}
+    </AppUpdates>
+  );
+}
+
 const version = "1.2.3";
 const apt = { source: "apt", id: "apt-1" };
 const github = { source: "github", id: "github-1" };
@@ -434,13 +443,7 @@ test.each(["ru", "en"] as const)(
         };
       if (cmd === "install_app_update") installed = version;
     });
-    const view = (settings: boolean) => (
-      <AppUpdates language={language}>
-        <UpdateNotice />
-        {settings && <UpdateSettings language={language} />}
-      </AppUpdates>
-    );
-    const { rerender } = render(view(false));
+    const { rerender } = render(updateSurfaces(language, false));
     const action = await screen.findByRole("button", { name: update });
     expect(screen.getByText(/1.2.3.* · APT/)).toBeTruthy();
     expect(fireEvent.keyDown(action, { key: "Enter", repeat: true })).toBe(
@@ -449,7 +452,7 @@ test.each(["ru", "en"] as const)(
     await click(
       ru ? "Скрыть до следующей проверки" : "Hide until the next check",
     );
-    rerender(view(true));
+    rerender(updateSurfaces(language, true));
     await click(ru ? "Проверить сейчас" : "Check now");
     await click(update);
     await screen.findByRole("button", {
@@ -536,18 +539,12 @@ test("hiding the card survives a replacement during installation from Settings",
       throw "deb-changed";
     }
   });
-  const view = (settings: boolean) => (
-    <AppUpdates language="ru">
-      <UpdateNotice />
-      {settings && <UpdateSettings language="ru" />}
-    </AppUpdates>
-  );
-  const { rerender } = render(view(false));
+  const { rerender } = render(updateSurfaces("ru", false));
   await click("Скрыть до следующей проверки");
-  rerender(view(true));
+  rerender(updateSurfaces("ru", true));
   await click("Обновить");
   await screen.findByText("Доступна Ummka 1.2.3 · GitHub");
-  rerender(view(false));
+  rerender(updateSurfaces("ru", false));
   expect(screen.queryByText("Скачать")).toBeNull();
   expect(calls("download_app_update")).toHaveLength(0);
 });
@@ -609,16 +606,10 @@ test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
         throw "deb-changed";
       }
     });
-    const view = (settings: boolean) => (
-      <AppUpdates language="en">
-        <UpdateNotice />
-        {settings && <UpdateSettings language="en" />}
-      </AppUpdates>
-    );
-    const { rerender } = render(view(false));
+    const { rerender } = render(updateSurfaces("en", false));
     await click("Update");
     for (const settings of [false, true]) {
-      if (settings) rerender(view(true));
+      if (settings) rerender(updateSurfaces("en", true));
       const link = await screen.findByRole("link", { name: label });
       expect(link.parentElement?.textContent).toContain(
         setup
@@ -664,13 +655,7 @@ test.each(["current", "offline"])(
         throw "deb-changed";
       }
     });
-    const view = (settings: boolean) => (
-      <AppUpdates language="en">
-        <UpdateNotice />
-        {settings && <UpdateSettings language="en" />}
-      </AppUpdates>
-    );
-    const { rerender } = render(view(true));
+    const { rerender } = render(updateSurfaces("en", true));
     const button = await screen.findByRole("button", { name: "Update" });
     button.focus();
     fireEvent.click(button);
@@ -685,7 +670,7 @@ test.each(["current", "offline"])(
     expect(fireEvent.keyDown(check, { key: "Enter", repeat: true })).toBe(
       false,
     );
-    rerender(view(false));
+    rerender(updateSurfaces("en", false));
     await screen.findByText(message);
     expect(calls("check_app_update")).toHaveLength(2);
   },
@@ -809,6 +794,54 @@ test.each([false, true])(
       expect(calls("install_app_update")).toHaveLength(0);
       await click("Обновить");
       expect(calls("install_app_update")).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test.each([true, false])(
+  "a daily result removing the open guide returns to the workspace (opener present %s)",
+  async (present) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update" && calls(cmd).length === 1)
+        throw "deb-permissions";
+      return null;
+    });
+    const view = (editor: boolean) => (
+      <AppUpdates language="en">
+        <section>
+          <button type="button" data-window-focus-target>
+            Profile
+          </button>
+          {editor && <input aria-label="Editor" />}
+          <UpdateNotice />
+        </section>
+      </AppUpdates>
+    );
+    const { rerender } = render(view(true));
+    const link = await screen.findByRole("link");
+    screen.getByRole("textbox").focus();
+    link.focus();
+    const dialog = document.getElementById(
+      link.getAttribute("href")?.slice(1) ?? "",
+    ) as HTMLDialogElement;
+    dialog.open = true;
+    dialog.close = () => {
+      dialog.open = false;
+    };
+    dialog.querySelector("button")?.focus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    if (!present) rerender(view(false));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+    try {
+      await act(async () => {
+        fireEvent(document, new Event("visibilitychange"));
+      });
+      expect(link.isConnected).toBe(false);
+      expect(document.activeElement).toBe(
+        present ? screen.getByRole("textbox") : screen.getByText("Profile"),
+      );
     } finally {
       clock.mockRestore();
     }

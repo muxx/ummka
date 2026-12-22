@@ -486,8 +486,22 @@ export function UpdateNotice({
     return () => {
       const previous = previousFocus.current;
       previousFocus.current = null;
-      if (!strip.contains(document.activeElement)) return;
-      returnWindowFocus(previous, strip.parentElement);
+      const frame = strip.parentElement;
+      const active = document.activeElement;
+      if (strip.contains(active)) return returnWindowFocus(previous, frame);
+      // React can remove Hide before the portaled guide closes. The modal
+      // still makes the workspace inert until its cleanup runs.
+      const guide = active?.closest("dialog.update-help");
+      if (
+        guide &&
+        strip.querySelector(".update-guide")?.getAttribute("href") ===
+          `#${guide.id}`
+      ) {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body && frame?.isConnected)
+            returnWindowFocus(previous, frame);
+        });
+      }
     };
   }, []);
   const close = useRef<HTMLButtonElement>(null);
@@ -502,6 +516,8 @@ export function UpdateNotice({
       style={covered ? { visibility: "hidden" } : undefined}
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
+        // The help dialog is a portal. Focus returning from it still belongs to this card.
+        if (from instanceof Element && from.closest(".update-help")) return;
         if (
           from instanceof HTMLElement &&
           from !== document.body &&
