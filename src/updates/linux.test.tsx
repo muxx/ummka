@@ -847,3 +847,27 @@ test.each([true, false])(
     }
   },
 );
+
+test("Space held on Check now cannot restart an external DEB upgrade", async () => {
+  let installed: string | null = null;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") throw "deb-permissions";
+    if (cmd === "installed_app_update") return installed;
+  });
+  mount();
+  const check = await screen.findByRole("button", { name: "Проверить сейчас" });
+  check.focus();
+  fireEvent.keyDown(check, { key: " " });
+  installed = version;
+  fireEvent.focus(window);
+  const restart = await screen.findByText("Перезапустить");
+  expect(check.isConnected).toBe(false);
+  fireEvent.keyUp(document.activeElement ?? document.body, { key: " " });
+  expect(calls("restart_app_update")).toHaveLength(0);
+  fireEvent.click(restart);
+  await waitFor(() =>
+    expect(calls("restart_app_update")).toEqual([
+      ["restart_app_update", { version }],
+    ]),
+  );
+});

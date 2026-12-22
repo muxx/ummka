@@ -1073,11 +1073,12 @@ function UpdateProvider({
         settingsNotice,
         settingsRef: setSettingsSection,
         deb: debMode,
-        actionKey: deb
+        actionKey: debMode
           ? JSON.stringify([
               replacement,
-              deb.source,
-              deb.id,
+              phase === "downloading" ? "offer" : phase,
+              deb?.source,
+              deb?.id,
               versionOffered,
               restartVersion,
             ])
