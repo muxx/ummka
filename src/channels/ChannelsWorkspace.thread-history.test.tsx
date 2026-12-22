@@ -2656,26 +2656,35 @@ test("an earlier fragment with its own local continuation preserves the root and
   await settle("down");
   expect(gap.isConnected).toBe(false);
 });
-test("a native focus reveal in the root wins over the linked reply while paging", async () => {
-  const { feed, row, start, settle } = await openLinkedReply({
-    largePage: true,
-  });
-  setTimelineScrollTop(feed, 80);
-  await act(async () => {
-    await new Promise(requestAnimationFrame);
-  });
-  await settle("down");
-  const button = start.querySelector("button");
-  if (!button) throw Error("Missing root control");
-  fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
-  act(() => button.focus());
-  feed.scrollTop = 0;
-  fireEvent.scroll(feed);
-  expect(feed.scrollTop).toBe(0);
-  await settle("up");
-  expect(document.activeElement).toBe(button);
-  expect(feed.scrollTop).toBe(0);
-});
+test.each(["root", "retry"])(
+  "a native focus reveal in the %s wins over the linked reply while paging",
+  async (owner) => {
+    const { feed, row, start, settle, failOlder } = await openLinkedReply({
+      largePage: true,
+    });
+    setTimelineScrollTop(feed, 80);
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
+    if (owner === "root") await settle("down");
+    else await failOlder();
+    const button =
+      owner === "root"
+        ? start.querySelector("button")
+        : await within(feed).findByRole("button", {
+            name: /load earlier replies.*Try again/i,
+          });
+    if (!button) throw Error("Missing root control");
+    fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
+    act(() => button.focus());
+    feed.scrollTop = 0;
+    fireEvent.scroll(feed);
+    expect(feed.scrollTop).toBe(0);
+    await settle(owner === "root" ? "up" : "down");
+    expect(document.activeElement).toBe(button);
+    expect(feed.scrollTop).toBe(0);
+  },
+);
 
 test.each(["focused", "blurred"])(
   "a live append preserves the linked reply after both pages settle (%s)",

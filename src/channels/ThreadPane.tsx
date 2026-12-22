@@ -2259,6 +2259,19 @@ function atThreadEnd(pane: HTMLElement) {
   );
 }
 
+// Only the linked article (including its controls) receives automatic focus.
+// Let the browser reveal other posts and history controls during paging.
+function focusOutsideReply(
+  pane: HTMLElement,
+  focus: Element | null,
+  id: string,
+) {
+  if (!focus || focus === pane || !pane.contains(focus)) return null;
+  return focus.closest<HTMLElement>("[data-post-id]")?.dataset.postId === id
+    ? null
+    : focus;
+}
+
 class ThreadFeed extends Component<FeedProps, JumpState> {
   state: JumpState = { jump: "idle" };
 
@@ -2643,16 +2656,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
 
   private holdsOpeningPlace(state = this.props.state) {
     const pane = this.pane.current;
-    if (!pane || !this.awaitingContext(state)) return false;
-    // The browser can reveal another article after keyboard navigation
-    // before React takes its next snapshot. Respect that focus change.
-    const focused =
-      pane.ownerDocument.activeElement?.closest<HTMLElement>("[data-post-id]");
-    if (
-      focused &&
-      pane.contains(focused) &&
-      focused.dataset.postId !== this.openingLink
-    )
+    const id = this.openingLink;
+    if (!pane || !id || !this.awaitingContext(state)) return false;
+    if (focusOutsideReply(pane, pane.ownerDocument.activeElement, id))
       return false;
     return (
       !this.scrollInput.touching &&
@@ -2718,15 +2724,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         : focused;
     let openingAnchor: FeedSnapshot["openingAnchor"];
     if (opening) {
-      // The linked article receives focus automatically on entry.
-      const explicitFocus =
-        focusOwner &&
-        focusOwner !== pane &&
-        pane.contains(focusOwner) &&
-        focusOwner.closest<HTMLElement>("[data-post-id]")?.dataset.postId !==
-          focusedId;
+      const explicitFocus = focusOutsideReply(pane, focusOwner, focusedId);
       const row = explicitFocus
-        ? focusOwner.closest<HTMLElement>("[data-post-id]")
+        ? explicitFocus.closest<HTMLElement>("[data-post-id]")
         : !followsReply
           ? this.postRow(pane, focusedId)
           : null;
