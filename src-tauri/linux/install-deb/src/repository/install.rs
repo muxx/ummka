@@ -1,0 +1,374 @@
+//! Recheck the selected release and install it from a private APT cache.
+use super::*;
+use std::{
+    fs::File,
+    io::{BufRead, Read},
+    os::unix::fs::{OpenOptionsExt, symlink},
+    path::PathBuf,
+};
+use ummka_install_deb::signature::verify;
+
+fn setup_stamp() -> Option<String> {
+    let files = [SOURCE, KEY, PIN];
+    let mut stamp = String::new();
+    for file in files {
+        let m = std::fs::symlink_metadata(file).ok()?;
+        if !m.is_file() {
+            return None;
+        }
+        stamp.push_str(&format!(
+            "{:016x}{:016x}{:016x}{:016x}",
+            m.dev(),
+            m.ino(),
+            m.ctime(),
+            m.ctime_nsec()
+        ));
+    }
+    Some(stamp)
+}
+
+fn require_clean_dpkg() -> Result<(), Failure> {
+    if !output(system_command("/usr/bin/dpkg").arg("--audit"))?.is_empty() {
+        return Err(Failure::Interrupted);
+    }
+    Ok(())
+}
+
+fn lock_archives() -> Result<File, Failure> {
+    use rustix::fs::{FlockOperation, OFlags, fcntl_lock};
+    // A separate archive path for a package manager would bypass our lock.
+    let config = output(system_command("/usr/bin/apt-config").args([
+        "shell",
+        "ARCHIVES",
+        "Dir::Cache::archives/d",
+        "OVERRIDE",
+        "Binary::apt::Dir::Cache",
+        "OVERRIDE",
+        "Binary::apt::Dir::Cache::archives",
+        "OVERRIDE",
+        "Binary::apt-get::Dir::Cache",
+        "OVERRIDE",
+        "Binary::apt-get::Dir::Cache::archives",
+    ]))?;
+    let dir = config
+        .strip_prefix("ARCHIVES='")
+        .and_then(|v| v.strip_suffix("'\n"))
+        .filter(|v| v.starts_with('/') && !v.contains(['\n', '\'']))
+        .ok_or(Failure::Conflict)?;
+    // A minimal Debian system can have an empty /var/cache/apt.
+    fs::create_dir_all(dir)?;
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o640)
+        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .open(Path::new(dir).join("lock"))?;
+    fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|e| match e {
+        rustix::io::Errno::ACCESS | rustix::io::Errno::AGAIN => Failure::Busy,
+        _ => Failure::Apt,
+    })?;
+    Ok(file)
+}
+
+fn transaction(version: &str, host: &str, cache: &Path, mode: &str) -> Command {
+    let mut command = private_cache("/usr/bin/apt-get", &cache.join("lists"));
+    command.arg("-c").arg(cache.join("dependencies.conf"));
+    command.args([
+        "-y",
+        "--no-remove",
+        "--no-install-recommends",
+        "--no-install-suggests",
+        "--no-allow-downgrades",
+        "--no-allow-change-held-packages",
+        "--no-allow-unauthenticated",
+        "-o",
+        "APT::Get::Force-Yes=false",
+        "-o",
+        "APT::Get::ReInstall=false",
+        "-o",
+        "Acquire::Retries=0",
+        "-o",
+        "DPkg::Use-Pty=0",
+        "-o",
+        "DPkg::Lock::Timeout=10",
+        "-o",
+        &format!("Dir::Cache::archives={}", cache.display()),
+    ]);
+    no_redirects(&mut command, host);
+    if mode == "--no-download" {
+        command.args(["-o", CHECK_ARCHIVE]);
+    }
+    command.args([mode, "install", "--only-upgrade", "--"]);
+    command.arg(format!("ummka:amd64={version}"));
+    command
+}
+
+fn protect(
+    package: &Package,
+    cache: &Path,
+    key: &str,
+) -> Result<(tempfile::TempDir, PathBuf), Failure> {
+    let version = &package.offer.version;
+    let archive = cache.join(format!("ummka_{version}_amd64.deb"));
+    let metadata = fs::symlink_metadata(&archive)?;
+    if !metadata.is_file()
+        || metadata.uid() != 0
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o022 != 0
+        || metadata.len() > MAX_DEB
+    {
+        return Err(Failure::InvalidPackage);
+    }
+    let private = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in("/var/tmp")?;
+    let path = private.path().join("ummka.deb");
+    fs::rename(&archive, &path)?;
+    fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+    let digest = output(system_command("/usr/bin/sha256sum").arg(&path))?;
+    if digest.split_whitespace().next() != Some(&package.offer.sha256) {
+        return Err(Failure::InvalidSignature);
+    }
+    verify(&mut File::open(&path)?, key, &package.signature, version)?;
+    check_package(&path, version)?;
+    symlink(&path, &archive)?;
+    Ok((private, path))
+}
+
+fn match_offer(actual: &Offer, offered: &Offer) -> Result<(), Failure> {
+    if actual.version != offered.version {
+        return Err(Failure::Changed);
+    }
+    if actual.sha256 != offered.sha256 {
+        return Err(Failure::InvalidPackage);
+    }
+    Ok(())
+}
+
+fn check_package(path: &Path, version: &str) -> Result<(), Failure> {
+    let output = system_command("/usr/bin/dpkg-deb")
+        .arg("-f")
+        .arg(path)
+        .args(["Package", "Version", "Architecture"])
+        .output()?;
+    if !output.status.success()
+        || output.stdout
+            != format!("Package: ummka\nVersion: {version}\nArchitecture: amd64\n").as_bytes()
+    {
+        return Err(Failure::InvalidPackage);
+    }
+    Ok(())
+}
+
+// APT passes one filename per line before it invokes dpkg. Check both the
+// selected path and its target. Keep all paths out of the shell program.
+const CHECK_ARCHIVE: &str = concat!(
+    "DPkg::Pre-Install-Pkgs::=",
+    r#"test "$UMMKA_ARCHIVE" -ef "$UMMKA_DEB" && "#,
+    r#"/usr/bin/grep -Fx -- "$UMMKA_ARCHIVE" >/dev/null || "#,
+    r#"{ echo 'Ummka: unexpected DEB' >&2; exit 1; }"#,
+);
+
+pub(crate) fn update(input: impl BufRead, key: &str) -> Result<(), Failure> {
+    let mut request = String::new();
+    // At most 64 version bytes, 64 digest digits and 192 file stamp digits.
+    input.take(324).read_line(&mut request)?;
+    let (record, stamp) = request
+        .strip_suffix('\n')
+        .and_then(|line| line.rsplit_once(' '))
+        .ok_or(Failure::InvalidPackage)?;
+    let offered = Offer::parse(record)?;
+    let unchanged = || {
+        if setup_stamp().as_deref() == Some(stamp) {
+            Ok(())
+        } else {
+            Err(Failure::Changed)
+        }
+    };
+    let next = Version::parse(&offered.version).map_err(|_| Failure::InvalidPackage)?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open("/run/ummka-apt.lock")?;
+    lock.try_lock().map_err(|_| Failure::Busy)?;
+    println!("checking");
+    if installed()? >= next {
+        return Ok(());
+    }
+    unchanged()?;
+    require_clean_dpkg()?;
+    let _archives = lock_archives()?;
+    // _apt must traverse this directory. No other user can create entries.
+    let private = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o711))
+        .tempdir_in("/var/tmp")?;
+    let cache = private.path();
+    fs::set_permissions(cache, Permissions::from_mode(0o711))?;
+    let (url, host) = source()?;
+    let package = refresh(cache, &url, &host)?;
+    let Some(package) = package else {
+        return if installed()? >= next {
+            Ok(())
+        } else {
+            Err(Failure::Changed)
+        };
+    };
+    match_offer(&package.offer, &offered)?;
+    unchanged()?;
+    fs::write(
+        cache.join("dependencies.conf"),
+        "#clear APT::Install-Recommends-Sections;\n",
+    )?;
+    let command = |mode| transaction(&offered.version, &host, cache, mode);
+    let plan = output(&mut command("--print-uris"))?;
+    // APT's file: method can leave a dependency outside the transaction cache.
+    if plan
+        .lines()
+        .any(|line| line.starts_with("'file:") || line.starts_with("'cdrom:"))
+    {
+        return Err(Failure::Dependencies);
+    }
+    let uri = format!("'{url}/pool/main/ummka_{next}_amd64.deb'");
+    if !plan
+        .lines()
+        .any(|l| l.split_whitespace().next() == Some(&uri))
+    {
+        return Err(Failure::InvalidPackage);
+    }
+    if installed()? >= next {
+        return Ok(());
+    }
+    unchanged()?;
+    println!("downloading");
+    run_apt(command("--download-only"))?;
+    if installed()? >= next {
+        return Ok(());
+    }
+    let (_private, path) = protect(&package, cache, key)?;
+    let archive = cache.join(format!("ummka_{next}_amd64.deb"));
+    // Reuse the verified inode and the already acquired dependencies. Refuse a
+    // different archive or a second transfer even if the source order changed.
+    let mut apply = command("--no-download");
+    apply.env("UMMKA_DEB", &path).env("UMMKA_ARCHIVE", &archive);
+    require_clean_dpkg()?;
+    unchanged()?;
+    println!("installing");
+    run_apt(apply)?;
+    println!("verifying");
+    if installed().is_ok_and(|v| v >= next) {
+        Ok(())
+    } else {
+        Err(Failure::Unknown)
+    }
+}
+
+fn run_apt(mut command: Command) -> Result<(), Failure> {
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let reason = read_apt_errors(io::BufReader::new(
+        child.stderr.take().expect("piped stderr"),
+    ));
+    if child.wait()?.success() {
+        Ok(())
+    } else {
+        Err(reason?)
+    }
+}
+
+// Drain stderr without printing URLs or package output.
+fn read_apt_errors(mut stderr: impl BufRead) -> io::Result<Failure> {
+    let mut line = Vec::new();
+    let mut reason = Failure::Apt;
+    loop {
+        line.clear();
+        if stderr.by_ref().take(8192).read_until(b'\n', &mut line)? == 0 {
+            return Ok(reason);
+        }
+        if !line.ends_with(b"\n") {
+            stderr.skip_until(b'\n')?;
+        }
+        let next = apt_reason(&String::from_utf8_lossy(&line));
+        // APT often ends with a generic summary of an earlier, specific error.
+        if reason == Failure::Apt || matches!(next, Failure::Space | Failure::InvalidSignature) {
+            reason = next;
+        }
+    }
+}
+
+fn apt_reason(line: &str) -> Failure {
+    if line.contains("Hash Sum mismatch")
+        || line.contains("not signed")
+        || line.contains("is expired")
+        || line.contains("signatures couldn't be verified")
+        || line.contains("signature verification failed")
+    {
+        return Failure::InvalidSignature;
+    }
+    if line.contains("No space left on device")
+        || line.contains("not enough free space")
+        || line.contains("don't have enough free space")
+    {
+        return Failure::Space;
+    }
+    if line.trim_end() == "Ummka: unexpected DEB" {
+        return Failure::InvalidPackage;
+    }
+    let Some(error) = line.strip_prefix("E: ") else {
+        return Failure::Apt;
+    };
+    if error.contains("Permission denied") {
+        Failure::Permission
+    } else if error.starts_with("Could not get lock ")
+        || error.starts_with("Unable to acquire the dpkg frontend lock ")
+    {
+        Failure::Busy
+    } else if error.starts_with("dpkg was interrupted") {
+        Failure::Interrupted
+    } else if error.starts_with("Sub-process /usr/bin/dpkg returned an error code") {
+        Failure::Dpkg
+    } else if error.starts_with("Unmet dependencies")
+        || error.contains("unmet dependencies")
+        || error.contains("held broken packages")
+        || error.starts_with("Unable to satisfy dependencies")
+    {
+        Failure::Dependencies
+    } else if error.contains("downgraded") || error.contains("remove is disabled") {
+        Failure::Conflict
+    } else if let Some(fetch) = error.strip_prefix("Failed to fetch ") {
+        // The first field is the URL. A failed download can also be a bad hash,
+        // a server-side error or a stale package index.
+        let detail = fetch.split_once(' ').map_or("", |(_, s)| s.trim_start());
+        if detail.starts_with("404 ") {
+            Failure::Missing
+        } else if ["500 ", "502 ", "503 ", "504 "]
+            .iter()
+            .any(|s| detail.starts_with(s))
+            || [
+                "Could not resolve",
+                "Temporary failure resolving",
+                "Could not connect",
+                "Unable to connect",
+                "Connection timed out",
+                "Connection failed",
+                "Network is unreachable",
+            ]
+            .iter()
+            .any(|message| detail.starts_with(message))
+        {
+            Failure::Network
+        } else {
+            Failure::Apt
+        }
+    } else {
+        Failure::Apt
+    }
+}
+
+#[cfg(test)]
+mod tests;

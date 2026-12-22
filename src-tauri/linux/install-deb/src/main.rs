@@ -1,4 +1,4 @@
-//! Query the installed DEB and the signed Ummka index without system privileges.
+//! Check as a user. Only a system-authorized invocation may install.
 mod repository;
 
 use std::{
@@ -13,17 +13,25 @@ use ummka_install_deb::Failure;
 const MAX_DEB: u64 = 512 * 1024 * 1024;
 
 fn main() -> ExitCode {
-    if !std::env::args_os().skip(1).eq(["--check"]) || rustix::process::geteuid().is_root() {
-        return ExitCode::FAILURE;
-    }
-    match repository::check() {
+    let mut args = std::env::args_os().skip(1);
+    let root = rustix::process::geteuid().is_root();
+    let result = match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("--check") if !root && args.next().is_none() => repository::check(),
+        Some("--apt") if root && args.next().is_none() => repository::install::update(
+            io::stdin().lock(),
+            &ummka_install_deb::signature::release_key(),
+        )
+        .map(|()| None),
+        _ => return ExitCode::FAILURE,
+    };
+    match result {
         Ok(Some(offer)) => {
             println!("{} {}", offer.version, offer.sha256);
             ExitCode::SUCCESS
         }
         Ok(None) => ExitCode::SUCCESS,
         Err(reason) => {
-            eprintln!("Ummka APT check failed: {reason:?}");
+            eprintln!("Ummka APT operation failed: {reason:?}");
             ExitCode::from(reason as u8)
         }
     }
