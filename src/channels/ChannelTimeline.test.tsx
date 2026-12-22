@@ -3533,6 +3533,8 @@ test.each(["delivered", "pending", "none"] as const)(
 test.each([
   ["linked", 1, 308],
   ["reflow", 2, 154],
+  ["focus earlier", 2, 358],
+  ["own control", 2, 154],
   ["resize", 2, 358],
   ["overlay", 2, 358],
   ["pending", 2, 358],
@@ -3575,7 +3577,8 @@ test.each([
     vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 500, 400),
     );
-    let rowTop = mode === "reflow" ? 600 : 908;
+    const reflow = mode === "reflow" || mode === "own control";
+    let rowTop = reflow ? 600 : 908;
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, rowTop - top, 500, 92),
     );
@@ -3585,15 +3588,33 @@ test.each([
     await act(async () => {
       await new Promise(requestAnimationFrame);
     });
-    expect(row.getBoundingClientRect().top).toBe(mode === "reflow" ? 154 : 308);
+    expect(row.getBoundingClientRect().top).toBe(reflow ? 154 : 308);
     if (mode === "overlay")
       fireEvent.pointerDown(pane, {
         pointerType: "mouse",
         button: 0,
         clientX: 495,
       });
-    if (mode === "reflow") rowTop += 30;
-    else if (mode !== "linked") top -= 50;
+    const earlier = within(pane).getByText("older").closest("article");
+    if (!earlier) throw Error("Missing earlier post");
+    if (mode === "focus earlier") {
+      vi.spyOn(earlier, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, 560 - top, 500, 92),
+      );
+      fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
+      earlier.tabIndex = -1;
+      act(() => earlier.focus());
+      top -= 50;
+      fireEvent.scroll(pane);
+      expect(earlier.getBoundingClientRect().top).toBe(10);
+    } else if (reflow) {
+      if (mode === "own control") {
+        const button = row.appendChild(document.createElement("button"));
+        act(() => button.focus());
+        expect(document.activeElement).toBe(button);
+      }
+      rowTop += 30;
+    } else if (mode !== "linked") top -= 50;
     const resize = (target: Element) => {
       const notify = observers.get(target);
       if (!notify) throw Error("Missing observer");
@@ -3623,7 +3644,11 @@ test.each([
         address={address}
       />,
     );
-    if (mode === "reflow") resize(row);
+    if (reflow) resize(row);
+    if (mode === "focus earlier") {
+      expect(document.activeElement).toBe(earlier);
+      expect(earlier.getBoundingClientRect().top).toBe(10);
+    }
     expect(row.getBoundingClientRect().top).toBe(expected);
   },
 );
