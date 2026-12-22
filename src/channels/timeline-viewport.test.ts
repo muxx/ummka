@@ -228,3 +228,32 @@ test.each([1, 1.25, 2])(
     expect(pane.scrollTop).toBeCloseTo(490);
   },
 );
+
+test.each([1, 1.25, 2])(
+  "a linked card clears the sticky day on placement and reflow at zoom %s",
+  (zoom) => {
+    const pane = viewport(760, zoom);
+    const group = document.createElement("section");
+    const day = document.createElement("header");
+    const row = document.createElement("article");
+    group.className = "timeline-day-group";
+    day.className = "timeline-day";
+    group.append(day, row);
+    pane.append(group);
+    pane.getBoundingClientRect = () => new DOMRect(0, 40, 300, 320 * zoom);
+    day.getBoundingClientRect = () => new DOMRect(0, 40, 300, 34 * zoom);
+    let height = 316;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 40 + (600 - pane.scrollTop) * zoom, 300, height * zoom);
+    positionTimelineTarget(pane, row, "center");
+    expect(pane.scrollTop).toBeCloseTo(566);
+    for (height of [316, 275, 420]) {
+      restoreTimelineAnchor(pane, row, {
+        top: pane.scrollTop,
+        offset: 2 * zoom,
+        keepVisible: true,
+      });
+      expect(pane.scrollTop).toBeCloseTo(566);
+    }
+  },
+);

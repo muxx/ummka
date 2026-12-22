@@ -197,9 +197,10 @@ export function positionTimelineTarget(
   const zoom = pane.currentCSSZoom ?? 1;
   const inset =
     position === "center"
-      ? bounds.height > viewport.height
-        ? dateInset(target, viewport.height) / zoom
-        : (viewport.height - bounds.height) / (2 * zoom)
+      ? Math.max(
+          dateInset(target, viewport.height),
+          (viewport.height - bounds.height) / 2,
+        ) / zoom
       : position;
   setTimelineScrollTop(
     pane,
@@ -406,11 +407,14 @@ export function restoreTimelineAnchor(
   // A keyboard or taller card can put the old offset outside the new pane.
   // Keep the entire target (or the same slice of an oversized post) visible.
   const room = viewport.height - box.height;
-  const wanted = place.keepVisible
-    ? room < 0 && place.offset >= 0
-      ? dateInset(row, viewport.height)
-      : Math.max(Math.min(0, room), Math.min(place.offset, Math.max(0, room)))
-    : place.offset;
+  let wanted = place.offset;
+  if (place.keepVisible) {
+    const inset = dateInset(row, viewport.height);
+    wanted =
+      room < 0 && place.offset < 0
+        ? Math.max(room, place.offset)
+        : Math.max(inset, Math.min(place.offset, room));
+  }
   const current = pane.scrollTop;
   if (offset === wanted) return { top: current, remainder };
   // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
