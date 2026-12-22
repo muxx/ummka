@@ -183,6 +183,16 @@ export function openThreadFollowControl(
       }
       applyMembership(value);
     },
+    recheckAfterUnfollow(id: string, confirmedFrom?: State) {
+      if (id !== rootId || signal.aborted) return false;
+      if (!running && confirmedFrom === state) {
+        applyMembership(false);
+        return false;
+      }
+      // An uncertain write or an intervening observation needs a signed read.
+      refresh();
+      return true;
+    },
     confirmUnread(atSend?: State) {
       if (signal.aborted) return;
       // The unread receipt implies following at the time of the server write.

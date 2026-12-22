@@ -165,16 +165,59 @@ test("a refused list unfollow keeps the discussion and allows another attempt", 
   expect(account.setThreadFollowing).toHaveBeenCalledTimes(2);
 });
 
-test.skipIf(isMobile)(
-  "unfollowing an open discussion from its list keeps the pane and draft",
-  async () => {
-    const account = mount(true);
+test("the unfollow stays pending when another tab remounts the row", async () => {
+  const account = mount(true);
+  const source = inboxRow(account);
+  const write = deferred<void>();
+  const unreadPage =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  account.setThreadFollowing.mockReturnValue(write.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  async function action(row: HTMLElement) {
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    return within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" });
+  }
+  const original = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  fireEvent.click(await action(original));
+  account.readFollowedThreads.mockReturnValueOnce(unreadPage.promise);
+  fireEvent.click(screen.getByRole("tab", { name: /^Unread/ }));
+  await waitFor(() => expect(original.isConnected).toBe(false));
+  await act(async () =>
+    unreadPage.resolve({ items: [inboxItem(source)], nextBefore: null }),
+  );
+  const remounted = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  const pending = await action(remounted);
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(pending);
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  handleEscape();
+  await act(async () => write.resolve());
+  expect(remounted.isConnected).toBe(false);
+});
+
+test.skipIf(isMobile).each(["confirmed", "lost", "refollowed"] as const)(
+  "a list unfollow with a %s response preserves the open pane and reflects signed membership",
+  async (outcome) => {
+    const { account, target } = liveWorkspace();
     const source = unreadInbox(account);
+    const write = deferred<void>();
+    account.setThreadFollowing.mockReturnValue(write.promise);
+    let following = true;
     const readThread = account.readThreadPage.getMockImplementation();
     account.readThreadPage.mockImplementation(async (...args) => {
       const result = await readThread?.(...args);
       if (result?.kind !== "page") throw Error("Missing thread page");
-      return { ...result, root: { ...result.root, isFollowing: true } };
+      return { ...result, root: { ...result.root, isFollowing: following } };
     });
     fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
     const row = await screen.findByRole("button", {
@@ -184,7 +227,10 @@ test.skipIf(isMobile)(
     const pane = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
-    await pane.findByRole("button", { name: "Follow thread", pressed: true });
+    const bell = await pane.findByRole("button", {
+      name: "Follow thread",
+      pressed: true,
+    });
     const draft = await pane.findByRole("textbox", {
       name: "Reply in thread…",
     });
@@ -199,8 +245,50 @@ test.skipIf(isMobile)(
         await screen.findByRole("dialog", { name: "Discussion actions" }),
       ).getByRole("button", { name: "Unfollow thread" }),
     );
-    await pane.findByRole("button", { name: "Follow thread", pressed: false });
-    expect(row.isConnected).toBe(false);
+    if (outcome === "refollowed") {
+      const owner = target();
+      await act(() =>
+        owner.apply(
+          {
+            kind: "followedThreadsChanged",
+            change: "following",
+            threadId: source.id,
+            following: true,
+          },
+          owner.signal,
+        ),
+      );
+    } else {
+      following = false;
+      account.readFollowedThreads.mockResolvedValue({
+        items: [],
+        nextBefore: null,
+      });
+    }
+    account.readThreadPage.mockClear();
+    await act(async () => {
+      if (outcome === "lost") write.reject(new TypeError("Response lost"));
+      else write.resolve();
+    });
+    if (outcome === "confirmed") {
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            rootId: source.id,
+            direction: "down",
+            perPage: 1,
+          }),
+          expect.any(AbortSignal),
+        ),
+      );
+    }
+    await waitFor(() => {
+      expect(bell.getAttribute("aria-pressed")).toBe(String(following));
+      expect(bell.getAttribute("aria-busy")).toBeNull();
+      expect(row.isConnected).toBe(following);
+    });
     expect(pane.getByDisplayValue("Keep my reply draft")).toBe(draft);
     expect(account.setThreadFollowing.mock.calls[0]?.[1].id).toBe(source.id);
   },

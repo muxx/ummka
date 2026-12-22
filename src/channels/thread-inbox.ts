@@ -216,6 +216,7 @@ export function openThreadInbox(
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly ReadPreview[] = [];
+  const pendingUnfollows = new Set<string>();
   // Absolute team counts also include threads outside the loaded list.
   const pendingCoverage = new Set<{ id: string; through: number }>();
   const confirmedCoverage = new Map<string, number>();
@@ -1557,6 +1558,18 @@ export function openThreadInbox(
         tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
       )
         void this.confirmUnfollow(id);
+    },
+    isUnfollowPending: (id: string) => pendingUnfollows.has(id),
+    async withUnfollow(id: string, write: () => Promise<void>) {
+      if (closed || pendingUnfollows.has(id)) return;
+      pendingUnfollows.add(id);
+      publish();
+      try {
+        await write();
+      } finally {
+        pendingUnfollows.delete(id);
+        if (!closed) publish();
+      }
     },
     confirmUnfollow(id: string) {
       if (retainedRead?.id === id) retainedRead = null;

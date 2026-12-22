@@ -52,7 +52,7 @@ type Placement =
   | {
       placement: "list";
       status: ReportWorkspaceFeedback;
-      unfollow: (rootId: string) => Promise<void>;
+      unfollow: (rootId: string) => Promise<boolean>;
     };
 
 export function ThreadActions({
@@ -88,7 +88,6 @@ export function ThreadActions({
   const anchor = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const pendingCopy = useRef<(() => boolean) | null>(null);
-  const pendingUnfollow = useRef(false);
   const id = useId();
   const scope = useContext(PostActionScope);
   const canCopy =
@@ -110,10 +109,14 @@ export function ThreadActions({
     },
   );
   const markAction = previewRead ? "unread" : model ? action : undefined;
+  const unfollowPending = useSyncExternalStore(
+    model?.subscribe ?? noSubscription,
+    () => !!unfollow && (model?.isUnfollowPending(rootId) ?? false),
+  );
   const [working, setWorking] = useState(false);
   const state = useThreadActionState(reads, rootId);
   const needsCheck = state === "check";
-  const busy = working || state === "pending";
+  const busy = working || unfollowPending || state === "pending";
   const [feedback, setFeedback] = useState<{
     value: string;
     transient?: boolean;
@@ -229,31 +232,38 @@ export function ThreadActions({
     );
   }
   async function stopFollowing() {
-    if (!unfollow || !model || busy || pendingUnfollow.current || !available())
+    if (
+      !unfollow ||
+      !model ||
+      busy ||
+      model.isUnfollowPending(rootId) ||
+      !available()
+    )
       return;
     closeMenu();
     if (!online) {
       report(text.unfollowOffline);
       return;
     }
-    pendingUnfollow.current = true;
-    setWorking(true);
-    try {
-      await unfollow(rootId);
-      if (!available()) return;
-      void model.confirmUnfollow(rootId);
-      report(text.unfollowed, "success");
-    } catch (error) {
-      if (!available()) return;
-      const failure = workspaceFailure(error, "network");
-      if (failure === "unauthorized" || failure === "session")
-        sessionIssue(failure);
-      else if (failure === "network") void model.refreshReadState();
-      report(text.unfollowFailed);
-    } finally {
-      pendingUnfollow.current = false;
-      setWorking(false);
-    }
+    await model.withUnfollow(rootId, async () => {
+      try {
+        const applyReceipt = await unfollow(rootId);
+        if (!available()) return;
+        if (applyReceipt) {
+          void model.confirmUnfollow(rootId);
+          report(text.unfollowed, "success");
+        } else void model.refreshReadState();
+      } catch (error) {
+        if (!available()) return;
+        const failure = workspaceFailure(error, "network");
+        if (failure === "unauthorized" || failure === "session")
+          sessionIssue(failure);
+        if (failure === "network") {
+          void model.refreshReadState();
+          report(text.unfollowUnknown);
+        } else report(text.unfollowFailed);
+      }
+    });
   }
   async function run() {
     if (

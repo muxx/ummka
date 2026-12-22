@@ -206,7 +206,7 @@ export function ThreadInboxPane({
   threadOpen?: boolean;
   readCommands?: ThreadReadCommands & {
     report: ReportWorkspaceFeedback;
-    unfollow: (rootId: string) => Promise<void>;
+    unfollow: (rootId: string) => Promise<boolean>;
   };
   compact?: boolean;
   choose: (
