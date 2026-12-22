@@ -130,7 +130,7 @@ pub struct Client {
 }
 
 enum Pending {
-    GitHub,
+    GitHub(String),
     Apt {
         package: Offer,
         stamp: String,
@@ -146,11 +146,17 @@ pub struct Available {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Check {
-    GitHub,
+    GitHub(String),
     Apt(Option<Available>),
 }
 
 const FILES: [&str; 3] = [SOURCE, KEY, PIN];
+
+fn next_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed).to_string()
+}
 
 impl Client {
     /// Called only for DEB builds with APT support enabled. The ordinary
@@ -167,8 +173,9 @@ impl Client {
         let previous = self.pending.take();
         let before = Setup::read(files);
         if before.disconnected() {
-            self.pending = Some(Pending::GitHub);
-            return Ok(Check::GitHub);
+            let id = next_id();
+            self.pending = Some(Pending::GitHub(id.clone()));
+            return Ok(Check::GitHub(id));
         }
         let result = query();
         if before != Setup::read(files) {
@@ -189,15 +196,13 @@ impl Client {
         }
         // Preserve the button across identical automatic checks. A different
         // setup must require a new action even for the same package.
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = match previous {
             Some(Pending::Apt {
                 package: old,
                 stamp: setup,
                 id,
             }) if old == package && setup == stamp => id,
-            _ => NEXT.fetch_add(1, Ordering::Relaxed).to_string(),
+            _ => next_id(),
         };
         self.pending = Some(Pending::Apt {
             package,
@@ -208,10 +213,10 @@ impl Client {
     }
 
     /// Check again before downloading from GitHub and before opening the DEB.
-    pub fn guard_github(&mut self, running: &Version) -> Result<(), &'static str> {
-        self.guard_with(FILES)?;
+    pub fn guard_github(&mut self, id: &str, running: &Version) -> Result<(), &'static str> {
+        self.guard_with(id, FILES)?;
         let current = installed();
-        self.guard_with(FILES)?;
+        self.guard_with(id, FILES)?;
         let current = current.map_err(|reason| message(reason as i32))?;
         if current > *running {
             self.pending = None;
@@ -220,8 +225,8 @@ impl Client {
         Ok(())
     }
 
-    fn guard_with(&mut self, files: [&str; 3]) -> Result<(), &'static str> {
-        if !matches!(self.pending, Some(Pending::GitHub)) {
+    fn guard_with(&mut self, id: &str, files: [&str; 3]) -> Result<(), &'static str> {
+        if !matches!(&self.pending, Some(Pending::GitHub(active)) if active == id) {
             return Err("deb-changed");
         }
         if !Setup::read(files).disconnected() {
@@ -271,10 +276,15 @@ impl Client {
             return Ok(());
         }
         let result = apply(package, stamp);
-        if !matches!(
+        if matches!(
             result,
             Err("deb-cancelled" | "deb-busy" | "deb-authorization" | "deb-network" | "deb-space")
         ) {
+            if Setup::read(files).stamp().as_ref() != Some(stamp) {
+                self.pending = None;
+                return Err("deb-changed");
+            }
+        } else {
             self.pending = None;
         }
         result
@@ -404,8 +414,8 @@ mod tests {
                 }),
                 Err("deb-changed")
             );
-            assert_eq!(client.guard_with(files), Err("deb-changed"));
-            assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
+            assert_eq!(client.guard_with("old", files), Err("deb-changed"));
+            github(&mut client, files);
         });
     }
 
@@ -476,6 +486,51 @@ mod tests {
         });
     }
 
+    fn github(client: &mut Client, files: [&str; 3]) -> String {
+        let Check::GitHub(id) = client.check_with(files, || panic!()).unwrap() else {
+            panic!()
+        };
+        id
+    }
+
+    #[test]
+    fn reconnecting_and_removing_apt_cannot_revive_a_github_action() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            for file in files {
+                std::fs::remove_file(file).unwrap();
+            }
+            let old = github(&mut client, files);
+            client.guard_with(&old, files).unwrap();
+            for file in files {
+                std::fs::write(file, "connected").unwrap();
+            }
+            select(&mut client, files);
+            for file in files {
+                std::fs::remove_file(file).unwrap();
+            }
+            let new = github(&mut client, files);
+            assert_eq!(client.guard_with(&old, files), Err("deb-changed"));
+            client.guard_with(&new, files).unwrap();
+        });
+    }
+
+    #[test]
+    fn cancelled_authorization_only_keeps_an_unchanged_offer() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let action = select(&mut client, files);
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| {
+                    std::fs::remove_file(files[2]).unwrap();
+                    Err("deb-cancelled")
+                }),
+                Err("deb-changed")
+            );
+            assert!(client.pending.is_none());
+        });
+    }
+
     fn previous() -> Result<Version, Failure> {
         Ok(Version::new(1, 0, 9))
     }
@@ -497,20 +552,20 @@ mod tests {
     fn only_a_fully_disconnected_machine_can_use_the_desktop_installer() {
         with_setup(|files| {
             let mut client = Client::default();
-            assert_eq!(client.guard_with(files), Err("deb-changed"));
+            assert_eq!(client.guard_with("old", files), Err("deb-changed"));
             let action = select(&mut client, files);
             for file in files {
                 std::fs::remove_file(file).unwrap();
             }
-            assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
-            client.guard_with(files).unwrap();
+            let mut id = github(&mut client, files);
+            client.guard_with(&id, files).unwrap();
             assert_eq!(
                 client.install_with(&action, files, previous, |_, _| panic!()),
                 Err("deb-changed")
             );
             for file in files {
                 std::os::unix::fs::symlink("missing", file).unwrap();
-                assert_eq!(client.guard_with(files), Err("deb-changed"));
+                assert_eq!(client.guard_with(&id, files), Err("deb-changed"));
                 assert_eq!(
                     client.check_with(files, || Err("deb-unconfigured")),
                     Err("deb-unconfigured")
@@ -520,8 +575,8 @@ mod tests {
                     Err("deb-changed")
                 );
                 std::fs::remove_file(file).unwrap();
-                assert_eq!(client.guard_with(files), Err("deb-changed"));
-                assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
+                assert_eq!(client.guard_with(&id, files), Err("deb-changed"));
+                id = github(&mut client, files);
             }
         });
     }
@@ -548,7 +603,7 @@ mod tests {
                     client.install_with(&action, files, previous, |_, _| panic!()),
                     Err("deb-changed")
                 );
-                assert_eq!(client.guard_with(files), Err("deb-changed"));
+                assert_eq!(client.guard_with("old", files), Err("deb-changed"));
             }
         });
     }
@@ -559,7 +614,7 @@ mod tests {
             let mut client = Client::default();
             let mut action = select(&mut client, files);
             action.version = "1.0.11".into();
-            assert_eq!(client.guard_with(files), Err("deb-changed"));
+            assert_eq!(client.guard_with("old", files), Err("deb-changed"));
             assert_eq!(
                 client.install_with(&action, files, previous, |_, _| panic!()),
                 Err("deb-changed")
@@ -605,10 +660,10 @@ mod tests {
                     client.install_with(&action, files, previous, |_, _| panic!()),
                     Err("deb-changed")
                 );
-                assert_eq!(client.guard_with(files), Err("deb-changed"));
+                assert_eq!(client.guard_with("old", files), Err("deb-changed"));
             }
             assert_eq!(client.check_with(files, || Ok(None)), Ok(Check::Apt(None)));
-            assert_eq!(client.guard_with(files), Err("deb-changed"));
+            assert_eq!(client.guard_with("old", files), Err("deb-changed"));
         });
     }
 
