@@ -597,10 +597,9 @@ export function useWorkspaceProfiles(
               const id =
                 mentionUsernames[shorter] ?? savedMentions.get(shorter)?.id;
               if (!id) return false;
-              return (
-                knownOwners.get(shorter)?.verified === true ||
-                (!online && result?.observed.get(shorter)?.matchedId === id)
-              );
+              // A permitted shared-DM profile may have been omitted too.
+              // Offline, this only supplies the display name for the text.
+              return !online || knownOwners.get(shorter)?.verified === true;
             });
           }),
         )

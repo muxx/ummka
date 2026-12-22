@@ -13,6 +13,7 @@ export type MentionConfirmation = {
   cachedThrough?: number;
   checkLonger?: (signal: AbortSignal) => Promise<boolean>;
   stillCurrent?: () => boolean;
+  expired?: () => boolean;
 };
 
 export async function rememberSavedMentions(
@@ -74,7 +75,7 @@ export function mentionConfirmation(
   // reader starts. Other panes still need the account's shared evidence.
   const local = new Map<string, { order: number; ownership: bigint }>();
   const eligible = (name: string) =>
-    !needsCheck(name) &&
+    authors.currentMentionCheck(name, null) &&
     (cachedThrough === authors.mentionGap() ||
       owners().get(name)?.omitted ||
       authors.acceptsOmission(name, local.get(name)));
@@ -83,8 +84,13 @@ export function mentionConfirmation(
     username,
     cachedThrough,
     stillCurrent,
+    // Age calls for a background renewal. Only a conflicting observation
+    // should make a previously confirmed profile unavailable.
+    expired: () => stillCurrent() && longer.some(needsCheck),
     async checkLonger(signal) {
-      const due = longer.filter((name) => !eligible(name));
+      const due = longer.filter(
+        (name) => !eligible(name) || !authors.freshMention(name),
+      );
       if (!due.length) return true;
       const read = authors.begin([]);
       const before = owners();

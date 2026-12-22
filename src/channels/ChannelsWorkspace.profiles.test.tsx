@@ -1773,30 +1773,33 @@ test.each([true, false])(
   },
 );
 
-test("an early pane-local omission preserves the name offline without making it actionable", async () => {
-  const vera = channelProfile({
-    id: "v".repeat(26),
-    username: "vera",
-    firstName: "Vera North",
-  });
-  const account = mount(true, true, {
-    accountEvents: true,
-    directProfile: vera,
-    contents: { message: "Ask @vera." },
-  });
-  const reader = account.observeChannelEvents.mock.calls[0][4];
-  if (!reader) throw Error("Missing reader");
-  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
-    usernames.includes("vera") ? [vera] : [],
-  );
-  await screen.findByRole("button", { name: "@Vera North" });
-  act(() => reader(false));
-  await act(async () => account.setOnline(false));
-  expect(screen.getByText("@Vera North")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
-  await act(async () => account.setOnline(true));
-  await screen.findByRole("button", { name: "@Vera North" });
-});
+test.each([true, false])(
+  "an early pane-local omission preserves the name offline without making it actionable (matched %s)",
+  async (matched) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: "Ask @vera." },
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      matched && usernames.includes("vera") ? [vera] : [],
+    );
+    await screen.findByRole("button", { name: "@Vera North" });
+    act(() => reader(false));
+    await act(async () => account.setOnline(false));
+    expect(screen.getByText("@Vera North")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+    await act(async () => account.setOnline(true));
+    await screen.findByRole("button", { name: "@Vera North" });
+  },
+);
 
 test("the card can confirm a punctuated name before the event reader starts", async () => {
   const vera = channelProfile({
@@ -1825,6 +1828,68 @@ test("the card can confirm a punctuated name before the event reader starts", as
     new Set(["vera."]),
   );
   expect(owners().get("vera.")?.omitted).toBe(false);
+});
+
+test("a longer spelling expiring during the ID read is renewed before the card enables actions", async () => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const expiry = start + 6 * 60 * 60 * 1000;
+  try {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: "Ask @vera." },
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    const renewed = deferred<(typeof vera)[]>();
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera")
+        ? [vera]
+        : usernames.includes("vera.")
+          ? renewed.promise
+          : [],
+    );
+    const first = deferred<typeof vera>();
+    const latest = deferred<typeof vera>();
+    account.refreshVisiblePerson
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(latest.promise);
+    const button = await screen.findByRole("button", { name: "@Vera North" });
+    clock.mockReturnValue(expiry - 1);
+    fireEvent.click(button);
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    await waitFor(() =>
+      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
+    );
+    clock.mockReturnValue(expiry);
+    await act(async () => first.resolve(vera));
+    expect(
+      account.refreshSavedProfiles.mock.calls
+        .map(([q]) => q.usernames)
+        .filter((names) => names.length),
+    ).toEqual([["vera", "vera."], ["vera."]]);
+    const action = () =>
+      card
+        .getByRole("button", { name: "Send message" })
+        .getAttribute("aria-disabled");
+    expect(action()).toBe("true");
+    expect(card.queryByText("Vera North")).toBeNull();
+    await act(async () => renewed.resolve([]));
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+    expect(action()).toBe("true");
+    await act(async () => latest.resolve(vera));
+    await card.findByText("Vera North");
+    expect(action()).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 async function openVerifiedMention(suffix = "!") {

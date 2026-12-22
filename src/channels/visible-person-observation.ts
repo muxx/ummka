@@ -32,10 +32,11 @@ export function observeVisiblePerson(
   let state: Snapshot = { status, value: null };
   let running = false;
   let readyGap: number | undefined;
+  let cachedThrough = confirmation?.cachedThrough;
   const mayShowCached = () =>
     !confirmation ||
     (online &&
-      confirmation.cachedThrough === authors.mentionGap() &&
+      cachedThrough === authors.mentionGap() &&
       confirmation.stillCurrent?.() !== false);
 
   function publish(next = status) {
@@ -90,7 +91,7 @@ export function observeVisiblePerson(
       if (!connected || signal.aborted) return;
       stage = "network";
       // Both checks must belong to the same uninterrupted event window.
-      // Retry only when an actual gap crossed an in-flight request.
+      // A gap or expiration during the ID read requires fresh evidence.
       while (!signal.aborted) {
         const gap = authors.mentionGap();
         let exact: ChannelProfile | null;
@@ -119,6 +120,15 @@ export function observeVisiblePerson(
         if (exact && exact.id !== id)
           throw TypeError("Unexpected Mattermost profile identity.");
         if (confirmation && gap !== authors.mentionGap()) continue;
+        if (
+          exact &&
+          exact.username === confirmation?.username &&
+          confirmation.expired?.()
+        ) {
+          cachedThrough = undefined;
+          publish("refreshing");
+          continue;
+        }
         read.publish([id], () => exact ?? undefined, "exact");
         if (confirmation && exact?.username !== confirmation.username) {
           if (exact) authors.retireMention(confirmation.username, id);

@@ -791,15 +791,17 @@ export function createWarmAuthorProfiles() {
           (owner?.matchedId && owner.matchedId !== id),
       );
     },
-    needsMentionConfirmation(name: string, id: string | null) {
+    currentMentionCheck(name: string, id: string | null) {
       const owner = mentionOwners.get(name);
       return (
-        (owner?.id ?? null) !== id ||
-        owner?.check?.id !== id ||
-        owner.check.order <= lastGap ||
-        (id === null && !acceptsOmission(name, owner.check)) ||
-        !freshMention(name)
+        (owner?.id ?? null) === id &&
+        owner?.check?.id === id &&
+        owner.check.order > lastGap &&
+        (id !== null || acceptsOmission(name, owner.check))
       );
+    },
+    needsMentionConfirmation(name: string, id: string | null) {
+      return !this.currentMentionCheck(name, id) || !freshMention(name);
     },
     retireMention(name: string, id: string) {
       const current = mentionOwners.get(name);
