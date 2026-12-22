@@ -3475,9 +3475,10 @@ test.each(["older", "newer"] as const)(
   },
 );
 
-test.each([true, false])(
-  "a late unread marker respects reader movement (scrolled: %s)",
-  (scrolled) => {
+test.each(["delivered", "pending", "none"] as const)(
+  "a late unread marker respects reader movement (%s)",
+  (movement) => {
+    const scrolled = movement !== "none";
     const unread = createLiveUnread();
     const older = post("read", 1),
       first = post("unread", 2);
@@ -3513,12 +3514,55 @@ test.each([true, false])(
       },
     );
     if (scrolled) {
-      fireEvent.wheel(pane, { deltaY: -10 });
+      if (movement === "delivered") fireEvent.wheel(pane, { deltaY: -10 });
       pane.scrollTop = 230;
-      fireEvent.scroll(pane);
+      if (movement === "delivered") fireEvent.scroll(pane);
     }
     view.rerender(show(first.id));
     expect(pane.querySelector("[data-live-unread]")).toBeTruthy();
     expect(pane.scrollTop).toBe(scrolled ? 230 : 732);
   },
 );
+
+test("an explicit link to the latest post keeps its offset across a live append", async () => {
+  const linked = post("linked", 2);
+  const older = post("older", 1);
+  const address = { requestId: 1, anchorId: linked.id };
+  const initial = page(linked, older);
+  const view = render(<ChannelTimeline {...base} page={initial} />);
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  let top = 0;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 400 },
+    scrollHeight: {
+      get: () => (pane.querySelector('[data-post-id="arrival"]') ? 1300 : 1000),
+    },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, pane.scrollHeight - 400);
+      },
+    },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 500, 400),
+  );
+  const row = within(pane).getByText("linked").closest("article");
+  if (!row) throw Error("Missing linked post");
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 908 - top, 500, 92),
+  );
+  view.rerender(<ChannelTimeline {...base} page={initial} address={address} />);
+  await act(async () => {
+    await new Promise(requestAnimationFrame);
+  });
+  expect(row.getBoundingClientRect().top).toBe(308);
+  view.rerender(
+    <ChannelTimeline
+      {...base}
+      page={page(post("arrival", 3), linked, older)}
+      address={address}
+    />,
+  );
+  expect(row.getBoundingClientRect().top).toBe(308);
+});

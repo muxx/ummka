@@ -367,6 +367,15 @@ class TimelineScroller extends Component<ScrollProps> {
     const divider = row?.previousElementSibling;
     if (!pane?.clientHeight || !divider?.matches("[data-live-unread]"))
       return false;
+    // The native scrollbar can move before scroll is delivered. Leave
+    // the delta for the scroll handler so edge paging still works.
+    if (
+      pendingTimelineMovement(pane) &&
+      !isTimelineRangeClamp(pane, this.readingPlace)
+    ) {
+      this.props.onScrollIntent?.();
+      return false;
+    }
     positionTimelineTarget(
       pane,
       divider,
@@ -614,6 +623,7 @@ class TimelineScroller extends Component<ScrollProps> {
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
     const historical =
+      !!this.linkedPost ||
       previous.historical ||
       this.props.historical ||
       edgeLoading(previous.edgeReads) ||
@@ -653,11 +663,12 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private place(pane: HTMLElement, historical: boolean) {
-    const place = measureTimeline(pane, !historical);
+    const followEnd = !historical && !this.linkedPost;
+    const place = measureTimeline(pane, followEnd);
     // Content can grow before React's next update while the scrollTop stays
     // where the reader last followed the end.
     if (
-      !historical &&
+      followEnd &&
       (place.atBottom ||
         (isReadingVisible(pane) &&
           this.followedEndAt !== undefined &&
