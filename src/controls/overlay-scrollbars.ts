@@ -53,12 +53,13 @@ export function coverOverlayScrollbars(
   const host = background ?? content.closest("dialog") ?? document.body;
   const covered: Element[] = [];
   function inspect(area: Element) {
-    if (!area.clientHeight || content.contains(area)) return;
-    const vertical = area.scrollHeight > area.clientHeight;
-    const horizontal = area.scrollWidth > area.clientWidth;
-    if (!vertical && !horizontal) return;
+    // A feed can start overflowing while the control stays open, without
+    // changing its box. Check the scroll policy even when it still fits.
+    if (content.contains(area)) return;
     const box = area.getBoundingClientRect();
     if (
+      !box.height ||
+      !box.width ||
       box.left >= bounds.right ||
       box.right <= bounds.left ||
       box.top >= bounds.bottom ||
@@ -73,9 +74,9 @@ export function coverOverlayScrollbars(
         ? box.left + inset >= bounds.left
         : box.right - inset <= bounds.right;
     if (
-      (vertical && edge && /^(auto|scroll)$/.test(style.overflowY)) ||
-      (horizontal &&
-        box.bottom - inset <= bounds.bottom &&
+      (edge && /^(auto|scroll)$/.test(style.overflowY)) ||
+      (box.bottom - inset <= bounds.bottom &&
+        area.scrollWidth > area.clientWidth &&
         /^(auto|scroll)$/.test(style.overflowX))
     )
       covered.push(area);

@@ -7,6 +7,7 @@ import {
   CollectionChannelMenu,
 } from "../../../src/channels/CollectionChannelMenu.tsx";
 import { observeOverlayScrollbars } from "../../../src/controls/overlay-scrollbars.ts";
+import "../../../src/channels/draft.css";
 import "../../../src/channels/post-collection-pane.css";
 import "../../../src/channels/timeline.css";
 
@@ -56,6 +57,17 @@ function ChannelWithInfo() {
           onArchive={noop}
         />
       )}
+      composer={
+        <div className="draft-wrap">
+          <div className="draft-box">
+            <textarea
+              aria-label="Message"
+              style={{ height: 180 }}
+              defaultValue={"A draft\n".repeat(30)}
+            />
+          </div>
+        </div>
+      }
       sidePanel={<aside className="channels-thread">Channel information</aside>}
     >
       <div className="timeline-scroll">
@@ -67,7 +79,8 @@ function ChannelWithInfo() {
 
 export async function checkChannelMenu() {
   const host = document.createElement("div");
-  host.style.cssText = "position:fixed;inset:0 auto auto 0;width:742px";
+  host.style.cssText =
+    "position:fixed;inset:0 auto auto 0;width:742px;--app-viewport-height:520px";
   document.body.append(host);
   const root = createRoot(host);
   const stop = observeOverlayScrollbars();
@@ -77,10 +90,17 @@ export async function checkChannelMenu() {
     const trigger = host.querySelector<HTMLButtonElement>(
       ".collection-channel-trigger",
     );
-    if (!feed || !trigger) throw Error("Missing channel timeline or title");
-    feed.scrollTop = 144;
+    const messages = feed?.querySelector("div");
+    const draft = host.querySelector("textarea");
+    if (!feed || !messages || !draft || !trigger)
+      throw Error("Missing channel timeline, composer or title");
     const width = feed.clientWidth;
+    const draftWidth = draft.clientWidth;
     const overlay = feed.offsetWidth === width;
+    draft.scrollTop = 42;
+    messages.style.height = "24px";
+    if (feed.scrollHeight > feed.clientHeight || draft.scrollTop !== 42)
+      throw Error("Expected a short channel and an overflowing draft");
     flushSync(() => trigger.click());
     const menu = host.querySelector<HTMLElement>(".collection-channel-popover");
     const actions = menu?.querySelector<HTMLElement>(
@@ -88,29 +108,47 @@ export async function checkChannelMenu() {
     );
     if (!menu || !actions)
       throw Error("The channel title did not open its menu");
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    // Incoming posts change the scroll range without resizing the pane.
+    messages.style.height = "1600px";
+    feed.scrollTop = 144;
     for (const narrow of [true, false, true]) {
       host.style.width = narrow ? "742px" : "1100px";
       for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
-      const overlaps =
-        menu.getBoundingClientRect().right > feed.getBoundingClientRect().right;
+      const bounds = menu.getBoundingClientRect();
+      const expected = overlay && narrow ? "none" : "auto";
+      for (const area of [feed, draft]) {
+        const box = area.getBoundingClientRect();
+        const overlaps =
+          bounds.right > box.right &&
+          bounds.left < box.right &&
+          bounds.top < box.bottom &&
+          bounds.bottom > box.top;
+        if (
+          overlaps !== narrow ||
+          getComputedStyle(area).scrollbarWidth !== expected
+        )
+          throw Error(
+            `Channel menu narrow=${narrow} ${area.tagName} overlap=${overlaps} bar=${getComputedStyle(area).scrollbarWidth}, expected ${expected}`,
+          );
+      }
       if (
-        overlaps !== narrow ||
-        getComputedStyle(feed).scrollbarWidth !==
-          (overlay && narrow ? "none" : "auto") ||
         getComputedStyle(actions).scrollbarWidth !== "auto" ||
         feed.scrollTop !== 144 ||
-        (narrow && feed.clientWidth !== width)
+        draft.scrollTop !== 42 ||
+        (narrow &&
+          (feed.clientWidth !== width || draft.clientWidth !== draftWidth))
       )
-        throw Error(
-          `Channel title menu narrow=${narrow} edge=${menu.getBoundingClientRect().right} feed=${feed.getBoundingClientRect().right} bar=${getComputedStyle(feed).scrollbarWidth} scroll=${feed.scrollTop}`,
-        );
+        throw Error("Channel menu changed scrolling or gutter width");
     }
     flushSync(() => trigger.click());
     if (
       getComputedStyle(feed).scrollbarWidth !== "auto" ||
-      feed.scrollTop !== 144
+      getComputedStyle(draft).scrollbarWidth !== "auto" ||
+      feed.scrollTop !== 144 ||
+      draft.scrollTop !== 42
     )
-      throw Error("The channel scrollbar did not return after dismissal");
+      throw Error("Channel scrollbars did not return after dismissal");
   } finally {
     root.unmount();
     host.remove();

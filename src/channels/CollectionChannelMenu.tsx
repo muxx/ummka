@@ -390,11 +390,7 @@ export function CollectionChannelMenu({
         element: anchor,
         align: "left",
       }),
-      {
-        background: menu
-          .closest(".channels-conversation")
-          ?.querySelector(".channels-conversation-body"),
-      },
+      { background: menu.closest(".channels-conversation") },
     );
   }, [showDialog, menuOpen, compact]);
   useLayoutEffect(() => {

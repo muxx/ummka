@@ -113,7 +113,11 @@ export function observeAnchoredMenu(
       revealFocusedAction(scrollport);
   });
   observer.observe(menu);
-  if (background) observer.observe(background);
+  if (background) {
+    observer.observe(background);
+    // The composer and feed can trade space without resizing their pane.
+    for (const child of background.children) observer.observe(child);
+  }
   if (scrollport) observer.observe(scrollport);
   const anchor = getAnchor();
   if (anchor) observer.observe(anchor.element);
