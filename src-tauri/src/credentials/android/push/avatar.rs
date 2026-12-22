@@ -53,17 +53,18 @@ impl Lookup {
         let me = self.account.user_id();
         if post.id != id
             || post.delete_at != 0
-            || !matches!(post.r#type.as_str(), "" | "me")
+            || post.r#type.starts_with("system_")
             || !is_mattermost_id(&sender)
             || !is_mattermost_id(&channel)
         {
             return None;
         }
-        // An integration may post as the recipient. Never use its owner's profile.
+        // Webhooks can also be slack_attachment or custom posts. Never use the owner's photo.
         if props.get("from_webhook").and_then(|v| v.as_str()) == Some("true") {
             return Some(Portrait::Webhook);
         }
         if sender == me
+            || !matches!(post.r#type.as_str(), "" | "me")
             || [
                 "from_webhook",
                 "override_icon_url",

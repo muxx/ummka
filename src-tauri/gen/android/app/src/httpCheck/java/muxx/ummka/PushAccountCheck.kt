@@ -163,6 +163,7 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
         stage("push-shared-portraits")
         val hook = "w".repeat(26)
+        val attachment = "h".repeat(26)
         val reply = "o".repeat(26)
         fun shared(postId: String, title: String, body: String, count: Int) {
             app.presentPush(payload(south, postId) + mapOf("preview_title" to title, "preview_body" to body))
@@ -173,7 +174,7 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
             check(card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString() == body)
             check(card.publicVersion.getLargeIcon() == null)
             val icon = requireNotNull(card.getLargeIcon())
-            if (postId == hook) check(icon.resId == R.drawable.ic_webhook)
+            if (postId == hook || postId == attachment) check(icon.resId == R.drawable.ic_webhook)
             else check(icon.type == android.graphics.drawable.Icon.TYPE_BITMAP)
         }
         shared(hook, "releases", "Builds: Build is ready", 1)
@@ -182,6 +183,9 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
         waitFor(1)
         check(messages().single().notification.getLargeIcon().resId == R.drawable.ic_webhook)
         sessions.pushCards(south, hook)
+        waitFor(0)
+        shared(attachment, "releases", "Builds: Artifact ready", 1)
+        sessions.pushCards(south, attachment)
         waitFor(0)
         for (marker in listOf("g", "c")) {
             val message = marker.repeat(26)

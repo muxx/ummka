@@ -32,12 +32,19 @@ export async function checkPostWebhookOrigin(
   assert.match(hook.id, /^[a-z0-9]{26}$/u);
 
   const text = "Delivered by the same owner's incoming webhook";
-  const delivered = await fetch(`${base}/hooks/${hook.id}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-  });
-  assert.equal(delivered.status, 200);
+  const deliver = (body: object) =>
+    fetch(`${base}/hooks/${hook.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await deliver({ text })).status, 200);
+  const card = "Webhook with attachment";
+  assert.equal(
+    (await deliver({ text: card, attachments: [{ text: "Build ready" }] }))
+      .status,
+    200,
+  );
   const page = { channelId, page: 0, perPage: 60 };
   const received = await posts.getPostsForChannel(page);
   const hookPost = Object.values(received.posts ?? {}).find(
@@ -47,6 +54,13 @@ export async function checkPostWebhookOrigin(
   const webhookId = hookPost.id;
   const marker = (props: object | undefined) =>
     props && Object.getOwnPropertyDescriptor(props, "from_webhook")?.value;
+  const attached = Object.values(received.posts ?? {}).find(
+    (post) => post.message === card,
+  );
+  assert.ok(attached?.id);
+  const signed = await posts.getPost({ postId: attached.id });
+  assert.equal(signed.type, "slack_attachment");
+  assert.equal(marker(signed.props), "true");
   assert.equal(marker(hookPost.props), "true");
   assert.ok(hookPost.props);
   assert.ok(!Object.hasOwn(hookPost.props, "override_username"));

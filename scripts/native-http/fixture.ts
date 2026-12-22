@@ -218,7 +218,7 @@ export async function startFixture(
       const group = "g".repeat(26);
       const open = "o".repeat(26);
       const closed = "c".repeat(26);
-      const hook = "w".repeat(26);
+      const hooks = ["w".repeat(26), "h".repeat(26)];
       const mismatched = "m".repeat(26);
       const json = (body: object) =>
         response
@@ -236,10 +236,14 @@ export async function startFixture(
           response.writeHead(403).end();
           return;
         }
-        const channel =
-          id === hook ? open : [open, closed, group].includes(id) ? id : dm;
+        const channel = hooks.includes(id)
+          ? open
+          : [open, closed, group].includes(id)
+            ? id
+            : dm;
         const post = portraitPost(id, channel, author);
-        if (id === hook)
+        if (id === "h".repeat(26)) post.type = "slack_attachment";
+        if (hooks.includes(id))
           post.props = {
             from_webhook: "true",
             override_icon_url: "https://ignored.invalid/icon",
@@ -275,9 +279,8 @@ export async function startFixture(
           mismatched,
           "Unrelated DM must not fetch artwork",
         );
-        assert.notEqual(
-          portraitPostId,
-          hook,
+        assert.ok(
+          !hooks.includes(portraitPostId),
           "Never fetch a webhook owner's photo",
         );
         assert.equal(route, "users/" + author + "/image");
