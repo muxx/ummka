@@ -489,7 +489,21 @@ test.each(["replaced user", "replaced twice", "retry paused", "new server"])(
       sessions.set(nested, user);
       device.selected = nested;
     } else sessions.set(base, otherUser);
+    const checked = deferred();
+    if (changedServer) {
+      const lookup = account.readPostAnchor.getMockImplementation();
+      if (!lookup) throw Error("Missing destination lookup");
+      account.readPostAnchor.mockImplementationOnce(async (...args) => {
+        await checked.promise;
+        return lookup(...args);
+      });
+    }
     await act(async () => inbox.resolve());
+    if (changedServer) {
+      await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+      expect(document.querySelector(".workspace-window")).toBeNull();
+      await act(async () => checked.resolve());
+    }
 
     expect(retired.readJoinedTeams).not.toHaveBeenCalled();
     const peerCalls =

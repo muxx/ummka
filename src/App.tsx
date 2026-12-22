@@ -233,7 +233,9 @@ function EntryRoute({
   accountVerifications: ReturnType<typeof createAccountVerifications>;
 }) {
   const [requestAtStart] = useState(inbox.request);
-  const [starting] = useState(!inbox.ready);
+  // An account recheck can remount this route after the system inbox
+  // is ready, with the original cold request still awaiting verification.
+  const [starting] = useState(!inbox.ready || !!requestAtStart);
   const [preparingServer, setPreparingServer] = useState<string | null>();
   const [prepared, setPrepared] = useState<{
     launch: Launch | ReturnType<typeof deviceStorageIssue>;
