@@ -34,6 +34,7 @@ function nestedScroller(pane: HTMLElement, target: EventTarget) {
 // synchronous, but measure the destination once those commits have landed.
 export class PostCentering {
   private frame?: number;
+  private gestureFrame?: number;
   private scale = 1;
   private wheel?: AbortController;
   private gesture?: {
@@ -45,7 +46,17 @@ export class PostCentering {
   };
 
   watchGesture(pane: HTMLElement, input: MixedAxisInput, onMove?: () => void) {
-    if (!this.pending) return;
+    if (!this.pending && !onMove) return;
+    // After placement the thread can still be waiting for neighbors.
+    // Sample one frame of mixed input, including a scroll not yet delivered.
+    if (!this.pending && this.gestureFrame === undefined) {
+      this.gestureFrame = requestAnimationFrame(() => {
+        this.gestureFrame = undefined;
+        const moved = this.readerMoved(pane);
+        this.gesture = undefined;
+        if (moved) onMove?.();
+      });
+    }
     if (!this.gesture) {
       this.gesture = {
         start: recordTimelineScroll(pane),
@@ -59,7 +70,7 @@ export class PostCentering {
     }
   }
 
-  private readerMoved(pane: HTMLElement) {
+  readerMoved(pane: HTMLElement) {
     if (!this.gesture) return false;
     const { start, nested, delta, pixelWheel } = this.gesture;
     // The browser can reveal focus after a nested block has consumed
@@ -130,6 +141,9 @@ export class PostCentering {
     this.wheel?.abort();
     this.wheel = undefined;
     this.gesture = undefined;
+    if (this.gestureFrame !== undefined)
+      cancelAnimationFrame(this.gestureFrame);
+    this.gestureFrame = undefined;
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
   }

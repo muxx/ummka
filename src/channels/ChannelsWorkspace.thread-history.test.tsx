@@ -2526,7 +2526,15 @@ test.runIf(isMobile)(
   },
 );
 
-test.each(["before scroll", "after scroll", "wheel", "key", "touch"] as const)(
+test.each([
+  "before scroll",
+  "after scroll",
+  "wheel",
+  "diagonal",
+  "nested",
+  "key",
+  "touch",
+] as const)(
   "a notification in a thread with 117 replies preserves the reader's choice (%s)",
   async (mode) => {
     const { feed, row, settle } = await openLinkedReply({ largePage: true });
@@ -2540,6 +2548,13 @@ test.each(["before scroll", "after scroll", "wheel", "key", "touch"] as const)(
     await tick();
     expect(row.getBoundingClientRect().top).toBe(440);
     if (mode === "wheel") fireEvent.wheel(feed, { deltaY: -8 });
+    if (mode === "diagonal") fireEvent.wheel(feed, { deltaX: 12, deltaY: -8 });
+    if (mode === "nested") {
+      const code = row.appendChild(document.createElement("pre"));
+      Object.defineProperty(code, "scrollWidth", { value: 500 });
+      fireEvent.wheel(code, { deltaX: 12, deltaY: -8 });
+      code.scrollLeft = 12;
+    }
     if (mode === "key") fireEvent.keyDown(feed, { key: "ArrowUp" });
     if (mode === "touch") {
       fireEvent.touchStart(feed, { touches: [{ clientX: 0, clientY: 10 }] });
@@ -2553,7 +2568,11 @@ test.each(["before scroll", "after scroll", "wheel", "key", "touch"] as const)(
       117,
     );
     expect(row.isConnected).toBe(true);
-    if (mode === "before scroll" || mode === "after scroll")
+    if (
+      mode === "before scroll" ||
+      mode === "after scroll" ||
+      mode === "nested"
+    )
       expect(row.getBoundingClientRect().top).toBe(440);
     else expect(feed.scrollTop).toBe(72);
   },

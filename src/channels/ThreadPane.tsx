@@ -2243,7 +2243,13 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private readonly scrollInput = createTimelineScrollInput(
     () => this.markUserScroll(),
     (pane, input) =>
-      this.centering.watchGesture(pane, input, this.markUserScroll),
+      this.centering.watchGesture(
+        pane,
+        input,
+        this.centering.pending || this.awaitingContext()
+          ? this.markUserScroll
+          : undefined,
+      ),
   );
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
@@ -2555,6 +2561,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     return (
       this.awaitingContext(state) &&
       !this.scrollInput.touching &&
+      !!this.pane.current &&
+      !this.centering.readerMoved(this.pane.current) &&
       this.readingPlace?.id === this.props.focusedId
     );
   }
