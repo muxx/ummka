@@ -8147,33 +8147,48 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
-test("a cold reply skips the restored conversation and reserves its pane during the channel read", async () => {
-  queue.push({ id: "first-reply", href: href(reply.id) });
-  const { account } = boot();
-  const address = deferred();
-  const history = deferred();
-  const anchor = account.readPostAnchor.getMockImplementation();
-  const windowRead = account.readChannelWindow.getMockImplementation();
-  if (!anchor || !windowRead) throw Error("Missing history fixture");
-  account.readPostAnchor.mockImplementationOnce(async (...args) => {
-    await address.promise;
-    return anchor(...args);
-  });
-  account.readChannelWindow.mockImplementationOnce(async (...args) => {
-    await history.promise;
-    return windowRead(...args);
-  });
-  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
-  expect(document.querySelector(".channel-composer")).toBeNull();
-  expect(account.readChannelWindow).not.toHaveBeenCalled();
-  await act(async () => address.resolve());
-  await waitFor(() => expect(account.readChannelWindow).toHaveBeenCalled());
-  const pane = screen.getByRole("complementary", { name: "Thread" });
-  expect(within(pane).getByText("Loading messages…")).toBeTruthy();
-  expect(acks).toEqual([]);
-  await act(async () => history.resolve());
-  await waitFor(() =>
-    expect(acks).toEqual([{ id: "first-reply", row: reply.id, thread: true }]),
-  );
-  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
-});
+test.each([390, 1400])(
+  "a cold reply skips the restored conversation and reserves its pane during the channel read at %i px",
+  async (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+      function (this: Element) {
+        return this.classList.contains("workspace-window") ? width : 0;
+      },
+    );
+    queue.push({ id: "first-reply", href: href(reply.id) });
+    const { account } = boot();
+    const address = deferred();
+    const history = deferred();
+    const anchor = account.readPostAnchor.getMockImplementation();
+    const windowRead = account.readChannelWindow.getMockImplementation();
+    if (!anchor || !windowRead) throw Error("Missing history fixture");
+    account.readPostAnchor.mockImplementationOnce(async (...args) => {
+      await address.promise;
+      return anchor(...args);
+    });
+    account.readChannelWindow.mockImplementationOnce(async (...args) => {
+      await history.promise;
+      return windowRead(...args);
+    });
+    await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+    expect(document.querySelector(".channel-composer")).toBeNull();
+    expect(account.readChannelWindow).not.toHaveBeenCalled();
+    await act(async () => address.resolve());
+    await waitFor(() => expect(account.readChannelWindow).toHaveBeenCalled());
+    const pane = screen.getByRole("complementary", { name: "Thread" });
+    expect(within(pane).getByText("Loading messages…")).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("status")
+        .filter((node) => node.textContent === "Loading messages…"),
+    ).toHaveLength(1);
+    expect(acks).toEqual([]);
+    await act(async () => history.resolve());
+    await waitFor(() =>
+      expect(acks).toEqual([
+        { id: "first-reply", row: reply.id, thread: true },
+      ]),
+    );
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
+  },
+);

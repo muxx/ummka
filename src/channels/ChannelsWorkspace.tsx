@@ -5299,11 +5299,13 @@ export function ChannelsWorkspace({
               }
               inaccessibleBefore={timeline.firstInaccessiblePostTime}
               waitingMessage={
-                !timeline.page &&
-                (timeline.status === "loading" ||
-                  timeline.status === "refreshing")
-                  ? text.loadingHistory
-                  : undefined
+                pendingReply
+                  ? null
+                  : !timeline.page &&
+                      (timeline.status === "loading" ||
+                        timeline.status === "refreshing")
+                    ? text.loadingHistory
+                    : undefined
               }
               offline={!online}
               locale={language}

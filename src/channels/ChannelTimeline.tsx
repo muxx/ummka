@@ -164,7 +164,8 @@ export type TimelineProps = {
   messages?: readonly TimelineMessage[];
   ownName?: string;
   localNotice?: ReactNode;
-  waitingMessage?: string;
+  // null reserves an empty channel while the reply pane announces loading.
+  waitingMessage?: string | null;
   unread?: LiveUnread;
   onOpenUnread?: (candidates: readonly string[]) => Promise<boolean>;
   onLoadLatest?: (signal: AbortSignal) => Promise<string | null>;
@@ -1282,6 +1283,7 @@ export function ChannelTimeline({
           )}
         </TimelineDays>
         {!ordered.length &&
+          waitingMessage !== null &&
           (waitingMessage !== undefined ? (
             <ReadingPaneLoading message={waitingMessage} />
           ) : (
