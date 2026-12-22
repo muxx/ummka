@@ -780,6 +780,12 @@ export function useWorkspaceThreadInbox(
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
     cancelPreparation,
+    preparingChannelThread(post: LocalPost) {
+      return (
+        preparing.current?.channelId === post.channelId &&
+        preparing.current.id === post.id
+      );
+    },
     prepareChannelThread(
       post: LocalPost,
       show: (opening?: ThreadOpeningResult) => void,

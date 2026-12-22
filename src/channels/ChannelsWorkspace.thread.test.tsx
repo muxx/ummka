@@ -1424,3 +1424,23 @@ test("a missing root keeps the reply editor closed and a later history limit ove
     ),
   ).toBe(false);
 });
+
+test("repeat activation shares the pending local thread read", async () => {
+  const account = mount(true);
+  const gate = deferred<void>();
+  const button = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  account.readThreadWindow.mockImplementationOnce(async () => {
+    await gate.promise;
+    return { kind: "missing" };
+  });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+  expect(account.readThreadWindow.mock.calls[0][1]?.signal?.aborted).toBe(
+    false,
+  );
+  await act(async () => gate.resolve());
+  await screen.findByRole("complementary", { name: "Thread" });
+});

@@ -3923,6 +3923,7 @@ export function ChannelsWorkspace({
     return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
   }
   const openChannelThread = useCommittedCallback((post: LocalPost) => {
+    if (inbox.preparingChannelThread(post)) return;
     inbox.cancelPreparation();
     if (activeThread?.id === post.id) return;
     const show = (opening?: ThreadOpeningResult) => {
@@ -3983,9 +3984,14 @@ export function ChannelsWorkspace({
           )
         ) {
           cancelCollectionOpen();
-          // Opening the menu already claimed its source. A second activation
-          // of its dismissed action must not abort the first activation.
-          if (!inbox.visible && !actions.anchor) inbox.cancelPreparation();
+          // A thread command decides whether it supersedes the pending read.
+          // The menu already claimed the source when it opened.
+          if (
+            !inbox.visible &&
+            !actions.anchor &&
+            !event.target.closest('[data-post-focus="thread-replies"]')
+          )
+            inbox.cancelPreparation();
         }
       }}
     >
