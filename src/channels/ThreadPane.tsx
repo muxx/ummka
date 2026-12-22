@@ -45,6 +45,7 @@ import {
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OutgoingRecoveryActions } from "./OutgoingRowActions.tsx";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
+import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
@@ -1534,19 +1535,18 @@ function ThreadContent({
   // root pinned above its marker would immediately request the next page.
   const showStart =
     holdOlder ||
-    (state.earlier
-      ? state.earlier.up.status === "end"
-      : !reader.hasLocalEdge("up") &&
-        (!online ||
-          !state.replies.length ||
-          state.up.status === "end" ||
-          state.up.status === "restricted" ||
-          (!reader.hasStoredWindow &&
-            (!reader.hasReadPage() ||
-              // A forward page can already project older rows from SQLite.
-              (post.rootId &&
-                state.up.status === "loading" &&
-                state.up.initial)))));
+    !!state.earlier ||
+    (!reader.hasLocalEdge("up") &&
+      (!online ||
+        !state.replies.length ||
+        state.up.status === "end" ||
+        state.up.status === "restricted" ||
+        (!reader.hasStoredWindow &&
+          (!reader.hasReadPage() ||
+            // A forward page can already project older rows from SQLite.
+            (post.rootId &&
+              state.up.status === "loading" &&
+              state.up.initial)))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount =
     replyCount !== undefined ||
@@ -1778,6 +1778,9 @@ function ThreadContent({
             waitingForReplies && (
               <ReadingPaneLoading message={workspace.loadingHistory} />
             )
+          )}
+          {state.earlier && state.earlier.up.status !== "end" && (
+            <PageEdge surface="history" description={text.up} />
           )}
           {!state.earlier && earlierEdge}
           {outgoing.localNotice}

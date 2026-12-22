@@ -2134,7 +2134,7 @@ async function openLinkedReply(
     earlierCommitted?: boolean;
     shortAppend?: boolean;
     largePage?: boolean;
-    savedContext?: boolean;
+    savedContext?: true | "partial";
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2193,7 +2193,10 @@ async function openLinkedReply(
       kind: "ready",
       root: post,
       replies: [{ ...earlier, messageSource: null }],
-      up: { kind: "end" },
+      up:
+        options.savedContext === "partial"
+          ? { kind: "local", cursor: earlier }
+          : { kind: "end" },
       down: { kind: "end" },
     });
   const boundary = (loaded: boolean, next: typeof continuation) => {
@@ -2621,3 +2624,19 @@ test.each(["page", "failure", "reader"] as const)(
     if (release === "reader") await settle("down");
   },
 );
+
+test("an earlier fragment with its own local continuation preserves the root and both gaps", async () => {
+  const { feed, start, settle } = await openLinkedReply({
+    savedContext: "partial",
+  });
+  expect(start.querySelector("button")).toBeTruthy();
+  const gap = within(feed).getByText("Earlier replies haven’t been loaded.");
+  expect(
+    gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(feed.querySelectorAll('[data-thread-edge="up"]')).toHaveLength(1);
+  await settle("up");
+  await settle("down");
+  expect(gap.isConnected).toBe(false);
+});
