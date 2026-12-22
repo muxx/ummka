@@ -523,13 +523,23 @@ export function useWorkspaceProfiles(
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
-    for (const [name, { profile, savedOnly }] of knownOwners) {
+    for (const [name, { profile, savedOnly, verified }] of knownOwners) {
       if (!profile || refused?.has(profile.id)) continue;
       // SQLite can update the account before this pane's first read on resume.
       // Only a signed owner can supply an interactive target across cycles.
-      if (mentionNames.has(name) && (!online || savedOnly))
+      const observation =
+        result?.cycle.connection === connection
+          ? result.observed.get(name)
+          : undefined;
+      const passive =
+        savedOnly ||
+        (!verified &&
+          observation?.outcome === "omitted" &&
+          observation.id === profile.id &&
+          observation.mentionCycle !== cycle);
+      if (mentionNames.has(name) && (!online || passive))
         savedMentions.set(name, profile);
-      if (!online || (savedOnly && !labelNames.has(name))) continue;
+      if (!online || (passive && !labelNames.has(name))) continue;
       if (
         !mentionNames.has(name) &&
         result?.cycle.connection === connection &&
@@ -538,7 +548,7 @@ export function useWorkspaceProfiles(
         continue;
       profiles[profile.id] = profile;
       usernames[name] = profile.id;
-      if (!savedOnly && mentionNames.has(name)) {
+      if (!passive && mentionNames.has(name)) {
         mentionUsernames[name] = profile.id;
         claimedMentions.add(name);
       }
@@ -594,12 +604,13 @@ export function useWorkspaceProfiles(
             if (!owner?.omitted && !(local && observation?.mentionCycle))
               return false;
             return hasKnownMentionPrefix(name, (shorter) => {
-              const id =
-                mentionUsernames[shorter] ?? savedMentions.get(shorter)?.id;
-              if (!id) return false;
               // A permitted shared-DM profile may have been omitted too.
-              // Offline, this only supplies the display name for the text.
-              return !online || knownOwners.get(shorter)?.verified === true;
+              // Keep its passive label while the resume lookup is pending.
+              if (savedMentions.has(shorter)) return true;
+              return (
+                !!mentionUsernames[shorter] &&
+                (!online || knownOwners.get(shorter)?.verified === true)
+              );
             });
           }),
         )

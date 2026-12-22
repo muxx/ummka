@@ -1773,9 +1773,13 @@ test.each([true, false])(
   },
 );
 
-test.each([true, false])(
-  "an early pane-local omission preserves the name offline without making it actionable (matched %s)",
-  async (matched) => {
+test.each([
+  { matched: true, started: false },
+  { matched: false, started: false },
+  { matched: false, started: true },
+])(
+  "a punctuated label survives offline and pending resume (matched $matched, reader started $started)",
+  async ({ matched, started }) => {
     const vera = channelProfile({
       id: "v".repeat(26),
       username: "vera",
@@ -1788,6 +1792,7 @@ test.each([true, false])(
     });
     const reader = account.observeChannelEvents.mock.calls[0][4];
     if (!reader) throw Error("Missing reader");
+    if (started) act(() => reader(true));
     account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
       matched && usernames.includes("vera") ? [vera] : [],
     );
@@ -1796,7 +1801,13 @@ test.each([true, false])(
     await act(async () => account.setOnline(false));
     expect(screen.getByText("@Vera North")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+    const pending = deferred<(typeof vera)[]>();
+    account.refreshSavedProfiles.mockReturnValue(pending.promise);
     await act(async () => account.setOnline(true));
+    expect(screen.getByText("@Vera North")).toBeTruthy();
+    if (!matched)
+      expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+    await act(async () => pending.resolve(matched ? [vera] : []));
     await screen.findByRole("button", { name: "@Vera North" });
   },
 );
