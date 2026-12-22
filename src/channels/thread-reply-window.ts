@@ -1344,8 +1344,18 @@ export function openThreadReplyWindow(
     const replies = state.replies
       .filter((row) => !deleted.has(row.id))
       .map(updated);
-    if (changed.size)
-      publish({ ...state, root: state.root && updated(state.root), replies });
+    if (changed.size) {
+      const earlier = state.earlier;
+      publish({
+        ...state,
+        root: state.root && updated(state.root),
+        replies,
+        earlier: earlier && {
+          ...earlier,
+          replies: earlier.replies.filter(canShow).map(updated),
+        },
+      });
+    }
     if (!reconcile && !relevant.some((row) => row.kind === "created")) return;
     // Preserve the open reply boundary. A reader before a gap reaches new replies
     // through the existing forward page control.
@@ -1862,7 +1872,8 @@ export function openThreadReplyWindow(
         rememberCards(change);
         const previous = bodies.get(change.id);
         if (
-          cardEdits.has(change.id) &&
+          (cardEdits.has(change.id) ||
+            state.earlier?.replies.some((row) => row.id === change.id)) &&
           (!previous || previous.updateAt < change.updateAt)
         )
           bodies.set(change.id, change);
