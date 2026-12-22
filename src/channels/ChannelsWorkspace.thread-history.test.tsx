@@ -2671,3 +2671,61 @@ test("a live append respects focus on the linked reply after both pages settle",
   expect(feed.scrollHeight - feed.clientHeight).toBe(250);
   expect(row.getBoundingClientRect().top).toBe(120);
 });
+test("signed history can beat a slow supplemental local thread read", async () => {
+  const { account } = liveWorkspace(true, false);
+  const incoming = { ...reply, userId: foreign };
+  const parent = localRoot();
+  const gate = deferred<void>();
+  notificationMembership(
+    account,
+    parent,
+    incoming,
+    "notification",
+  ).state.unreadReplies = 1;
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.readThreadWindow
+    .mockResolvedValueOnce({ kind: "missing" })
+    .mockImplementationOnce(async () => {
+      await gate.promise;
+      return {
+        kind: "ready",
+        root: parent,
+        replies: [
+          {
+            ...incoming,
+            id: "a".repeat(26),
+            message: "Late stale context",
+            messageSource: null,
+            createAt: 110,
+          },
+        ],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    })
+    .mockResolvedValue({
+      kind: "ready",
+      root: parent,
+      replies: [{ ...incoming, messageSource: null }],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [],
+  });
+  await screen.findByText(root.message);
+  account.setPosition(replyNotification(account.rid, incoming));
+  const feed = await screen.findByRole("region", { name: "Replies" });
+  await within(feed).findByText(incoming.message);
+  expect(
+    account.readThreadPage.mock.calls
+      .filter(([query]) => query.cursor?.id === incoming.id)
+      .map(([query]) => query.direction)
+      .sort(),
+  ).toEqual(["down", "up"]);
+  await act(async () => gate.resolve());
+  expect(within(feed).queryByText("Late stale context")).toBeNull();
+  expect(within(feed).getByText(incoming.message)).toBeTruthy();
+});

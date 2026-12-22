@@ -222,24 +222,30 @@ export async function readSavedThread(
       ) {
         // A signed reply body can precede its first window. The latest local
         // interval supplies context only, never a continuation for that body.
-        const earlier = await read({ kind: "latest" }, "context");
-        if (earlier.kind === "unavailable") return { snapshot: earlier };
-        if (
-          earlier.kind === "ready" &&
-          !removedDuringOpen?.has(target.id) &&
-          earlier.root.id === address.rootId &&
-          earlier.root.channelId === address.channelId &&
-          earlier.root.rootId === null &&
-          earlier.replies.length &&
-          earlier.replies.every(
-            (row) =>
-              row.rootId === address.rootId &&
-              row.channelId === address.channelId &&
-              row.id !== target.id &&
-              compareReplies(row, target) < 0,
-          )
-        )
-          return { snapshot, earlier };
+        return {
+          snapshot,
+          readContext: async () => {
+            const earlier = await read({ kind: "latest" }, "context");
+            if (earlier.kind === "unavailable") return earlier;
+            if (
+              earlier.kind === "ready" &&
+              !removedDuringOpen?.has(target.id) &&
+              earlier.root.id === address.rootId &&
+              earlier.root.channelId === address.channelId &&
+              earlier.root.rootId === null &&
+              earlier.replies.length &&
+              earlier.replies.every(
+                (row) =>
+                  row.rootId === address.rootId &&
+                  row.channelId === address.channelId &&
+                  row.id !== target.id &&
+                  compareReplies(row, target) < 0,
+              )
+            )
+              return earlier;
+            return snapshot;
+          },
+        };
       }
       if (
         !removedDuringOpen?.has(target.id) ||

@@ -2919,12 +2919,10 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       scope,
       first,
       parent,
-      undefined,
-      undefined,
-      earlier,
     );
+    reader.showEarlier(earlier);
     const before = reader.getSnapshot();
-    expect(before.earlier).toBe(earlier);
+    expect(before.earlier).toEqual(earlier);
     expect(await reader.jumpToLatest(attempt.signal, path !== "offline")).toBe(
       path === "online" || path === "offline",
     );
@@ -3287,10 +3285,8 @@ test.each(["save", "socket"])(
       scope,
       linked,
       parent,
-      undefined,
-      undefined,
-      context,
     );
+    reader.showEarlier(context);
     const fresh = {
       ...earlier,
       kind: "save" as const,

@@ -205,6 +205,7 @@ const copy = {
   },
 } as const;
 type Reader = ReturnType<typeof openThreadReplyWindow>;
+type LocalOpening = Awaited<ReturnType<typeof readSavedThread>>;
 export type OpenThreadSession = {
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
@@ -302,6 +303,7 @@ export function ThreadPane(props: Props) {
     reader: Reader;
     following?: Following;
     restoredRoot?: LocalPost;
+    waitingForContext?: boolean;
     retained?: ThreadVisitPlace;
   } | null>(null);
   const rootId = post.rootId ?? post.id;
@@ -321,7 +323,7 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
-    earlier?: SavedThread;
+    readContext?: LocalOpening["readContext"];
     removed?: ReadonlySet<string>;
     current?: () => boolean;
     handoff?: (listener: HistoryListener) => void;
@@ -395,7 +397,7 @@ export function ThreadPane(props: Props) {
     };
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
-      { snapshot, place, earlier }: Awaited<ReturnType<typeof readSavedThread>>,
+      { snapshot, place, readContext }: LocalOpening,
       at: number,
       updatedRoot?: LocalPost,
     ) => {
@@ -422,7 +424,7 @@ export function ThreadPane(props: Props) {
       }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
-        earlier,
+        readContext,
         removed,
         current,
         handoff,
@@ -527,9 +529,6 @@ export function ThreadPane(props: Props) {
             )
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
-        opening.earlier
-          ? savedThreadSeed(connection, { ...scope, teamId }, opening.earlier)
-          : undefined,
       );
     const follow = (current: Reader) =>
       collapsedThreads
@@ -543,7 +542,47 @@ export function ThreadPane(props: Props) {
           )
         : undefined;
     let following = follow(reader);
-    setSession({ reader, following, retained });
+    let contextCurrent = !!opening.readContext;
+    setSession({
+      reader,
+      following,
+      retained,
+      waitingForContext: contextCurrent,
+    });
+    // A signed page can win while SQLite looks for an older interval.
+    // Publications during the read supersede the sampled fragment.
+    async function prepareContext(
+      current: Reader,
+      readContext: NonNullable<LocalOpening["readContext"]>,
+    ) {
+      const active = () => !current.signal.aborted && !current.hasReadPage();
+      try {
+        const context = await readContext();
+        if (!active()) return;
+        if (context.kind === "unavailable") {
+          if (context.reason !== "reply") rejectLocalRead();
+          setOpeningFailure("forbidden");
+          current.close();
+        } else if (contextCurrent && context.kind === "ready") {
+          current.showEarlier(
+            savedThreadSeed(connection, { ...scope, teamId }, context),
+          );
+        }
+      } catch (error) {
+        if (active()) {
+          openingError(error);
+          current.close();
+        }
+      } finally {
+        if (active())
+          setSession((previous) =>
+            previous?.reader === current
+              ? { ...previous, waitingForContext: false }
+              : previous,
+          );
+      }
+    }
+    if (opening.readContext) void prepareContext(reader, opening.readContext);
     eventReader.current = { reader, following };
     const apply: HistoryListener = (
       _source,
@@ -554,6 +593,18 @@ export function ThreadPane(props: Props) {
       access,
     ) => {
       if (connection.lifetime.aborted) return;
+      if (
+        contextCurrent &&
+        (access?.length ||
+          reaction ||
+          changes?.some(
+            (row) =>
+              row.kind === "remove" ||
+              row.id === rootId ||
+              row.rootId === rootId,
+          ))
+      )
+        contextCurrent = false;
       for (const restriction of access ?? [])
         reader.restrictHistory(restriction);
       if (changes?.some((row) => row.kind === "remove" && row.id === rootId))
@@ -770,6 +821,7 @@ export function ThreadPane(props: Props) {
 
 function ThreadContent({
   reader,
+  waitingForContext,
   following,
   controlsHost,
   reading,
@@ -825,6 +877,7 @@ function ThreadContent({
   readVisit?: ThreadReadVisit;
   checkView?: ReturnType<typeof useThreadPaneRead>["checkView"];
   reader: Reader;
+  waitingForContext?: boolean;
   following?: Following;
   retained?: ThreadVisitPlace;
   feedRef: { current: ThreadFeed | null };
@@ -1555,9 +1608,9 @@ function ThreadContent({
       : 0;
   if (
     post.rootId &&
-    !root &&
+    (!root || waitingForContext) &&
     !deletedRoot &&
-    online &&
+    (online || waitingForContext) &&
     !localFailure &&
     !reader.hasReadPage() &&
     state.up.status !== "error" &&

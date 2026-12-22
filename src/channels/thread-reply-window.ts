@@ -300,7 +300,6 @@ export function openThreadReplyWindow(
   initialRoot?: LocalPost,
   saved?: StoredThreadSeed | RestoredThread,
   removedRoot?: RemovedThreadRoot,
-  earlier?: StoredThreadSeed,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
   const parked = saved && "up" in saved ? saved : undefined;
@@ -422,8 +421,7 @@ export function openThreadReplyWindow(
   let openingAtUnread = false;
   const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
-    earlier,
-    root: saved?.root ?? earlier?.root ?? initialRoot ?? null,
+    root: saved?.root ?? initialRoot ?? null,
     replies: saved?.replies ?? (focus ? [focus] : []),
     up: { status: retained?.up.status ?? edges?.up.status ?? "ready" },
     down: {
@@ -1947,6 +1945,21 @@ export function openThreadReplyWindow(
     },
     hasLocalEdge: (direction: Direction) =>
       Boolean(localEdges[direction]?.local),
+    showEarlier(earlier: StoredThreadSeed) {
+      if (
+        lifetime.signal.aborted ||
+        readReplies ||
+        !focus ||
+        !canShow(focus) ||
+        !canShow(earlier.root)
+      )
+        return;
+      publish({
+        ...state,
+        root: state.root ?? earlier.root,
+        earlier: { ...earlier, replies: earlier.replies.filter(canShow) },
+      });
+    },
     getSnapshot: () => state,
     isReplyVerified: (id: string) => verified.has(id),
     readReceiptWindow(throughId?: string) {

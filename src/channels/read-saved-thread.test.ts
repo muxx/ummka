@@ -1810,8 +1810,10 @@ test.each([
       kind === "deleted" ? new Set([target.id]) : undefined,
     );
     if (kind !== "deleted") {
-      expect(result.snapshot).toEqual(kind === "denied" ? denial : missing);
-      expect(result.earlier).toEqual(kind === "older" ? latest : undefined);
+      expect(result.snapshot).toEqual(missing);
+      expect(await result.readContext?.()).toEqual(
+        kind === "denied" ? denial : kind === "older" ? latest : missing,
+      );
       expect(
         account.readThreadWindow.mock.calls.map(([q]) => q.position),
       ).toEqual([{ kind: "around", postId: target.id }, { kind: "latest" }]);
