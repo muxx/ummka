@@ -2679,7 +2679,15 @@ test.each(["focused", "blurred"])(
     expect(row.getBoundingClientRect().top).toBe(120);
   },
 );
-test.each(["slow", "storage", "denied"])(
+const contextCases = [
+  "slow",
+  "storage",
+  "denied",
+  "unrelated deletion",
+  "deleted context",
+  "unrelated reaction",
+] as const;
+test.each(contextCases)(
   "signed history and a supplemental local thread read (%s)",
   async (mode) => {
     const { account } = liveWorkspace(true, false);
@@ -2732,6 +2740,30 @@ test.each(["slow", "storage", "denied"])(
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(2),
     );
+    if (
+      mode === "unrelated deletion" ||
+      mode === "deleted context" ||
+      mode === "unrelated reaction"
+    ) {
+      const id = (mode === "deleted context" ? "a" : "z").repeat(26);
+      act(() => {
+        if (mode === "unrelated reaction") account.publishReaction(id, []);
+        else
+          account.notifyChannelHistoryChanged(
+            parent.channelId,
+            new AbortController().signal,
+            [{ kind: "remove", id, channelId: parent.channelId }],
+          );
+      });
+      await act(async () => gate.resolve());
+      const feed = await screen.findByRole("region", { name: "Replies" });
+      await within(feed).findByText(incoming.message);
+      const context = within(feed).queryByText("Late stale context");
+      if (mode === "deleted context") expect(context).toBeNull();
+      else expect(context).toBeTruthy();
+      await act(async () => network.resolve());
+      return;
+    }
     if (mode === "denied") {
       await act(async () => gate.resolve());
       await act(async () => network.resolve());

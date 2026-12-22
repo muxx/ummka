@@ -542,15 +542,15 @@ export function ThreadPane(props: Props) {
           )
         : undefined;
     let following = follow(reader);
-    let contextCurrent = !!opening.readContext;
+    let changedDuringRead = opening.readContext ? new Set<string>() : undefined;
     setSession({
       reader,
       following,
       retained,
-      waitingForContext: contextCurrent,
+      waitingForContext: !!opening.readContext,
     });
     // A signed page can win while SQLite looks for an older interval.
-    // Publications during the read supersede the sampled fragment.
+    // Only changes to the sampled posts or their access invalidate the fragment.
     async function prepareContext(
       current: Reader,
       readContext: NonNullable<LocalOpening["readContext"]>,
@@ -563,7 +563,13 @@ export function ThreadPane(props: Props) {
           if (context.reason !== "reply") rejectLocalRead();
           setOpeningFailure("forbidden");
           current.close();
-        } else if (contextCurrent && context.kind === "ready") {
+        } else if (
+          changedDuringRead &&
+          context.kind === "ready" &&
+          !changedDuringRead.has(rootId) &&
+          !changedDuringRead.has(initialPost.id) &&
+          !context.replies.some((row) => changedDuringRead?.has(row.id))
+        ) {
           current.showEarlier(
             savedThreadSeed(connection, { ...scope, teamId }, context),
           );
@@ -576,6 +582,7 @@ export function ThreadPane(props: Props) {
           current.close();
         }
       } finally {
+        changedDuringRead = undefined;
         if (active())
           setSession((previous) =>
             previous?.reader === current
@@ -595,18 +602,20 @@ export function ThreadPane(props: Props) {
       access,
     ) => {
       if (connection.lifetime.aborted) return;
-      if (
-        contextCurrent &&
-        (access?.length ||
-          reaction ||
-          changes?.some(
-            (row) =>
+      if (changedDuringRead) {
+        if (reader.hasReadPage() || affectsThreadAccess(rootId, access))
+          changedDuringRead = undefined;
+        else {
+          if (reaction) changedDuringRead.add(reaction.postId);
+          for (const row of changes ?? [])
+            if (
               row.kind === "remove" ||
               row.id === rootId ||
-              row.rootId === rootId,
-          ))
-      )
-        contextCurrent = false;
+              row.rootId === rootId
+            )
+              changedDuringRead.add(row.id);
+        }
+      }
       for (const restriction of access ?? [])
         reader.restrictHistory(restriction);
       if (changes?.some((row) => row.kind === "remove" && row.id === rootId))
