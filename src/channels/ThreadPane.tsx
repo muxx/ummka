@@ -116,6 +116,7 @@ import {
 } from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
+  focusOutsideTimelinePost,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -2259,19 +2260,6 @@ function atThreadEnd(pane: HTMLElement) {
   );
 }
 
-// Only the linked article (including its controls) receives automatic focus.
-// Let the browser reveal other posts and history controls during paging.
-function focusOutsideReply(
-  pane: HTMLElement,
-  focus: Element | null,
-  id: string,
-) {
-  if (!focus || focus === pane || !pane.contains(focus)) return null;
-  return focus.closest<HTMLElement>("[data-post-id]")?.dataset.postId === id
-    ? null
-    : focus;
-}
-
 class ThreadFeed extends Component<FeedProps, JumpState> {
   state: JumpState = { jump: "idle" };
 
@@ -2658,7 +2646,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     const id = this.openingLink;
     if (!pane || !id || !this.awaitingContext(state)) return false;
-    if (focusOutsideReply(pane, pane.ownerDocument.activeElement, id))
+    if (focusOutsideTimelinePost(pane, pane.ownerDocument.activeElement, id))
       return false;
     return (
       !this.scrollInput.touching &&
@@ -2724,7 +2712,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         : focused;
     let openingAnchor: FeedSnapshot["openingAnchor"];
     if (opening) {
-      const explicitFocus = focusOutsideReply(pane, focusOwner, focusedId);
+      const explicitFocus = focusOutsideTimelinePost(
+        pane,
+        focusOwner,
+        focusedId,
+      );
       const row = explicitFocus
         ? explicitFocus.closest<HTMLElement>("[data-post-id]")
         : !followsReply

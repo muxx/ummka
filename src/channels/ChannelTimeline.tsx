@@ -66,6 +66,7 @@ import {
 } from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
+  focusOutsideTimelinePost,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -899,8 +900,10 @@ class TimelineScroller extends Component<ScrollProps> {
             }
             observeTimelineOffset(currentTarget);
             if (target !== currentTarget) {
-              const post = target.closest<HTMLElement>("[data-post-id]");
-              if (post && post.dataset.postId !== this.linkedPost)
+              if (
+                this.linkedPost &&
+                focusOutsideTimelinePost(currentTarget, target, this.linkedPost)
+              )
                 this.linkedPost = undefined;
               // WebKit can reveal a newly focused control after focusin.
               this.focusFrame = requestAnimationFrame(this.finishFocusScroll);

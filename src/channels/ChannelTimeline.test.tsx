@@ -3534,6 +3534,7 @@ test.each([
   ["linked", 1, 308],
   ["reflow", 2, 154],
   ["focus earlier", 2, 358],
+  ["history control", 2, 358],
   ["own control", 2, 154],
   ["resize", 2, 358],
   ["overlay", 2, 358],
@@ -3550,7 +3551,11 @@ test.each([
     const older = post("older", 1);
     const address = { requestId: 1, anchorId: linked.id };
     const initial = page(linked, older);
-    const view = render(<ChannelTimeline {...base} page={initial} />);
+    const next = page(post("arrival", 3), linked, older);
+    if (mode === "history control")
+      initial.older = next.older = { kind: "more", postId: "before" };
+    const props = { ...base, onReadEdge: vi.fn() };
+    const view = render(<ChannelTimeline {...props} page={initial} />);
     const pane = screen.getByRole("region", { name: "Channel messages" });
     let top = 0;
     Object.defineProperties(pane, {
@@ -3583,7 +3588,7 @@ test.each([
       () => new DOMRect(0, rowTop - top, 500, 92),
     );
     view.rerender(
-      <ChannelTimeline {...base} page={initial} address={address} />,
+      <ChannelTimeline {...props} page={initial} address={address} />,
     );
     await act(async () => {
       await new Promise(requestAnimationFrame);
@@ -3597,16 +3602,20 @@ test.each([
       });
     const earlier = within(pane).getByText("older").closest("article");
     if (!earlier) throw Error("Missing earlier post");
-    if (mode === "focus earlier") {
-      vi.spyOn(earlier, "getBoundingClientRect").mockImplementation(
+    const control =
+      mode === "history control"
+        ? within(pane).getByRole("button", { name: "Show earlier messages" })
+        : earlier;
+    if (mode === "focus earlier" || mode === "history control") {
+      vi.spyOn(control, "getBoundingClientRect").mockImplementation(
         () => new DOMRect(0, 560 - top, 500, 92),
       );
       fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
-      earlier.tabIndex = -1;
-      act(() => earlier.focus());
+      if (control === earlier) earlier.tabIndex = -1;
+      act(() => control.focus());
       top -= 50;
       fireEvent.scroll(pane);
-      expect(earlier.getBoundingClientRect().top).toBe(10);
+      expect(control.getBoundingClientRect().top).toBe(10);
     } else if (reflow) {
       if (mode === "own control") {
         const button = row.appendChild(document.createElement("button"));
@@ -3637,17 +3646,12 @@ test.each([
       resize(frame);
       expect(row.getBoundingClientRect().top).toBe(expected);
     }
-    view.rerender(
-      <ChannelTimeline
-        {...base}
-        page={page(post("arrival", 3), linked, older)}
-        address={address}
-      />,
-    );
+    view.rerender(<ChannelTimeline {...props} page={next} address={address} />);
     if (reflow) resize(row);
-    if (mode === "focus earlier") {
-      expect(document.activeElement).toBe(earlier);
-      expect(earlier.getBoundingClientRect().top).toBe(10);
+    if (mode === "focus earlier" || mode === "history control") {
+      resize(frame);
+      expect(document.activeElement).toBe(control);
+      expect(control.getBoundingClientRect().top).toBe(10);
     }
     expect(row.getBoundingClientRect().top).toBe(expected);
   },

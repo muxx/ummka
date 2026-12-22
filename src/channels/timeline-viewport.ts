@@ -176,6 +176,19 @@ export function setTimelineScrollTop(pane: HTMLElement, top: number) {
 
 // DOM rectangles include CSS zoom. scrollTop, the requested inset and
 // the temporary entrance translation are all in layout pixels.
+// Only the linked article (including its controls) receives automatic focus.
+// Let the browser reveal other posts and history controls during paging.
+export function focusOutsideTimelinePost(
+  pane: HTMLElement,
+  focus: Element | null,
+  id: string,
+) {
+  if (!focus || focus === pane || !pane.contains(focus)) return null;
+  return focus.closest<HTMLElement>("[data-post-id]")?.dataset.postId === id
+    ? null
+    : focus;
+}
+
 function dateInset(row: Element, height: number) {
   const day = row
     .closest(".timeline-day-group")
