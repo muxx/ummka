@@ -209,8 +209,16 @@ impl Client {
         if before != Setup::read(files) {
             return Err("deb-changed");
         }
+        let stamp = before.stamp();
+        if result == Err("deb-network")
+            && let Some(Pending::Apt { stamp: old, .. }) = &previous
+            && stamp.as_ref() == Some(old)
+        {
+            self.pending = previous;
+            return Err("deb-network");
+        }
         let result = result?;
-        let stamp = before.stamp().ok_or("deb-changed")?;
+        let stamp = stamp.ok_or("deb-changed")?;
         let Some(package) = result else {
             return Ok(Check::Apt(None));
         };
@@ -705,6 +713,15 @@ mod tests {
                 client.install_with(&action, files, previous, |_, _| Err("deb-cancelled")),
                 Err("deb-cancelled")
             );
+            let offline = || Err("deb-network");
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| offline()),
+                offline()
+            );
+            assert_eq!(
+                client.check_with(files, || Err("deb-network")),
+                Err("deb-network")
+            );
             client
                 .install_with(&action, files, previous, |package, stamp| {
                     assert_eq!(package, &offer());
@@ -723,11 +740,12 @@ mod tests {
     fn a_failed_check_never_enables_github_or_replaces_a_pinned_digest() {
         with_setup(|files| {
             let mut client = Client::default();
+            for error in ["deb-apt", INVALID_SIGNATURE] {
+                select(&mut client, files);
+                assert_eq!(client.check_with(files, || Err(error)), Err(error));
+                assert!(client.pending.is_none());
+            }
             let action = select(&mut client, files);
-            assert_eq!(
-                client.check_with(files, || Err(INVALID_SIGNATURE)),
-                Err(INVALID_SIGNATURE)
-            );
             let changed = Offer {
                 sha256: "b".repeat(64),
                 ..offer()

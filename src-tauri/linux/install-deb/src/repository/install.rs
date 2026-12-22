@@ -400,6 +400,39 @@ pub(crate) fn update(
     }
 }
 
+// Preserve Retry only for unambiguous transport failures. Limit diagnostics
+// in memory, drain the rest and never log package URLs.
+pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let mut bytes = Vec::new();
+    let read = stderr.by_ref().take(16384).read_to_end(&mut bytes);
+    let rest = io::copy(&mut stderr, &mut io::sink());
+    drop(stderr);
+    if child.wait()?.success() {
+        return Ok(());
+    }
+    let mut network = false;
+    if read.is_err() || rest? != 0 {
+        return Err(Failure::Apt);
+    }
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        if apt_reason(line) == Failure::Network {
+            network = true;
+        } else if !line.starts_with("E: Some index files failed to download.") {
+            return Err(Failure::Apt);
+        }
+    }
+    Err(if network {
+        Failure::Network
+    } else {
+        Failure::Apt
+    })
+}
+
 fn run_apt(mut command: Command, approved: Option<&str>) -> Result<(), Failure> {
     let mut child = command
         .stdout(Stdio::null())

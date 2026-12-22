@@ -237,16 +237,11 @@ fn refresh(
     )?;
     let mut update = scoped("/usr/bin/apt-get", lists, &parts);
     no_redirects(&mut update, host);
-    let result = update
+    update
         .arg("-c")
         .arg(config)
-        .args(["update", "--error-on=any"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if !result.success() {
-        return Err(Failure::Apt);
-    }
+        .args(["update", "--error-on=any"]);
+    install::refresh_index(update)?;
     // APT can accept a signed release with a different suite or codename.
     // Ask it for the authenticated Packages target in these fresh lists.
     let target = output(scoped("/usr/bin/apt-get", lists, &parts).args([
@@ -750,6 +745,7 @@ mod tests {
             "permissions" => Err(Failure::UnsafePermissions),
             "key" => Err(Failure::InvalidSignature),
             "apt" => Err(Failure::Apt),
+            "network" => Err(Failure::Network),
             _ => panic!("unknown APT probe"),
         };
         assert_eq!(check(), expected);
