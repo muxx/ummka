@@ -124,7 +124,7 @@ function Permalink({
   language: EntryLanguage;
 }) {
   const hourCycle = useAccountHourCycle();
-  const { statusProfiles, workspace } = useContext(ProfileCardSettings);
+  const { statusProfiles, authorPolicy } = useContext(ProfileCardSettings);
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const initialReference = useRef(reference);
@@ -484,11 +484,7 @@ function Permalink({
         aria-hidden="true"
       />
     );
-  const author = postAuthor(
-    quoted.post,
-    quoted,
-    workspace?.policy?.server.value,
-  );
+  const author = postAuthor(quoted.post, quoted, authorPolicy);
   const excerpt =
     quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
       ? publishedPostPreview(quoted.post)

@@ -118,12 +118,7 @@ async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [
         panic!("missing preview")
     };
     let (response, _) = preview_raster
-        .read(
-            app.handle(),
-            &owner.http,
-            &sessions,
-            &preview_grant.lifetime,
-        )
+        .read(app.handle(), &owner, &sessions, &preview_grant.lifetime)
         .await
         .unwrap();
     let reader = png::Decoder::new(std::io::Cursor::new(response.body()))
@@ -144,7 +139,7 @@ async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [
                 .unwrap();
             wait.recv_timeout(Duration::from_secs(10)).unwrap();
         }),
-        raster.read(app.handle(), &owner.http, &sessions, &request),
+        raster.read(app.handle(), &owner, &sessions, &request),
     );
     tokio::pin!(read);
     let (width, height, pixel, release) = tokio::select! {

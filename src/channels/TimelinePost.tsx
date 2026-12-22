@@ -8,7 +8,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
 import { isMobile } from "../build-platform.ts";
@@ -46,10 +45,7 @@ import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
-import {
-  canUsePublishedPostActions,
-  PostActionScope,
-} from "./post-action-scope.ts";
+import { canUsePublishedPostActions } from "./post-action-scope.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { initials } from "./profile-initials.ts";
@@ -61,13 +57,16 @@ import {
   useEventProfileFocus,
 } from "./SystemEvent.tsx";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
+import {
+  PostReactionPanel,
+  TimelineRowState,
+} from "./TimelinePostProvider.tsx";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
   OwnPublishedPost,
+  type TimelinePostRevision,
   timelinePostPresentation,
-  timelinePostRevision,
 } from "./use-own-published-post.ts";
-import { PublishedReactions } from "./use-published-reactions.ts";
 import "./grouped-posts.css";
 
 const copy = {
@@ -317,46 +316,22 @@ type RowProps = Omit<TimelinePostProps, "author"> & {
   customStatus: ReturnType<typeof useCustomUserStatus>;
 };
 
-// TimelineDays rebuilds groups while checking for new boundaries. Only keep
-// the previous group when both its visible names and reveal targets match.
-function useEventGroup(next?: MemberEventGroup) {
-  const [previous, setPrevious] = useState(next);
-  if (previous === next) return previous;
-  if (
-    previous &&
-    next &&
-    previous.expanded === next.expanded &&
-    previous.reveal === next.reveal &&
-    previous.members.length === next.members.length &&
-    previous.members.every((member, index) => {
-      const current = next.members[index];
-      return (
-        member.postId === current.postId &&
-        member.memberId === current.memberId &&
-        member.memberName === current.memberName &&
-        member.actorName === current.actorName
-      );
-    })
-  )
-    return previous;
-  setPrevious(next);
-  return next;
-}
-
-export function TimelinePost({ author, ...props }: TimelinePostProps) {
+export const TimelinePost = memo(function TimelinePost({
+  author,
+  body,
+  editing = false,
+  hasVerification = false,
+  placeholder,
+  ...props
+}: TimelinePostProps & Partial<TimelinePostRevision>) {
   const { post: stored, locale, inThread, continuation, ownName } = props;
 
   const text = copy[locale];
   const clickToReply = useContext(DisplayPreferences)?.clickToReply;
-  const eventGroup = useEventGroup(props.eventGroup);
-  const actionScope = useContext(PostActionScope);
-  const own = useContext(OwnPublishedPost);
-  const reactionScope = useContext(PublishedReactions);
+  const actionScope = useContext(TimelineRowState);
   const surface = inThread ? "thread" : "channel";
-  const { body, reading, edit } = timelinePostRevision(stored, own, surface);
-  const editing = Boolean(edit);
   const post = useMemo(
-    () => timelinePostPresentation(stored, body, editing),
+    () => timelinePostPresentation(stored, body ?? stored, editing),
     [stored, body, editing],
   );
   const commands = actionScope?.cardCommands;
@@ -366,17 +341,13 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
   const system = !post.outgoing && isChannelSystemEvent(post.type);
   const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
   const person = author(post.userId);
-  const { workspace } = useContext(ProfileCardSettings);
+  const { authorPolicy } = useContext(ProfileCardSettings);
   const {
     name: authorName,
     bot,
     statusProfile,
     showWebhookIcon,
-  } = postAuthor(
-    post.outgoing ? undefined : post,
-    person,
-    workspace?.policy?.server.value,
-  );
+  } = postAuthor(post.outgoing ? undefined : post, person, authorPolicy);
   const customStatus = useCustomUserStatus(
     !system && !continuation ? statusProfile : undefined,
     locale,
@@ -385,7 +356,6 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
     actionScope &&
       (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
   );
-  const placeholder = reading?.kind === "post" ? undefined : reading?.kind;
   const accountName = person?.name || (post.outgoing && ownName);
   const profile = person?.profile;
   const customAvatar = person?.avatar;
@@ -401,21 +371,18 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
       ))
     );
   }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
-  return (
+  const content = (
     <TimelineAuthors value={author}>
       <TimelinePostRow
         {...props}
-        eventGroup={eventGroup}
         post={post}
         stored={stored}
         editing={editing}
-        hasVerification={
-          !stored.outgoing && !!own?.verifications.has(stored.id)
-        }
+        hasVerification={hasVerification}
         placeholder={placeholder}
         hasCards={
           !placeholder &&
-          !edit &&
+          !editing &&
           !post.outgoing &&
           (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
         }
@@ -426,7 +393,7 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
             quotable &&
             (isMobile || clickToReply !== false),
         )}
-        focusable={Boolean(props.focusable || reactionScope)}
+        focusable={Boolean(props.focusable || actionScope?.reactions)}
         system={system}
         bot={bot}
         name={authorName || accountName || text.unknown}
@@ -437,7 +404,17 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
       />
     </TimelineAuthors>
   );
-}
+  if (!actionScope?.reactions) return content;
+  return (
+    <PostReactionPanel
+      panels={actionScope.reactions}
+      postId={stored.id}
+      surface={surface}
+    >
+      {content}
+    </PostReactionPanel>
+  );
+});
 
 function TimelineEditor({
   locale,

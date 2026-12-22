@@ -8,20 +8,18 @@ import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { ProfileCardProvider } from "../../src/channels/ProfileCardProvider.tsx";
 import { PublishedMentionProfiles } from "../../src/channels/PublishedMention.tsx";
 import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
 import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
-import {
-  PostActionScope,
-  usePostActionScope,
-} from "../../src/channels/post-action-scope.ts";
-import { ProfileCardSettings } from "../../src/channels/profile-card-settings.ts";
+import { usePostActionScope } from "../../src/channels/post-action-scope.ts";
 import {
   type SidebarCommandContext,
   SidebarCommands,
 } from "../../src/channels/SidebarCommands.tsx";
 import { SidebarConversationRow } from "../../src/channels/SidebarConversationRow.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
+import { TimelinePostProvider } from "../../src/channels/TimelinePostProvider.tsx";
 import {
   PublishedReactions,
   usePublishedReactions,
@@ -113,6 +111,11 @@ if (params.has("profile")) {
     });
   }
 }
+const aliasProfiles = params.has("profile")
+  ? Object.fromEntries(
+      post.reactions.map(({ userId }) => [userId, fixtureProfile(userId)]),
+    )
+  : undefined;
 const continuation: LocalPost = {
   ...post,
   id: "f".repeat(26),
@@ -260,6 +263,8 @@ function Fixture() {
   const eventReader =
     useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);
   const reactions = usePublishedReactions({
+    channelId,
+    inboxChannelId: undefined,
     account,
     online: true,
     userId,
@@ -274,10 +279,7 @@ function Fixture() {
       remove: "allowed",
       uniqueLimit: 50,
     }),
-    participant: () =>
-      params.has("profile")
-        ? { name: "Fixture reader", username: "reader" }
-        : undefined,
+    aliasProfiles,
     profileDestination: {
       format: bot ? "full_name" : "username",
       directory: { status: "loading", value: null },
@@ -301,7 +303,7 @@ function Fixture() {
   return (
     <DisplayPreferences value={display}>
       <PublishedReactions value={reactions}>
-        <PostActionScope value={actions}>
+        <TimelinePostProvider value={actions}>
           <PublishedMentionProfiles
             value={
               params.has("profile")
@@ -356,7 +358,7 @@ function Fixture() {
               )}
             </main>
           </PublishedMentionProfiles>
-        </PostActionScope>
+        </TimelinePostProvider>
       </PublishedReactions>
     </DisplayPreferences>
   );
@@ -426,7 +428,7 @@ function DirectRows() {
     return () => presence?.setActive(false);
   }, [workspace]);
   return (
-    <ProfileCardSettings value={{ workspace }}>
+    <ProfileCardProvider workspace={workspace}>
       <div style={{ background: "var(--navigation)", width: 240 }}>
         {[authorId, peerId].map((id) => {
           const title = id === authorId ? "Vera" : "Egor";
@@ -461,7 +463,7 @@ function DirectRows() {
           );
         })}
       </div>
-    </ProfileCardSettings>
+    </ProfileCardProvider>
   );
 }
 

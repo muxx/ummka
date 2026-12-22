@@ -7,6 +7,10 @@ import http2 from "node:http2";
 import https from "node:https";
 import type { Server, Socket } from "node:net";
 import { join } from "node:path";
+import {
+  portraitChannel,
+  portraitPost,
+} from "../contract/compatibility/portrait.ts";
 import { accountNotificationFixture } from "./account-notifications.ts";
 import { authPrefix, checkAuthVisits, handleAuth } from "./authentication.ts";
 import { eventFixture } from "./channel-events.ts";
@@ -195,6 +199,7 @@ export async function startFixture(
   let conflict = true;
   let refuseRemoval = true;
   let rejectProbe = false;
+  let portraitPostId = "";
   let missingPlugin = true;
   let refuseLogout = true;
   const versions = new Map<string, number>();
@@ -204,6 +209,77 @@ export async function startFixture(
   const tls = https.createServer(certs.trusted, (request, response) => {
     const path = request.url;
     observe("https", path);
+    if (path?.startsWith("/south/api/v4/")) {
+      assert.equal(request.headers.authorization, "Bearer south");
+      assert.equal(request.method, "GET");
+      const route = path.slice("/south/api/v4/".length);
+      const author = "v".repeat(26);
+      const dm = "j".repeat(26);
+      const group = "g".repeat(26);
+      const mismatched = "m".repeat(26);
+      const json = (body: object) =>
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify(body));
+      if (route.startsWith("posts/")) {
+        const id = route.slice(6);
+        assert.notEqual(
+          id,
+          "f".repeat(26),
+          "Normal priority must skip portrait I/O",
+        );
+        portraitPostId = id;
+        if (id === "x".repeat(26)) {
+          response.writeHead(403).end();
+          return;
+        }
+        const post = portraitPost(id, id === group ? group : dm, author);
+        if (id === "w".repeat(26)) post.props = { from_webhook: "true" };
+        if (id === "t".repeat(26)) {
+          post.type = "me";
+          post.props = { attachment: "a".repeat(300 * 1024) };
+        }
+        json(post);
+      } else if (route === "channels/" + dm || route === "channels/" + group) {
+        const id = route.slice(9);
+        json(
+          portraitChannel(
+            id,
+            (portraitPostId === mismatched
+              ? "b".repeat(26)
+              : "Abc01234567890123456789012") +
+              "__" +
+              author,
+            id === dm ? "D" : "G",
+          ),
+        );
+      } else {
+        assert.notEqual(
+          portraitPostId,
+          mismatched,
+          "Unrelated DM must not fetch artwork",
+        );
+        assert.equal(route, "users/" + author + "/image");
+        // Hold the response until the client cancels its bounded read.
+        if (portraitPostId === "t".repeat(26)) return;
+        if (portraitPostId === "r".repeat(26)) {
+          held = () => response.writeHead(404).end();
+          events.emit("/push-check/held");
+          return;
+        }
+        response
+          .writeHead(200, { "Content-Type": "image/png" })
+          .end(
+            readFileSync(
+              new URL(
+                "./fixtures/attachment-images/thumbnail.png",
+                import.meta.url,
+              ),
+            ),
+          );
+      }
+      return;
+    }
     if (path === "/push-check/held" || path === "/push-check/deleted") {
       const ready = path.endsWith("held")
         ? held

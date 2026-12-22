@@ -434,6 +434,48 @@ try {
     );
     await cdp("Emulation.setEmulatedMedia", { features: [] });
   };
+  const checkPickerFocus = async (surface: string, fromMenu: boolean) => {
+    const source = tool(
+      surface,
+      fromMenu ? ".timeline-post-actions" : ".post-reaction-palette",
+    );
+    const click = async (selector: string) => {
+      const at = await waitFor(() => point(selector), selector);
+      await move(at);
+      await button(at, "mousePressed");
+      await button(at, "mouseReleased");
+    };
+    await controlHover(source);
+    await click(source);
+    if (fromMenu)
+      await click(".post-actions-dialog[open] .post-reaction-palette");
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const opened = document.querySelectorAll("[data-post-tools-open]");
+          return (
+            opened.length === 1 &&
+            opened[0] === document.querySelector(selector) &&
+            !!document.querySelector(".composer-emoji-picker[open]") &&
+            !document.querySelector(".post-actions-dialog[open]")
+          );
+        }, source),
+      `Only ${source} owns the picker`,
+    );
+    await key("Escape");
+    await waitFor(
+      () =>
+        evaluate(
+          (selector) =>
+            document.activeElement === document.querySelector(selector) &&
+            !document.querySelector(
+              "[data-post-tools-open], .composer-emoji-picker[open]",
+            ),
+          source,
+        ),
+      `Escape restores focus to ${source}`,
+    );
+  };
   const checkSelectedMenu = async (
     surface: string,
     label: string,
@@ -520,6 +562,7 @@ try {
       () => evaluate((selector) => !document.querySelector(selector), dialog),
       `${label} Escape closes More`,
     );
+    await checkPickerFocus(surface, true);
     console.log(
       `${label}: rest, hover and Tab retain selected menu fill, forced focus ${forcedFocus.outline[2]}`,
     );
@@ -925,6 +968,7 @@ try {
       await button(body, "mousePressed");
       await button(body, "mouseReleased");
       await checkSelectedToolbarOutline(surface, `${theme} ${label}`);
+      await checkPickerFocus(surface, false);
     }
     const narrowWidth = 650;
     await viewport(narrowWidth);

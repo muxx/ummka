@@ -1,8 +1,10 @@
 import {
   type ContextType,
+  memo,
   type PointerEvent,
   type ReactNode,
   type Ref,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -36,14 +38,19 @@ import {
 } from "./PublishedPostReactions.tsx";
 import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
+import { usePostValue } from "./post-values.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
 import { ReplyIcon } from "./ReplyIcon.tsx";
 import {
+  type PostButtonActions,
+  PostButtons,
+  PostReactionOverlay,
+} from "./TimelinePostProvider.tsx";
+import {
   OwnPublishedPost,
   type PostSurface,
 } from "./use-own-published-post.ts";
-import { PublishedReactions } from "./use-published-reactions.ts";
 
 type Scope = NonNullable<ContextType<typeof PostActionScope>>;
 type PostTime = { label: string; dateTime: string; dayLabel: string };
@@ -56,29 +63,27 @@ type PublishedActions = {
   language: EntryLanguage;
   surface?: PostSurface;
   openThread?: () => void;
-  quoteDraft?: QuoteDraft;
+  canQuote: boolean;
   postTime?: PostTime;
   editedLabel?: string;
 };
 
-export function PublishedPostActions({
-  canQuote,
-  ...props
-}: Omit<PublishedActions, "quoteDraft"> & { canQuote: boolean }) {
-  const scope = useContext(PostActionScope);
-  if (!scope) return null;
-  const { post, surface = "channel" } = props;
-  const target = scope.quoteDrafts?.[surface];
-  const quoteDraft =
-    canQuote &&
-    target?.channelId === post.channelId &&
-    (surface !== "thread" || target.rootId === (post.rootId || post.id))
-      ? target
-      : undefined;
-  return <PostActions {...props} scope={scope} quoteDraft={quoteDraft} />;
+export function PublishedPostActions(props: PublishedActions) {
+  const buttons = useContext(PostButtons);
+  const id = useId();
+  if (!buttons) return null;
+  const overlay = use(PostReactionOverlay);
+  return (
+    <PostActions
+      {...props}
+      {...buttons}
+      id={id}
+      ownsPalette={overlay?.paletteId === id}
+    />
+  );
 }
 
-function PostActions({
+const PostActions = memo(function PostActions({
   post,
   reactionPost = post,
   author,
@@ -87,25 +92,37 @@ function PostActions({
   language,
   surface = "channel",
   openThread,
-  quoteDraft,
+  canQuote,
   postTime,
   editedLabel,
-  scope,
-}: PublishedActions & { scope: Scope }) {
-  const id = useId();
-  const reaction = useContext(PublishedReactions)?.overlay;
-  const ownsPalette = reaction?.kind === "palette" && reaction.anchor.id === id;
-  const status = useSyncExternalStore(
-    scope.account.subscribeToSavedPostState,
-    () => scope.account.getSavedPostPresentation(post.id),
+  id,
+  ownsPalette,
+  menus,
+  account,
+  text,
+  online,
+  open,
+  save,
+}: PublishedActions &
+  PostButtonActions & { id: string; ownsPalette: boolean }) {
+  const status = useSyncExternalStore(account.subscribeToSavedPostState, () =>
+    account.getSavedPostPresentation(post.id),
   );
-  const { text, online, open, save } = scope;
   const bookmark = useMemo(
     () => savePresentation(status, { text, online }),
     [status, text, online],
   );
   const thread = post.type === "burn_on_read" ? undefined : openThread;
-  const anchor = scope.anchor?.id === id ? scope.anchor : null;
+  const selected = usePostValue(menus, id);
+  const scope = selected ? use(PostActionScope) : null;
+  const anchor = scope?.anchor === selected ? selected : undefined;
+  const target = scope?.quoteDrafts?.[surface];
+  const quoteDraft =
+    canQuote &&
+    target?.channelId === post.channelId &&
+    (surface !== "thread" || target.rootId === (post.rootId || post.id))
+      ? target
+      : undefined;
   const expanded = Boolean(anchor);
   const postId = post.id;
   const label = postTime
@@ -166,6 +183,7 @@ function PostActions({
       {saveButton}
       {menuButton}
       {anchor &&
+        scope &&
         createPortal(
           <ActionDialog
             anchor={anchor}
@@ -187,7 +205,7 @@ function PostActions({
         )}
     </>
   );
-}
+});
 
 function savePresentation(
   status: ReturnType<Scope["account"]["getSavedPostPresentation"]>,

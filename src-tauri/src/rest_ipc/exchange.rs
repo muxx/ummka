@@ -48,6 +48,8 @@ impl Resource for Exchange {}
 pub(super) struct Session {
     pub(super) http: Arc<RestConnection>,
     pub(super) emoji: super::image_resource::EmojiCache,
+    #[cfg(target_os = "android")]
+    pub(super) image_readers: crate::pdf::ImageReaders,
     resources: Mutex<ResourceTable>,
     pub(super) events: Mutex<super::events::WindowEvents>,
     // A new observer resumes only after the previous reader releases its committed position.
@@ -77,6 +79,8 @@ impl Session {
         Self {
             http: Arc::new(http),
             emoji: Default::default(),
+            #[cfg(target_os = "android")]
+            image_readers: Default::default(),
             resources: Mutex::default(),
             events: Mutex::default(),
             event_position: AsyncMutex::default(),

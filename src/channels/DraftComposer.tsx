@@ -14,7 +14,10 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
-import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  firesTouchEvents,
+  guardButtonActivation,
+} from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -1321,15 +1324,9 @@ function DraftField({
   );
 }
 
-type SendMouseEvent = MouseEvent & {
-  pointerType?: string;
-  sourceCapabilities?: { firesTouchEvents: boolean } | null;
-};
-
-function pressSource(event: SendMouseEvent) {
+function pressSource(event: MouseEvent & { pointerType?: string }) {
   if (event.pointerType === "pen") return "pen";
-  return event.pointerType === "touch" ||
-    event.sourceCapabilities?.firesTouchEvents
+  return event.pointerType === "touch" || firesTouchEvents(event)
     ? "touch"
     : "mouse";
 }
@@ -1375,8 +1372,7 @@ function useSendActivation(
     },
     onMouseDown(event) {
       if (!legacyInput) return;
-      const { sourceCapabilities } = event.nativeEvent as SendMouseEvent;
-      if (event.button === 0 && sourceCapabilities?.firesTouchEvents === false)
+      if (event.button === 0 && firesTouchEvents(event.nativeEvent) === false)
         blocked.current.mouse = checking;
     },
     onClick(event) {

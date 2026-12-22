@@ -59,6 +59,40 @@ fn sizes(frame: &CardImageRaster, source: (u32, u32), output: (u32, u32)) {
     assert_eq!(frame.rgba.len(), (output.0 * output.1 * 4) as usize);
 }
 
+const THUMB: &[u8] =
+    include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png");
+const PREVIEW: &[u8] =
+    include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
+async fn check_attachment_frames(directory: &Path, cancel: &CancellationToken) -> Check<()> {
+    // Both attachment representations keep their former frame header.
+    #[cfg(target_os = "android")]
+    let readers = pdf::ImageReaders::default();
+    for (bytes, width, height) in [(THUMB, 4u8, 2u8), (PREVIEW, 48, 32)] {
+        let source = private_descriptor(directory, bytes)?;
+        #[cfg(target_os = "android")]
+        let reader = readers.acquire();
+        #[cfg(target_os = "android")]
+        let active = cancel.clone();
+        let attachment = pdf::decode_image(cancel.clone(), move || {
+            #[cfg(target_os = "android")]
+            {
+                reader.read(source, 100, 100, &active)
+            }
+            #[cfg(not(target_os = "android"))]
+            pdf::image_pixels(source, 100, 100)
+        })
+        .await
+        .map_err(CardImageRasterError::from)?;
+        assert_eq!(&attachment[..8], &[width, 0, 0, 0, height, 0, 0, 0]);
+        assert_eq!(
+            attachment.len(),
+            8 + usize::from(width) * usize::from(height) * 4
+        );
+    }
+
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -> Check<()> {
     pdf::webp_check::check_frames(async |input: &[u8], bounds: (i32, i32)| {
@@ -274,25 +308,7 @@ async fn signed_cards(
         check_webp_orientations(store.private_directory(), &cancel).await?;
     }
 
-    // Both attachment representations keep their former frame header.
-    const THUMB: &[u8] = include_bytes!(
-        "../../../../../scripts/native-http/fixtures/attachment-images/thumbnail.png"
-    );
-    const PREVIEW: &[u8] =
-        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
-    for (bytes, width, height) in [(THUMB, 4u8, 2u8), (PREVIEW, 48, 32)] {
-        let source = private_descriptor(store.private_directory(), bytes)?;
-        let attachment =
-            pdf::decode_image(cancel.clone(), move || pdf::image_pixels(source, 100, 100))
-                .await
-                .map_err(CardImageRasterError::from)?;
-        assert_eq!(&attachment[..8], &[width, 0, 0, 0, height, 0, 0, 0]);
-        assert_eq!(
-            attachment.len(),
-            8 + usize::from(width) * usize::from(height) * 4
-        );
-    }
-
+    check_attachment_frames(store.private_directory(), &cancel).await?;
     let wide = private_descriptor(
         store.private_directory(),
         include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/wide.png"),
@@ -558,4 +574,30 @@ pub fn run_card_raster<'local>(
         env.new_string(message).map(|text| text.into_raw())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(target_os = "android")]
+#[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
+pub fn check_attachment_queue<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _: jni::objects::JObject<'local>,
+    directory: jni::objects::JString<'local>,
+) {
+    env.with_env(|env| {
+        let directory = directory.try_to_string(env)?;
+        if let Err(error) = tauri::async_runtime::block_on(
+            crate::rest_ipc::image_pixels::android_check::check_queue(
+                |bytes| private_descriptor(Path::new(&directory), bytes),
+                THUMB,
+                PREVIEW,
+            ),
+        ) {
+            env.throw_new(
+                jni::jni_str!("java/lang/AssertionError"),
+                jni::strings::JNIString::from(error.to_string()),
+            )?;
+        }
+        Ok::<(), jni::errors::Error>(())
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }

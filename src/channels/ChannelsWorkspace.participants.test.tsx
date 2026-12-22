@@ -20,6 +20,7 @@ import { isMobile } from "../build-platform.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
+import * as reactions from "./use-published-reactions.ts";
 import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
 import {
   design,
@@ -204,6 +205,224 @@ test.each(["before", "after"] as const)(
     expect(localReads()).toHaveLength(1);
   },
 );
+
+test("author renames and connectivity changes keep the reaction timeline context stable", async () => {
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  const author = channelProfile({ id: foreign, username: "before" });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    additionalProfiles: [author],
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    second: true,
+    secondAuthor: userId,
+    reactions: [fixtureReaction(root.id, "heart", userId)],
+  });
+  await screen.findByText("before");
+  await screen.findByRole("button", { name: "Reaction heart, 1: You" });
+  const initial = renders.mock.results.at(-1)?.value.timeline;
+  expect(initial).toBeDefined();
+  renders.mockClear();
+  const update = accountProfilesFor(account.lifetime).begin([foreign]);
+  act(() => {
+    update.publish(
+      [foreign],
+      () => ({ ...author, username: "after" }),
+      "exact",
+    );
+    update.stop();
+  });
+  await screen.findByText("after");
+  account.setOnline(false);
+  account.setOnline(true);
+  expect(renders).toHaveBeenCalled();
+  for (const { value } of renders.mock.results)
+    expect(value.timeline).toBe(initial);
+  renders.mockRestore();
+});
+
+test("renaming a mentioned author skips badges with unrelated unresolved participants", async () => {
+  const author = channelProfile({ id: foreign, username: "before" });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    contents: { message: "Ask @before." },
+    additionalProfiles: [author],
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    additionalPosts: [
+      {
+        ...secondRoot,
+        userId,
+        messageSource: null,
+        reactions: [fixtureReaction(secondRoot.id, "heart", "n".repeat(26))],
+      },
+    ],
+  });
+  await screen.findByRole("button", { name: "@before" });
+  const badge = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  const update = accountProfilesFor(account.lifetime).begin([foreign]);
+  act(() => {
+    update.publish(
+      [foreign],
+      () => ({ ...author, username: "after" }),
+      "exact",
+    );
+    update.stop();
+  });
+  await screen.findByText("after");
+  expect(label).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Reaction heart, 1" })).toBe(badge);
+  label.mockRestore();
+});
+
+test("reply count changes skip unchanged reaction labels on the same post", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart", foreign),
+      fixtureReaction(root.id, "wave", userId),
+    ],
+  });
+  await screen.findByRole("button", { name: /Open thread, 1 reply/ });
+  await screen.findByLabelText("Reaction heart, 1");
+  await screen.findByLabelText("Reaction wave, 1: You");
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  act(() => account.commitRootSummary(2, 400, [foreign]));
+  await screen.findByRole("button", { name: /Open thread, 2 replies/ });
+  expect(label).not.toHaveBeenCalled();
+  label.mockRestore();
+});
+
+test("an equivalent signed refresh keeps labels stable and the next click uses the latest observation", async () => {
+  const renders = vi.spyOn(reactions, "usePublishedReactions");
+  const rows = [
+    fixtureReaction(root.id, "heart", foreign),
+    fixtureReaction(root.id, "wave", userId),
+  ];
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: rows,
+  });
+  const heart = await screen.findByLabelText("Reaction heart, 1");
+  await screen.findByLabelText("Reaction wave, 1: You");
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  await act(async () =>
+    account.publishReaction(
+      root.id,
+      rows.map((row) => ({ ...row })),
+    ),
+  );
+  expect(label).not.toHaveBeenCalled();
+  label.mockRestore();
+  account.readPostReactions.mockResolvedValue(rows);
+  account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "heart"));
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(heart);
+  await waitFor(() => {
+    const latest = renders.mock.results.at(-1)?.value;
+    expect(
+      latest?.writes.row(root.id).snapshot()?.badges?.get("heart")?.acknowledged
+        ?.previousObservation,
+    ).toBe("1001");
+  });
+  renders.mockRestore();
+});
+
+test("a saved reactor survives unrelated mention reads and disappears on exact refusal", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
+  const author = channelProfile({ id: foreign, username: "known" });
+  const account = mount(true, false, {
+    contents: { message: "Ask @known." },
+    additionalProfiles: [author],
+    second: true,
+    secondAuthor: userId,
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  const badge = await screen.findByLabelText("Reaction heart, 1: known");
+  const profiles = accountProfilesFor(account.lifetime);
+  expect(profiles.select([foreign])().has(foreign)).toBe(false);
+  const other = channelProfile({ id: "n".repeat(26), username: "other" });
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [foreign]: { ...author }, [other.id]: other },
+    usernames: { known: foreign, other: other.id },
+  });
+  const label = vi.spyOn(reactions.publishedReactionText.en, "reaction");
+  const read = account.readChannelWindow.getMockImplementation();
+  if (!read) throw Error("Missing channel window");
+  account.readChannelWindow.mockImplementation(async (query) => {
+    const page = await read(query);
+    if (!page) return null;
+    return {
+      ...page,
+      posts: page.posts.map((post) =>
+        post.id === secondRoot.id
+          ? { ...post, message: "Ask @other.", editAt: 500, updateAt: 500 }
+          : post,
+      ),
+    };
+  });
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  expect(account.readSavedProfiles).toHaveBeenCalledWith(
+    expect.objectContaining({
+      usernames: expect.arrayContaining(["known", "other"]),
+    }),
+  );
+  expect(badge.isConnected).toBe(true);
+  expect(label).not.toHaveBeenCalled();
+  label.mockRestore();
+  expect(profiles.select([foreign])().has(foreign)).toBe(false);
+  const denial = profiles.begin([foreign]);
+  act(() => {
+    denial.publish([foreign], () => undefined, "exact");
+    denial.stop();
+  });
+  expect(await screen.findByLabelText("Reaction heart, 1: 1 more")).toBe(badge);
+  expect(account.refreshSavedProfiles).not.toHaveBeenCalled();
+});
+
+test("an open reaction hint follows profile changes without refetching on workspace updates", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  const person = channelProfile({
+    id: foreign,
+    username: "reactor",
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    Promise.resolve(ids.includes(foreign) ? [person] : []),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  openReactionHint(counter);
+  const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+  await waitFor(() => expect(tooltip?.textContent).toBe("reactor"));
+  account.setOnline(true);
+  const update = accountProfilesFor(account.lifetime).begin([foreign]);
+  act(() => {
+    update.publish(
+      [foreign],
+      () => ({ ...person, username: "renamed" }),
+      "exact",
+    );
+    update.stop();
+  });
+  await waitFor(() => expect(tooltip?.textContent).toBe("renamed"));
+  expect(tooltip?.hidden).toBe(false);
+  expect(
+    screen.getByRole("button", { name: "Reaction heart, 1: renamed" }),
+  ).toBe(counter);
+  expect(
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    ),
+  ).toHaveLength(1);
+});
 
 test("an unrelated live reaction preserves a failed profile lookup in the open hint", async () => {
   const heart = fixtureReaction(root.id, "heart", foreign);

@@ -18,11 +18,12 @@ import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
 import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import { usePostActionScope } from "./post-action-scope.ts";
 import {
   capturePublishedReadingOrigin,
   publishedOriginLink,
 } from "./published-reading-history.ts";
+import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -106,7 +107,7 @@ function Timeline({
     vi.fn(),
   );
   return (
-    <PostActionScope
+    <TimelinePostProvider
       value={{
         ...scope,
         cardCommands: commands,
@@ -130,7 +131,7 @@ function Timeline({
           firstInaccessiblePostTime: 0,
         }}
       />
-    </PostActionScope>
+    </TimelinePostProvider>
   );
 }
 

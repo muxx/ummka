@@ -148,6 +148,7 @@ import {
   PrivateMessagesWithoutHistory,
 } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
+import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { useAttachmentWindow } from "./PublishedAttachments.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
@@ -159,7 +160,7 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-import { ReactionIcon } from "./PublishedPostReactions.tsx";
+import { ReactionFeedback, ReactionIcon } from "./PublishedPostReactions.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,
@@ -170,12 +171,7 @@ import {
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
 import { workspaceWidthClass } from "./pane-widths.ts";
-import {
-  PostActionScope,
-  type QuoteDraft,
-  usePostActionScope,
-} from "./post-action-scope.ts";
-import { ProfileCardSettings } from "./profile-card-settings.ts";
+import { type QuoteDraft, usePostActionScope } from "./post-action-scope.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
@@ -211,6 +207,7 @@ import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
+import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
@@ -311,7 +308,6 @@ import {
 } from "./WorkspaceFeedback.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
-import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -408,11 +404,13 @@ const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
   workspace,
+  declineIncomingPost,
   desktopServers,
   teamVerifications,
   language,
 }: {
   workspace: TeamWorkspace;
+  declineIncomingPost?: () => void;
   desktopServers?: Parameters<typeof WorkspaceStatus>[0]["access"];
   teamVerifications: TeamSettingsVerifications;
   language: EntryLanguage;
@@ -1214,10 +1212,15 @@ export function ChannelsWorkspace({
   const closeThread = useCallback(() => {
     cancelPreparation();
     publishedReading?.interrupt();
-    position?.system?.stop("paused");
+    if (
+      position?.request.kind === "focus" &&
+      position.request.post.rootId &&
+      closedRequest !== position.request.requestId
+    )
+      position.system?.stop("paused", "left");
     setThread(null);
     setClosedRequest(position?.request.requestId ?? null);
-  }, [position, publishedReading, cancelPreparation]);
+  }, [position, closedRequest, publishedReading, cancelPreparation]);
   const inboxRoute = useRef<number | undefined>(undefined);
   const inboxMain = useRef<
     Omit<NonNullable<PublishedReadingOrigin["inbox"]>, "list"> | undefined
@@ -1713,6 +1716,7 @@ export function ChannelsWorkspace({
         : undefined;
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
+    if (!returning) declineIncomingPost?.();
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
@@ -1890,13 +1894,6 @@ export function ChannelsWorkspace({
       timeZone,
     }),
     [display, emojiPickerEnabled, timeZone],
-  );
-  const statusProfiles = policy.server.value?.customUserStatusesEnabled
-    ? authorsFor(connection)
-    : undefined;
-  const profileCardSettings = useMemo(
-    () => ({ workspace, readerZone: timeZone, statusProfiles }),
-    [workspace, timeZone, statusProfiles],
   );
   const accountName = own
     ? teammateName(own, settings?.nameFormat ?? "full_name")
@@ -3376,6 +3373,8 @@ export function ChannelsWorkspace({
     dialog: setMentionDialog,
   };
   const publishedReactions = usePublishedReactions({
+    channelId: channel?.id,
+    inboxChannelId: inboxRoom?.id,
     account: connection,
     online,
     userId,
@@ -3396,13 +3395,7 @@ export function ChannelsWorkspace({
         }
       );
     },
-    participant(id) {
-      const profile = profiles.byId.get(id);
-      const name = author(id)?.name;
-      return name && profile
-        ? { name, username: profile.username, profile }
-        : undefined;
-    },
+    aliasProfiles: authorNameFormat ? authorsByName.profiles : undefined,
     profileDestination,
     sessionIssue,
   });
@@ -5709,7 +5702,7 @@ export function ChannelsWorkspace({
   );
   const view = (
     <ProfileAvatars account={connection} online={online}>
-      <ProfileCardSettings value={profileCardSettings}>
+      <ProfileCardProvider workspace={workspace} readerZone={timeZone}>
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>
             <PublishedEmojiAccount value={connection}>
@@ -5732,7 +5725,7 @@ export function ChannelsWorkspace({
                                 <MediaPreferences value={mediaPreferences}>
                                   <PermalinkAccount value={permalinkAccount}>
                                     <CardImageConnection value={cardImages}>
-                                      <PostActionScope
+                                      <TimelinePostProvider
                                         value={{
                                           ...actions,
                                           cardCommands,
@@ -5759,20 +5752,14 @@ export function ChannelsWorkspace({
                                         >
                                           {content}
                                         </HideGuestTags>
-                                      </PostActionScope>
+                                      </TimelinePostProvider>
                                     </CardImageConnection>
                                   </PermalinkAccount>
                                 </MediaPreferences>
                               </MediaDownloads>
-                              <div role="status">
-                                {publishedReactions.notice && (
-                                  <FeedbackNotice
-                                    key={publishedReactions.notice.sequence}
-                                  >
-                                    {publishedReactions.notice.text}
-                                  </FeedbackNotice>
-                                )}
-                              </div>
+                              <ReactionFeedback
+                                feedback={publishedReactions.feedback}
+                              />
                             </PublishedReactions>
                             <OwnPostDialogs
                               language={language}
@@ -5804,7 +5791,7 @@ export function ChannelsWorkspace({
             </PublishedEmojiAccount>
           </PublishedLinkNavigation.Provider>
         </PublishedMentionProfiles>
-      </ProfileCardSettings>
+      </ProfileCardProvider>
     </ProfileAvatars>
   );
   return (

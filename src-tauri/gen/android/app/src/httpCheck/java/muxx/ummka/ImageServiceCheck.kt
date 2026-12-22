@@ -1,7 +1,14 @@
 package muxx.ummka
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.DeadObjectException
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import java.io.DataInputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -15,7 +22,9 @@ internal fun checkImageService(context: Context, png: ByteArray) {
     val file = File.createTempFile("sample-image", null, context.cacheDir)
     try {
         file.writeBytes(png)
-        val client = PdfClient(context)
+        checkReaderReconnect(context, file)
+        val tracked = TrackedBindings(context)
+        val client = PdfClient(tracked)
         val (abandoned, brokenOutput) = ParcelFileDescriptor.createPipe()
         abandoned.close()
         val brokenResult = brokenOutput.use {
@@ -27,25 +36,73 @@ internal fun checkImageService(context: Context, png: ByteArray) {
             "Expected an image storage error when the consumer closed the pipe, received $brokenResult"
         }
 
-        val (source, output) = ParcelFileDescriptor.createPipe()
-        val read = FutureTask {
-            ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readBytes() }
-        }
-        Thread(read, "test-attachment-image").start()
-        val result = output.use {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
-                client.image(input.fd, 200, 200, output.fd)
+        check(tracked.binds == 1 && tracked.releases == 1)
+        client.imageBinding().use { binding ->
+            repeat(2) {
+                val (source, output) = ParcelFileDescriptor.createPipe()
+                val read = FutureTask {
+                    ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readBytes() }
+                }
+                Thread(read, "test-attachment-image").start()
+                val result = output.use {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+                        binding.image(input.fd, 200, 200, output.fd, false)
+                    }
+                }
+                check(result == "null") { "Image service returned $result" }
+                val bytes = read.get(5, TimeUnit.SECONDS)
+                val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                check(bytes.size == 40 && header.int == 4 && header.int == 2)
+                check(bytes.sliceArray(8..15).contentEquals(byteArrayOf(-1, 0, 0, -1, 0, -1, 0, -128)))
+                check(bytes.sliceArray(24..27).contentEquals(byteArrayOf(12, 50, 100, -1)))
+                check(tracked.binds == 2 && tracked.releases == 1)
             }
         }
-        check(result == "null") { "Image service returned $result" }
-        val bytes = read.get(5, TimeUnit.SECONDS)
-        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        check(bytes.size == 40 && header.int == 4 && header.int == 2)
-        check(bytes.sliceArray(8..15).contentEquals(byteArrayOf(-1, 0, 0, -1, 0, -1, 0, -128)))
-        check(bytes.sliceArray(24..27).contentEquals(byteArrayOf(12, 50, 100, -1)))
+        check(tracked.binds == 2 && tracked.releases == 2)
     } finally {
         file.delete()
     }
+}
+
+// Simulate Android restarting the service on a still-bound connection.
+private fun checkReaderReconnect(context: Context, file: File) {
+    val name = ComponentName(context, PdfReaderService::class.java)
+    var calls = 0
+    fun reader(expected: Int) = object : IPdfReader.Stub() {
+        override fun open(file: ParcelFileDescriptor, result: PdfOpenResult) = error("Unexpected PDF")
+        override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor, card: Boolean): String? {
+            check(++calls == expected) { "Used a stale reader after reconnect" }
+            return null
+        }
+    }
+    var binds = 0
+    var active: ReaderConnection? = null
+    val local = object : ContextWrapper(context) {
+        override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+            check(active == null && connection is ReaderConnection)
+            active = connection
+            check(++binds == 1)
+            connection.onServiceConnected(name, reader(1))
+            return true
+        }
+        override fun unbindService(connection: ServiceConnection) {
+            check(active === connection)
+            active = null
+        }
+    }
+    PdfBinding(local).use { binding ->
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            fun read() = binding.image(fd.fd, 1, 1, fd.fd, false)
+            check(read() == "null")
+            val original = checkNotNull(active)
+            original.onServiceDisconnected(name)
+            original.onServiceConnected(name, reader(2))
+            check(read() == "null" && binds == 1)
+            original.onServiceDisconnected(name)
+            check(JSONObject(read()).getString("error") == "closed")
+        }
+    }
+    check(calls == 2 && binds == 1 && active == null)
 }
 
 // Wait for pixels to reach the pipe, then read an already-open PDF while its consumer pauses.
@@ -78,5 +135,25 @@ internal fun checkImageWhileReadingPdf(context: Context, doc: PdfBinding, png: B
         }
     } finally {
         file.delete()
+    }
+}
+
+// Either disconnect between requests or die after a partial second frame.
+internal class DyingReader : IPdfReader.Stub() {
+    var calls = 0
+    var afterFirst: (() -> Unit)? = null
+
+    override fun open(file: ParcelFileDescriptor, result: PdfOpenResult) = error("Unexpected PDF")
+
+    override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor, card: Boolean): String? {
+        val frame = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN).putInt(4).putInt(2).array()
+        if (++calls == 1) {
+            Os.write(output.fileDescriptor, frame, 0, frame.size)
+            afterFirst?.invoke()
+            return null
+        }
+        Os.lseek(file.fileDescriptor, 0, OsConstants.SEEK_END)
+        Os.write(output.fileDescriptor, frame, 0, 4)
+        throw DeadObjectException()
     }
 }

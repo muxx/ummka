@@ -379,7 +379,13 @@ export function useMessageNavigation(
       revokeSaved(position, false);
   }, [directory, position, revokeSaved]);
   useEffect(() => {
-    if (online || !current.current || modal?.kind === "access") return;
+    if (
+      online ||
+      !current.current ||
+      modal?.kind === "access" ||
+      modal?.kind === "waiting"
+    )
+      return;
     if (current.current.kind === "reading") {
       current.current.controller.abort();
       current.current = null;
@@ -447,7 +453,9 @@ export function useMessageNavigation(
     const text = copy[language];
     const bareLink = system?.request.target.postId === null;
     let joined: MembershipTarget[] = [];
+    const incomingPost = system && !system.request.published && !bareLink;
     let acceptedConsent: DestinationConsent | undefined;
+    let localSave: DestinationChoice | undefined;
     let presented = false;
     function membershipDetail() {
       return membershipConfirmationText(
@@ -509,7 +517,8 @@ export function useMessageNavigation(
             signal.removeEventListener("abort", onAbort);
             if (yes) {
               if (choice.kind === "consent") acceptedConsent = choice;
-              setModal({ kind: "waiting", choice });
+              else localSave = choice;
+              setModal(null);
             }
             resolve(yes);
           },
@@ -549,6 +558,11 @@ export function useMessageNavigation(
           }),
         signal,
         system?.request.rememberMembership,
+        (operation) => {
+          const choice = operation === "save" ? localSave : acceptedConsent;
+          if (!operation) setModal(null);
+          else if (choice) setModal({ kind: "waiting", choice });
+        },
       );
       let result: { target: Outcome; joined: MembershipTarget[] } =
         await route.open();
@@ -585,6 +599,7 @@ export function useMessageNavigation(
             task.abort();
             restore();
           },
+          incomingPost ? () => setModal(null) : undefined,
         );
         if (access === "unauthorized") {
           setModal(null);

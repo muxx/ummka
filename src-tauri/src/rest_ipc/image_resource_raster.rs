@@ -2,7 +2,6 @@ use super::{
     exchange::{ExchangeError, Session},
     image_pixels::{self, ImageRequest},
 };
-use crate::rest::RestConnection;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 use crate::rest::card_image_sources::{CardImageObservation, CardImagePlace, CardImageRole};
 use crate::sessions::AccountSessions;
@@ -202,7 +201,7 @@ impl Raster {
     pub(super) async fn read<R: tauri::Runtime>(
         &self,
         app: &tauri::AppHandle<R>,
-        http: &RestConnection,
+        owner: &Session,
         sessions: &AccountSessions,
         cancel: &CancellationToken,
     ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), ImageFailure> {
@@ -228,7 +227,7 @@ impl Raster {
                     mut bytes,
                     read,
                     delivery: handoff,
-                } = image_pixels::representation(app, http, sessions, request, cancel)
+                } = image_pixels::representation(app, owner, sessions, request, cancel)
                     .await
                     .map_err(attachment_status)?;
                 delivery = handoff;

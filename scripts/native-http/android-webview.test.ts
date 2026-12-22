@@ -189,6 +189,55 @@ function fixture(logs: string[]) {
   };
 }
 
+for (const initial of ["-921088104", "-1"]) {
+  test(`Ctrl+B restores the Android keyboard setting ${initial} and active English layout`, async () => {
+    const latin = "com.android.inputmethod.latin/.LatinIME";
+    let languages = latin;
+    let selected = initial;
+    let send: SendAndroidKey;
+    let pressed = false;
+    let restored = false;
+    async function adb(...args: string[]) {
+      if (args[1] === "am") return "Status: ok";
+      if (args[1] === "pidof") return "125";
+      if (args[0] === "logcat") {
+        await send("Ctrl+B");
+        return "UMMKA_WEBVIEW_CHECK PASS";
+      }
+      if (args[1] === "settings") {
+        const subtype = args[4] === "selected_input_method_subtype";
+        if (args[2] === "get") return subtype ? selected : languages;
+        if (subtype) selected = args[5];
+        else languages = args[5];
+        return "";
+      }
+      if (args[1].startsWith("dumpsys input_method")) {
+        if (selected === "1983547218")
+          return "mCurrentSubtype=android.view.inputmethod.InputMethodSubtype@763a8752";
+        if (pressed) restored = true;
+        return "mCurrentSubtype=android.view.inputmethod.InputMethodSubtype@c9194f98";
+      }
+      assert.match(args[1], /uinput -$/u);
+      assert.equal(languages, `'${latin};-921088104;1983547218'`);
+      assert.equal(selected, "1983547218");
+      pressed = true;
+      return "";
+    }
+    await launchWebview(
+      testAdb(adb),
+      "app",
+      "app/.MainActivity",
+      "PASS",
+      (driver) => {
+        send = driver;
+      },
+    );
+    assert.equal(selected, initial);
+    assert.equal(languages, latin);
+    assert.ok(restored);
+  });
+}
+
 for (const fatal of [
   "RustStdoutStderr: [FATAL:renderer.cc(42)] engine stopped",
   "RustStdoutStderr: [1125/130557.262:FATAL:renderer.cc(42)] engine stopped",

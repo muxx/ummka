@@ -24,6 +24,8 @@ pub(crate) enum Choice {
     #[cfg(target_os = "macos")]
     ComposerPaste {
         mixed: bool,
+        #[serde(default, rename = "plainUrl")]
+        plain_url: bool,
         #[serde(default)]
         oversized: bool,
     },
@@ -49,7 +51,11 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
 ) -> Result<(), PresentationError> {
     match choice {
         #[cfg(target_os = "macos")]
-        Choice::ComposerPaste { mixed, oversized } => {
+        Choice::ComposerPaste {
+            mixed,
+            plain_url,
+            oversized,
+        } => {
             // The disposable hosted macOS job owns its login session and general pasteboard.
             if option_env!("RUNNER_ENVIRONMENT") != Some("github-hosted") {
                 return Err(PresentationError::Unsupported);
@@ -58,6 +64,7 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
                 fn ummka_fixture_paste(
                     view: *mut std::ffi::c_void,
                     mixed: bool,
+                    plain_url: bool,
                     icon: *const u8,
                     icon_len: usize,
                 );
@@ -69,7 +76,13 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
                     } else {
                         &[]
                     };
-                    ummka_fixture_paste(webview.inner().cast(), mixed, icon.as_ptr(), icon.len());
+                    ummka_fixture_paste(
+                        webview.inner().cast(),
+                        mixed,
+                        plain_url,
+                        icon.as_ptr(),
+                        icon.len(),
+                    );
                 })
                 .map_err(|_| PresentationError::Unavailable)?;
             return Ok(());

@@ -36,6 +36,7 @@ import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
+import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import {
   restoreDisclosurePosition,
@@ -173,6 +174,7 @@ export type TimelineProps = {
 };
 
 type ScrollProps = {
+  ownsRoute?: () => boolean;
   channelId: string;
   timeZone?: string;
   label: string;
@@ -303,7 +305,10 @@ class TimelineScroller extends Component<ScrollProps> {
       focusedEdge.focus({ preventScroll: true });
     this.props.onAutoPage?.(direction, postId, "scroll");
   }
-  private readonly postTouch = createTimelinePostTouch(true);
+  private readonly postTouch = createTimelinePostTouch(
+    true,
+    () => this.props.ownsRoute,
+  );
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
   private observedContent = new Set<Element>();
@@ -1044,6 +1049,7 @@ export function ChannelTimeline({
       />
     );
   }
+  const ownsRoute = useContext(PostActionScope)?.ownsRoute;
   const own = useContext(OwnPublishedPost);
   const feed: readonly TimelineMessage[] =
     messages ?? [...(page?.posts ?? [])].reverse();
@@ -1167,6 +1173,7 @@ export function ChannelTimeline({
         </div>
       )}
       <TimelineScroller
+        ownsRoute={ownsRoute}
         ref={scroller}
         channelId={channelId}
         timeZone={time.timeZone}
@@ -1214,17 +1221,18 @@ export function ChannelTimeline({
           author={author}
           unknownDate={text.unknownDate}
         >
-          {(post, continuation, hasContinuation, group) => (
-            <Fragment key={articleKey(post)}>
-              {page?.gapsBefore?.includes(post.id) && gapMarker(post.id)}
-              {post.id === marker && <LiveUnreadDivider language={locale} />}
+          {(row, hasContinuation) => (
+            <Fragment key={articleKey(row.post)}>
+              {page?.gapsBefore?.includes(row.post.id) &&
+                gapMarker(row.post.id)}
+              {row.post.id === marker && (
+                <LiveUnreadDivider language={locale} />
+              )}
               <TimelinePost
-                post={post}
-                eventGroup={group}
-                continuation={continuation}
+                {...row}
                 hasContinuation={hasContinuation}
                 addressed={
-                  !address?.threadContext && address?.anchorId === post.id
+                  !address?.threadContext && address?.anchorId === row.post.id
                 }
                 focusable
                 locale={locale}
@@ -1234,7 +1242,7 @@ export function ChannelTimeline({
                 menuDate={time}
                 ownName={ownName}
                 onOpenThread={onOpenThread}
-                expanded={openThreadPostId === post.id}
+                expanded={openThreadPostId === row.post.id}
                 collapsedThreads={collapsedThreads}
               />
             </Fragment>

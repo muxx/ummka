@@ -76,7 +76,11 @@ npm run contract:build -- "$work/sources" "$work/openapi.json" "$work/native-aut
     -i "$work/native-auth.json" -o "$work/native" \
     --global-property models=Login_request,modelDocs=false,modelTests=false \
     --type-mappings 'string+password=models::SecretInput'
-rustfmt --edition 2024 "$work/native/src/models/login_request.rs"
+npm run contract:portrait -- "$work/openapi.json" "$work/portrait.json"
+"$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g rust \
+    -i "$work/portrait.json" -o "$work/native" \
+    --global-property models,modelDocs=false,modelTests=false
+rustfmt --edition 2024 "$work/native/src/models/"*.rs
 mkdir "$work/templates"
 for template in apis.mustache apisReturnType.mustache modelGeneric.mustache modelGenericInterfaces.mustache; do
     unzip -p "$cache/$generator" "typescript-fetch/$template" > "$work/templates/$template"

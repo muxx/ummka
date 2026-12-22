@@ -28,6 +28,19 @@ mod login_request {
 
 pub use login_request::LoginRequest;
 
+// OpenAPI Generator emits an unused models import and constructors for these read-only responses.
+#[cfg(target_os = "android")]
+#[allow(unused_imports, dead_code)]
+pub(crate) mod portrait_post {
+    include!("../../vendor/mattermost-native/portrait_post.rs");
+}
+
+#[cfg(target_os = "android")]
+#[allow(unused_imports, dead_code)]
+pub(crate) mod portrait_channel {
+    include!("../../vendor/mattermost-native/portrait_channel.rs");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

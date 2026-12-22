@@ -4,6 +4,7 @@ import {
   asUmmkaLink,
   coldLink,
   postLinks,
+  systemRoot,
   warmLink,
 } from "../webview-check/link-examples.ts";
 import { checkWebviewFailure } from "../webview-check/webview-receipt.ts";
@@ -15,6 +16,7 @@ import {
   mediaBackTimeout,
   mediaSelectionTimeout,
 } from "./android-media-timing.ts";
+import { nodeCenter } from "./android-node.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -22,7 +24,12 @@ export type TimedAdb = Adb & {
   within(timeout: number, ...args: string[]): Promise<string>;
 };
 export type SendAndroidKey = (
-  key: "KEYCODE_TAB" | "KEYCODE_BACK" | "KEYCODE_DPAD_RIGHT" | "KEYCODE_ENTER",
+  key:
+    | "KEYCODE_TAB"
+    | "KEYCODE_BACK"
+    | "KEYCODE_DPAD_RIGHT"
+    | "KEYCODE_ENTER"
+    | "Ctrl+B",
   backOwner?: "Activity",
 ) => Promise<void>;
 export const clipboardPolicySteps = [
@@ -192,6 +199,65 @@ export async function launchWebview(
     }
   }
   const send: SendAndroidKey = async (key, backOwner) => {
+    if (key === "Ctrl+B") {
+      // A new physical keyboard inherits the active AOSP keyboard language.
+      const setting = ["secure", "selected_input_method_subtype"];
+      const previous = (
+        await adb("shell", "settings", "get", ...setting)
+      ).trim();
+      assert.match(previous, /^-?\d+$/u);
+      const latin = "com.android.inputmethod.latin/.LatinIME";
+      const languages = ["secure", "enabled_input_methods"];
+      assert.equal(
+        (await adb("shell", "settings", "get", ...languages)).trim(),
+        latin,
+      );
+      const russian = "1983547218"; // LatinIME ru on the API 36 image.
+      const activeSubtype = async () => {
+        const state = await adb(
+          "shell",
+          "dumpsys input_method | grep mCurrentSubtype=",
+        );
+        const hash = /InputMethodSubtype@([0-9a-f]+)/u.exec(state)?.[1];
+        // Android prints the signed subtype ID as a hexadecimal Java hash.
+        return hash && String(Number.parseInt(hash, 16) | 0);
+      };
+      // The stored setting can be -1 (automatic) while English is active.
+      const original = await activeSubtype();
+      assert(original, "Missing active keyboard subtype before Ctrl+B");
+      const select = async (id: string, expected = id) => {
+        await adb("shell", "settings", "put", ...setting, id);
+        // Settings returns before InputMethodManager switches the active subtype.
+        const deadline = Date.now() + 5000;
+        while ((await activeSubtype()) !== expected) {
+          assert(Date.now() < deadline, "Android did not activate " + expected);
+          await delay(50);
+        }
+      };
+      try {
+        await adb(
+          "shell",
+          "settings",
+          "put",
+          ...languages,
+          `'${latin};${original};${russian}'`,
+        );
+        await select(russian);
+        // Android's input keycombination omits scan codes. Advertising Q (16)
+        // makes Android apply an alphabetic layout to Ctrl (29) and B (48).
+        await adb(
+          "shell",
+          `echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[16,29,48]}]}
+{"id":1,"command":"delay","duration":300}
+{"id":1,"command":"inject","events":[1,29,1,0,0,0,1,48,1,0,0,0,1,48,0,0,0,0,1,29,0,0,0,0]}
+{"id":1,"command":"delay","duration":100}' | uinput -`,
+        );
+      } finally {
+        await adb("shell", "settings", "put", ...languages, latin);
+        await select(previous, original);
+      }
+      return;
+    }
     let callback: string | undefined;
     if (key === "KEYCODE_BACK") {
       await waitForIme(false, "before app navigation");
@@ -636,6 +702,33 @@ async function isOffline(adb: Adb) {
   );
 }
 
+async function openColdNotification(adb: Adb, app: string) {
+  await adb("shell", "cmd", "statusbar", "expand-notifications");
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const xml = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
+    const tap = nodeCenter(xml, (node) =>
+      node.includes('text="Open fixture post"'),
+    );
+    if (tap) {
+      await adb("shell", "input", "tap", ...tap);
+      break;
+    }
+    assert(Date.now() < deadline, "Missing cold launch notification");
+    await delay(100);
+  }
+  const started = Date.now();
+  while (
+    !(await adb("shell", "ps", "-A", "-o", "NAME")).split(/\s+/u).includes(app)
+  ) {
+    assert(Date.now() - started < 8000, "Notification did not launch the app");
+    await delay(100);
+  }
+  const systemPid = await waitForLinkAck(adb, app, 1);
+  console.log("Cold notification acknowledged in", Date.now() - started, "ms");
+  return systemPid;
+}
+
 async function openSystemLink(
   adb: Adb,
   app: string,
@@ -660,9 +753,18 @@ async function openSystemLink(
     href,
   );
   assert.match(result, /Status: ok/u);
+  return waitForLinkAck(adb, app, id, requireShown);
+}
+
+async function waitForLinkAck(
+  adb: Adb,
+  app: string,
+  id: number,
+  requireShown = false,
+) {
+  const deadline = Date.now() + 45_000;
   const pid = (await adb("shell", "pidof", "-s", app)).trim();
   assert.match(pid, /^\d+$/u);
-  const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
     const output = await adb(
       "logcat",
@@ -674,7 +776,7 @@ async function openSystemLink(
     );
     checkWebviewFailure(
       output,
-      `Waiting for Android ACTION_VIEW acknowledgement ${id}.`,
+      `Waiting for Android system link acknowledgement ${id}.`,
     );
     assert.doesNotMatch(output, /FATAL EXCEPTION/u);
     if (
@@ -687,7 +789,7 @@ async function openSystemLink(
       return pid;
     await delay(100);
   }
-  throw Error(`Android ACTION_VIEW link ${id} was not acknowledged`);
+  throw Error(`Android system link ${id} was not acknowledged`);
 }
 
 export function assertExternalPostLinks(log: string, pid: string) {
@@ -791,14 +893,18 @@ export async function checkWebviewProcesses(
     "-e",
     "checkpoint",
     "permalink",
+    "-e",
+    "post",
+    systemRoot,
     component + "HttpCheckInstrumentation",
   );
   assert.match(restart, /^INSTRUMENTATION_RESULT: checkpoint=permalink\r?$/mu);
   await waitForStop(adb, app);
   const posts = postLinks(dataPort);
-  const systemPid = await openSystemLink(adb, app, activity, posts.group, 1);
+  const systemPid = await openColdNotification(adb, app);
   assert.notEqual(systemPid, seeded);
   const following = [
+    posts.group,
     posts.direct,
     posts.channel,
     posts.cold,
@@ -821,7 +927,7 @@ export async function checkWebviewProcesses(
       systemPid,
     );
   console.log(
-    `Android opened the group at cold launch and a personal conversation in process ${systemPid}. Nine deliveries were acknowledged, including submitting and withdrawing a private access request.`,
+    `Android opened a push at cold launch and a personal conversation in process ${systemPid}. Ten deliveries were acknowledged, including submitting and withdrawing a private access request.`,
   );
   // Android protects the device owner from force-stop. TLS checks have finished
   // using its test CA, so release ownership before testing process restarts.

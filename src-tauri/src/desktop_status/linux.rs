@@ -12,6 +12,41 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
         gdk::{ModifierType, keys::constants},
         glib::Propagation,
     };
+    main.with_webview(|native| {
+        native.inner().connect_key_press_event(|view, event| {
+            // XKB keycodes on X11 and Wayland are evdev positions + 8.
+            const KEY_V: u16 = 47 + 8;
+            let layers = ModifierType::MOD3_MASK | ModifierType::MOD5_MASK;
+            if event.state().intersects(layers) {
+                // WebKitGTK drops Neo 2 and AltGr modifiers from the DOM.
+                // Pass the translated key without a physical B, I, K, P or V
+                // fallback. The copy has no position and passes through once.
+                if event.state().contains(ModifierType::CONTROL_MASK)
+                    && matches!(event.hardware_keycode(), 56 | 31 | 45 | 33 | KEY_V)
+                {
+                    let mut translated = event.clone();
+                    translated.as_mut().hardware_keycode = 0;
+                    view.event(&translated);
+                    return Propagation::Stop;
+                }
+                return Propagation::Proceed;
+            }
+            // WebKitGTK binds PasteAsPlainText to the translated uppercase V.
+            // Shift with Caps Lock can produce lowercase v on another key (Dvorak).
+            if (event.hardware_keycode() != KEY_V && event.keyval() != constants::v)
+                || event.keyval() == constants::V
+                || event.state() & gtk::accelerator_get_default_mod_mask()
+                    != (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK)
+            {
+                return Propagation::Proceed;
+            }
+            // Let WebKit deliver the normal keydown and paste to the focused field.
+            let mut plain_paste = event.clone();
+            plain_paste.as_mut().keyval = *constants::V;
+            view.event(&plain_paste);
+            Propagation::Stop
+        });
+    })?;
     let app = main.app_handle().clone();
     main.gtk_window()?.connect_key_press_event(move |_, event| {
         if event.state() & gtk::accelerator_get_default_mod_mask() != ModifierType::CONTROL_MASK {

@@ -1,6 +1,6 @@
 {
   "name": "ummka",
-  "version": "0.1.55",
+  "version": "0.1.60",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -42,6 +42,7 @@
     "test:native-http": "node scripts/native-http/check.ts",
     "test:reaction-surfaces": "node scripts/webview-check/reaction-surface.ts && node scripts/webview-check/reaction-surface.ts --pen",
     "contract:emoji": "node scripts/contract/standard-emoji.ts",
+    "contract:portrait": "node scripts/contract/portrait.ts",
     "contract:build": "node scripts/contract/schema.ts",
     "contract:test": "node --test scripts/contract/contract.test.ts scripts/contract/download.test.ts",
     "tauri": "tauri"

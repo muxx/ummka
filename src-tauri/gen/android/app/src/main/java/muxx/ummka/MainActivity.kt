@@ -28,7 +28,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     content = webView
-    focusLinkWindow(intent)
+    focusWebView()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -39,7 +39,7 @@ class MainActivity : TauriActivity() {
       return
     }
     super.onNewIntent(intent)
-    focusLinkWindow(intent)
+    if (intent.action == Intent.ACTION_VIEW) focusWebView()
   }
 
   private fun browserOnlyLink(intent: Intent?): Uri? {
@@ -65,10 +65,9 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  private fun focusLinkWindow(intent: Intent?) {
-    if (intent?.action != Intent.ACTION_VIEW) return
-    // Wry attaches its WebView after onWebViewCreate. An OS-opened link has no
-    // preceding touch to give the WebView native input focus on a cold start.
+  private fun focusWebView() {
+    // Wry attaches the view after onWebViewCreate. A cold launch, including a
+    // notification tap, may have no touch inside the task before the first post.
     content?.let { view -> view.post { view.requestFocus() } }
   }
 

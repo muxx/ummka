@@ -89,7 +89,7 @@ export type SystemPostRequest = {
     origin: HTMLAnchorElement,
     route: AccountChannelsLink,
   ) => void;
-  stop: (reason: Stop, connection?: "offline") => void;
+  stop: (reason: Stop, reasonDetail?: "offline" | "left") => void;
 };
 export type SignedLinkOpening = {
   serverUrl: string;
@@ -98,15 +98,22 @@ export type SignedLinkOpening = {
   retry: () => void;
   dismiss: () => void;
 };
-type Decision = "retry" | "dismiss";
+type Decision = "retry" | "dismiss" | "offline";
+export type WorkspacePost = {
+  token?: symbol;
+  decline: () => void;
+  pause?: () => void;
+};
 type Routing = {
   route?: AccountChannelsLink | null;
   kind: "routing";
+  interruption?: "offline" | "failed";
   link: SystemChannelsLink;
   waitToken: symbol;
   decide: (action: Decision) => void;
 };
-type PostWait = { token: symbol; expectedUserId?: string };
+type PostAccount = { expectedUserId?: string };
+type PostWait = PostAccount & { token: symbol };
 type State =
   | {
       kind: "switching";
@@ -119,6 +126,7 @@ type State =
       serverUrl?: string;
       memberships?: readonly MembershipReceipt[];
       offline?: boolean;
+      recovery?: PostAccount;
     }
   | (RejectedLink & { id: string; close: () => void })
   | {
@@ -247,6 +255,10 @@ const copy = {
     switching: "Opening the linked server…",
     wait: "Sign in to open the linked message on",
     paused: "The linked message is waiting.",
+    slowPost: "The message hasn’t opened yet.",
+    offlinePost: "No connection. The message didn’t open.",
+    failedPost: "Couldn’t open the message.",
+    declinePost: "Don’t open",
     failed: "Couldn’t open the linked message.",
     unavailable: "This message is unavailable.",
     archived: "This message is outside the available history.",
@@ -262,6 +274,10 @@ const copy = {
     switching: "Открываем сервер из ссылки…",
     wait: "Войдите, чтобы открыть сообщение на",
     paused: "Ссылка на сообщение ожидает продолжения.",
+    slowPost: "Сообщение пока не открылось.",
+    offlinePost: "Нет связи. Сообщение не открыто.",
+    failedPost: "Не удалось открыть сообщение.",
+    declinePost: "Не открывать",
     failed: "Не удалось открыть сообщение по ссылке.",
     unavailable: "Сообщение недоступно.",
     archived: "Сообщение за границей доступной истории.",
@@ -436,6 +452,7 @@ export function useSystemPermalink(
       gate.controller = controller;
       const { signal } = controller;
       let launchingExternal = false;
+      let recovery: PostAccount | undefined;
       try {
         if (gate.source) await lastSelection.current.catch(() => {});
         signal.throwIfAborted();
@@ -501,8 +518,9 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
+        const incomingPost = !gate.source && isPostTarget(target);
         const waitToken =
-          !gate.source && isPostTarget(target) && gate.route?.status === "ready"
+          incomingPost && gate.route?.status === "ready"
             ? first
               ? gate.waitToken
               : Symbol()
@@ -512,6 +530,7 @@ export function useSystemPermalink(
         const wait = waitToken
           ? { token: waitToken, expectedUserId: userId }
           : undefined;
+        recovery = wait;
         // A pending manual selection still owns the server picker. Only a
         // timed post for the open account can offer actions during this wait.
         if (!gate.source) {
@@ -549,6 +568,7 @@ export function useSystemPermalink(
           return;
         }
         if (selected !== target.serverUrl) {
+          recovery = undefined;
           setState({ kind: "switching", serverUrl: target.serverUrl });
           const selection = enqueueSelection(() => {
             signal.throwIfAborted();
@@ -676,9 +696,14 @@ export function useSystemPermalink(
                 if (pendingPost.current === next) pendingPost.current = null;
               });
           },
-          stop: (kind, connection) => {
-            if (signal.aborted || current.current !== gate) return;
-            if (kind === "paused" && gate.source) {
+          stop: (kind, detail) => {
+            if (signal.aborted || current.current !== gate || gate.finishing)
+              return;
+            if (
+              kind === "paused" &&
+              (gate.source ||
+                (detail === "left" && incomingPost && matchedAccount))
+            ) {
               finish(gate, "dismissed");
               return;
             }
@@ -699,7 +724,10 @@ export function useSystemPermalink(
                 ...(matchedAccount && {
                   memberships: [...gate.memberships.values()],
                 }),
-                offline: connection === "offline",
+                offline: detail === "offline",
+                // An external retry can match a newer login. Notifications
+                // always retain their original recipient.
+                recovery: incomingPost ? { expectedUserId: userId } : undefined,
               });
           },
         };
@@ -722,6 +750,7 @@ export function useSystemPermalink(
           } else {
             setState({
               kind: launchingExternal ? "external" : "failed",
+              recovery,
               serverUrl: gate.route?.target.serverUrl,
             });
           }
@@ -805,21 +834,41 @@ export function useSystemPermalink(
           const decision = new Promise<Decision>((decide) =>
             setRouting({ kind: "routing", link, waitToken, decide }),
           );
-          const route = await Promise.race([link.resolveRoute(), decision]);
-          if (signal.aborted || route === "dismiss") return;
-          if (route === "retry") continue;
-          // A published link can still own the workspace. Keep this inbox
-          // entry cancellable until it actually acquires navigation.
-          if (current.current)
-            setRouting((pending) => pending && { ...pending, route });
-          const action = await run(
-            {
-              ...makeGate(link.id, route),
-              recipient: link.recipient,
-              waitToken,
-            },
-            { signal, decision },
-          );
+          const route = await Promise.race([
+            link.resolveRoute().catch(() => "failed" as const),
+            decision,
+          ]);
+          if (signal.aborted) return;
+          let action: Decision | "failed" | undefined;
+          if (typeof route === "string") action = route;
+          else {
+            // A published link can still own the workspace. Keep this inbox
+            // entry cancellable until it actually acquires navigation.
+            if (current.current)
+              setRouting((pending) => pending && { ...pending, route });
+            action = await run(
+              {
+                ...makeGate(link.id, route),
+                recipient: link.recipient,
+                waitToken,
+              },
+              { signal, decision },
+            );
+          }
+          if (
+            (action === "offline" || action === "failed") &&
+            !signal.aborted
+          ) {
+            const interruption = action;
+            if (interruption === "failed") setReady(true);
+            // Retain the delivery, not the held read. Retry resolves the route
+            // again and cannot inherit an old login or installation selection.
+            action = await new Promise<Decision>((decide) =>
+              setRouting(
+                (pending) => pending && { ...pending, interruption, decide },
+              ),
+            );
+          }
           if (action !== "retry") return;
         }
       } finally {
@@ -871,13 +920,6 @@ export function useSystemPermalink(
     active?.kind === "target" || active?.kind === "switching"
       ? active.wait
       : undefined;
-  const [elapsed, setElapsed] = useState<symbol>();
-  const deadline = routing?.waitToken ?? wait?.token;
-  useEffect(() => {
-    if (!deadline) return;
-    const timer = window.setTimeout(() => setElapsed(deadline), 3000);
-    return () => window.clearTimeout(timer);
-  }, [deadline]);
   const installations =
     active?.kind === "target" ? active.installations : undefined;
   const entryResult: EntryLinkResult | undefined =
@@ -928,35 +970,96 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
+  // The workspace can supersede an incoming post even before the registry
+  // has handed it to message navigation. Scope both actions to the same user.
+  function pendingPostFor(
+    serverUrl: string,
+    userId: string,
+    installations: readonly string[],
+  ): WorkspacePost | undefined {
+    if (routing) {
+      const { recipient, href } = routing.link;
+      if (
+        recipient &&
+        (recipient.serverUrl !== serverUrl || recipient.userId !== userId)
+      )
+        return;
+      if (routing.route === undefined) {
+        const url = parseHttpPathUrl(href);
+        const target =
+          url &&
+          matchSavedChannelsLink(url, installations, recipient?.serverUrl);
+        if (target?.serverUrl !== serverUrl || !isPostTarget(target)) return;
+      } else if (!isAccountPost(routing.route, serverUrl, userId)) return;
+      return {
+        token: routing.interruption ? undefined : routing.waitToken,
+        pause: routing.interruption
+          ? undefined
+          : () => routing.decide("offline"),
+        decline: () => routing.decide("dismiss"),
+      };
+    }
+    if (!gate || gate.source || route?.target.serverUrl !== serverUrl) return;
+    const decline = () => finish(gate, "dismissed");
+    // A saved login identifies the destination even while its verification
+    // is in flight. Its progress UI is independent of the workspace timer.
+    const account =
+      wait ??
+      (request && isPostTarget(request.target)
+        ? request
+        : active && "recovery" in active
+          ? active.recovery
+          : undefined);
+    if (
+      !account ||
+      (account.expectedUserId !== undefined &&
+        account.expectedUserId !== userId)
+    )
+      return;
+    if (request) {
+      return {
+        token: wait?.token,
+        decline,
+        pause: () => request.stop("paused", "offline"),
+      };
+    }
+    if (!wait) return { decline };
+    function pauseSelection() {
+      if (
+        !gate ||
+        gate !== current.current ||
+        gate.finishing ||
+        gate.selecting ||
+        gate.controller?.signal.aborted
+      )
+        return;
+      gate.controller?.abort();
+      setState({ kind: "paused", offline: true, serverUrl, recovery: wait });
+    }
+    return {
+      token: wait.token,
+      decline,
+      pause: pauseSelection,
+    };
+  }
   function notice(
     needsSignIn: boolean,
     {
       visibleServer,
-      visibleUser,
-      savedServers,
       blockingStartup,
+      elapsed,
+      workspacePost,
     }: {
       visibleServer?: string | null;
-      visibleUser?: string;
-      savedServers?: readonly string[];
       blockingStartup?: boolean;
+      elapsed?: symbol;
+      workspacePost?: WorkspacePost;
     } = {},
   ) {
-    function isOpenAccountPost(resolved: Gate["route"] | undefined) {
-      return (
-        resolved?.status === "ready" &&
-        resolved.userId === visibleUser &&
-        resolved.target.serverUrl === visibleServer &&
-        isPostTarget(resolved.target)
-      );
-    }
     const slowPost =
       wait !== undefined &&
       elapsed === wait.token &&
-      !!visibleUser &&
-      (wait.expectedUserId === undefined ||
-        wait.expectedUserId === visibleUser) &&
-      route?.target.serverUrl === visibleServer;
+      workspacePost?.token === wait.token;
     const otherServer = Boolean(
       active?.kind === "target" &&
         visibleServer &&
@@ -964,6 +1067,7 @@ export function useSystemPermalink(
     );
     const quiet =
       !active ||
+      (blockingStartup && active.kind === "target" && !!wait) ||
       (active.kind === "target" &&
         !active.actions &&
         !slowPost &&
@@ -978,29 +1082,15 @@ export function useSystemPermalink(
             (!visibleServer || active.serverUrl === visibleServer))));
     const state = quiet ? routing : active;
     if (!state) return null;
-    if (state.kind === "routing") {
-      const { recipient, href } = state.link;
-      if (
-        elapsed !== state.waitToken ||
-        !visibleServer ||
-        !visibleUser ||
-        (recipient &&
-          (recipient.serverUrl !== visibleServer ||
-            recipient.userId !== visibleUser))
-      )
-        return null;
-      if (state.route === undefined) {
-        const url = parseHttpPathUrl(href);
-        if (!url || !savedServers) return null;
-        const target = matchSavedChannelsLink(
-          url,
-          savedServers,
-          recipient?.serverUrl,
-        );
-        if (target?.serverUrl !== visibleServer || !isPostTarget(target))
-          return null;
-      } else if (!isOpenAccountPost(state.route)) return null;
-    }
+    if (
+      state.kind === "routing" &&
+      state.interruption !== "failed" &&
+      (!workspacePost ||
+        (!state.interruption &&
+          (elapsed !== state.waitToken ||
+            workspacePost.token !== state.waitToken)))
+    )
+      return null;
     const pending = state.kind === "routing" ? state : undefined;
     const target = pending ? undefined : route?.target;
     const place =
@@ -1029,14 +1119,25 @@ export function useSystemPermalink(
           : undefined;
     const source =
       state.kind === "inbox" || pending ? undefined : current.current?.source;
+    // A matched post in the visible account needs no server disambiguation.
+    function currentPostMessage() {
+      if (pending?.interruption === "failed") return text.inbox;
+      if (pending?.interruption === "offline") return text.offlinePost;
+      if (pending || slowPost) return text.slowPost;
+      if (source || !workspacePost) return;
+      if (state?.kind === "failed") return text.failedPost;
+      if (state?.kind === "paused" && state.offline) return text.offlinePost;
+    }
+    const postMessage = currentPostMessage();
     const message =
-      state.kind === "target" || state.kind === "routing" || slowPost
+      postMessage ??
+      (state.kind === "target" || state.kind === "routing"
         ? needsSignIn
           ? text.wait
           : text.paused
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
-          : text[state.kind];
+          : text[state.kind]);
     const label =
       place?.label ??
       (language === "ru" ? "Ссылка на сообщение" : "Message link");
@@ -1044,7 +1145,7 @@ export function useSystemPermalink(
       <>
         {membership && `${membership} `}
         {message}
-        {address && (
+        {address && !postMessage && (
           <>
             {" "}
             <bdi>{address}</bdi>
@@ -1071,7 +1172,7 @@ export function useSystemPermalink(
             aria-describedby={description}
             onClick={() => (pending ? pending.decide("dismiss") : dismiss())}
           >
-            {text.close}
+            {postMessage ? text.declinePost : text.close}
           </button>
         )}
       </>
@@ -1085,7 +1186,7 @@ export function useSystemPermalink(
       );
     const role =
       state.kind === "target" ||
-      state.kind === "routing" ||
+      (state.kind === "routing" && !state.interruption) ||
       state.kind === "switching" ||
       (state.kind === "paused" && !state.offline)
         ? "status"
@@ -1098,6 +1199,7 @@ export function useSystemPermalink(
   }
   return {
     ready,
+    pendingPostFor,
     request,
     installations,
     openPost,
@@ -1109,6 +1211,19 @@ export function useSystemPermalink(
     restoreSaved,
     opening,
   };
+}
+
+function isAccountPost(
+  route: Gate["route"] | undefined,
+  serverUrl: string,
+  userId: string,
+) {
+  return (
+    route?.status === "ready" &&
+    route.userId === userId &&
+    route.target.serverUrl === serverUrl &&
+    isPostTarget(route.target)
+  );
 }
 
 function describeRejectedLink(

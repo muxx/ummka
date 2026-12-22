@@ -34,6 +34,7 @@ export function openPostNavigation(
   confirm: (request: Consent) => Promise<boolean>,
   routeSignal?: AbortSignal,
   onJoined?: (membership: MembershipReceipt) => void,
+  onMembershipWrite?: (operation: "join" | "save" | null) => void,
 ) {
   const origin = { ...source };
   const lifetime = new AbortController();
@@ -46,11 +47,21 @@ export function openPostNavigation(
     | undefined;
   let scope: { teamId: string; channelId?: string } | undefined;
   let consent: { team: boolean; privateChannel: boolean } | undefined;
+  // One consent can cover multiple joins. Rechecking the destination is
+  // cancellable between them, but applying a local receipt is itself a write.
+  async function write<T>(operation: "join" | "save", apply: () => Promise<T>) {
+    onMembershipWrite?.(operation);
+    try {
+      return await apply();
+    } finally {
+      if (!signal.aborted) onMembershipWrite?.(null);
+    }
+  }
   async function navigate() {
     signal.throwIfAborted();
     if (pendingLocal) {
       const { result, target } = pendingLocal;
-      const sync = await result.retryLocal();
+      const sync = await write("save", () => result.retryLocal());
       signal.throwIfAborted();
       if (sync.kind === "localPending")
         return {
@@ -135,12 +146,12 @@ export function openPostNavigation(
           } as const,
           joined,
         };
-      const result = await account.changeOwnMembership(
+      const membership =
         target.kind === "channel"
           ? { ...target, teamId: step.team.id }
-          : target,
-        "join",
-        signal,
+          : target;
+      const result = await write("join", () =>
+        account.changeOwnMembership(membership, "join", signal),
       );
       signal.throwIfAborted();
       if (

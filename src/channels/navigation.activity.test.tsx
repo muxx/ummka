@@ -596,6 +596,8 @@ test("the visible reactions edge reads the next local page offline", async () =>
   resizeWorkspace(1440);
   const markers = observePageMarkers();
   const { account } = fixture();
+  // Finish restoring the selected channel before switching the workspace offline.
+  await screen.findByRole("button", { name: "Channel menu, Home" });
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   try {
     act(() => window.dispatchEvent(new Event("offline")));

@@ -129,7 +129,7 @@ if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "${UMMKA_APT_CACHE:-}" ]; then
     docker exec -i "$desktop" sh -es -- verify < scripts/check-ubuntu-mirror.sh
 fi
 docker exec "$desktop" sh -ec '
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool x11-xkb-utils dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     sh /tmp/update-ubuntu-apt.sh --save
     update-ca-certificates
 '

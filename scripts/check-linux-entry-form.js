@@ -874,6 +874,52 @@ switch (ARGV[1]) {
           );
           if (imageCount() !== 2)
             throw new Error("Pasting the caption also added an image");
+          if (ARGV[1] === "clipboard") {
+            const layout = (...args) =>
+              Gio.Subprocess.new(
+                ["setxkbmap", ...args],
+                Gio.SubprocessFlags.NONE,
+              ).wait_check(null);
+            key("ctrl+a");
+            layout("de");
+            try {
+              const text = () =>
+                Atspi.Text.prototype.get_text.call(field, 0, -1);
+              // Ctrl+AltGr+B produces a quotation mark, not a bold command.
+              key("ctrl+108+56");
+              layout("de", "neo");
+              // Right Alt maps physical V to Enter. The selection must survive
+              // Ctrl+Shift+Enter so the next command wraps the original caption.
+              key("ctrl+shift+108+55");
+              layout("ru");
+              key("ctrl+56"); // Physical B, Cyrillic и.
+              waitFor(
+                (n) => n === field && text() === "**Keep Caption**",
+                "Russian bold on the intact selection after Neo 2 Enter",
+              );
+              key("ctrl+shift+55"); // Physical V, Cyrillic М.
+              waitFor(
+                (n) => n === field && text() === "**Caption**",
+                "plain paste over the selected words with the Russian layout",
+              );
+              if (imageCount() !== 2)
+                throw new Error("Plain paste attached an image");
+              key("Home");
+              key("shift+End");
+              layout("us", "dvorak");
+              // Preserve Caps Lock for the chord. Dvorak V is on physical Period.
+              Gio.Subprocess.new(
+                ["xdotool", "key", "Caps_Lock", "ctrl+shift+60", "Caps_Lock"],
+                Gio.SubprocessFlags.NONE,
+              ).wait_check(null);
+              waitFor(
+                (n) => n === field && text() === "Caption",
+                "plain paste with Dvorak V and Caps Lock",
+              );
+            } finally {
+              layout("us");
+            }
+          }
         }
       } finally {
         source.force_exit();
