@@ -234,6 +234,7 @@ export function openThreadFollowControl(
           requested === undefined
             ? null
             : await mutationFailure(error).catch(() => null);
+        if (failure?.kind === "refused") refused = true;
         if (signal.aborted) return;
         let issue = workspaceFailure(error, "network");
         if (
@@ -268,7 +269,6 @@ export function openThreadFollowControl(
           reader?.rememberFollowing(state.value);
           publish({ value: state.value, phase: "refused", wanted });
         } else {
-          if (failure?.kind === "refused") refused = true;
           publish({
             phase: "unknown",
             ...(attempted !== undefined && { wanted: attempted }),

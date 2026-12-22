@@ -217,6 +217,52 @@ test("a failed read after a refusal keeps only the subscription check available"
   stop();
 });
 
+test("closing the bell during verification preserves the refusal for the list", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  let refuse!: (error: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+  );
+  account.readThreadPage.mockImplementationOnce(
+    (_query, signal) =>
+      new Promise((_resolve, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      ),
+  );
+  const writing = account.control.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  refuse(rejection(400));
+  await vi.waitFor(() => expect(row.getSnapshot().phase).toBe("checking"));
+  account.control.close();
+  await writing;
+  expect(row.getSnapshot()).toEqual({
+    phase: "unknown",
+    wanted: false,
+    refused: true,
+  });
+  await row.check();
+  expect(row.getSnapshot()).toEqual({ value: false, phase: "ready" });
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+    rootId,
+    false,
+    undefined,
+  );
+  stop();
+});
+
 test("the header and a remounted list row share the same pending write", async () => {
   const account = setup();
   account.readThreadPage.mockResolvedValue(page(true));
