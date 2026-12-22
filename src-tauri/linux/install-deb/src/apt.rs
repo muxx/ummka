@@ -2,6 +2,7 @@
 use super::{Failure, INVALID_PACKAGE, message};
 use semver::Version;
 use std::{
+    collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     os::unix::fs::MetadataExt,
     process::{Command, Stdio},
@@ -36,37 +37,60 @@ impl Offer {
     }
 }
 
-// Select a channel, never authorize one. Only the absence of all three
-// opt-in files permits the desktop installer. Broken links and unreadable paths must
-// still go through the helper's full APT checks.
-fn has_configuration(files: [&str; 3]) -> bool {
-    files.iter().any(|name| {
-        !matches!(std::fs::symlink_metadata(name), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-    })
+// A missing file, an unreadable path and a dangling symlink are distinct.
+// Only three absent paths allow the desktop installer.
+#[derive(PartialEq, Eq)]
+enum Entry {
+    Regular(String),
+    Other(String),
+    Unavailable(std::io::ErrorKind),
 }
 
-// This only invalidates a previous offer. It cannot grant trust, name a
-// source or replace the helper's independent permission and signature checks.
-pub fn setup_stamp() -> Option<String> {
-    file_stamps(FILES)
-}
+#[derive(PartialEq, Eq)]
+struct Setup([Entry; 3]);
 
-fn file_stamps(files: [&str; 3]) -> Option<String> {
-    let mut stamp = String::new();
-    for file in files {
-        let m = std::fs::symlink_metadata(file).ok()?;
-        if !m.is_file() {
-            return None;
-        }
-        stamp.push_str(&format!(
-            "{:016x}{:016x}{:016x}{:016x}",
-            m.dev(),
-            m.ino(),
-            m.ctime(),
-            m.ctime_nsec()
-        ));
+impl Setup {
+    fn read(files: [&str; 3]) -> Self {
+        Self(files.map(|file| {
+            let m = match std::fs::symlink_metadata(file) {
+                Ok(m) => m,
+                Err(err) => return Entry::Unavailable(err.kind()),
+            };
+            let stamp = format!(
+                "{:016x}{:016x}{:016x}{:016x}",
+                m.dev(),
+                m.ino(),
+                m.ctime(),
+                m.ctime_nsec()
+            );
+            if m.is_file() {
+                Entry::Regular(stamp)
+            } else {
+                Entry::Other(stamp)
+            }
+        }))
     }
-    Some(stamp)
+
+    fn disconnected(&self) -> bool {
+        self.0
+            .iter()
+            .all(|e| *e == Entry::Unavailable(std::io::ErrorKind::NotFound))
+    }
+
+    fn stamp(&self) -> Option<String> {
+        self.0
+            .iter()
+            .map(|entry| match entry {
+                Entry::Regular(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+// This only invalidates a previous offer. The helper independently verifies trust.
+pub fn setup_stamp() -> Option<String> {
+    Setup::read(FILES).stamp()
 }
 
 pub fn installed() -> Result<Version, Failure> {
@@ -102,7 +126,7 @@ fn installed_version(info: &str) -> Result<Version, Failure> {
 pub struct Client {
     pending: Option<Pending>,
     // Keep the first digest even when a failed check invalidates the button.
-    pinned: Option<Offer>,
+    pinned: BTreeMap<String, String>,
 }
 
 enum Pending {
@@ -131,27 +155,28 @@ impl Client {
         query: impl FnOnce() -> Result<Option<Offer>, &'static str>,
     ) -> Result<Check, &'static str> {
         self.pending = None;
-        if !has_configuration(files) {
+        let before = Setup::read(files);
+        if before.disconnected() {
             self.pending = Some(Pending::GitHub);
             return Ok(Check::GitHub);
         }
-        let before = file_stamps(files);
-        // Even incomplete setups go through the helper for a precise error.
-        let result = query()?;
-        let stamp = before
-            .filter(|s| file_stamps(files).as_ref() == Some(s))
-            .ok_or("deb-changed")?;
+        let result = query();
+        if before != Setup::read(files) {
+            return Err("deb-changed");
+        }
+        let result = result?;
+        let stamp = before.stamp().ok_or("deb-changed")?;
         let Some(package) = result else {
             return Ok(Check::Apt(None));
         };
-        if let Some(old) = &self.pinned
-            && old.version == package.version
-            && old.sha256 != package.sha256
-        {
+        let version = package.version.clone();
+        let digest = self
+            .pinned
+            .entry(version.clone())
+            .or_insert_with(|| package.sha256.clone());
+        if *digest != package.sha256 {
             return Err(INVALID_PACKAGE);
         }
-        let version = package.version.clone();
-        self.pinned = Some(package.clone());
         self.pending = Some(Pending::Apt { package, stamp });
         Ok(Check::Apt(Some(version)))
     }
@@ -171,7 +196,7 @@ impl Client {
         if !matches!(self.pending, Some(Pending::GitHub)) {
             return Err("deb-changed");
         }
-        if has_configuration(files) {
+        if !Setup::read(files).disconnected() {
             self.pending = None;
             return Err("deb-changed");
         }
@@ -185,7 +210,7 @@ impl Client {
         version: &str,
         progress: impl FnMut(Stage),
     ) -> Result<(), &'static str> {
-        self.install_with(version, FILES, |package, stamp| {
+        self.install_with(version, FILES, installed, |package, stamp| {
             let mut command = Command::new("/usr/bin/pkexec");
             command.args(["--disable-internal-agent", HELPER, "--apt"]);
             run(command, package, stamp, progress)
@@ -196,12 +221,24 @@ impl Client {
         &mut self,
         version: &str,
         files: [&str; 3],
+        current: impl FnOnce() -> Result<Version, Failure>,
         apply: impl FnOnce(&Offer, &str) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         let Some(Pending::Apt { package, stamp }) = &self.pending else {
             return Err("deb-changed");
         };
-        if version != package.version || file_stamps(files).as_ref() != Some(stamp) {
+        if version != package.version {
+            self.pending = None;
+            return Err("deb-changed");
+        }
+        // A system upgrade can finish after the card appeared. The helper
+        // checks again after authorization for changes during the prompt.
+        let current = current().map_err(|reason| message(reason as i32))?;
+        if current >= Version::parse(version).map_err(|_| INVALID_PACKAGE)? {
+            self.pending = None;
+            return Ok(());
+        }
+        if Setup::read(files).stamp().as_ref() != Some(stamp) {
             self.pending = None;
             return Err("deb-changed");
         }
@@ -303,6 +340,74 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rolling_back_the_index_cannot_replace_the_original_archive() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            client.check_with(files, || Ok(Some(offer()))).unwrap();
+            let next = Offer {
+                version: "1.0.11".into(),
+                sha256: "c".repeat(64),
+            };
+            client.check_with(files, || Ok(Some(next))).unwrap();
+            let replacement = Offer {
+                sha256: "b".repeat(64),
+                ..offer()
+            };
+            assert_eq!(
+                client.check_with(files, || Ok(Some(replacement))),
+                Err(INVALID_PACKAGE)
+            );
+            assert!(client.pending.is_none());
+            assert_eq!(
+                client.check_with(files, || Ok(Some(offer()))),
+                Ok(Check::Apt(Some("1.0.10".into())))
+            );
+        });
+    }
+
+    #[test]
+    fn removing_sources_during_a_failed_check_requires_reselection() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            assert_eq!(
+                client.check_with(files, || {
+                    for file in files {
+                        std::fs::remove_file(file).unwrap();
+                    }
+                    Err("deb-apt")
+                }),
+                Err("deb-changed")
+            );
+            assert_eq!(client.guard_with(files), Err("deb-changed"));
+            assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
+        });
+    }
+
+    #[test]
+    fn an_external_upgrade_consumes_the_offer_without_authorization() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            for patch in [10, 11] {
+                client.check_with(files, || Ok(Some(offer()))).unwrap();
+                assert_eq!(
+                    client.install_with(
+                        "1.0.10",
+                        files,
+                        || Ok(Version::new(1, 0, patch)),
+                        |_, _| Err("deb-authorization")
+                    ),
+                    Ok(())
+                );
+                assert!(client.pending.is_none());
+            }
+        });
+    }
+
+    fn previous() -> Result<Version, Failure> {
+        Ok(Version::new(1, 0, 9))
+    }
+
     fn offer() -> Offer {
         Offer::parse(&format!("1.0.10 {}", "a".repeat(64))).unwrap()
     }
@@ -327,7 +432,7 @@ mod tests {
             assert_eq!(client.check_with(files, || panic!()), Ok(Check::GitHub));
             client.guard_with(files).unwrap();
             assert_eq!(
-                client.install_with("1.0.10", files, |_, _| panic!()),
+                client.install_with("1.0.10", files, previous, |_, _| panic!()),
                 Err("deb-changed")
             );
             for file in files {
@@ -370,7 +475,7 @@ mod tests {
                 );
                 replace();
                 assert_eq!(
-                    client.install_with("1.0.10", files, |_, _| panic!()),
+                    client.install_with("1.0.10", files, previous, |_, _| panic!()),
                     Err("deb-changed")
                 );
                 assert_eq!(client.guard_with(files), Err("deb-changed"));
@@ -385,23 +490,23 @@ mod tests {
             client.check_with(files, || Ok(Some(offer()))).unwrap();
             assert_eq!(client.guard_with(files), Err("deb-changed"));
             assert_eq!(
-                client.install_with("1.0.11", files, |_, _| panic!()),
+                client.install_with("1.0.11", files, previous, |_, _| panic!()),
                 Err("deb-changed")
             );
             client.check_with(files, || Ok(Some(offer()))).unwrap();
             assert_eq!(
-                client.install_with("1.0.10", files, |_, _| Err("deb-cancelled")),
+                client.install_with("1.0.10", files, previous, |_, _| Err("deb-cancelled")),
                 Err("deb-cancelled")
             );
             client
-                .install_with("1.0.10", files, |package, stamp| {
+                .install_with("1.0.10", files, previous, |package, stamp| {
                     assert_eq!(package, &offer());
-                    assert_eq!(stamp, file_stamps(files).unwrap());
+                    assert_eq!(stamp, Setup::read(files).stamp().unwrap());
                     Ok(())
                 })
                 .unwrap();
             assert_eq!(
-                client.install_with("1.0.10", files, |_, _| panic!()),
+                client.install_with("1.0.10", files, previous, |_, _| panic!()),
                 Err("deb-changed")
             );
         });
@@ -426,7 +531,7 @@ mod tests {
                     Err(INVALID_PACKAGE)
                 );
                 assert_eq!(
-                    client.install_with("1.0.10", files, |_, _| panic!()),
+                    client.install_with("1.0.10", files, previous, |_, _| panic!()),
                     Err("deb-changed")
                 );
                 assert_eq!(client.guard_with(files), Err("deb-changed"));
