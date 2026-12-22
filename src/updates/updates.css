@@ -201,3 +201,9 @@
 .app-update-card[data-deb] .update-card-body button:not(.update-dismiss) {
   padding-block: calc(var(--hit) / 2 - 12px);
 }
+
+.update-guide {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -506,7 +506,7 @@ test("a failed DEB recheck retires the previously downloaded offer", async () =>
   mount(undefined, true);
   await screen.findByText("Установить");
   await click("Проверить сейчас");
-  await screen.findByText("Повторить");
+  await screen.findByRole("link", { name: "Инструкция по обновлению" });
   expect(screen.queryByText("Установить")).toBeNull();
   expect(screen.queryByText("Скачать")).toBeNull();
 });
@@ -550,3 +550,94 @@ test("hiding the card survives a replacement during installation from Settings",
   expect(screen.queryByText("Скачать")).toBeNull();
   expect(calls("download_app_update")).toHaveLength(0);
 });
+
+test.each([true, false])(
+  "Settings restores focus after changing the DEB source (APT first %s)",
+  async (fromApt) => {
+    let changed = false;
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") {
+        if (changed) await wait;
+        return {
+          version,
+          downloaded: false,
+          deb: fromApt !== changed ? apt : github,
+        };
+      }
+      changed = true;
+      throw "deb-changed";
+    });
+    mount(undefined, true);
+    const button = await screen.findByRole("button", {
+      name: fromApt ? "Обновить" : "Скачать",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(calls("check_app_update")).toHaveLength(2));
+    const check = screen.getByRole("button", { name: "Проверить сейчас" });
+    expect(document.activeElement).toBe(check);
+    fireEvent.click(check);
+    await act(async () => finish());
+    await screen.findByRole("button", {
+      name: fromApt ? "Скачать" : "Обновить",
+    });
+    expect(document.activeElement).toBe(check);
+    expect(calls("check_app_update")).toHaveLength(2);
+  },
+);
+
+test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
+  "a replacement with %s retires the action on both surfaces",
+  async (reason) => {
+    const setup = reason === "deb-unconfigured";
+    const label = setup ? "How to set up APT" : "Update instructions";
+    let changed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") {
+        if (changed) throw reason;
+        return { version, downloaded: false, deb: apt };
+      }
+      if (cmd === "install_app_update") {
+        changed = true;
+        throw "deb-changed";
+      }
+    });
+    const view = (settings: boolean) => (
+      <AppUpdates language="en">
+        <UpdateNotice />
+        {settings && <UpdateSettings language="en" />}
+      </AppUpdates>
+    );
+    const { rerender } = render(view(false));
+    await click("Update");
+    for (const settings of [false, true]) {
+      if (settings) rerender(view(true));
+      const link = await screen.findByRole("link", { name: label });
+      expect(link.parentElement?.textContent).toContain(
+        setup
+          ? "setup is incomplete"
+          : reason === "deb-held"
+            ? "on hold"
+            : "check permissions",
+      );
+      expect(screen.queryByText("Update")).toBeNull();
+      expect(screen.queryByText("Download")).toBeNull();
+      expect(screen.queryAllByText("Check now")).toHaveLength(
+        settings || reason === "deb-permissions" ? 1 : 0,
+      );
+      fireEvent.click(link);
+      expect(calls("open_external_post_link").at(-1)?.[1]).toEqual({
+        href:
+          "https://github.com/muxx/ummka/blob/master/docs/linux.md#" +
+          (setup ? "set-up-apt" : "troubleshoot-apt"),
+      });
+    }
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);

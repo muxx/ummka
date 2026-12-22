@@ -35,6 +35,12 @@ import {
   restartUpdate,
 } from "./client";
 import {
+  type DebGuide,
+  debMessages,
+  InstallationGuide,
+  isDebRefusal,
+} from "./deb";
+import {
   setUpdateStatistics,
   sharesUpdateStatistics,
   statisticsConfigured,
@@ -107,6 +113,7 @@ const words = {
   },
 };
 type Phase =
+  | keyof typeof debMessages
   | "checking"
   | "current"
   | "offer"
@@ -128,6 +135,7 @@ type Phase =
 export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
 type CheckSource = "card" | "settings" | "automatic";
 type Notice = {
+  guide?: DebGuide;
   text: string;
   action?: string;
   run?: (saveDrafts?: SaveUpdateDrafts) => void;
@@ -193,19 +201,32 @@ export function UpdateSettings({
               ? "Ummka проверяет обновления при запуске и раз в сутки."
               : "Ummka checks at startup and once a day."}
           </p>
-          <p role="status">{notice?.text}</p>
+          <p role="status">
+            {notice?.text}
+            {notice?.guide && (
+              <InstallationGuide
+                key={notice.guide}
+                language={language}
+                state={notice.guide}
+                actionRef={actionRef}
+              />
+            )}
+          </p>
           <button
             type="button"
             className="form-action"
             ref={checkButton}
-            disabled={update.checkingDisabled}
+            disabled={update.installing}
+            aria-disabled={update.checkingDisabled || undefined}
             onKeyDown={
               update.deb
                 ? (event) =>
                     guardButtonActivation(event, update.checkingDisabled)
                 : undefined
             }
-            onClick={() => update.check("settings")}
+            onClick={() => {
+              if (!update.checkingDisabled) update.check("settings");
+            }}
           >
             {words[language].menu}
           </button>
@@ -514,6 +535,14 @@ export function UpdateNotice({
           ) : (
             !measuring && notice?.text
           )}
+          {!measuring && notice?.guide && (
+            <InstallationGuide
+              key={notice.guide}
+              language={update.language}
+              state={notice.guide}
+              actionRef={actionRef}
+            />
+          )}
         </p>
         {notice && (
           <span className="update-card-actions" ref={controlsRef}>
@@ -744,12 +773,15 @@ function UpdateProvider({
             ? pendingCheck.current
             : null,
         );
-      } catch {
-        if (deb) {
+      } catch (error) {
+        const refusal =
+          linux && !appImage.current && isDebRefusal(error) ? error : null;
+        if (deb || refusal) {
           // A failed check cannot vouch for a previous source, even offline.
           downloaded.current = false;
           setVersionOffered("");
-          setPhase("failedCheck");
+          setDeb(undefined);
+          setPhase(refusal ?? "failedCheck");
           showResult(pendingCheck.current);
         } else if (pendingCheck.current !== "automatic") {
           setPhase("failedCheck");
@@ -867,7 +899,15 @@ function UpdateProvider({
   };
   const w = words[language];
   const sourceLabel = deb ? (apt ? " · APT" : " · GitHub") : "";
+  const debMode = !!deb || isDebRefusal(phase);
   function notice(surface: "card" | "settings"): Notice | null {
+    if (isDebRefusal(phase)) {
+      const guide = phase === "deb-unconfigured" ? "connect" : "recover";
+      const text = debMessages[phase][language];
+      return phase === "deb-permissions" && surface === "card"
+        ? { text, guide, action: w.menu, run: () => void check(surface) }
+        : { text, guide };
+    }
     switch (phase) {
       case null:
         return null;
@@ -951,7 +991,7 @@ function UpdateProvider({
   // while the download or replacement was in progress.
   const showCard = appImageInstalled
     ? !settingsSection
-    : cardSource !== "settings" && !(deb && settingsSection);
+    : cardSource !== "settings" && !(debMode && settingsSection);
   const currentNotice = cardSource && showCard ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
@@ -970,10 +1010,10 @@ function UpdateProvider({
         notice: currentNotice,
         settingsNotice,
         settingsRef: setSettingsSection,
-        deb: !!deb,
+        deb: debMode,
         checkingDisabled:
           installing ||
-          (!!deb &&
+          (debMode &&
             (refreshing || phase === "downloading" || phase === "opening")),
         appImageInstalled,
         refreshing,
