@@ -144,7 +144,7 @@ import type {
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 import "./thread-pane.css";
 
 const copy = {
@@ -569,7 +569,9 @@ export function ThreadPane(props: Props) {
           );
         }
       } catch (error) {
-        if (active()) {
+        // An optional cache miss must not cancel usable signed pages.
+        // Session and access failures still retire the reader.
+        if (active() && !mayKeepCache(workspaceFailure(error, "storage"))) {
           openingError(error);
           current.close();
         }
@@ -2661,13 +2663,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const reading = append ? { ...place, atEnd: append === "end" } : place;
     // A page can include an already committed tail before its live event.
     const arrival = this.props.state.newReply;
-    const linkedFocus =
-      !!this.openingLink &&
-      focused?.closest<HTMLElement>("[data-post-id]")?.dataset.postId ===
-        this.openingLink &&
-      pane.contains(focused);
+    // Losing DOM focus is not a reading decision. A reader composing
+    // at the verified end still follows incoming replies.
+    const composing =
+      focused instanceof HTMLTextAreaElement &&
+      pane.closest(".thread-window")?.contains(focused);
+    const keepLink = !!this.openingLink && !composing;
     const followsReply =
-      !linkedFocus &&
+      !keepLink &&
       (append === "end" ||
         Boolean(
           arrival &&
@@ -2675,13 +2678,12 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             reading.atEnd,
         ));
     // Keep an explicitly focused post in view before following the tail.
-    // With focus in the editor or on the feed, only anchor a page arrival
-    // that does not append at the verified end.
+    // A verified append can follow the tail while composing.
     const { focusedId } = previous;
     const opening =
       focusedId &&
       focusedId === this.props.focusedId &&
-      (linkedFocus || this.awaitingContext(previous.state)) &&
+      (keepLink || this.awaitingContext(previous.state)) &&
       isReadingVisible(pane);
     // Portaled dialogs restore focus to their opener without scrolling.
     const focusOwner =

@@ -2661,71 +2661,97 @@ test("a native focus reveal in the root wins over the linked reply while paging"
   expect(feed.scrollTop).toBe(0);
 });
 
-test("a live append respects focus on the linked reply after both pages settle", async () => {
-  const { feed, row, settle, append } = await openLinkedReply({ short: true });
-  await settle("down");
-  await settle("up");
-  expect(document.activeElement).toBe(row);
-  expect(row.getBoundingClientRect().top).toBe(120);
-  await append("event");
-  expect(feed.scrollHeight - feed.clientHeight).toBe(250);
-  expect(row.getBoundingClientRect().top).toBe(120);
-});
-test("signed history can beat a slow supplemental local thread read", async () => {
-  const { account } = liveWorkspace(true, false);
-  const incoming = { ...reply, userId: foreign };
-  const parent = localRoot();
-  const gate = deferred<void>();
-  notificationMembership(
-    account,
-    parent,
-    incoming,
-    "notification",
-  ).state.unreadReplies = 1;
-  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
-  account.readThreadWindow
-    .mockResolvedValueOnce({ kind: "missing" })
-    .mockImplementationOnce(async () => {
-      await gate.promise;
-      return {
+test.each(["focused", "blurred"])(
+  "a live append preserves the linked reply after both pages settle (%s)",
+  async (mode) => {
+    const { feed, row, settle, append } = await openLinkedReply({
+      short: true,
+    });
+    await settle("down");
+    await settle("up");
+    expect(document.activeElement).toBe(row);
+    if (mode === "blurred") act(() => row.blur());
+    expect(row.getBoundingClientRect().top).toBe(120);
+    await append("event");
+    expect(feed.scrollHeight - feed.clientHeight).toBe(250);
+    expect(row.getBoundingClientRect().top).toBe(120);
+  },
+);
+test.each(["slow", "storage", "denied"])(
+  "signed history and a supplemental local thread read (%s)",
+  async (mode) => {
+    const { account } = liveWorkspace(true, false);
+    const incoming = { ...reply, userId: foreign };
+    const parent = localRoot();
+    const gate = deferred<void>();
+    const network = deferred<void>();
+    notificationMembership(
+      account,
+      parent,
+      incoming,
+      "notification",
+    ).state.unreadReplies = 1;
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.readThreadWindow
+      .mockResolvedValueOnce({ kind: "missing" })
+      .mockImplementationOnce(async () => {
+        await gate.promise;
+        if (mode === "denied")
+          return { kind: "unavailable", reason: "channel" };
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [
+            {
+              ...incoming,
+              id: "a".repeat(26),
+              message: "Late stale context",
+              messageSource: null,
+              createAt: 110,
+            },
+          ],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      })
+      .mockResolvedValue({
         kind: "ready",
         root: parent,
-        replies: [
-          {
-            ...incoming,
-            id: "a".repeat(26),
-            message: "Late stale context",
-            messageSource: null,
-            createAt: 110,
-          },
-        ],
+        replies: [{ ...incoming, messageSource: null }],
         up: { kind: "end" },
         down: { kind: "end" },
-      };
-    })
-    .mockResolvedValue({
-      kind: "ready",
-      root: parent,
-      replies: [{ ...incoming, messageSource: null }],
-      up: { kind: "end" },
-      down: { kind: "end" },
+      });
+    account.readThreadPage.mockImplementation(async () => {
+      await network.promise;
+      return { ...page, root: { ...root, isFollowing: true }, replies: [] };
     });
-  account.readThreadPage.mockResolvedValue({
-    ...page,
-    root: { ...root, isFollowing: true },
-    replies: [],
-  });
-  await screen.findByText(root.message);
-  account.setPosition(replyNotification(account.rid, incoming));
-  const feed = await screen.findByRole("region", { name: "Replies" });
-  await within(feed).findByText(incoming.message);
-  expect(
-    account.readThreadPage.mock.calls
-      .filter(([query]) => query.cursor?.id === incoming.id)
-      .map(([query]) => query.direction)
-      .sort(),
-  ).toEqual(["down", "up"]);
-  await act(async () => gate.resolve());
-  expect(within(feed).queryByText("Late stale context")).toBeNull();
-  expect(within(feed).getByText(incoming.message)).toBeTruthy();
-});
+    await screen.findByText(root.message);
+    account.setPosition(replyNotification(account.rid, incoming));
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    if (mode === "denied") {
+      await act(async () => gate.resolve());
+      await act(async () => network.resolve());
+      expect(screen.queryByRole("region", { name: "Replies" })).toBeNull();
+      expect(screen.queryByText(incoming.message)).toBeNull();
+      return;
+    }
+    if (mode === "storage")
+      await act(async () =>
+        gate.reject(new Error("Optional cache read failed")),
+      );
+    await act(async () => network.resolve());
+    const feed = await screen.findByRole("region", { name: "Replies" });
+    await within(feed).findByText(incoming.message);
+    expect(
+      account.readThreadPage.mock.calls
+        .filter(([query]) => query.cursor?.id === incoming.id)
+        .map(([query]) => query.direction)
+        .sort(),
+    ).toEqual(["down", "up"]);
+    await act(async () => gate.resolve());
+    expect(within(feed).queryByText("Late stale context")).toBeNull();
+    expect(within(feed).getByText(incoming.message)).toBeTruthy();
+  },
+);
