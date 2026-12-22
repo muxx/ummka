@@ -2255,6 +2255,7 @@ async function openLinkedReply(
   Object.defineProperties(feed, {
     clientHeight: { value: options.largePage ? 640 : 300 },
     scrollTop: {
+      configurable: true,
       get: () => top,
       set: (value: number) => {
         top = Math.max(
@@ -2264,6 +2265,7 @@ async function openLinkedReply(
       },
     },
     scrollHeight: {
+      configurable: true,
       get: () =>
         options.largePage
           ? expanded()
@@ -2755,3 +2757,71 @@ test.each(["slow", "storage", "denied"])(
     expect(within(feed).getByText(incoming.message)).toBeTruthy();
   },
 );
+
+test("an oversized linked reply starts below the date through both page commits", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  onTestFinished(() => vi.useRealTimers());
+  const { feed, row, settle } = await openLinkedReply({ short: true });
+  Object.defineProperty(feed, "scrollHeight", {
+    value: 1600,
+    configurable: true,
+  });
+  const day = feed.querySelector<HTMLElement>(".timeline-day");
+  if (!day) throw Error("Missing date");
+  day.getBoundingClientRect = () => new DOMRect(0, 0, 400, 34);
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 500 - feed.scrollTop, 400, 700);
+  act(() => vi.advanceTimersToNextFrame());
+  expect(row.getBoundingClientRect().top).toBe(34);
+  await settle("down");
+  await settle("up");
+  expect(row.getBoundingClientRect().top).toBe(34);
+});
+test("fractional reflows keep a linked reply at its original offset", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  onTestFinished(() => vi.useRealTimers());
+  const { feed, row, settle } = await openLinkedReply({ short: true });
+  let shift = 0,
+    offset = 0;
+  Object.defineProperties(feed, {
+    scrollHeight: { value: 1600 },
+    scrollTop: {
+      get: () => offset,
+      set: (value: number) => {
+        offset = Math.round(value);
+      },
+    },
+  });
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 500 + shift - feed.scrollTop, 400, 60);
+  act(() => vi.advanceTimersToNextFrame());
+  expect(row.getBoundingClientRect().top).toBe(120);
+  for (let i = 0; i < 20; i++) {
+    shift += 0.25;
+    fireEvent(document, new Event("visibilitychange"));
+  }
+  expect(Math.abs(row.getBoundingClientRect().top - 120)).toBeLessThanOrEqual(
+    1,
+  );
+  await settle("up");
+  await settle("down");
+  expect(row.getBoundingClientRect().top).toBe(120);
+});
+test("a forward page alone leaves one boundary above the linked reply", async () => {
+  const { feed, row, settle } = await openLinkedReply({ more: "down" });
+  await settle("down");
+  const marker = within(feed).getByText("Loading messages…");
+  expect(
+    marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await settle("up");
+  expect(marker.isConnected).toBe(false);
+});

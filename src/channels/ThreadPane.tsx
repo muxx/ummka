@@ -1643,7 +1643,15 @@ function ThreadContent({
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
-      gap={!!state.earlier}
+      gap={
+        !!state.earlier ||
+        (showStart &&
+          !!post.rootId &&
+          state.up.status === "loading" &&
+          state.up.initial &&
+          state.replies.length > 1 &&
+          state.down.status !== "loading")
+      }
       reader={reader}
       direction="up"
       hold={openingPreview !== undefined}
@@ -2903,7 +2911,13 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               row.getBoundingClientRect().top)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
-      if (this.openingLink && place.id === this.openingLink)
+      // Keep the intended offset through fractional writes. A physical
+      // clamp or a resized viewport establishes a new reading position.
+      if (
+        this.openingLink &&
+        place.id === this.openingLink &&
+        (this.lastCorrection.clamped || !this.lastCorrection.remainder)
+      )
         this.lastCorrection = undefined;
     } else {
       setTimelineScrollTop(pane, place.top);
@@ -2949,13 +2963,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     if (isReadingVisible(pane)) {
       const row = openingAnchor && this.postRow(pane, openingAnchor.id);
       if (openingAnchor && row) {
-        restoreTimelineAnchor(pane, row, {
-          top: place.top,
-          offset: openingAnchor.offset + threadReplyEntranceY(row),
-          keepVisible: openingAnchor.id === this.openingLink,
+        this.restorePlace(pane, {
+          ...place,
+          ...openingAnchor,
+          fragment: undefined,
         });
-        // Remeasure the actual viewport, including the verified end.
-        this.lastCorrection = undefined;
       } else {
         this.restorePlace(pane, place, liveEnd || followsReply);
       }
