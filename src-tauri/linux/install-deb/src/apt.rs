@@ -137,6 +137,12 @@ fn configured_version(info: &str) -> Result<Version, Failure> {
     Version::parse(version).map_err(|_| Failure::InvalidPackage)
 }
 
+// dpkg may already have unpacked a new binary. Preserve the desktop
+// handoff until a configured replacement is actually observed.
+fn desktop_replaced(info: &str, running: &Version) -> bool {
+    configured_version(info).is_ok_and(|version| version > *running)
+}
+
 /// The caller owns a single client under the application update lock. Only the
 /// version and action ID cross the webview boundary. The digest stays native.
 #[derive(Default)]
@@ -237,10 +243,10 @@ impl Client {
     /// Check again before downloading from GitHub and before opening the DEB.
     pub fn guard_github(&mut self, id: &str, running: &Version) -> Result<(), &'static str> {
         self.guard_with(id, FILES)?;
-        let current = installed_status().and_then(|info| configured_version(&info));
+        let current = installed_status();
         self.guard_with(id, FILES)?;
         let current = current.map_err(|reason| message(reason as i32))?;
-        if current > *running {
+        if desktop_replaced(&current, running) {
             self.pending = None;
             return Err("deb-changed");
         }
@@ -381,6 +387,18 @@ mod tests {
     use super::*;
 
     use crate::INVALID_SIGNATURE;
+
+    #[test]
+    fn unpacking_alone_does_not_block_the_desktop_installer() {
+        let running = Version::new(1, 0, 9);
+        let pending = "install ok unpacked amd64 1.0.10";
+        assert!(!desktop_replaced(pending, &running));
+        assert_eq!(installed_version(pending), Err(Failure::Interrupted));
+        assert!(desktop_replaced(
+            "install ok installed amd64 1.0.10",
+            &running
+        ));
+    }
 
     #[test]
     fn only_a_configured_amd64_package_permits_installation() {
