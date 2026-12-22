@@ -1645,7 +1645,7 @@ function ThreadContent({
       key="earlier-replies"
       gap={
         !!state.earlier ||
-        (showStart &&
+        (!!showStart &&
           !!post.rootId &&
           state.up.status === "loading" &&
           state.up.initial &&

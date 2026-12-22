@@ -2764,7 +2764,9 @@ test("an oversized linked reply starts below the date through both page commits"
   vi.useFakeTimers({
     toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
   });
-  onTestFinished(() => vi.useRealTimers());
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const { feed, row, settle } = await openLinkedReply({ short: true });
   Object.defineProperty(feed, "scrollHeight", {
     value: 1600,
@@ -2787,7 +2789,9 @@ test("fractional reflows keep a linked reply at its original offset", async ({
   vi.useFakeTimers({
     toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
   });
-  onTestFinished(() => vi.useRealTimers());
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const { feed, row, settle } = await openLinkedReply({ short: true });
   let shift = 0,
     offset = 0;
