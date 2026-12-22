@@ -3474,3 +3474,51 @@ test.each(["older", "newer"] as const)(
     expect(read).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each([true, false])(
+  "a late unread marker respects reader movement (scrolled: %s)",
+  (scrolled) => {
+    const unread = createLiveUnread();
+    const older = post("read", 1),
+      first = post("unread", 2);
+    const initial = page(first, older);
+    const show = (initialUnreadId: string | null) => (
+      <ChannelTimeline
+        {...base}
+        page={initial}
+        unread={unread}
+        initialUnreadId={initialUnreadId}
+      />
+    );
+    const view = render(show(null));
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 1600 },
+      clientHeight: { value: 400 },
+    });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.hasAttribute("data-live-unread"))
+          return new DOMRect(0, 800 - pane.scrollTop, 400, 20);
+        if (this === pane) return new DOMRect(0, 0, 400, 400);
+        if (this.dataset.postId)
+          return new DOMRect(
+            0,
+            (this.dataset.postId === first.id ? 820 : 100) - pane.scrollTop,
+            400,
+            700,
+          );
+        return original.call(this);
+      },
+    );
+    if (scrolled) {
+      fireEvent.wheel(pane, { deltaY: -10 });
+      pane.scrollTop = 230;
+      fireEvent.scroll(pane);
+    }
+    view.rerender(show(first.id));
+    expect(pane.querySelector("[data-live-unread]")).toBeTruthy();
+    expect(pane.scrollTop).toBe(scrolled ? 230 : 732);
+  },
+);

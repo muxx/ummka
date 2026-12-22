@@ -1185,7 +1185,11 @@ export function ChannelTimeline({
         onPrepareEdge={onPrepareEdge}
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
-        onScrollIntent={cancelLatestJump}
+        onScrollIntent={() => {
+          // A late divider can still appear, but this visit has already landed.
+          landedVisit.current = { channelId, unread };
+          cancelLatestJump();
+        }}
         messages={ordered}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}
