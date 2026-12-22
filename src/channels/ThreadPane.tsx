@@ -845,11 +845,24 @@ function ThreadContent({
     reader: Reader;
     id: string;
   }>();
+  // With only the linked reply, prepending a full page can force it to
+  // the bottom. Let the already pending forward page supply the missing
+  // scroll range. Only defer presentation, never commits or access changes.
+  const [shortOpening, setShortOpening] = useState<Reader>();
   const announcedBy = useRef<Reader>(undefined);
   const subscribe = useCallback(
     (changed: () => void) =>
       reader.subscribe(() => {
-        const incoming = reader.getSnapshot().newReply;
+        const next = reader.getSnapshot();
+        if (
+          next.down.status === "loading" &&
+          next.down.initial &&
+          next.up.status !== "loading" &&
+          next.replies.length > 1 &&
+          feedRef.current?.isShortOpening()
+        )
+          setShortOpening(reader);
+        const incoming = next.newReply;
         if (incoming?.source === "reopened" && announcedBy.current !== reader) {
           announcedBy.current = reader;
           if (feedRef.current?.isReadingAtEnd() === false)
@@ -1320,7 +1333,17 @@ function ThreadContent({
     root !== null &&
     root.type !== "burn_on_read" &&
     root.type !== "system_fake_parent_deleted";
-  const history = useMemo(() => [...state.replies].reverse(), [state.replies]);
+  const holdOlder =
+    online &&
+    shortOpening === reader &&
+    state.down.status === "loading" &&
+    state.down.initial &&
+    !state.down.retrying &&
+    state.replies.at(-1)?.id === post.id;
+  const history = useMemo(
+    () => (holdOlder ? state.replies.slice(-1) : [...state.replies].reverse()),
+    [holdOlder, state.replies],
+  );
   const contentRef = useRef<HTMLDivElement>(null);
   const wantedFocus = inboxWindow?.restoreFocus
     ? retained?.place.focus
@@ -1511,19 +1534,21 @@ function ThreadContent({
     : 0;
   // An earlier server page inserts above the first reply too. Keeping the
   // root pinned above its marker would immediately request the next page.
-  const showStart = state.earlier
-    ? state.earlier.up.status === "end"
-    : !reader.hasLocalEdge("up") &&
-      (!online ||
-        !state.replies.length ||
-        state.up.status === "end" ||
-        state.up.status === "restricted" ||
-        (!reader.hasStoredWindow &&
-          (!reader.hasReadPage() ||
-            // A forward page can already project older rows from SQLite.
-            (post.rootId &&
-              state.up.status === "loading" &&
-              state.up.initial))));
+  const showStart =
+    holdOlder ||
+    (state.earlier
+      ? state.earlier.up.status === "end"
+      : !reader.hasLocalEdge("up") &&
+        (!online ||
+          !state.replies.length ||
+          state.up.status === "end" ||
+          state.up.status === "restricted" ||
+          (!reader.hasStoredWindow &&
+            (!reader.hasReadPage() ||
+              // A forward page can already project older rows from SQLite.
+              (post.rootId &&
+                state.up.status === "loading" &&
+                state.up.initial)))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount =
     replyCount !== undefined ||
@@ -1562,7 +1587,7 @@ function ThreadContent({
           resolve,
         )
       : null;
-  const earlierEdge = !waitingForReplies && (
+  const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
       gap={!!state.earlier}
@@ -1651,6 +1676,9 @@ function ThreadContent({
             uncertainty?.action === "auto"
               ? setReached
               : undefined
+          }
+          releaseOlder={
+            holdOlder ? () => setShortOpening(undefined) : undefined
           }
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}
@@ -2108,6 +2136,7 @@ type FeedProps = {
   measureLinkedEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
+  releaseOlder?: () => void;
   membershipAt?: number;
   outgoingTail: boolean;
   messages: readonly TimelineMessage[];
@@ -2300,7 +2329,23 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private placedUnread = false;
   private acceptedReply?: { postId: string; pendingId?: string };
   private userNavigated = false;
+  isShortOpening() {
+    const { state } = this.props;
+    const pane = this.pane.current;
+    return (
+      this.openingLink &&
+      !state.earlier &&
+      state.replies.length === 1 &&
+      state.up.status === "loading" &&
+      state.up.initial &&
+      pane &&
+      pane.clientHeight > 0 &&
+      pane.scrollHeight <= pane.clientHeight
+    );
+  }
+
   private markUserScroll = () => {
+    this.props.releaseOlder?.();
     this.centering.cancel();
     if (this.openingLink) {
       this.readingPlace = undefined;

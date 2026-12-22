@@ -2291,6 +2291,11 @@ async function openLinkedReply(
     editor,
     start,
     settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
+    async failNewer() {
+      await act(async () =>
+        gates.down.reject(new TypeError("Connection lost")),
+      );
+    },
     async failOlder() {
       await act(async () =>
         gates.up.reject(new ResponseError(new Response(null, { status: 503 }))),
@@ -2576,5 +2581,22 @@ test.each(["up", "down"] as const)(
     expect(gap()).toBeNull();
     expect(earlier()).toBeTruthy();
     expect(row.isConnected).toBe(true);
+  },
+);
+
+test.each(["page", "failure", "reader"] as const)(
+  "a short linked opening combines both halves until the next %s",
+  async (release) => {
+    const { feed, row, settle, failNewer } = await openLinkedReply({
+      more: "down",
+    });
+    await settle("up");
+    expect(within(feed).queryByText("Earlier reply")).toBeNull();
+    expect(row.getBoundingClientRect().top).toBe(120);
+    if (release === "reader") fireEvent.wheel(feed, { deltaY: -1 });
+    else if (release === "failure") await failNewer();
+    else await settle("down");
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    if (release === "reader") await settle("down");
   },
 );
