@@ -75,7 +75,7 @@ function ChannelWithInfo() {
         <div style={{ height: 1600 }}>Messages</div>
         <div hidden style={{ paddingBottom: 600 }}>
           <PublishedPostBody
-            message={`~~~\n${"word ".repeat(70)}\n~~~`}
+            message={`${"word ".repeat(80)}\n\n~~~\n${"word ".repeat(70)}\n~~~`}
             locale="en"
             authorName="Alex"
           />
@@ -163,7 +163,7 @@ export async function checkChannelMenu() {
     await settle();
     const bottom = menu.getBoundingClientRect().bottom;
     const start = feed.scrollTop + code.getBoundingClientRect().bottom - bottom;
-    for (const delta of [50, -120, 50]) {
+    for (const delta of [50, -120, 24]) {
       feed.scrollTop = Math.round(start - delta);
       await settle();
       const edge = code.getBoundingClientRect().bottom;
@@ -177,6 +177,41 @@ export async function checkChannelMenu() {
           `Code edge=${edge} menu=${bottom} delta=${delta} offset=${code.scrollLeft} bar=${getComputedStyle(code).scrollbarWidth}`,
         );
     }
+    // Editing an existing text node can move the code without scrolling.
+    const paragraph = post.querySelector("p")?.firstChild;
+    if (!(paragraph instanceof Text)) throw Error("Missing post paragraph");
+    const offset = feed.scrollTop;
+    paragraph.data = "Edited";
+    await settle();
+    const moved = code.getBoundingClientRect().bottom;
+    if (
+      moved >= bottom ||
+      moved <= menu.getBoundingClientRect().top ||
+      feed.scrollTop !== offset ||
+      code.scrollLeft !== 36 ||
+      getComputedStyle(code).scrollbarWidth !== (overlay ? "none" : "auto")
+    )
+      throw Error(
+        `Edited code edge=${moved} bar=${getComputedStyle(code).scrollbarWidth}`,
+      );
+    // In a narrow split the menu crosses the side but leaves the thumb below it.
+    host.style.width = "742px";
+    await settle();
+    feed.scrollTop += Math.round(
+      code.getBoundingClientRect().bottom - bottom - 24,
+    );
+    await settle();
+    const box = code.getBoundingClientRect();
+    if (
+      box.right >= menu.getBoundingClientRect().right ||
+      box.top >= bottom ||
+      box.bottom <= bottom ||
+      code.scrollLeft !== 36 ||
+      getComputedStyle(code).scrollbarWidth !== "auto"
+    )
+      throw Error(
+        `Exposed code edge=${box.bottom} bar=${getComputedStyle(code).scrollbarWidth}`,
+      );
     feed.scrollTop = 144;
     flushSync(() => trigger.click());
     if (

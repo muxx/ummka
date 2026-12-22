@@ -73,11 +73,15 @@ export function coverOverlayScrollbars(
       style.direction === "rtl"
         ? box.left + inset >= bounds.left
         : box.right - inset <= bounds.right;
+    // Horizontal overflow also computes overflow-y: auto on code and tables.
+    // Their exposed thumb stays visible when only the side is covered.
+    const horizontal =
+      area.scrollWidth > area.clientWidth && scrollable.test(style.overflowX);
+    const vertical =
+      scrollable.test(style.overflowY) &&
+      (!horizontal || area.scrollHeight > area.clientHeight);
     return (
-      (edge && scrollable.test(style.overflowY)) ||
-      (box.bottom - inset <= bounds.bottom &&
-        area.scrollWidth > area.clientWidth &&
-        scrollable.test(style.overflowX))
+      (vertical && edge) || (horizontal && box.bottom - inset <= bounds.bottom)
     );
   }
   // The feed can scroll under an open channel menu. Only remeasure its
@@ -106,8 +110,15 @@ export function coverOverlayScrollbars(
   collect();
   let changes: MutationObserver | undefined;
   if (background) {
-    changes = new MutationObserver(collect);
-    changes.observe(background, { childList: true, subtree: true });
+    changes = new MutationObserver((records) => {
+      if (records.some((record) => record.type === "childList")) collect();
+      else refresh();
+    });
+    changes.observe(background, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
     background.addEventListener("scroll", refresh, true);
   }
   return () => {
