@@ -1614,6 +1614,7 @@ export function openThreadReplyWindow(
       publish({
         ...state,
         ...view,
+        earlier: undefined,
         supersededEnd,
         isFollowing: observedFollowing(signed?.page.root.isFollowing, stamp),
         savedAuthorsPrepared: true,

@@ -2910,6 +2910,7 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       if (path === "failed") throw Error("offline");
       return { ...page([last]), stored };
     });
+    const earlier = { ...stored, replies: [local("earlier", 110)] };
     const reader = openThreadReplyWindow(
       {
         readThreadPage,
@@ -2918,8 +2919,12 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       scope,
       first,
       parent,
+      undefined,
+      undefined,
+      earlier,
     );
     const before = reader.getSnapshot();
+    expect(before.earlier).toBe(earlier);
     expect(await reader.jumpToLatest(attempt.signal, path !== "offline")).toBe(
       path === "online" || path === "offline",
     );
@@ -2927,6 +2932,7 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
       path === "offline" ? [] : [{ ...scope, direction: "up" }],
     );
     if (path === "online") {
+      expect(reader.getSnapshot().earlier).toBeUndefined();
       expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
         last.id,
       ]);
