@@ -44,7 +44,7 @@ export function InstallationGuide({
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const actionRef = useFocusOnRemoval(fallback);
-  const content = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLElement>(null);
   const close = () => dialog.current?.close();
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -93,7 +93,13 @@ export function InstallationGuide({
           className="update-help"
         >
           <h2>{label}</h2>
-          <div className="update-help-body" ref={content}>
+          <section
+            className="update-help-body"
+            ref={content}
+            aria-label={ru ? "Инструкции APT" : "APT instructions"}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: Page and arrow keys scroll the instructions independently of the dialog.
+            tabIndex={0}
+          >
             {state === "connect" ? (
               <>
                 <p>
@@ -126,7 +132,7 @@ export function InstallationGuide({
                 ? "После исправления выберите «Настройки → Приложение → Проверить сейчас»."
                 : "After the repair, choose Settings → Application → Check now."}
             </p>
-          </div>
+          </section>
           <button
             type="button"
             className="secondary-action"

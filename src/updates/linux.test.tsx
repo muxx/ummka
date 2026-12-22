@@ -636,6 +636,10 @@ test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
         link.getAttribute("href")?.slice(1) ?? "",
       );
       expect(help?.lang).toBe("en");
+      expect(
+        help?.querySelector<HTMLElement>('[aria-label="APT instructions"]')
+          ?.tabIndex,
+      ).toBe(0);
       expect(help?.textContent).toContain(
         setup ? "key fingerprint" : "leave the hold in place",
       );
@@ -762,6 +766,10 @@ test.each([true, false])(
       link.getAttribute("href")?.slice(1) ?? "",
     );
     expect(help?.lang).toBe("ru");
+    expect(
+      help?.querySelector<HTMLElement>('[aria-label="Инструкции APT"]')
+        ?.tabIndex,
+    ).toBe(0);
     expect(help?.textContent).toContain("оставьте блокировку");
     expect(screen.queryByText("Обновить")).toBeNull();
     expect(screen.queryByText("Повторить")).toBeNull();
