@@ -192,6 +192,7 @@ test("the list checks a lost unfollow response with the follow control", async (
       collapsedThreads: true,
       direction: "down",
       perPage: 1,
+      purpose: "subscription",
     },
     expect.any(AbortSignal),
   );
@@ -414,6 +415,7 @@ test("marking a row unread reconciles the subscription before a pending unfollow
       rootId: source.id,
       direction: "down",
       perPage: 1,
+      purpose: "subscription",
     }),
     expect.any(AbortSignal),
   );
@@ -1915,6 +1917,7 @@ test.each([
           collapsedThreads: true,
           direction: "down",
           perPage: 1,
+          purpose: "subscription",
         },
         expect.any(AbortSignal),
       );

@@ -124,7 +124,7 @@ test("a lost acknowledgement requires a read and never automatically repeats the
   expect(control.getSnapshot()).toEqual({ phase: "unknown", wanted: true });
   await control.check();
   expect(readThreadPage).toHaveBeenLastCalledWith(
-    { ...scope, direction: "down", perPage: 1 },
+    { ...scope, direction: "down", perPage: 1, purpose: "subscription" },
     expect.any(AbortSignal),
   );
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
@@ -146,6 +146,38 @@ test("a confirmed refusal keeps the previous value for an explicit retry", async
   expect(confirmed).not.toHaveBeenCalled();
   await control.toggle();
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+});
+
+test("a refused bell write reconciles a membership event without reporting write success", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  let refuse!: (error: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+  );
+  const writing = account.control.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  refuse(rejection(400));
+  await writing;
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(account.reader.getSnapshot().isFollowing).toBe(false);
+  expect(account.control.getSnapshot()).toEqual({
+    value: false,
+    phase: "refused",
+    wanted: false,
+  });
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+    rootId,
+    false,
+    undefined,
+  );
+  stop();
 });
 
 test("the header and a remounted list row share the same pending write", async () => {
@@ -298,6 +330,7 @@ test.each<{
   outcome: string;
   settle: () => ReturnType<Account["readThreadPage"]>;
   reply?: boolean;
+  response?: boolean;
 }>([
   { outcome: "value", settle: () => Promise.resolve(page(false)) },
   {
@@ -308,6 +341,11 @@ test.each<{
   {
     outcome: "transport error",
     settle: () => Promise.reject(new TypeError("Disconnected")),
+  },
+  {
+    outcome: "HTTP error with a response body",
+    settle: () => Promise.resolve(page(false)),
+    response: true,
   },
   { outcome: "forbidden", settle: () => Promise.reject(rejection(403)) },
   {
@@ -320,7 +358,7 @@ test.each<{
   },
 ])(
   "a newer follow supersedes a pending menu check returning $outcome",
-  async ({ settle, reply }) => {
+  async ({ settle, reply, response }) => {
     const account = setup();
     const confirmedInInbox = vi.fn();
     const stop = subscribeThreadFollowing(account, confirmedInInbox);
@@ -335,11 +373,18 @@ test.each<{
 
     let releaseFirst!: () => void;
     let releaseSecond!: (result: ReturnType<typeof page>) => void;
+    const cancel = vi.fn();
     account.readThreadPage
       .mockImplementationOnce(() =>
         new Promise<void>((resolve) => {
           releaseFirst = resolve;
-        }).then(settle),
+        }).then(() => {
+          if (response)
+            throw new ResponseError(
+              new Response(new ReadableStream({ cancel }), { status: 503 }),
+            );
+          return settle();
+        }),
       )
       .mockImplementationOnce(
         () =>
@@ -350,6 +395,7 @@ test.each<{
     const checking = reply ? account.control.check() : row.check();
     if (reply) account.control.acceptedReply();
     else expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
+    expect(account.readThreadPage.mock.calls[0][1]?.aborted).toBe(true);
     releaseFirst();
     await vi.waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(2),
@@ -366,6 +412,7 @@ test.each<{
       false,
     );
     expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    if (response) expect(cancel).toHaveBeenCalledOnce();
     stop();
   },
 );

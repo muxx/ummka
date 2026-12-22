@@ -1,3 +1,6 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { withAbortSignals } from "../device/abort-signal.ts";
+import { releaseErrorBody } from "../mattermost/account-directory-error.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -128,7 +131,7 @@ export function openThreadFollowControl(
   const unsubscribe = reader?.subscribe(observe);
   observe();
 
-  function readMembership() {
+  function readMembership(active: AbortSignal) {
     return account.readThreadPage(
       {
         channelId,
@@ -136,8 +139,9 @@ export function openThreadFollowControl(
         collapsedThreads: true,
         direction: "down",
         perPage: 1,
+        purpose: "subscription",
       },
-      signal,
+      active,
     );
   }
 
@@ -157,24 +161,33 @@ export function openThreadFollowControl(
     running = true;
     let observedWrite = false;
     let conflictingEvent = false;
-    let checkSuperseded = false;
+    let checking: AbortController | undefined;
     operation.observe = (following) => {
       if (operation.state?.phase === "saving") {
         observedWrite = true;
         if (following !== wanted) conflictingEvent = true;
-      } else checkSuperseded = true;
+      } else checking?.abort();
     };
     async function verify(accept: (following: boolean) => void) {
       while (!signal.aborted) {
-        checkSuperseded = false;
+        const attempt = new AbortController();
+        checking = attempt;
         let page: Awaited<ReturnType<typeof readMembership>>;
         try {
-          page = await readMembership();
+          page = await withAbortSignals(
+            [signal, attempt.signal],
+            readMembership,
+          );
         } catch (error) {
-          if (checkSuperseded) continue;
+          if (signal.aborted || attempt.signal.aborted) {
+            if (error instanceof ResponseError) void releaseErrorBody(error);
+            continue;
+          }
           throw error;
+        } finally {
+          checking = undefined;
         }
-        if (checkSuperseded || signal.aborted) continue;
+        if (signal.aborted || attempt.signal.aborted) continue;
         if (page.kind === "inaccessible") {
           source.unavailable("limited", page.firstInaccessiblePostTime);
           return;
@@ -221,9 +234,13 @@ export function openThreadFollowControl(
             : await mutationFailure(error).catch(() => null);
         if (signal.aborted) return;
         let issue = workspaceFailure(error, "network");
-        if (requested !== undefined && issue === "forbidden") {
+        if (
+          requested !== undefined &&
+          (issue === "forbidden" ||
+            (failure?.kind === "refused" && observedWrite))
+        ) {
           try {
-            // A write refusal can leave the thread readable. Verify the existing root.
+            // A refusal settles this write, but a membership event can reflect another client.
             publish({ value: state.value, phase: "checking", wanted });
             await verify((actual) => {
               if (failure?.kind === "refused") {

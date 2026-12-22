@@ -2070,8 +2070,9 @@ export async function openAccountRestConnection(
       if (ticket !== undefined) savedPosts.finishRead(ticket);
     }
   }
+  type HistoryPageRequest = ThreadPageRequest & { purpose?: "subscription" };
   function fetchThreadHistoryPage(
-    query: ThreadPageRequest,
+    query: HistoryPageRequest,
     signal?: AbortSignal,
   ) {
     const signedReadStartedAt = performance.now();
@@ -2099,6 +2100,10 @@ export async function openAccountRestConnection(
         if (!retired && !signal?.aborted && deniesPost(error)) {
           try {
             await historyChanges.publishAfterCommit(async () => {
+              if (query.purpose === "subscription" && signal?.aborted) {
+                await historyWriter.cancel(load);
+                throw signal.reason;
+              }
               const result = await invoke<PostEventWrite>(
                 "store_channel_history_changes",
                 {
@@ -2108,6 +2113,7 @@ export async function openAccountRestConnection(
                   archived: [rootId],
                 },
               );
+              if (query.purpose === "subscription") signal?.throwIfAborted();
               if (
                 result.kind === "superseded" ||
                 !result.archived?.includes(rootId)
@@ -2140,6 +2146,7 @@ export async function openAccountRestConnection(
             changes: [],
             firstInaccessiblePostTime: page.firstInaccessiblePostTime,
           });
+          if (query.purpose === "subscription") signal?.throwIfAborted();
           const access = withheldBodies(result.withheld) ?? [];
           if (result.kind !== "superseded")
             access.push({
@@ -3018,7 +3025,15 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readThreadPage: sharedThreadPage,
+    readThreadPage(query: HistoryPageRequest, signal?: AbortSignal) {
+      // Membership events retire subscription checks independently of history readers.
+      if (query.purpose === "subscription")
+        return runAccountRequest(
+          (active) => fetchThreadHistoryPage(query, active),
+          signal,
+        );
+      return sharedThreadPage(query, signal);
+    },
     completeThreadHistory: (address: ThreadHistoryAddress, refresh = true) =>
       threadHistorySync.ensure(address, refresh, false, true),
     readSearchTimezone(signal?: AbortSignal) {
