@@ -214,8 +214,14 @@ export async function startFixture(
       assert.equal(request.method, "GET");
       const route = path.slice("/south/api/v4/".length);
       const author = "v".repeat(26);
+      const bot = "b".repeat(26);
       const dm = "j".repeat(26);
       const group = "g".repeat(26);
+      const open = "o".repeat(26);
+      const closed = "c".repeat(26);
+      const botPosts = [closed, group];
+      const edited = "e".repeat(26);
+      const hooks = ["w".repeat(26), "h".repeat(26)];
       const mismatched = "m".repeat(26);
       const json = (body: object) =>
         response
@@ -233,13 +239,42 @@ export async function startFixture(
           response.writeHead(403).end();
           return;
         }
-        const post = portraitPost(id, id === group ? group : dm, author);
-        if (id === "w".repeat(26)) post.props = { from_webhook: "true" };
+        const channel =
+          id === edited || hooks.includes(id)
+            ? open
+            : [open, closed, group].includes(id)
+              ? id
+              : dm;
+        const post = portraitPost(
+          id,
+          channel,
+          botPosts.includes(id) ? bot : author,
+        );
+        if (id === "h".repeat(26) || id === closed)
+          post.type = "slack_attachment";
+        if (id === group) post.type = "custom_build";
+        if (hooks.includes(id))
+          post.props = {
+            from_webhook: "true",
+            override_icon_url: "https://ignored.invalid/icon",
+          };
+        if (id === "u".repeat(26)) post.props = { from_webhook: true };
         if (id === "t".repeat(26)) {
           post.type = "me";
           post.props = { attachment: "a".repeat(300 * 1024) };
         }
-        json(post);
+        json({
+          ...post,
+          create_at: 100,
+          update_at: id === edited ? 200 : 100,
+          root_id: id === open ? "a".repeat(26) : "",
+        });
+      } else if (
+        route === "channels/" + open ||
+        route === "channels/" + closed
+      ) {
+        const id = route.slice(9);
+        json(portraitChannel(id, "releases", id === open ? "O" : "P"));
       } else if (route === "channels/" + dm || route === "channels/" + group) {
         const id = route.slice(9);
         json(
@@ -259,7 +294,12 @@ export async function startFixture(
           mismatched,
           "Unrelated DM must not fetch artwork",
         );
-        assert.equal(route, "users/" + author + "/image");
+        assert.ok(
+          !hooks.includes(portraitPostId) && portraitPostId !== edited,
+          "Never fetch a webhook owner's photo",
+        );
+        const sender = botPosts.includes(portraitPostId) ? bot : author;
+        assert.equal(route, "users/" + sender + "/image");
         // Hold the response until the client cancels its bounded read.
         if (portraitPostId === "t".repeat(26)) return;
         if (portraitPostId === "r".repeat(26)) {

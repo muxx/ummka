@@ -2,7 +2,9 @@ package muxx.ummka
 
 import android.content.Context
 import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
 import android.content.Intent
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
@@ -16,7 +18,7 @@ import muxx.ummka.push.PushEvent
 import java.security.MessageDigest
 
 @Keep
-internal class PushPortrait(val channel: String, val image: ByteArray)
+internal class PushPortrait(val directChannel: String?, val image: ByteArray, val webhook: Boolean)
 
 @RequiresApi(30)
 internal object PushConversations {
@@ -24,7 +26,7 @@ internal object PushConversations {
     private fun hash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).toHexString()
     private fun scope(registration: String) = PREFIX + hash(registration) + "."
 
-    private fun icon(bytes: ByteArray): IconCompat? {
+    private fun decode(bytes: ByteArray): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         if (options.outWidth !in 1..2048 || options.outHeight !in 1..2048) return null
@@ -33,8 +35,7 @@ internal object PushConversations {
         while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 192) {
             options.inSampleSize *= 2
         }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-        return IconCompat.createWithAdaptiveBitmap(bitmap)
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
     // Look up the conversation before the single alert. Android chooses its channel
@@ -44,10 +45,20 @@ internal object PushConversations {
         val name = event.title ?: return null
         val text = event.body ?: return null
         val portrait = PushAccounts.portrait(registration, post, 3000) ?: return null
-        val id = scope(registration) + hash("$registration.${portrait.channel}")
+        // Shared channels have many authors. Keep the image on this post only.
+        if (portrait.webhook) {
+            card.setLargeIcon(Icon.createWithResource(context, R.drawable.ic_webhook))
+            return null
+        }
+        val channel = portrait.directChannel
+        if (channel == null) {
+            decode(portrait.image)?.let { card.setLargeIcon(it) }
+            return null
+        }
+        val id = scope(registration) + hash("$registration.$channel")
         card.setShortcutId(id)
         if (portrait.image.isEmpty()) return null
-        val icon = icon(portrait.image) ?: return null
+        val icon = IconCompat.createWithAdaptiveBitmap(decode(portrait.image) ?: return null)
         val sender = Person.Builder().setKey(id).setName(name).setIcon(icon).build()
         card.setStyle(NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
             .addMessage(text, System.currentTimeMillis(), sender))

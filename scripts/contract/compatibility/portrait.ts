@@ -20,7 +20,11 @@ export function portraitPost(id: string, channel: string, sender: string) {
   };
 }
 
-export function portraitChannel(id: string, name: string, type: "D" | "G") {
+export function portraitChannel(
+  id: string,
+  name: string,
+  type: "D" | "G" | "O" | "P",
+) {
   return { id, name, type, delete_at: 0 };
 }
 
@@ -31,7 +35,8 @@ export async function checkPortrait(
   sender: string,
   post: string,
   channel: string,
-  group: { id: string; name: string },
+  shared: ReturnType<typeof portraitChannel>[],
+  bot: string,
 ) {
   const posts = new PostsApi(reader);
   const channels = new ChannelsApi(reader);
@@ -45,13 +50,15 @@ export async function checkPortrait(
     await direct.raw.json(),
     portraitChannel(channel, [sender, recipient].sort().join("__"), "D"),
   );
-  const image = await new UsersApi(reader).getProfileImage({ userId: sender });
-  assert.ok(image.size > 0);
-  const other = await channels.getChannelRaw({ channelId: group.id });
-  assert.partialDeepStrictEqual(
-    await other.raw.json(),
-    portraitChannel(group.id, group.name, "G"),
-  );
+  const users = new UsersApi(reader);
+  for (const userId of [sender, bot]) {
+    const image = await users.getProfileImage({ userId });
+    assert.ok(image.size > 0);
+  }
+  for (const expected of shared) {
+    const other = await channels.getChannelRaw({ channelId: expected.id });
+    assert.partialDeepStrictEqual(await other.raw.json(), expected);
+  }
   await assert.rejects(
     new PostsApi(outsider).getPost({ postId: post }),
     (error: unknown) =>

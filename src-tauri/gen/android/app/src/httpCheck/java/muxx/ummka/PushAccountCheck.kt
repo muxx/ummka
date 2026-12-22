@@ -130,7 +130,7 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
         check(PushAccounts.registered(south) && messages().size == 2)
         check(shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).any { it.id == id })
         stage("push-portrait-fallback")
-        for (marker in listOf("g", "w", "x")) {
+        for (marker in listOf("u", "x")) {
             check(PushAccounts.portrait(south, marker.repeat(26), 3000) == null)
         }
     }
@@ -161,6 +161,50 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
         waitFor(0)
         val shortcuts = app.getSystemService(ShortcutManager::class.java)
         val id = shortcuts.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).single { it.id.startsWith("ummka.dm.") }.id
+        stage("push-shared-portraits")
+        val hook = "w".repeat(26)
+        val attachment = "h".repeat(26)
+        val reply = "o".repeat(26)
+        fun shared(postId: String, title: String, body: String, count: Int) {
+            app.presentPush(payload(south, postId) + mapOf("preview_title" to title, "preview_body" to body))
+            waitFor(count)
+            val card = messages().single { it.notification.extras.getString("ummka.post") == postId }.notification
+            check(card.shortcutId == null && card.contentIntent != null)
+            check(card.extras.getCharSequence(Notification.EXTRA_TITLE).toString() == title)
+            check(card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString() == body)
+            check(card.publicVersion.getLargeIcon() == null)
+            val icon = requireNotNull(card.getLargeIcon())
+            if (postId == hook || postId == attachment) check(icon.resId == R.drawable.ic_webhook)
+            else check(icon.type == android.graphics.drawable.Icon.TYPE_BITMAP)
+        }
+        shared(hook, "releases", "Builds: Build is ready", 1)
+        shared(reply, "Reply in releases", "Vera: See you at ten?", 2)
+        sessions.pushCards(south, reply)
+        waitFor(1)
+        check(messages().single().notification.getLargeIcon().resId == R.drawable.ic_webhook)
+        sessions.pushCards(south, hook)
+        waitFor(0)
+        shared(attachment, "releases", "Builds: Artifact ready", 1)
+        sessions.pushCards(south, attachment)
+        waitFor(0)
+        for (marker in listOf("g", "c")) {
+            val message = marker.repeat(26)
+            shared(message, "Design", "Bot: New mockup", 1)
+            sessions.pushCards(south, message)
+            waitFor(0)
+        }
+        // The server lost the original webhook properties after dispatch.
+        val edited = "e".repeat(26)
+        app.presentPush(payload(south, edited) + mapOf(
+            "preview_title" to "releases", "preview_body" to "Builds: Original preview"
+        ))
+        waitFor(1)
+        val editedCard = messages().single().notification
+        check(editedCard.getLargeIcon() == null && editedCard.shortcutId == null)
+        check(editedCard.extras.getCharSequence(Notification.EXTRA_TITLE).toString() == "releases")
+        check(editedCard.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString() == "Builds: Original preview")
+        sessions.pushCards(south, edited)
+        waitFor(0)
         stage("push-normal-priority")
         val normal = "f".repeat(26)
         val broadcast = Intent("com.google.android.c2dm.intent.RECEIVE")
@@ -171,7 +215,7 @@ internal fun Instrumentation.checkPushAccounts(app: Context, port: String, vault
         app.sendBroadcast(broadcast)
         waitFor(1)
         val ordinary = messages().single().notification
-        check(ordinary.shortcutId == null && ordinary.extras.getString("ummka.post") == normal)
+        check(ordinary.shortcutId == null && ordinary.getLargeIcon() == null && ordinary.extras.getString("ummka.post") == normal)
         sessions.pushCards(south, normal)
         waitFor(0)
         val unrelated = "m".repeat(26)
