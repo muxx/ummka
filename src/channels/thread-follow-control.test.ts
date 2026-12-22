@@ -294,44 +294,104 @@ test.each([true, false])(
   },
 );
 
-test("a newer follow supersedes a pending menu check before it confirms anything", async () => {
+test.each([
+  { outcome: "value", settle: () => Promise.resolve(page(false)) },
+  {
+    outcome: "transport error",
+    settle: () => Promise.reject(new TypeError("Disconnected")),
+  },
+  { outcome: "forbidden", settle: () => Promise.reject(rejection(403)) },
+  {
+    outcome: "inaccessible",
+    settle: () =>
+      Promise.resolve({
+        kind: "inaccessible" as const,
+        firstInaccessiblePostTime: 50,
+      }),
+  },
+])(
+  "a newer follow supersedes a pending menu check returning $outcome",
+  async ({ settle }) => {
+    const account = setup();
+    const confirmedInInbox = vi.fn();
+    const stop = subscribeThreadFollowing(account, confirmedInInbox);
+    const unavailable = vi.fn();
+    const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+      unavailable,
+    });
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    await row.toggle();
+
+    let releaseFirst!: () => void;
+    let releaseSecond!: (result: ReturnType<typeof page>) => void;
+    account.readThreadPage
+      .mockImplementationOnce(() =>
+        new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        }).then(settle),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseSecond = resolve;
+          }),
+      );
+    const checking = row.check();
+    expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
+    releaseFirst();
+    await vi.waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    expect(row.getSnapshot().phase).toBe("checking");
+    expect(confirmedInInbox).not.toHaveBeenCalled();
+    expect(unavailable).not.toHaveBeenCalled();
+
+    releaseSecond(page(true));
+    await checking;
+    expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+      rootId,
+      true,
+      true,
+    );
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    stop();
+  },
+);
+
+test("a reply confirmed by the header queues a read on the pending inbox unfollow", async () => {
   const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  account.readThreadPage.mockClear();
   const confirmedInInbox = vi.fn();
   const stop = subscribeThreadFollowing(account, confirmedInInbox);
   const row = openThreadFollowControl(account, teamId, channelId, rootId, {
     unavailable: vi.fn(),
   });
-  account.setThreadFollowing.mockRejectedValueOnce(
-    new TypeError("Disconnected"),
+  let acknowledge!: () => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        acknowledge = resolve;
+      }),
   );
-  await row.toggle();
-
-  let releaseFirst!: (result: ReturnType<typeof page>) => void;
-  let releaseSecond!: (result: ReturnType<typeof page>) => void;
-  account.readThreadPage
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseFirst = resolve;
-        }),
-    )
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseSecond = resolve;
-        }),
-    );
-  const checking = row.check();
-  expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
-  releaseFirst(page(false));
-  await vi.waitFor(() =>
-    expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+  let verify!: (result: ReturnType<typeof page>) => void;
+  account.readThreadPage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        verify = resolve;
+      }),
   );
-  expect(row.getSnapshot().phase).toBe("checking");
+  const unfollow = row.toggle();
+  account.control.acceptedReply();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+  acknowledge();
+  await vi.waitFor(() => expect(account.readThreadPage).toHaveBeenCalledOnce());
   expect(confirmedInInbox).not.toHaveBeenCalled();
-
-  releaseSecond(page(true));
-  await checking;
+  verify(page(true));
+  await unfollow;
   expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, true);
   expect(account.setThreadFollowing).toHaveBeenCalledOnce();
   stop();

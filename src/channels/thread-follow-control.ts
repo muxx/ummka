@@ -18,7 +18,7 @@ type State = {
 
 type SubscriptionOperation = {
   state?: State;
-  observe?: (following: boolean) => void;
+  observe?: (following?: boolean) => void;
   menuUnfollow?: boolean;
   listeners: Set<() => void>;
   recipients: Set<(following: boolean) => void>;
@@ -125,17 +125,8 @@ export function openThreadFollowControl(
   const unsubscribe = reader?.subscribe(observe);
   observe();
 
-  async function request(wanted?: boolean) {
-    if (wanted !== undefined) {
-      await account.setThreadFollowing(
-        teamId,
-        { id: rootId, rootId: null },
-        wanted,
-        signal,
-      );
-      return wanted;
-    }
-    const page = await account.readThreadPage(
+  function readMembership() {
+    return account.readThreadPage(
       {
         channelId,
         rootId,
@@ -145,14 +136,11 @@ export function openThreadFollowControl(
       },
       signal,
     );
-    if (signal.aborted) return;
-    if (page.kind === "inaccessible") {
-      source.unavailable("limited", page.firstInaccessiblePostTime);
-      return;
-    }
-    if (typeof page.root.isFollowing !== "boolean")
-      throw new TypeError("Missing collapsed thread subscription.");
-    return page.root.isFollowing;
+  }
+
+  function complete(following: boolean) {
+    applyMembership(following);
+    confirm(following);
   }
 
   async function execute(wanted?: boolean): Promise<void> {
@@ -171,34 +159,54 @@ export function openThreadFollowControl(
         if (following !== wanted) conflictingEvent = true;
       } else checkSuperseded = true;
     };
-    if (wanted !== undefined)
-      operation.menuUnfollow = wanted === false && !reader;
+    async function verify(accept: (following: boolean) => void) {
+      while (!signal.aborted) {
+        checkSuperseded = false;
+        let page: Awaited<ReturnType<typeof readMembership>>;
+        try {
+          page = await readMembership();
+        } catch (error) {
+          if (checkSuperseded) continue;
+          throw error;
+        }
+        if (checkSuperseded || signal.aborted) continue;
+        if (page.kind === "inaccessible") {
+          source.unavailable("limited", page.firstInaccessiblePostTime);
+          return;
+        }
+        if (typeof page.root.isFollowing !== "boolean")
+          throw new TypeError("Missing collapsed thread subscription.");
+        accept(page.root.isFollowing);
+        return;
+      }
+    }
     // A parked window cannot retain the previous value across an uncertain action.
     reader?.rememberFollowing(undefined);
     const attempted = wanted ?? operation.state?.wanted ?? state.wanted;
+    if (wanted !== undefined || (attempted === false && !reader))
+      operation.menuUnfollow = attempted === false && !reader;
     publish({
       value: state.value,
       phase: wanted === undefined ? "checking" : "saving",
       ...(attempted !== undefined && { wanted: attempted }),
     });
     try {
-      let following: boolean | undefined;
       let requested = wanted;
       try {
-        if (wanted !== undefined) following = await request(wanted);
-        if (!signal.aborted && (wanted === undefined || conflictingEvent)) {
+        if (wanted !== undefined)
+          await account.setThreadFollowing(
+            teamId,
+            { id: rootId, rootId: null },
+            wanted,
+            signal,
+          );
+        if (signal.aborted) return;
+        if (wanted === undefined || conflictingEvent) {
           requested = undefined;
           if (conflictingEvent)
             publish({ value: state.value, phase: "checking", wanted });
-          do {
-            checkSuperseded = false;
-            following = await request();
-          } while (
-            following !== undefined &&
-            checkSuperseded &&
-            !signal.aborted
-          );
-        }
+          await verify(complete);
+        } else complete(wanted);
       } catch (error) {
         if (signal.aborted) return;
         // Read a write refusal before workspaceFailure releases the response body.
@@ -212,24 +220,13 @@ export function openThreadFollowControl(
           try {
             // A write refusal can leave the thread readable. Verify the existing root.
             publish({ value: state.value, phase: "checking", wanted });
-            let actual: boolean | undefined;
-            do {
-              checkSuperseded = false;
-              actual = await request();
-            } while (
-              actual !== undefined &&
-              checkSuperseded &&
-              !signal.aborted
-            );
-            if (signal.aborted || actual === undefined) return;
-            reader?.rememberFollowing(actual);
-            if (failure?.kind === "refused") {
-              if (actual !== state.value) confirm(actual);
-              publish({ value: actual, phase: "refused", wanted });
-            } else {
-              publish({ value: actual, phase: "ready" });
-              confirm(actual);
-            }
+            await verify((actual) => {
+              if (failure?.kind === "refused") {
+                reader?.rememberFollowing(actual);
+                if (actual !== state.value) confirm(actual);
+                publish({ value: actual, phase: "refused", wanted });
+              } else complete(actual);
+            });
             return;
           } catch (cause) {
             if (signal.aborted) return;
@@ -252,10 +249,6 @@ export function openThreadFollowControl(
           });
         return;
       }
-      if (signal.aborted || following === undefined) return;
-      reader?.rememberFollowing(following);
-      publish({ value: following, phase: "ready" });
-      confirm(following);
     } finally {
       running = false;
       operation.observe = undefined;
@@ -275,6 +268,7 @@ export function openThreadFollowControl(
   function refresh() {
     if (signal.aborted) return;
     if (running) readAfter = true;
+    else if (operation.observe) operation.observe();
     else void execute();
   }
 
