@@ -157,7 +157,7 @@ const Updates = createContext<{
   settingsNotice: Notice | null;
   settingsRef: (section: HTMLElement | null) => void;
   deb: boolean;
-  replacement: number;
+  actionKey: string;
   checkingDisabled: boolean;
   appImageInstalled: boolean;
   refreshing: boolean;
@@ -209,7 +209,7 @@ export function UpdateSettings({
                 key={notice.guide}
                 language={language}
                 state={notice.guide}
-                actionRef={actionRef}
+                fallback={checkButton}
               />
             )}
           </p>
@@ -235,7 +235,7 @@ export function UpdateSettings({
             <button
               type="button"
               className="form-action"
-              key={update.replacement}
+              key={update.actionKey}
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onKeyDown={
@@ -542,7 +542,7 @@ export function UpdateNotice({
               key={notice.guide}
               language={update.language}
               state={notice.guide}
-              actionRef={actionRef}
+              fallback={close}
             />
           )}
         </p>
@@ -551,7 +551,7 @@ export function UpdateNotice({
             {notice.action && (
               <button
                 type="button"
-                key={update.replacement}
+                key={update.actionKey}
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
                 onKeyDown={
@@ -1057,7 +1057,15 @@ function UpdateProvider({
         settingsNotice,
         settingsRef: setSettingsSection,
         deb: debMode,
-        replacement,
+        actionKey: deb
+          ? JSON.stringify([
+              replacement,
+              deb.source,
+              deb.id,
+              versionOffered,
+              restartVersion,
+            ])
+          : String(replacement),
         checkingDisabled:
           installing ||
           (debMode &&

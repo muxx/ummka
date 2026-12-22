@@ -222,6 +222,22 @@
     sans-serif;
   overflow-wrap: anywhere;
 }
+.update-help[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+.update-help-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.update-help-body p:first-child {
+  margin-top: 0;
+}
+.update-help-body p:last-child {
+  margin-bottom: 0;
+}
 .update-help h2 {
   margin: 0;
   font-size: 17px;
@@ -230,6 +246,8 @@
   background: #06183966;
 }
 .update-help .secondary-action {
+  align-self: flex-end;
+  flex: none;
   min-height: 32px;
   cursor: pointer;
 }

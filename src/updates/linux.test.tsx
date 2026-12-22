@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../build-platform", () => ({
   targetPlatform: "linux",
   isAndroid: false,
+  isMobile: false,
   usesMacOSOverlay: false,
   updatesFromGitHub: true,
 }));
@@ -768,6 +769,40 @@ test.each([true, false])(
     if (settings) {
       await click("Проверить сейчас");
       await screen.findByText("Обновить");
+    }
+  },
+);
+
+test.each([false, true])(
+  "daily checks preserve only the same DEB action (Settings %s)",
+  async (settings) => {
+    let offer = github;
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      cmd === "check_app_update"
+        ? { version, downloaded: false, deb: offer }
+        : null,
+    );
+    mount(undefined, settings);
+    const button = await screen.findByRole("button", { name: "Скачать" });
+    button.focus();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      for (const next of [github, apt]) {
+        offer = next;
+        fireEvent.keyDown(button, { key: " " });
+        clock.mockReturnValue(Date.now() + 86400001);
+        await act(async () => {
+          fireEvent(document, new Event("visibilitychange"));
+        });
+        expect(button.isConnected).toBe(next === github);
+        if (next === github) expect(document.activeElement).toBe(button);
+      }
+      fireEvent.keyUp(button, { key: " " });
+      expect(calls("install_app_update")).toHaveLength(0);
+      await click("Обновить");
+      expect(calls("install_app_update")).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
     }
   },
 );
