@@ -180,6 +180,43 @@ test("a refused bell write reconciles a membership event without reporting write
   stop();
 });
 
+test("a failed read after a refusal keeps only the subscription check available", async () => {
+  const account = setup();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  let refuse!: (error: Error) => void;
+  account.setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+  );
+  account.readThreadPage.mockRejectedValueOnce(rejection(503));
+  const writing = row.toggle();
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+  refuse(rejection(400));
+  await writing;
+  expect(row.getSnapshot()).toEqual({
+    phase: "unknown",
+    wanted: false,
+    refused: true,
+  });
+  expect(account.control.getSnapshot()).toEqual(row.getSnapshot());
+  await row.toggle();
+  await row.check();
+  expect(row.getSnapshot()).toEqual({ value: false, phase: "ready" });
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+    rootId,
+    false,
+    undefined,
+  );
+  stop();
+});
+
 test("the header and a remounted list row share the same pending write", async () => {
   const account = setup();
   account.readThreadPage.mockResolvedValue(page(true));

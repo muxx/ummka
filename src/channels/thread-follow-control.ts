@@ -16,6 +16,7 @@ type Reader = Pick<
 type State = {
   value?: boolean;
   wanted?: boolean;
+  refused?: true;
   phase: "pending" | "ready" | "saving" | "checking" | "refused" | "unknown";
 };
 
@@ -145,9 +146,9 @@ export function openThreadFollowControl(
     );
   }
 
-  function complete(following: boolean) {
+  function complete(following: boolean, reportAction = true) {
     applyMembership(following);
-    confirm(following);
+    confirm(following, reportAction);
   }
 
   async function execute(wanted?: boolean): Promise<void> {
@@ -161,6 +162,7 @@ export function openThreadFollowControl(
     running = true;
     let observedWrite = false;
     let conflictingEvent = false;
+    let refused = wanted === undefined && (operation.state ?? state).refused;
     let checking: AbortController | undefined;
     operation.observe = (following) => {
       if (operation.state?.phase === "saving") {
@@ -223,7 +225,7 @@ export function openThreadFollowControl(
           requested = undefined;
           if (conflictingEvent)
             publish({ value: state.value, phase: "checking", wanted });
-          await verify(complete);
+          await verify((actual) => complete(actual, !refused));
         } else complete(wanted);
       } catch (error) {
         if (signal.aborted) return;
@@ -262,15 +264,18 @@ export function openThreadFollowControl(
           issue === "unauthorized"
         )
           source.unavailable(issue);
-        else if (failure?.kind === "refused") {
+        else if (failure?.kind === "refused" && !observedWrite) {
           reader?.rememberFollowing(state.value);
           publish({ value: state.value, phase: "refused", wanted });
         } else {
+          if (failure?.kind === "refused") refused = true;
           publish({
             phase: "unknown",
             ...(attempted !== undefined && { wanted: attempted }),
+            ...(refused && { refused }),
           });
-          if (requested !== undefined && observedWrite) readAfter = true;
+          if (!refused && requested !== undefined && observedWrite)
+            readAfter = true;
         }
         return;
       }
@@ -279,7 +284,11 @@ export function openThreadFollowControl(
       operation.observe = undefined;
       operation.state =
         attempted !== undefined && (signal.aborted || state.phase === "unknown")
-          ? { phase: "unknown", wanted: attempted }
+          ? {
+              phase: "unknown",
+              wanted: attempted,
+              ...(refused && { refused }),
+            }
           : undefined;
       if (!operation.state) operation.menuWanted = undefined;
       notify();
@@ -315,8 +324,9 @@ export function openThreadFollowControl(
         return;
       }
       if (operation.state?.phase === "unknown") {
+        const { refused } = operation.state;
         operation.state = undefined;
-        complete(value);
+        complete(value, !refused);
       } else applyMembership(value);
     },
     confirmUnread(atSend?: State) {

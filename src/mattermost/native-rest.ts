@@ -1079,6 +1079,7 @@ export async function openAccountRestConnection(
         };
         [field: string]: unknown;
       },
+      signal?: AbortSignal,
     ) {
       const previews =
         page.firstInaccessiblePostTime || page.source.threadCutoff
@@ -1094,6 +1095,7 @@ export async function openAccountRestConnection(
         load,
         page: previews.length ? { ...page, mountedPreviews: previews } : page,
       });
+      signal?.throwIfAborted();
       if (previewAccess) historyChanges.publishPreviews(previewAccess);
       return result as Result & PageCommit;
     },
@@ -2138,15 +2140,20 @@ export async function openAccountRestConnection(
           throw retired ?? signal?.reason;
         }
         if (page.kind === "inaccessible") {
-          const result = await historyWriter.store(load, {
-            channelId,
-            collapsedThreads: false,
-            source: { kind: "thread", rootId },
-            order: [],
-            changes: [],
-            firstInaccessiblePostTime: page.firstInaccessiblePostTime,
-          });
-          if (query.purpose === "subscription") signal?.throwIfAborted();
+          const current = query.purpose === "subscription" ? signal : undefined;
+          const result = await historyWriter.store(
+            load,
+            {
+              channelId,
+              collapsedThreads: false,
+              source: { kind: "thread", rootId },
+              order: [],
+              changes: [],
+              firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+            },
+            current,
+          );
+          current?.throwIfAborted();
           const access = withheldBodies(result.withheld) ?? [];
           if (result.kind !== "superseded")
             access.push({

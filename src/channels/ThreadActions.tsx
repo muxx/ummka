@@ -271,15 +271,15 @@ export function ThreadActions({
     else await following.toggle();
     if (!available()) return;
     const result = following.getSnapshot();
-    if (result.phase === "unknown")
+    if (result.phase === "refused" || result.refused)
       report(
-        checkingFollow ? text.followUnknown : text.unfollowUnknown,
+        checkingFollow ? text.followFailed : text.unfollowFailed,
         "issue",
         key,
       );
-    else if (result.phase === "refused")
+    else if (result.phase === "unknown")
       report(
-        checkingFollow ? text.followFailed : text.unfollowFailed,
+        checkingFollow ? text.followUnknown : text.unfollowUnknown,
         "issue",
         key,
       );
