@@ -641,3 +641,74 @@ test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
     expect(calls("download_app_update")).toHaveLength(0);
   },
 );
+
+test.each(["current", "offline"])(
+  "Settings owns the DEB replacement result without an offer (%s)",
+  async (result) => {
+    let changed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") {
+        if (!changed) return { version, downloaded: false, deb: apt };
+        if (result === "offline") throw "offline";
+        return null;
+      }
+      if (cmd === "install_app_update") {
+        changed = true;
+        throw "deb-changed";
+      }
+    });
+    const view = (settings: boolean) => (
+      <AppUpdates language="en">
+        <UpdateNotice />
+        {settings && <UpdateSettings language="en" />}
+      </AppUpdates>
+    );
+    const { rerender } = render(view(true));
+    const button = await screen.findByRole("button", { name: "Update" });
+    button.focus();
+    fireEvent.click(button);
+    const message =
+      result === "offline" ? /Couldn’t check for updates/ : /is up to date/;
+    await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(1));
+    expect(
+      screen.queryByRole("button", { name: "Hide until the next check" }),
+    ).toBeNull();
+    const check = screen.getByRole("button", { name: "Check now" });
+    expect(document.activeElement).toBe(check);
+    expect(fireEvent.keyDown(check, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    rerender(view(false));
+    await screen.findByText(message);
+    expect(calls("check_app_update")).toHaveLength(2);
+  },
+);
+
+test("holding Enter through the permissions check does not dismiss the pending card", async () => {
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    if (cmd === "check_app_update" && calls(cmd).length === 1)
+      throw "deb-permissions";
+    await wait;
+    return { version, downloaded: false, deb: apt };
+  });
+  mount();
+  const button = await screen.findByRole("button", {
+    name: "Проверить сейчас",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByText("Проверяем обновления…");
+  const hide = screen.getByRole("button", {
+    name: "Скрыть до следующей проверки",
+  });
+  expect(document.activeElement).toBe(hide);
+  expect(fireEvent.keyDown(hide, { key: "Enter", repeat: true })).toBe(false);
+  await act(async () => finish());
+  await screen.findByText("Обновить");
+});

@@ -157,6 +157,7 @@ const Updates = createContext<{
   settingsNotice: Notice | null;
   settingsRef: (section: HTMLElement | null) => void;
   deb: boolean;
+  replacement: number;
   checkingDisabled: boolean;
   appImageInstalled: boolean;
   refreshing: boolean;
@@ -234,6 +235,7 @@ export function UpdateSettings({
             <button
               type="button"
               className="form-action"
+              key={update.replacement}
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onKeyDown={
@@ -549,6 +551,7 @@ export function UpdateNotice({
             {notice.action && (
               <button
                 type="button"
+                key={update.replacement}
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
                 onKeyDown={
@@ -628,6 +631,10 @@ function UpdateProvider({
   );
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
+  // The host supports DEB offers for the whole session. Retiring an offer
+  // must not drop the keyboard guards or move status out of Settings.
+  const [debMode, setDebMode] = useState(false);
+  const [replacement, setReplacement] = useState(0);
   const [deb, setDeb] = useState<DebOffer>();
   const apt = deb?.source === "apt";
   const revision = useRef(0);
@@ -754,6 +761,7 @@ function UpdateProvider({
         }
         const result = await checkUpdate(manual ? "manual" : "automatic");
         const nextDeb = linux && !result?.appImage ? result?.deb : undefined;
+        if (nextDeb) setDebMode(true);
         setDeb(nextDeb);
         downloaded.current = nextDeb?.source !== "apt" && !!result?.downloaded;
         setVersionOffered(result?.version ?? "");
@@ -776,7 +784,8 @@ function UpdateProvider({
       } catch (error) {
         const refusal =
           linux && !appImage.current && isDebRefusal(error) ? error : null;
-        if (deb || refusal) {
+        if (refusal) setDebMode(true);
+        if (debMode || refusal) {
           // A failed check cannot vouch for a previous source, even offline.
           downloaded.current = false;
           setVersionOffered("");
@@ -797,7 +806,7 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [deb, downloadOffer, linux, restartVersion],
+    [debMode, downloadOffer, linux, restartVersion],
   );
   useEffect(() => {
     if (!linux) return;
@@ -830,6 +839,8 @@ function UpdateProvider({
     setCardSource(null);
   };
   function replaceOffer() {
+    // Even an immediate response can replace a focused action in one render.
+    setReplacement((previous) => previous + 1);
     // Even the same version from a different source needs a new click.
     downloaded.current = false;
     setVersionOffered("");
@@ -899,7 +910,6 @@ function UpdateProvider({
   };
   const w = words[language];
   const sourceLabel = deb ? (apt ? " · APT" : " · GitHub") : "";
-  const debMode = !!deb || isDebRefusal(phase);
   function notice(surface: "card" | "settings"): Notice | null {
     if (isDebRefusal(phase)) {
       const guide = phase === "deb-unconfigured" ? "connect" : "recover";
@@ -1001,7 +1011,7 @@ function UpdateProvider({
         saveStatistics,
         check,
         runInSettings(action, saveDrafts) {
-          if (!deb || restartVersion) dismissed.current = true;
+          if (!debMode || restartVersion) dismissed.current = true;
           setCardSource(dismissed.current ? "settings" : "automatic");
           action(saveDrafts);
         },
@@ -1011,6 +1021,7 @@ function UpdateProvider({
         settingsNotice,
         settingsRef: setSettingsSection,
         deb: debMode,
+        replacement,
         checkingDisabled:
           installing ||
           (debMode &&
