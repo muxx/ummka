@@ -27,7 +27,6 @@ import {
   type ThreadVisitPlace,
 } from "./thread-inbox.ts";
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
-import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -149,24 +148,9 @@ export function useWorkspaceThreadInbox(
           checkOnline();
           return connection.readFollowedThreadTotals(team, signal);
         },
-        async readFollowing(rootId, channelId, signal) {
-          checkOnline();
-          const page = await connection.readThreadPage(
-            {
-              rootId,
-              channelId,
-              collapsedThreads: true,
-              direction: "down",
-              perPage: 1,
-            },
-            signal,
-          );
-          if (page.kind === "page") return page.root.isFollowing;
-        },
       },
       teamId,
       connection.subscribeToChannelHistory,
-      threadSubscriptionWrites(connection),
     );
     const stop = next.subscribe(() => {
       const request = preparing.current;
@@ -733,12 +717,10 @@ export function useWorkspaceThreadInbox(
 
   const confirmFollowing = useCallback(
     (id: string, following: boolean) => {
-      if (following) {
-        threadSubscriptionWrites(connection).confirmFollow(id);
-        void inbox?.confirmFollow();
-      } else void inbox?.confirmUnfollow(id);
+      if (following) void inbox?.confirmFollow();
+      else void inbox?.confirmUnfollow(id);
     },
-    [connection, inbox],
+    [inbox],
   );
   const active =
     inbox && visible && !paused && !accessDenied ? selection : null;

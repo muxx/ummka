@@ -24,7 +24,6 @@ import {
   watchReactionViewport,
 } from "./reaction-viewport.ts";
 import type { OpenThreadSession } from "./ThreadPane.tsx";
-import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -207,17 +206,11 @@ export function useWorkspaceEventTarget({
         if (
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
-        ) {
-          const accept = threadSubscriptionWrites(connection).observe(
+        )
+          eventThread.current?.following?.confirmMembership(
             notice.threadId,
             notice.following,
           );
-          if (accept)
-            eventThread.current?.following?.confirmMembership(
-              notice.threadId,
-              notice.following,
-            );
-        }
         if (
           notice.kind === "postActivity" &&
           notice.post &&
@@ -261,7 +254,7 @@ export function useWorkspaceEventTarget({
         eventThread.current?.following?.reconcile();
         await reconcileReadScopes(signal, [
           history,
-          inbox.model?.reconcile(signal, accountSignal),
+          inbox.model?.refreshReadState(signal, accountSignal),
         ]);
       } else await history;
     },

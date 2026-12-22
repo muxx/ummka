@@ -813,20 +813,16 @@ export function mount(
     scheduledPosts: createScheduledPostList(vi.fn()),
     workingDrafts: createWorkingDraftList(vi.fn()),
   };
-  const renderWorkspace = (
-    online: boolean,
-    messages = workspace.messages,
-    scope = workspace,
-  ) => {
+  const renderWorkspace = (online: boolean, messages = workspace.messages) => {
     const content = options.accountEvents ? (
       <ObservedWorkspace
-        workspace={{ ...scope, online, messages }}
+        workspace={{ ...workspace, online, messages }}
         responses={options.privateReplies}
       />
     ) : (
       <ChannelsWorkspace
         teamVerifications={teamVerifications}
-        workspace={{ ...scope, online, messages }}
+        workspace={{ ...workspace, online, messages }}
         language="en"
       />
     );
@@ -982,14 +978,18 @@ export function mount(
     },
     setDirectoryScope(scope: { rid?: number; teamId?: string }) {
       view.rerender(
-        renderWorkspace(online, workspace.messages, {
-          ...workspace,
-          connection: {
-            ...workspace.connection,
-            rid: scope.rid ?? connection.rid,
-          },
-          team: { ...team, id: scope.teamId ?? team.id },
-        }),
+        <ChannelsWorkspace
+          teamVerifications={teamVerifications}
+          workspace={{
+            ...workspace,
+            connection: {
+              ...workspace.connection,
+              rid: scope.rid ?? connection.rid,
+            },
+            team: { ...team, id: scope.teamId ?? team.id },
+          }}
+          language="en"
+        />,
       );
     },
     setOnline(next: boolean) {

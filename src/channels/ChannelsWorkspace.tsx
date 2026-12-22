@@ -210,13 +210,13 @@ import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
 import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
+import { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type {
   openThreadReplyWindow,
   RemovedThreadRoot,
 } from "./thread-reply-window.ts";
-import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import { focusedPostPosition } from "./timeline-link-position.ts";
 import {
   type ChannelHistoryAccess,
@@ -226,7 +226,6 @@ import {
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
-import { unfollowThread } from "./unfollow-thread.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
@@ -1203,30 +1202,6 @@ export function ChannelsWorkspace({
     directoryDenied ? null : (settings?.collapsedThreads ?? null),
     online,
     sessionIssue,
-  );
-  const unfollow = (rootId: string, channelId: string) =>
-    unfollowThread({
-      account: connection,
-      teamId: team.id,
-      rootId,
-      channelId,
-      locale: language,
-      report: reportFeedback,
-      sessionIssue,
-    });
-  const subscriptionInbox = inbox.model;
-  useLayoutEffect(
-    () =>
-      threadSubscriptionWrites(connection).onConfirmation(
-        (rootId, following, source) => {
-          eventThread.current?.following?.confirmMembership(rootId, following);
-          if (source === "list") return undefined;
-          return following
-            ? subscriptionInbox?.refreshReadState()
-            : subscriptionInbox?.confirmUnfollow(rootId);
-        },
-      ),
-    [connection, subscriptionInbox],
   );
   const { cancelPreparation } = inbox;
   const cancelCollectionOpen = collections.cancelPreparation;
@@ -4973,7 +4948,6 @@ export function ChannelsWorkspace({
                     reading={{
                       compact,
                       status: setThreadActionStatus,
-                      unfollow,
                       account: workspace.threadReads,
                       inbox: inbox.model,
                       initial: selectionRow,
@@ -5079,7 +5053,29 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
-                unfollow,
+                openFollowing: (rootId, channelId) =>
+                  openThreadFollowControl(
+                    connection,
+                    team.id,
+                    channelId,
+                    rootId,
+                    {
+                      unavailable(issue) {
+                        if (issue === "session" || issue === "unauthorized")
+                          sessionIssue(issue);
+                        else if (issue === "forbidden" || issue === "limited")
+                          inbox.hideRoot(rootId, issue);
+                      },
+                    },
+                    (id, following) => {
+                      if (connection.lifetime.aborted) return;
+                      eventThread.current?.following?.confirmMembership(
+                        id,
+                        following,
+                      );
+                      inbox.confirmFollowing(id, following);
+                    },
+                  ),
                 report: (message, options) =>
                   reportFeedback(message, {
                     ...options,

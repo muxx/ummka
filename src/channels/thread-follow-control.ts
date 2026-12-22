@@ -17,17 +17,19 @@ type State = {
   phase: "pending" | "ready" | "saving" | "checking" | "refused" | "unknown";
 };
 
-/** One control belongs to one open, collapsed thread and its authenticated account. */
+/** A followed list row already supplies the initial membership. */
 export function openThreadFollowControl(
   account: Account,
   teamId: string,
   channelId: string,
   rootId: string,
-  reader: Reader,
+  source: Reader | Pick<Reader, "unavailable">,
   confirmed: (id: string, following: boolean) => void,
-  reconcileFollowing?: (following: boolean) => boolean,
 ) {
-  let state: State = { phase: "pending" };
+  const reader = "getSnapshot" in source ? source : undefined;
+  let state: State = reader
+    ? { phase: "pending" }
+    : { phase: "ready", value: true };
   let observingPage = true;
   let running = false;
   let readAfter = false;
@@ -39,7 +41,8 @@ export function openThreadFollowControl(
     for (const listener of listeners) listener();
   }
   function observe() {
-    const page = reader.getSnapshot();
+    const page = reader?.getSnapshot();
+    if (!page) return;
     if (page.unavailable) {
       lifetime.abort();
       publish({ phase: "pending" });
@@ -53,10 +56,10 @@ export function openThreadFollowControl(
       publish({ phase: "unknown" });
     }
   }
-  const unsubscribe = reader.subscribe(observe);
+  const unsubscribe = reader?.subscribe(observe);
   observe();
 
-  async function request(wanted?: boolean, verifyFollow = false) {
+  async function request(wanted?: boolean) {
     if (wanted !== undefined) {
       await account.setThreadFollowing(
         teamId,
@@ -78,14 +81,12 @@ export function openThreadFollowControl(
     );
     if (signal.aborted) return;
     if (page.kind === "inaccessible") {
-      reader.unavailable("limited", page.firstInaccessiblePostTime);
+      source.unavailable("limited", page.firstInaccessiblePostTime);
       return;
     }
     if (typeof page.root.isFollowing !== "boolean")
       throw new TypeError("Missing collapsed thread subscription.");
-    return verifyFollow
-      ? page.root.isFollowing
-      : (reconcileFollowing?.(page.root.isFollowing) ?? page.root.isFollowing);
+    return page.root.isFollowing;
   }
 
   async function execute(wanted?: boolean): Promise<void> {
@@ -93,7 +94,7 @@ export function openThreadFollowControl(
     observingPage = false;
     running = true;
     // A parked window cannot retain the previous value across an uncertain action.
-    reader.rememberFollowing(undefined);
+    reader?.rememberFollowing(undefined);
     const attempted = wanted ?? state.wanted;
     publish({
       value: state.value,
@@ -103,7 +104,7 @@ export function openThreadFollowControl(
     try {
       let following: boolean | undefined;
       try {
-        following = await request(wanted, attempted === true);
+        following = await request(wanted);
       } catch (error) {
         if (signal.aborted) return;
         // Read a write refusal before workspaceFailure releases the response body.
@@ -116,9 +117,9 @@ export function openThreadFollowControl(
         if (wanted !== undefined && issue === "forbidden") {
           try {
             // A write refusal can leave the thread readable. Verify the existing root.
-            const actual = await request(undefined, wanted);
+            const actual = await request();
             if (signal.aborted || actual === undefined) return;
-            reader.rememberFollowing(actual);
+            reader?.rememberFollowing(actual);
             if (failure?.kind === "refused") {
               if (actual !== state.value) confirmed(rootId, actual);
               publish({ value: actual, phase: "refused", wanted });
@@ -137,9 +138,9 @@ export function openThreadFollowControl(
           issue === "session" ||
           issue === "unauthorized"
         )
-          reader.unavailable(issue);
+          source.unavailable(issue);
         else if (failure?.kind === "refused") {
-          reader.rememberFollowing(state.value);
+          reader?.rememberFollowing(state.value);
           publish({ value: state.value, phase: "refused", wanted });
         } else
           publish({
@@ -149,7 +150,7 @@ export function openThreadFollowControl(
         return;
       }
       if (signal.aborted || following === undefined) return;
-      reader.rememberFollowing(following);
+      reader?.rememberFollowing(following);
       publish({ value: following, phase: "ready" });
       confirmed(rootId, following);
     } finally {
@@ -169,7 +170,7 @@ export function openThreadFollowControl(
 
   function applyMembership(value: boolean) {
     observingPage = false;
-    reader.rememberFollowing(value);
+    reader?.rememberFollowing(value);
     publish({ value, phase: "ready" });
   }
 
@@ -213,7 +214,7 @@ export function openThreadFollowControl(
     acceptedReply: refresh,
     close() {
       lifetime.abort();
-      unsubscribe();
+      unsubscribe?.();
       listeners.clear();
     },
   };

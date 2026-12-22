@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
@@ -24,15 +23,14 @@ import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
+  type OpenListThreadFollowing,
   ThreadActions,
   type ThreadReadCommands,
-  type ThreadUnfollowCommands,
 } from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import { hasThreadReadPreview, type ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
-import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
@@ -42,7 +40,6 @@ import { workspaceCopy } from "./workspace-copy.ts";
 import "./thread-inbox.css";
 
 type State = ReturnType<ThreadInboxModel["getSnapshot"]>;
-const noCheckSubscription = () => () => {};
 type ScrollPlace = ThreadInboxPlace["position"];
 
 function listPlace(list: HTMLElement): ScrollPlace {
@@ -213,7 +210,7 @@ export function ThreadInboxPane({
   threadOpen?: boolean;
   readCommands?: ThreadReadCommands & {
     report: ReportWorkspaceFeedback;
-    unfollow: ThreadUnfollowCommands;
+    openFollowing?: OpenListThreadFollowing;
   };
   compact?: boolean;
   choose: (
@@ -252,15 +249,6 @@ export function ThreadInboxPane({
   const rows = useMemo(
     () => (page.rows ?? []).filter((row) => row.post || row.removedRoot),
     [page.rows],
-  );
-  const writes = readCommands && threadSubscriptionWrites(readCommands.account);
-  const visibleThreads = useMemo(
-    () => new Set(rows.filter((row) => row.post).map((row) => row.id)),
-    [rows],
-  );
-  const hiddenCheck = useSyncExternalStore(
-    writes?.subscribe ?? noCheckSubscription,
-    () => writes?.hiddenCheckState(visibleThreads) ?? "none",
   );
   const origin = useRef<ThreadInboxPlace | null>(null);
   const lastSelection = useRef<string | undefined>(undefined);
@@ -709,25 +697,6 @@ export function ThreadInboxPane({
         id={`${prefix}-page`}
         labelledBy={`${prefix}-${tab}`}
       >
-        {hiddenCheck !== "none" && (
-          <PanelState
-            variant="error"
-            role="status"
-            title={text.unfollowUnknown}
-            action={
-              <PanelRetry
-                aria-disabled={!online || hiddenCheck === "pending"}
-                aria-busy={hiddenCheck === "pending"}
-                onClick={() => {
-                  if (online && hiddenCheck === "ready")
-                    void writes?.retryHiddenChecks(visibleThreads);
-                }}
-              >
-                {text.checkSubscription}
-              </PanelRetry>
-            }
-          />
-        )}
         {!!rows.length && (
           <ul className="inbox-rows">
             {rows.map((row, index) => {
@@ -890,7 +859,7 @@ export function ThreadInboxPane({
                       online={online}
                       locale={locale}
                       status={readCommands.report}
-                      unfollow={readCommands.unfollow}
+                      openFollowing={readCommands.openFollowing}
                     />
                   )}
                 </li>

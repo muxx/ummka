@@ -101,7 +101,6 @@ import {
   playThreadSelectionMotion,
   threadReplyEntranceY,
 } from "./thread-selection-motion.ts";
-import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import {
   captureCardFragment,
   type ReadingFragment,
@@ -263,7 +262,6 @@ type Props = {
   reading?: {
     compact: boolean;
     status: (text: string) => void;
-    unfollow: (rootId: string, channelId: string) => Promise<void>;
     account: AccountThreadReads;
     inbox: ThreadInboxModel | null;
     initial?: ThreadInboxRow;
@@ -529,25 +527,17 @@ export function ThreadPane(props: Props) {
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
       );
-    const follow = (current: Reader) => {
-      if (!collapsedThreads) return;
-      const control = openThreadFollowControl(
-        connection,
-        teamId,
-        channelId,
-        rootId,
-        current,
-        confirmFollowing,
-        (following) =>
-          threadSubscriptionWrites(connection).reconcileHeader(
+    const follow = (current: Reader) =>
+      collapsedThreads
+        ? openThreadFollowControl(
+            connection,
+            teamId,
+            channelId,
             rootId,
-            following,
-          ),
-      );
-      if (threadSubscriptionWrites(connection).isUnfollowed(rootId))
-        control.confirmMembership(rootId, false);
-      return control;
-    };
+            current,
+            confirmFollowing,
+          )
+        : undefined;
     let following = follow(reader);
     setSession({ reader, following, retained });
     eventReader.current = { reader, following };
@@ -1832,11 +1822,6 @@ function ThreadContent({
             host={controlsHost}
             locale={locale}
             online={online}
-            account={connection}
-            unfollow={
-              reading && (() => reading.unfollow(reader.rootId, post.channelId))
-            }
-            rootId={reader.rootId}
           />
         )}
         {canReply && (

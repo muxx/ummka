@@ -15,7 +15,6 @@ import type {
   LocalPost,
 } from "../mattermost/local-history.ts";
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
-import type { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type ReadPreview = { id: string; through: number; verifiedEnd?: true };
@@ -37,11 +36,6 @@ export function hasThreadReadPreview(
 type Account = ReturnType<typeof accountFollowedThreads>;
 type PageRead = Account["readFollowedThreads"];
 type Reader = Pick<Account, "readFollowedThreadTotals"> & {
-  readFollowing?: (
-    rootId: string,
-    channelId: string,
-    signal: AbortSignal,
-  ) => Promise<boolean | undefined>;
   publishFollowedThreads(
     query: Parameters<PageRead>[0],
     signal: AbortSignal,
@@ -214,7 +208,6 @@ export function openThreadInbox(
   subscribeToHistory?: ReturnType<
     typeof createChannelHistoryChanges
   >["subscribe"],
-  subscriptions?: ReturnType<typeof threadSubscriptionWrites>,
 ) {
   let tab: ThreadInboxTab = "followed";
   let closed = false;
@@ -226,8 +219,6 @@ export function openThreadInbox(
   // Absolute team counts also include threads outside the loaded list.
   const pendingCoverage = new Set<{ id: string; through: number }>();
   const confirmedCoverage = new Map<string, number>();
-  let unfollowRecheck: ReturnType<typeof setTimeout> | undefined;
-  let reconnect = false;
   let totalsNeedRecheck = false;
   const observedDuringPreview = new Map<string, Read>();
   let previewUnread: ReadonlySet<string> = new Set();
@@ -319,8 +310,6 @@ export function openThreadInbox(
     projectedTotals().value?.totalUnreadThreads === 0;
   function projectedTotals(): Counts {
     if (!counts.value) return counts;
-    const unfollowedUnread =
-      subscriptions?.pendingUnread(teamId, counts.value) ?? [];
     const boundaries = new Map(confirmedCoverage);
     for (const { id, through } of pendingCoverage)
       boundaries.set(id, Math.max(through, boundaries.get(id) ?? -1));
@@ -360,39 +349,14 @@ export function openThreadInbox(
         if (!initiallyUnread) gainedUnread++;
       }
     }
-    if (!boundaries.size && !gainedUnread && !unfollowedUnread.length)
-      return counts;
-    const listedUnread = new Set<string>();
-    if (unfollowedUnread.length) {
-      for (const filter of tabs) {
-        for (const row of pages[filter].rows ?? []) {
-          if (
-            row.unreadReplies > 0 &&
-            !boundaries.has(row.id) &&
-            !subscriptions?.isUnfollowed(row.id)
-          )
-            listedUnread.add(row.id);
-        }
-      }
-    }
+    if (!boundaries.size && !gainedUnread) return counts;
     return {
       ...counts,
       value: {
         ...counts.value,
-        ...(unfollowedUnread.length > 0 && {
-          totalUnreadMentions: Math.max(
-            0,
-            counts.value.totalUnreadMentions -
-              unfollowedUnread.reduce((sum, mentions) => sum + mentions, 0),
-          ),
-        }),
         totalUnreadThreads: Math.max(
           visibleUnread,
-          Math.min(listedUnread.size, counts.value.totalUnreadThreads),
-          counts.value.totalUnreadThreads +
-            gainedUnread -
-            read -
-            unfollowedUnread.length,
+          counts.value.totalUnreadThreads + gainedUnread - read,
         ),
       },
     };
@@ -421,8 +385,6 @@ export function openThreadInbox(
     for (const listener of listeners) listener();
   }
   function reset(status: Status) {
-    clearTimeout(unfollowRecheck);
-    unfollowRecheck = undefined;
     for (const filter of tabs) {
       pages[filter] = blank(status);
       cursors[filter].clear();
@@ -848,7 +810,6 @@ export function openThreadInbox(
   }
   function refreshTotals() {
     return run("totals", async (signal) => {
-      const receipt = subscriptions?.teamTotals(teamId);
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
@@ -860,20 +821,6 @@ export function openThreadInbox(
           return;
         }
         totalsNeedRecheck = false;
-        if (receipt && subscriptions) {
-          if (!subscriptions.reconcileTotals(teamId, receipt, value)) {
-            clearTimeout(unfollowRecheck);
-            unfollowRecheck = undefined;
-          } else if (!receipt.retried && unfollowRecheck === undefined) {
-            unfollowRecheck = setTimeout(() => {
-              unfollowRecheck = undefined;
-              if (!closed && subscriptions.teamTotals(teamId) === receipt) {
-                receipt.retried = true;
-                void refreshTotals();
-              }
-            }, 1200);
-          }
-        }
         const gainedUnread =
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
@@ -940,7 +887,6 @@ export function openThreadInbox(
           ? new Map(cursors[filter])
           : new Map<string, number>();
         const observed = new Map<string, Row>();
-        const subscriptionList = subscriptions?.startList(teamId);
         // Mattermost applies Before to LastReplyAt before limiting the page.
         // A remote read can move an older unread row into a refreshed page.
         const earlierThan = earlier?.beforeTime;
@@ -960,8 +906,6 @@ export function openThreadInbox(
               if (signal.aborted) return;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
-                subscriptionList?.observe(row.id, row.lastReplyAt);
-                if (subscriptions?.isUnfollowed(row.id)) continue;
                 observed.set(row.id, row);
                 observeMembership(row, order);
                 acceptPreview(row, order, refreshing);
@@ -989,17 +933,13 @@ export function openThreadInbox(
         // A ready page must be able to start its next read immediately, even
         // when totals publish while this request is settling.
         return () => {
-          if (filter === "followed" && !before)
-            subscriptionList?.complete(!!nextBefore);
-          const previous = (pages[filter].rows ?? []).filter(
-            (row) => !subscriptions?.isUnfollowed(row.id),
-          );
+          const previous = pages[filter].rows ?? [];
           const ids = new Set(previous.map((row) => row.id));
           // A point read can settle between receiving the page and publishing
           // its rows. Pagination above always uses the original server page.
-          const items = [...observed.values()]
-            .filter((row) => !subscriptions?.isUnfollowed(row.id))
-            .map((row) => withMembership(row, memberships.get(row.id)?.mark));
+          const items = Array.from(observed.values(), (row) =>
+            withMembership(row, memberships.get(row.id)?.mark),
+          );
           for (const row of items)
             if (previewReads.some(({ id }) => id === row.id))
               observedDuringPreview.set(row.id, row);
@@ -1028,19 +968,6 @@ export function openThreadInbox(
                 retainedRead ??= { id };
               }
             }
-          }
-          if (!before && subscriptions) {
-            const present = new Set(rows.map(({ id }) => id));
-            previous.forEach((row, index) => {
-              if (
-                !present.has(row.id) &&
-                !deniedRoots.has(row.id) &&
-                !removedRoots.has(row.id) &&
-                !subscriptions.isUnfollowed(row.id) &&
-                subscriptions.isUnfollowing(row.id)
-              )
-                rows.splice(index, 0, row);
-            });
           }
           requestedEarlier.delete(filter);
           cursors[filter] = nextCursors;
@@ -1441,17 +1368,8 @@ export function openThreadInbox(
         if (!closed) publish();
       };
     },
-    async checkReadState(signal: AbortSignal) {
-      if (closed || signal.aborted) return false;
-      if (reconnect && account.readFollowing) {
-        reconnect = false;
-        await subscriptions?.checkAbsences(
-          teamId,
-          account.readFollowing,
-          signal,
-        );
-        if (closed || signal.aborted) return false;
-      }
+    checkReadState(signal: AbortSignal) {
+      if (closed || signal.aborted) return Promise.resolve(false);
       void refreshReadState(signal);
       return new Promise<boolean>((resolve) => {
         // A signed receipt can retire one read and schedule its replacement in the same turn.
@@ -1491,7 +1409,6 @@ export function openThreadInbox(
     isRootDenied: (id: string) => deniedRoots.has(id),
     isRootLimited: (id: string) => Boolean(roots.get(id)?.limitedChannel),
     isRootUnavailable: (id: string) =>
-      closed ||
       deniedRoots.has(id) ||
       removedRoots.has(id) ||
       roots.get(id)?.post === null,
@@ -1625,19 +1542,8 @@ export function openThreadInbox(
     },
     refreshTotals,
     refreshReadState,
-    async reconcile(delivery: AbortSignal, accountSignal?: AbortSignal) {
-      if (closed || delivery.aborted) return;
-      if (account.readFollowing)
-        await subscriptions?.checkAbsences(
-          teamId,
-          account.readFollowing,
-          delivery,
-        );
-      return refreshReadState(delivery, accountSignal);
-    },
     disconnect() {
       if (closed) return;
-      reconnect = true;
       // Local receipts can replace the request that owned the online signal.
       cancelReads();
       for (const filter of tabs)
@@ -1653,25 +1559,7 @@ export function openThreadInbox(
         void this.confirmUnfollow(id);
     },
     confirmUnfollow(id: string) {
-      const row =
-        pages.followed.rows?.find((row) => row.id === id) ??
-        pages.unread.rows?.find((row) => row.id === id);
-      if (row) subscriptions?.rememberBoundary(id, teamId, row.lastReplyAt);
-      const total = counts.value;
-      if (
-        subscriptions?.isUnfollowed(id) &&
-        row &&
-        total &&
-        row.unreadReplies > 0
-      ) {
-        clearTimeout(unfollowRecheck);
-        unfollowRecheck = undefined;
-        subscriptions.rememberUnread(teamId, id, total, row.unreadMentions);
-      }
       if (retainedRead?.id === id) retainedRead = null;
-      memberships.delete(id);
-      observedDuringPreview.delete(id);
-      confirmedCoverage.delete(id);
       return afterConfirmation((row) => (row.id === id ? null : row));
     },
     confirmFollow() {
