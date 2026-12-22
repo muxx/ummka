@@ -1773,6 +1773,63 @@ test.each([true, false])(
   },
 );
 
+test("a new event queue crossing the exact read rechecks the longer spelling before enabling the card", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera North",
+  });
+  const longer = channelProfile({
+    id: "p".repeat(26),
+    username: "vera.",
+    firstName: "New owner",
+  });
+  const account = mount(true, true, {
+    accountEvents: true,
+    directProfile: vera,
+    contents: { message: "Ask @vera." },
+  });
+  const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
+  if (!reader || !audience) throw Error("Missing observer");
+  act(() => reader(true));
+  const exact = deferred<typeof vera>();
+  const last = deferred<(typeof vera)[]>();
+  let checks = 0;
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
+    if (usernames.includes("vera")) return [vera];
+    if (usernames.includes("vera.") && ++checks === 2) return last.promise;
+    return [];
+  });
+  account.refreshVisiblePerson.mockReturnValue(exact.promise);
+  const source = await screen.findByRole("button", { name: "@Vera North" });
+  const gap = (policyGeneration: number) =>
+    act(() =>
+      audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+    );
+  gap(1);
+  fireEvent.click(source);
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  await waitFor(() =>
+    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
+  );
+  gap(2);
+  await act(async () => exact.resolve(vera));
+  expect(checks).toBe(2);
+  expect(card.queryByText("Vera North")).toBeNull();
+  expect(
+    card
+      .getByRole("button", { name: "Send message" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [vera.id]: vera, [longer.id]: longer },
+    usernames: { vera: vera.id, "vera.": longer.id },
+  });
+  await act(async () => last.resolve([longer]));
+  await card.findByText("Profile unavailable");
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+});
+
 test.each([true, false])(
   "opening after a gap verifies the username before showing any cached details (renamed %s)",
   async (renamed) => {

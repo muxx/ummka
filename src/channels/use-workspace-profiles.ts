@@ -524,14 +524,16 @@ export function useWorkspaceProfiles(
       if (profile) profiles[id] = profile;
     }
     for (const [name, { profile }] of knownOwners) {
+      if (!profile || refused?.has(profile.id)) continue;
+      if (!online) {
+        // The account can supply the label before this pane's SQLite read.
+        if (mentionNames.has(name)) savedMentions.set(name, profile);
+        continue;
+      }
       if (
-        !profile ||
-        !online ||
-        refused?.has(profile.id) ||
-        (!mentionNames.has(name) &&
-          result &&
-          result.cycle.connection === connection &&
-          result.cycle !== cycle)
+        !mentionNames.has(name) &&
+        result?.cycle.connection === connection &&
+        result.cycle !== cycle
       )
         continue;
       profiles[profile.id] = profile;
@@ -591,7 +593,8 @@ export function useWorkspaceProfiles(
                 name,
                 (shorter) =>
                   knownOwners.get(shorter)?.verified === true &&
-                  Object.hasOwn(mentionUsernames, shorter),
+                  (Object.hasOwn(mentionUsernames, shorter) ||
+                    savedMentions.has(shorter)),
               )
             );
           }),

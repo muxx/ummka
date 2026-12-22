@@ -11,6 +11,7 @@ type Account = Pick<
 export type MentionConfirmation = {
   username: string;
   checkLonger?: (signal: AbortSignal) => Promise<boolean>;
+  stillCurrent?: () => boolean;
 };
 
 export async function rememberSavedMentions(
@@ -58,17 +59,23 @@ export function mentionConfirmation(
   const longer = requestedMentionNames([handle]).filter(
     (name) => name.length > username.length,
   );
-  const due = longer.filter((name) =>
-    authors.needsMentionConfirmation(name, null),
-  );
-  if (!due.length)
-    return authors.needsMentionConfirmation(username, id)
-      ? { username }
-      : undefined;
+  const needsCheck = (name: string) =>
+    authors.needsMentionConfirmation(name, null);
+  if (
+    !longer.some(needsCheck) &&
+    !authors.needsMentionConfirmation(username, id)
+  )
+    return;
+  if (!longer.length) return { username };
   const owners = authors.selectMentionOwners(new Set(longer));
+  const stillCurrent = () =>
+    longer.every((name) => owners().get(name)?.omitted && !needsCheck(name));
   return {
     username,
+    stillCurrent,
     async checkLonger(signal) {
+      const due = longer.filter(needsCheck);
+      if (!due.length) return stillCurrent();
       const read = authors.begin([]);
       const before = owners();
       try {
@@ -108,14 +115,8 @@ export function mentionConfirmation(
           );
           return false;
         }
-        const current = owners();
         return (
-          due.every((name) => matches.get(name) === null) &&
-          longer.every(
-            (name) =>
-              current.get(name)?.omitted &&
-              !authors.needsMentionConfirmation(name, null),
-          )
+          due.every((name) => matches.get(name) === null) && stillCurrent()
         );
       } catch (error) {
         // A refusal applies only to the longer spellings, not the shorter ID.

@@ -42,7 +42,8 @@ export function observeVisiblePerson(
     const mismatch =
       confirmation &&
       next === "ready" &&
-      known?.username !== confirmation.username;
+      (known?.username !== confirmation.username ||
+        confirmation.stillCurrent?.() === false);
     const settled =
       visible && (known === null || mismatch) ? "forbidden" : next;
     const value =
@@ -96,7 +97,17 @@ export function observeVisiblePerson(
       if (confirmation && exact?.username !== confirmation.username) {
         if (exact) authors.retireMention(confirmation.username, id);
         publish("forbidden");
-      } else publish("ready");
+        return;
+      }
+      // A new queue may have replaced the omission while the ID was in flight.
+      if (
+        confirmation?.stillCurrent?.() === false &&
+        !(await confirmation.checkLonger?.(signal))
+      ) {
+        if (!signal.aborted) publish("forbidden");
+        return;
+      }
+      if (!signal.aborted) publish("ready");
     } catch (error) {
       if (signal.aborted) return;
       const failure = workspaceFailure(error, stage);

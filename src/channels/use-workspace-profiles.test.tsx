@@ -1506,6 +1506,41 @@ test("reads the newest complete snapshot across online and offline cycles", asyn
   expect(connection.profileReads).toHaveBeenCalledTimes(2);
 });
 
+test("a shared signed name stays visible offline while this pane waits for SQLite, until access changes", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  authors.rememberMention(
+    member.username,
+    authors.nextMentionOrder(),
+    member,
+    true,
+  );
+  const held = deferred<SavedProfiles>();
+  connection.readSavedProfiles.mockReturnValue(held.promise);
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: ["member"] },
+        online,
+        sessionIssue,
+      ),
+    { initialProps: true },
+  );
+  expect(view.result.current.mentionUsernames?.member).toBe(member.id);
+  authors.setMentionReader(false);
+  authors.mentionConnectionChanged(false);
+  view.rerender(false);
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+  expect(view.result.current.savedMentions?.get("member")).toBe(member);
+  act(() => authors.invalidateMentions(member.id));
+  expect(view.result.current.savedMentions).toBeUndefined();
+  await act(async () => held.resolve(rows));
+  expect(view.result.current.savedMentions).toBeUndefined();
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+});
+
 test("a saved ownership observation supplies only a label and respects an immediate access change", async () => {
   const connection = account();
   const authors = accountProfilesFor(connection.lifetime);
