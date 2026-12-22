@@ -151,7 +151,6 @@ const copy = {
     replies: "Replies",
     latestError: "Couldn’t load the latest replies.",
     unknownDate: "Unknown date",
-    loading: "Loading replies…",
     empty: "No replies yet.",
     up: "Earlier replies haven’t been loaded.",
     down: "Later replies haven’t been loaded.",
@@ -179,7 +178,6 @@ const copy = {
     replies: "Ответы",
     latestError: "Не удалось загрузить последние ответы.",
     unknownDate: "Дата неизвестна",
-    loading: "Загружаем ответы…",
     empty: "Пока нет ответов.",
     up: "Ответы выше ещё не загружены.",
     down: "Ответы ниже ещё не загружены.",
@@ -2087,7 +2085,7 @@ function ThreadEdge({
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && !local;
   const description = loading
-    ? text.loading
+    ? workspaceCopy[locale].loadingHistory
     : failed
       ? historyPageError(
           locale,
@@ -2599,11 +2597,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     // that does not append at the verified end.
     const { focusedId } = previous;
     const opening =
-      this.positionOpeningReply &&
       focusedId &&
       focusedId === this.props.focusedId &&
-      (previous.state.up.status === "loading" ||
-        previous.state.down.status === "loading") &&
+      this.awaitingContext(previous.state) &&
       isReadingVisible(pane);
     // Portaled dialogs restore focus to their opener without scrolling.
     const focusOwner =
@@ -2820,7 +2816,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               row.getBoundingClientRect().top)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
-      if (place.id === this.openingLink) this.lastCorrection = undefined;
+      if (this.openingLink && place.id === this.openingLink)
+        this.lastCorrection = undefined;
     } else {
       setTimelineScrollTop(pane, place.top);
       // The root can occupy the entire viewport. Keep its requested offset

@@ -2567,6 +2567,8 @@ test.each(["up", "down"] as const)(
     const gap = () => feed.querySelector('[data-thread-edge="up"]');
     const marker = gap();
     if (!marker) throw Error("Missing history gap");
+    expect(within(feed).getAllByText("Loading messages…")).toHaveLength(1);
+    expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
     expect(
       earlier().compareDocumentPosition(marker) &
         Node.DOCUMENT_POSITION_FOLLOWING,
