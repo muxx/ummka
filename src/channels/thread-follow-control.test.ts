@@ -294,6 +294,49 @@ test.each([true, false])(
   },
 );
 
+test("a newer follow supersedes a pending menu check before it confirms anything", async () => {
+  const account = setup();
+  const confirmedInInbox = vi.fn();
+  const stop = subscribeThreadFollowing(account, confirmedInInbox);
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new TypeError("Disconnected"),
+  );
+  await row.toggle();
+
+  let releaseFirst!: (result: ReturnType<typeof page>) => void;
+  let releaseSecond!: (result: ReturnType<typeof page>) => void;
+  account.readThreadPage
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirst = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSecond = resolve;
+        }),
+    );
+  const checking = row.check();
+  expect(observeThreadFollowWrite(account, rootId, true)).toBe(true);
+  releaseFirst(page(false));
+  await vi.waitFor(() =>
+    expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+  );
+  expect(row.getSnapshot().phase).toBe("checking");
+  expect(confirmedInInbox).not.toHaveBeenCalled();
+
+  releaseSecond(page(true));
+  await checking;
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, true);
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  stop();
+});
+
 test.each([
   [401, "unauthorized"],
   [403, "forbidden"],

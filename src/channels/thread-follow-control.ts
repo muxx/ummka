@@ -165,10 +165,11 @@ export function openThreadFollowControl(
     observingPage = false;
     running = true;
     let conflictingEvent = false;
+    let checkSuperseded = false;
     operation.observe = (following) => {
       if (operation.state?.phase === "saving") {
         if (following !== wanted) conflictingEvent = true;
-      } else readAfter = true;
+      } else checkSuperseded = true;
     };
     if (wanted !== undefined)
       operation.menuUnfollow = wanted === false && !reader;
@@ -184,11 +185,19 @@ export function openThreadFollowControl(
       let following: boolean | undefined;
       let requested = wanted;
       try {
-        following = await request(wanted);
-        if (!signal.aborted && conflictingEvent) {
+        if (wanted !== undefined) following = await request(wanted);
+        if (!signal.aborted && (wanted === undefined || conflictingEvent)) {
           requested = undefined;
-          publish({ value: state.value, phase: "checking", wanted });
-          following = await request();
+          if (conflictingEvent)
+            publish({ value: state.value, phase: "checking", wanted });
+          do {
+            checkSuperseded = false;
+            following = await request();
+          } while (
+            following !== undefined &&
+            checkSuperseded &&
+            !signal.aborted
+          );
         }
       } catch (error) {
         if (signal.aborted) return;
@@ -202,7 +211,16 @@ export function openThreadFollowControl(
         if (requested !== undefined && issue === "forbidden") {
           try {
             // A write refusal can leave the thread readable. Verify the existing root.
-            const actual = await request();
+            publish({ value: state.value, phase: "checking", wanted });
+            let actual: boolean | undefined;
+            do {
+              checkSuperseded = false;
+              actual = await request();
+            } while (
+              actual !== undefined &&
+              checkSuperseded &&
+              !signal.aborted
+            );
             if (signal.aborted || actual === undefined) return;
             reader?.rememberFollowing(actual);
             if (failure?.kind === "refused") {

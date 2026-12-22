@@ -252,13 +252,18 @@ export function ThreadActions({
   }
   async function unfollow() {
     if (!following || unavailableUnfollow || !available()) return;
+    const checkingFollow = checking && subscription?.wanted === true;
     closeMenu();
     if (checking) await following.check();
     else await following.toggle();
     if (!available()) return;
     const result = following.getSnapshot();
-    if (result.phase === "unknown") report(text.unfollowUnknown);
-    else if (result.value !== false) report(text.unfollowFailed);
+    if (result.phase === "unknown")
+      report(checkingFollow ? text.followUnknown : text.unfollowUnknown);
+    else if (checkingFollow) {
+      if (result.value === true) report(text.followConfirmed, "success");
+      else report(text.followFailed);
+    } else if (result.value !== false) report(text.unfollowFailed);
   }
   async function run() {
     if (
