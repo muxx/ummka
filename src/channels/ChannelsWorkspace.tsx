@@ -210,7 +210,10 @@ import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
 import { TimelinePostProvider } from "./TimelinePostProvider.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
-import { openThreadFollowControl } from "./thread-follow-control.ts";
+import {
+  openThreadFollowControl,
+  subscribeThreadFollowing,
+} from "./thread-follow-control.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type {
@@ -3218,6 +3221,20 @@ export function ChannelsWorkspace({
         : [presentationScope],
     );
   }, [setActiveRoutes, presentationScope, inbox.visible]);
+  const { confirmFollowing } = inbox;
+  useLayoutEffect(
+    () =>
+      subscribeThreadFollowing(connection, (id, following, menuUnfollow) => {
+        confirmFollowing(id, following);
+        if (menuUnfollow && !following)
+          reportFeedback(inboxText.unfollowed, {
+            announcementOnly: true,
+            tone: "success",
+            route: threadListFeedbackRoute,
+          });
+      }),
+    [connection, confirmFollowing, reportFeedback, inboxText.unfollowed],
+  );
   const actions = usePostActionScope(
     presentationScope,
     workspace.serverUrl,
@@ -4898,7 +4915,6 @@ export function ChannelsWorkspace({
                     post={(!selection && keptAddress?.removedRoot) || panePost}
                     teamId={team.id}
                     controlsHost={threadControls}
-                    confirmFollowing={inbox.confirmFollowing}
                     prepared={
                       keptAddress?.removedRoot && !selection
                         ? undefined
@@ -5066,14 +5082,6 @@ export function ChannelsWorkspace({
                         else if (issue === "forbidden" || issue === "limited")
                           inbox.hideRoot(rootId, issue);
                       },
-                    },
-                    (id, following) => {
-                      if (connection.lifetime.aborted) return;
-                      eventThread.current?.following?.confirmMembership(
-                        id,
-                        following,
-                      );
-                      inbox.confirmFollowing(id, following);
                     },
                   ),
                 report: (message, options) =>

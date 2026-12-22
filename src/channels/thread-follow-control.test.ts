@@ -1,6 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { openThreadFollowControl } from "./thread-follow-control.ts";
+import {
+  observeThreadFollowWrite,
+  openThreadFollowControl,
+  subscribeThreadFollowing,
+} from "./thread-follow-control.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 
 type Account = Parameters<typeof openThreadFollowControl>[0];
@@ -209,6 +213,86 @@ test("closing the header leaves a read-only check for the same inbox row", async
   expect(account.setThreadFollowing).toHaveBeenCalledOnce();
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
+
+test.each([true, false])(
+  "a check in the header settles the menu operation as %s",
+  async (following) => {
+    const account = setup();
+    account.readThreadPage.mockResolvedValue(page(true));
+    await account.reader.open();
+    const confirmedInInbox = vi.fn();
+    const stop = subscribeThreadFollowing(account, confirmedInInbox);
+    const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+      unavailable: vi.fn(),
+    });
+    const unsubscribe = row.subscribe(vi.fn());
+    account.setThreadFollowing.mockRejectedValueOnce(
+      new TypeError("Disconnected"),
+    );
+    await row.toggle();
+    expect(account.control.getSnapshot().phase).toBe("unknown");
+    account.readThreadPage.mockResolvedValueOnce(page(following));
+    await account.control.check();
+    expect(row.getSnapshot()).toEqual({ value: following, phase: "ready" });
+    expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+      rootId,
+      following,
+      true,
+    );
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    unsubscribe();
+    stop();
+  },
+);
+
+test.each([true, false])(
+  "an unfollow confirms only after reconciling a conflicting event (event follows: %s)",
+  async (eventFollowing) => {
+    const account = setup();
+    const confirmed = vi.fn();
+    const row = openThreadFollowControl(
+      account,
+      teamId,
+      channelId,
+      rootId,
+      {
+        unavailable: vi.fn(),
+      },
+      confirmed,
+    );
+    let release!: () => void;
+    account.setThreadFollowing.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    let check!: (value: ReturnType<typeof page>) => void;
+    account.readThreadPage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          check = resolve;
+        }),
+    );
+    const write = row.toggle();
+    expect(observeThreadFollowWrite(account, rootId, eventFollowing)).toBe(
+      true,
+    );
+    release();
+    if (eventFollowing) {
+      await vi.waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledOnce(),
+      );
+      expect(confirmed).not.toHaveBeenCalled();
+      check(page(true));
+    }
+    await write;
+    expect(account.readThreadPage).toHaveBeenCalledTimes(
+      Number(eventFollowing),
+    );
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith(rootId, eventFollowing);
+  },
+);
 
 test.each([
   [401, "unauthorized"],

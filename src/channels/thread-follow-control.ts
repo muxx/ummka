@@ -18,19 +18,46 @@ type State = {
 
 type SubscriptionOperation = {
   state?: State;
-  observe?: () => void;
+  observe?: (following: boolean) => void;
+  menuUnfollow?: boolean;
   listeners: Set<() => void>;
+  recipients: Set<(following: boolean) => void>;
 };
 const accountOperations = new WeakMap<
   object,
   Map<string, SubscriptionOperation>
 >();
 
-export function observeThreadFollowWrite(account: Account, rootId: string) {
-  accountOperations
+type Confirmation = (
+  id: string,
+  following: boolean,
+  menuUnfollow: boolean,
+) => void;
+const accountConfirmations = new WeakMap<object, Set<Confirmation>>();
+
+export function subscribeThreadFollowing(
+  account: Account,
+  confirmed: Confirmation,
+) {
+  const key = account.lifetime ?? account;
+  const listeners = accountConfirmations.get(key) ?? new Set<Confirmation>();
+  accountConfirmations.set(key, listeners);
+  listeners.add(confirmed);
+  return () => {
+    listeners.delete(confirmed);
+  };
+}
+
+export function observeThreadFollowWrite(
+  account: Account,
+  rootId: string,
+  following: boolean,
+) {
+  const observe = accountOperations
     .get(account.lifetime ?? account)
-    ?.get(rootId)
-    ?.observe?.();
+    ?.get(rootId)?.observe;
+  observe?.(following);
+  return Boolean(observe);
 }
 
 /** A followed list row already supplies the initial membership. */
@@ -40,7 +67,7 @@ export function openThreadFollowControl(
   channelId: string,
   rootId: string,
   source: Reader | Pick<Reader, "unavailable">,
-  confirmed: (id: string, following: boolean) => void,
+  confirmed?: (id: string, following: boolean) => void,
 ) {
   const key = account.lifetime ?? account;
   const operations =
@@ -48,6 +75,7 @@ export function openThreadFollowControl(
   accountOperations.set(key, operations);
   const operation: SubscriptionOperation = operations.get(rootId) ?? {
     listeners: new Set(),
+    recipients: new Set(),
   };
   operations.set(rootId, operation);
   const reader = "getSnapshot" in source ? source : undefined;
@@ -68,6 +96,15 @@ export function openThreadFollowControl(
     if (running && (next.phase === "checking" || next.phase === "saving"))
       operation.state = next;
     notify();
+  }
+  function confirm(following: boolean) {
+    for (const receive of operation.recipients)
+      if (receive !== applyMembership) receive(following);
+    confirmed?.(rootId, following);
+    const menuUnfollow = operation.menuUnfollow === true;
+    operation.menuUnfollow = undefined;
+    for (const listener of accountConfirmations.get(key) ?? [])
+      listener(rootId, following, menuUnfollow);
   }
   function observe() {
     const page = reader?.getSnapshot();
@@ -127,9 +164,14 @@ export function openThreadFollowControl(
       return;
     observingPage = false;
     running = true;
-    operation.observe = () => {
-      readAfter = true;
+    let conflictingEvent = false;
+    operation.observe = (following) => {
+      if (operation.state?.phase === "saving") {
+        if (following !== wanted) conflictingEvent = true;
+      } else readAfter = true;
     };
+    if (wanted !== undefined)
+      operation.menuUnfollow = wanted === false && !reader;
     // A parked window cannot retain the previous value across an uncertain action.
     reader?.rememberFollowing(undefined);
     const attempted = wanted ?? operation.state?.wanted ?? state.wanted;
@@ -140,29 +182,35 @@ export function openThreadFollowControl(
     });
     try {
       let following: boolean | undefined;
+      let requested = wanted;
       try {
         following = await request(wanted);
+        if (!signal.aborted && conflictingEvent) {
+          requested = undefined;
+          publish({ value: state.value, phase: "checking", wanted });
+          following = await request();
+        }
       } catch (error) {
         if (signal.aborted) return;
         // Read a write refusal before workspaceFailure releases the response body.
         const failure =
-          wanted === undefined
+          requested === undefined
             ? null
             : await mutationFailure(error).catch(() => null);
         if (signal.aborted) return;
         let issue = workspaceFailure(error, "network");
-        if (wanted !== undefined && issue === "forbidden") {
+        if (requested !== undefined && issue === "forbidden") {
           try {
             // A write refusal can leave the thread readable. Verify the existing root.
             const actual = await request();
             if (signal.aborted || actual === undefined) return;
             reader?.rememberFollowing(actual);
             if (failure?.kind === "refused") {
-              if (actual !== state.value) confirmed(rootId, actual);
+              if (actual !== state.value) confirm(actual);
               publish({ value: actual, phase: "refused", wanted });
             } else {
               publish({ value: actual, phase: "ready" });
-              confirmed(rootId, actual);
+              confirm(actual);
             }
             return;
           } catch (cause) {
@@ -189,7 +237,7 @@ export function openThreadFollowControl(
       if (signal.aborted || following === undefined) return;
       reader?.rememberFollowing(following);
       publish({ value: following, phase: "ready" });
-      confirmed(rootId, following);
+      confirm(following);
     } finally {
       running = false;
       operation.observe = undefined;
@@ -197,6 +245,7 @@ export function openThreadFollowControl(
         attempted !== undefined && (signal.aborted || state.phase === "unknown")
           ? { phase: "unknown", wanted: attempted }
           : undefined;
+      if (!operation.state) operation.menuUnfollow = undefined;
       notify();
       if (readAfter && !signal.aborted) {
         readAfter = false;
@@ -241,9 +290,11 @@ export function openThreadFollowControl(
     subscribe(listener: () => void) {
       listeners.add(listener);
       operation.listeners.add(listener);
+      operation.recipients.add(applyMembership);
       return () => {
         listeners.delete(listener);
         operation.listeners.delete(listener);
+        if (!listeners.size) operation.recipients.delete(applyMembership);
       };
     },
     toggle() {
@@ -265,6 +316,7 @@ export function openThreadFollowControl(
       unsubscribe?.();
       for (const listener of listeners) operation.listeners.delete(listener);
       listeners.clear();
+      operation.recipients.delete(applyMembership);
     },
   };
 }

@@ -257,10 +257,8 @@ export function ThreadActions({
     else await following.toggle();
     if (!available()) return;
     const result = following.getSnapshot();
-    if (result.phase === "ready" && result.value === false)
-      report(text.unfollowed, "success");
-    else if (result.phase === "unknown") report(text.unfollowUnknown);
-    else report(text.unfollowFailed);
+    if (result.phase === "unknown") report(text.unfollowUnknown);
+    else if (result.value !== false) report(text.unfollowFailed);
   }
   async function run() {
     if (

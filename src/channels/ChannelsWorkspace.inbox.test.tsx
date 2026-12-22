@@ -194,6 +194,35 @@ test("the list checks a lost unfollow response with the follow control", async (
   );
 });
 
+test("the active inbox receives a direct thread's acknowledged unfollow", async () => {
+  const account = mount(true);
+  inboxRow(account, true);
+  const write = deferred<void>();
+  account.setThreadFollowing.mockReturnValueOnce(write.promise);
+  const openThreads = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    return screen.findByRole("button", { name: /Review this build/ });
+  };
+  const original = await openThreads();
+  fireEvent.click(
+    within(original.closest("li") as HTMLElement).getByRole("button", {
+      name: "Discussion actions",
+    }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" }),
+  );
+  await act(async () => account.setDirectoryScope({ teamId: "n".repeat(26) }));
+  const active = await openThreads();
+  expect(active).not.toBe(original);
+  await act(async () => write.resolve());
+  await waitFor(() => expect(active.isConnected).toBe(false));
+  await screen.findByText("Unfollowed thread.");
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+});
+
 test("a read-only member can open a root with no replies through its message menu", async () => {
   const account = mount(true, true, { second: true, writable: false });
   await screen.findByText("This channel is read-only.");
