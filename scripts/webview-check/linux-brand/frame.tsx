@@ -8,6 +8,7 @@ import { checkPostLists, listSample } from "../post-lists.ts";
 import { checkScrollbarColors } from "../scrollbar-colors.ts";
 import { checkSingleThreadHeader } from "../single-thread-header.tsx";
 import { checkOverlayScrollbars } from "./overlay-scrollbars.ts";
+import { checkSearchScrollbars } from "./search-scrollbars.tsx";
 
 async function check() {
   // WebKitGTK can run the module before the bundled stylesheet loads.
@@ -55,6 +56,7 @@ async function check() {
   );
   checkScrollbarColors(host);
   await checkOverlayScrollbars();
+  await checkSearchScrollbars();
   const nested = host.querySelector(
     ".channel-field-text .post-loose-list > li > ul",
   );

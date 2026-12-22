@@ -1,3 +1,5 @@
+import { observeTextTooltips } from "../../../src/controls/text-tooltip.ts";
+import "../../../src/controls/text-tooltip.css";
 import { observeOverlayScrollbars } from "../../../src/controls/overlay-scrollbars.ts";
 
 // Use actual native gutters. A modal may be in the row, in a different
@@ -7,6 +9,7 @@ export async function checkOverlayScrollbars() {
   host.style.cssText = "position:fixed;display:block;inset:0 auto auto 0";
   document.body.append(host);
   const stop = observeOverlayScrollbars();
+  const stopTips = observeTextTooltips(window);
   function area(parent: HTMLElement) {
     const list = document.createElement("div");
     list.style.cssText = "width:120px;height:80px;overflow:auto";
@@ -53,6 +56,37 @@ export async function checkOverlayScrollbars() {
     await Promise.resolve();
     check(actions, false);
     check(inbox, true);
+    const trigger = document.createElement("button");
+    trigger.dataset.tooltip = "Clear search results";
+    trigger.style.cssText =
+      "position:fixed;left:260px;top:200px;width:40px;height:40px";
+    menu.append(trigger);
+    actions.style.cssText += ";position:fixed;top:260px;left:160px";
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    trigger.dispatchEvent(
+      new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const tip = menu.querySelector<HTMLElement>(".text-tooltip:not([hidden])");
+    if (
+      !tip ||
+      tip.getBoundingClientRect().bottom > actions.getBoundingClientRect().top
+    )
+      throw Error(
+        `Tip bottom ${tip?.getBoundingClientRect().bottom} list top ${actions.getBoundingClientRect().top}`,
+      );
+    check(actions, false);
+    trigger.style.top = "350px";
+    trigger.dataset.tooltip = "Clear all search results";
+    await Promise.resolve();
+    if (
+      tip.getBoundingClientRect().top >= actions.getBoundingClientRect().bottom
+    )
+      throw Error("The tooltip must overlap the list");
+    check(actions, true);
+    window.dispatchEvent(new Event("blur"));
+    check(actions, false);
     menu.remove();
     await Promise.resolve();
     check(inbox, false);
@@ -66,7 +100,6 @@ export async function checkOverlayScrollbars() {
     host.append(layer);
     for (const [pane, scroller, popup] of [
       ["channels-conversation", "timeline-scroll", "draft-command-popup"],
-      ["channels-thread", "timeline-scroll", "selection-reply"],
       ["channels-sidebar", "channels-pane-body", "sidebar-drag-ghost"],
     ]) {
       host.className = pane;
@@ -78,17 +111,16 @@ export async function checkOverlayScrollbars() {
       check(inbox, false);
     }
     host.className = "";
-    inbox.className = "";
-    const tip = document.createElement("div");
-    tip.className = "text-tooltip";
-    host.append(tip);
-    const text = area(tip);
-    text.className = "text-tooltip__content";
+    inbox.className = adjacent.className = "timeline-scroll";
+    const source = document.createElement("article");
+    inbox.append(source);
+    source.setAttribute("data-quoting", "");
     check(inbox, true);
-    check(text, false);
-    tip.hidden = true;
+    check(adjacent, false);
+    source.removeAttribute("data-quoting");
     check(inbox, false);
   } finally {
+    stopTips();
     host.remove();
     stop();
   }

@@ -1,3 +1,5 @@
+import { coverTooltipScrollbars } from "./overlay-scrollbars.ts";
+
 const attribute = "data-tooltip";
 const overflowAttribute = "data-tooltip-overflow";
 const triggerAttribute = "data-tooltip-trigger";
@@ -87,6 +89,7 @@ export function observeTextTooltips(target: Window) {
   let suppressed: HTMLElement | null = null;
   let pointerY = 0;
   let shownAtY = 0;
+  let restoreScrollbars: (() => void) | undefined;
   let pending = 0;
   let leaving = 0;
   let warmUntil = 0;
@@ -116,6 +119,8 @@ export function observeTextTooltips(target: Window) {
   });
 
   function hide() {
+    restoreScrollbars?.();
+    restoreScrollbars = undefined;
     const previous = source;
     target.clearTimeout(pending);
     pending = 0;
@@ -146,6 +151,8 @@ export function observeTextTooltips(target: Window) {
       hide();
       return;
     }
+    restoreScrollbars?.();
+    restoreScrollbars = undefined;
     if (text === "") {
       tip.hidden = true;
       tooltipSources.delete(tip);
@@ -187,6 +194,7 @@ export function observeTextTooltips(target: Window) {
       const height = tip.offsetHeight;
       tip.style.left = `${placeRight ? rect.right : rect.left - tip.offsetWidth}px`;
       tip.style.top = `${Math.max(top + edge, Math.min(y - height / 2, bottom - edge - height))}px`;
+      restoreScrollbars = coverTooltipScrollbars(content);
       return;
     }
     const above = rect.top - top - edge - gap;
@@ -208,6 +216,7 @@ export function observeTextTooltips(target: Window) {
     const x = (rect.left + rect.right - width) / 2;
     tip.style.left = `${Math.max(left + edge, Math.min(x, right - edge - width))}px`;
     tip.style.top = `${up ? rect.top - height : rect.bottom}px`;
+    restoreScrollbars = coverTooltipScrollbars(content);
   }
 
   function request(

@@ -2,9 +2,10 @@
 :root[data-overlay-scrollbars]:has(dialog[data-front-dialog])
   body
   :not([data-front-dialog], [data-front-dialog] *),
-:root[data-overlay-scrollbars]:has(.text-tooltip:not([hidden]))
-  body
-  :not(.text-tooltip__content),
+:root[data-overlay-scrollbars] [data-behind-tooltip],
+:root[data-overlay-scrollbars]
+  [inert]
+  :is(.draft-wrap, .draft-wrap *):not(dialog, dialog *),
 :root[data-overlay-scrollbars]
   :is([data-behind-search], [data-behind-search] *):not(
     dialog,
@@ -15,8 +16,7 @@
 :root[data-overlay-scrollbars]
   :is(.channels-conversation, .channels-thread):has(.draft-command-popup)
   .timeline-scroll,
-:root[data-overlay-scrollbars]:has(.selection-reply:not([hidden]))
-  .timeline-scroll,
+:root[data-overlay-scrollbars] .timeline-scroll:has(article[data-quoting]),
 :root[data-overlay-scrollbars]:has(.sidebar-drag-ghost)
   .channels-sidebar
   > .channels-pane-body {
