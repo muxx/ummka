@@ -233,6 +233,7 @@ function EntryRoute({
   accountVerifications: ReturnType<typeof createAccountVerifications>;
 }) {
   const [requestAtStart] = useState(inbox.request);
+  const [starting] = useState(!inbox.ready);
   const [preparingServer, setPreparingServer] = useState<string | null>();
   const [prepared, setPrepared] = useState<{
     launch: Launch | ReturnType<typeof deviceStorageIssue>;
@@ -491,6 +492,7 @@ function EntryRoute({
                   onElapsed={setElapsed}
                 />
                 <ChannelsWorkspace
+                  starting={starting}
                   declineIncomingPost={pendingPost?.decline}
                   key={JSON.stringify([
                     workspace.connection.rid,

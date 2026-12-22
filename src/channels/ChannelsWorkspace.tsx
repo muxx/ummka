@@ -26,7 +26,9 @@ import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { WorkspaceStatus } from "../desktop/DesktopStatus";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import { EntryWindow } from "../entry/EntryWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { sessionText } from "../entry/session-text.ts";
 import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
 import {
@@ -403,6 +405,7 @@ const threadListFeedbackRoute = "thread-list";
 const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
+  starting,
   workspace,
   declineIncomingPost,
   desktopServers,
@@ -410,6 +413,7 @@ export function ChannelsWorkspace({
   language,
 }: {
   workspace: TeamWorkspace;
+  starting?: boolean;
   declineIncomingPost?: () => void;
   desktopServers?: Parameters<typeof WorkspaceStatus>[0]["access"];
   teamVerifications: TeamSettingsVerifications;
@@ -785,9 +789,18 @@ export function ChannelsWorkspace({
     post: LocalPost;
     removedRoot?: RemovedThreadRoot;
   } | null>(null);
-  const suppressLatest = useRef(Boolean(workspace.systemPost));
-  if (!workspace.systemPost || position?.system) suppressLatest.current = false;
+  // A warm navigation keeps its source. On cold start there is no
+  // conversation to restore until the external address is resolved.
+  const [initialRequest] = useState(workspace.systemPost);
+  const resolving = Boolean(
+    initialRequest &&
+      initialRequest === workspace.systemPost &&
+      !position?.system &&
+      !initialRequest.signal.aborted,
+  );
+  const openingDestination = starting && resolving;
   useLayoutEffect(() => {
+    if (openingDestination) return;
     const node = host.current;
     if (!node) return;
     const size = () => setWidthClass(workspaceWidthClass(node.clientWidth));
@@ -795,7 +808,7 @@ export function ChannelsWorkspace({
     const observer = new ResizeObserver(size);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [openingDestination]);
   const read = useCallback(
     (): Promise<TeamSidebar | null> => connection.readTeamSidebar(team.id),
     [connection, team.id],
@@ -1054,7 +1067,7 @@ export function ChannelsWorkspace({
   const excludedChannel =
     choiceFailed?.exclude ?? savedReturn?.unavailableChannel;
   const channel = useMemo(() => {
-    if (!snapshot) return null;
+    if (!snapshot || resolving) return null;
     if (position && !readingInbox)
       return (
         snapshot.data.channels.find(
@@ -1096,6 +1109,7 @@ export function ChannelsWorkspace({
     );
   }, [
     snapshot,
+    resolving,
     selectedChannelId,
     draftAddress,
     openedDraft,
@@ -1333,7 +1347,7 @@ export function ChannelsWorkspace({
   const timeline = useChannelTimeline(
     connection,
     team.id,
-    suppressLatest.current ? null : chosen,
+    chosen,
     settings?.collapsedThreads ?? null,
     online,
     sessionIssue,
@@ -2431,7 +2445,18 @@ export function ChannelsWorkspace({
   const panePost = selection
     ? (selection.post ?? selection.removedRoot)
     : activeThread;
-  const paneId = selection?.id ?? activeThread?.id;
+  // Reserve the final layout while the channel window checks the root.
+  // Only a confirmed focus may mount the thread and its reply editor.
+  const pendingReply =
+    settings?.collapsedThreads &&
+    focusRequest?.post.rootId &&
+    focusRequest.post.channelId === chosen &&
+    focusRequest.requestId !== closedRequest &&
+    !timeline.focus &&
+    (timeline.status === "loading" || timeline.status === "refreshing")
+      ? focusRequest.post
+      : undefined;
+  const paneId = selection?.id ?? activeThread?.id ?? pendingReply?.id;
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
@@ -3914,6 +3939,12 @@ export function ChannelsWorkspace({
       void inbox.prepareChannelThread(post, show);
     } else show();
   });
+  if (openingDestination)
+    return (
+      <EntryWindow>
+        <p role="status">{sessionText[language].opening}</p>
+      </EntryWindow>
+    );
   const resultStepBlocked =
     !online ||
     workspace.messages.dialogOpen ||
@@ -4730,11 +4761,13 @@ export function ChannelsWorkspace({
                   : null
         }
         emptyTitle={
-          canReturnToResults
-            ? (directoryIssue ?? (snapshot ? text.forbidden : text.noCache))
-            : intentionalList
-              ? closeText.none
-              : text.choose
+          resolving
+            ? text.loadingHistory
+            : canReturnToResults
+              ? (directoryIssue ?? (snapshot ? text.forbidden : text.noCache))
+              : intentionalList
+                ? closeText.none
+                : text.choose
         }
         page={
           draftVisible
@@ -4851,7 +4884,7 @@ export function ChannelsWorkspace({
                 subtitle:
                   selection && panePost
                     ? inboxRoomName(panePost.channelId)
-                    : channel?.id === panePost?.channelId
+                    : channel?.id === (panePost ?? pendingReply)?.channelId
                       ? roomTitle
                       : undefined,
                 openChannel:
@@ -5020,12 +5053,17 @@ export function ChannelsWorkspace({
                       )}
                   </div>
                 ) : (
-                  <ReadingPaneLoading message={inboxText.opening} />
+                  <ReadingPaneLoading
+                    message={
+                      pendingReply ? text.loadingHistory : inboxText.opening
+                    }
+                  />
                 ),
               }
             : undefined
         }
         composer={
+          !resolving &&
           !draftVisible && (
             <ConversationRoute
               className="channel-composer"
