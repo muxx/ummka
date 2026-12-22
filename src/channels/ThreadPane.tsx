@@ -2561,11 +2561,21 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   private holdsOpeningPlace(state = this.props.state) {
+    const pane = this.pane.current;
+    if (!pane || !this.awaitingContext(state)) return false;
+    // The browser can reveal another article after keyboard navigation
+    // before React takes its next snapshot. Respect that focus change.
+    const focused =
+      pane.ownerDocument.activeElement?.closest<HTMLElement>("[data-post-id]");
+    if (
+      focused &&
+      pane.contains(focused) &&
+      focused.dataset.postId !== this.openingLink
+    )
+      return false;
     return (
-      this.awaitingContext(state) &&
       !this.scrollInput.touching &&
-      !!this.pane.current &&
-      !this.centering.readerMoved(this.pane.current) &&
+      !this.centering.readerMoved(pane) &&
       this.readingPlace?.id === this.props.focusedId
     );
   }

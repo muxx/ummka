@@ -2640,3 +2640,23 @@ test("an earlier fragment with its own local continuation preserves the root and
   await settle("down");
   expect(gap.isConnected).toBe(false);
 });
+test("a native focus reveal in the root wins over the linked reply while paging", async () => {
+  const { feed, row, start, settle } = await openLinkedReply({
+    largePage: true,
+  });
+  setTimelineScrollTop(feed, 80);
+  await act(async () => {
+    await new Promise(requestAnimationFrame);
+  });
+  await settle("down");
+  const button = start.querySelector("button");
+  if (!button) throw Error("Missing root control");
+  fireEvent.keyDown(row, { key: "Tab", shiftKey: true });
+  act(() => button.focus());
+  feed.scrollTop = 0;
+  fireEvent.scroll(feed);
+  expect(feed.scrollTop).toBe(0);
+  await settle("up");
+  expect(document.activeElement).toBe(button);
+  expect(feed.scrollTop).toBe(0);
+});
