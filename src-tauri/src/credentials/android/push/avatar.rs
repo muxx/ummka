@@ -53,18 +53,18 @@ impl Lookup {
         let me = self.account.user_id();
         if post.id != id
             || post.delete_at != 0
-            || post.r#type.starts_with("system_")
+            || !(matches!(post.r#type.as_str(), "" | "me" | "slack_attachment")
+                || post.r#type.starts_with("custom_"))
             || !is_mattermost_id(&sender)
             || !is_mattermost_id(&channel)
         {
             return None;
         }
-        // Webhooks can also be slack_attachment or custom posts. Never use the owner's photo.
+        // Both plugins and webhooks post attachments. Only the marker identifies a webhook.
         if props.get("from_webhook").and_then(|v| v.as_str()) == Some("true") {
             return Some(Portrait::Webhook);
         }
         if sender == me
-            || !matches!(post.r#type.as_str(), "" | "me")
             || [
                 "from_webhook",
                 "override_icon_url",

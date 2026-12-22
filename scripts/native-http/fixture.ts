@@ -214,10 +214,12 @@ export async function startFixture(
       assert.equal(request.method, "GET");
       const route = path.slice("/south/api/v4/".length);
       const author = "v".repeat(26);
+      const bot = "b".repeat(26);
       const dm = "j".repeat(26);
       const group = "g".repeat(26);
       const open = "o".repeat(26);
       const closed = "c".repeat(26);
+      const botPosts = [closed, group];
       const hooks = ["w".repeat(26), "h".repeat(26)];
       const mismatched = "m".repeat(26);
       const json = (body: object) =>
@@ -241,8 +243,14 @@ export async function startFixture(
           : [open, closed, group].includes(id)
             ? id
             : dm;
-        const post = portraitPost(id, channel, author);
-        if (id === "h".repeat(26)) post.type = "slack_attachment";
+        const post = portraitPost(
+          id,
+          channel,
+          botPosts.includes(id) ? bot : author,
+        );
+        if (id === "h".repeat(26) || id === closed)
+          post.type = "slack_attachment";
+        if (id === group) post.type = "custom_build";
         if (hooks.includes(id))
           post.props = {
             from_webhook: "true",
@@ -283,7 +291,8 @@ export async function startFixture(
           !hooks.includes(portraitPostId),
           "Never fetch a webhook owner's photo",
         );
-        assert.equal(route, "users/" + author + "/image");
+        const sender = botPosts.includes(portraitPostId) ? bot : author;
+        assert.equal(route, "users/" + sender + "/image");
         // Hold the response until the client cancels its bounded read.
         if (portraitPostId === "t".repeat(26)) return;
         if (portraitPostId === "r".repeat(26)) {
