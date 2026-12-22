@@ -49,7 +49,7 @@ export function ThreadFollowButton({
   host,
   locale,
   online,
-  lifetime,
+  account,
   unfollow,
   rootId,
 }: {
@@ -57,7 +57,7 @@ export function ThreadFollowButton({
   host: HTMLDivElement;
   locale: EntryLanguage;
   online: boolean;
-  lifetime: AbortSignal;
+  account: { lifetime?: AbortSignal };
   unfollow?: () => Promise<void>;
   rootId: string;
 }) {
@@ -84,7 +84,7 @@ export function ThreadFollowButton({
 
   const id = useId();
   const text = copy[locale];
-  const writes = threadSubscriptionWrites(lifetime);
+  const writes = threadSubscriptionWrites(account);
   const subscriptionWrite = useSyncExternalStore(writes.subscribe, () =>
     writes.state(rootId),
   );
@@ -154,7 +154,6 @@ export function ThreadFollowButton({
     await writes.run(rootId, async (checkFirst) => {
       if (check || checkFirst) await control.check();
       else await control.toggle();
-      if (control.getSnapshot().phase === "unknown") return "check";
     });
   }
 

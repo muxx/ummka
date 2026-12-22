@@ -538,8 +538,9 @@ export function ThreadPane(props: Props) {
         rootId,
         current,
         confirmFollowing,
+        () => threadSubscriptionWrites(connection).isUnfollowed(rootId),
       );
-      if (threadSubscriptionWrites(connection.lifetime).isUnfollowed(rootId))
+      if (threadSubscriptionWrites(connection).isUnfollowed(rootId))
         control.confirmMembership(rootId, false);
       return control;
     };
@@ -1827,7 +1828,7 @@ function ThreadContent({
             host={controlsHost}
             locale={locale}
             online={online}
-            lifetime={connection.lifetime}
+            account={connection}
             unfollow={
               reading && (() => reading.unfollow(reader.rootId, post.channelId))
             }

@@ -115,7 +115,7 @@ export function ThreadActions({
     },
   );
   const markAction = previewRead ? "unread" : model ? action : undefined;
-  const writes = threadSubscriptionWrites(account.lifetime);
+  const writes = threadSubscriptionWrites(account);
   const subscriptionWrite = useSyncExternalStore(writes.subscribe, () =>
     writes.state(rootId),
   );

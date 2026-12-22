@@ -25,6 +25,7 @@ export function openThreadFollowControl(
   rootId: string,
   reader: Reader,
   confirmed: (id: string, following: boolean) => void,
+  isUnfollowed?: () => boolean,
 ) {
   let state: State = { phase: "pending" };
   let observingPage = true;
@@ -82,7 +83,7 @@ export function openThreadFollowControl(
     }
     if (typeof page.root.isFollowing !== "boolean")
       throw new TypeError("Missing collapsed thread subscription.");
-    return page.root.isFollowing;
+    return page.root.isFollowing && !isUnfollowed?.();
   }
 
   async function execute(wanted?: boolean): Promise<void> {

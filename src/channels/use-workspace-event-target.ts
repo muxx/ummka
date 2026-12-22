@@ -208,7 +208,7 @@ export function useWorkspaceEventTarget({
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
         ) {
-          threadSubscriptionWrites(connection.lifetime).observe(
+          threadSubscriptionWrites(connection).observe(
             notice.threadId,
             notice.following,
           );

@@ -152,7 +152,7 @@ export function useWorkspaceThreadInbox(
       },
       teamId,
       connection.subscribeToChannelHistory,
-      threadSubscriptionWrites(connection.lifetime),
+      threadSubscriptionWrites(connection),
     );
     const stop = next.subscribe(() => {
       const request = preparing.current;
@@ -720,11 +720,11 @@ export function useWorkspaceThreadInbox(
   const confirmFollowing = useCallback(
     (id: string, following: boolean) => {
       if (following) {
-        threadSubscriptionWrites(connection.lifetime).confirmFollow(id);
+        threadSubscriptionWrites(connection).confirmFollow(id);
         void inbox?.confirmFollow();
       } else void inbox?.confirmUnfollow(id);
     },
-    [connection.lifetime, inbox],
+    [connection, inbox],
   );
   const active =
     inbox && visible && !paused && !accessDenied ? selection : null;

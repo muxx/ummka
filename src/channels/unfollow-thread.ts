@@ -26,7 +26,7 @@ export async function unfollowThread({
   report: ReportWorkspaceFeedback;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
-  const writes = threadSubscriptionWrites(account.lifetime);
+  const writes = threadSubscriptionWrites(account);
   const text = threadInboxCopy[locale];
   const retry = writes.retryUnfollow(rootId);
   if (retry) {
@@ -68,13 +68,13 @@ export async function unfollowThread({
         }
       }
       if (account.lifetime.aborted) return;
+      const verify =
+        check ||
+        !acknowledged ||
+        (observation() !== beforeWrite && observation().following === true);
       let following = false;
       try {
-        if (
-          check ||
-          !acknowledged ||
-          (observation() !== beforeWrite && observation().following === true)
-        ) {
+        if (verify) {
           let previous: ReturnType<typeof observation>;
           do {
             previous = observation();
@@ -106,10 +106,7 @@ export async function unfollowThread({
         notify(text.unfollowUnknown);
         return "check";
       }
-      if (
-        (!acknowledged && following) ||
-        (observation().following === true && !following)
-      ) {
+      if (verify && following) {
         notify(text.unfollowUnknown);
         return "check";
       }

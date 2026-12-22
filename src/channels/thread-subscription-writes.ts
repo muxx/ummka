@@ -9,12 +9,17 @@ type Confirmation = (
   following: boolean,
 ) => Promise<void> | undefined;
 
-function openSubscriptionWrites(lifetime: AbortSignal) {
+function openSubscriptionWrites(lifetime?: AbortSignal) {
   const writes = new Map<
     string,
-    { pending: boolean; observation: Observation; retry?: Operation }
+    {
+      pending: boolean;
+      checking: boolean;
+      observation: Observation;
+      retry?: Operation;
+    }
   >();
-  const unfollowed = new Set<string>();
+  const unfollowed = new Map<string, { observedMissing: boolean }>();
   const listeners = new Set<() => void>();
   const confirmations = new Set<Confirmation>();
   const publish = () => {
@@ -23,13 +28,14 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
   async function run(id: string, operation: Operation, retainRetry = false) {
     const previous = writes.get(id);
     if (
-      lifetime.aborted ||
+      lifetime?.aborted ||
       previous?.pending ||
       (previous?.retry && !retainRetry)
     )
       return;
     const state = {
       pending: true,
+      checking: !!previous?.retry,
       observation: previous?.observation ?? {},
       retry: retainRetry ? operation : undefined,
     };
@@ -39,8 +45,10 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
     try {
       result = await operation(!!previous, () => state.observation);
     } finally {
-      if (result === "check" && !lifetime.aborted) state.pending = false;
-      else writes.delete(id);
+      if (result === "check" && retainRetry && !lifetime?.aborted) {
+        state.pending = false;
+        state.checking = true;
+      } else writes.delete(id);
       publish();
     }
   }
@@ -58,6 +66,55 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
       const entry = writes.get(id);
       if (entry) entry.observation = { following };
       if (following) unfollowed.delete(id);
+    },
+    hiddenCheckState(visible: ReadonlySet<string>) {
+      const checks = [...writes].filter(
+        ([id, state]) => state.checking && !visible.has(id),
+      );
+      return checks.some(([, state]) => !state.pending)
+        ? "ready"
+        : checks.length
+          ? "pending"
+          : "none";
+    },
+    retryHiddenChecks(visible: ReadonlySet<string>) {
+      return Promise.all(
+        [...writes].flatMap(([id, state]) =>
+          state.checking && !state.pending && state.retry && !visible.has(id)
+            ? [run(id, state.retry, true)]
+            : [],
+        ),
+      );
+    },
+    startList() {
+      const receipts = new Map(unfollowed);
+      const previouslyMissing = new Set(
+        [...receipts]
+          .filter(([, receipt]) => receipt.observedMissing)
+          .map(([id]) => id),
+      );
+      const seen = new Set<string>();
+      return {
+        observe(id: string) {
+          seen.add(id);
+          const current = unfollowed.get(id);
+          if (
+            current &&
+            current === receipts.get(id) &&
+            previouslyMissing.has(id)
+          )
+            unfollowed.delete(id);
+        },
+        complete() {
+          for (const [id, receipt] of receipts) {
+            if (!seen.has(id) && unfollowed.get(id) === receipt)
+              receipt.observedMissing = true;
+          }
+        },
+      };
+    },
+    hasObservedRemoval(id: string) {
+      return unfollowed.get(id)?.observedMissing ?? true;
     },
     isUnfollowing: (id: string) => !!writes.get(id)?.retry,
     isUnfollowed: (id: string) => unfollowed.has(id),
@@ -77,9 +134,9 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
       };
     },
     async confirm(id: string, following: boolean) {
-      if (lifetime.aborted) return;
+      if (lifetime?.aborted) return;
       if (following) unfollowed.delete(id);
-      else unfollowed.add(id);
+      else unfollowed.set(id, { observedMissing: false });
       await Promise.all(
         [...confirmations].map((listener) => listener(id, following)),
       );
@@ -88,15 +145,16 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
 }
 
 const accounts = new WeakMap<
-  AbortSignal,
+  object,
   ReturnType<typeof openSubscriptionWrites>
 >();
 
-export function threadSubscriptionWrites(lifetime: AbortSignal) {
-  let writes = accounts.get(lifetime);
+export function threadSubscriptionWrites(account: { lifetime?: AbortSignal }) {
+  const key = account.lifetime ?? account;
+  let writes = accounts.get(key);
   if (!writes) {
-    writes = openSubscriptionWrites(lifetime);
-    accounts.set(lifetime, writes);
+    writes = openSubscriptionWrites(account.lifetime);
+    accounts.set(key, writes);
   }
   return writes;
 }

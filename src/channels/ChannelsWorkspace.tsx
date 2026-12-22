@@ -1217,7 +1217,7 @@ export function ChannelsWorkspace({
   const subscriptionInbox = inbox.model;
   useLayoutEffect(
     () =>
-      threadSubscriptionWrites(connection.lifetime).onConfirmation(
+      threadSubscriptionWrites(connection).onConfirmation(
         (rootId, following) => {
           eventThread.current?.following?.confirmMembership(rootId, following);
           return following
@@ -1225,7 +1225,7 @@ export function ChannelsWorkspace({
             : subscriptionInbox?.confirmUnfollow(rootId);
         },
       ),
-    [connection.lifetime, subscriptionInbox],
+    [connection, subscriptionInbox],
   );
   const { cancelPreparation } = inbox;
   const cancelCollectionOpen = collections.cancelPreparation;
