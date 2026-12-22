@@ -2819,13 +2819,39 @@ test("fractional reflows keep a linked reply at its original offset", async ({
   await settle("down");
   expect(row.getBoundingClientRect().top).toBe(120);
 });
-test("a forward page alone leaves one boundary above the linked reply", async () => {
+test.each(["down", undefined] as const)(
+  "a forward page alone leaves one boundary above the linked reply (continuation %s)",
+  async (more) => {
+    const { feed, row, settle } = await openLinkedReply({ more });
+    await settle("down");
+    const marker = within(feed).getByText("Loading messages…");
+    expect(
+      marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await settle("up");
+    expect(marker.isConnected).toBe(false);
+  },
+);
+
+test("a stalled forward request cannot hide committed earlier replies", async ({
+  onTestFinished,
+}) => {
   const { feed, row, settle } = await openLinkedReply({ more: "down" });
-  await settle("down");
-  const marker = within(feed).getByText("Loading messages…");
-  expect(
-    marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   await settle("up");
-  expect(marker.isConnected).toBe(false);
+  expect(within(feed).queryByText("Earlier reply")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+  const top = row.getBoundingClientRect().top;
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    feed.clientHeight,
+  );
+  await settle("down");
+  expect(row.getBoundingClientRect().top).toBe(top);
 });

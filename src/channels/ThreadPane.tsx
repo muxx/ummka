@@ -1394,6 +1394,12 @@ function ThreadContent({
     state.down.initial &&
     !state.down.retrying &&
     state.replies.at(-1)?.id === post.id;
+  useEffect(() => {
+    if (!holdOlder) return;
+    // Coalesce nearby page commits without waiting for a network timeout.
+    const timer = setTimeout(() => setShortOpening(undefined), 150);
+    return () => clearTimeout(timer);
+  }, [holdOlder]);
   const history = useMemo(
     () => (holdOlder ? state.replies.slice(-1) : [...state.replies].reverse()),
     [holdOlder, state.replies],
@@ -1649,7 +1655,6 @@ function ThreadContent({
           !!post.rootId &&
           state.up.status === "loading" &&
           state.up.initial &&
-          state.replies.length > 1 &&
           state.down.status !== "loading")
       }
       reader={reader}
