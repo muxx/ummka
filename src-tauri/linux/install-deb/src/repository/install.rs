@@ -102,6 +102,9 @@ fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
         &format!("Dir::Cache::archives={}", cache.display()),
     ]);
     no_redirects(&mut command, host);
+    if mode == "--print-uris" {
+        command.args(["-o", "Acquire::ForceHash=SHA256"]);
+    }
     if mode == "--no-download" {
         command.args(["-o", CHECK_ARCHIVE]);
     }
@@ -202,6 +205,33 @@ const CHECK_ARCHIVE: &str = concat!(
     r#"{ echo 'Ummka: unexpected DEB' >&2; exit 1; }"#,
 );
 
+// APT validates file: archives in place during --download-only. Copy them
+// with APT's expected SHA256 so the offline pass never needs the mirror.
+fn stage_local(plan: &str, cache: &Path) -> Result<(), Failure> {
+    for line in plan.lines().filter_map(|line| line.strip_prefix("'file:")) {
+        let (path, fields) = line.rsplit_once("' ").ok_or(Failure::Dependencies)?;
+        let mut fields = fields.split_whitespace();
+        let name = fields
+            .next()
+            .filter(|s| !s.contains('/') && s.ends_with(".deb"))
+            .ok_or(Failure::Dependencies)?;
+        let hash = fields
+            .nth(1)
+            .filter(|s| {
+                s.strip_prefix("SHA256:")
+                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()))
+            })
+            .ok_or(Failure::Dependencies)?;
+        let mut copy = system_command("/usr/lib/apt/apt-helper");
+        copy.arg("download-file")
+            .arg(format!("copy:{path}"))
+            .arg(cache.join(name))
+            .arg(hash);
+        run_apt(copy)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn update(
     input: impl BufRead,
     key: &str,
@@ -260,16 +290,17 @@ pub(crate) fn update(
         "#clear APT::Install-Recommends-Sections;\n",
     )?;
     let command = |mode| transaction(&host, cache, mode);
+    #[cfg(test)]
+    progress("planning");
     let plan = command("--print-uris").output()?;
     if !plan.status.success() {
         return Err(read_apt_errors(plan.stderr.as_slice())?);
     }
     let plan = String::from_utf8(plan.stdout).map_err(|_| Failure::InvalidPackage)?;
-    // APT's file: method can leave a dependency outside the transaction cache.
-    if plan
-        .lines()
-        .any(|line| line.starts_with("'file:") || line.starts_with("'cdrom:"))
-    {
+    if installed()? >= next {
+        return Ok(());
+    }
+    if plan.lines().any(|line| line.starts_with("'cdrom:")) {
         return Err(Failure::Dependencies);
     }
     let uri = format!("'{url}/pool/main/ummka_{next}_amd64.deb'");
@@ -279,15 +310,15 @@ pub(crate) fn update(
     {
         return Err(Failure::InvalidPackage);
     }
-    if installed()? >= next {
-        return Ok(());
-    }
     unchanged()?;
     progress("downloading");
     run_apt(command("--download-only"))?;
     if installed()? >= next {
         return Ok(());
     }
+    #[cfg(test)]
+    progress("staging");
+    stage_local(&plan, cache)?;
     let (_private, path) = protect(&package, cache, key)?;
     let archive = cache.join(format!("ummka_{next}_amd64.deb"));
     // Reuse the verified inode and the already acquired dependencies. Refuse a

@@ -482,7 +482,10 @@ mv /tmp/unavailable "$archive"
 mv /etc/apt/sources.list.d/zz-foreign.list /tmp/
 distro_file=/etc/apt/sources.list.d/distro.list
 update
-UMMKA_APT_PROBE=local probe
+UMMKA_APT_PROBE=external-plan probe
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
 mv "$distro_file" /tmp/
 UMMKA_APT_PROBE=missing-dependency probe
 mv /tmp/distro.list "$distro_file"
@@ -599,6 +602,19 @@ test "$(grep -c '^foreign/.*[.]deb$' /tmp/requests)" = 0
 test "$(grep '^apt/pool/.*[.]deb uid=' /tmp/requests | tail -n 1)" = "apt/pool/main/ummka_1.0.10_amd64.deb uid=$(id -u _apt)"
 test -z "$(dpkg --verify ummka)"
 echo 'Unprivileged check, external upgrade and scoped installation passed.'
+# Disconnect the signed local mirror after downloads but before dpkg.
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+sed -i 's|http://localhost:17829/distro|file:/srv/test/distro|' "$distro_file"
+update
+UMMKA_APT_PROBE=local-changed probe
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+test ! -f /usr/share/ummka-apt-dep/version
+cp /fixtures/distro/ummka-apt-dep-1.0.0.deb distro/
+UMMKA_APT_PROBE=local probe
+mv offline distro
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
 check apt

@@ -259,6 +259,28 @@ fn inside_offline_container() {
     }
     let run = || {
         update(request.as_bytes(), key.trim(), |stage| {
+            if stage == "planning" && mode == "external-plan" {
+                assert!(
+                    system_command("/usr/bin/dpkg")
+                        .args([
+                            "-i",
+                            "/srv/test/distro/ummka-apt-dep-1.0.0.deb",
+                            "/fixtures/second/apt/pool/main/ummka_1.0.10_amd64.deb",
+                        ])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            if stage == "staging" && mode == "local-changed" {
+                let dep = "/srv/test/distro/ummka-apt-dep-1.0.0.deb";
+                let mut bytes = fs::read(dep).unwrap();
+                bytes[0] ^= 1;
+                fs::write(dep, bytes).unwrap();
+            }
+            if stage == "installing" && mode == "local" {
+                fs::rename("/srv/test/distro", "/srv/test/offline").unwrap();
+            }
             if stage == "installing" && mode == "late-setup" {
                 replace_pin();
             }
@@ -273,7 +295,7 @@ fn inside_offline_container() {
             }
         })
     };
-    if mode == "redirect-deb" {
+    if matches!(mode.as_str(), "redirect-deb" | "local-changed") {
         assert!(run().is_err());
         return;
     }
@@ -283,10 +305,10 @@ fn inside_offline_container() {
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
-        "local" | "missing-dependency" | "broken" => Err(Failure::Dependencies),
+        "missing-dependency" | "broken" => Err(Failure::Dependencies),
         "changed" | "setup-changed" | "late-setup" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
-        "external" | "install" => Ok(()),
+        "local" | "external-plan" | "external" | "install" => Ok(()),
         _ => panic!("unexpected mode"),
     };
     assert_eq!(run(), expected);
