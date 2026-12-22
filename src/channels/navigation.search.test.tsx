@@ -1490,12 +1490,17 @@ test.each([
     expect(rootRow?.isConnected).toBe(true);
     expect(document.activeElement).toBe(next);
     fireEvent.click(next);
-    await waitFor(() =>
-      expect(bar.getByRole("status").textContent).toBe("2 of 2"),
-    );
-    await within(
+    const thread = within(
       await screen.findByRole("complementary", { name: "Thread" }),
-    ).findByText(reply.message);
+    );
+    const moved = within(thread.getByRole("group", { name: "«window»" }));
+    const previous = moved.getByRole("button", { name: "Previous result" });
+    await waitFor(() =>
+      expect(moved.getByRole("status").textContent).toBe("2 of 2"),
+    );
+    await thread.findByText(reply.message);
+    previous.focus();
+    expect(document.activeElement).toBe(previous);
     expect(account.readPostSearchPage).toHaveBeenCalledOnce();
     expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
       root.id,
