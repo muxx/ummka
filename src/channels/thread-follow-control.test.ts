@@ -180,40 +180,73 @@ test("a refused bell write reconciles a membership event without reporting write
   stop();
 });
 
-test("a failed read after a refusal keeps only the subscription check available", async () => {
+test.each(["membership", "reply"] as const)(
+  "a failed read after a refusal overlapping a %s keeps only the subscription check available",
+  async (event) => {
+    const account = setup();
+    account.readThreadPage.mockResolvedValueOnce(page(true));
+    await account.reader.open();
+    const confirmedInInbox = vi.fn();
+    const stop = subscribeThreadFollowing(account, confirmedInInbox);
+    const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+      unavailable: vi.fn(),
+    });
+    let refuse!: (error: Error) => void;
+    account.setThreadFollowing.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    account.readThreadPage.mockRejectedValueOnce(rejection(503));
+    const writing = event === "reply" ? account.control.toggle() : row.toggle();
+    if (event === "reply") account.control.acceptedReply();
+    else expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
+    refuse(rejection(400));
+    await writing;
+    expect(row.getSnapshot()).toEqual({
+      phase: "unknown",
+      wanted: false,
+      refused: true,
+    });
+    expect(account.control.getSnapshot()).toEqual(row.getSnapshot());
+    await row.toggle();
+    await row.check();
+    expect(row.getSnapshot()).toEqual({ value: false, phase: "ready" });
+    expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
+      rootId,
+      false,
+      undefined,
+    );
+    stop();
+  },
+);
+
+test("a header unread receipt checks membership before an overlapping list unfollow settles", async () => {
   const account = setup();
+  account.readThreadPage.mockResolvedValue(page(true));
+  await account.reader.open();
+  const headerAtSend = account.control.getSnapshot();
   const confirmedInInbox = vi.fn();
   const stop = subscribeThreadFollowing(account, confirmedInInbox);
   const row = openThreadFollowControl(account, teamId, channelId, rootId, {
     unavailable: vi.fn(),
   });
-  let refuse!: (error: Error) => void;
+  let release!: () => void;
   account.setThreadFollowing.mockImplementationOnce(
     () =>
-      new Promise((_resolve, reject) => {
-        refuse = reject;
+      new Promise((resolve) => {
+        release = resolve;
       }),
   );
-  account.readThreadPage.mockRejectedValueOnce(rejection(503));
   const writing = row.toggle();
-  expect(observeThreadFollowWrite(account, rootId, false)).toBe(true);
-  refuse(rejection(400));
+  account.control.confirmUnread(headerAtSend);
+  release();
   await writing;
-  expect(row.getSnapshot()).toEqual({
-    phase: "unknown",
-    wanted: false,
-    refused: true,
-  });
-  expect(account.control.getSnapshot()).toEqual(row.getSnapshot());
-  await row.toggle();
-  await row.check();
-  expect(row.getSnapshot()).toEqual({ value: false, phase: "ready" });
-  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
-  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
-    rootId,
-    false,
-    undefined,
-  );
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(row.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, false);
   stop();
 });
 

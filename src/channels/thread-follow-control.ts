@@ -237,13 +237,15 @@ export function openThreadFollowControl(
         if (failure?.kind === "refused") refused = true;
         if (signal.aborted) return;
         let issue = workspaceFailure(error, "network");
+        const verifyRefusal =
+          failure?.kind === "refused" && (observedWrite || readAfter);
         if (
           requested !== undefined &&
-          (issue === "forbidden" ||
-            (failure?.kind === "refused" && observedWrite))
+          (issue === "forbidden" || verifyRefusal)
         ) {
           try {
             // A refusal settles this write, but a membership event can reflect another client.
+            readAfter = false;
             publish({ value: state.value, phase: "checking", wanted });
             await verify((actual) => {
               if (failure?.kind === "refused") {
@@ -265,7 +267,7 @@ export function openThreadFollowControl(
           issue === "unauthorized"
         )
           source.unavailable(issue);
-        else if (failure?.kind === "refused" && !observedWrite) {
+        else if (failure?.kind === "refused" && !verifyRefusal) {
           reader?.rememberFollowing(state.value);
           publish({ value: state.value, phase: "refused", wanted });
         } else {
@@ -333,7 +335,8 @@ export function openThreadFollowControl(
       if (signal.aborted) return;
       // The unread receipt implies following at the time of the server write.
       // Another device may already have changed it before the receipt arrived.
-      if (running || atSend !== state) refresh();
+      if (observeThreadFollowWrite(account, rootId, true)) return;
+      if (atSend !== state) refresh();
       else applyMembership(true);
     },
     getSnapshot: () => operation.state ?? state,
