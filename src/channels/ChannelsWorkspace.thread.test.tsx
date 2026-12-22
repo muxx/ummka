@@ -1,4 +1,9 @@
-import { deferred, mount } from "./workspace-thread-mount.test-utils.tsx";
+import {
+  androidBack,
+  deferred,
+  handleEscape,
+  mount,
+} from "./workspace-thread-mount.test-utils.tsx";
 
 // Install the native mocks before importing Tauri.
 
@@ -1425,22 +1430,40 @@ test("a missing root keeps the reply editor closed and a later history limit ove
   ).toBe(false);
 });
 
-test("repeat activation shares the pending local thread read", async () => {
-  const account = mount(true);
-  const gate = deferred<void>();
-  const button = await screen.findByRole("button", {
-    name: /Open thread, 1 reply/,
-  });
-  account.readThreadWindow.mockImplementationOnce(async () => {
-    await gate.promise;
-    return { kind: "missing" };
-  });
-  fireEvent.click(button);
-  fireEvent.click(button);
-  expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
-  expect(account.readThreadWindow.mock.calls[0][1]?.signal?.aborted).toBe(
-    false,
-  );
-  await act(async () => gate.resolve());
-  await screen.findByRole("complementary", { name: "Thread" });
-});
+test.each([false, true])(
+  "repeat activation shares the pending local thread read (dismiss %s)",
+  async (dismiss) => {
+    const account = mount(true);
+    const gate = deferred<void>();
+    const button = await screen.findByRole("button", {
+      name: /Open thread, 1 reply/,
+    });
+    account.readThreadWindow.mockImplementationOnce(async () => {
+      await gate.promise;
+      return { kind: "missing" };
+    });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+    expect(account.readThreadWindow.mock.calls[0][1]?.signal?.aborted).toBe(
+      false,
+    );
+    if (dismiss) {
+      if (isMobile) {
+        expect(androidBack).toBeTypeOf("function");
+        act(() => androidBack?.());
+      } else handleEscape();
+      expect(account.readThreadWindow.mock.calls[0][1]?.signal?.aborted).toBe(
+        true,
+      );
+      await act(async () => gate.resolve());
+      expect(
+        screen.queryByRole("complementary", { name: "Thread" }),
+      ).toBeNull();
+      expect(button.isConnected).toBe(true);
+      return;
+    }
+    await act(async () => gate.resolve());
+    await screen.findByRole("complementary", { name: "Thread" });
+  },
+);

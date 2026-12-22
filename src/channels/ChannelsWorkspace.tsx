@@ -714,7 +714,6 @@ export function ChannelsWorkspace({
   } | null>(null);
   const closeRoute = useRef<object>(null);
   const selectedChannelId = selected?.id;
-  const [threadCommand, setThreadCommand] = useState(0);
   const [channelThread, setThread] = useState<{
     post: LocalPost;
     opening?: ThreadOpeningResult;
@@ -3180,7 +3179,8 @@ export function ChannelsWorkspace({
     team.id,
     chosen,
     paneId,
-    threadCommand,
+    // Retire gestures while the source stays visible during preparation.
+    inbox.pendingChannelRoot,
     selection?.post?.id,
     inbox.visible,
     position?.request.requestId,
@@ -3618,7 +3618,11 @@ export function ChannelsWorkspace({
       : null,
     collectionList:
       collections.view && !position ? () => collections.close() : null,
-    thread: activeThread || pendingReply ? closeThread : null,
+    thread: inbox.pendingChannelRoot
+      ? cancelPreparation
+      : activeThread || pendingReply
+        ? closeThread
+        : null,
     openDrawer:
       isAndroid &&
       compact &&
@@ -3945,12 +3949,7 @@ export function ChannelsWorkspace({
       setThread({ post, opening });
     };
     if (post.rootId) show();
-    else {
-      // Retire gestures that started on the source while its rows remain
-      // visible during local preparation.
-      setThreadCommand((previous) => previous + 1);
-      void inbox.prepareChannelThread(post, show);
-    }
+    else void inbox.prepareChannelThread(post, show);
   });
   if (openingDestination)
     return (
