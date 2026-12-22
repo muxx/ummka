@@ -222,12 +222,21 @@ fn stage_local(plan: &str, cache: &Path) -> Result<(), Failure> {
                     .is_some_and(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()))
             })
             .ok_or(Failure::Dependencies)?;
+        // APT may have already fetched this dependency from another mirror.
+        let archive = cache.join(name);
+        if archive.try_exists()? {
+            let digest = output(system_command("/usr/bin/sha256sum").arg(&archive))?;
+            if digest.split_whitespace().next() != hash.strip_prefix("SHA256:") {
+                return Err(Failure::InvalidSignature);
+            }
+            continue;
+        }
         let mut copy = system_command("/usr/lib/apt/apt-helper");
         copy.arg("download-file")
             .arg(format!("copy:{path}"))
-            .arg(cache.join(name))
+            .arg(archive)
             .arg(hash);
-        run_apt(copy)?;
+        run_apt(copy, None)?;
     }
     Ok(())
 }
@@ -294,7 +303,7 @@ pub(crate) fn update(
     progress("planning");
     let plan = command("--print-uris").output()?;
     if !plan.status.success() {
-        return Err(read_apt_errors(plan.stderr.as_slice())?);
+        return Err(read_apt_errors(plan.stderr.as_slice(), None)?);
     }
     let plan = String::from_utf8(plan.stdout).map_err(|_| Failure::InvalidPackage)?;
     if installed()? >= next {
@@ -312,7 +321,7 @@ pub(crate) fn update(
     }
     unchanged()?;
     progress("downloading");
-    run_apt(command("--download-only"))?;
+    run_apt(command("--download-only"), Some(uri.trim_matches('\'')))?;
     if installed()? >= next {
         return Ok(());
     }
@@ -323,14 +332,18 @@ pub(crate) fn update(
     let archive = cache.join(format!("ummka_{next}_amd64.deb"));
     // Reuse the verified inode and the already acquired dependencies. Refuse a
     // different archive or a second transfer even if the source order changed.
-    check_candidate(&cache.join("lists"), &url, &offered.version)?;
+    let candidate = check_candidate(&cache.join("lists"), &url, &offered.version);
+    if installed()? >= next {
+        return Ok(());
+    }
+    candidate?;
     let mut apply = command("--no-download");
     bind_setup(&mut apply, [SOURCE, KEY, PIN].map(Path::new))?;
     apply.env("UMMKA_DEB", &path).env("UMMKA_ARCHIVE", &archive);
     require_clean_dpkg()?;
     unchanged()?;
     progress("installing");
-    run_apt(apply)?;
+    run_apt(apply, None)?;
     progress("verifying");
     if installed().is_ok_and(|v| v >= next) {
         Ok(())
@@ -339,14 +352,15 @@ pub(crate) fn update(
     }
 }
 
-fn run_apt(mut command: Command) -> Result<(), Failure> {
+fn run_apt(mut command: Command, approved: Option<&str>) -> Result<(), Failure> {
     let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()?;
-    let reason = read_apt_errors(io::BufReader::new(
-        child.stderr.take().expect("piped stderr"),
-    ));
+    let reason = read_apt_errors(
+        io::BufReader::new(child.stderr.take().expect("piped stderr")),
+        approved,
+    );
     if child.wait()?.success() {
         Ok(())
     } else {
@@ -355,7 +369,7 @@ fn run_apt(mut command: Command) -> Result<(), Failure> {
 }
 
 // Drain stderr without printing URLs or package output.
-fn read_apt_errors(mut stderr: impl BufRead) -> io::Result<Failure> {
+fn read_apt_errors(mut stderr: impl BufRead, approved: Option<&str>) -> io::Result<Failure> {
     let mut line = Vec::new();
     let mut reason = Failure::Apt;
     loop {
@@ -366,7 +380,17 @@ fn read_apt_errors(mut stderr: impl BufRead) -> io::Result<Failure> {
         if !line.ends_with(b"\n") {
             stderr.skip_until(b'\n')?;
         }
-        let next = apt_reason(&String::from_utf8_lossy(&line));
+        let line = String::from_utf8_lossy(&line);
+        let mut next = apt_reason(&line);
+        if let (Some(uri), Some(fetch)) = (approved, line.strip_prefix("E: Failed to fetch "))
+            && fetch.split_whitespace().next() != Some(uri)
+            && !matches!(next, Failure::Space | Failure::InvalidSignature)
+        {
+            next = Failure::Dependencies;
+        }
+        if next == Failure::Dependencies && matches!(reason, Failure::Network | Failure::Missing) {
+            reason = next;
+        }
         // APT often ends with a generic summary of an earlier, specific error.
         if reason == Failure::Apt || matches!(next, Failure::Space | Failure::InvalidSignature) {
             reason = next;

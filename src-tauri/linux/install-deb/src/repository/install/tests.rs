@@ -63,10 +63,30 @@ fn the_dpkg_list_must_include_the_exact_protected_archive_path() {
         assert_eq!(result.status.success(), expected);
         if !expected {
             assert_eq!(
-                read_apt_errors(&result.stderr[..]).unwrap(),
+                read_apt_errors(&result.stderr[..], None).unwrap(),
                 Failure::InvalidPackage
             );
         }
+    }
+}
+
+#[test]
+fn distinguishes_dependency_and_package_downloads() {
+    let uri = "https://repo.example/ummka.deb";
+    for (status, reason) in [
+        ("404 Not Found", Failure::Missing),
+        ("503 Unavailable", Failure::Network),
+    ] {
+        let error = format!("E: Failed to fetch {uri}  {status}\n");
+        assert_eq!(
+            read_apt_errors(error.as_bytes(), Some(uri)).unwrap(),
+            reason
+        );
+        let both = format!("{error}E: Failed to fetch {uri}.dep  {status}\n");
+        assert_eq!(
+            read_apt_errors(both.as_bytes(), Some(uri)).unwrap(),
+            Failure::Dependencies
+        );
     }
 }
 
@@ -152,11 +172,11 @@ fn reads_the_specific_apt_error_after_verbose_output_and_before_the_summary() {
     let mut output = vec![b'x'; 100_000];
     output.extend_from_slice(b"\nE: Failed to fetch https://example.test/pkg  404  Not Found\nE: Unable to fetch some archives");
     assert_eq!(
-        read_apt_errors(output.as_slice()).unwrap(),
+        read_apt_errors(output.as_slice(), None).unwrap(),
         Failure::Missing
     );
     assert_eq!(
-        read_apt_errors(&b"E: dpkg was interrupted"[..]).unwrap(),
+        read_apt_errors(&b"E: dpkg was interrupted"[..], None).unwrap(),
         Failure::Interrupted
     );
 }
@@ -259,7 +279,10 @@ fn inside_offline_container() {
     }
     let run = || {
         update(request.as_bytes(), key.trim(), |stage| {
-            if stage == "planning" && mode == "external-plan" {
+            if matches!(
+                (stage, mode.as_str()),
+                ("planning", "external-plan") | ("staging", "external-stage")
+            ) {
                 assert!(
                     system_command("/usr/bin/dpkg")
                         .args([
@@ -305,10 +328,12 @@ fn inside_offline_container() {
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
-        "missing-dependency" | "broken" => Err(Failure::Dependencies),
+        "dep-404" | "missing-dependency" | "broken" => Err(Failure::Dependencies),
         "changed" | "setup-changed" | "late-setup" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
-        "local" | "external-plan" | "external" | "install" => Ok(()),
+        "alternate" | "external-stage" | "local" | "external-plan" | "external" | "install" => {
+            Ok(())
+        }
         _ => panic!("unexpected mode"),
     };
     assert_eq!(run(), expected);

@@ -602,6 +602,18 @@ test "$(grep -c '^foreign/.*[.]deb$' /tmp/requests)" = 0
 test "$(grep '^apt/pool/.*[.]deb uid=' /tmp/requests | tail -n 1)" = "apt/pool/main/ummka_1.0.10_amd64.deb uid=$(id -u _apt)"
 test -z "$(dpkg --verify ummka)"
 echo 'Unprivileged check, external upgrade and scoped installation passed.'
+# The solver sees the dependency but the configured mirror returns 404.
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+dep=ummka-apt-dep-1.0.0.deb
+mv "distro/$dep" /tmp/
+UMMKA_APT_PROBE=dep-404 probe
+mv "/tmp/$dep" distro/
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+
+# A direct upgrade can complete while the helper verifies downloads.
+UMMKA_APT_PROBE=external-stage probe
+test "$(cat /usr/share/ummka/version)" = 1.0.10
 # Disconnect the signed local mirror after downloads but before dpkg.
 dpkg --purge ummka ummka-apt-dep >/dev/null
 dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
@@ -615,6 +627,19 @@ UMMKA_APT_PROBE=local probe
 mv offline distro
 test "$(cat /usr/share/ummka/version)" = 1.0.10
 test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+# APT can fall back to another mirror for the same authenticated dependency.
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+cp -r distro alternate
+echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] copy:/srv/test/alternate ./' >/etc/apt/sources.list.d/zz-alternate.list
+update
+mv "distro/$dep" /tmp/
+apt-get --print-uris -y install --only-upgrade ummka:amd64 >/tmp/plan
+grep -Fq "file:/srv/test/distro/./$dep" /tmp/plan
+UMMKA_APT_PROBE=alternate probe
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+mv "/tmp/$dep" distro/
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
 check apt
