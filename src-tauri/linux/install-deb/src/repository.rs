@@ -3,6 +3,8 @@ use super::*;
 use semver::Version;
 use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
+pub(super) mod install;
+
 const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
 const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
 const PIN: &str = "/etc/apt/preferences.d/ummka.pref";
@@ -189,7 +191,12 @@ fn scoped(program: &str, lists: &Path, parts: &Path) -> Command {
     command
 }
 
-fn read_record(records: &str) -> Result<Offer, Failure> {
+struct Package {
+    offer: Offer,
+    signature: String,
+}
+
+fn read_record(records: &str) -> Result<Package, Failure> {
     let mut records = records
         .split("\n\n")
         .filter(|record| record.lines().any(|l| l.starts_with("Filename: ")));
@@ -218,24 +225,47 @@ fn read_record(records: &str) -> Result<Offer, Failure> {
     if signature.len() > 4096 {
         return Err(Failure::InvalidSignature);
     }
-    Offer::parse(&format!("{} {}", version, field("SHA256: ")?))
+    Ok(Package {
+        offer: Offer::parse(&format!("{} {}", version, field("SHA256: ")?))?,
+        signature: signature.into(),
+    })
 }
 
 pub(super) fn check() -> Result<Option<Offer>, Failure> {
-    installed()?;
-    let (url, host) = source()?;
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
-    let lists = private.path().join("lists");
-    let parts = private.path().join("sources");
+    let (url, host) = source()?;
+    let package = refresh(private.path(), &url, &host, |_| {})?;
+    Ok(package.map(|p| p.offer))
+}
+
+fn no_redirects(command: &mut Command, host: &str) {
+    // A redirect would leave the source named in ummka.pref.
+    for method in ["http", "https"] {
+        command.args([
+            "-o",
+            &format!("Acquire::{method}::{host}::AllowRedirect=false"),
+        ]);
+    }
+}
+
+fn refresh(
+    private: &Path,
+    url: &str,
+    host: &str,
+    _progress: impl Fn(&str),
+) -> Result<Option<Package>, Failure> {
+    installed()?;
+    let lists = private.join("lists");
+    let parts = private.join("sources");
     fs::create_dir(&lists)?;
     fs::create_dir(&parts)?;
     let lists = lists.as_path();
     let system = policy_lists(lists)?;
     // Clear system hooks and all minimum lifetimes, including per-label
     // overrides that would extend the publisher's signed Valid-Until.
-    let config = private.path().join("check.conf");
+    let config = private.join("check.conf");
     fs::write(
         &config,
         concat!(
@@ -247,13 +277,7 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         ),
     )?;
     let mut update = scoped("/usr/bin/apt-get", lists, &parts);
-    // A redirect would leave the source named in ummka.pref.
-    for method in ["http", "https"] {
-        update.args([
-            "-o",
-            &format!("Acquire::{method}::{host}::AllowRedirect=false"),
-        ]);
-    }
+    no_redirects(&mut update, host);
     let result = update
         .arg("-c")
         .arg(config)
@@ -286,15 +310,20 @@ pub(super) fn check() -> Result<Option<Offer>, Failure> {
         "show",
         "ummka:amd64",
     ]))?;
-    let offer = read_record(&records)?;
+    let package = read_record(&records)?;
+    let offer = &package.offer;
     let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
-    // A hold or an external upgrade may have arrived during the refresh.
+    #[cfg(test)]
+    _progress("policy");
+    // A hold or an external upgrade can arrive while APT builds the
+    // combined cache. An installed candidate has a different policy row.
+    let policy = check_policy(lists, &system, &prefix, url, &offer.version);
     if next <= installed()? {
         return Ok(None);
     }
 
-    check_policy(lists, &system, &prefix, &url, &offer.version)?;
-    Ok(Some(offer))
+    policy?;
+    Ok(Some(package))
 }
 
 fn readable(file: &Path) -> io::Result<()> {
@@ -595,8 +624,8 @@ fn check_lifetime(body: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-// Only apt-cache reads this combined view. Never run update with links to
-// system lists, or reuse an old Ummka index in another compression format.
+// Only read this combined view after linking the system lists. Never run
+// update here again or reuse an old Ummka index in another compression format.
 fn check_policy(
     lists: &Path,
     system: &Path,
@@ -661,6 +690,10 @@ fn check_policy(
         }
     }
 
+    check_candidate(lists, url, version)
+}
+
+fn check_candidate(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {
     // Priority 500 alone is also the default for an unrestricted archive.
     let archives = output(private_cache("/usr/bin/apt-cache", lists).arg("policy"))?;
     if !archives.lines().any(|line| {
@@ -726,7 +759,7 @@ mod tests {
             "Package: ummka\nVersion: 1.0.10\nArchitecture: amd64\nFilename: pool/main/ummka_1.0.10_amd64.deb\nSize: 1024\nSHA256: {}\nX-Ummka-Signature: test\n",
             "a".repeat(64)
         );
-        assert_eq!(read_record(&record).unwrap().version, "1.0.10");
+        assert_eq!(read_record(&record).unwrap().offer.version, "1.0.10");
         for invalid in [
             format!("{record}\n{record}"),
             format!("{record}Version: 1.0.11\n"),
