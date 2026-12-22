@@ -31,6 +31,8 @@ export function observeVisiblePerson(
   let status: Snapshot["status"] = "loading";
   let state: Snapshot = { status, value: null };
   let running = false;
+  const mayShowCached = () =>
+    !confirmation || confirmation.cachedThrough === authors.mentionGap();
 
   function publish(next = status) {
     status = next;
@@ -47,7 +49,9 @@ export function observeVisiblePerson(
     const settled =
       visible && (known === null || mismatch) ? "forbidden" : next;
     const value =
-      visible && settled !== "forbidden" && (!confirmation || next === "ready")
+      visible &&
+      settled !== "forbidden" &&
+      (mayShowCached() || next === "ready")
         ? (known ?? null)
         : null;
     if (state.status !== settled || state.value !== value) {
@@ -66,7 +70,7 @@ export function observeVisiblePerson(
     signal.addEventListener("abort", read.stop, { once: true });
     let stage: "storage" | "network" = "storage";
     try {
-      if (!confirmation && !authors.knows(id)) {
+      if (mayShowCached() && !authors.knows(id)) {
         publish("loading");
         const cached = await account.readSavedProfiles({
           ids: [id],

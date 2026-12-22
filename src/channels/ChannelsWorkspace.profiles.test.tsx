@@ -1773,6 +1773,31 @@ test.each([true, false])(
   },
 );
 
+test("an early pane-local omission preserves the name offline without making it actionable", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera North",
+  });
+  const account = mount(true, true, {
+    accountEvents: true,
+    directProfile: vera,
+    contents: { message: "Ask @vera." },
+  });
+  const reader = account.observeChannelEvents.mock.calls[0][4];
+  if (!reader) throw Error("Missing reader");
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera") ? [vera] : [],
+  );
+  await screen.findByRole("button", { name: "@Vera North" });
+  act(() => reader(false));
+  await act(async () => account.setOnline(false));
+  expect(screen.getByText("@Vera North")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+  await act(async () => account.setOnline(true));
+  await screen.findByRole("button", { name: "@Vera North" });
+});
+
 test("the card can confirm a punctuated name before the event reader starts", async () => {
   const vera = channelProfile({
     id: "v".repeat(26),
@@ -1802,109 +1827,123 @@ test("the card can confirm a punctuated name before the event reader starts", as
   expect(owners().get("vera.")?.omitted).toBe(false);
 });
 
-test("a second queue replacement keeps a plain mention pending until a new ID response", async () => {
-  const vera = channelProfile({
-    id: "v".repeat(26),
-    username: "vera",
-    firstName: "Vera North",
-  });
-  const account = mount(true, true, {
-    accountEvents: true,
-    directProfile: vera,
-    contents: { message: "Ask @vera!" },
-  });
-  const audience = account.observeChannelEvents.mock.calls[0][3];
-  if (!audience) throw Error("Missing audience");
-  const held = deferred<typeof vera>();
-  const latest = deferred<typeof vera>();
-  account.refreshVisiblePerson
-    .mockReturnValueOnce(held.promise)
-    .mockReturnValueOnce(latest.promise);
-  const source = await screen.findByRole("button", { name: "@Vera North" });
-  const gap = (policyGeneration: number) =>
-    act(() =>
-      audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+test.each([true, false])(
+  "a replacement queue keeps a plain mention pending until a new ID response (fresh at click %s)",
+  async (fresh) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: "Ask @vera!" },
+    });
+    const audience = account.observeChannelEvents.mock.calls[0][3];
+    if (!audience) throw Error("Missing audience");
+    const held = deferred<typeof vera>();
+    const latest = deferred<typeof vera>();
+    account.refreshVisiblePerson
+      .mockReturnValueOnce(held.promise)
+      .mockReturnValueOnce(latest.promise);
+    const source = await screen.findByRole("button", { name: "@Vera North" });
+    const gap = (policyGeneration: number) =>
+      act(() =>
+        audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+      );
+    if (!fresh) gap(1);
+    fireEvent.click(source);
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    await waitFor(() =>
+      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
     );
-  gap(1);
-  fireEvent.click(source);
-  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
-  await waitFor(() =>
-    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
-  );
-  gap(2);
-  await act(async () => held.resolve(vera));
-  expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
-  expect(card.queryByText("Vera North")).toBeNull();
-  expect(
-    card
-      .getByRole("button", { name: "Send message" })
-      .getAttribute("aria-disabled"),
-  ).toBe("true");
-  await act(async () => latest.resolve(vera));
-  await card.findByText("Vera North");
-  expect(
-    card
-      .getByRole("button", { name: "Send message" })
-      .hasAttribute("aria-disabled"),
-  ).toBe(false);
-});
+    gap(2);
+    expect(card.queryByText("Vera North")).toBeNull();
+    expect(
+      card
+        .getByRole("button", { name: "Send message" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    await act(async () => held.resolve(vera));
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+    expect(card.queryByText("Vera North")).toBeNull();
+    expect(
+      card
+        .getByRole("button", { name: "Send message" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    await act(async () => latest.resolve(vera));
+    await card.findByText("Vera North");
+    expect(
+      card
+        .getByRole("button", { name: "Send message" })
+        .hasAttribute("aria-disabled"),
+    ).toBe(false);
+  },
+);
 
-test("a new event queue crossing the exact read rechecks the longer spelling before enabling the card", async () => {
-  const vera = channelProfile({
-    id: "v".repeat(26),
-    username: "vera",
-    firstName: "Vera North",
-  });
-  const longer = channelProfile({
-    id: "p".repeat(26),
-    username: "vera.",
-    firstName: "New owner",
-  });
-  const account = mount(true, true, {
-    accountEvents: true,
-    directProfile: vera,
-    contents: { message: "Ask @vera." },
-  });
-  const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
-  if (!reader || !audience) throw Error("Missing observer");
-  act(() => reader(true));
-  const exact = deferred<typeof vera>();
-  const last = deferred<(typeof vera)[]>();
-  let checks = 0;
-  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
-    if (usernames.includes("vera")) return [vera];
-    if (usernames.includes("vera.") && ++checks === 2) return last.promise;
-    return [];
-  });
-  account.refreshVisiblePerson.mockReturnValue(exact.promise);
-  const source = await screen.findByRole("button", { name: "@Vera North" });
-  const gap = (policyGeneration: number) =>
-    act(() =>
-      audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+test.each([true, false])(
+  "a new queue crossing the ID read rechecks longer spellings (fresh at click %s)",
+  async (fresh) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const longer = channelProfile({
+      id: "p".repeat(26),
+      username: "vera.",
+      firstName: "New owner",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: "Ask @vera." },
+    });
+    const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
+    if (!reader || !audience) throw Error("Missing observer");
+    act(() => reader(true));
+    const exact = deferred<typeof vera>();
+    const last = deferred<(typeof vera)[]>();
+    let checks = 0;
+    const expected = fresh ? 1 : 2;
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
+      if (usernames.includes("vera")) return [vera];
+      if (usernames.includes("vera.") && ++checks === expected)
+        return last.promise;
+      return [];
+    });
+    account.refreshVisiblePerson.mockReturnValue(exact.promise);
+    const source = await screen.findByRole("button", { name: "@Vera North" });
+    const gap = (policyGeneration: number) =>
+      act(() =>
+        audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+      );
+    if (!fresh) gap(1);
+    fireEvent.click(source);
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    await waitFor(() =>
+      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
     );
-  gap(1);
-  fireEvent.click(source);
-  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
-  await waitFor(() =>
-    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
-  );
-  gap(2);
-  await act(async () => exact.resolve(vera));
-  expect(checks).toBe(2);
-  expect(card.queryByText("Vera North")).toBeNull();
-  expect(
-    card
-      .getByRole("button", { name: "Send message" })
-      .getAttribute("aria-disabled"),
-  ).toBe("true");
-  account.readSavedProfiles.mockResolvedValue({
-    profiles: { [vera.id]: vera, [longer.id]: longer },
-    usernames: { vera: vera.id, "vera.": longer.id },
-  });
-  await act(async () => last.resolve([longer]));
-  await card.findByText("Profile unavailable");
-  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
-});
+    gap(2);
+    await act(async () => exact.resolve(vera));
+    expect(checks).toBe(expected);
+    expect(card.queryByText("Vera North")).toBeNull();
+    expect(
+      card
+        .getByRole("button", { name: "Send message" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    account.readSavedProfiles.mockResolvedValue({
+      profiles: { [vera.id]: vera, [longer.id]: longer },
+      usernames: { vera: vera.id, "vera.": longer.id },
+    });
+    await act(async () => last.resolve([longer]));
+    await card.findByText("Profile unavailable");
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  },
+);
 
 test.each([true, false])(
   "opening after a gap verifies the username before showing any cached details (renamed %s)",

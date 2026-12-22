@@ -10,6 +10,7 @@ type Account = Pick<
 >;
 export type MentionConfirmation = {
   username: string;
+  cachedThrough?: number;
   checkLonger?: (signal: AbortSignal) => Promise<boolean>;
   stillCurrent?: () => boolean;
 };
@@ -54,30 +55,31 @@ export function mentionConfirmation(
   handle: string,
   username: string,
   id: string,
-): MentionConfirmation | undefined {
+): MentionConfirmation {
   const authors = authorsFor(account);
   const longer = requestedMentionNames([handle]).filter(
     (name) => name.length > username.length,
   );
   const needsCheck = (name: string) =>
     authors.needsMentionConfirmation(name, null);
-  if (
-    !longer.some(needsCheck) &&
-    !authors.needsMentionConfirmation(username, id)
-  )
-    return;
-  if (!longer.length) return { username };
+  const cachedThrough =
+    !longer.some(needsCheck) && !authors.needsMentionConfirmation(username, id)
+      ? authors.mentionGap()
+      : undefined;
+  if (!longer.length) return { username, cachedThrough };
   const owners = authors.selectMentionOwners(new Set(longer));
   // A signed negative result can authorize this visit before the live
   // reader starts. Other panes still need the account's shared evidence.
   const local = new Map<string, { order: number; ownership: bigint }>();
   const eligible = (name: string) =>
     !needsCheck(name) &&
-    (owners().get(name)?.omitted ||
+    (cachedThrough === authors.mentionGap() ||
+      owners().get(name)?.omitted ||
       authors.acceptsOmission(name, local.get(name)));
   const stillCurrent = () => longer.every(eligible);
   return {
     username,
+    cachedThrough,
     stillCurrent,
     async checkLonger(signal) {
       const due = longer.filter((name) => !eligible(name));

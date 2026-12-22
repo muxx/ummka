@@ -207,6 +207,7 @@ export function createWarmAuthorProfiles() {
   }
   function markMentionGap() {
     lastGap = ++observationOrder;
+    changed();
   }
   function acceptsOmission(name: string, omission: Binding["omission"]) {
     const binding = mentionOwners.get(name);

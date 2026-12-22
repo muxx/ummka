@@ -583,20 +583,25 @@ export function useWorkspaceProfiles(
             if (online && owner?.omitted && authors.freshMention(name))
               return true;
             const observation =
-              result?.cycle === cycle ? result.observed.get(name) : undefined;
+              result?.cycle.connection === connection
+                ? result.observed.get(name)
+                : undefined;
             const local = currentOmission(observation, owner);
-            if (local && result?.confirmed.has(name)) return true;
-            return (
-              (owner?.omitted ||
-                (local && observation?.mentionCycle === cycle)) &&
-              hasKnownMentionPrefix(
-                name,
-                (shorter) =>
-                  knownOwners.get(shorter)?.verified === true &&
-                  (Object.hasOwn(mentionUsernames, shorter) ||
-                    savedMentions.has(shorter)),
-              )
-            );
+            if (local && result?.cycle === cycle && result.confirmed.has(name))
+              return true;
+            // A pane-local punctuation decision can outlive the online cycle
+            // for a known label. It cannot authorize a group in the next cycle.
+            if (!owner?.omitted && !(local && observation?.mentionCycle))
+              return false;
+            return hasKnownMentionPrefix(name, (shorter) => {
+              const id =
+                mentionUsernames[shorter] ?? savedMentions.get(shorter)?.id;
+              if (!id) return false;
+              return (
+                knownOwners.get(shorter)?.verified === true ||
+                (!online && result?.observed.get(shorter)?.matchedId === id)
+              );
+            });
           }),
         )
       : undefined;
