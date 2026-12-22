@@ -210,6 +210,7 @@ export function useWorkspaceEventTarget({
         ) {
           threadSubscriptionWrites(connection.lifetime).observe(
             notice.threadId,
+            notice.following,
           );
           eventThread.current?.following?.confirmMembership(
             notice.threadId,

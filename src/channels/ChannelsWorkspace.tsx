@@ -226,6 +226,7 @@ import {
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
+import { unfollowThread } from "./unfollow-thread.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
@@ -1203,6 +1204,16 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
+  const unfollow = (rootId: string, channelId: string) =>
+    unfollowThread({
+      account: connection,
+      teamId: team.id,
+      rootId,
+      channelId,
+      locale: language,
+      report: reportFeedback,
+      sessionIssue,
+    });
   const subscriptionInbox = inbox.model;
   useLayoutEffect(
     () =>
@@ -4961,6 +4972,7 @@ export function ChannelsWorkspace({
                     reading={{
                       compact,
                       status: setThreadActionStatus,
+                      unfollow,
                       account: workspace.threadReads,
                       inbox: inbox.model,
                       initial: selectionRow,
@@ -5066,16 +5078,7 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
-                unfollow: {
-                  write: (rootId) =>
-                    connection.setThreadFollowing(
-                      team.id,
-                      { id: rootId, rootId: null },
-                      false,
-                      connection.lifetime,
-                    ),
-                  report: reportFeedback,
-                },
+                unfollow,
                 report: (message, options) =>
                   reportFeedback(message, {
                     ...options,

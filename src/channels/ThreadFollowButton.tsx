@@ -50,6 +50,7 @@ export function ThreadFollowButton({
   locale,
   online,
   lifetime,
+  unfollow,
   rootId,
 }: {
   control: ReturnType<typeof openThreadFollowControl>;
@@ -57,6 +58,7 @@ export function ThreadFollowButton({
   locale: EntryLanguage;
   online: boolean;
   lifetime: AbortSignal;
+  unfollow?: () => Promise<void>;
   rootId: string;
 }) {
   const state = useSyncExternalStore(control.subscribe, control.getSnapshot);
@@ -143,6 +145,10 @@ export function ThreadFollowButton({
     const retry = writes.retryUnfollow(rootId);
     if (retry) {
       await retry;
+      return;
+    }
+    if (!check && value && unfollow) {
+      await unfollow();
       return;
     }
     await writes.run(rootId, async (checkFirst) => {

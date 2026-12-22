@@ -1,6 +1,8 @@
+type Observation = { following?: boolean };
+
 type Operation = (
   check: boolean,
-  revision: () => number,
+  observation: () => Observation,
 ) => Promise<"check" | undefined>;
 type Confirmation = (
   id: string,
@@ -10,8 +12,9 @@ type Confirmation = (
 function openSubscriptionWrites(lifetime: AbortSignal) {
   const writes = new Map<
     string,
-    { pending: boolean; revision: number; retry?: Operation }
+    { pending: boolean; observation: Observation; retry?: Operation }
   >();
+  const unfollowed = new Set<string>();
   const listeners = new Set<() => void>();
   const confirmations = new Set<Confirmation>();
   const publish = () => {
@@ -27,14 +30,14 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
       return;
     const state = {
       pending: true,
-      revision: previous?.revision ?? 0,
+      observation: previous?.observation ?? {},
       retry: retainRetry ? operation : undefined,
     };
     writes.set(id, state);
     publish();
     let result: "check" | undefined;
     try {
-      result = await operation(!!previous, () => state.revision);
+      result = await operation(!!previous, () => state.observation);
     } finally {
       if (result === "check" && !lifetime.aborted) state.pending = false;
       else writes.delete(id);
@@ -51,9 +54,15 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
       const state = writes.get(id);
       return state?.pending ? "pending" : state ? "check" : "ready";
     },
-    observe(id: string) {
+    observe(id: string, following: boolean) {
       const entry = writes.get(id);
-      if (entry) entry.revision++;
+      if (entry) entry.observation = { following };
+      if (following) unfollowed.delete(id);
+    },
+    isUnfollowing: (id: string) => !!writes.get(id)?.retry,
+    isUnfollowed: (id: string) => unfollowed.has(id),
+    confirmFollow(id: string) {
+      unfollowed.delete(id);
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -69,6 +78,8 @@ function openSubscriptionWrites(lifetime: AbortSignal) {
     },
     async confirm(id: string, following: boolean) {
       if (lifetime.aborted) return;
+      if (following) unfollowed.delete(id);
+      else unfollowed.add(id);
       await Promise.all(
         [...confirmations].map((listener) => listener(id, following)),
       );

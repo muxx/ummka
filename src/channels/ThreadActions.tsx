@@ -12,7 +12,6 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { LinkIcon } from "../controls/LinkIcon.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { mutationFailure } from "../mattermost/mutation-error.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
 import type {
@@ -49,10 +48,10 @@ export type ThreadReadCommands = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
-export type ThreadUnfollowCommands = {
-  write: (rootId: string) => Promise<void>;
-  report: ReportWorkspaceFeedback;
-};
+export type ThreadUnfollowCommands = (
+  rootId: string,
+  channelId: string,
+) => Promise<void>;
 
 type Placement =
   | { placement: "header"; status: (text: string) => void; unfollow?: never }
@@ -246,86 +245,7 @@ export function ThreadActions({
       report(text.unfollowOffline);
       return;
     }
-    const retry = writes.retryUnfollow(rootId);
-    if (retry) {
-      await retry;
-      return;
-    }
-    let acknowledged = false;
-    const notify = (message: string, tone: "error" | "success" = "error") =>
-      unfollow.report(message, { scope: "account", tone });
-
-    await writes.run(
-      rootId,
-      async (check, revision) => {
-        const beforeWrite = revision();
-        if (!check) {
-          try {
-            await unfollow.write(rootId);
-            acknowledged = true;
-          } catch (error) {
-            if (account.lifetime.aborted) return;
-            const mutation = await mutationFailure(error).catch(
-              () => undefined,
-            );
-            if (account.lifetime.aborted) return;
-            const failure = workspaceFailure(error, "network");
-            if (failure === "unauthorized" || failure === "session") {
-              sessionIssue(failure);
-              notify(text.unfollowFailed);
-              return;
-            }
-            if (mutation?.kind === "refused") {
-              notify(text.unfollowFailed);
-              return;
-            }
-          }
-        }
-        if (account.lifetime.aborted) return;
-        let following = false;
-        try {
-          if (check || !acknowledged || revision() !== beforeWrite) {
-            let previous: number;
-            do {
-              previous = revision();
-              const page = await account.readThreadPage(
-                {
-                  channelId,
-                  rootId,
-                  collapsedThreads: true,
-                  direction: "down",
-                  perPage: 1,
-                },
-                account.lifetime,
-              );
-              if (account.lifetime.aborted) return;
-              if (page.kind === "inaccessible") {
-                notify(text.limited);
-                return "check";
-              }
-              if (typeof page.root.isFollowing !== "boolean")
-                throw new TypeError("Missing collapsed thread subscription.");
-              following = page.root.isFollowing;
-            } while (revision() !== previous);
-          }
-        } catch (error) {
-          if (account.lifetime.aborted) return;
-          const failure = workspaceFailure(error, "network");
-          if (failure === "unauthorized" || failure === "session")
-            sessionIssue(failure);
-          notify(text.unfollowUnknown);
-          return "check";
-        }
-        if (following && !acknowledged) {
-          notify(text.unfollowUnknown);
-          return "check";
-        }
-        const refreshed = writes.confirm(rootId, following);
-        if (!following) notify(text.unfollowed, "success");
-        await refreshed;
-      },
-      true,
-    );
+    await unfollow(rootId, channelId);
   }
   async function run() {
     if (

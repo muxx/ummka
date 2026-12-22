@@ -15,6 +15,7 @@ import type {
   LocalPost,
 } from "../mattermost/local-history.ts";
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
+import type { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type ReadPreview = { id: string; through: number; verifiedEnd?: true };
@@ -208,6 +209,7 @@ export function openThreadInbox(
   subscribeToHistory?: ReturnType<
     typeof createChannelHistoryChanges
   >["subscribe"],
+  subscriptions?: ReturnType<typeof threadSubscriptionWrites>,
 ) {
   let tab: ThreadInboxTab = "followed";
   let closed = false;
@@ -906,6 +908,7 @@ export function openThreadInbox(
               if (signal.aborted) return;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
+                if (subscriptions?.isUnfollowed(row.id)) continue;
                 observed.set(row.id, row);
                 observeMembership(row, order);
                 acceptPreview(row, order, refreshing);
@@ -937,9 +940,9 @@ export function openThreadInbox(
           const ids = new Set(previous.map((row) => row.id));
           // A point read can settle between receiving the page and publishing
           // its rows. Pagination above always uses the original server page.
-          const items = Array.from(observed.values(), (row) =>
-            withMembership(row, memberships.get(row.id)?.mark),
-          );
+          const items = [...observed.values()]
+            .filter((row) => !subscriptions?.isUnfollowed(row.id))
+            .map((row) => withMembership(row, memberships.get(row.id)?.mark));
           for (const row of items)
             if (previewReads.some(({ id }) => id === row.id))
               observedDuringPreview.set(row.id, row);
@@ -968,6 +971,19 @@ export function openThreadInbox(
                 retainedRead ??= { id };
               }
             }
+          }
+          if (!before && subscriptions) {
+            const present = new Set(rows.map(({ id }) => id));
+            previous.forEach((row, index) => {
+              if (
+                !present.has(row.id) &&
+                !deniedRoots.has(row.id) &&
+                !removedRoots.has(row.id) &&
+                !subscriptions.isUnfollowed(row.id) &&
+                subscriptions.isUnfollowing(row.id)
+              )
+                rows.splice(index, 0, row);
+            });
           }
           requestedEarlier.delete(filter);
           cursors[filter] = nextCursors;
@@ -1561,6 +1577,9 @@ export function openThreadInbox(
     },
     confirmUnfollow(id: string) {
       if (retainedRead?.id === id) retainedRead = null;
+      memberships.delete(id);
+      observedDuringPreview.delete(id);
+      confirmedCoverage.delete(id);
       return afterConfirmation((row) => (row.id === id ? null : row));
     },
     confirmFollow() {
