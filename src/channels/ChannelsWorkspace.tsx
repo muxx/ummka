@@ -714,6 +714,7 @@ export function ChannelsWorkspace({
   } | null>(null);
   const closeRoute = useRef<object>(null);
   const selectedChannelId = selected?.id;
+  const [threadCommand, setThreadCommand] = useState(0);
   const [channelThread, setThread] = useState<{
     post: LocalPost;
     opening?: ThreadOpeningResult;
@@ -3179,6 +3180,7 @@ export function ChannelsWorkspace({
     team.id,
     chosen,
     paneId,
+    threadCommand,
     selection?.post?.id,
     inbox.visible,
     position?.request.requestId,
@@ -3942,7 +3944,12 @@ export function ChannelsWorkspace({
       setThread({ post, opening });
     };
     if (post.rootId) show();
-    else void inbox.prepareChannelThread(post, show);
+    else {
+      // Retire gestures that started on the source while its rows remain
+      // visible during local preparation.
+      setThreadCommand((previous) => previous + 1);
+      void inbox.prepareChannelThread(post, show);
+    }
   });
   if (openingDestination)
     return (
@@ -3976,7 +3983,9 @@ export function ChannelsWorkspace({
           )
         ) {
           cancelCollectionOpen();
-          if (!inbox.visible) inbox.cancelPreparation();
+          // Opening the menu already claimed its source. A second activation
+          // of its dismissed action must not abort the first activation.
+          if (!inbox.visible && !actions.anchor) inbox.cancelPreparation();
         }
       }}
     >
