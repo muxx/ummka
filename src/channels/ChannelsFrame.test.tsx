@@ -274,13 +274,18 @@ test("anchors reopened results within a standalone reading pane", () => {
       />,
     );
     const overlay = view.getByText("Search results");
+    expect(view.getByText("Mentions").hasAttribute("data-behind-search")).toBe(
+      true,
+    );
     expect(overlay.style.width).toBe("420px");
     expect(overlay.style.height).toBe("794px");
     expect(overlay.style.left).toBe("760px");
     view.rerender(
       <ChannelsFrame {...frame()} standalonePanel sidePanel={base} />,
     );
-    expect(view.getByText("Mentions")).toBeTruthy();
+    expect(view.getByText("Mentions").hasAttribute("data-behind-search")).toBe(
+      false,
+    );
   } finally {
     bounds.mockRestore();
   }

@@ -7,8 +7,9 @@ import {
 } from "./appearance/android-system-bars";
 import { observeKeyboardNavigation } from "./appearance/keyboard-navigation";
 import { windowAppearance } from "./appearance/window";
-import { isAndroid, isDesktop } from "./build-platform";
+import { isAndroid, isDesktop, targetPlatform } from "./build-platform";
 import { copyPublishedMentions } from "./channels/published-mention-copy";
+import { observeOverlayScrollbars } from "./controls/overlay-scrollbars";
 import { observeTextTooltips } from "./controls/text-tooltip";
 import { startZoom } from "./desktop/zoom";
 import { installAbortSignalMethods } from "./device/abort-signal";
@@ -23,6 +24,8 @@ if (!container) throw new Error("React mount element is missing");
 const language = entryLanguage(window.navigator.languages);
 document.documentElement.lang = language;
 const stopKeyboardNavigation = observeKeyboardNavigation(window);
+const stopScrollbars =
+  targetPlatform === "linux" ? observeOverlayScrollbars() : undefined;
 const stopTooltips = observeTextTooltips(window);
 const stopSystemBars = isAndroid
   ? windowAppearance.subscribe(syncAndroidSystemBars)
@@ -33,6 +36,7 @@ import.meta.hot?.dispose(() => {
   navigation.abort();
   stopKeyboardNavigation();
   stopTooltips();
+  stopScrollbars?.();
   stopSystemBars?.();
   document.removeEventListener("copy", copyPublishedMentions);
 });

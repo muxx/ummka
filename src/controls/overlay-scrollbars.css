@@ -1,0 +1,24 @@
+/* Only suppress the thumb. Overflow, offsets and wheel handling stay native. */
+:root[data-overlay-scrollbars]:has(dialog[data-front-dialog])
+  body
+  :not([data-front-dialog], [data-front-dialog] *),
+:root[data-overlay-scrollbars]:has(.text-tooltip:not([hidden]))
+  body
+  :not(.text-tooltip__content),
+:root[data-overlay-scrollbars]
+  :is([data-behind-search], [data-behind-search] *):not(
+    dialog,
+    dialog *,
+    .draft-wrap,
+    .draft-wrap *
+  ),
+:root[data-overlay-scrollbars]
+  :is(.channels-conversation, .channels-thread):has(.draft-command-popup)
+  .timeline-scroll,
+:root[data-overlay-scrollbars]:has(.selection-reply:not([hidden]))
+  .timeline-scroll,
+:root[data-overlay-scrollbars]:has(.sidebar-drag-ghost)
+  .channels-sidebar
+  > .channels-pane-body {
+  scrollbar-width: none;
+}
