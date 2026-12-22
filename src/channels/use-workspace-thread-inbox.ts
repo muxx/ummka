@@ -149,6 +149,20 @@ export function useWorkspaceThreadInbox(
           checkOnline();
           return connection.readFollowedThreadTotals(team, signal);
         },
+        async readFollowing(rootId, channelId, signal) {
+          checkOnline();
+          const page = await connection.readThreadPage(
+            {
+              rootId,
+              channelId,
+              collapsedThreads: true,
+              direction: "down",
+              perPage: 1,
+            },
+            signal,
+          );
+          if (page.kind === "page") return page.root.isFollowing;
+        },
       },
       teamId,
       connection.subscribeToChannelHistory,

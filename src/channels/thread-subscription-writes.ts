@@ -9,6 +9,14 @@ type Removal = {
   observedMissing: boolean;
   sawUnfollow: boolean;
   laterFollow: boolean;
+  observation: number;
+};
+
+type UnreadTotals = { totalUnreadThreads: number; totalUnreadMentions: number };
+type TotalsProjection = {
+  before: UnreadTotals;
+  removals: Map<string, number>;
+  retried: boolean;
 };
 
 type Operation = (
@@ -18,6 +26,7 @@ type Operation = (
 type Confirmation = (
   id: string,
   following: boolean,
+  source: "command" | "list",
 ) => Promise<void> | undefined;
 
 function openSubscriptionWrites(lifetime?: AbortSignal) {
@@ -31,11 +40,23 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
     }
   >();
   const unfollowed = new Map<string, Removal>();
+  const teamTotals = new Map<string, TotalsProjection>();
   const listeners = new Set<() => void>();
   const confirmations = new Set<Confirmation>();
   const publish = () => {
     for (const listener of listeners) listener();
   };
+  function restore(id: string) {
+    unfollowed.delete(id);
+    for (const [teamId, projection] of teamTotals) {
+      if (projection.removals.delete(id) && !projection.removals.size)
+        teamTotals.delete(teamId);
+    }
+  }
+  function restoreFromList(id: string) {
+    restore(id);
+    for (const listener of confirmations) void listener(id, true, "list");
+  }
   async function run(id: string, operation: Operation, retainRetry = false) {
     const previous = writes.get(id);
     if (
@@ -85,6 +106,7 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
       }
       const removal = unfollowed.get(id);
       if (!removal) return true;
+      removal.observation++;
       if (!following) removal.sawUnfollow = true;
       removal.laterFollow = following && removal.sawUnfollow;
       // The WebSocket event alone has no version to compare with the DELETE.
@@ -128,7 +150,25 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
           oldest = Math.min(oldest, lastReplyAt);
           const current = unfollowed.get(id);
           if (current && current === receipts.get(id) && restorable.has(id))
-            unfollowed.delete(id);
+            restoreFromList(id);
+        },
+        async verify(
+          id: string,
+          read: () => Promise<boolean | undefined>,
+          signal: AbortSignal,
+        ) {
+          const receipt = receipts.get(id);
+          if (!receipt || receipt !== unfollowed.get(id)) return;
+          const observation = receipt.observation;
+          const following = await read().catch(() => undefined);
+          if (
+            !signal.aborted &&
+            receipt === unfollowed.get(id) &&
+            observation === receipt.observation
+          ) {
+            if (following) restoreFromList(id);
+            else if (following === false) receipt.observedMissing = true;
+          }
         },
         complete(hasContinuation: boolean) {
           for (const [id, receipt] of receipts) {
@@ -152,13 +192,44 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
       const receipt = unfollowed.get(id);
       if (!following || !receipt) return following;
       if (!receipt.laterFollow && !receipt.observedMissing) return false;
-      unfollowed.delete(id);
+      restore(id);
       return true;
     },
     isUnfollowing: (id: string) => !!writes.get(id)?.retry,
     isUnfollowed: (id: string) => unfollowed.has(id),
-    confirmFollow(id: string) {
-      unfollowed.delete(id);
+    confirmFollow: restore,
+    teamTotals(teamId: string) {
+      return teamTotals.get(teamId);
+    },
+    rememberUnread(
+      teamId: string,
+      id: string,
+      before: UnreadTotals,
+      mentions: number,
+    ) {
+      const projection = teamTotals.get(teamId) ?? {
+        before,
+        removals: new Map<string, number>(),
+        retried: false,
+      };
+      if (projection.removals.has(id)) return;
+      projection.removals.set(id, mentions);
+      projection.retried = false;
+      teamTotals.set(teamId, projection);
+    },
+    reconcileTotals(
+      teamId: string,
+      projection: TotalsProjection,
+      value: UnreadTotals,
+    ) {
+      if (projection !== teamTotals.get(teamId)) return false;
+      if (
+        value.totalUnreadThreads === projection.before.totalUnreadThreads &&
+        value.totalUnreadMentions === projection.before.totalUnreadMentions
+      )
+        return true;
+      teamTotals.delete(teamId);
+      return false;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -174,16 +245,19 @@ function openSubscriptionWrites(lifetime?: AbortSignal) {
     },
     async confirm(id: string, following: boolean, teamId: string) {
       if (lifetime?.aborted) return;
-      if (following) unfollowed.delete(id);
+      if (following) restore(id);
       else
         unfollowed.set(id, {
           teamId,
           observedMissing: false,
           sawUnfollow: writes.get(id)?.observation.sawUnfollow ?? false,
           laterFollow: false,
+          observation: 0,
         });
       await Promise.all(
-        [...confirmations].map((listener) => listener(id, following)),
+        [...confirmations].map((listener) =>
+          listener(id, following, "command"),
+        ),
       );
     },
   };

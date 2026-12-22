@@ -1218,8 +1218,9 @@ export function ChannelsWorkspace({
   useLayoutEffect(
     () =>
       threadSubscriptionWrites(connection).onConfirmation(
-        (rootId, following) => {
+        (rootId, following, source) => {
           eventThread.current?.following?.confirmMembership(rootId, following);
+          if (source === "list") return undefined;
           return following
             ? subscriptionInbox?.refreshReadState()
             : subscriptionInbox?.confirmUnfollow(rootId);
