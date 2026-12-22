@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -3524,9 +3525,17 @@ test.each(["delivered", "pending", "none"] as const)(
   },
 );
 
-test.each(["linked", "overlay", "pending"])(
-  "a channel permalink respects movement across a live append (%s)",
-  async (mode) => {
+test.each([
+  ["linked", 1, 308],
+  ["overlay", 2, 358],
+  ["pending", 2, 358],
+  // Once released, the regular Android follow distance is 60 physical px.
+  ["overlay", 1, isAndroid ? 8 : 358],
+  ["pending", 1, isAndroid ? 8 : 358],
+] as const)(
+  "a channel permalink respects movement across a live append (%s, density %i)",
+  async (mode, density, expected) => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(density);
     const linked = post("linked", 2);
     const older = post("older", 1);
     const address = { requestId: 1, anchorId: linked.id };
@@ -3577,6 +3586,6 @@ test.each(["linked", "overlay", "pending"])(
         address={address}
       />,
     );
-    expect(row.getBoundingClientRect().top).toBe(mode === "linked" ? 308 : 358);
+    expect(row.getBoundingClientRect().top).toBe(expected);
   },
 );
