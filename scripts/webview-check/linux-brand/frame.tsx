@@ -17,6 +17,7 @@ async function check() {
       window.addEventListener("load", () => ready(), { once: true }),
     );
   }
+  if (window.innerWidth <= 740) return checkSearchScrollbars(true);
   const host = document.getElementById("root");
   if (!host) throw Error("Missing Channels mount");
   const root = createRoot(host);
@@ -56,7 +57,7 @@ async function check() {
   );
   checkScrollbarColors(host);
   await checkOverlayScrollbars();
-  await checkSearchScrollbars();
+  await checkSearchScrollbars(false);
   const nested = host.querySelector(
     ".channel-field-text .post-loose-list > li > ul",
   );

@@ -3,9 +3,7 @@
   body
   :not([data-front-dialog], [data-front-dialog] *),
 :root[data-overlay-scrollbars] [data-behind-tooltip],
-:root[data-overlay-scrollbars]
-  [inert]
-  :is(.draft-wrap, .draft-wrap *):not(dialog, dialog *),
+:root[data-overlay-scrollbars] :is([inert], [inert] *):not(dialog, dialog *),
 :root[data-overlay-scrollbars]
   :is([data-behind-search], [data-behind-search] *):not(
     dialog,
