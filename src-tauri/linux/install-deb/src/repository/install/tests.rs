@@ -320,6 +320,17 @@ fn inside_offline_container() {
                         .success()
                 );
             }
+            if stage == "downloading" && mode == "external-dependency" {
+                let dep = "/srv/test/distro/ummka-apt-dep-1.0.0.deb";
+                assert!(
+                    system_command("/usr/bin/dpkg")
+                        .args(["-i", dep])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                fs::rename(dep, "/tmp/installed-dependency.deb").unwrap();
+            }
             if stage == "staging" && mode == "local-changed" {
                 let dep = "/srv/test/distro/ummka-apt-dep-1.0.0.deb";
                 let mut bytes = fs::read(dep).unwrap();
@@ -358,8 +369,14 @@ fn inside_offline_container() {
         "busy" | "archive-busy" => Err(Failure::Busy),
         "changed" | "setup-changed" | "late-setup" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
-        "external-policy" | "alternate" | "external-stage" | "local" | "external-plan"
-        | "external" | "install" => Ok(()),
+        "external-dependency"
+        | "external-policy"
+        | "alternate"
+        | "external-stage"
+        | "local"
+        | "external-plan"
+        | "external"
+        | "install" => Ok(()),
         _ => panic!("unexpected mode"),
     };
     assert_eq!(run(), expected);

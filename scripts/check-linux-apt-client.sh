@@ -22,6 +22,7 @@ perl -Mstrict -MIO::Socket::INET -e '
         while (<$client>) {last if /^\r?\n$/}
         my ($name)=$req =~ m{^GET /((?:apt|extra|foreign|distro)/[a-zA-Z0-9._/-]+) HTTP/};
         if (!$name || $name =~ /\.\./ || !-f $name) {
+            print "missing $name\n" if $name && $name =~ /[.]deb$/;
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
             next;
         }
@@ -612,6 +613,19 @@ mv "distro/$dep" /tmp/
 UMMKA_APT_PROBE=dep-404 probe
 mv "/tmp/$dep" distro/
 test "$(cat /usr/share/ummka/version)" = 1.0.9
+
+# A direct dpkg install satisfies the dependency after the first URI plan.
+before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
+requests=$(wc -l </tmp/requests)
+UMMKA_APT_PROBE=external-dependency probe
+mv /tmp/installed-dependency.deb "distro/$dep"
+tail -n "+$((requests + 1))" /tmp/requests >/tmp/after-plan
+if grep -Fq "$dep" /tmp/after-plan; then exit 1; fi
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
 
 # A direct upgrade can complete while the helper verifies downloads.
 UMMKA_APT_PROBE=external-stage probe

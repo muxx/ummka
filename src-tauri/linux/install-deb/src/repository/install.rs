@@ -73,6 +73,13 @@ fn lock_archives() -> Result<File, Failure> {
 
 fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
     let mut command = private_cache("/usr/bin/apt-get", &cache.join("lists"));
+    // APT omits cached files from --print-uris. Keep the plan complete so
+    // we still verify the hashes of dependencies already in the real cache.
+    let archives = if mode == "--print-uris" {
+        cache.join("plan")
+    } else {
+        cache.to_owned()
+    };
     command.arg("-c").arg(cache.join("dependencies.conf"));
     command.args([
         "-y",
@@ -101,7 +108,7 @@ fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
         "-o",
         "DPkg::Lock::Timeout=10",
         "-o",
-        &format!("Dir::Cache::archives={}", cache.display()),
+        &format!("Dir::Cache::archives={}", archives.display()),
     ]);
     no_redirects(&mut command, host);
     if mode == "--print-uris" {
@@ -347,32 +354,44 @@ pub(crate) fn update(
         "#clear APT::Install-Recommends-Sections;\n",
     )?;
     let command = |mode| transaction(&host, cache, mode);
+    fs::create_dir(cache.join("plan"))?;
+    let uri = format!("'{url}/pool/main/ummka_{next}_amd64.deb'");
+    let candidate = || check_candidate(&cache.join("lists"), &url, &offered.version);
+    let current_plan = || -> Result<Option<String>, Failure> {
+        let plan = command("--print-uris").output()?;
+        if installed()? >= next {
+            return Ok(None);
+        }
+        if !plan.status.success() {
+            candidate()?;
+            return Err(read_apt_errors(plan.stderr.as_slice(), None)?);
+        }
+        let plan = String::from_utf8(plan.stdout).map_err(|_| Failure::InvalidPackage)?;
+        if plan.lines().any(|line| line.starts_with("'cdrom:")) {
+            return Err(Failure::Dependencies);
+        }
+        if !plan
+            .lines()
+            .any(|l| l.split_whitespace().next() == Some(&uri))
+        {
+            candidate()?;
+            return Err(Failure::InvalidPackage);
+        }
+        unchanged()?;
+        Ok(Some(plan))
+    };
     #[cfg(test)]
     progress("planning");
-    let plan = command("--print-uris").output()?;
-    if !plan.status.success() {
-        return Err(read_apt_errors(plan.stderr.as_slice(), None)?);
-    }
-    let plan = String::from_utf8(plan.stdout).map_err(|_| Failure::InvalidPackage)?;
-    if installed()? >= next {
+    if current_plan()?.is_none() {
         return Ok(());
     }
-    if plan.lines().any(|line| line.starts_with("'cdrom:")) {
-        return Err(Failure::Dependencies);
-    }
-    let uri = format!("'{url}/pool/main/ummka_{next}_amd64.deb'");
-    if !plan
-        .lines()
-        .any(|l| l.split_whitespace().next() == Some(&uri))
-    {
-        return Err(Failure::InvalidPackage);
-    }
-    unchanged()?;
     progress("downloading");
     run_apt(command("--download-only"), Some(uri.trim_matches('\'')))?;
-    if installed()? >= next {
+    // Direct dpkg transactions can satisfy dependencies without taking
+    // the APT archive lock. Recompute the plan from the same signed lists.
+    let Some(plan) = current_plan()? else {
         return Ok(());
-    }
+    };
     #[cfg(test)]
     progress("staging");
     stage_dependencies(&plan, cache, uri.trim_matches('\''))?;
@@ -380,7 +399,7 @@ pub(crate) fn update(
     let archive = cache.join(format!("ummka_{next}_amd64.deb"));
     // Reuse the verified inode and the already acquired dependencies. Refuse a
     // different archive or a second transfer even if the source order changed.
-    let candidate = check_candidate(&cache.join("lists"), &url, &offered.version);
+    let candidate = candidate();
     if installed()? >= next {
         return Ok(());
     }
