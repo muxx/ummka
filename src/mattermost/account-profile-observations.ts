@@ -182,6 +182,9 @@ export function createWarmAuthorProfiles() {
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
     verified?: boolean;
+    // A changed SQLite lookup can precede both the profile body and the
+    // transaction receipt. It cannot grant an action on its own.
+    savedOnly?: boolean;
     check?: {
       at: number;
       order: number;
@@ -709,6 +712,7 @@ export function createWarmAuthorProfiles() {
         lookup?: Binding["lookup"];
         order: number;
         verified: boolean;
+        savedOnly: boolean;
         omitted: boolean;
         retiredId?: string;
         blocksGroup: boolean;
@@ -731,6 +735,7 @@ export function createWarmAuthorProfiles() {
             binding.claimFloor === undefined;
           const profile = lookupOnly ? undefined : (binding.profile ?? null);
           const verified = !!profile && !!binding.verified;
+          const savedOnly = !verified && !!binding.savedOnly;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
           const withholdsAlias =
             !profile &&
@@ -743,6 +748,7 @@ export function createWarmAuthorProfiles() {
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
               previous.verified === verified &&
+              previous.savedOnly === savedOnly &&
               previous.omitted === omitted &&
               previous.retiredId === binding.retiredId &&
               previous.blocksGroup === blocksGroup &&
@@ -754,6 +760,7 @@ export function createWarmAuthorProfiles() {
                   lookup: binding.lookup,
                   order: binding.order,
                   verified,
+                  savedOnly,
                   omitted,
                   retiredId: binding.retiredId,
                   blocksGroup,
@@ -778,6 +785,7 @@ export function createWarmAuthorProfiles() {
       const owner = mentionOwners.get(name);
       return Boolean(
         owner?.refused ||
+          owner?.invalidated ||
           owner?.ambiguous ||
           (owner?.id && owner.id !== id) ||
           (owner?.matchedId && owner.matchedId !== id),
@@ -924,8 +932,16 @@ export function createWarmAuthorProfiles() {
             !binding.invalidated &&
             changedOwner &&
             reconcileOwner(name, id, revision, "saved")
-          )
+          ) {
+            const owner = mentionOwners.get(name);
+            const row = rows.get(id);
+            if (owner?.id === id)
+              owner.savedOnly =
+                !row?.profile ||
+                row.source === "saved" ||
+                row.profile.username !== name;
             updated = true;
+          }
         } else if (
           (contested || (changedOwner && (!binding.id || binding.profile))) &&
           withholdName(binding, revision, contested)
@@ -1154,6 +1170,10 @@ export function createWarmAuthorProfiles() {
               )
                 replaced = true;
               const owner = mentionOwners.get(name);
+              if (owner?.id === id && owner.savedOnly) {
+                owner.savedOnly = false;
+                replaced = true;
+              }
               if (confirmed && owner?.id === id)
                 owner.check = mentionCheck(owner.check, readOrder, id);
             } else if (
@@ -1430,6 +1450,20 @@ export function createWarmAuthorProfiles() {
               for (const [name, binding] of mentionOwners) {
                 if (binding.id === id) {
                   const value = next?.profile;
+                  // A delayed exact read can confirm the same object already
+                  // returned by SQLite, even without a new ownership receipt.
+                  if (
+                    binding.savedOnly &&
+                    value?.username === name &&
+                    lane === "server" &&
+                    binding.lookup?.id === id &&
+                    (!aliasReceipt ||
+                      !Object.hasOwn(aliasReceipt, name) ||
+                      aliasReceipt[name] === id)
+                  ) {
+                    binding.savedOnly = false;
+                    replaced = true;
+                  }
                   if (
                     value?.username === name &&
                     ((binding.lookup && binding.lookup.id !== id) ||

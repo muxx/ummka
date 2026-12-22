@@ -1541,6 +1541,48 @@ test("a shared signed name stays visible offline while this pane waits for SQLit
   expect(view.result.current.mentionUsernames?.member).toBeUndefined();
 });
 
+test("a changed SQLite owner stays passive on the first frame back online", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  const saved = { ...member, nameObservation: "4", updateAt: 32 };
+  const lookup = {
+    usernames: rows.usernames,
+    profiles: { [member.id]: saved },
+    ownershipRevision: "5",
+  };
+  connection.readSavedProfiles.mockImplementationOnce(async ({ usernames }) => {
+    authors.observeSavedNames(usernames, {}, [], 1n);
+    authors.observeSavedNames(usernames, lookup.usernames, [], 5n);
+    const read = authors.begin(null);
+    read.publish([member.id], () => saved, "saved");
+    read.stop();
+    return lookup;
+  });
+  const held = deferred<SavedProfiles>();
+  connection.readSavedProfiles.mockReturnValue(held.promise);
+  connection.profileReads.mockResolvedValue([saved]);
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: ["member"] },
+        online,
+        sessionIssue,
+      ),
+    { initialProps: false },
+  );
+  const owner = authors.selectMentionOwners(new Set(["member"]));
+  await waitFor(() => expect(owner().get("member")?.profile).toEqual(saved));
+  expect(owner().get("member")?.verified).toBe(false);
+  view.rerender(true);
+  expect(view.result.current.mentionUsernames).toEqual({});
+  expect(view.result.current.savedMentions?.get("member")).toEqual(saved);
+  await act(async () => held.resolve(lookup));
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+});
+
 test("a saved ownership observation supplies only a label and respects an immediate access change", async () => {
   const connection = account();
   const authors = accountProfilesFor(connection.lifetime);

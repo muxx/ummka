@@ -1827,36 +1827,77 @@ test("the card can confirm a punctuated name before the event reader starts", as
   expect(owners().get("vera.")?.omitted).toBe(false);
 });
 
+async function openVerifiedMention(suffix = "!") {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera North",
+  });
+  const account = mount(true, true, {
+    accountEvents: true,
+    directProfile: vera,
+    contents: { message: `Ask @vera${suffix}` },
+  });
+  const reader = account.observeChannelEvents.mock.calls[0][4];
+  if (!reader) throw Error("Missing reader");
+  act(() => reader(true));
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera") ? [vera] : [],
+  );
+  account.refreshVisiblePerson.mockResolvedValue(vera);
+  fireEvent.click(await screen.findByRole("button", { name: "@Vera North" }));
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  await waitFor(() =>
+    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
+  );
+  await card.findByText("Vera North");
+  return { vera, account, card, reader };
+}
+
+test("a directory access change withdraws a settled plain mention card", async () => {
+  const { vera, account, card } = await openVerifiedMention();
+  const pending = deferred<(typeof vera)[]>();
+  account.refreshSavedProfiles.mockReturnValue(pending.promise);
+  await act(async () =>
+    account.deliverAccountNotice({ kind: "directoryAccessChanged" }),
+  );
+  expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+  expect(card.queryByText("Vera North")).toBeNull();
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => pending.resolve([vera]));
+  await screen.findByRole("button", { name: "@Vera North" });
+});
+
+test("a failed card renewal resumes automatically when the workspace comes back online", async () => {
+  const { vera, account, card, reader } = await openVerifiedMention();
+  account.refreshVisiblePerson.mockRejectedValueOnce(new Error("network"));
+  await act(async () => reader(false));
+  await act(async () => account.setOnline(false));
+  expect(card.queryByText("Vera North")).toBeNull();
+  const latest = deferred<typeof vera>();
+  account.refreshVisiblePerson.mockReturnValue(latest.promise);
+  await act(async () => account.setOnline(true));
+  await act(async () => reader(true));
+  expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(3);
+  expect(card.queryByText("Vera North")).toBeNull();
+  await act(async () => latest.resolve(vera));
+  await card.findByText("Vera North");
+  expect(
+    card
+      .getByRole("button", { name: "Send message" })
+      .hasAttribute("aria-disabled"),
+  ).toBe(false);
+});
+
 test.each(["!", "."])(
   "a settled mention card renews its confirmation when the queue changes (%s)",
   async (suffix) => {
-    const vera = channelProfile({
-      id: "v".repeat(26),
-      username: "vera",
-      firstName: "Vera North",
-    });
-    const account = mount(true, true, {
-      accountEvents: true,
-      directProfile: vera,
-      contents: { message: `Ask @vera${suffix}` },
-    });
-    const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
-    if (!reader || !audience) throw Error("Missing observer");
-    act(() => reader(true));
-    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
-      usernames.includes("vera") ? [vera] : [],
-    );
+    const { vera, account, card } = await openVerifiedMention(suffix);
+    const audience = account.observeChannelEvents.mock.calls[0][3];
+    if (!audience) throw Error("Missing audience");
     const latest = deferred<typeof vera>();
-    account.refreshVisiblePerson
-      .mockResolvedValueOnce(vera)
-      .mockReturnValueOnce(latest.promise);
-    fireEvent.click(await screen.findByRole("button", { name: "@Vera North" }));
-    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    account.refreshVisiblePerson.mockReturnValueOnce(latest.promise);
     const action = () => card.getByRole("button", { name: "Send message" });
-    await waitFor(() =>
-      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
-    );
-    await card.findByText("Vera North");
     expect(action().hasAttribute("aria-disabled")).toBe(false);
     await act(async () =>
       audience({

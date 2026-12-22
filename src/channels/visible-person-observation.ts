@@ -34,7 +34,8 @@ export function observeVisiblePerson(
   let readyGap: number | undefined;
   const mayShowCached = () =>
     !confirmation ||
-    (confirmation.cachedThrough === authors.mentionGap() &&
+    (online &&
+      confirmation.cachedThrough === authors.mentionGap() &&
       confirmation.stillCurrent?.() !== false);
 
   function publish(next = status) {

@@ -523,13 +523,13 @@ export function useWorkspaceProfiles(
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
-    for (const [name, { profile }] of knownOwners) {
+    for (const [name, { profile, savedOnly }] of knownOwners) {
       if (!profile || refused?.has(profile.id)) continue;
-      if (!online) {
-        // The account can supply the label before this pane's SQLite read.
-        if (mentionNames.has(name)) savedMentions.set(name, profile);
-        continue;
-      }
+      // SQLite can update the account before this pane's first read on resume.
+      // Only a signed owner can supply an interactive target across cycles.
+      if (mentionNames.has(name) && (!online || savedOnly))
+        savedMentions.set(name, profile);
+      if (!online || (savedOnly && !labelNames.has(name))) continue;
       if (
         !mentionNames.has(name) &&
         result?.cycle.connection === connection &&
@@ -538,7 +538,7 @@ export function useWorkspaceProfiles(
         continue;
       profiles[profile.id] = profile;
       usernames[name] = profile.id;
-      if (mentionNames.has(name)) {
+      if (!savedOnly && mentionNames.has(name)) {
         mentionUsernames[name] = profile.id;
         claimedMentions.add(name);
       }

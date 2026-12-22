@@ -125,6 +125,9 @@ export function ReactionParticipantProfile({
   });
   const { opening, stop } = recipient;
 
+  // A mention visit must cancel its old ID read on disconnect. Reopening
+  // the observation on resume also recovers a request lost before REST went offline.
+  const mentionOnline = confirmation ? online : undefined;
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
     const source = new AbortController();
@@ -133,12 +136,12 @@ export function ReactionParticipantProfile({
         account,
         id,
         source.signal,
-        onlineAtOpen(),
+        mentionOnline ?? onlineAtOpen(),
         confirmation,
       ),
     );
     return () => source.abort();
-  }, [account, id, confirmation]);
+  }, [account, id, confirmation, mentionOnline]);
   const subscribe = useCallback(
     (notify: () => void) => {
       const visit = observation;
