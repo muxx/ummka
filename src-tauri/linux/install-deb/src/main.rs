@@ -13,12 +13,15 @@ use ummka_install_deb::Failure;
 const MAX_DEB: u64 = 512 * 1024 * 1024;
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
+    run(std::env::args_os().skip(1), io::stdin().lock())
+}
+
+fn run(mut args: impl Iterator<Item = std::ffi::OsString>, input: impl io::BufRead) -> ExitCode {
     let root = rustix::process::geteuid().is_root();
     let result = match args.next().as_deref().and_then(|s| s.to_str()) {
         Some("--check") if !root && args.next().is_none() => repository::check(),
         Some("--apt") if root && args.next().is_none() => repository::install::update(
-            io::stdin().lock(),
+            input,
             &ummka_install_deb::signature::release_key(),
             |stage| println!("{stage}"),
         )

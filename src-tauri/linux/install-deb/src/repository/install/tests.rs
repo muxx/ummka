@@ -269,6 +269,12 @@ fn inside_offline_container() {
         "1.0.10"
     };
     let request = format!("{version} {digest} {}\n", setup_stamp().unwrap());
+    if matches!(mode.as_str(), "missing-dependency" | "dep-404" | "broken") {
+        // Check the status returned to pkexec, including the URI planning pass.
+        let code = crate::run(["--apt".into()].into_iter(), request.as_bytes());
+        assert_eq!(code, ExitCode::from(67));
+        return;
+    }
     let replace_pin = || {
         let replacement = format!("{PIN}.new");
         fs::copy(PIN, &replacement).unwrap();
@@ -330,7 +336,6 @@ fn inside_offline_container() {
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
-        "dep-404" | "missing-dependency" | "broken" => Err(Failure::Dependencies),
         "changed" | "setup-changed" | "late-setup" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
         "external-policy" | "alternate" | "external-stage" | "local" | "external-plan"
