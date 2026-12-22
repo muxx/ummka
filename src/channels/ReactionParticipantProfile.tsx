@@ -13,6 +13,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { OwnProfileWindow } from "../entry/OwnProfileWindow.tsx";
 import { ownProfileCopy } from "../entry/own-profile-copy.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
+import type { MentionConfirmation } from "./mention-profile-check.ts";
 import { ProfileCard } from "./ProfileCard.tsx";
 import {
   ProfileCardSettings,
@@ -73,6 +74,7 @@ function profileUnavailable(profile: ReturnType<Observation["getSnapshot"]>) {
 
 export function ReactionParticipantProfile({
   account,
+  confirmation,
   userId,
   language,
   id,
@@ -82,6 +84,7 @@ export function ReactionParticipantProfile({
   revoke,
 }: {
   account: WorkspaceConnection;
+  confirmation?: MentionConfirmation;
   userId: string;
   language: EntryLanguage;
   id: string;
@@ -122,14 +125,23 @@ export function ReactionParticipantProfile({
   });
   const { opening, stop } = recipient;
 
+  // A mention visit must cancel its old ID read on disconnect. Reopening
+  // the observation on resume also recovers a request lost before REST went offline.
+  const mentionOnline = confirmation ? online : undefined;
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
     const source = new AbortController();
     setObservation(
-      observeVisiblePerson(account, id, source.signal, onlineAtOpen()),
+      observeVisiblePerson(
+        account,
+        id,
+        source.signal,
+        mentionOnline ?? onlineAtOpen(),
+        confirmation,
+      ),
     );
     return () => source.abort();
-  }, [account, id]);
+  }, [account, id, confirmation, mentionOnline]);
   const subscribe = useCallback(
     (notify: () => void) => {
       const visit = observation;

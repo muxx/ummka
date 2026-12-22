@@ -67,6 +67,26 @@ function publishBatch(account: Account, rows: ChannelProfile[]) {
   read.stop();
 }
 
+test("a failed username confirmation keeps cached details hidden until retry succeeds", async () => {
+  const { account, source } = fixture();
+  const read = authorsFor(account).begin([first.id]);
+  read.publish([first.id], () => first, "saved");
+  read.stop();
+  account.refreshVisiblePerson
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(first);
+  const card = observeVisiblePerson(account, first.id, source.signal, true, {
+    username: first.username,
+  });
+  expect(card.getSnapshot().value).toBeNull();
+  await waitFor(() =>
+    expect(card.getSnapshot()).toEqual({ status: "network", value: null }),
+  );
+  await card.retry(true);
+  expect(card.getSnapshot()).toEqual({ status: "ready", value: first });
+  source.abort();
+});
+
 test("uses the current account's known profile immediately and refreshes exactly the selected ID", async () => {
   const { account, open } = fixture();
   publishBatch(account, [first, second]);

@@ -388,7 +388,8 @@ export function useAccountPostObserver(
                 break;
               case "policyChanged":
                 if (change.policyGeneration <= policyGeneration) break;
-                if (change.freshQueue || policyGeneration > 0)
+                if (change.freshQueue) authorsFor(current).markMentionGap();
+                else if (policyGeneration > 0)
                   authorsFor(current).invalidateMentions();
                 policyGeneration = change.policyGeneration;
                 if (change.freshQueue) {
