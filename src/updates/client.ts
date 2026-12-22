@@ -8,6 +8,7 @@ import { captureUpdateCheck, type UpdateCheckMode } from "./telemetry";
 export type DebOffer = { source: "apt" | "github"; id: string };
 export type Offer = {
   deb?: DebOffer;
+  cached?: boolean;
   appImage?: boolean;
   version: string;
   downloaded: boolean;

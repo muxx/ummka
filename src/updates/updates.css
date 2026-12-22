@@ -207,3 +207,34 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.update-help {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100% - 24px);
+  padding: 18px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  font:
+    14px / 1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.update-help h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.update-help::backdrop {
+  background: #06183966;
+}
+.update-help .secondary-action {
+  min-height: 32px;
+  cursor: pointer;
+}
+@media (any-pointer: coarse) {
+  .update-help .secondary-action {
+    min-height: 46px;
+  }
+}

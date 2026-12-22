@@ -631,12 +631,13 @@ test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
       expect(screen.queryAllByText("Check now")).toHaveLength(
         settings || reason === "deb-permissions" ? 1 : 0,
       );
-      fireEvent.click(link);
-      expect(calls("open_external_post_link").at(-1)?.[1]).toEqual({
-        href:
-          "https://github.com/muxx/ummka/blob/master/docs/linux.md#" +
-          (setup ? "set-up-apt" : "troubleshoot-apt"),
-      });
+      const help = document.getElementById(
+        link.getAttribute("href")?.slice(1) ?? "",
+      );
+      expect(help?.lang).toBe("en");
+      expect(help?.textContent).toContain(
+        setup ? "key fingerprint" : "leave the hold in place",
+      );
     }
     expect(calls("download_app_update")).toHaveLength(0);
   },
@@ -712,3 +713,61 @@ test("holding Enter through the permissions check does not dismiss the pending c
   await act(async () => finish());
   await screen.findByText("Обновить");
 });
+
+test.each(["same", "changed", "unknown"])(
+  "offline GitHub check uses only a confirmed archive (%s)",
+  async (state) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd !== "check_app_update") return null;
+      if (calls(cmd).length === 1)
+        return { version, downloaded: true, deb: github };
+      if (state === "unknown") throw "offline";
+      return {
+        version,
+        downloaded: true,
+        cached: true,
+        deb: state === "same" ? github : { ...github, id: "other" },
+      };
+    });
+    mount(undefined, true);
+    await screen.findByText("Установить");
+    await click("Проверить сейчас");
+    await screen.findByText(/Не удалось проверить обновления/);
+    if (state === "same") {
+      await click("Установить");
+      expect(calls("install_app_update")).toEqual([
+        ["install_app_update", { version, deb: github }],
+      ]);
+    } else expect(screen.queryByText("Установить")).toBeNull();
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);
+
+test.each([true, false])(
+  "a hold added after checking retires Update (Settings %s)",
+  async (settings) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update")
+        return { version, downloaded: false, deb: apt };
+      if (cmd === "install_app_update") throw "deb-held";
+      return null;
+    });
+    mount(undefined, settings);
+    await click("Обновить");
+    const link = await screen.findByRole("link", {
+      name: "Инструкция по обновлению",
+    });
+    const help = document.getElementById(
+      link.getAttribute("href")?.slice(1) ?? "",
+    );
+    expect(help?.lang).toBe("ru");
+    expect(help?.textContent).toContain("оставьте блокировку");
+    expect(screen.queryByText("Обновить")).toBeNull();
+    expect(screen.queryByText("Повторить")).toBeNull();
+    expect(calls("install_app_update")).toHaveLength(1);
+    if (settings) {
+      await click("Проверить сейчас");
+      await screen.findByText("Обновить");
+    }
+  },
+);

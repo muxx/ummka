@@ -1,7 +1,7 @@
-import { type RefCallback, useState } from "react";
+import { type RefCallback, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { guardButtonActivation } from "../controls/button-activation";
 import type { EntryLanguage } from "../entry/language";
-import { openExternalPostLink } from "../mattermost/external-post-link";
 
 export const debMessages = {
   "deb-permissions": {
@@ -39,11 +39,9 @@ export function InstallationGuide({
   state: DebGuide;
   actionRef: RefCallback<HTMLElement>;
 }) {
-  const [failed, setFailed] = useState(false);
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
   const ru = language === "ru";
-  const guide =
-    "https://github.com/muxx/ummka/blob/master/docs/linux.md#" +
-    (state === "connect" ? "set-up-apt" : "troubleshoot-apt");
   const label =
     state === "connect"
       ? ru
@@ -56,25 +54,69 @@ export function InstallationGuide({
     <>
       <br />
       <a
-        href={guide}
+        href={`#${id}`}
+        aria-haspopup="dialog"
         ref={actionRef}
         className="update-guide"
         onKeyDown={(event) => guardButtonActivation(event)}
         onClick={(event) => {
           event.preventDefault();
-          setFailed(false);
-          void openExternalPostLink(guide).catch(() => setFailed(true));
+          dialog.current?.showModal();
         }}
       >
         {label}
       </a>
-      {failed && (
-        <span role="alert">
-          <br />
-          {ru
-            ? "Не удалось открыть браузер. Попробуйте ещё раз."
-            : "Couldn’t open the browser. Try again."}
-        </span>
+      {createPortal(
+        <dialog
+          ref={dialog}
+          id={id}
+          lang={language}
+          aria-label={label}
+          className="update-help"
+        >
+          <h2>{label}</h2>
+          {state === "connect" ? (
+            <>
+              <p>
+                {ru
+                  ? "Устанавливать Ummka заново не нужно. Если для вашей версии ещё нет официальной инструкции, используйте обычную сборку с обновлениями через GitHub."
+                  : "Keep your existing installation. If your release has no official setup instructions yet, use the standard build with GitHub updates."}
+              </p>
+              <p>
+                {ru
+                  ? "Сверьте отпечаток ключа с инструкцией к выпуску. Попросите администратора проверить настройки источника, ключ и приоритет пакета."
+                  : "Verify the key fingerprint against the release instructions. Ask an administrator to check the source, signing key and package priority."}
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                {ru
+                  ? "Если обновления Ummka заблокированы в APT, оставьте блокировку в силе. Обратитесь к администратору, который её установил."
+                  : "If APT has put Ummka on hold, leave the hold in place. Contact the administrator who set it."}
+              </p>
+              <p>
+                {ru
+                  ? "При ошибке доступа попросите администратора проверить владельца и права доступа к файлам APT и их родительским папкам."
+                  : "For permission errors, ask an administrator to check ownership and permissions on the APT files and their parent directories."}
+              </p>
+            </>
+          )}
+          <p>
+            {ru
+              ? "После исправления выберите «Настройки → Приложение → Проверить сейчас»."
+              : "After the repair, choose Settings → Application → Check now."}
+          </p>
+          <button
+            type="button"
+            className="secondary-action"
+            onKeyDown={(event) => guardButtonActivation(event)}
+            onClick={() => dialog.current?.close()}
+          >
+            {ru ? "Закрыть" : "Close"}
+          </button>
+        </dialog>,
+        document.body,
       )}
     </>
   );

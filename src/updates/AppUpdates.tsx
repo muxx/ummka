@@ -698,6 +698,15 @@ function UpdateProvider({
     },
     [],
   );
+  const retireOffer = useCallback(
+    (reason: keyof typeof debMessages | "failedCheck") => {
+      downloaded.current = false;
+      setVersionOffered("");
+      setDeb(undefined);
+      setPhase(reason);
+    },
+    [],
+  );
   const downloadOffer = useCallback(
     async (version: string, offer?: DebOffer) => {
       setPhase("downloading");
@@ -711,10 +720,14 @@ function UpdateProvider({
         else setPhase("ready");
       } catch (error) {
         if (offer && error === "deb-changed") return true;
+        if (offer && isDebRefusal(error)) {
+          retireOffer(error);
+          return;
+        }
         setPhase(downloaded.current ? "failedInstall" : "failedDownload");
       }
     },
-    [installLinux],
+    [installLinux, retireOffer],
   );
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
@@ -762,6 +775,23 @@ function UpdateProvider({
         const result = await checkUpdate(manual ? "manual" : "automatic");
         const nextDeb = linux && !result?.appImage ? result?.deb : undefined;
         if (nextDeb) setDebMode(true);
+        if (nextDeb && result?.cached) {
+          const retained =
+            !replacement &&
+            downloaded.current &&
+            result.downloaded &&
+            nextDeb.source === "github" &&
+            deb?.source === "github" &&
+            nextDeb.id === deb.id &&
+            result.version === versionOffered;
+          if (!retained) retireOffer("failedCheck");
+          else
+            setPhase(
+              pendingCheck.current === "automatic" ? "ready" : "failedCheck",
+            );
+          showResult(pendingCheck.current);
+          return;
+        }
         setDeb(nextDeb);
         downloaded.current = nextDeb?.source !== "apt" && !!result?.downloaded;
         setVersionOffered(result?.version ?? "");
@@ -787,10 +817,7 @@ function UpdateProvider({
         if (refusal) setDebMode(true);
         if (debMode || refusal) {
           // A failed check cannot vouch for a previous source, even offline.
-          downloaded.current = false;
-          setVersionOffered("");
-          setDeb(undefined);
-          setPhase(refusal ?? "failedCheck");
+          retireOffer(refusal ?? "failedCheck");
           showResult(pendingCheck.current);
         } else if (pendingCheck.current !== "automatic") {
           setPhase("failedCheck");
@@ -806,7 +833,15 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [debMode, downloadOffer, linux, restartVersion],
+    [
+      debMode,
+      deb,
+      versionOffered,
+      retireOffer,
+      downloadOffer,
+      linux,
+      restartVersion,
+    ],
   );
   useEffect(() => {
     if (!linux) return;
@@ -869,6 +904,7 @@ function UpdateProvider({
         await installLinux(versionOffered, deb);
       } catch (error) {
         if (deb && error === "deb-changed") changed = true;
+        else if (deb && isDebRefusal(error)) retireOffer(error);
         else setPhase("failedInstall");
       } finally {
         busy.current = false;
@@ -958,7 +994,7 @@ function UpdateProvider({
       case "failedCheck":
         if (linux && downloaded.current) {
           return {
-            text: `${w.failedCheck}. ${w.ready(versionOffered)}`,
+            text: `${w.failedCheck}. ${w.ready(versionOffered)}${sourceLabel}`,
             action: appImage.current ? w.retry : w.install,
             run: install,
           };
@@ -1028,7 +1064,7 @@ function UpdateProvider({
             (refreshing || phase === "downloading" || phase === "opening")),
         appImageInstalled,
         refreshing,
-        foreground: cardSource === "card",
+        foreground: cardSource === "card" && !debMode,
         offeredVersion:
           currentNotice && !deb && phase === "offer"
             ? versionOffered
