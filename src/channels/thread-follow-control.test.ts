@@ -294,7 +294,10 @@ test.each([true, false])(
   },
 );
 
-test.each([
+test.each<{
+  outcome: string;
+  settle: () => ReturnType<Account["readThreadPage"]>;
+}>([
   { outcome: "value", settle: () => Promise.resolve(page(false)) },
   {
     outcome: "transport error",
