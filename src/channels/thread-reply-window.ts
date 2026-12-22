@@ -106,6 +106,9 @@ type Edge =
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
+  // A disjoint local interval is display-only. Never use it for paging,
+  // projecting the signed window or confirming what has been read.
+  earlier?: StoredThreadSeed;
   supersededEnd?: { membershipAt: number; replyId?: string };
   isFollowing?: boolean;
   followingChecked?: boolean;
@@ -297,6 +300,7 @@ export function openThreadReplyWindow(
   initialRoot?: LocalPost,
   saved?: StoredThreadSeed | RestoredThread,
   removedRoot?: RemovedThreadRoot,
+  earlier?: StoredThreadSeed,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
   const parked = saved && "up" in saved ? saved : undefined;
@@ -418,7 +422,8 @@ export function openThreadReplyWindow(
   let openingAtUnread = false;
   const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
-    root: saved?.root ?? initialRoot ?? null,
+    earlier,
+    root: saved?.root ?? earlier?.root ?? initialRoot ?? null,
     replies: saved?.replies ?? (focus ? [focus] : []),
     up: { status: retained?.up.status ?? edges?.up.status ?? "ready" },
     down: {
@@ -514,6 +519,21 @@ export function openThreadReplyWindow(
     );
   }
   function publish(next: ReplyWindow) {
+    if (next.earlier) {
+      const first = next.replies[0];
+      const last = next.earlier.replies.at(-1);
+      if (
+        !first ||
+        !last ||
+        next.unavailable ||
+        !focus ||
+        !canShow(focus) ||
+        next.up.status === "end" ||
+        next.up.status === "restricted" ||
+        compareReplies(last, first) >= 0
+      )
+        next = { ...next, earlier: undefined };
+    }
     state = next;
     for (const listener of listeners) listener();
   }
@@ -1656,7 +1676,8 @@ export function openThreadReplyWindow(
       const row =
         state.root?.id === postId
           ? state.root
-          : state.replies.find(({ id }) => id === postId);
+          : (state.replies.find(({ id }) => id === postId) ??
+            state.earlier?.replies.find(({ id }) => id === postId));
       if (!row || !canShow(row)) return;
       const updated = applyReactionPublication(
         row,
@@ -1668,12 +1689,22 @@ export function openThreadReplyWindow(
       publish(
         row === state.root
           ? { ...state, root: updated }
-          : {
-              ...state,
-              replies: state.replies.map((entry) =>
-                entry === row ? updated : entry,
-              ),
-            },
+          : state.earlier?.replies.includes(row)
+            ? {
+                ...state,
+                earlier: {
+                  ...state.earlier,
+                  replies: state.earlier.replies.map((entry) =>
+                    entry === row ? updated : entry,
+                  ),
+                },
+              }
+            : {
+                ...state,
+                replies: state.replies.map((entry) =>
+                  entry === row ? updated : entry,
+                ),
+              },
       );
     },
     deleteRoot,
@@ -1723,8 +1754,19 @@ export function openThreadReplyWindow(
           restrictReply(direction, cursor);
       }
       const replies = state.replies.filter(canShow);
-      if (access.kind === "cutoff" || replies.length !== state.replies.length)
-        publish({ ...state, replies, firstInaccessiblePostTime: cutoff });
+      const earlier = state.earlier;
+      const visible = earlier?.replies.filter(canShow);
+      if (
+        access.kind === "cutoff" ||
+        replies.length !== state.replies.length ||
+        visible?.length !== earlier?.replies.length
+      )
+        publish({
+          ...state,
+          replies,
+          earlier: earlier && visible && { ...earlier, replies: visible },
+          firstInaccessiblePostTime: cutoff,
+        });
     },
     restoredWindow(
       changes: readonly HistoryChange[],
@@ -1792,7 +1834,9 @@ export function openThreadReplyWindow(
             !deleted.has(change.id)
           ) {
             removeReply(change.id);
-            removed ||= seen.has(change.id);
+            removed ||=
+              seen.has(change.id) ||
+              !!state.earlier?.replies.some((row) => row.id === change.id);
           }
           continue;
         }
@@ -1859,7 +1903,10 @@ export function openThreadReplyWindow(
           ? state.replies.filter((row) => !deleted.has(row.id))
           : state.replies
       ).map(project);
+      const earlier = state.earlier;
+      const context = earlier?.replies.filter(canShow).map(project);
       if (
+        context?.some((row, i) => row !== earlier?.replies[i]) ||
         removed ||
         restored.length ||
         root !== state.root ||
@@ -1868,6 +1915,7 @@ export function openThreadReplyWindow(
         publish({
           ...state,
           root,
+          earlier: earlier && context && { ...earlier, replies: context },
           replies: restored.length
             ? [...replies, ...restored].sort(compareReplies)
             : replies,

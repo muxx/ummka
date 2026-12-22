@@ -322,6 +322,7 @@ export function ThreadPane(props: Props) {
     retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
+    earlier?: SavedThread;
     removed?: ReadonlySet<string>;
     current?: () => boolean;
     handoff?: (listener: HistoryListener) => void;
@@ -395,7 +396,7 @@ export function ThreadPane(props: Props) {
     };
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
     const opened = (
-      { snapshot, place }: Awaited<ReturnType<typeof readSavedThread>>,
+      { snapshot, place, earlier }: Awaited<ReturnType<typeof readSavedThread>>,
       at: number,
       updatedRoot?: LocalPost,
     ) => {
@@ -422,6 +423,7 @@ export function ThreadPane(props: Props) {
       }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
+        earlier,
         removed,
         current,
         handoff,
@@ -526,6 +528,9 @@ export function ThreadPane(props: Props) {
             )
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
+        opening.earlier
+          ? savedThreadSeed(connection, { ...scope, teamId }, opening.earlier)
+          : undefined,
       );
     const follow = (current: Reader) =>
       collapsedThreads
@@ -1416,6 +1421,7 @@ function ThreadContent({
           ...new Set(
             [
               ...(root ? eventProfileIds(root) : []),
+              ...(state.earlier?.replies.flatMap(eventProfileIds) ?? []),
               ...state.replies.flatMap(eventProfileIds),
             ].filter((id) => !author(id)),
           ),
@@ -1501,16 +1507,19 @@ function ThreadContent({
     : 0;
   // An earlier server page inserts above the first reply too. Keeping the
   // root pinned above its marker would immediately request the next page.
-  const showStart =
-    !reader.hasLocalEdge("up") &&
-    (!online ||
-      !state.replies.length ||
-      state.up.status === "end" ||
-      state.up.status === "restricted" ||
-      (!reader.hasStoredWindow &&
-        (!reader.hasReadPage() ||
-          // A forward page can already project older rows from SQLite.
-          (post.rootId && state.up.status === "loading" && state.up.initial))));
+  const showStart = state.earlier
+    ? state.earlier.up.status === "end"
+    : !reader.hasLocalEdge("up") &&
+      (!online ||
+        !state.replies.length ||
+        state.up.status === "end" ||
+        state.up.status === "restricted" ||
+        (!reader.hasStoredWindow &&
+          (!reader.hasReadPage() ||
+            // A forward page can already project older rows from SQLite.
+            (post.rootId &&
+              state.up.status === "loading" &&
+              state.up.initial))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
@@ -1695,8 +1704,20 @@ function ThreadContent({
               <ReadingPaneLoading message={workspace.loadingHistory} />
             )
           )}
+          {state.earlier && (
+            <TimelineDays
+              surface="thread"
+              messages={state.earlier.replies}
+              locale={locale}
+              author={resolve}
+              unknownDate={text.unknownDate}
+            >
+              {renderReply}
+            </TimelineDays>
+          )}
           {!waitingForReplies && (
             <ThreadEdge
+              gap={!!state.earlier}
               reader={reader}
               direction="up"
               hold={openingPreview !== undefined}

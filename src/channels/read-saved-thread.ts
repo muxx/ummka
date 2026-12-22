@@ -125,7 +125,7 @@ export async function readSavedThread(
   let rechecked = false;
   async function read(
     position: ThreadWindowQuery["position"],
-    savedPlace = false,
+    purpose?: "place" | "context",
   ) {
     signal.throwIfAborted();
     const query = { ...address, position, limit: localThreadWindowLimit };
@@ -160,7 +160,9 @@ export async function readSavedThread(
       result.reason === "deleted" ||
       position.kind === "aroundCursor" ||
       (result.reason === "reply" &&
-        (savedPlace || (target && removedDuringOpen?.has(target.id)))) ||
+        (purpose === "place" ||
+          (target && removedDuringOpen?.has(target.id)))) ||
+      purpose === "context" ||
       phase === "prepare" ||
       snapshotSuperseded?.() ||
       rechecked ||
@@ -214,6 +216,32 @@ export async function readSavedThread(
     if (!removedDuringOpen?.has(target.id)) {
       const snapshot = await read({ kind: "around", postId: target.id });
       if (
+        snapshot.kind === "missing" &&
+        !removedDuringOpen?.has(target.id) &&
+        !snapshotSuperseded?.()
+      ) {
+        // A signed reply body can precede its first window. The latest local
+        // interval supplies context only, never a continuation for that body.
+        const earlier = await read({ kind: "latest" }, "context");
+        if (earlier.kind === "unavailable") return { snapshot: earlier };
+        if (
+          earlier.kind === "ready" &&
+          !removedDuringOpen?.has(target.id) &&
+          earlier.root.id === address.rootId &&
+          earlier.root.channelId === address.channelId &&
+          earlier.root.rootId === null &&
+          earlier.replies.length &&
+          earlier.replies.every(
+            (row) =>
+              row.rootId === address.rootId &&
+              row.channelId === address.channelId &&
+              row.id !== target.id &&
+              compareReplies(row, target) < 0,
+          )
+        )
+          return { snapshot, earlier };
+      }
+      if (
         !removedDuringOpen?.has(target.id) ||
         (snapshot.kind === "unavailable" && snapshot.reason !== "reply")
       )
@@ -245,7 +273,7 @@ export async function readSavedThread(
   if (place) {
     for (const id of [place.id, place.nextId, place.previousId]) {
       if (!id) continue;
-      const snapshot = await read({ kind: "around", postId: id }, true);
+      const snapshot = await read({ kind: "around", postId: id }, "place");
       if (snapshot.kind === "unavailable" && snapshot.reason !== "reply")
         return { snapshot };
       if (snapshot.kind === "ready")

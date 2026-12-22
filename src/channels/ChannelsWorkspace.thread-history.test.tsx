@@ -2134,6 +2134,7 @@ async function openLinkedReply(
     earlierCommitted?: boolean;
     shortAppend?: boolean;
     largePage?: boolean;
+    savedContext?: boolean;
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2187,6 +2188,14 @@ async function openLinkedReply(
   let up = options.earlierCommitted ?? false;
   let down = false;
   account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+  if (options.savedContext)
+    account.readThreadWindow.mockResolvedValueOnce({
+      kind: "ready",
+      root: post,
+      replies: [{ ...earlier, messageSource: null }],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
   const boundary = (loaded: boolean, next: typeof continuation) => {
     const cursor = loaded
       ? next
@@ -2542,5 +2551,30 @@ test.each(["before scroll", "after scroll", "wheel", "key", "touch"] as const)(
     if (mode === "before scroll" || mode === "after scroll")
       expect(row.getBoundingClientRect().top).toBe(440);
     else expect(feed.scrollTop).toBe(72);
+  },
+);
+
+test.each(["up", "down"] as const)(
+  "a disjoint saved page precedes the linked reply until history joins (%s first)",
+  async (first) => {
+    const { feed, row, settle } = await openLinkedReply({ savedContext: true });
+    const earlier = () => within(feed).getByText("Earlier reply");
+    const gap = () => feed.querySelector('[data-thread-edge="up"]');
+    const marker = gap();
+    if (!marker) throw Error("Missing history gap");
+    expect(
+      earlier().compareDocumentPosition(marker) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await settle(first);
+    if (first === "down") expect(gap()).toBeTruthy();
+    expect(earlier()).toBeTruthy();
+    await settle(first === "up" ? "down" : "up");
+    expect(gap()).toBeNull();
+    expect(earlier()).toBeTruthy();
+    expect(row.isConnected).toBe(true);
   },
 );
