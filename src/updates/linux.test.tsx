@@ -397,11 +397,17 @@ test.each(["retry", "offline check", "new offer"])(
   },
 );
 
-function updateSurfaces(language: "en" | "ru", settings: boolean) {
+function updateSurfaces(
+  language: "en" | "ru",
+  settings: boolean,
+  saveDrafts?: SaveUpdateDrafts,
+) {
   return (
     <AppUpdates language={language}>
       <UpdateNotice />
-      {settings && <UpdateSettings language={language} />}
+      {settings && (
+        <UpdateSettings language={language} saveDrafts={saveDrafts} />
+      )}
     </AppUpdates>
   );
 }
@@ -452,12 +458,25 @@ test.each(["ru", "en"] as const)(
     await click(
       ru ? "Скрыть до следующей проверки" : "Hide until the next check",
     );
-    rerender(updateSurfaces(language, true));
+    let done!: () => void;
+    const save = () =>
+      new Promise<"files">((resolve) => {
+        done = () => resolve("files");
+      });
+    rerender(updateSurfaces(language, true, save));
     await click(ru ? "Проверить сейчас" : "Check now");
     await click(update);
-    await screen.findByRole("button", {
+    const restart = await screen.findByRole("button", {
       name: ru ? "Перезапустить" : "Restart",
     });
+    restart.focus();
+    fireEvent.click(restart);
+    expect(document.activeElement).toBe(restart);
+    await act(async () => done());
+    expect(document.activeElement).toBe(
+      await screen.findByText(ru ? "Повторить" : "Retry"),
+    );
+    expect(calls("restart_app_update")).toHaveLength(0);
     expect(calls("install_app_update")).toEqual([
       ["install_app_update", { version, deb: next }],
     ]);

@@ -1076,7 +1076,12 @@ function UpdateProvider({
         actionKey: debMode
           ? JSON.stringify([
               replacement,
-              phase === "downloading" ? "offer" : phase,
+              // Draft checks and retries still target the same restart.
+              restartVersion
+                ? "restart"
+                : phase === "downloading"
+                  ? "offer"
+                  : phase,
               deb?.source,
               deb?.id,
               versionOffered,
