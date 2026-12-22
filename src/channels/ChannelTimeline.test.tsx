@@ -3524,45 +3524,59 @@ test.each(["delivered", "pending", "none"] as const)(
   },
 );
 
-test("an explicit link to the latest post keeps its offset across a live append", async () => {
-  const linked = post("linked", 2);
-  const older = post("older", 1);
-  const address = { requestId: 1, anchorId: linked.id };
-  const initial = page(linked, older);
-  const view = render(<ChannelTimeline {...base} page={initial} />);
-  const pane = screen.getByRole("region", { name: "Channel messages" });
-  let top = 0;
-  Object.defineProperties(pane, {
-    clientHeight: { value: 400 },
-    scrollHeight: {
-      get: () => (pane.querySelector('[data-post-id="arrival"]') ? 1300 : 1000),
-    },
-    scrollTop: {
-      get: () => top,
-      set: (value: number) => {
-        top = Math.min(value, pane.scrollHeight - 400);
+test.each(["linked", "overlay", "pending"])(
+  "a channel permalink respects movement across a live append (%s)",
+  async (mode) => {
+    const linked = post("linked", 2);
+    const older = post("older", 1);
+    const address = { requestId: 1, anchorId: linked.id };
+    const initial = page(linked, older);
+    const view = render(<ChannelTimeline {...base} page={initial} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    let top = 0;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      clientWidth: { value: 500 },
+      scrollHeight: {
+        get: () =>
+          pane.querySelector('[data-post-id="arrival"]') ? 1300 : 1000,
       },
-    },
-  });
-  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, 0, 500, 400),
-  );
-  const row = within(pane).getByText("linked").closest("article");
-  if (!row) throw Error("Missing linked post");
-  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, 908 - top, 500, 92),
-  );
-  view.rerender(<ChannelTimeline {...base} page={initial} address={address} />);
-  await act(async () => {
-    await new Promise(requestAnimationFrame);
-  });
-  expect(row.getBoundingClientRect().top).toBe(308);
-  view.rerender(
-    <ChannelTimeline
-      {...base}
-      page={page(post("arrival", 3), linked, older)}
-      address={address}
-    />,
-  );
-  expect(row.getBoundingClientRect().top).toBe(308);
-});
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, pane.scrollHeight - 400);
+        },
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 500, 400),
+    );
+    const row = within(pane).getByText("linked").closest("article");
+    if (!row) throw Error("Missing linked post");
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 908 - top, 500, 92),
+    );
+    view.rerender(
+      <ChannelTimeline {...base} page={initial} address={address} />,
+    );
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
+    expect(row.getBoundingClientRect().top).toBe(308);
+    if (mode === "overlay")
+      fireEvent.pointerDown(pane, {
+        pointerType: "mouse",
+        button: 0,
+        clientX: 495,
+      });
+    if (mode !== "linked") top -= 50;
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        page={page(post("arrival", 3), linked, older)}
+        address={address}
+      />,
+    );
+    expect(row.getBoundingClientRect().top).toBe(mode === "linked" ? 308 : 358);
+  },
+);

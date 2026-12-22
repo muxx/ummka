@@ -623,6 +623,14 @@ class TimelineScroller extends Component<ScrollProps> {
         : undefined;
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
+    // A native scrollbar drag can precede its scroll event. Do not
+    // clamp a partially visible link back into the pane during that gap.
+    if (
+      this.linkedPost &&
+      pendingTimelineMovement(pane) &&
+      !isTimelineRangeClamp(pane, this.readingPlace)
+    )
+      this.linkedPost = undefined;
     const historical =
       !!this.linkedPost ||
       previous.historical ||
@@ -869,7 +877,13 @@ class TimelineScroller extends Component<ScrollProps> {
           tabIndex={0}
           ref={this.pane}
           onPointerDown={(event) => {
-            if (!startsTimelineDrag(event, this.centering.pending)) return;
+            if (
+              !startsTimelineDrag(
+                event,
+                this.centering.pending || !!this.linkedPost,
+              )
+            )
+              return;
             this.linkedPost = undefined;
             this.centering.cancel();
             this.finishFocusScroll();
