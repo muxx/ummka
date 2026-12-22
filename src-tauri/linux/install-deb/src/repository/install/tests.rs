@@ -46,7 +46,9 @@ fn the_dpkg_list_must_include_the_exact_protected_archive_path() {
             format!("/path/to/dependency.deb\n{}\n", listed.display()),
         )
         .unwrap();
-        let result = system_command("/bin/sh")
+        let mut shell = system_command("/bin/sh");
+        bind_setup(&mut shell, [&deb, &archive, &other]).unwrap();
+        let result = shell
             .arg("-c")
             .arg(
                 CHECK_ARCHIVE
@@ -247,14 +249,19 @@ fn inside_offline_container() {
         "1.0.10"
     };
     let request = format!("{version} {digest} {}\n", setup_stamp().unwrap());
-    if mode == "setup-changed" {
-        // Replace the file while pkexec would be waiting for approval.
+    let replace_pin = || {
         let replacement = format!("{PIN}.new");
         fs::copy(PIN, &replacement).unwrap();
         fs::rename(replacement, PIN).unwrap();
+    };
+    if mode == "setup-changed" {
+        replace_pin();
     }
     let run = || {
         update(request.as_bytes(), key.trim(), |stage| {
+            if stage == "installing" && mode == "late-setup" {
+                replace_pin();
+            }
             if stage == "installing" && mode == "late-pending" {
                 assert!(
                     system_command("/usr/bin/dpkg")
@@ -277,7 +284,7 @@ fn inside_offline_container() {
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
         "local" | "missing-dependency" | "broken" => Err(Failure::Dependencies),
-        "changed" | "setup-changed" => Err(Failure::Changed),
+        "changed" | "setup-changed" | "late-setup" => Err(Failure::Changed),
         "held" => Err(Failure::Held),
         "external" | "install" => Ok(()),
         _ => panic!("unexpected mode"),

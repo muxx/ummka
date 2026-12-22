@@ -532,6 +532,11 @@ wait "$installer"
 rm /tmp/in-transfer "$admin_pin"
 test "$(cat /usr/share/ummka/version)" = 1.0.9
 
+# Replace a setup file with identical contents after the last preflight.
+UMMKA_APT_PROBE=late-setup probe
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+test ! -f /usr/share/ummka-apt-dep/version
+
 # Leave an unrelated package unpacked between the last audit and APT.
 rm /tmp/configured-unrelated
 UMMKA_APT_PROBE=late-pending probe

@@ -169,6 +169,24 @@ fn check_package(path: &Path, version: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+// Capture the same device, inode and nanosecond ctime fields as setup_stamp.
+// The caller checks the approved stamp again after this snapshot.
+fn bind_setup(command: &mut Command, files: [&Path; 3]) -> Result<(), Failure> {
+    let snapshot = output(
+        system_command("/usr/bin/stat")
+            .env("TZ", "UTC0")
+            .args(["-c", "%d:%i:%z"])
+            .args(files),
+    )
+    .map_err(|_| Failure::Changed)?;
+    command
+        .env("UMMKA_SOURCE", files[0])
+        .env("UMMKA_KEY", files[1])
+        .env("UMMKA_PIN", files[2])
+        .env("UMMKA_SETUP", snapshot.trim_end());
+    Ok(())
+}
+
 // APT passes one filename per line before it invokes dpkg. Check both the
 // selected path and its target. Keep all paths out of the shell program.
 const CHECK_ARCHIVE: &str = concat!(
@@ -177,6 +195,8 @@ const CHECK_ARCHIVE: &str = concat!(
     // left pending packages while we waited for that lock.
     r#"pending=$(/usr/bin/dpkg --audit) && test -z "$pending" || "#,
     r#"{ echo 'Ummka: pending packages' >&2; exit 1; }; "#,
+    r#"setup=$(TZ=UTC0 LC_ALL=C /usr/bin/stat -c '%d:%i:%z' "$UMMKA_SOURCE" "$UMMKA_KEY" "$UMMKA_PIN") && "#,
+    r#"test "$setup" = "$UMMKA_SETUP" || { echo 'Ummka: setup changed' >&2; exit 1; }; "#,
     r#"test "$UMMKA_ARCHIVE" -ef "$UMMKA_DEB" && "#,
     r#"/usr/bin/grep -Fx -- "$UMMKA_ARCHIVE" >/dev/null || "#,
     r#"{ echo 'Ummka: unexpected DEB' >&2; exit 1; }"#,
@@ -274,6 +294,7 @@ pub(crate) fn update(
     // different archive or a second transfer even if the source order changed.
     check_candidate(&cache.join("lists"), &url, &offered.version)?;
     let mut apply = command("--no-download");
+    bind_setup(&mut apply, [SOURCE, KEY, PIN].map(Path::new))?;
     apply.env("UMMKA_DEB", &path).env("UMMKA_ARCHIVE", &archive);
     require_clean_dpkg()?;
     unchanged()?;
@@ -336,6 +357,9 @@ fn apt_reason(line: &str) -> Failure {
         || line.contains("don't have enough free space")
     {
         return Failure::Space;
+    }
+    if line.trim_end() == "Ummka: setup changed" {
+        return Failure::Changed;
     }
     if line.trim_end() == "Ummka: pending packages" {
         return Failure::Interrupted;
