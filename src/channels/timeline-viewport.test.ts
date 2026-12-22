@@ -6,6 +6,7 @@ import {
   isWithinFollowDistance,
   measureTimeline,
   positionTimelineTarget,
+  restoreTimelineAnchor,
 } from "./timeline-viewport.ts";
 
 const platform = vi.hoisted(() => ({ isAndroid: false, isMobile: false }));
@@ -202,3 +203,28 @@ test("a hidden timeline does not read rows, even during a selection animation", 
   expect(measureTimeline(pane).anchors).toEqual([]);
   expect(measure).not.toHaveBeenCalled();
 });
+
+test.each([1, 1.25, 2])(
+  "a linked target stays visible when the keyboard reduces the viewport at zoom %s",
+  (zoom) => {
+    const pane = viewport(760, zoom);
+    const row = document.createElement("article");
+    pane.getBoundingClientRect = () => new DOMRect(0, 40, 300, 320 * zoom);
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 40 + (600 - pane.scrollTop) * zoom, 300, 80 * zoom);
+    restoreTimelineAnchor(pane, row, {
+      top: pane.scrollTop,
+      offset: 480 * zoom,
+      keepVisible: true,
+    });
+    expect(row.getBoundingClientRect().bottom).toBeCloseTo(
+      pane.getBoundingClientRect().bottom,
+    );
+    restoreTimelineAnchor(pane, row, {
+      top: pane.scrollTop,
+      offset: 110 * zoom,
+      keepVisible: true,
+    });
+    expect(pane.scrollTop).toBeCloseTo(490);
+  },
+);

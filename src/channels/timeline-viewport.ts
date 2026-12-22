@@ -386,18 +386,25 @@ export type TimelineScrollCorrection = {
 export function restoreTimelineAnchor(
   pane: HTMLElement,
   row: HTMLElement,
-  place: { top: number; offset: number },
+  place: { top: number; offset: number; keepVisible?: boolean },
   correction?: TimelineScrollCorrection,
 ): TimelineScrollCorrection {
   // WebKit quantizes scrollTop. Carry the unapplied fraction while the reader stays put.
   const remainder = correction?.top === place.top ? correction.remainder : 0;
-  const offset =
-    row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  const box = row.getBoundingClientRect();
+  const viewport = pane.getBoundingClientRect();
+  const offset = box.top - viewport.top;
+  // A keyboard or taller card can put the old offset outside the new pane.
+  // Keep the entire target (or the same slice of an oversized post) visible.
+  const room = viewport.height - box.height;
+  const wanted = place.keepVisible
+    ? Math.max(Math.min(0, room), Math.min(place.offset, Math.max(0, room)))
+    : place.offset;
   const current = pane.scrollTop;
-  if (offset === place.offset) return { top: current, remainder };
+  if (offset === wanted) return { top: current, remainder };
   // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
   const desired =
-    current + (offset - place.offset) / (pane.currentCSSZoom ?? 1) + remainder;
+    current + (offset - wanted) / (pane.currentCSSZoom ?? 1) + remainder;
   const target = Math.min(
     Math.max(0, desired),
     pane.scrollHeight - pane.clientHeight,

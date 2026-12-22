@@ -2810,6 +2810,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         top: place.top,
         offset:
           (part?.offset ?? place.offset ?? 0) + threadReplyEntranceY(anchor),
+        keepVisible: !part && place.id === this.openingLink,
       });
       // A reopened thread uses the row offset after its card changed height.
       const offset =
@@ -2819,6 +2820,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               row.getBoundingClientRect().top)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
+      if (place.id === this.openingLink) this.lastCorrection = undefined;
     } else {
       setTimelineScrollTop(pane, place.top);
       // The root can occupy the entire viewport. Keep its requested offset
@@ -2866,6 +2868,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         restoreTimelineAnchor(pane, row, {
           top: place.top,
           offset: openingAnchor.offset + threadReplyEntranceY(row),
+          keepVisible: openingAnchor.id === this.openingLink,
         });
         // Remeasure the actual viewport, including the verified end.
         this.lastCorrection = undefined;
@@ -2908,7 +2911,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeUnread();
     this.placeAcceptedReply();
     this.rememberPlace();
-    if (this.awaitingContext(previous.state) && !this.awaitingContext())
+    if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;
     this.observeUnread();
     if (document.activeElement === document.body) {

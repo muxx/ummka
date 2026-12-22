@@ -220,6 +220,7 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private readonly scrollInput = createTimelineScrollInput(
     (pane, target, delta) => {
+      this.linkedPost = undefined;
       this.centering.cancel();
       this.props.onScrollIntent?.();
       this.finishFocusScroll();
@@ -314,7 +315,9 @@ class TimelineScroller extends Component<ScrollProps> {
   private observedContent = new Set<Element>();
   private readonly centering = new PostCentering();
   private clearArrival?: () => void;
+  private linkedPost?: string;
   cancelArrival() {
+    this.linkedPost = undefined;
     this.centering.cancel();
     this.clearArrival?.();
     this.clearArrival = undefined;
@@ -350,6 +353,7 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection = undefined;
       this.followedEndAt = undefined;
       positionTimelineTarget(pane, row, "center");
+      this.linkedPost = id;
       this.rememberReading(pane);
     });
     if (!threadContext) this.clearArrival = showPostArrival(row);
@@ -555,6 +559,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!movement || this.focusFrame !== undefined) return;
     if (this.centering.pending && this.centering.isZoomRounding(pane, movement))
       return;
+    this.linkedPost = undefined;
     this.centering.cancel();
     this.props.onScrollIntent?.();
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
@@ -660,6 +665,12 @@ class TimelineScroller extends Component<ScrollProps> {
     )
       return null;
     this.followedEndAt = undefined;
+    if (this.linkedPost) {
+      const index = place.anchors.findIndex(
+        (anchor) => anchor.id === this.linkedPost,
+      );
+      if (index > 0) place.anchors.unshift(...place.anchors.splice(index, 1));
+    }
     return place;
   }
 
@@ -818,7 +829,13 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection = restoreTimelineAnchor(
         pane,
         reading.node,
-        { top: place.top, offset: reading.offset },
+        {
+          top: place.top,
+          offset: reading.offset,
+          keepVisible:
+            !!this.linkedPost &&
+            reading.node.dataset.postId === this.linkedPost,
+        },
         correction,
       );
     } else setTimelineScrollTop(pane, place.top);
@@ -841,6 +858,7 @@ class TimelineScroller extends Component<ScrollProps> {
           ref={this.pane}
           onPointerDown={(event) => {
             if (!startsTimelineDrag(event, this.centering.pending)) return;
+            this.linkedPost = undefined;
             this.centering.cancel();
             this.finishFocusScroll();
           }}
