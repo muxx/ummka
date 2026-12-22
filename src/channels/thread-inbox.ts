@@ -216,10 +216,6 @@ export function openThreadInbox(
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly ReadPreview[] = [];
-  const subscriptionWrites = new Map<
-    string,
-    { pending: boolean; revision: number }
-  >();
   // Absolute team counts also include threads outside the loaded list.
   const pendingCoverage = new Set<{ id: string; through: number }>();
   const confirmedCoverage = new Map<string, number>();
@@ -1562,35 +1558,6 @@ export function openThreadInbox(
         tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
       )
         void this.confirmUnfollow(id);
-    },
-    subscriptionWriteState(id: string) {
-      const state = subscriptionWrites.get(id);
-      return state?.pending ? "pending" : state ? "check" : "ready";
-    },
-    observeSubscriptionChange(id: string) {
-      const state = subscriptionWrites.get(id);
-      if (state) state.revision++;
-    },
-    async withSubscriptionWrite(
-      id: string,
-      run: (
-        check: boolean,
-        revision: () => number,
-      ) => Promise<"check" | undefined>,
-    ) {
-      const previous = subscriptionWrites.get(id);
-      if (closed || previous?.pending) return;
-      const state = { pending: true, revision: previous?.revision ?? 0 };
-      subscriptionWrites.set(id, state);
-      publish();
-      let result: "check" | undefined;
-      try {
-        result = await run(!!previous, () => state.revision);
-      } finally {
-        if (result === "check") state.pending = false;
-        else subscriptionWrites.delete(id);
-        if (!closed) publish();
-      }
     },
     confirmUnfollow(id: string) {
       if (retainedRead?.id === id) retainedRead = null;

@@ -9,9 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
-import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
-
-const noSubscription = () => () => {};
+import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 
 const copy = {
   en: {
@@ -51,14 +49,14 @@ export function ThreadFollowButton({
   host,
   locale,
   online,
-  inbox,
+  lifetime,
   rootId,
 }: {
   control: ReturnType<typeof openThreadFollowControl>;
   host: HTMLDivElement;
   locale: EntryLanguage;
   online: boolean;
-  inbox?: ThreadInboxModel | null;
+  lifetime: AbortSignal;
   rootId: string;
 }) {
   const state = useSyncExternalStore(control.subscribe, control.getSnapshot);
@@ -84,9 +82,9 @@ export function ThreadFollowButton({
 
   const id = useId();
   const text = copy[locale];
-  const subscriptionWrite = useSyncExternalStore(
-    inbox?.subscribe ?? noSubscription,
-    () => inbox?.subscriptionWriteState(rootId) ?? "ready",
+  const writes = threadSubscriptionWrites(lifetime);
+  const subscriptionWrite = useSyncExternalStore(writes.subscribe, () =>
+    writes.state(rootId),
   );
   const check =
     subscriptionWrite === "check" ||
@@ -142,12 +140,12 @@ export function ThreadFollowButton({
 
   async function changeSubscription() {
     if (!online || busy) return;
-    if (!inbox) {
-      if (check) await control.check();
-      else await control.toggle();
+    const retry = writes.retryUnfollow(rootId);
+    if (retry) {
+      await retry;
       return;
     }
-    await inbox.withSubscriptionWrite(rootId, async (checkFirst) => {
+    await writes.run(rootId, async (checkFirst) => {
       if (check || checkFirst) await control.check();
       else await control.toggle();
       if (control.getSnapshot().phase === "unknown") return "check";

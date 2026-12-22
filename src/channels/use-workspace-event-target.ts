@@ -24,6 +24,7 @@ import {
   watchReactionViewport,
 } from "./reaction-viewport.ts";
 import type { OpenThreadSession } from "./ThreadPane.tsx";
+import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -207,7 +208,9 @@ export function useWorkspaceEventTarget({
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
         ) {
-          inbox.model?.observeSubscriptionChange(notice.threadId);
+          threadSubscriptionWrites(connection.lifetime).observe(
+            notice.threadId,
+          );
           eventThread.current?.following?.confirmMembership(
             notice.threadId,
             notice.following,

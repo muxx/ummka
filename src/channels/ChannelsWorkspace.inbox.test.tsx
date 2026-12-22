@@ -136,12 +136,11 @@ test.each(["Followed threads", "Unread"])(
   },
 );
 
-test("a refused list unfollow keeps the discussion and allows another attempt", async () => {
+test("a delayed Mattermost refusal reaches the channel and allows another attempt", async () => {
   const account = mount(true);
   inboxRow(account);
-  account.setThreadFollowing.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 403 })),
-  );
+  const write = deferred<void>();
+  account.setThreadFollowing.mockReturnValueOnce(write.promise);
   fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
   const row = await screen.findByRole("button", { name: /Review this build/ });
   const trigger = within(row.closest("li") as HTMLElement).getByRole("button", {
@@ -156,10 +155,28 @@ test("a refused list unfollow keeps the discussion and allows another attempt", 
     );
   }
   await unfollow();
+  const channel = screen.getByRole("button", { name: /General/ });
+  channel.focus();
+  fireEvent.click(channel);
+  await act(async () =>
+    write.reject(
+      new ResponseError(
+        Response.json(
+          { id: "thread.refused", status_code: 403 },
+          { status: 403 },
+        ),
+      ),
+    ),
+  );
   expect(
     await screen.findByText("Couldn’t unfollow this thread."),
   ).toBeTruthy();
-  expect(row.isConnected).toBe(true);
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /Threads/ }));
+  const current = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  expect(current).toBe(row);
   await unfollow();
   await waitFor(() => expect(row.isConnected).toBe(false));
   expect(account.setThreadFollowing).toHaveBeenCalledTimes(2);
@@ -207,7 +224,7 @@ test("the unfollow stays pending when another tab remounts the row", async () =>
 
 test
   .skipIf(isMobile)
-  .each(["confirmed", "lost", "refollowed", "echoed"] as const)(
+  .each(["confirmed", "lost", "refollowed", "echoed", "header retry"] as const)(
   "a list unfollow with a %s response preserves the open pane and reflects signed membership",
   async (outcome) => {
     const { account, target } = liveWorkspace();
@@ -267,7 +284,7 @@ test
           owner.signal,
         ),
       );
-    } else {
+    } else if (outcome !== "header retry") {
       following = false;
       account.readFollowedThreads.mockResolvedValue({
         items: [],
@@ -277,6 +294,8 @@ test
     account.readThreadPage.mockClear();
     await act(async () => {
       if (outcome === "lost") write.reject(new TypeError("Response lost"));
+      else if (outcome === "header retry")
+        write.reject(new ResponseError(new Response(null, { status: 403 })));
       else write.resolve();
     });
     if (outcome === "confirmed") {
@@ -309,6 +328,20 @@ test
       handleEscape();
       await act(async () => verification.resolve());
     }
+    if (outcome === "header retry") {
+      const check = await pane.findByRole("button", {
+        name: "Check subscription",
+      });
+      await act(async () => fireEvent.click(check));
+      expect(
+        await pane.findByRole("button", { name: "Check subscription" }),
+      ).toBe(check);
+      expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+      following = false;
+      await act(async () => fireEvent.click(check));
+      expect(account.readThreadPage).toHaveBeenCalledTimes(3);
+      expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+    }
     await waitFor(() => {
       expect(bell.getAttribute("aria-pressed")).toBe(String(following));
       expect(bell.getAttribute("aria-busy")).toBeNull();
@@ -320,6 +353,41 @@ test
       expect(await screen.findByText("Unfollowed thread.")).toBeTruthy();
   },
 );
+
+test("a direct-thread unfollow keeps its pending state and completion across teams", async () => {
+  const account = mount(true);
+  const source = inboxRow(account, true);
+  const write = deferred<void>();
+  account.setThreadFollowing.mockReturnValue(write.promise);
+  async function openThreads() {
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    return screen.findByRole("button", { name: /Review this build/ });
+  }
+  async function action(row: HTMLElement) {
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    return within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" });
+  }
+  const row = await openThreads();
+  fireEvent.click(await action(row));
+  account.setDirectoryScope({ teamId: "n".repeat(26) });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  const other = await openThreads();
+  const pending = await action(other);
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(pending);
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(account.setThreadFollowing.mock.calls[0]?.[1].id).toBe(source.id);
+  handleEscape();
+  await act(async () => write.resolve());
+  expect(other.isConnected).toBe(false);
+  expect(await screen.findByText("Unfollowed thread.")).toBeTruthy();
+});
 
 test.each(["refollowed", "verification failed"] as const)(
   "a closed discussion uses signed membership after an overlapping event (%s)",

@@ -216,6 +216,7 @@ import type {
   openThreadReplyWindow,
   RemovedThreadRoot,
 } from "./thread-reply-window.ts";
+import { threadSubscriptionWrites } from "./thread-subscription-writes.ts";
 import { focusedPostPosition } from "./timeline-link-position.ts";
 import {
   type ChannelHistoryAccess,
@@ -1201,6 +1202,19 @@ export function ChannelsWorkspace({
     directoryDenied ? null : (settings?.collapsedThreads ?? null),
     online,
     sessionIssue,
+  );
+  const subscriptionInbox = inbox.model;
+  useLayoutEffect(
+    () =>
+      threadSubscriptionWrites(connection.lifetime).onConfirmation(
+        (rootId, following) => {
+          eventThread.current?.following?.confirmMembership(rootId, following);
+          return following
+            ? subscriptionInbox?.refreshReadState()
+            : subscriptionInbox?.confirmUnfollow(rootId);
+        },
+      ),
+    [connection.lifetime, subscriptionInbox],
   );
   const { cancelPreparation } = inbox;
   const cancelCollectionOpen = collections.cancelPreparation;
@@ -5060,11 +5074,7 @@ export function ChannelsWorkspace({
                       false,
                       connection.lifetime,
                     ),
-                  confirm: (rootId, value) =>
-                    eventThread.current?.following?.confirmMembership(
-                      rootId,
-                      value,
-                    ),
+                  report: reportFeedback,
                 },
                 report: (message, options) =>
                   reportFeedback(message, {

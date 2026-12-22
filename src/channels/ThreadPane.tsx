@@ -1822,7 +1822,7 @@ function ThreadContent({
             host={controlsHost}
             locale={locale}
             online={online}
-            inbox={reading?.inbox}
+            lifetime={connection.lifetime}
             rootId={reader.rootId}
           />
         )}
