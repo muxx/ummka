@@ -115,18 +115,24 @@ pub fn installed() -> Result<Version, Failure> {
 }
 
 fn installed_version(info: &str) -> Result<Version, Failure> {
-    if info.starts_with("hold ") {
-        return Err(Failure::Held);
-    }
+    require_install(info)?;
     configured_version(info)
+}
+
+fn require_install(info: &str) -> Result<(), Failure> {
+    match info.split_once(' ') {
+        Some(("install", _)) => Ok(()),
+        Some(("hold", _)) => Err(Failure::Held),
+        _ => Err(Failure::Interrupted),
+    }
 }
 
 // Opening a verified file leaves installation policy to the desktop installer.
 // The APT helper always uses installed(), which rejects held packages.
 fn configured_version(info: &str) -> Result<Version, Failure> {
     let version = info
-        .strip_prefix("install ok installed amd64 ")
-        .or_else(|| info.strip_prefix("hold ok installed amd64 "))
+        .split_once(' ')
+        .and_then(|(_, state)| state.strip_prefix("ok installed amd64 "))
         .ok_or(Failure::Interrupted)?;
     Version::parse(version).map_err(|_| Failure::InvalidPackage)
 }
@@ -259,7 +265,7 @@ impl Client {
         action: &Available,
         progress: impl FnMut(Stage),
     ) -> Result<(), &'static str> {
-        self.install_with(action, FILES, installed, |package, stamp| {
+        self.install_with(action, FILES, installed_status, |package, stamp| {
             let mut command = Command::new("/usr/bin/pkexec");
             command.args(["--disable-internal-agent", HELPER, "--apt"]);
             run(command, package, stamp, progress)
@@ -270,7 +276,7 @@ impl Client {
         &mut self,
         action: &Available,
         files: [&str; 3],
-        current: impl FnOnce() -> Result<Version, Failure>,
+        current: impl FnOnce() -> Result<String, Failure>,
         apply: impl FnOnce(&Offer, &str) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         let Some(Pending::Apt { package, stamp, id }) = &self.pending else {
@@ -287,10 +293,12 @@ impl Client {
             return Err("deb-changed");
         }
         let current = current.map_err(|reason| message(reason as i32))?;
-        if current >= Version::parse(&package.version).map_err(|_| INVALID_PACKAGE)? {
+        let version = configured_version(&current).map_err(|reason| message(reason as i32))?;
+        if version >= Version::parse(&package.version).map_err(|_| INVALID_PACKAGE)? {
             self.pending = None;
             return Ok(());
         }
+        require_install(&current).map_err(|reason| message(reason as i32))?;
         let result = apply(package, stamp);
         if result.is_err() && Setup::read(files).stamp().as_ref() != Some(stamp) {
             self.pending = None;
@@ -384,10 +392,11 @@ mod tests {
             installed_version("hold ok installed amd64 1.0.9"),
             Err(Failure::Held)
         );
-        assert_eq!(
-            configured_version("hold ok installed amd64 1.0.9"),
-            Ok(Version::new(1, 0, 9))
-        );
+        for want in ["hold", "deinstall", "purge"] {
+            let state = format!("{want} ok installed amd64 1.0.9");
+            assert_eq!(configured_version(&state), Ok(Version::new(1, 0, 9)));
+            assert!(installed_version(&state).is_err());
+        }
         assert_eq!(
             configured_version("hold ok unpacked amd64 1.0.9"),
             Err(Failure::Interrupted)
@@ -446,13 +455,13 @@ mod tests {
     fn an_external_upgrade_consumes_the_offer_without_authorization() {
         with_setup(|files| {
             let mut client = Client::default();
-            for patch in [10, 11] {
+            for (want, patch) in [("install", 10), ("install", 11), ("hold", 10), ("hold", 11)] {
                 let action = select(&mut client, files);
                 assert_eq!(
                     client.install_with(
                         &action,
                         files,
-                        || Ok(Version::new(1, 0, patch)),
+                        || Ok(format!("{want} ok installed amd64 1.0.{patch}")),
                         |_, _| Err("deb-authorization")
                     ),
                     Ok(())
@@ -497,7 +506,12 @@ mod tests {
             let mut client = Client::default();
             let action = select(&mut client, files);
             assert_eq!(
-                client.install_with(&action, files, || Err(Failure::Held), |_, _| panic!()),
+                client.install_with(
+                    &action,
+                    files,
+                    || Ok("hold ok installed amd64 1.0.9".into()),
+                    |_, _| panic!()
+                ),
                 Err("deb-held")
             );
             std::fs::remove_file(files[2]).unwrap();
@@ -580,8 +594,8 @@ mod tests {
         });
     }
 
-    fn previous() -> Result<Version, Failure> {
-        Ok(Version::new(1, 0, 9))
+    fn previous() -> Result<String, Failure> {
+        Ok("install ok installed amd64 1.0.9".into())
     }
 
     fn offer() -> Offer {
