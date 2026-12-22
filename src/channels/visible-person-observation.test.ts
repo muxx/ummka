@@ -75,13 +75,9 @@ test("a failed username confirmation keeps cached details hidden until retry suc
   account.refreshVisiblePerson
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(first);
-  const card = observeVisiblePerson(
-    account,
-    first.id,
-    source.signal,
-    true,
-    first.username,
-  );
+  const card = observeVisiblePerson(account, first.id, source.signal, true, {
+    username: first.username,
+  });
   expect(card.getSnapshot().value).toBeNull();
   await waitFor(() =>
     expect(card.getSnapshot()).toEqual({ status: "network", value: null }),

@@ -1175,6 +1175,31 @@ test("a late signed username result cannot appear under another account", async 
   );
 });
 
+test("a standalone group keeps its signed omission across a brief interruption", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  connection.readSavedProfiles.mockResolvedValue(empty);
+  const query = { ids: [], usernames: [], mentions: ["ops"] };
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(connection, query, online, sessionIssue),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.unmatchedMentions?.has("ops")).toBe(true),
+  );
+  view.rerender(false);
+  await act(async () => {});
+  expect(view.result.current.unmatchedMentions).toBeUndefined();
+  view.rerender(true);
+  await act(async () => {});
+  expect(view.result.current.unmatchedMentions?.has("ops")).toBe(true);
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+  act(() => authors.invalidateMissingMentions());
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+});
+
 test("group discovery waits for the signed username batch after reconnecting", async () => {
   const connection = account();
   connection.readSavedProfiles.mockResolvedValue(empty);

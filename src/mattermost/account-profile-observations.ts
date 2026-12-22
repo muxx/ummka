@@ -756,11 +756,11 @@ export function createWarmAuthorProfiles() {
     },
     freshMention,
     markMentionGap,
-    needsMentionConfirmation(name: string, id: string) {
+    needsMentionConfirmation(name: string, id: string | null) {
       const owner = mentionOwners.get(name);
       return (
-        owner?.id !== id ||
-        owner.check?.id !== id ||
+        (owner?.id ?? null) !== id ||
+        owner?.check?.id !== id ||
         owner.check.order <= lastGap ||
         !freshMention(name)
       );

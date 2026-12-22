@@ -11,6 +11,10 @@ import { isMobile } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  type MentionConfirmation,
+  mentionConfirmation,
+} from "./mention-profile-check.ts";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import {
   observeProfilePosition,
@@ -37,7 +41,7 @@ type ProfileTriggerSource = {
   element: RefObject<HTMLElement | null>;
   fallback?: RefObject<HTMLElement | null>;
   requiresOnline?: boolean;
-  mention?: string;
+  mention?: { username: string; handle: string };
 };
 
 export function useProfileTrigger(
@@ -51,7 +55,7 @@ export function useProfileTrigger(
     id: string;
     route: string;
     origin: HTMLButtonElement | null;
-    confirmUsername?: string;
+    confirmation?: MentionConfirmation;
     key: string;
   }>();
   const key = source?.key ?? id;
@@ -91,11 +95,14 @@ export function useProfileTrigger(
               account: scope.account,
               id,
               origin: element,
-              confirmUsername:
+              confirmation:
                 source?.mention &&
-                authors?.needsMentionConfirmation(source.mention, id)
-                  ? source.mention
-                  : undefined,
+                mentionConfirmation(
+                  scope.account,
+                  source.mention.handle,
+                  source.mention.username,
+                  id,
+                ),
               route: scope.route,
               key,
             });
@@ -105,7 +112,7 @@ export function useProfileTrigger(
       active?.origin && scope ? (
         <ParticipantProfileDialog
           origin={active.origin}
-          confirmUsername={active.confirmUsername}
+          confirmation={active.confirmation}
           id={active.id}
           scope={scope}
           locale={locale}
@@ -125,7 +132,7 @@ const labels = {
 
 export function ParticipantProfileDialog({
   origin,
-  confirmUsername,
+  confirmation,
   returnControl,
   id,
   scope,
@@ -134,7 +141,7 @@ export function ParticipantProfileDialog({
   onClose,
 }: {
   origin: HTMLButtonElement;
-  confirmUsername?: string;
+  confirmation?: MentionConfirmation;
   returnControl?: () => HTMLElement | null;
   id: string;
   scope: ProfileTriggerScope;
@@ -223,7 +230,7 @@ export function ParticipantProfileDialog({
       </div>
       <ReactionParticipantProfile
         account={scope.account}
-        confirmUsername={confirmUsername}
+        confirmation={confirmation}
         userId={scope.userId}
         language={locale}
         id={id}

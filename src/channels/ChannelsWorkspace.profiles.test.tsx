@@ -1671,10 +1671,7 @@ test("an active reader reuses verified mentions across channels and rechecks jus
     }),
   );
   await waitFor(() =>
-    expect(names()).toEqual([
-      ["sam", "vera", "vera."],
-      ["vera", "vera."],
-    ]),
+    expect(names()).toEqual([["sam", "vera", "vera."], ["vera"]]),
   );
   const button = await screen.findByRole("button", { name: "@vera" });
   const audience = account.observeChannelEvents.mock.calls[0][3];
@@ -1702,6 +1699,79 @@ test("an active reader reuses verified mentions across channels and rechecks jus
   await waitFor(() => expect(names()).toHaveLength(3));
   expect(names().at(-1)).toEqual(["sam", "vera", "vera."]);
 });
+
+test.each([true, false])(
+  "a punctuated label survives offline and checks longer spellings before opening (claimed %s)",
+  async (claimed) => {
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Vera North",
+    });
+    const longer = channelProfile({
+      id: "p".repeat(26),
+      username: "vera.",
+      firstName: "Other owner",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      directProfile: vera,
+      contents: { message: "Ask @ops and @vera." },
+    });
+    const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
+    if (!reader || !audience) throw Error("Missing observer");
+    act(() => reader(true));
+    const batches = () =>
+      account.refreshSavedProfiles.mock.calls
+        .map(([q]) => q.usernames)
+        .filter((logins) => logins.length);
+    const held = deferred<(typeof vera)[]>();
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera")
+        ? [vera]
+        : usernames.includes("vera.")
+          ? held.promise
+          : [],
+    );
+    account.refreshVisiblePerson.mockResolvedValue(vera);
+    await screen.findByRole("button", { name: "@Vera North" });
+    await act(async () => reader(false));
+    await act(async () => account.setOnline(false));
+    expect(screen.getByText("@Vera North")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "@Vera North" })).toBeNull();
+    await act(async () => account.setOnline(true));
+    await act(async () => {
+      audience({
+        kind: "policyChanged",
+        policyGeneration: 1,
+        freshQueue: true,
+      });
+      reader(true);
+    });
+    const source = screen.getByRole("button", { name: "@Vera North" });
+    expect(batches()).toEqual([["ops", "vera", "vera."]]);
+    fireEvent.click(source);
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    expect(batches().at(-1)).toEqual(["vera."]);
+    expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
+    if (claimed)
+      account.readSavedProfiles.mockResolvedValue({
+        profiles: { [vera.id]: vera, [longer.id]: longer },
+        usernames: { vera: vera.id, "vera.": longer.id },
+      });
+    await act(async () => held.resolve(claimed ? [longer] : []));
+    if (claimed) {
+      await card.findByText("Profile unavailable");
+      expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
+      expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await screen.findByRole("button", { name: "@Other owner" });
+    } else {
+      await card.findByText("Vera North");
+      expect(account.refreshVisiblePerson).toHaveBeenCalledOnce();
+    }
+  },
+);
 
 test.each([true, false])(
   "opening after a gap verifies the username before showing any cached details (renamed %s)",

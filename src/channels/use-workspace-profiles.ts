@@ -14,6 +14,7 @@ import {
   type ObserveProfileAliases,
   type VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
+import { rememberSavedMentions } from "./mention-profile-check.ts";
 import { hasKnownMentionPrefix } from "./published-mentions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -299,10 +300,7 @@ export function useWorkspaceProfiles(
         // Outside a live reader, a second pane cannot rely on events to
         // invalidate the first pane's owner.
         if (!authors.observesMentions()) return true;
-        if (known(name)) return false;
-        return !(
-          owners.get(name)?.omitted && hasKnownMentionPrefix(name, known)
-        );
+        return !known(name) && !owners.get(name)?.omitted;
       }
       const missing = {
         ids: ids.filter(
@@ -326,30 +324,13 @@ export function useWorkspaceProfiles(
               (name) => mentionNames.has(name) || batch.get(name) !== null,
             );
             if (!names.length || signal.aborted) return;
-            let rows: SavedProfiles;
-            try {
-              rows = await connection.readSavedProfiles({
-                ids: [],
-                usernames: names,
-              });
-            } catch (error) {
-              signal.throwIfAborted();
-              if (workspaceFailure(error, "network") === "storage") return;
-              throw error;
-            }
-            if (signal.aborted) return;
-            for (const name of names) {
-              const id = rows.usernames[name];
-              const profile = rows.profiles[id];
-              if (profile?.username === name && !profile.deleteAt)
-                authors.rememberMention(
-                  name,
-                  order,
-                  profile,
-                  batch.get(name) === id,
-                  rows.ownershipRevision,
-                );
-            }
+            await rememberSavedMentions(
+              connection,
+              names,
+              order,
+              batch,
+              signal,
+            );
           },
           matched(batch) {
             if (
@@ -592,36 +573,38 @@ export function useWorkspaceProfiles(
       usernames[profile.username] = profile.id;
       if (mentioned) mentionUsernames[profile.username] = profile.id;
     }
-    const unmatchedMentions =
-      online && mentionNames.size
-        ? new Set(
-            [...mentionNames].filter((name) => {
-              if (claimedMentions.has(name)) return false;
-              const owner = knownOwners.get(name);
-              const observation =
-                result?.cycle === cycle ? result.observed.get(name) : undefined;
-              const local = currentOmission(observation, owner);
-              if (local && result?.confirmed.has(name)) return true;
-              return (
-                (owner?.omitted ||
-                  (local && observation?.mentionCycle === cycle)) &&
-                hasKnownMentionPrefix(
-                  name,
-                  (shorter) =>
-                    knownOwners.get(shorter)?.verified === true &&
-                    Object.hasOwn(mentionUsernames, shorter),
-                )
-              );
-            }),
-          )
-        : undefined;
+    const unmatchedMentions = mentionNames.size
+      ? new Set(
+          [...mentionNames].filter((name) => {
+            if (claimedMentions.has(name)) return false;
+            const owner = knownOwners.get(name);
+            if (online && owner?.omitted && authors.freshMention(name))
+              return true;
+            const observation =
+              result?.cycle === cycle ? result.observed.get(name) : undefined;
+            const local = currentOmission(observation, owner);
+            if (local && result?.confirmed.has(name)) return true;
+            return (
+              (owner?.omitted ||
+                (local && observation?.mentionCycle === cycle)) &&
+              hasKnownMentionPrefix(
+                name,
+                (shorter) =>
+                  knownOwners.get(shorter)?.verified === true &&
+                  Object.hasOwn(mentionUsernames, shorter),
+              )
+            );
+          }),
+        )
+      : undefined;
     return mentionNames.size
       ? {
           profiles,
           usernames,
           mentionUsernames,
           ...(savedMentions.size && { savedMentions }),
-          ...(unmatchedMentions && { unmatchedMentions }),
+          ...(unmatchedMentions &&
+            (online || unmatchedMentions.size) && { unmatchedMentions }),
         }
       : { profiles, usernames };
   }, [
@@ -631,6 +614,7 @@ export function useWorkspaceProfiles(
     labelNames,
     selected,
     knownOwners,
+    authors,
     connection,
     online,
     mentionNames,

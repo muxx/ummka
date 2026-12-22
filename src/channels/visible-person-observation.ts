@@ -1,5 +1,6 @@
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import type { MentionConfirmation } from "./mention-profile-check.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
@@ -18,7 +19,7 @@ export function observeVisiblePerson(
   id: string,
   source: AbortSignal,
   online: boolean,
-  confirmUsername?: string,
+  confirmation?: MentionConfirmation,
 ) {
   if (!isMattermostId(id)) throw TypeError("Invalid Mattermost profile ID.");
   const authors = authorsFor(account);
@@ -39,15 +40,13 @@ export function observeVisiblePerson(
     // After missed directory events the cached label is still useful, but
     // the profile and its actions must wait for the exact ID read.
     const mismatch =
-      confirmUsername &&
+      confirmation &&
       next === "ready" &&
-      known?.username !== confirmUsername;
+      known?.username !== confirmation.username;
     const settled =
       visible && (known === null || mismatch) ? "forbidden" : next;
     const value =
-      visible &&
-      settled !== "forbidden" &&
-      (!confirmUsername || next === "ready")
+      visible && settled !== "forbidden" && (!confirmation || next === "ready")
         ? (known ?? null)
         : null;
     if (state.status !== settled || state.value !== value) {
@@ -66,7 +65,7 @@ export function observeVisiblePerson(
     signal.addEventListener("abort", read.stop, { once: true });
     let stage: "storage" | "network" = "storage";
     try {
-      if (!confirmUsername && !authors.knows(id)) {
+      if (!confirmation && !authors.knows(id)) {
         publish("loading");
         const cached = await account.readSavedProfiles({
           ids: [id],
@@ -81,13 +80,21 @@ export function observeVisiblePerson(
       publish(connected ? "refreshing" : "offline");
       if (!connected || signal.aborted) return;
       stage = "network";
+      if (
+        confirmation?.checkLonger &&
+        !(await confirmation.checkLonger(signal))
+      ) {
+        if (!signal.aborted) publish("forbidden");
+        return;
+      }
+      signal.throwIfAborted();
       const exact = await account.refreshVisiblePerson(id, signal);
       signal.throwIfAborted();
       if (exact && exact.id !== id)
         throw TypeError("Unexpected Mattermost profile identity.");
       read.publish([id], () => exact ?? undefined, "exact");
-      if (confirmUsername && exact?.username !== confirmUsername) {
-        if (exact) authors.retireMention(confirmUsername, id);
+      if (confirmation && exact?.username !== confirmation.username) {
+        if (exact) authors.retireMention(confirmation.username, id);
         publish("forbidden");
       } else publish("ready");
     } catch (error) {

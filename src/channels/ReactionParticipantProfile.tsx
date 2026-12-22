@@ -13,6 +13,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { OwnProfileWindow } from "../entry/OwnProfileWindow.tsx";
 import { ownProfileCopy } from "../entry/own-profile-copy.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
+import type { MentionConfirmation } from "./mention-profile-check.ts";
 import { ProfileCard } from "./ProfileCard.tsx";
 import {
   ProfileCardSettings,
@@ -73,7 +74,7 @@ function profileUnavailable(profile: ReturnType<Observation["getSnapshot"]>) {
 
 export function ReactionParticipantProfile({
   account,
-  confirmUsername,
+  confirmation,
   userId,
   language,
   id,
@@ -83,7 +84,7 @@ export function ReactionParticipantProfile({
   revoke,
 }: {
   account: WorkspaceConnection;
-  confirmUsername?: string;
+  confirmation?: MentionConfirmation;
   userId: string;
   language: EntryLanguage;
   id: string;
@@ -133,11 +134,11 @@ export function ReactionParticipantProfile({
         id,
         source.signal,
         onlineAtOpen(),
-        confirmUsername,
+        confirmation,
       ),
     );
     return () => source.abort();
-  }, [account, id, confirmUsername]);
+  }, [account, id, confirmation]);
   const subscribe = useCallback(
     (notify: () => void) => {
       const visit = observation;

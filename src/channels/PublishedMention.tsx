@@ -179,7 +179,7 @@ export function PublishedMention({
       element: source,
       fallback: marker,
       requiresOnline: true,
-      mention: person?.username,
+      mention: person && { username: person.username, handle: node.handle },
     },
   );
   const fallback = verified ? (
