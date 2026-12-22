@@ -346,7 +346,6 @@ function Fixture() {
                   collapsedThreads={false}
                   teamId=""
                   controlsHost={null}
-                  confirmFollowing={noChange}
                   locale="en"
                   online
                   author={author}

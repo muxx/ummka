@@ -20,7 +20,6 @@ import { checkRedCardPixel } from "./card-image-frames.ts";
 const { channelId, postId } = cardFrameRetiringTarget;
 const author = () => ({ name: "Release fixture" });
 const rootId = "j".repeat(26);
-const confirmFollowing = () => {};
 
 function Fixture({
   account,
@@ -97,7 +96,6 @@ function Fixture({
             collapsedThreads={false}
             teamId={"t".repeat(26)}
             controlsHost={null}
-            confirmFollowing={confirmFollowing}
             locale="en"
             online
             author={author}

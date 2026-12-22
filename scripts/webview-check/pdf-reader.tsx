@@ -93,7 +93,6 @@ function OfflineTimeline({
         collapsedThreads={false}
         teamId={"t".repeat(26)}
         controlsHost={null}
-        confirmFollowing={() => {}}
         locale="en"
         online={false}
         author={() => ({ name: "Alicia" })}
