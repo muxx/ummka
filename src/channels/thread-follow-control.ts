@@ -49,7 +49,7 @@ export function subscribeThreadFollowing(
 }
 
 export function observeThreadFollowWrite(
-  account: Account,
+  account: Pick<Account, "lifetime">,
   rootId: string,
   following: boolean,
 ) {
@@ -97,9 +97,12 @@ export function openThreadFollowControl(
       operation.state = next;
     notify();
   }
-  function confirm(following: boolean, reportAction = true) {
+  function shareMembership(following: boolean) {
     for (const receive of operation.recipients)
       if (receive !== applyMembership) receive(following);
+  }
+  function confirm(following: boolean, reportAction = true) {
+    shareMembership(following);
     confirmed?.(rootId, following);
     const menuWanted = reportAction ? operation.menuWanted : undefined;
     operation.menuWanted = undefined;
@@ -226,6 +229,7 @@ export function openThreadFollowControl(
               if (failure?.kind === "refused") {
                 reader?.rememberFollowing(actual);
                 if (actual !== state.value) confirm(actual, false);
+                else shareMembership(actual);
                 publish({ value: actual, phase: "refused", wanted });
               } else complete(actual);
             });

@@ -27,7 +27,10 @@ import {
   SidebarActionMenu,
   SidebarMenuItem,
 } from "./SidebarActionMenu.tsx";
-import type { openThreadFollowControl } from "./thread-follow-control.ts";
+import {
+  observeThreadFollowWrite,
+  type openThreadFollowControl,
+} from "./thread-follow-control.ts";
 import { hasThreadReadPreview } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { useThreadActionState } from "./use-thread-pane-read.ts";
@@ -328,6 +331,8 @@ export function ThreadActions({
                 },
             unknown,
           );
+          if (result.kind === "confirmed" && placement === "list" && !unread)
+            observeThreadFollowWrite(account, rootId, true);
           if (!available()) return;
           if (result.kind === "confirmed") {
             refreshed = model.confirmRead(result.mark);

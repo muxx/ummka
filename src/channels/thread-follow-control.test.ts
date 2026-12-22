@@ -568,6 +568,36 @@ test("a write refusal with read access leaves the thread available for an explic
   expect(confirmed).toHaveBeenCalledExactlyOnceWith(rootId, true);
 });
 
+test("a refusal shares verified membership with the bell even when it matches the row", async () => {
+  const account = setup();
+  await account.reader.open();
+  expect(account.control.getSnapshot().value).toBe(false);
+  const unsubscribe = account.control.subscribe(vi.fn());
+  const row = openThreadFollowControl(
+    account,
+    teamId,
+    channelId,
+    rootId,
+    { unavailable: vi.fn() },
+    account.confirmed,
+  );
+  account.setThreadFollowing.mockRejectedValueOnce(rejection(403));
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await row.toggle();
+
+  expect(row.getSnapshot()).toEqual({
+    value: true,
+    phase: "refused",
+    wanted: false,
+  });
+  expect(account.control.getSnapshot()).toEqual({
+    value: true,
+    phase: "ready",
+  });
+  expect(account.confirmed).not.toHaveBeenCalled();
+  unsubscribe();
+});
+
 test.each([false, true])(
   "a root read without confirmed subscription offers a check without writing (read error %s)",
   async (failed) => {

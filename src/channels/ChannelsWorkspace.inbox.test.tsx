@@ -354,6 +354,71 @@ test.skipIf(isMobile)(
   },
 );
 
+test("marking a row unread reconciles the subscription before a pending unfollow settles", async () => {
+  const account = mount(true);
+  const source = unreadInbox(account);
+  const item = { ...inboxItem(source), unreadReplies: 0 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  const last = {
+    ...reply,
+    channelId: source.channelId,
+    rootId: source.id,
+    createAt: 202,
+  };
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: {
+      ...source,
+      rootId: "",
+      messageSource: undefined,
+      isFollowing: true,
+    },
+    replies: [last],
+  });
+  const write = deferred<void>();
+  account.setThreadFollowing.mockReturnValueOnce(write.promise);
+  account.markThreadUnreadFromPost.mockResolvedValue({
+    id: source.id,
+    lastViewedAt: last.createAt - 1,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  async function choose(label: string) {
+    fireEvent.click(
+      within(row.closest("li") as HTMLElement).getByRole("button", {
+        name: "Discussion actions",
+      }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: label }),
+    );
+  }
+  await choose("Unfollow thread");
+  await choose("Mark as unread");
+  await screen.findByText("Marked as unread.");
+  await act(async () => write.resolve());
+
+  await screen.findByText("Couldn’t unfollow this thread.");
+  expect(row.isConnected).toBe(true);
+  expect(screen.queryByText("Unfollowed thread.")).toBeNull();
+  expect(account.readThreadPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rootId: source.id,
+      direction: "down",
+      perPage: 1,
+    }),
+    expect.any(AbortSignal),
+  );
+});
+
 test("the active inbox receives a direct thread's acknowledged unfollow", async () => {
   const account = mount(true);
   inboxRow(account, true);
