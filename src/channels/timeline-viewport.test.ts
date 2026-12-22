@@ -31,7 +31,7 @@ function viewport(distance: number, zoom = 1) {
 }
 
 test.each([1, 1.25, 4])(
-  "centers a tall reply and offsets unread dividers at zoom %s",
+  "shows the start of a tall reply and offsets unread dividers at zoom %s",
   (zoom) => {
     const pane = viewport(760, zoom);
     const row = document.createElement("article");
@@ -43,7 +43,7 @@ test.each([1, 1.25, 4])(
         new DOMRect(0, 40 + (500 - pane.scrollTop + 3) * zoom, 300, 420 * zoom),
     );
     positionTimelineTarget(pane, row, "center", 3);
-    expect(pane.scrollTop).toBeCloseTo(550);
+    expect(pane.scrollTop).toBeCloseTo(500);
     for (const inset of [64, 95]) {
       positionTimelineTarget(pane, row, inset, 3);
       expect(pane.scrollTop).toBeCloseTo(500 - inset);

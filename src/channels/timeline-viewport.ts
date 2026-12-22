@@ -176,6 +176,13 @@ export function setTimelineScrollTop(pane: HTMLElement, top: number) {
 
 // DOM rectangles include CSS zoom. scrollTop, the requested inset and
 // the temporary entrance translation are all in layout pixels.
+function dateInset(row: Element, height: number) {
+  const day = row
+    .closest(".timeline-day-group")
+    ?.querySelector(":scope > .timeline-day");
+  return Math.min(day?.getBoundingClientRect().height ?? 0, height / 2);
+}
+
 export function positionTimelineTarget(
   pane: HTMLElement,
   target: Element,
@@ -190,7 +197,9 @@ export function positionTimelineTarget(
   const zoom = pane.currentCSSZoom ?? 1;
   const inset =
     position === "center"
-      ? (viewport.height - bounds.height) / (2 * zoom)
+      ? bounds.height > viewport.height
+        ? dateInset(target, viewport.height) / zoom
+        : (viewport.height - bounds.height) / (2 * zoom)
       : position;
   setTimelineScrollTop(
     pane,
@@ -398,7 +407,9 @@ export function restoreTimelineAnchor(
   // Keep the entire target (or the same slice of an oversized post) visible.
   const room = viewport.height - box.height;
   const wanted = place.keepVisible
-    ? Math.max(Math.min(0, room), Math.min(place.offset, Math.max(0, room)))
+    ? room < 0 && place.offset >= 0
+      ? dateInset(row, viewport.height)
+      : Math.max(Math.min(0, room), Math.min(place.offset, Math.max(0, room)))
     : place.offset;
   const current = pane.scrollTop;
   if (offset === wanted) return { top: current, remainder };
