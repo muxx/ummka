@@ -68,14 +68,20 @@ export function mentionConfirmation(
     return;
   if (!longer.length) return { username };
   const owners = authors.selectMentionOwners(new Set(longer));
-  const stillCurrent = () =>
-    longer.every((name) => owners().get(name)?.omitted && !needsCheck(name));
+  // A signed negative result can authorize this visit before the live
+  // reader starts. Other panes still need the account's shared evidence.
+  const local = new Map<string, { order: number; ownership: bigint }>();
+  const eligible = (name: string) =>
+    !needsCheck(name) &&
+    (owners().get(name)?.omitted ||
+      authors.acceptsOmission(name, local.get(name)));
+  const stillCurrent = () => longer.every(eligible);
   return {
     username,
     stillCurrent,
     async checkLonger(signal) {
-      const due = longer.filter(needsCheck);
-      if (!due.length) return stillCurrent();
+      const due = longer.filter((name) => !eligible(name));
+      if (!due.length) return true;
       const read = authors.begin([]);
       const before = owners();
       try {
@@ -115,9 +121,14 @@ export function mentionConfirmation(
           );
           return false;
         }
-        return (
-          due.every((name) => matches.get(name) === null) && stillCurrent()
-        );
+        for (const name of due) {
+          if (matches.get(name) !== null) return false;
+          local.set(name, {
+            order: read.order,
+            ownership: before.get(name)?.ownershipRevision ?? 0n,
+          });
+        }
+        return stillCurrent();
       } catch (error) {
         // A refusal applies only to the longer spellings, not the shorter ID.
         if (workspaceFailure(error, "network") === "forbidden") return false;

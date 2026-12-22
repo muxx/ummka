@@ -208,6 +208,19 @@ export function createWarmAuthorProfiles() {
   function markMentionGap() {
     lastGap = ++observationOrder;
   }
+  function acceptsOmission(name: string, omission: Binding["omission"]) {
+    const binding = mentionOwners.get(name);
+    return Boolean(
+      binding &&
+        omission &&
+        omission.order >= binding.order &&
+        omission.ownership === (binding.claimFloor ?? 0n) &&
+        !binding.ambiguous &&
+        !binding.id &&
+        !binding.refused &&
+        (!binding.lookup?.id || binding.lookup.id === binding.retiredId),
+    );
+  }
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function isMentionVisible(name: string) {
     return [...visibleNames.values()].some((names) => names.has(name));
@@ -713,14 +726,7 @@ export function createWarmAuthorProfiles() {
             !profile &&
             Boolean(binding.refused || binding.invalidated || blocksGroup);
           const ownershipRevision = binding.claimFloor ?? 0n;
-          const omitted = Boolean(
-            binding.omission &&
-              binding.omission.order >= binding.order &&
-              binding.omission.ownership === ownershipRevision &&
-              !blocksGroup &&
-              !binding.refused &&
-              (!binding.lookup?.id || binding.lookup.id === binding.retiredId),
-          );
+          const omitted = acceptsOmission(name, binding.omission);
           next.set(
             name,
             previous?.order === binding.order &&
@@ -755,6 +761,8 @@ export function createWarmAuthorProfiles() {
       };
     },
     freshMention,
+    acceptsOmission,
+    mentionGap: () => lastGap,
     markMentionGap,
     needsMentionConfirmation(name: string, id: string | null) {
       const owner = mentionOwners.get(name);

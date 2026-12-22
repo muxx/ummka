@@ -81,33 +81,31 @@ export function observeVisiblePerson(
       publish(connected ? "refreshing" : "offline");
       if (!connected || signal.aborted) return;
       stage = "network";
-      if (
-        confirmation?.checkLonger &&
-        !(await confirmation.checkLonger(signal))
-      ) {
-        if (!signal.aborted) publish("forbidden");
+      // Both checks must belong to the same uninterrupted event window.
+      // Retry only when an actual gap crossed an in-flight request.
+      while (!signal.aborted) {
+        const gap = authors.mentionGap();
+        if (confirmation?.checkLonger) {
+          const eligible = await confirmation.checkLonger(signal);
+          signal.throwIfAborted();
+          if (gap !== authors.mentionGap()) continue;
+          if (!eligible) {
+            publish("forbidden");
+            return;
+          }
+        }
+        const exact = await account.refreshVisiblePerson(id, signal);
+        signal.throwIfAborted();
+        if (exact && exact.id !== id)
+          throw TypeError("Unexpected Mattermost profile identity.");
+        if (confirmation && gap !== authors.mentionGap()) continue;
+        read.publish([id], () => exact ?? undefined, "exact");
+        if (confirmation && exact?.username !== confirmation.username) {
+          if (exact) authors.retireMention(confirmation.username, id);
+          publish("forbidden");
+        } else publish("ready");
         return;
       }
-      signal.throwIfAborted();
-      const exact = await account.refreshVisiblePerson(id, signal);
-      signal.throwIfAborted();
-      if (exact && exact.id !== id)
-        throw TypeError("Unexpected Mattermost profile identity.");
-      read.publish([id], () => exact ?? undefined, "exact");
-      if (confirmation && exact?.username !== confirmation.username) {
-        if (exact) authors.retireMention(confirmation.username, id);
-        publish("forbidden");
-        return;
-      }
-      // A new queue may have replaced the omission while the ID was in flight.
-      if (
-        confirmation?.stillCurrent?.() === false &&
-        !(await confirmation.checkLonger?.(signal))
-      ) {
-        if (!signal.aborted) publish("forbidden");
-        return;
-      }
-      if (!signal.aborted) publish("ready");
     } catch (error) {
       if (signal.aborted) return;
       const failure = workspaceFailure(error, stage);

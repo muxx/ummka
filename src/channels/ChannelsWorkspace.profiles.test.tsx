@@ -1773,6 +1773,82 @@ test.each([true, false])(
   },
 );
 
+test("the card can confirm a punctuated name before the event reader starts", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera North",
+  });
+  const account = mount(true, true, {
+    accountEvents: true,
+    directProfile: vera,
+    contents: { message: "Ask @vera." },
+  });
+  const reader = account.observeChannelEvents.mock.calls[0][4];
+  if (!reader) throw Error("Missing reader");
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera") ? [vera] : [],
+  );
+  account.refreshVisiblePerson.mockResolvedValue(vera);
+  const source = await screen.findByRole("button", { name: "@Vera North" });
+  act(() => reader(false));
+  fireEvent.click(source);
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  await card.findByText("Vera North");
+  expect(account.refreshVisiblePerson).toHaveBeenCalledOnce();
+  const owners = accountProfilesFor(account.lifetime).selectMentionOwners(
+    new Set(["vera."]),
+  );
+  expect(owners().get("vera.")?.omitted).toBe(false);
+});
+
+test("a second queue replacement keeps a plain mention pending until a new ID response", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera North",
+  });
+  const account = mount(true, true, {
+    accountEvents: true,
+    directProfile: vera,
+    contents: { message: "Ask @vera!" },
+  });
+  const audience = account.observeChannelEvents.mock.calls[0][3];
+  if (!audience) throw Error("Missing audience");
+  const held = deferred<typeof vera>();
+  const latest = deferred<typeof vera>();
+  account.refreshVisiblePerson
+    .mockReturnValueOnce(held.promise)
+    .mockReturnValueOnce(latest.promise);
+  const source = await screen.findByRole("button", { name: "@Vera North" });
+  const gap = (policyGeneration: number) =>
+    act(() =>
+      audience({ kind: "policyChanged", policyGeneration, freshQueue: true }),
+    );
+  gap(1);
+  fireEvent.click(source);
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  await waitFor(() =>
+    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce(),
+  );
+  gap(2);
+  await act(async () => held.resolve(vera));
+  expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+  expect(card.queryByText("Vera North")).toBeNull();
+  expect(
+    card
+      .getByRole("button", { name: "Send message" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  await act(async () => latest.resolve(vera));
+  await card.findByText("Vera North");
+  expect(
+    card
+      .getByRole("button", { name: "Send message" })
+      .hasAttribute("aria-disabled"),
+  ).toBe(false);
+});
+
 test("a new event queue crossing the exact read rechecks the longer spelling before enabling the card", async () => {
   const vera = channelProfile({
     id: "v".repeat(26),
