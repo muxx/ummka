@@ -3225,23 +3225,32 @@ export function ChannelsWorkspace({
   const { confirmFollowing } = inbox;
   useLayoutEffect(
     () =>
-      subscribeThreadFollowing(connection, (id, following, menuUnfollow) => {
+      subscribeThreadFollowing(connection, (id, following, menuWanted) => {
         confirmFollowing(id, following);
-        if (menuUnfollow)
-          reportFeedback(
-            following ? inboxText.unfollowFailed : inboxText.unfollowed,
-            {
-              announcementOnly: !following,
-              key: threadSubscriptionFeedbackKey(id, false),
-              tone: following ? "error" : "success",
-              route: threadListFeedbackRoute,
-            },
-          );
+        if (menuWanted === undefined) return;
+        const messages = menuWanted
+          ? {
+              success: inboxText.followConfirmed,
+              failure: inboxText.followFailed,
+            }
+          : {
+              success: inboxText.unfollowed,
+              failure: inboxText.unfollowFailed,
+            };
+        const settled = following === menuWanted;
+        reportFeedback(settled ? messages.success : messages.failure, {
+          announcementOnly: settled,
+          key: threadSubscriptionFeedbackKey(id, menuWanted),
+          tone: settled ? "success" : "error",
+          route: threadListFeedbackRoute,
+        });
       }),
     [
       connection,
       confirmFollowing,
       reportFeedback,
+      inboxText.followConfirmed,
+      inboxText.followFailed,
       inboxText.unfollowFailed,
       inboxText.unfollowed,
     ],

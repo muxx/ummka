@@ -237,7 +237,7 @@ test.each([true, false])(
     expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
       rootId,
       following,
-      true,
+      false,
     );
     expect(account.setThreadFollowing).toHaveBeenCalledOnce();
     unsubscribe();
@@ -363,7 +363,7 @@ test.each<{
     expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(
       rootId,
       true,
-      true,
+      false,
     );
     expect(account.setThreadFollowing).toHaveBeenCalledOnce();
     stop();
@@ -426,9 +426,35 @@ test("a reply confirmed by the header queues a read on the pending inbox unfollo
   expect(confirmedInInbox).not.toHaveBeenCalled();
   verify(page(true));
   await unfollow;
-  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, true);
+  expect(confirmedInInbox).toHaveBeenCalledExactlyOnceWith(rootId, true, false);
   expect(account.setThreadFollowing).toHaveBeenCalledOnce();
   stop();
+});
+
+test("a delayed matching event settles an uncertain bell write for both controls", async () => {
+  const account = setup();
+  account.readThreadPage.mockResolvedValueOnce(page(true));
+  await account.reader.open();
+  const row = openThreadFollowControl(account, teamId, channelId, rootId, {
+    unavailable: vi.fn(),
+  });
+  const unsubscribe = row.subscribe(vi.fn());
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new TypeError("Disconnected"),
+  );
+  await account.control.toggle();
+  expect(row.getSnapshot()).toEqual({ phase: "unknown", wanted: false });
+
+  expect(observeThreadFollowWrite(account, rootId, false)).toBe(false);
+  account.control.confirmMembership(rootId, false);
+  expect(account.control.getSnapshot()).toEqual({
+    phase: "ready",
+    value: false,
+  });
+  expect(row.getSnapshot()).toEqual({ phase: "ready", value: false });
+  expect(account.confirmed).toHaveBeenCalledExactlyOnceWith(rootId, false);
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  unsubscribe();
 });
 
 test.each([

@@ -197,9 +197,13 @@ test("the list checks a lost unfollow response with the follow control", async (
   );
 });
 
-test.skipIf(isMobile).each([true, false])(
-  "the list reports a subscription change started by the bell (following: %s)",
-  async (following) => {
+test.skipIf(isMobile).each([
+  { following: true, retryFromHeader: false },
+  { following: false, retryFromHeader: false },
+  { following: true, retryFromHeader: true },
+])(
+  "the list reports a subscription change started by the bell (following: $following, header retry: $retryFromHeader)",
+  async ({ following, retryFromHeader }) => {
     const account = mount(true);
     const source = unreadInbox(account);
     const subscribedPage = (isFollowing: boolean) => ({
@@ -225,6 +229,10 @@ test.skipIf(isMobile).each([true, false])(
       }),
     );
     await pane.findByRole("button", { name: "Check subscription" });
+    if (retryFromHeader)
+      account.readThreadPage.mockRejectedValueOnce(
+        new TypeError("Disconnected"),
+      );
     account.readThreadPage.mockResolvedValue(subscribedPage(following));
     fireEvent.click(
       within(row.closest("li") as HTMLElement).getByRole("button", {
@@ -236,10 +244,19 @@ test.skipIf(isMobile).each([true, false])(
         await screen.findByRole("dialog", { name: "Discussion actions" }),
       ).getByRole("button", { name: "Check subscription" }),
     );
+    if (retryFromHeader) {
+      await screen.findByText("The server did not confirm the follow.");
+      fireEvent.click(
+        await pane.findByRole("button", { name: "Check subscription" }),
+      );
+    }
 
     await screen.findByText(
       following ? "Followed thread." : "Unfollowed thread.",
     );
+    expect(
+      screen.queryByText("The server did not confirm the follow."),
+    ).toBeNull();
     expect(screen.queryByText("Couldn’t unfollow this thread.")).toBeNull();
     expect(account.setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
       team.id,
@@ -249,6 +266,46 @@ test.skipIf(isMobile).each([true, false])(
     );
   },
 );
+
+test("a refused menu unfollow reports only the refusal while applying the signed membership", async () => {
+  const account = mount(true);
+  const source = inboxRow(account);
+  account.setThreadFollowing.mockRejectedValueOnce(
+    new ResponseError(
+      new Response(
+        JSON.stringify({ id: "fixture.refused", status_code: 403 }),
+        { status: 403 },
+      ),
+    ),
+  );
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: {
+      ...source,
+      rootId: "",
+      messageSource: undefined,
+      isFollowing: false,
+    },
+  });
+  await userEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  await userEvent.click(
+    within(row.closest("li") as HTMLElement).getByRole("button", {
+      name: "Discussion actions",
+    }),
+  );
+  await userEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Unfollow thread" }),
+  );
+
+  await screen.findByText("Couldn’t unfollow this thread.");
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  expect(screen.queryByText("Unfollowed thread.")).toBeNull();
+  expect(account.setThreadFollowing).toHaveBeenCalledOnce();
+  expect(account.readThreadPage).toHaveBeenCalledOnce();
+});
 
 test.skipIf(isMobile)(
   "the header check reports a menu unfollow that did not take effect",

@@ -274,10 +274,12 @@ export function ThreadActions({
         "issue",
         key,
       );
-    else if (checkingFollow) {
-      if (result.value === true) report(text.followConfirmed, "success", key);
-      else report(text.followFailed, "issue", key);
-    } else if (result.phase === "refused") report(text.unfollowFailed);
+    else if (result.phase === "refused")
+      report(
+        checkingFollow ? text.followFailed : text.unfollowFailed,
+        "issue",
+        key,
+      );
   }
   async function run() {
     if (

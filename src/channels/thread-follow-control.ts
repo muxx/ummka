@@ -19,7 +19,7 @@ type State = {
 type SubscriptionOperation = {
   state?: State;
   observe?: (following?: boolean) => void;
-  menuUnfollow?: boolean;
+  menuWanted?: boolean;
   listeners: Set<() => void>;
   recipients: Set<(following: boolean) => void>;
 };
@@ -31,7 +31,7 @@ const accountOperations = new WeakMap<
 type Confirmation = (
   id: string,
   following: boolean,
-  menuUnfollow: boolean,
+  menuWanted: boolean | undefined,
 ) => void;
 const accountConfirmations = new WeakMap<object, Set<Confirmation>>();
 
@@ -97,14 +97,14 @@ export function openThreadFollowControl(
       operation.state = next;
     notify();
   }
-  function confirm(following: boolean) {
+  function confirm(following: boolean, reportAction = true) {
     for (const receive of operation.recipients)
       if (receive !== applyMembership) receive(following);
     confirmed?.(rootId, following);
-    const menuUnfollow = operation.menuUnfollow === true;
-    operation.menuUnfollow = undefined;
+    const menuWanted = reportAction ? operation.menuWanted : undefined;
+    operation.menuWanted = undefined;
     for (const listener of accountConfirmations.get(key) ?? [])
-      listener(rootId, following, menuUnfollow);
+      listener(rootId, following, menuWanted);
   }
   function observe() {
     const page = reader?.getSnapshot();
@@ -185,8 +185,8 @@ export function openThreadFollowControl(
     // A parked window cannot retain the previous value across an uncertain action.
     reader?.rememberFollowing(undefined);
     const attempted = wanted ?? operation.state?.wanted ?? state.wanted;
-    if (wanted !== undefined || (attempted === false && !reader))
-      operation.menuUnfollow = attempted === false && !reader;
+    if (wanted !== undefined || (!reader && attempted !== undefined))
+      operation.menuWanted = reader ? undefined : attempted;
     publish({
       value: state.value,
       phase: wanted === undefined ? "checking" : "saving",
@@ -225,7 +225,7 @@ export function openThreadFollowControl(
             await verify((actual) => {
               if (failure?.kind === "refused") {
                 reader?.rememberFollowing(actual);
-                if (actual !== state.value) confirm(actual);
+                if (actual !== state.value) confirm(actual, false);
                 publish({ value: actual, phase: "refused", wanted });
               } else complete(actual);
             });
@@ -260,7 +260,7 @@ export function openThreadFollowControl(
         attempted !== undefined && (signal.aborted || state.phase === "unknown")
           ? { phase: "unknown", wanted: attempted }
           : undefined;
-      if (!operation.state) operation.menuUnfollow = undefined;
+      if (!operation.state) operation.menuWanted = undefined;
       notify();
       if (readAfter && !signal.aborted) {
         readAfter = false;
@@ -293,7 +293,10 @@ export function openThreadFollowControl(
         readAfter = true;
         return;
       }
-      applyMembership(value);
+      if (operation.state?.phase === "unknown") {
+        operation.state = undefined;
+        complete(value);
+      } else applyMembership(value);
     },
     confirmUnread(atSend?: State) {
       if (signal.aborted) return;
