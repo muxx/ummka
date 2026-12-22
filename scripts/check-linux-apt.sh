@@ -51,6 +51,19 @@ if [[ ${1:-} == --release || ${1:-} == --candidate ]]; then
 fi
 
 [[ $# -eq 0 ]]
+# The offline images are always amd64. Cross builds need the matching
+# Rust standard library and GNU linker, even when Docker emulates amd64.
+if [[ $(uname -m) != x86_64 ]]; then
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-x86_64-linux-gnu-gcc}
+fi
+probe=$(cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path src-tauri/linux/install-deb/Cargo.toml \
+    --bin ummka-install-deb --no-run --message-format=json |
+    jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "ummka-install-deb" and .profile.test) | .executable]
+        | if length == 1 and (.[0] | type == "string" and length > 0) then .[0]
+          else error("Expected one APT test executable") end')
+install -m 755 "$probe" "$fixtures/probe"
+chmod 755 "$fixtures"
+
 package() {
     local name=$1 version=$2 dest=$work/$1-$2
     mkdir -p "$dest/DEBIAN" "$dest/usr/share/$name"
@@ -61,6 +74,7 @@ package() {
         echo 'Architecture: amd64'
         echo 'Maintainer: Test <apt@example.invalid>'
         echo 'Description: Offline APT test'
+        if [[ $version == 9.0.0 ]]; then echo 'Phased-Update-Percentage: 0'; fi
         if [[ $version == 1.0.10 ]]; then echo 'Depends: ummka-apt-dep'; fi
     } > "$dest/DEBIAN/control"
     dpkg-deb --root-owner-group -b "$dest" "$dest.deb" > /dev/null
@@ -93,6 +107,14 @@ cp "$work/ummka-apt-dep-1.0.0.deb" "$work/ummka-9.0.0.deb" "$fixtures/distro/"
 cp "$fixtures/second/apt/dists/ummka-stable/Release" "$work/stale"
 sed -i "s/^Valid-Until:.*/Valid-Until: $(date -u -R -d 'yesterday')/" "$work/stale"
 gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/expired" "$work/stale"
+sed '/^Valid-Until:/d' "$fixtures/second/apt/dists/ummka-stable/Release" > "$work/undated"
+gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/undated" "$work/undated"
+sed "s/^Valid-Until:.*/Valid-Until: $(date -u -R -d '+8 days')/" "$work/stale" > "$work/extended"
+gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/extended" "$work/extended"
+for field in Suite Codename; do
+    sed "s/^$field: ummka-stable$/$field: other/" "$fixtures/second/apt/dists/ummka-stable/Release" > "$work/mismatch"
+    gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/wrong-$field" "$work/mismatch"
+done
 # Give a foreign package the same host and release fields as the real index.
 mkdir "$fixtures/extra"
 cp "$work/ummka-apt-foreign-1.0.0.deb" "$fixtures/extra/"
@@ -108,6 +130,7 @@ for fixture in extra distro; do (
     mv ../Release .
     gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output InRelease Release
 ); done
+xz -c </dev/null > "$fixtures/empty.xz"
 for image in "${images[@]}"; do
     docker run --rm --pull=never --network none --platform linux/amd64 \
       -v "$fixtures:/fixtures:ro" -i "$image" bash -seu < scripts/check-linux-apt-client.sh

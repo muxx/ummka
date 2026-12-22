@@ -1,4 +1,4 @@
-//! Verify a signed Ummka release before adding it to the APT index.
+//! Shared release verification and Linux APT check errors.
 use std::io;
 
 pub mod signature;
@@ -9,7 +9,15 @@ pub enum Failure {
     Install = 1,
     InvalidSignature = 65,
     InvalidPackage = 66,
+    Conflict = 68,
     Space = 69,
+    Apt = 71,
+    Missing = 72,
+    Interrupted = 73,
+    Permission = 74,
+    Unconfigured = 77,
+    Held = 78,
+    UnsafePermissions = 81,
 }
 
 impl From<io::Error> for Failure {

@@ -25,6 +25,10 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
             next;
         }
+        # Apply the hold after the initial dpkg query and before the reply.
+        if ($name eq "apt/dists/ummka-stable/InRelease" && unlink "/tmp/hold-on-refresh") {
+            system("apt-mark", "hold", "ummka") == 0 or die;
+        }
         print "$name\n";
         if ($name =~ /\.deb$/) {
             for my $file (glob "/proc/[0-9]*/status") {
@@ -49,9 +53,28 @@ test "$(candidate ummka)" = 1.0.9
 test "$(candidate ummka-apt-foreign)" = '(none)'
 # Simulate a user who installed the first DEB before adding the repository.
 dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
-cp -r /fixtures/second/apt/. apt/
 # Obtain dependencies from a different, trusted system source.
 echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] file:/srv/test/distro ./' > /etc/apt/sources.list.d/distro.list
+update
+archive=apt/pool/main/ummka_1.0.10_amd64.deb
+# Probe as a regular user with a private list directory. Only the test
+# binary accepts this container's loopback HTTP source.
+export UMMKA_APT_DIGEST
+UMMKA_APT_DIGEST=$(sha256sum < "/fixtures/second/$archive" | cut -d' ' -f1)
+check() {
+    UMMKA_APT_PROBE="$1" setpriv --reuid=nobody --regid=nogroup --clear-groups \
+        /fixtures/probe --ignored --exact repository::tests::inside_offline_container |
+        tee /tmp/probe-output | grep -F 'test result: ok. 1 passed' || { cat /tmp/probe-output; return 1; }
+}
+# The distro lists stay current while only the private Ummka index advances.
+test "$(candidate ummka)" = 1.0.9
+cp -r /fixtures/second/apt/. apt/
+echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
+other_requests=$(grep -c '^extra/' /tmp/requests)
+check available
+test "$(candidate ummka)" = 1.0.9
+test "$(grep -c '^extra/' /tmp/requests)" = "$other_requests"
+rm /etc/apt/apt.conf.d/99target
 update
 test "$(candidate ummka)" = 1.0.10
 grep -q '/by-hash/SHA256/' /tmp/requests
@@ -65,31 +88,350 @@ check_pins() {
 check_pins 500
 echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
 check_pins 990
+check available
 rm /etc/apt/apt.conf.d/99target
 # A broken mirror must not be able to substitute a DEB of the same size.
-archive=apt/pool/main/ummka_1.0.10_amd64.deb
 printf 'X' | dd of="$archive" bs=1 count=1 conv=notrunc status=none
 if (cd /tmp && apt-get download ummka) >/tmp/out 2>&1; then echo 'Accepted modified DEB' >&2; exit 1; fi
 grep -iq 'hash sum mismatch' /tmp/out
 cp "/fixtures/second/$archive" "$archive"
 before=$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)
 apt-mark hold ummka >/dev/null
+check held
 apt -s upgrade >/tmp/held
 if grep -q '^Inst ummka ' /tmp/held; then exit 1; fi
 test "$(apt-mark showhold)" = ummka
+cp /var/lib/dpkg/status /tmp/held-status
 apt-mark unhold ummka >/dev/null
+echo 'Dir::State::status "/tmp/held-status";' > /etc/apt/apt.conf.d/99status
+test "$(dpkg-query -W -f='${db:Status-Want}' ummka)" = install
+apt -s upgrade > /tmp/other-status
+if grep -q '^Inst ummka ' /tmp/other-status; then exit 1; fi
+check conflict
+rm /etc/apt/apt.conf.d/99status
+
+touch /tmp/hold-on-refresh
+check held
+test "$(apt-mark showhold)" = ummka
+apt -s upgrade > /tmp/held-during-refresh
+if grep -q '^Inst ummka ' /tmp/held-during-refresh; then exit 1; fi
+apt-mark unhold ummka >/dev/null
+
+echo 'APT::Cache::Show::Version "2";' > /etc/apt/apt.conf.d/99display
+test "$(candidate ummka)" = 1.0.10
+check available
+rm /etc/apt/apt.conf.d/99display
+
+check_upgrade() {
+    (cd / && apt -s upgrade) > /tmp/upgrade
+    grep -F "Inst ummka [1.0.9] ($1 " /tmp/upgrade
+    check "$2"
+}
+# apt-cache still sees the update when apt alone disables Packages.
+target=Acquire::IndexTargets::deb::Packages::DefaultEnabled
+targets=/etc/apt/apt.conf.d/99targets
+for program in apt apt-get apt-cache; do
+    printf 'Binary::%s::%s "false";\n' "$program" "$target" > "$targets"
+    if test "$program" = apt; then
+        test "$(candidate ummka)" = 1.0.10
+        (cd / && apt -s upgrade) > /tmp/upgrade
+        if grep -q '^Inst ummka ' /tmp/upgrade; then exit 1; fi
+    fi
+    check conflict
+    printf 'Binary::%s::%s "true";\n' "$program" "$target" > "$targets"
+    check_upgrade 1.0.10 available
+done
+rm "$targets"
+
+# System caches may be prebuilt. The private check must use its own lists.
+cache=/etc/apt/apt.conf.d/zzcache
+echo 'Dir::Cache::pkgcache "/tmp/system-cache.bin";' > "$cache"
+apt-cache gencaches >/dev/null
+echo 'Binary::apt-cache::APT::Cache::Generate "false";' >> "$cache"
+sha256sum /tmp/system-cache.bin > /tmp/cache.sha256
+check_upgrade 1.0.10 available
+sha256sum --check /tmp/cache.sha256
+# This creates an empty Binary::apt::Dir parent without moving the lists.
+echo 'Binary::apt::Dir::Cache::archives "/tmp/archives";' > "$cache"
+check_upgrade 1.0.10 available
+# An absolute lists path does not inherit the extended-state file's parent.
+echo 'Dir::State::lists "/var/lib/apt/lists";' > "$cache"
+echo 'Binary::apt::Dir::State::extended_states "/tmp/extended_states";' >> "$cache"
+check_upgrade 1.0.10 available
+rm "$cache"
+
+# Ignore files outside APT's selection, but require every active input.
+for backup in /etc/apt/preferences.d/{.backup.pref,'bad name.pref',backup.} \
+    /etc/apt/sources.list.d/.backup.list /var/lib/apt/lists/backup; do
+    install -m 600 /dev/null "$backup"
+    check_upgrade 1.0.10 available
+    rm "$backup"
+done
+echo 'Acquire::IndexTargets::deb::Icons::flatMetaKey "icons.tar";' > /etc/apt/apt.conf.d/99icons
+icon=$(apt-get indextargets --no-release-info --format "\$(FILENAME) \$(CREATED_BY)" | awk '/_distro_.* Icons$/ {print $1}')
+test -n "$icon"
+install -m 600 /dev/null "$icon"
+check_upgrade 1.0.10 available
+rm "$icon" /etc/apt/apt.conf.d/99icons
+unused=/var/lib/apt/lists/unused_dists_old_main_binary-amd64_Packages.lz4
+ln -s /missing "$unused"
+check_upgrade 1.0.10 available
+rm "$unused"
+for active in /etc/apt/preferences.d/local:pin /etc/apt/sources.list.d/local.list; do
+    install -m 600 /dev/null "$active"
+    check permissions
+    rm "$active"
+done
+chmod 600 /var/lib/apt/lists/*_distro_*_InRelease
+check_upgrade 1.0.10 permissions
+chmod 644 /var/lib/apt/lists/*_distro_*_InRelease
+
+# The dependency must already be installed when only the Ummka source is active.
+dpkg -i distro/ummka-apt-dep-1.0.0.deb >/dev/null
+optional=/etc/apt/apt.conf.d/99optional
+for parts in preferencesparts sourceparts; do
+    printf 'Dir::Etc::%s "/dev/null";\n' "$parts" > "$optional"
+    check conflict
+    if test "$parts" = preferencesparts; then
+        echo 'Dir::Etc::preferences "/etc/apt/preferences.d/ummka.pref";'
+    else
+        echo 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ummka.sources";'
+    fi >> "$optional"
+    check_upgrade 1.0.10 available
+done
+rm "$optional"
+dpkg -r ummka-apt-dep >/dev/null
+
+# Optional main files can be disabled while the fragments stay active.
+for main in /dev/null ""; do
+    printf 'Dir::Etc::sourcelist "%s";\n' "$main" > "$optional"
+    test "$(candidate ummka)" = 1.0.10
+    check_upgrade 1.0.10 available
+    printf 'Dir::Etc::preferences "%s";\nDir::Etc::main "%s";\n' "$main" "$main" >> "$optional"
+    check_pins 500
+    check available
+done
+rm "$optional"
+
+# A dash can name a real source directory under Dir::Etc.
+mkdir /etc/apt/-
+cp /etc/apt/sources.list.d/extra.list /etc/apt/-/
+other_requests=$(grep -c '^extra/' /tmp/requests)
+check available
+test "$(grep -c '^extra/' /tmp/requests)" = "$other_requests"
+rm /etc/apt/-/extra.list
+source_file=/etc/apt/sources.list.d/ummka.sources
+key_file=/etc/apt/keyrings/ummka.gpg
+pin_file=/etc/apt/preferences.d/ummka.pref
+requests=$(wc -l </tmp/requests)
+for entry in "$source_file" "$pin_file" "$key_file"; do
+    mv "$entry" /tmp/original
+    check unconfigured
+    ln -s /tmp/original "$entry"
+    check invalid
+    mv -T /tmp/original "$entry"
+    chmod 600 "$entry"
+    check permissions
+    chmod 644 "$entry"
+done
+chmod g+w /etc/apt/sources.list.d
+check permissions
+chmod g-w /etc/apt/sources.list.d
+cp "$source_file" /tmp/original
+echo 'Trusted: yes' >> "$source_file"
+check invalid
+sed 's/ummka-stable/stable/' /tmp/original > "$source_file"
+check invalid
+mv /tmp/original "$source_file"
+cp "$pin_file" /tmp/original
+sed -i 's/-1/500/' "$pin_file"
+check invalid
+mv /tmp/original "$pin_file"
+cp "$key_file" /tmp/original
+echo X >> "$key_file"
+check key
+mv /tmp/original "$key_file"
+test "$(wc -l </tmp/requests)" = "$requests"
+
+mkdir -m 700 /etc/apt/local-policy
+echo 'Dir::Etc::preferences "/etc/apt/local-policy/pins";' > /etc/apt/apt.conf.d/99policy
+printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: -1\n' > /etc/apt/local-policy/pins
+test "$(candidate ummka)" = '(none)'
+check permissions
+# The setting itself can also be hidden from the desktop user.
+policy=/etc/apt/apt.conf.d/99policy
+chmod 600 "$policy"
+test "$(candidate ummka)" = '(none)'
+check permissions
+chmod 644 "$policy"
+cp "$policy" /etc/apt/local-policy/main
+echo 'Dir::Etc::main "/etc/apt/local-policy/main";' > "$policy"
+test "$(candidate ummka)" = '(none)'
+check permissions
+sed 's/^/Binary::apt-cache::/' /etc/apt/local-policy/main > "$policy"
+echo 'Binary::apt-cache::Dir::Etc "/etc/apt";' >> "$policy"
+test "$(candidate ummka)" = '(none)'
+check conflict
+mv /etc/apt/local-policy/main "$policy"
+chmod 755 /etc/apt/local-policy
+check conflict
+rm /etc/apt/apt.conf.d/99policy
+cp "$pin_file" /etc/apt/local-policy/ummka.pref
+chmod 700 /etc/apt/local-policy
+echo 'Dir::Etc::preferencesparts "/etc/apt/local-policy";' > /etc/apt/apt.conf.d/99policy
+test "$(candidate ummka)" = '(none)'
+check permissions
+rm /etc/apt/apt.conf.d/99policy
+
+# A default priority of 500 can hide a disabled ummka.pref.
+mkdir /etc/apt/other-pins
+printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: -1\n' > /etc/apt/other-pins/distro.pref
+echo 'Dir::Etc::preferencesparts "/etc/apt/other-pins";' > "$policy"
+test "$(candidate ummka)" = 1.0.10
+apt-cache policy ummka:amd64 | grep -E '^ +1\.0\.10 +500$'
+test "$(candidate ummka-apt-foreign)" = 1.0.0
+check conflict
+rm "$policy"
+check_pins 500
+
+# A target release can override the general exclusion even with the pin loaded.
+echo 'APT::Default-Release "ummka-stable";' > /etc/apt/apt.conf.d/99target
+test "$(candidate ummka)" = 1.0.10
+test "$(candidate ummka-apt-foreign)" = 1.0.0
+check conflict
+rm /etc/apt/apt.conf.d/99target
+
+admin_pin=/etc/apt/preferences.d/00-local.pref
+for priority in -1 700; do
+    printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: %s\n' "$priority" > "$admin_pin"
+    apt-cache policy ummka:amd64 | grep -E "^ +1\.0\.10 +$priority$"
+    check conflict
+done
+printf 'Package: ummka:amd64\nPin: version 9.0.0\nPin-Priority: 700\n' > "$admin_pin"
+test "$(candidate ummka)" = 9.0.0
+check conflict
+distro_lists=(/var/lib/apt/lists/*_distro_*_Packages*)
+test "${#distro_lists[@]}" = 1
+distro_list=${distro_lists[0]}
+# The plain index selects 9.0.0. The empty gzip copy leaves only the Ummka offer.
+plain=${distro_list%_Packages*}_Packages
+mv "$distro_list" /tmp/original-list
+cp distro/Packages "$plain"
+gzip -c </dev/null > "$plain.gz"
+test "$(candidate ummka)" = 9.0.0
+check conflict
+rm "$plain"
+test "$(candidate ummka)" = 1.0.10
+check available
+gzip -c distro/Packages > "$plain.gz"
+cp /fixtures/empty.xz "$plain.xz"
+# Load after the image defaults that append gzip to the shared list.
+order=/etc/apt/apt.conf.d/zzorder
+echo 'Acquire::CompressionTypes::Order "xz";' > "$order"
+echo 'Binary::apt::Acquire::CompressionTypes::Order "gz";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check_upgrade 9.0.0 conflict
+# A per-target order takes precedence over both inherited orders.
+echo 'Acquire::IndexTargets::deb::Packages::CompressionTypes "gz xz lz4 uncompressed";' >> "$order"
+check_upgrade 9.0.0 conflict
+echo 'Acquire::IndexTargets::deb::Packages::CompressionTypes "xz gz lz4 uncompressed";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check available
+# The shared list and the binary-specific scalar agree on XZ.
+echo '#clear Acquire::CompressionTypes::Order;' > "$order"
+echo 'Acquire::CompressionTypes::Order { "xz"; };' >> "$order"
+echo 'Binary::apt::Acquire::CompressionTypes::Order "xz";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check available
+# APT appends bz2 after xz even when the shared order omits it.
+echo 'Binary::apt::Acquire::CompressionTypes::Order "xz,bz2";' >> "$order"
+test "$(candidate ummka)" = 1.0.10
+check available
+rm "$order" "$plain.xz"
+rm "$plain.gz"
+mv /tmp/original-list "$distro_list"
+# Root can follow this list while the desktop user cannot.
+mkdir -m 700 /var/lib/apt/private
+mv "$distro_list" /var/lib/apt/private/packages
+ln -s /var/lib/apt/private/packages "$distro_list"
+test "$(candidate ummka)" = 9.0.0
+check permissions
+mv -T /var/lib/apt/private/packages "$distro_list"
+# apt can inherit a different lists directory from its state path.
+mkdir /var/lib/apt-other
+cp -a /var/lib/apt/lists /var/lib/apt-other/
+echo 'Binary::apt::Dir::State "/var/lib/apt-other";' > "$policy"
+mv "$distro_list" /tmp/distro-list
+test "$(candidate ummka)" = 1.0.10
+check_upgrade 9.0.0 conflict
+mv /tmp/distro-list "$distro_list"
+rm "$policy"
+# Shared policy excludes the phased distro build, but apt can override it.
+phase=/etc/apt/apt.conf.d/99phasing
+echo 'APT::Get::Phase-Policy "true";' > "$phase"
+echo 'APT::Get::Never-Include-Phased-Updates "true";' >> "$phase"
+test "$(candidate ummka)" = 1.0.10
+check available
+echo 'Binary::apt::APT::Get::Always-Include-Phased-Updates "true";' >> "$phase"
+test "$(candidate ummka)" = 1.0.10
+check_upgrade 9.0.0 conflict
+rm "$phase"
+rm "$admin_pin"
+
+# A second source for the same version is ambiguous even at priority 500.
+echo 'deb [signed-by=/etc/apt/keyrings/ummka.gpg] file:/srv/test/apt ummka-stable main' >/etc/apt/sources.list.d/duplicate.list
+update
+check conflict
+rm /etc/apt/sources.list.d/duplicate.list
+update
+
+release=apt/dists/ummka-stable/InRelease
+for field in Suite Codename; do
+    cp "/fixtures/wrong-$field" "$release"
+    check invalid
+done
+for index in undated extended; do
+    cp "/fixtures/$index" "$release"
+    check invalid
+done
+# Host minimum lifetimes must never extend the signed deadline.
+cp /fixtures/expired "$release"
+check apt
+for key in Acquire::Min-ValidTime Acquire::Min-ValidTime::Ummka Binary::apt-get::Acquire::Min-ValidTime::Ummka; do
+    echo "$key \"604800\";" > /etc/apt/apt.conf.d/99lifetime
+    check apt
+done
+rm /etc/apt/apt.conf.d/99lifetime
+cp "/fixtures/second/$release" "$release"
+
+hooks=(Pre-Invoke Post-Invoke Post-Invoke-Success Post-Invoke-Stats)
+{
+    echo 'APT::Cmd::Show-Update-Stats "true";'
+    for hook in "${hooks[@]}"; do
+        printf 'APT::Update::%s { "touch /tmp/unwanted-%s"; };\n' "$hook" "$hook"
+    done
+} > /etc/apt/apt.conf.d/99check
+sha256sum /var/lib/apt/lists/*InRelease >/tmp/system-lists
+check available
+sha256sum --check /tmp/system-lists
+for hook in "${hooks[@]}"; do test ! -f "/tmp/unwanted-$hook"; done
+rm /etc/apt/apt.conf.d/99check
+test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$before"
 apt upgrade -y --no-install-recommends >/tmp/upgrade
 test "$(cat /usr/share/ummka/version)" = 1.0.10
 test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
 test "$(dpkg-query -W -f='${db:Status-Status} ${Version}' ummka)" = 'installed 1.0.10'
 test -z "$(dpkg --verify ummka)"
+check current
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 grep -q "ummka_1.0.10_amd64.deb uid=$(id -u _apt)$" /tmp/requests
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
+check apt
 if update >/tmp/out 2>&1; then echo 'Accepted modified InRelease' >&2; exit 1; fi
 grep -Eiq 'signature|signed|verification' /tmp/out
 cp /fixtures/expired apt/dists/ummka-stable/InRelease
+check apt
 if update >/tmp/out 2>&1; then echo 'Accepted expired InRelease' >&2; exit 1; fi
 grep -iq 'expired' /tmp/out
 echo 'Upgrade, dependency, hold, pin, sandbox, modified DEB, invalid and expired metadata checks passed.'
