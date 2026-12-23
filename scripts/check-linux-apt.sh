@@ -97,6 +97,8 @@ package() {
     dpkg-deb --root-owner-group -b "$dest" "$dest.deb" > /dev/null
     node_modules/.bin/tauri signer sign -f "$work/test.key" -p '' --app-version "$version" "$dest.deb" >/dev/null
 }
+package ummka 1.0.8
+cp "$work/ummka-1.0.8.deb" "$fixtures/standalone.deb"
 package ummka 1.0.9
 package ummka 1.0.10
 package ummka-apt-dep 1.0.0

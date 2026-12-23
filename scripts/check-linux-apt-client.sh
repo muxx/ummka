@@ -40,7 +40,7 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.1 $error\r\nConnection: close\r\n\r\n";
             next;
         }
-        my ($name)=$req =~ m{^GET /((?:apt|extra|foreign|distro)/[a-zA-Z0-9._/-]+) HTTP/};
+        my ($name)=$req =~ m{^GET /((?:apt|extra|foreign|distro|github)/[a-zA-Z0-9._/-]+) HTTP/};
         if (!$name || $name =~ /\.\./ || !-f $name) {
             print "missing $name\n" if $name && $name =~ /[.]deb$/;
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
@@ -593,6 +593,78 @@ rm /tmp/redirect
 test "$(grep -c '^foreign/same-' /tmp/requests)" = 0
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 2))"
 test "$(cat /usr/share/ummka/version)" = 1.0.9
+# No GitHub traffic before an explicit request. A live index permits only
+# one retry of the same failed archive, never a new candidate.
+mkdir -p github/v1.0.10
+asset=github/v1.0.10/ummka-linux-amd64.deb
+url="http://127.0.0.1:17829/$asset"
+digest=$(sha256sum "$archive" | cut -d' ' -f1)
+signature=$(awk '/^X-Ummka-Signature: / {print $2}' apt/dists/ummka-stable/main/binary-amd64/Packages)
+echo "{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v1.0.10\",\"assets\":[{\"name\":\"ummka-linux-amd64.deb\",\"browser_download_url\":\"$url\",\"digest\":\"sha256:$digest\"}]}" >github/latest
+echo "{\"version\":\"1.0.10\",\"platforms\":{\"linux-x86_64\":{\"url\":\"$url\",\"signature\":\"$signature\"}}}" >github/v1.0.10/latest.json
+cp "$archive" "$asset"
+test "$(grep -c '^github/' /tmp/requests)" = 0
+UMMKA_APT_PROBE=github-no-failure probe
+touch /tmp/archive-error
+UMMKA_APT_PROBE=archive-unavailable probe
+apt-mark hold ummka >/dev/null
+UMMKA_APT_PROBE=github-held probe
+apt-mark unhold ummka >/dev/null
+UMMKA_APT_PROBE=github-no-failure probe
+test "$(grep -c '^github/' /tmp/requests)" = 0
+UMMKA_APT_PROBE=archive-unavailable probe
+printf 'X' | dd of="$asset" bs=1 count=1 conv=notrunc status=none
+UMMKA_APT_PROBE=github-corrupt probe
+cp "$archive" "$asset"
+UMMKA_APT_PROBE=github-no-failure probe
+UMMKA_APT_PROBE=archive-unavailable probe
+UMMKA_APT_PROBE=github-wrong-key probe
+test "$(cat /usr/share/ummka/version)" = 1.0.9
+UMMKA_APT_PROBE=archive-unavailable probe
+UMMKA_APT_PROBE=github-install probe
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
+test "$(grep -c "^$asset$" /tmp/requests)" = 3
+grep -q "^$asset uid=$(id -u _apt)$" /tmp/requests
+rm /tmp/archive-error
+touch /tmp/index-error
+for lists in cached absent; do
+    dpkg --purge ummka ummka-apt-dep >/dev/null
+    dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+    if test "$lists" = absent; then rm /var/lib/apt/lists/*_apt_dists_ummka-stable_*; fi
+    check network
+    cp "$key_file" /tmp/key.orig
+    echo X >>"$key_file"
+    UMMKA_APT_PROBE=github-invalid probe
+    mv /tmp/key.orig "$key_file"
+    check github
+    cp github/latest /tmp/latest
+    sed -i 's/1[.]0[.]10/1.0.11/g' github/latest
+    UMMKA_APT_PROBE=github-changed probe
+    mv /tmp/latest github/latest
+    UMMKA_APT_PROBE=github-install probe
+    test "$(cat /usr/share/ummka/version)" = 1.0.10
+done
+test "$(grep -c "^$asset$" /tmp/requests)" = 5
+rm /tmp/index-error
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/standalone.deb >/dev/null
+cp -r /fixtures/first/apt/. apt/
+update
+touch /tmp/index-error
+check github
+printf 'Package: ummka:amd64\nPin: version 1.0.9\nPin-Priority: 1001\n' >/etc/apt/preferences.d/00-admin.pref
+UMMKA_APT_PROBE=github-pinned probe
+rm /etc/apt/preferences.d/00-admin.pref
+test "$(grep -c "^$asset$" /tmp/requests)" = 5
+UMMKA_APT_PROBE=github-install probe
+test "$(cat /usr/share/ummka/version)" = 1.0.10
+test "$(grep -c "^$asset$" /tmp/requests)" = 6
+cp -r /fixtures/second/apt/. apt/
+rm /tmp/index-error
+dpkg --purge ummka ummka-apt-dep >/dev/null
+dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
+update
 # The private refresh must reach the new package even with stale system lists.
 rm /var/lib/apt/lists/*_apt_dists_ummka-stable_*
 cp -r /fixtures/first/apt/. apt/

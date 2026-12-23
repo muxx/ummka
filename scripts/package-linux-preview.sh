@@ -60,7 +60,7 @@ if (process.argv[4]) {
 }
 const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
 if (process.env.UMMKA_DEB_APT_UPDATES === "1") {
-    config.bundle.linux.deb.depends.push("pkexec");
+    config.bundle.linux.deb.depends.push("pkexec", "apt", "util-linux");
     const profile = process.env.UMMKA_DEB_PROFILE;
     config.bundle.linux.deb.files = {
         "/usr/lib/Ummka/ummka-install-deb": profile + "/ummka-install-deb",
@@ -86,7 +86,9 @@ dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka
 dependencies=$(dpkg-deb -f "$package" Depends)
 dependencies=$(printf '%s\n' "$dependencies" | tr ',' '\n' | awk '{print $1}')
 if [ "${UMMKA_DEB_APT_UPDATES:-}" = 1 ]; then
-    printf '%s\n' "$dependencies" | grep -Fxq pkexec
+    for dependency in pkexec apt util-linux; do
+        printf '%s\n' "$dependencies" | grep -Fxq "$dependency"
+    done
     helper=usr/lib/Ummka/ummka-install-deb
     dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" "$helper"
     test -x "$check/$helper"

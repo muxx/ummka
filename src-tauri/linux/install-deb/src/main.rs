@@ -19,7 +19,8 @@ fn main() -> ExitCode {
 fn run(mut args: impl Iterator<Item = std::ffi::OsString>, input: impl io::BufRead) -> ExitCode {
     let root = rustix::process::geteuid().is_root();
     let result = match args.next().as_deref().and_then(|s| s.to_str()) {
-        Some("--check") if !root && args.next().is_none() => repository::check(),
+        Some("--check") if !root && args.next().is_none() => repository::check(false),
+        Some("--check-github") if !root && args.next().is_none() => repository::check(true),
         Some("--apt") if root && args.next().is_none() => repository::install::update(
             input,
             &ummka_install_deb::signature::release_key(),

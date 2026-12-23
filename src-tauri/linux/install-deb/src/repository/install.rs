@@ -34,7 +34,7 @@ fn lock_archives() -> Result<File, Failure> {
     Ok(file)
 }
 
-fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
+fn transaction(host: &str, cache: &Path, mode: &str, local: Option<&Path>) -> Command {
     let mut command = private_cache("/usr/bin/apt-get", &cache.join("lists"));
     // APT omits cached files from --print-uris. Keep the plan complete so
     // we still verify the hashes of dependencies already in the real cache.
@@ -83,7 +83,7 @@ fn transaction(host: &str, cache: &Path, mode: &str) -> Command {
     command.args([mode, "install", "--only-upgrade", "--"]);
     // Let APT select the candidate under its own policy for each pass.
     // The URI and dpkg hook still require the exact verified archive.
-    command.arg("ummka:amd64");
+    command.arg(local.unwrap_or(Path::new("ummka:amd64")));
     command
 }
 
@@ -266,12 +266,13 @@ pub(crate) fn update(
 ) -> Result<(), Failure> {
     let mut request = String::new();
     // At most 64 version bytes, 64 digest digits and 192 file stamp digits.
-    input.take(324).read_line(&mut request)?;
+    input.take(331).read_line(&mut request)?;
     let (record, stamp) = request
         .strip_suffix('\n')
         .and_then(|line| line.rsplit_once(' '))
         .ok_or(Failure::InvalidPackage)?;
-    let offered = Offer::parse(record)?;
+    let github = record.starts_with("github ");
+    let offered = Offer::parse(record.strip_prefix("github ").unwrap_or(record))?;
     let unchanged = || {
         if setup_stamp().as_deref() == Some(stamp) {
             Ok(())
@@ -288,6 +289,17 @@ pub(crate) fn update(
         .mode(0o600)
         .open("/run/ummka-apt.lock")?;
     lock.try_lock().map_err(|_| Failure::Busy)?;
+    // Only a failed transfer of this exact package authorizes a retry
+    // against a live index. Consume it before checking any new transaction.
+    use std::os::unix::fs::FileExt;
+    let uid = std::env::var("PKEXEC_UID").unwrap_or_else(|_| "0".into());
+    let binding = format!("{uid} {stamp} {next} {}", offered.sha256);
+    let mut previous = vec![0; binding.len()];
+    let retry = github
+        && lock.metadata()?.len() == binding.len() as u64
+        && lock.read_exact_at(&mut previous, 0).is_ok()
+        && previous == binding.as_bytes();
+    lock.set_len(0)?;
     progress("checking");
     if installed()? >= next {
         return Ok(());
@@ -301,25 +313,71 @@ pub(crate) fn update(
         .tempdir_in("/var/tmp")?;
     let cache = private.path();
     fs::set_permissions(cache, Permissions::from_mode(0o711))?;
-    let (url, host) = source()?;
-    let package = refresh(cache, &url, &host, &progress)?;
-    let Some(package) = package else {
-        return if installed()? >= next {
-            Ok(())
-        } else {
-            Err(Failure::Changed)
-        };
+    let (url, host) = source(false)?;
+    let mut local = false;
+    let package = match refresh(cache, &url, &host, &progress) {
+        Ok(Some(package)) => {
+            match_offer(&package.offer, &offered)?;
+            if github && !retry {
+                return Err(Failure::Changed);
+            }
+            package
+        }
+        Ok(None) if installed()? >= next => return Ok(()),
+        Ok(None) => return Err(Failure::Changed),
+        Err(Failure::IndexUnavailable) if github => {
+            source(true)?;
+            local = offline_policy(cache, &url, &offered)?;
+            unchanged()?;
+            match_offer(&github::latest(cache)?, &offered)?;
+            Package {
+                signature: github::signature(cache, &offered.version)?,
+                offer: offered.clone(),
+            }
+        }
+        Err(reason) => return Err(reason),
     };
-    match_offer(&package.offer, &offered)?;
     unchanged()?;
+    if installed()? >= next {
+        return Ok(());
+    }
+    let archive = cache.join(format!("ummka_{next}_amd64.deb"));
+    let protected = if github {
+        // No apt-get --download-only pass creates the dependency staging area.
+        let partial = cache.join("partial");
+        fs::create_dir(&partial)?;
+        if !system_command("/usr/bin/chown")
+            .arg("_apt")
+            .arg(&partial)
+            .status()?
+            .success()
+        {
+            return Err(Failure::Permission);
+        }
+        progress("downloading");
+        github::archive(cache, &offered.version)?;
+        Some(protect(&package, cache, key)?)
+    } else {
+        None
+    };
     fs::write(
         cache.join("dependencies.conf"),
         "#clear APT::Install-Recommends-Sections;\n",
     )?;
-    let command = |mode| transaction(&host, cache, mode);
+    let command = |mode| transaction(&host, cache, mode, local.then_some(archive.as_path()));
     fs::create_dir(cache.join("plan"))?;
-    let uri = format!("'{url}/pool/main/ummka_{next}_amd64.deb'");
-    let candidate = || check_candidate(&cache.join("lists"), &url, &offered.version);
+    let uri = if local {
+        format!("'file:{}'", archive.canonicalize()?.display())
+    } else {
+        format!("'{url}/pool/main/ummka_{next}_amd64.deb'")
+    };
+    let candidate = || {
+        if local {
+            Ok(())
+        } else {
+            check_candidate(&cache.join("lists"), &url, &offered.version)
+        }
+    };
     let current_plan = || -> Result<Option<String>, Failure> {
         let plan = command("--print-uris").output()?;
         if installed()? >= next {
@@ -348,8 +406,15 @@ pub(crate) fn update(
     if current_plan()?.is_none() {
         return Ok(());
     }
-    progress("downloading");
-    run_apt(command("--download-only"), Some(uri.trim_matches('\'')))?;
+    if !github {
+        progress("downloading");
+        let fetched = run_apt(command("--download-only"), Some(uri.trim_matches('\'')));
+        if fetched == Err(Failure::Network) {
+            unchanged()?;
+            lock.write_all_at(binding.as_bytes(), 0)?;
+        }
+        fetched?;
+    }
     // Direct dpkg transactions can satisfy dependencies without taking
     // the APT archive lock. Recompute the plan from the same signed lists.
     let Some(plan) = current_plan()? else {
@@ -358,8 +423,10 @@ pub(crate) fn update(
     #[cfg(test)]
     progress("staging");
     stage_dependencies(&plan, cache, uri.trim_matches('\''))?;
-    let (_private, path) = protect(&package, cache, key)?;
-    let archive = cache.join(format!("ummka_{next}_amd64.deb"));
+    let (_private, path) = match protected {
+        Some(verified) => verified,
+        None => protect(&package, cache, key)?,
+    };
     // Reuse the verified inode and the already acquired dependencies. Refuse a
     // different archive or a second transfer even if the source order changed.
     let candidate = candidate();

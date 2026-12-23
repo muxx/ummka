@@ -3,6 +3,7 @@ use super::*;
 use semver::Version;
 use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
+mod github;
 pub(super) mod install;
 
 use ummka_install_deb::apt::{KEY, Offer, PIN, SOURCE, installed};
@@ -48,7 +49,7 @@ fn https_host(url: &str) -> Option<&str> {
     .then_some(host)
 }
 
-fn source() -> Result<(String, String), Failure> {
+fn source(require_checksum: bool) -> Result<(String, String), Failure> {
     for name in [SOURCE, KEY, PIN] {
         trusted_file(name)?;
     }
@@ -86,6 +87,9 @@ fn source() -> Result<(String, String), Failure> {
     // Older configurations lack the key checksum. APT still has to verify a fresh index.
     if fs::metadata(KEY)?.len() == 0 {
         return Err(Failure::InvalidSignature);
+    }
+    if require_checksum && extra.is_empty() {
+        return Err(Failure::Unconfigured);
     }
     if !extra.is_empty() {
         let digest = extra
@@ -190,13 +194,25 @@ fn read_record(records: &str) -> Result<Package, Failure> {
     })
 }
 
-pub(super) fn check() -> Result<Option<Offer>, Failure> {
+pub(super) fn check(github: bool) -> Result<Option<Offer>, Failure> {
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
-    let (url, host) = source()?;
-    let package = refresh(private.path(), &url, &host, |_| {})?;
-    Ok(package.map(|p| p.offer))
+    let (url, host) = source(false)?;
+    match refresh(private.path(), &url, &host, |_| {}) {
+        Err(Failure::IndexUnavailable) if github => {
+            source(true)?;
+            let offer = github::latest(private.path())?;
+            if Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)? <= installed()?
+            {
+                return Ok(None);
+            }
+            offline_policy(private.path(), &url, &offer)?;
+            Ok(Some(offer))
+        }
+        Ok(_) if github => Err(Failure::Changed),
+        result => result.map(|p| p.map(|p| p.offer)),
+    }
 }
 
 fn no_redirects(command: &mut Command, host: &str) {
@@ -271,7 +287,8 @@ fn refresh(
     _progress("policy");
     // A hold or an external upgrade can arrive while APT builds the
     // combined cache. An installed candidate has a different policy row.
-    let policy = check_policy(lists, &system, &prefix, url, &offer.version);
+    let policy = link_system(lists, &system, Some(&prefix))
+        .and_then(|()| check_candidate(lists, url, &offer.version));
     if next <= installed()? {
         return Ok(None);
     }
@@ -580,13 +597,7 @@ fn check_lifetime(body: &str) -> Result<(), Failure> {
 
 // Only read this combined view after linking the system lists. Never run
 // update here again or reuse an old Ummka index in another compression format.
-fn check_policy(
-    lists: &Path,
-    system: &Path,
-    prefix: &str,
-    url: &str,
-    version: &str,
-) -> Result<(), Failure> {
+fn link_system(lists: &Path, system: &Path, prefix: Option<&str>) -> Result<(), Failure> {
     // Enumerate configured targets even if APT cannot see a system index
     // through a protected symlink. Ask before adding any system links.
     let targets = output(private_cache("/usr/bin/apt-get", lists).args([
@@ -621,7 +632,7 @@ fn check_policy(
             continue;
         }
         let (_, file) = path.rsplit_once('/').ok_or(Failure::Conflict)?;
-        if file.starts_with(prefix) {
+        if prefix.is_some_and(|p| file.starts_with(p)) {
             continue;
         }
         // APT escapes literal underscores and replaces each slash with one.
@@ -644,7 +655,50 @@ fn check_policy(
         }
     }
 
-    check_candidate(lists, url, version)
+    Ok(())
+}
+
+// Rebuild the policy view without the failed refresh. Cached lists can veto
+// a GitHub release, but cannot supply its signature or select another version.
+// Return true only if APT needs a local file instead of an indexed candidate.
+fn offline_policy(cache: &Path, url: &str, offer: &Offer) -> Result<bool, Failure> {
+    let lists = cache.join("lists");
+    fs::remove_dir_all(&lists)?;
+    fs::create_dir(&lists)?;
+    link_system(&lists, &policy_lists(&lists)?, None)?;
+    let query =
+        |action| output(private_cache("/usr/bin/apt-cache", &lists).args([action, "ummka:amd64"]));
+    let sources = query("madison")?;
+    if sources
+        .lines()
+        .any(|line| line.split('|').nth(1).map(str::trim) == Some(&offer.version))
+    {
+        check_candidate(&lists, url, &offer.version)?;
+        let records = output(
+            scoped("/usr/bin/apt-cache", &lists, &cache.join("sources"))
+                .args(["show", "ummka:amd64"]),
+        )?;
+        if read_record(&records)?.offer != *offer {
+            return Err(Failure::InvalidPackage);
+        }
+        return Ok(false);
+    }
+    let policy = query("policy")?;
+    let candidate = policy
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Candidate: "))
+        .ok_or(Failure::Conflict)?;
+    let current = installed()?;
+    if candidate != "(none)" && candidate != current.to_string() {
+        let version = Version::parse(candidate).map_err(|_| Failure::Conflict)?;
+        if version <= current
+            || version >= Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?
+        {
+            return Err(Failure::Conflict);
+        }
+        check_candidate(&lists, url, candidate)?;
+    }
+    Ok(true)
 }
 
 fn check_candidate(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {
@@ -732,8 +786,9 @@ mod tests {
     #[ignore = "only run in the offline APT containers"]
     fn inside_offline_container() {
         assert!(!rustix::process::geteuid().is_root());
-        let expected = match std::env::var("UMMKA_APT_PROBE").unwrap().as_str() {
-            "available" => Ok(Some(Offer {
+        let mode = std::env::var("UMMKA_APT_PROBE").unwrap();
+        let expected = match mode.as_str() {
+            "available" | "github" => Ok(Some(Offer {
                 version: "1.0.10".into(),
                 sha256: std::env::var("UMMKA_APT_DIGEST").unwrap(),
             })),
@@ -748,6 +803,6 @@ mod tests {
             "network" => Err(Failure::IndexUnavailable),
             _ => panic!("unknown APT probe"),
         };
-        assert_eq!(check(), expected);
+        assert_eq!(check(mode == "github"), expected);
     }
 }
