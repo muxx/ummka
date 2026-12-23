@@ -124,6 +124,14 @@ export function isTimelineScrollPosition(
   );
 }
 
+// ResizeObserver reports layout dimensions. A synchronous read includes
+// CSS zoom, which applying those dimensions as inline styles would repeat.
+export function measureTimelineFrame(frame: HTMLElement) {
+  const { width, height } = frame.getBoundingClientRect();
+  const zoom = frame.currentCSSZoom ?? 1;
+  return { width: width / zoom, height: height / zoom };
+}
+
 export function observeTimelineContent(
   resize: ResizeObserver,
   prior: Set<Element>,

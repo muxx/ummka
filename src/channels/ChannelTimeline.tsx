@@ -67,6 +67,7 @@ import {
   appendedMessagePosition,
   focusOutsideTimelinePost,
   measureTimeline,
+  measureTimelineFrame,
   observeTimelineContent,
   observeTimelineOffset,
   pendingTimelineMovement,
@@ -339,7 +340,7 @@ class TimelineScroller extends Component<ScrollProps> {
         observeTimelineOffset(pane);
       }
       const frame = this.frame.current;
-      if (frame) this.fitPane(pane, frame.getBoundingClientRect());
+      if (frame) this.fitPane(pane, measureTimelineFrame(frame));
       this.position.moveTo(pane, row, "center");
       this.linkedPost = id;
       this.rememberReading(pane);
@@ -411,7 +412,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (this.props.viewport) this.props.viewport.current = pane;
     const frame = this.frame.current;
     if (!pane || !frame) return;
-    const size = frame.getBoundingClientRect();
+    const size = measureTimelineFrame(frame);
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined)
       setTimelineScrollTop(pane, pane.scrollHeight);
@@ -425,7 +426,7 @@ class TimelineScroller extends Component<ScrollProps> {
       else if (
         entries.some((entry) => entry.target === document.documentElement)
       )
-        this.fitPane(pane, frame.getBoundingClientRect());
+        this.fitPane(pane, measureTimelineFrame(frame));
       if (entries.some((entry) => this.observedContent.has(entry.target)))
         this.restoreContentLayout(pane);
       this.rememberReading(pane);
@@ -483,7 +484,10 @@ class TimelineScroller extends Component<ScrollProps> {
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
   }
 
-  private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
+  private fitPane(
+    pane: HTMLElement,
+    { width, height }: Pick<DOMRectReadOnly, "width" | "height">,
+  ) {
     if (!width || !height) return;
     const inline = `${width}px`;
     const block = `${height}px`;

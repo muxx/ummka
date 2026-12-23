@@ -121,6 +121,7 @@ import {
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
+  measureTimelineFrame,
   observeTimelineContent,
   observeTimelineOffset,
   pendingTimelineMovement,
@@ -2407,7 +2408,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         ".thread-reply, [data-published-card]",
       );
   }
-  private restoreLayout = (size?: DOMRectReadOnly, retained?: FeedPlace) => {
+  private restoreLayout = (
+    size?: Pick<DOMRectReadOnly, "width" | "height">,
+    retained?: FeedPlace,
+  ) => {
     const pane = this.pane.current;
     if (!pane) return;
     const place = retained ?? this.currentPlace();
@@ -2431,7 +2435,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     if (pane && isReadingVisible(pane))
       this.restoreLayout(
-        this.frame.current?.getBoundingClientRect(),
+        this.frame.current
+          ? measureTimelineFrame(this.frame.current)
+          : undefined,
         this.readingPlace,
       );
   };
@@ -2499,7 +2505,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     if (frame && pane) {
       observeTimelineOffset(pane);
-      this.restoreLayout(frame.getBoundingClientRect());
+      this.restoreLayout(measureTimelineFrame(frame));
       pane.ownerDocument.addEventListener(
         "visibilitychange",
         this.onVisibilityChange,
