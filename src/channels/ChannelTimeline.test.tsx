@@ -11,7 +11,6 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -169,15 +168,19 @@ test("a private response stays beside the channel composer until the reader retu
 });
 
 test.each([
-  "following",
-  "near append",
-  "near reflow",
-  "reader moved",
-  "historical",
-  "hidden",
+  ["following", 0, 648],
+  ["near append", 9, 648],
+  ["near append", 39, 648],
+  ["near append", 40, 648],
+  ["outside follow distance", 41, 439],
+  ["near reflow", 9, 471],
+  ["near reflow", 40, 440],
+  ["reader moved", 0, 400],
+  ["historical", 0, 480],
+  ["hidden", 0, 480],
 ] as const)(
-  "a card grows and a post arrives before resize delivery: %s",
-  (scenario) => {
+  "a card grows and a post arrives before resize delivery: %s at %i CSS pixels",
+  (scenario, distance, expected) => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
         return this.classList.contains("timeline-frame")
@@ -220,8 +223,7 @@ test.each([
     vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
       (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
     );
-    const near = scenario === "near append" || scenario === "near reflow";
-    if (near) top -= 9;
+    top -= distance;
     fireEvent.scroll(pane);
     height += 120;
     if (scenario === "reader moved") top -= 80;
@@ -234,15 +236,7 @@ test.each([
         page={window(scenario !== "near reflow")}
       />,
     );
-    expect(top).toBe(
-      scenario === "following" || scenario === "near append"
-        ? 648
-        : scenario === "near reflow"
-          ? 471
-          : scenario === "reader moved"
-            ? 400
-            : 480,
-    );
+    expect(top).toBe(expected);
   },
 );
 
@@ -3769,9 +3763,9 @@ test.each([
   ["resize", 2, 358],
   ["overlay", 2, 358],
   ["pending", 2, 358],
-  // Once released, the regular Android follow distance is 60 physical px.
-  ["overlay", 1, isAndroid ? 8 : 358],
-  ["pending", 1, isAndroid ? 8 : 358],
+  // After release a 50 CSS pixel gap stays outside the cutoff at either density.
+  ["overlay", 1, 358],
+  ["pending", 1, 358],
 ] as const)(
   "a channel permalink respects movement across a live append (%s, density %i)",
   async (mode, density, expected) => {

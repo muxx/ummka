@@ -14,6 +14,10 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import {
+  ChannelReadingPosition,
+  type ReadingSnapshot,
+} from "./channel-reading-position.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { articleKey } from "./conversation-rows.ts";
 import {
@@ -49,11 +53,6 @@ import {
   TimelinePost,
   useTimelinePostFormat,
 } from "./TimelinePost.tsx";
-import {
-  captureCardFragment,
-  type ReadingFragment,
-  visibleCardPart,
-} from "./timeline-card-fragment.ts";
 import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type {
@@ -64,24 +63,16 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
-import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   focusOutsideTimelinePost,
-  isReadingVisible,
-  isTimelineAtEnd,
-  isTimelineRangeClamp,
-  isTimelineScrollPosition,
   measureTimeline,
+  measureTimelineFrame,
   observeTimelineContent,
   observeTimelineOffset,
   pendingTimelineMovement,
-  positionTimelineTarget,
-  recordTimelineScroll,
-  restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
-  type TimelineScrollCorrection,
   type TimelineViewport,
   trackTimelineReader,
 } from "./timeline-viewport.ts";
@@ -195,10 +186,6 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
   onScrollIntent?: () => void;
-};
-type ReadingSnapshot = {
-  place: TimelinePlace | null;
-  fragment?: ReadingFragment;
 };
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
@@ -347,16 +334,14 @@ class TimelineScroller extends Component<ScrollProps> {
         if (
           movement &&
           !this.centering.isZoomRounding(pane, movement) &&
-          !isTimelineRangeClamp(pane, this.readingPlace)
+          !this.position.isRangeClamp(pane)
         )
           return;
         observeTimelineOffset(pane);
       }
       const frame = this.frame.current;
-      if (frame) this.fitPane(pane, frame.getBoundingClientRect());
-      this.lastCorrection = undefined;
-      this.followedEndAt = undefined;
-      positionTimelineTarget(pane, row, "center");
+      if (frame) this.fitPane(pane, measureTimelineFrame(frame));
+      this.position.moveTo(pane, row, "center");
       this.linkedPost = id;
       this.rememberReading(pane);
     });
@@ -373,19 +358,11 @@ class TimelineScroller extends Component<ScrollProps> {
       return false;
     // The native scrollbar can move before scroll is delivered. Leave
     // the delta for the scroll handler so edge paging still works.
-    if (
-      pendingTimelineMovement(pane) &&
-      !isTimelineRangeClamp(pane, this.readingPlace)
-    ) {
+    if (pendingTimelineMovement(pane) && !this.position.isRangeClamp(pane)) {
       this.props.onScrollIntent?.();
       return false;
     }
-    positionTimelineTarget(
-      pane,
-      divider,
-      Math.min(95, pane.clientHeight * 0.17),
-    );
-    this.followedEndAt = undefined;
+    this.position.moveTo(pane, divider, Math.min(95, pane.clientHeight * 0.17));
     this.rememberReading(pane);
     return true;
   }
@@ -393,17 +370,14 @@ class TimelineScroller extends Component<ScrollProps> {
     const pane = this.pane.current;
     if (!pane || !focusLiveUnread(pane, id, loaded)) return false;
     this.cancelArrival();
-    this.lastCorrection = undefined;
-    this.followedEndAt = undefined;
+    this.position.resetCorrection();
     return true;
   }
   jumpToEnd(moveFocus: boolean, postId = this.props.page?.posts[0]?.id) {
     const pane = this.pane.current;
     if (!pane) return;
     this.cancelArrival();
-    this.lastCorrection = undefined;
-    setTimelineScrollTop(pane, pane.scrollHeight);
-    this.followedEndAt = this.props.historical ? undefined : pane.scrollTop;
+    this.position.jumpToEnd(pane, this.props.historical);
     if (moveFocus) {
       const row =
         postId &&
@@ -417,18 +391,28 @@ class TimelineScroller extends Component<ScrollProps> {
   }
   private restoredRequest?: number;
   private hiddenPlace: ReadingSnapshot | undefined = { place: null };
-  private lastCorrection?: TimelineScrollCorrection;
-  private followedEndAt?: number;
+  private readonly position = new ChannelReadingPosition();
   private fittedViewport?: { width: number; height: number };
-  private readingPlace?: ReadingSnapshot &
-    ReturnType<typeof recordTimelineScroll> & { manual?: boolean };
+
+  private readingContext() {
+    return {
+      historical: this.props.historical || edgeLoading(this.props.edgeReads),
+      viewportChanged: this.viewportChanged(),
+      centering: this.centering.pending,
+      linkedPost: this.linkedPost,
+    };
+  }
+
+  private rememberReading(pane: HTMLElement) {
+    this.position.remember(pane, this.readingContext());
+  }
 
   componentDidMount() {
     const pane = this.pane.current;
     if (this.props.viewport) this.props.viewport.current = pane;
     const frame = this.frame.current;
     if (!pane || !frame) return;
-    const size = frame.getBoundingClientRect();
+    const size = measureTimelineFrame(frame);
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined)
       setTimelineScrollTop(pane, pane.scrollHeight);
@@ -442,7 +426,7 @@ class TimelineScroller extends Component<ScrollProps> {
       else if (
         entries.some((entry) => entry.target === document.documentElement)
       )
-        this.fitPane(pane, frame.getBoundingClientRect());
+        this.fitPane(pane, measureTimelineFrame(frame));
       if (entries.some((entry) => this.observedContent.has(entry.target)))
         this.restoreContentLayout(pane);
       this.rememberReading(pane);
@@ -473,25 +457,12 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private restoreContentLayout(pane: HTMLElement) {
-    const reading = this.readingPlace;
-    if (
-      !reading ||
-      !pane.clientHeight ||
-      !isTimelineScrollPosition(pane, reading)
-    )
-      return;
-    // Measure after restoring the last rendered position. A card or message
-    // can change height in a commit after the viewport already reached its size.
-    if (
-      reading.place?.anchors.length ||
-      (!reading.place &&
-        // CSSOM rounds the scroll range. Let the browser clamp to the
-        // true end even when a resize only adds a fraction of a CSS pixel.
-        this.props.page?.newer.kind === "end" &&
-        !this.props.historical &&
-        !edgeLoading(this.props.edgeReads))
-    )
-      this.restore(pane, reading.place, reading.fragment);
+    const followEnd =
+      this.props.page?.newer.kind === "end" &&
+      !this.props.historical &&
+      !edgeLoading(this.props.edgeReads);
+    const reading = this.position.forContentResize(pane, followEnd);
+    if (reading) this.restore(pane, reading);
   }
 
   private readonly layoutScroll: TimelineLayoutScroll = {
@@ -499,111 +470,9 @@ class TimelineScroller extends Component<ScrollProps> {
       const pane = this.pane.current;
       if (place.pane !== pane) return;
       restoreDisclosurePosition(place);
-      this.lastCorrection = undefined;
-      this.followedEndAt = undefined;
-      // The requested message becomes the reading position even when scrollTop stays put.
-      this.readingPlace = this.measureReading(pane);
+      this.position.rememberDisclosure(pane, this.readingContext());
     },
   };
-
-  private readingFragment(pane: HTMLElement, place: TimelinePlace | null) {
-    const first = place?.anchors[0];
-    if (!first?.published || first.offset > 0) return;
-    const row = pane.querySelector<HTMLElement>(
-      `[data-post-id="${CSS.escape(first.id)}"]`,
-    );
-    if (!row) return;
-    return captureCardFragment(pane, row);
-  }
-
-  private measureReading(
-    pane: HTMLElement,
-    historical = this.props.historical || edgeLoading(this.props.edgeReads),
-  ) {
-    const place = this.place(pane, historical);
-    return {
-      ...recordTimelineScroll(pane),
-      place,
-      fragment: this.readingFragment(pane, place),
-    };
-  }
-
-  private rememberReading(pane: HTMLElement, scrolled = false) {
-    if (!pane.clientHeight || this.viewportChanged()) return;
-    // Returning to a previously clamped offset after a gesture is a new position.
-    if (this.lastCorrection?.top !== pane.scrollTop)
-      this.lastCorrection = undefined;
-    if (this.lastCorrection?.clamped && this.readingPlace?.place) {
-      Object.assign(
-        this.readingPlace,
-        recordTimelineScroll(pane, this.readingPlace.withinFollowDistance),
-      );
-      return;
-    }
-    const manual = this.holdManualPosition(pane, scrolled);
-    this.readingPlace = manual
-      ? { ...this.measureReading(pane, true), manual: true }
-      : this.measureReading(pane);
-  }
-
-  private holdManualPosition(pane: HTMLElement, scrolled: boolean) {
-    // Focus can reveal the link before its placement frame. Reader input
-    // cancels centering and owns the position from then on.
-    if (this.centering.pending) return false;
-    const previous = this.readingPlace;
-    // ResizeObserver can see the gesture before scroll. Two offsets can
-    // round to the same CSSOM maximum. Only a true range clamp is automatic.
-    if (!scrolled) {
-      if (
-        previous?.top === pane.scrollTop ||
-        this.lastCorrection?.top === pane.scrollTop
-      )
-        return previous?.manual;
-      if (!previous || isTimelineRangeClamp(pane, previous)) return false;
-    }
-    // Remember the gesture even far from the end. Shrinking content
-    // can later put this same position inside the rounding tolerance.
-    return (
-      !isTimelineAtEnd(pane) ||
-      pane.scrollTop <
-        (clampedTimelineOffset(pane, pane.scrollHeight) ??
-          pane.scrollHeight - pane.clientHeight)
-    );
-  }
-
-  private beforeLayout(pane: HTMLElement, historical: boolean) {
-    // React can commit between a gesture and its scroll event. Use the same
-    // sampling as ResizeObserver before restoring the pre-commit anchor.
-    if (
-      this.readingPlace &&
-      isReadingVisible(pane) &&
-      !isTimelineScrollPosition(pane, this.readingPlace)
-    )
-      this.rememberReading(pane);
-    const saved = this.readingPlace;
-    // A row can grow before React appends a post and before ResizeObserver
-    // sees the growth. Keep the link or live end unless the reader moved.
-    if (
-      saved &&
-      isReadingVisible(pane) &&
-      isTimelineScrollPosition(pane, saved) &&
-      ((saved.manual && !this.centering.pending) ||
-        (this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
-        (!historical && saved.place === null))
-    )
-      return saved;
-    // Responsive rows can already have reflowed at the old pane width.
-    if (saved && (this.viewportChanged() || this.lastCorrection?.clamped)) {
-      const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
-      if (
-        (!historical || saved.place) &&
-        (pane.scrollTop === saved.top ||
-          pane.scrollTop === Math.min(saved.top, limit))
-      )
-        return saved;
-    }
-    return this.measureReading(pane, historical);
-  }
 
   private handleReaderMovement(pane: HTMLElement, movement: number) {
     if (!movement || this.focusFrame !== undefined) return;
@@ -615,7 +484,10 @@ class TimelineScroller extends Component<ScrollProps> {
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
   }
 
-  private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
+  private fitPane(
+    pane: HTMLElement,
+    { width, height }: Pick<DOMRectReadOnly, "width" | "height">,
+  ) {
     if (!width || !height) return;
     const inline = `${width}px`;
     const block = `${height}px`;
@@ -628,19 +500,16 @@ class TimelineScroller extends Component<ScrollProps> {
     // Sample before an anchor write can mask the drag, then check for
     // nearby pages at the fitted height. The later scroll event sees no delta.
     const movement = observeTimelineOffset(pane);
-    const dragged = movement && !isTimelineRangeClamp(pane, this.readingPlace);
+    const dragged = movement && !this.position.isRangeClamp(pane);
     if (dragged) this.linkedPost = undefined;
-    const reading = this.beforeLayout(
-      pane,
-      this.props.historical || edgeLoading(this.props.edgeReads),
-    );
+    const reading = this.position.beforeLayout(pane, this.readingContext());
     pane.style.width = inline;
     pane.style.height = block;
     this.fittedViewport = {
       width: window.innerWidth,
       height: window.innerHeight,
     };
-    this.restore(pane, reading.place, reading.fragment);
+    this.restore(pane, reading);
     if (dragged) this.handleReaderMovement(pane, movement);
   }
 
@@ -669,7 +538,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       this.linkedPost &&
       pendingTimelineMovement(pane) &&
-      !isTimelineRangeClamp(pane, this.readingPlace)
+      !this.position.isRangeClamp(pane)
     )
       this.linkedPost = undefined;
     const historical =
@@ -684,15 +553,12 @@ class TimelineScroller extends Component<ScrollProps> {
       this.props.page?.newer.kind === "end"
         ? appendedMessagePosition(pane, previous.messages, this.props.messages)
         : undefined;
-    let reading: ReadingSnapshot;
-    if (append === "end") reading = { place: null };
-    else if (append === "anchor") {
-      const saved = this.readingPlace;
-      reading =
-        saved?.place && isTimelineScrollPosition(pane, saved)
-          ? saved
-          : this.measureReading(pane, true);
-    } else reading = this.beforeLayout(pane, historical);
+    const reading = this.position.beforeLayout(
+      pane,
+      this.readingContext(),
+      historical,
+      append,
+    );
     return {
       ...reading,
       // Post actions manage their own focus during local edits and reactions.
@@ -712,29 +578,6 @@ class TimelineScroller extends Component<ScrollProps> {
     };
   }
 
-  private place(pane: HTMLElement, historical: boolean) {
-    const followEnd = !historical && !this.linkedPost;
-    const place = measureTimeline(pane, followEnd);
-    // Content can grow before React's next update while the scrollTop stays
-    // where the reader last followed the end.
-    if (
-      followEnd &&
-      (place.atBottom ||
-        (isReadingVisible(pane) &&
-          this.followedEndAt !== undefined &&
-          Math.abs(place.top - this.followedEndAt) <= 2))
-    )
-      return null;
-    this.followedEndAt = undefined;
-    if (this.linkedPost) {
-      const index = place.anchors.findIndex(
-        (anchor) => anchor.id === this.linkedPost,
-      );
-      if (index > 0) place.anchors.unshift(...place.anchors.splice(index, 1));
-    }
-    return place;
-  }
-
   componentDidUpdate(
     previous: ScrollProps,
     _state: unknown,
@@ -745,7 +588,7 @@ class TimelineScroller extends Component<ScrollProps> {
       // The pane is reused. A pending native scroll belongs to the old
       // channel and must not suppress the new visit's unread position.
       if (pane) observeTimelineOffset(pane);
-      this.readingPlace = undefined;
+      this.position.discardSample();
     }
     if (previous.viewport !== this.props.viewport) {
       if (previous.viewport) previous.viewport.current = null;
@@ -761,9 +604,8 @@ class TimelineScroller extends Component<ScrollProps> {
     const reading = snapshot === "hidden" ? this.hiddenPlace : snapshot;
     this.hiddenPlace = undefined;
     if (reading) {
-      this.restore(pane, reading.place, reading.fragment);
-      if (this.viewportChanged())
-        this.readingPlace = { ...reading, ...recordTimelineScroll(pane) };
+      this.restore(pane, reading);
+      if (this.viewportChanged()) this.position.preserveUntilFit(pane, reading);
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
@@ -851,58 +693,12 @@ class TimelineScroller extends Component<ScrollProps> {
     });
   }
 
-  private restore(
-    pane: HTMLElement,
-    place: TimelinePlace | null,
-    fragment?: ReadingFragment,
-  ) {
+  private restore(pane: HTMLElement, reading: ReadingSnapshot) {
     const restored = this.props.restoredPosition;
-    const returning = restored && restored.requestId !== this.restoredRequest;
-    if (returning) {
+    if (restored && restored.requestId !== this.restoredRequest) {
       this.restoredRequest = restored.requestId;
-      place = restored.place;
-      fragment = undefined;
-    }
-    const correction = this.lastCorrection;
-    this.lastCorrection = undefined;
-    if (!place || (place.atBottom && !place.anchors.length)) {
-      setTimelineScrollTop(pane, pane.scrollHeight);
-      if (returning || this.followedEndAt !== undefined)
-        this.followedEndAt = pane.scrollTop;
-      return;
-    }
-    this.followedEndAt = undefined;
-    let reading: ReadingFragment["parts"][number] | undefined;
-    let originalRow: ReadingFragment["parts"][number] | undefined;
-    for (const anchor of place.anchors) {
-      const row = pane.querySelector<HTMLElement>(
-        `[data-post-id="${CSS.escape(anchor.id)}"],[data-local-id="${CSS.escape(anchor.id)}"]`,
-      );
-      if (!row) continue;
-      if (fragment?.row !== row) {
-        reading = { node: row, offset: anchor.offset };
-        break;
-      }
-      reading = visibleCardPart(pane, fragment);
-      if (reading) break;
-      // When the visible fragment is gone, preserve the next visible post.
-      originalRow = { node: row, offset: anchor.offset };
-    }
-    reading ??= originalRow;
-    if (reading) {
-      this.lastCorrection = restoreTimelineAnchor(
-        pane,
-        reading.node,
-        {
-          top: place.top,
-          offset: reading.offset,
-          keepVisible:
-            !!this.linkedPost &&
-            reading.node.dataset.postId === this.linkedPost,
-        },
-        correction,
-      );
-    } else setTimelineScrollTop(pane, place.top);
+      this.position.restore(pane, reading, this.linkedPost, restored.place);
+    } else this.position.restore(pane, reading, this.linkedPost);
   }
 
   render() {
@@ -954,24 +750,11 @@ class TimelineScroller extends Component<ScrollProps> {
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
-            const top = pane.scrollTop;
-            const movement = observeTimelineOffset(pane);
-            const previous = this.readingPlace?.top;
-            if (
-              this.readingPlace &&
-              isTimelineRangeClamp(pane, this.readingPlace)
-            ) {
-              Object.assign(
-                this.readingPlace,
-                recordTimelineScroll(
-                  pane,
-                  this.readingPlace.withinFollowDistance,
-                ),
-              );
-              return;
-            }
-            this.handleReaderMovement(pane, movement);
-            if (previous !== top || movement) this.rememberReading(pane, true);
+            const scroll = this.position.readScroll(pane);
+            if (!scroll) return;
+            this.handleReaderMovement(pane, scroll.movement);
+            if (scroll.changed)
+              this.position.remember(pane, this.readingContext(), "scroll");
             this.observeUnread();
           }}
           aria-label={this.props.label}

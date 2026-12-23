@@ -9,13 +9,17 @@ import {
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
+import { ThreadFeed } from "./ThreadPane.tsx";
 import * as threadInbox from "./thread-inbox.ts";
+import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import {
   design,
   foreign,
@@ -835,4 +839,60 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   );
   expect(pane.queryByText("Couldn’t mark this discussion as read.")).toBeNull();
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("a manual scroll near the end respects the thread receipt cutoff at high zoom", () => {
+  vi.stubGlobal("devicePixelRatio", 2.625);
+  const onEnd = vi.fn();
+  const reader = openThreadReplyWindow(
+    {
+      lifetime: new AbortController().signal,
+      prepareOpeningPosts: vi.fn(),
+      readSavedProfiles: vi.fn(),
+      readThreadPage: vi.fn(),
+    },
+    { channelId: general, rootId: root.id, collapsedThreads: true },
+    undefined,
+    undefined,
+    {
+      root: { ...root, rootId: null, messageSource: null },
+      replies: [{ ...reply, messageSource: null }],
+      up: { status: "end" },
+      down: { status: "end" },
+    },
+  );
+  render(
+    <ThreadFeed
+      reader={reader}
+      state={reader.getSnapshot()}
+      onEnd={onEnd}
+      messages={[]}
+      label="Replies"
+      online
+      locale="en"
+      outgoingTail={false}
+      placeOpeningAtEnd={false}
+      newOpeningUnread={false}
+      waitingForMark={false}
+      openingAtUnread={false}
+    >
+      <div className="thread-reply">
+        <article data-post-id={reply.id}>{reply.message}</article>
+      </div>
+    </ThreadFeed>,
+  );
+  const pane = screen.getByRole("region", { name: "Replies" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+    currentCSSZoom: { value: 4 },
+  });
+  pane.scrollTop = 593;
+  fireEvent.scroll(pane);
+  if (isAndroid) expect(onEnd).not.toHaveBeenCalledWith(reply.id);
+  else expect(onEnd).toHaveBeenCalledWith(reply.id);
+  onEnd.mockClear();
+  pane.scrollTop = 600;
+  fireEvent.scroll(pane);
+  expect(onEnd).toHaveBeenCalledWith(reply.id);
 });

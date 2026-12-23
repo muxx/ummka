@@ -1062,7 +1062,7 @@ for (const surface of ["channel", "thread"] as const) {
       const original = geometry.getMockImplementation();
       if (!original) throw Error("Missing viewport fixture");
       geometry.mockImplementation(function (this: HTMLElement) {
-        if (this.matches(selector)) {
+        if (this.matches(selector) || this.matches(".timeline-frame")) {
           Object.defineProperty(this, "currentCSSZoom", {
             value: zoom,
             configurable: true,
@@ -1097,6 +1097,8 @@ for (const surface of ["channel", "thread"] as const) {
       await new Promise(requestAnimationFrame);
       expect(pane.scrollTop).toBe(expected);
       if (expected !== 480) return;
+      expect(pane.style.width).toBe("400px");
+      expect(pane.style.height).toBe("300px");
       const frame = pane.getBoundingClientRect(),
         box = row.getBoundingClientRect();
       expect(box.top + box.height / 2).toBe(frame.top + frame.height / 2);

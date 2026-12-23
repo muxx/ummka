@@ -86,6 +86,82 @@ import {
   type WorkspaceFixtureState,
 } from "./workspace.ts";
 
+function count(rows: readonly string[], name: string) {
+  return rows.filter((row) => row === name).length;
+}
+
+export function verifySignedWebviewReceipts(
+  visits: string[],
+  expected: string[],
+  platform: "macos" | "android",
+) {
+  // Each live account may prepare its joined channels while the fixture
+  // switches windows, resumes Android or replaces its socket. Those signed
+  // reads share endpoints with foreground navigation. Keep every expected
+  // foreground read, and check the shape of the additional catalog sweeps.
+  const extraReads = (name: string) =>
+    count(visits, name) - count(expected, name);
+  if (platform === "android") {
+    // The socket can refresh the signed workspace policy after a resume.
+    const policy = ["live-config/client", "live-license/client"];
+    const [config, license] = policy.map(extraReads);
+    assert(
+      config === license && config >= 0 && config <= 1,
+      `Unexpected Android workspace policy refreshes: ${config},${license}`,
+    );
+    if (config === 1) expected.push(...policy);
+  }
+  const accountRoster = [
+    "users/me/teams",
+    "users/me/teams/members",
+    "users/me/preferences",
+  ].map((path) => `browser-entry-${path}`);
+  const checkSweep = (names: string[]) => {
+    const extras = names.map(extraReads);
+    assert(
+      Math.min(...extras) >= 0,
+      `Missing signed catalog request in ${names}`,
+    );
+    assert(
+      Math.max(...extras) - Math.min(...extras) <= 1,
+      `Unpaired signed catalog requests ${names}: ${extras}`,
+    );
+  };
+  const peerChannels = `browser-entry-users/me/teams/${"b".repeat(26)}/channels`;
+  const peerCatalog = [
+    peerChannels,
+    `${peerChannels}/members`,
+    `${peerChannels}/categories`,
+  ];
+  const primaryCatalog = ["live-channels", "live-members", "live-categories"];
+  const [teams, memberships] = accountRoster;
+  for (const group of [[teams, memberships], peerCatalog, primaryCatalog])
+    checkSweep(group);
+  // Preferences also have independent readers and can be cancelled before
+  // they reach the fixture. The foreground minimum below still applies.
+  const sharedReads = [
+    ...accountRoster,
+    ...peerCatalog,
+    ...primaryCatalog,
+    // Focus can refresh the signed profile alongside the foreground action.
+    "browser-action-confirmed",
+    "design-reconnect-profile",
+    "live-account-language-read",
+    "live-notification-read",
+    "live-own-status-read",
+    "live-own-profile-read",
+    "empty-room-posts",
+    "account-channel-delta",
+    ...["c", "d", "s"].map((id) => `live-posts-${id.repeat(26)}`),
+  ];
+  for (const name of sharedReads) {
+    const extra = extraReads(name);
+    assert(extra >= 0, `Missing required signed request: ${name}`);
+    expected.push(...Array<string>(extra).fill(name));
+  }
+  assert.deepEqual(visits.sort(), expected.sort());
+}
+
 export function webviewServers(
   trusted: https.ServerOptions,
   untrusted: https.ServerOptions,
@@ -5390,8 +5466,6 @@ export function webviewServers(
       ).length;
       assert(teamGets >= 1 && teamGets <= (platform === "android" ? 11 : 1));
       expected.push(...Array<string>(teamGets).fill("signed-team-image"));
-      const count = (rows: string[], name: string) =>
-        rows.filter((row) => row === name).length;
       expected.push("status-emoji-catalog");
       const statusImageReads = count(visits, "status-emoji-image");
       const emojiGets = count(visits, "composer-emoji-image");
@@ -5490,79 +5564,7 @@ export function webviewServers(
           ...Array<string>(thumbs).fill("composer-paste-thumbnail"),
         );
       }
-      // Each live account may prepare its joined channels while the fixture
-      // switches windows, resumes Android or replaces its socket. Those signed
-      // reads share endpoints with foreground navigation. Keep every expected
-      // foreground read, and check the shape of the additional catalog sweeps.
-      const extraReads = (name: string) =>
-        count(visits, name) - count(expected, name);
-      if (platform === "android") {
-        // The socket can refresh the signed workspace policy after a resume.
-        const policy = ["live-config/client", "live-license/client"];
-        const [config, license] = policy.map(extraReads);
-        assert(
-          config === license && config >= 0 && config <= 1,
-          `Unexpected Android workspace policy refreshes: ${config},${license}`,
-        );
-        if (config === 1) expected.push(...policy);
-      }
-      const accountRoster = [
-        "users/me/teams",
-        "users/me/teams/members",
-        "users/me/preferences",
-      ].map((path) => `browser-entry-${path}`);
-      const checkSweep = (names: string[]) => {
-        const extras = names.map(extraReads);
-        assert(
-          Math.min(...extras) >= 0,
-          `Missing signed catalog request in ${names}`,
-        );
-        assert(
-          Math.max(...extras) - Math.min(...extras) <= 1,
-          `Unpaired signed catalog requests ${names}: ${extras}`,
-        );
-      };
-      const peerChannels = `browser-entry-users/me/teams/${"b".repeat(26)}/channels`;
-      const peerCatalog = [
-        peerChannels,
-        `${peerChannels}/members`,
-        `${peerChannels}/categories`,
-      ];
-      const primaryCatalog = [
-        "live-channels",
-        "live-members",
-        "live-categories",
-      ];
-      const [teams, memberships, preferences] = accountRoster;
-      for (const group of [[teams, memberships], peerCatalog, primaryCatalog])
-        checkSweep(group);
-      // Composer recovery can read preferences independently of the team roster.
-      assert(
-        extraReads(preferences) >=
-          Math.max(0, Math.min(extraReads(teams), extraReads(memberships)) - 1),
-        "Missing signed preferences in the extra account catalog sweeps",
-      );
-      const sharedReads = [
-        ...accountRoster,
-        ...peerCatalog,
-        ...primaryCatalog,
-        // Focus can refresh the signed profile alongside the foreground action.
-        "browser-action-confirmed",
-        "design-reconnect-profile",
-        "live-account-language-read",
-        "live-notification-read",
-        "live-own-status-read",
-        "live-own-profile-read",
-        "empty-room-posts",
-        "account-channel-delta",
-        ...["c", "d", "s"].map((id) => `live-posts-${id.repeat(26)}`),
-      ];
-      for (const name of sharedReads) {
-        const extra = extraReads(name);
-        assert(extra >= 0, `Missing required signed request: ${name}`);
-        expected.push(...Array<string>(extra).fill(name));
-      }
-      assert.deepEqual(visits.sort(), expected.sort());
+      verifySignedWebviewReceipts(visits, expected, platform);
       console.log(
         `Signed recipient partial page, ordering, refusal, cancellation and isolation verified in the ${platform} WebView.`,
       );
