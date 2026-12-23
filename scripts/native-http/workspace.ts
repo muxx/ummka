@@ -626,7 +626,12 @@ export async function respondToWorkspace(
       assert.equal(req.method, "POST");
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), {
+      const search = JSON.parse(Buffer.concat(chunks).toString());
+      if (search.term === "tad") {
+        assert.deepEqual(search, { term: "tad", prefix_only: false });
+        return json([], "composer-emoji-tad");
+      }
+      assert.deepEqual(search, {
         term: "fixture_wave",
         prefix_only: false,
       });

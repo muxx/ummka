@@ -1873,3 +1873,22 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
     );
   },
 );
+
+test("choosing an emoji edits only the inline field without saving the post", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(draft, { target: { value: "Separate draft" } });
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(field, { target: { value: "Ready :tad" } });
+  await screen.findByRole("option", { name: ":tada:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("Ready :tada: ");
+  expect(document.activeElement).toBe(field);
+  expect(draft.value).toBe("Separate draft");
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+});

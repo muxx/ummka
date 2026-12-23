@@ -1987,3 +1987,36 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   );
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
+
+test("minus emoji suggestions use the latest loaded reaction in their own conversation", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "clap_dark_skin_tone"),
+      fixtureReaction(reply.id, "clap_light_skin_tone"),
+    ],
+  });
+  const channel = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  channel.focus();
+  fireEvent.change(channel, { target: { value: "-:clap" } });
+  const first = await screen.findByRole("option", {
+    name: ":clap_dark_skin_tone:",
+  });
+  fireEvent.click(first);
+  expect(channel.value).toBe("-:clap_dark_skin_tone: ");
+  const article = (await screen.findByText(root.message)).closest("article");
+  if (!article) throw Error("Missing channel root");
+  fireEvent.click(within(article).getByRole("button", { name: /Open thread/ }));
+  const thread = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  thread.focus();
+  fireEvent.change(thread, { target: { value: "-:clap" } });
+  await screen.findByRole("option", { name: ":clap_light_skin_tone:" });
+  fireEvent.keyDown(thread, { key: "Enter" });
+  expect(thread.value).toBe("-:clap_light_skin_tone: ");
+  expect(channel.value).toBe("-:clap_dark_skin_tone: ");
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});

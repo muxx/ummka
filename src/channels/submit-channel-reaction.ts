@@ -55,7 +55,11 @@ function ownsThread(
 
 // Replies in the open thread run from oldest to newest. A partial prefix can hide a
 // newer eligible reply than the root, even when the visible suffix has only system rows.
-function threadTarget(state: ThreadState, channelId: string, rootId: string) {
+export function threadTarget(
+  state: ThreadState,
+  channelId: string,
+  rootId: string,
+) {
   if (state.down.status !== "end" || !state.root) return undefined;
   const newest = latestReactionTarget(
     channelId,

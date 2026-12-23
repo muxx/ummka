@@ -94,6 +94,7 @@ type FieldProps = {
   attachments?: ComposerDraftFiles;
   commands?: ComposerCommandSource;
   mentions?: ComposerMentionSource;
+  ownReactions?: () => string[];
   editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability
@@ -663,6 +664,8 @@ function DraftField({
     chooseFiles(token);
   });
   const suggestions = useComposerSuggestions({
+    emojiAccount,
+    ownReactions: editing.ownReactions,
     commands,
     mentions,
     location: editor.location,

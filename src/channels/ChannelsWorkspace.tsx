@@ -133,6 +133,7 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { latestReactionTarget } from "./latest-reaction-target.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { signedChannelPage, unreadViewportPosition } from "./live-unread.ts";
 import { MediaDownloads } from "./MediaViewer.tsx";
@@ -194,6 +195,7 @@ import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
+import { threadTarget } from "./submit-channel-reaction.ts";
 import {
   type DirectoryFocus,
   TeamChannelDirectory,
@@ -3887,6 +3889,25 @@ export function ChannelsWorkspace({
         }}
         maxPostSize={policy.server.value?.maxPostSize}
         keys={userPreferences?.composerKeys}
+        ownReactions={() => {
+          const state = reader?.getSnapshot();
+          const posts = state ? state.replies : timeline.page?.posts;
+          const id = rootId
+            ? state && threadTarget(state, target.id, rootId)
+            : timeline.latest &&
+              posts &&
+              latestReactionTarget(target.id, posts);
+          if (!id) return [];
+          const row =
+            state?.root?.id === id
+              ? state.root
+              : posts?.find((post) => post.id === id);
+          return (
+            row?.reactions
+              ?.filter((reaction) => reaction.userId === userId)
+              .map((reaction) => reaction.emojiName) ?? []
+          );
+        }}
         sendContext={channelDraftActions(
           workspace,
           target,

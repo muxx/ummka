@@ -16,9 +16,15 @@ import type {
 } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import {
+  type ComposerEmojiAccount,
+  ServerEmojiFace,
+} from "./ComposerEmojiPicker.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
+import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import {
   composerChannelTerm,
+  composerEmojiTerm,
   composerMentionTerm,
   type MentionChoice,
   type MentionSection,
@@ -36,6 +42,10 @@ import {
   channelChoiceCopy,
   useComposerChannelChoices,
 } from "./use-composer-channel-choices.ts";
+import {
+  type EmojiChoice,
+  useComposerEmojiChoices,
+} from "./use-composer-emoji-choices.ts";
 import {
   type ComposerMentionSource,
   useComposerMentionChoices,
@@ -55,7 +65,12 @@ export type ComposerCommandSource = {
   read: WorkspaceConnection["readCommandSuggestions"];
 };
 
-type Input = { message: string; start: number; end: number };
+type Input = {
+  message: string;
+  start: number;
+  end: number;
+  composing?: boolean;
+};
 type Hint = { title: string; description: string };
 type Option = Hint & {
   hint?: string;
@@ -64,6 +79,7 @@ type Option = Hint & {
   from: number;
   mention?: MentionChoice;
   channel?: ChannelChoice;
+  emoji?: EmojiChoice;
 };
 
 const copy = {
@@ -98,8 +114,9 @@ const sectionOrder: readonly MentionSection[] = [
   "outside",
 ];
 
-function fieldInput(field: HTMLTextAreaElement): Input {
+function fieldInput(field: HTMLTextAreaElement, composing: boolean): Input {
   return {
+    composing,
     message: field.value,
     start: field.selectionStart,
     end: field.selectionEnd,
@@ -164,6 +181,8 @@ function sample(
  */
 export function useComposerSuggestions({
   commands: source,
+  emojiAccount,
+  ownReactions,
   mentions,
   edited = false,
   location,
@@ -176,6 +195,8 @@ export function useComposerSuggestions({
   sessionIssue,
 }: {
   commands?: ComposerCommandSource;
+  emojiAccount?: ComposerEmojiAccount;
+  ownReactions?: () => string[];
   mentions?: ComposerMentionSource;
   /** Completion edits a saved post, which doesn't notify anyone. */
   edited?: boolean;
@@ -294,6 +315,37 @@ export function useComposerSuggestions({
     hasChannels,
     delayedChannels,
   ]);
+  const emojiTerm = useMemo(
+    () =>
+      eligible && !eligible.composing && emojiAccount && !commandText && !terms
+        ? composerEmojiTerm(eligible.message, eligible.start)
+        : null,
+    [eligible, emojiAccount, commandText, terms],
+  );
+  const own = useMemo(
+    () =>
+      emojiTerm && beforeCaret.startsWith("-:") ? (ownReactions?.() ?? []) : [],
+    [emojiTerm, beforeCaret, ownReactions],
+  );
+  const emojiChoices = useComposerEmojiChoices(
+    emojiAccount,
+    emojiTerm?.term,
+    online,
+    own,
+  );
+  const emojiOptions = useMemo(
+    () =>
+      emojiTerm
+        ? emojiChoices.map((emoji) => ({
+            from: emojiTerm.from,
+            title: `:${emoji.reference.name}:`,
+            completion: `:${emoji.reference.name}:`,
+            description: emoji.alias ? `:${emoji.alias}:` : "",
+            emoji,
+          }))
+        : noOptions,
+    [emojiTerm, emojiChoices],
+  );
   const mentionTerm = terms?.kind === "mention" ? terms.term : null;
   const channelTerm = terms?.kind === "channel" ? terms.term : null;
   const mentioned = useComposerMentionChoices({
@@ -358,7 +410,7 @@ export function useComposerSuggestions({
         : noOptions,
     [channelTerm, channels.choices],
   );
-  let options = noOptions;
+  let options: readonly Option[] = emojiOptions;
   let hint: Hint | undefined;
   let missing = "";
   if (slash && !argumentsStarted && commands) {
@@ -556,6 +608,12 @@ export function useComposerSuggestions({
   }, [field, popupKind]);
 
   function optionCursor(option: Option, index: number) {
+    if (option.emoji) {
+      const entry = option.emoji.reference;
+      return entry.kind === "custom"
+        ? "emoji-id:" + entry.id
+        : "emoji-name:" + entry.name;
+    }
     if (option.channel) return option.channel.id;
     if (option.mention?.kind === "person")
       return "person:" + option.mention.person.id;
@@ -574,10 +632,14 @@ export function useComposerSuggestions({
             ),
           )
         : -1;
-  const activeChannel = options[selected]?.channel?.id;
+  const active = options[selected];
+  const activeKey =
+    active?.emoji || active?.channel
+      ? optionCursor(active, selected)
+      : undefined;
   useLayoutEffect(() => {
-    if (activeChannel && cursor !== activeChannel) setCursor(activeChannel);
-  }, [activeChannel, cursor]);
+    if (activeKey && cursor !== activeKey) setCursor(activeKey);
+  }, [activeKey, cursor]);
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
@@ -619,7 +681,8 @@ export function useComposerSuggestions({
     if (
       prior?.message === next?.message &&
       prior?.start === next?.start &&
-      prior?.end === next?.end
+      prior?.end === next?.end &&
+      Boolean(prior?.composing) === Boolean(next?.composing)
     )
       return;
     request.current?.abort();
@@ -675,9 +738,10 @@ export function useComposerSuggestions({
       (commandInput
         ? !composing.current ||
           (mentions && inviteRecipient(value.slice(0, node.selectionStart)))
-        : mentions && /[@＠~]/u.test(value))
+        : (mentions && /[@＠~]/u.test(value)) ||
+          (emojiAccount && !composing.current && value.includes(":")))
     )
-      retain(fieldInput(node));
+      retain(fieldInput(node, composing.current));
     else dismiss();
   }
   function select(node: HTMLTextAreaElement) {
@@ -701,18 +765,28 @@ export function useComposerSuggestions({
       node.selectionEnd !== eligible.end
     )
       return;
+    let suffix = node.value.slice(eligible.start);
+    if (
+      option.emoji &&
+      suffix.startsWith(":") &&
+      !/^:[a-z0-9_+-]+:/i.test(suffix)
+    )
+      suffix = suffix.slice(1);
     const beforeClosingMarkup = terms?.term.closesMarkup;
     const beforePunctuation =
       option.channel && /^\p{P}/u.test(node.value.slice(eligible.start));
     const completion =
       beforeClosingMarkup ||
+      (option.emoji &&
+        !suffix.startsWith(" ") &&
+        !suffix.startsWith(":") &&
+        /^[\s\p{P}]/u.test(suffix)) ||
       beforePunctuation ||
       option.completion.endsWith(" ")
         ? option.completion
         : `${option.completion} `;
     const caret = option.from + completion.length;
     let prefix = node.value.slice(0, option.from);
-    let suffix = node.value.slice(eligible.start);
     if (terms?.term.underscores && option.completion.endsWith("_")) {
       // Any enclosing underscore can consume the raw username's last character.
       for (const { open, close, width } of terms.term.underscores) {
@@ -723,7 +797,7 @@ export function useComposerSuggestions({
     }
     if (recipient) suffix = suffix.replace(/^[\p{L}\p{M}\p{N}._:-]* ?/u, "");
     else if (
-      option.channel &&
+      (option.channel || option.emoji) &&
       completion.endsWith(" ") &&
       suffix.startsWith(" ")
     )
@@ -744,6 +818,8 @@ export function useComposerSuggestions({
     selection.current = { node, input: next };
     retain(next);
     change(next.message);
+    if (option.emoji && emojiAccount)
+      composerEmojiHistory(emojiAccount).remember(option.emoji.reference);
   }
   useLayoutEffect(() => {
     const next = selection.current;
@@ -828,6 +904,7 @@ export function useComposerSuggestions({
       <SuggestionOption
         key={optionCursor(option, index)}
         option={option}
+        emojiAccount={emojiAccount}
         id={optionId(index)}
         selected={selected === index}
         language={language}
@@ -876,7 +953,9 @@ export function useComposerSuggestions({
     keyDown,
     fieldProps: {
       "aria-autocomplete":
-        (source || mentions) && enabled ? ("list" as const) : undefined,
+        (source || mentions || emojiAccount) && enabled
+          ? ("list" as const)
+          : undefined,
       "aria-controls": options.length ? listId : undefined,
       "aria-activedescendant": activeId,
       "aria-describedby": hint || missing || notice ? hintId : undefined,
@@ -885,7 +964,11 @@ export function useComposerSuggestions({
       <>
         {!terms && options.length > 0 && (
           <div
-            className="draft-command-popup draft-command-list"
+            className={
+              emojiTerm
+                ? "draft-command-popup draft-command-list composer-mention composer-emoji-options"
+                : "draft-command-popup draft-command-list"
+            }
             ref={popup}
             id={listId}
             role="listbox"
@@ -965,7 +1048,7 @@ export function useComposerSuggestions({
             <span>{missingText}</span>
           </div>
         )}
-        {(source || mentions) && (
+        {(source || mentions || emojiAccount) && (
           <span className="draft-announcement" role="status">
             {noticeCopy ?? missingText}
           </span>
@@ -977,6 +1060,7 @@ export function useComposerSuggestions({
 
 const SuggestionOption = memo(function SuggestionOption({
   option,
+  emojiAccount,
   id,
   selected,
   language,
@@ -984,6 +1068,7 @@ const SuggestionOption = memo(function SuggestionOption({
   choose,
 }: {
   option: Option;
+  emojiAccount?: ComposerEmojiAccount;
   id: string;
   selected: boolean;
   language: EntryLanguage;
@@ -997,7 +1082,7 @@ const SuggestionOption = memo(function SuggestionOption({
       className={
         option.channel
           ? "draft-command-option composer-mention__option composer-channel__option"
-          : mention
+          : mention || option.emoji
             ? "draft-command-option composer-mention__option"
             : "draft-command-option"
       }
@@ -1017,6 +1102,18 @@ const SuggestionOption = memo(function SuggestionOption({
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => choose.current(option)}
     >
+      {option.emoji && emojiAccount && (
+        <span className="composer-emoji-option-face" aria-hidden="true">
+          {option.emoji.reference.kind === "custom" ? (
+            <ServerEmojiFace
+              account={emojiAccount}
+              id={option.emoji.reference.id}
+            />
+          ) : (
+            option.emoji.glyph
+          )}
+        </span>
+      )}
       {option.channel && <DirectoryChannelIcon kind={option.channel.kind} />}
       {mention && (
         <AvatarPortrait

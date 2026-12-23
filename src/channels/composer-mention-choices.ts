@@ -93,6 +93,14 @@ export function composerChannelTerm(
   return checkedTerm(message, caret, match[1], match[2], false);
 }
 
+/** Emoji names also follow the reaction prefix at the very start of a draft. */
+export function composerEmojiTerm(message: string, caret: number) {
+  const match = /(?:^|\s|^[+-])(:([a-z0-9_+-]{2,}))$/i.exec(
+    message.slice(0, caret),
+  );
+  return match && checkedTerm(message, caret, match[1], match[2], false);
+}
+
 function checkedTerm(
   message: string,
   caret: number,
