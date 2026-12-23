@@ -433,65 +433,68 @@ test.each([299, 301])(
   },
 );
 
-test.each(["scroll", "refresh", "later total", "focus loss"])(
-  "dispatch rechecks the visible end after a %s",
-  async (change) => {
-    const opened = vi.spyOn(threadInbox, "openThreadInbox");
-    const { account, post, row, mark, write, focus } = await openInbox(1);
-    const release = deferred<void>();
-    const sentOld = vi.fn();
-    write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
-      await release.promise;
-      sent?.();
-      sentOld();
-      return { ...mark };
+test.each([
+  "scroll",
+  "coalesced scroll",
+  "refresh",
+  "later total",
+  "focus loss",
+])("dispatch rechecks the visible end after a %s", async (change) => {
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const { account, post, row, mark, write, focus } = await openInbox(1);
+  const release = deferred<void>();
+  const sentOld = vi.fn();
+  write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+    await release.promise;
+    sent?.();
+    sentOld();
+    return { ...mark };
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.matches(".thread-feed") ? 700 : 0;
+    },
+  );
+  fireEvent.click(row);
+  const feed = (
+    await (await pane()).findByText("Earlier")
+  ).closest<HTMLElement>(".thread-feed");
+  if (!feed) throw Error("Missing feed");
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  const inbox = opened.mock.results.at(-1)?.value;
+  if (!inbox) throw Error("Missing inbox");
+  const list = () => ({
+    items: [{ ...inboxItem(post), ...mark }],
+    nextBefore: null,
+  });
+  const held = deferred<ReturnType<typeof list>>();
+  if (change === "scroll" || change === "coalesced scroll")
+    feed.scrollTop = 100;
+  else if (change === "focus loss") focus.mockReturnValue(false);
+  else if (change === "later total") {
+    await act(async () => inbox.refreshTotals());
+  } else {
+    account.readFollowedThreads.mockReturnValueOnce(held.promise);
+    await act(async () => {
+      void inbox.refreshReadState();
     });
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
-      function (this: HTMLElement) {
-        return this.matches(".thread-feed") ? 700 : 0;
-      },
+    await waitFor(() =>
+      expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
     );
-    fireEvent.click(row);
-    const feed = (
-      await (await pane()).findByText("Earlier")
-    ).closest<HTMLElement>(".thread-feed");
-    if (!feed) throw Error("Missing feed");
-    await waitFor(() => expect(write).toHaveBeenCalledOnce());
-    const inbox = opened.mock.results.at(-1)?.value;
-    if (!inbox) throw Error("Missing inbox");
-    const list = () => ({
-      items: [{ ...inboxItem(post), ...mark }],
-      nextBefore: null,
-    });
-    const held = deferred<ReturnType<typeof list>>();
-    if (change === "scroll") feed.scrollTop = 100;
-    else if (change === "focus loss") focus.mockReturnValue(false);
-    else if (change === "later total") {
-      await act(async () => inbox.refreshTotals());
-    } else {
-      account.readFollowedThreads.mockReturnValueOnce(held.promise);
-      await act(async () => {
-        void inbox.refreshReadState();
-      });
-      await waitFor(() =>
-        expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
-      );
-    }
-    await act(async () => release.resolve());
-    expect(sentOld).not.toHaveBeenCalled();
-    if (change === "scroll") {
-      fireEvent.scroll(feed);
-      feed.scrollTop = 400;
-      fireEvent.scroll(feed);
-    } else if (change === "focus loss") {
-      focus.mockReturnValue(true);
-      fireEvent.focus(window);
-    } else if (change === "refresh")
-      await act(async () => held.resolve(list()));
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
-    expect(mark.lastViewedAt).toBe(203);
-  },
-);
+  }
+  await act(async () => release.resolve());
+  expect(sentOld).not.toHaveBeenCalled();
+  if (change === "scroll" || change === "coalesced scroll") {
+    if (change === "scroll") fireEvent.scroll(feed);
+    feed.scrollTop = 400;
+    fireEvent.scroll(feed);
+  } else if (change === "focus loss") {
+    focus.mockReturnValue(true);
+    fireEvent.focus(window);
+  } else if (change === "refresh") await act(async () => held.resolve(list()));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(mark.lastViewedAt).toBe(203);
+});
 
 test.each(["reply", "mention"])(
   "refreshing an unchanged %s after a refusal waits for an explicit retry",
@@ -628,30 +631,54 @@ test.each(["before", "during"])(
   },
 );
 
-test("a signed read during native preparation cancels the stale manual timestamp", async () => {
-  const { mark, row, teamRead, write } = await openInbox(1);
-  const release = deferred<void>();
-  const sentOld = vi.fn();
-  write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
-    await release.promise;
-    sent?.();
-    sentOld();
-    mark.lastViewedAt = at ?? 142;
-    mark.unreadReplies = Number(mark.lastViewedAt < mark.lastReplyAt);
-    return { ...mark };
-  });
-  await markRowRead(row);
-  await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  mark.lastReplyAt = 301;
-  mark.lastViewedAt = 301;
-  mark.unreadMentions = 0;
-  await teamRead();
-  await act(async () => release.resolve());
-  expect(sentOld).not.toHaveBeenCalled();
-  expect(mark.lastViewedAt).toBe(301);
-  expect(row.querySelector(".inbox-mention-count")).toBeNull();
-  expect(screen.queryByText("Couldn’t update the read status.")).toBeNull();
-});
+test.each(["row", "expired", "unchanged"])(
+  "a manual receipt rechecks the signed %s during preparation",
+  async (change) => {
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const { account, post, mark, row, teamRead, write } = await openInbox(1);
+    const release = deferred<void>();
+    const sentOld = vi.fn();
+    write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+      await release.promise;
+      sent?.();
+      sentOld();
+      mark.lastViewedAt = at ?? 142;
+      mark.unreadReplies = Number(mark.lastViewedAt < mark.lastReplyAt);
+      return { ...mark };
+    });
+    await markRowRead(row);
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    if (change !== "unchanged") {
+      mark.lastReplyAt = 301;
+      mark.lastViewedAt = 301;
+      mark.unreadMentions = 0;
+    }
+    const list = () => ({
+      items: [{ ...inboxItem(post), ...mark }],
+      nextBefore: null,
+    });
+    const held = deferred<ReturnType<typeof list>>();
+    if (change === "row") await teamRead();
+    else {
+      const inbox = opened.mock.results.at(-1)?.value;
+      if (!inbox) throw Error("Missing inbox");
+      account.readFollowedThreads.mockReturnValueOnce(held.promise);
+      await act(async () => {
+        void inbox.refreshReadState();
+      });
+      expect(inbox.currentMembership(post.id)).toBeUndefined();
+    }
+    await act(async () => release.resolve());
+    expect(sentOld).not.toHaveBeenCalled();
+    if (change !== "row") await act(async () => held.resolve(list()));
+    await waitFor(() =>
+      expect(mark.lastViewedAt).toBe(change === "unchanged" ? 203 : 301),
+    );
+    expect(write).toHaveBeenCalledTimes(change === "unchanged" ? 2 : 1);
+    expect(row.querySelector(".inbox-mention-count")).toBeNull();
+    expect(screen.queryByText("Couldn’t update the read status.")).toBeNull();
+  },
+);
 
 test.each([2, 3])(
   "a signed count of %i while verifying tied replies only rechecks a changed count",

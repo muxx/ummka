@@ -324,26 +324,48 @@ export function ThreadActions({
         let refreshed: Promise<void> | undefined;
         try {
           const mark = model.latestMembership(rootId);
-          const result = await command.manual(
-            unread
-              ? {
-                  kind: "read",
-                  readAt:
-                    mark && hasEndMention(mark)
-                      ? () => {
-                          const latest = model.latestMembership(rootId);
-                          return latest && hasEndMention(latest)
-                            ? latest.lastViewedAt + 1
-                            : undefined;
-                        }
-                      : undefined,
-                }
-              : {
-                  kind: "unread",
-                  lastPost: lastReply,
-                },
-            unknown,
-          );
+          const mention = unread && mark && hasEndMention(mark);
+          const readAt = () => {
+            const current = model.currentMembership(rootId);
+            return current && hasEndMention(current)
+              ? current.lastViewedAt + 1
+              : undefined;
+          };
+          const send = () =>
+            command.manual(
+              unread
+                ? { kind: "read", readAt: mention ? readAt : undefined }
+                : { kind: "unread", lastPost: lastReply },
+              unknown,
+            );
+          let result = await send();
+          // A newer total can expire the row during native preparation.
+          // Only repeat an unsent command after verifying the same mention.
+          if (
+            mention &&
+            result.kind === "not-sent" &&
+            result.reason === "cancelled" &&
+            available() &&
+            !model.currentMembership(rootId)
+          ) {
+            const accept = model.beginMembershipRead();
+            const observed = await command.observe(account.lifetime);
+            if (!available()) return;
+            if (observed) {
+              const current = accept(observed);
+              if (
+                current &&
+                !current.unreadReplies &&
+                !current.unreadMentions
+              ) {
+                refreshed = model.confirmRead(current);
+                report(text.markedRead, "success");
+                await refreshed;
+                return;
+              }
+              if (readAt() === mark.lastViewedAt + 1) result = await send();
+            } else model.observeMissingMembership(rootId);
+          }
           if (result.kind === "confirmed" && placement === "list" && !unread)
             observeThreadFollowWrite(account, rootId, true);
           if (!available()) return;
@@ -366,7 +388,7 @@ export function ThreadActions({
             result.kind === "not-sent" &&
             result.reason === "cancelled"
           ) {
-            const latest = model.latestMembership(rootId);
+            const latest = model.currentMembership(rootId);
             if (latest && !latest.unreadReplies && !latest.unreadMentions)
               report(text.markedRead, "success");
             else report(text.markFailed);

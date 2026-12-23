@@ -1048,7 +1048,22 @@ function ThreadContent({
       signal,
       () => reader.readReceiptWindow(limit),
       replyToRead,
-      pendingEnd ? { isEndVisible: () => visibleEndWindow().atEnd } : undefined,
+      pendingEnd
+        ? {
+            isEndVisible: () => {
+              const visible = visibleEndWindow().atEnd;
+              // The browser may coalesce scrolling away and back into one
+              // event. Let the next measurement report even the same last ID.
+              if (
+                !visible &&
+                !signal.aborted &&
+                !feedRef.current?.isReceiptEnd()
+              )
+                setReached(undefined);
+              return visible;
+            },
+          }
+        : undefined,
     );
     if (confirmed && readVisit)
       liveUnread?.retireCovered(readVisit.coversReply);
@@ -2629,9 +2644,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           (this.props.measureEnd && pane.clientHeight > 0)) &&
         // A temporary range clamp must not turn a saved reading
         // position into an end receipt.
-        this.withinReceiptDistance &&
         isLatestThreadWindow(state, this.lastReplyAt) &&
-        this.isReadingAtEnd()
+        this.isReceiptEnd()
       )
         this.props.onEnd(last.id);
     }
