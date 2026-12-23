@@ -231,24 +231,13 @@ function MarkdownDocument({
   );
 }
 
-// WebKit can return a caret on the preceding line at the left edge.
-// Check the actual glyph before using it as a scroll anchor.
-function readingCharacter(range: Range, node: Text, y: number) {
-  const measure = (offset: number) => {
-    range.setStart(node, offset);
-    range.setEnd(node, offset + 1);
-    return range.getBoundingClientRect();
-  };
-  const rect = measure(Math.min(range.startOffset, node.length - 1));
-  if (rect.top <= y && y <= rect.bottom) return rect.top;
-  let low = 0;
-  let high = node.length - 1;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (measure(mid).bottom < y) low = mid + 1;
-    else high = mid;
+// WebKit 26 includes a zero-width rect on the preceding line for the
+// first character after a newline. Only the glyph tracks the reading line.
+function characterTop(range: Range) {
+  for (const rect of range.getClientRects()) {
+    if (rect.width) return rect.top;
   }
-  return measure(low).top;
+  return range.getBoundingClientRect().top;
 }
 
 // Keep a character at the reading edge, even when the lines above it rewrap.
@@ -268,29 +257,26 @@ function keepReadingPosition(paper: HTMLElement | null) {
     const content = paper.querySelector(".published-post");
     if (!content) return;
     const top = body.getBoundingClientRect().top;
-    const y = top + 10;
     const range = document.caretRangeFromPoint?.(
       content.getBoundingClientRect().left + 2,
-      y,
+      top + 10,
     );
     if (
       !range ||
       !(range.startContainer instanceof Text) ||
-      !range.startContainer.length ||
       !paper.contains(range.startContainer)
     )
       return;
-    anchor = {
-      range,
-      top: readingCharacter(range, range.startContainer, y) - top,
-    };
+    if (range.startOffset < range.startContainer.length)
+      range.setEnd(range.startContainer, range.startOffset + 1);
+    anchor = { range, top: characterTop(range) - top };
   };
   const restore = () => {
     height = paper.offsetHeight;
     if (atEnd) body.scrollTop = body.scrollHeight;
     else if (anchor && paper.contains(anchor.range.startContainer))
       body.scrollTop +=
-        anchor.range.getBoundingClientRect().top -
+        characterTop(anchor.range) -
         body.getBoundingClientRect().top -
         anchor.top;
   };

@@ -380,7 +380,9 @@ async function checkAttachmentLayout() {
     const body = within(reader).getByRole("region", { name: "File contents" });
     const title = within(reader).getByRole("heading", { name: "Build.log" });
     const line = document.createRange();
-    const offset = plainText.indexOf("Reading position");
+    // Measure inside the word. WebKit 26 includes the preceding newline
+    // in the bounding box of its first letter.
+    const offset = plainText.indexOf("Reading position") + 1;
     line.setStart(text.firstChild as Text, offset);
     line.setEnd(text.firstChild as Text, offset + 1);
     const lineTop = () =>
@@ -393,12 +395,17 @@ async function checkAttachmentLayout() {
     body.focus({ preventScroll: true });
     body.scrollTop += lineTop() - 3;
     await reflow();
-    for (const width of ["10ch", ""]) {
+    for (const [width, fontSize] of [
+      ["10ch", ""],
+      ["10ch", "125%"],
+      ["", ""],
+    ]) {
       text.style.maxWidth = width;
+      text.style.fontSize = fontSize;
       await reflow();
       if (Math.abs(lineTop() - 3) > 3 || document.activeElement !== body)
         throw Error(
-          `Reflow to ${width || "full width"} moved the focused log line to ${lineTop()}px (scroll ${body.scrollTop}, focus ${document.activeElement === body})`,
+          `Reflow to ${width || "full width"} at ${fontSize || "normal size"} moved the focused log line to ${lineTop()}px (scroll ${body.scrollTop}, focus ${document.activeElement === body})`,
         );
     }
     const top = title.getBoundingClientRect().top;
