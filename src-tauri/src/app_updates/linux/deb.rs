@@ -3,7 +3,7 @@ use crate::app_updates::{Candidate, Offer};
 use semver::Version;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
-use tauri_plugin_updater::{Error, Update};
+use tauri_plugin_updater::{Error, Update, UpdaterBuilder};
 use ummka_install_deb::apt::{Available, Check, Client, Stage};
 
 const CHANGED: &str = "deb-changed";
@@ -148,7 +148,7 @@ pub(in crate::app_updates) async fn check(
     pending: &PendingUpdate,
     slot: &mut Option<Candidate>,
     running: Version,
-    manifest: impl Future<Output = Result<Option<Update>, Error>>,
+    builder: UpdaterBuilder,
 ) -> Result<Option<Offer>, String> {
     let previous = slot.take();
     let source = pending
@@ -180,7 +180,7 @@ pub(in crate::app_updates) async fn check(
         }
         Check::GitHub(id) => id,
     };
-    let result = manifest.await;
+    let result = manifest(builder).await;
     let (candidate, response) = pending
         .with_deb(move |s| {
             let old = s.current.take();
@@ -223,12 +223,48 @@ pub(in crate::app_updates) async fn check(
     Ok(response)
 }
 
+enum ManifestError {
+    Temporary,
+    Invalid,
+}
+
+async fn manifest(builder: UpdaterBuilder) -> Result<Option<Update>, ManifestError> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // Tauri maps both 404 and 503 to ReleaseNotFound. Observe the response
+    // on the same request without replaying it. The download uses a new
+    // client after this per-check observer has expired.
+    let temporary = Arc::new(AtomicBool::new(false));
+    let observer = Arc::downgrade(&temporary);
+    let updater = builder
+        .configure_client(move |client| {
+            let client = crate::app_updates::update_client(client);
+            let Some(flag) = observer.upgrade() else {
+                return client;
+            };
+            client.retry(reqwest::retry::never().classify_fn(move |reply| {
+                let status = reply.status().map(|code| code.as_u16());
+                flag.store(
+                    matches!(status, Some(408 | 429 | 500 | 502 | 503 | 504)),
+                    Ordering::Relaxed,
+                );
+                reply.success()
+            }))
+        })
+        .build()
+        .map_err(|_| ManifestError::Invalid)?;
+    updater.check().await.map_err(|error| match error {
+        Error::ReleaseNotFound if temporary.load(Ordering::Relaxed) => ManifestError::Temporary,
+        Error::Reqwest(e) if interrupted(&e) => ManifestError::Temporary,
+        _ => ManifestError::Invalid,
+    })
+}
+
 fn cached_after_error(
-    error: Error,
+    error: ManifestError,
     previous: Option<Candidate>,
     same_source: bool,
 ) -> Result<Candidate, &'static str> {
-    if !matches!(error,Error::Reqwest(ref e) if interrupted(e)) {
+    if matches!(error, ManifestError::Invalid) {
         return Err("deb-manifest");
     }
     previous
@@ -319,10 +355,12 @@ mod tests {
         );
         assert!(serde_json::from_str::<Action>(r#"{"source":"github"}"#).is_err());
     }
-    const TRUNCATED_BODY: &str = "Content-Length: 100\r\n\r\n{";
-    const TRUNCATED_HEADERS: &str = "Content-Len";
 
-    async fn manifest_error(response: &'static str) -> Error {
+    const TRUNCATED_BODY: &str = "200 OK\r\nContent-Length: 100\r\n\r\n{";
+    const TRUNCATED_HEADERS: &str = "200 OK\r\nContent-Len";
+    const UNAVAILABLE: &str = "503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+
+    async fn manifest_error(response: &'static str) -> ManifestError {
         use std::{
             io::{BufRead, BufReader, Write},
             net::TcpListener,
@@ -336,22 +374,18 @@ mod tests {
                     break;
                 }
             }
-            write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\n{response}").unwrap();
+            write!(socket, "HTTP/1.1 {response}").unwrap();
         });
-        let response = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .unwrap()
-            .get(format!("http://{addr}/latest.json"))
-            .send()
-            .await;
-        let result = match response {
-            Ok(response) => response.json::<serde_json::Value>().await,
-            Err(error) => Err(error),
-        };
+        let dir = tempfile::tempdir().unwrap();
+        let builder = crate::app_updates::tests::test_updater(
+            dir.path(),
+            "linux-x86_64",
+            include_str!("../fixture/public.key"),
+            format!("http://{addr}/latest.json"),
+        );
+        let result = manifest(builder).await;
         worker.join().unwrap();
-        result.unwrap_err().into()
+        result.err().expect("expected failed manifest request")
     }
 
     #[tokio::test]
@@ -372,7 +406,7 @@ mod tests {
                 archive: Some(archive.clone()),
             })
         };
-        for response in [TRUNCATED_HEADERS, TRUNCATED_BODY] {
+        for response in [UNAVAILABLE, TRUNCATED_HEADERS, TRUNCATED_BODY] {
             let saved =
                 cached_after_error(manifest_error(response).await, candidate(), true).unwrap();
             assert!(Arc::ptr_eq(&archive, &saved.archive.unwrap()));
@@ -391,14 +425,15 @@ mod tests {
                 .is_err()
             );
         }
-        // Exactly the same bytes with a complete transfer are malformed JSON.
-        assert!(matches!(
-            cached_after_error(
-                manifest_error("Content-Length: 1\r\n\r\n{").await,
-                candidate(),
-                true
-            ),
-            Err("deb-manifest")
-        ));
+        // A missing release and a complete but malformed body retire the offer.
+        for response in [
+            "404 Not Found\r\nContent-Length: 0\r\n\r\n",
+            "200 OK\r\nContent-Length: 1\r\n\r\n{",
+        ] {
+            assert!(matches!(
+                cached_after_error(manifest_error(response).await, candidate(), true),
+                Err("deb-manifest")
+            ));
+        }
     }
 }

@@ -205,6 +205,15 @@ pub(super) fn serve_update(
             client.write_all(bytes).unwrap();
         }
     });
+    test_updater(bundle, target, key, endpoint).build().unwrap()
+}
+
+pub(super) fn test_updater(
+    bundle: &std::path::Path,
+    target: &str,
+    key: &str,
+    endpoint: String,
+) -> tauri_plugin_updater::UpdaterBuilder {
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
     context.config_mut().plugins.0.insert("updater".into(), serde_json::json!({
         "pubkey":key.trim(), "requireSignedVersion":true, "dangerousInsecureTransportProtocol":true, "endpoints":[endpoint]
@@ -218,6 +227,4 @@ pub(super) fn serve_update(
         .target(target)
         .timeout(std::time::Duration::from_secs(5))
         .executable_path(bundle.join("Contents/MacOS/ummka"))
-        .build()
-        .unwrap()
 }

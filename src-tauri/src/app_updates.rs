@@ -92,6 +92,12 @@ pub fn set_update_menu<R: Runtime>(
     Ok(())
 }
 
+fn update_client(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    client
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+}
+
 #[tauri::command]
 pub async fn check_app_update<R: Runtime>(
     app: AppHandle<R>,
@@ -105,28 +111,23 @@ pub async fn check_app_update<R: Runtime>(
     } else {
         "linux-x86_64"
     });
-    let manifest = async move {
-        builder
-            .configure_client(|client| {
-                client
-                    .connect_timeout(Duration::from_secs(15))
-                    .read_timeout(Duration::from_secs(30))
-            })
-            .build()?
-            .check()
-            .await
-    };
     #[cfg(target_os = "linux")]
     if linux::deb::enabled() {
         return linux::deb::check(
             &pending,
             &mut slot,
             app.package_info().version.clone(),
-            manifest,
+            builder,
         )
         .await;
     }
-    let update = manifest.await.map_err(|e| e.to_string())?;
+    let update = builder
+        .configure_client(update_client)
+        .build()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
     *slot = update.map(|update| {
         let archive = slot
             .take()
