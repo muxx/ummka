@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import { unreadViewportPosition } from "./live-unread.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import {
@@ -7,6 +8,7 @@ import {
   measureTimeline,
   positionTimelineTarget,
   restoreTimelineAnchor,
+  withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 
 afterEach(() => {
@@ -72,6 +74,19 @@ test.each([1, 2.625, 3])(
       expect(isWithinFollowDistance(viewport(40 - step, zoom))).toBe(true);
       expect(isWithinFollowDistance(viewport(40, zoom))).toBe(true);
       expect(isWithinFollowDistance(viewport(40 + step, zoom))).toBe(false);
+    }
+  },
+);
+
+test.runIf(isAndroid)(
+  "a thread can follow a new reply beyond the Android receipt cutoff",
+  () => {
+    vi.stubGlobal("devicePixelRatio", 2.625);
+    const zoom = 4;
+    for (const pixels of [60, 61]) {
+      const pane = viewport(pixels / (2.625 * zoom), zoom);
+      expect(isWithinFollowDistance(pane)).toBe(true);
+      expect(withinThreadReceiptDistance(pane)).toBe(pixels === 60);
     }
   },
 );

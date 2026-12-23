@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
@@ -239,13 +240,33 @@ export function isTimelineAtEnd(pane: HTMLElement) {
 // Only new arrivals use the wider gap. Keep it in the same CSS pixels as
 // the message rows, independent of screen density and WebView zoom.
 export function isWithinFollowDistance(pane: HTMLElement) {
+  return withinEndDistance(pane, 40);
+}
+
+// Preserve the receipt guard independently of auto-follow. At high zoom
+// the native Android limit can be narrower than the 8px thread end check.
+export function withinThreadReceiptDistance(pane: HTMLElement) {
+  if (isAndroid) return withinEndDistance(pane, 60, timelinePixelScale(pane));
+  return withinEndDistance(
+    pane,
+    isMobile ? 60 / (pane.currentCSSZoom ?? 1) : 10,
+  );
+}
+
+function withinEndDistance(
+  pane: HTMLElement,
+  threshold: number,
+  physicalScale?: number,
+) {
+  const limit = threshold / (physicalScale ?? 1);
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-  const limit = 40;
   if (Math.abs(distance - limit) > scrollRangeRounding(pane))
     return distance <= limit;
   // Only the cutoff needs the engine's exact maximum. The real pane stays put.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
   const exact = maximum === undefined ? distance : maximum - pane.scrollTop;
+  if (physicalScale !== undefined)
+    return Math.round(exact * physicalScale) <= threshold;
   // CSSOM can expose two float32 offsets whose subtraction crosses the inclusive
   // cutoff. Allow their rounding error, bounded below one physical scroll step.
   const rounding = Math.min(
