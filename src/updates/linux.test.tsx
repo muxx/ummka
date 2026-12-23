@@ -561,11 +561,18 @@ test("a failed DEB recheck retires the previously downloaded offer", async () =>
   expect(screen.queryByText("Скачать")).toBeNull();
 });
 
-test.each([true, false])(
-  "retry confirms an APT install without running it again (Settings %s)",
-  async (settings) => {
+test.each([
+  [true, true],
+  [false, true],
+  [true, false],
+  [false, false],
+] as const)(
+  "retry confirms an APT install without running it again (Settings %s, inconclusive helper %s)",
+  async (settings, inconclusive) => {
     let confirmed = false;
     vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "install_app_update" && inconclusive)
+        throw "deb-confirm-install";
       if (cmd === "check_app_update") return aptOffer;
       if (cmd === "installed_app_update") {
         if (confirmed) return version;

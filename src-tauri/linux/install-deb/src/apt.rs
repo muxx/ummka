@@ -8,6 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+pub const CONFIRM_INSTALL: &str = "deb-confirm-install";
 const HELPER: &str = "/usr/lib/Ummka/ummka-install-deb";
 pub const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
 pub const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
@@ -389,21 +390,26 @@ fn run(
         offer.version,
         offer.sha256
     );
+    let mut applied = false;
     for line in BufReader::new(child.stdout.take().expect("piped stdout")).lines() {
         match line.as_deref() {
             Ok("checking") => progress(Stage::Checking),
             Ok("downloading") => progress(Stage::Downloading),
             Ok("installing") => progress(Stage::Installing),
-            Ok("verifying") => progress(Stage::Verifying),
+            Ok("verifying") => {
+                // The helper emits this only after APT reports success.
+                applied = true;
+                progress(Stage::Verifying);
+            }
             Ok(_) => continue,
             Err(_) => break,
         }
     }
-    let result = child.wait().map_err(|_| "deb-unknown")?;
-    if result.success() && sent.is_ok() {
-        Ok(())
-    } else {
-        Err(message(result.code().unwrap_or_default()))
+    match child.wait() {
+        Ok(result) if result.success() && sent.is_ok() => Ok(()),
+        _ if applied => Err(CONFIRM_INSTALL),
+        Ok(result) => Err(message(result.code().unwrap_or_default())),
+        Err(_) => Err("deb-unknown"),
     }
 }
 
@@ -893,6 +899,15 @@ mod tests {
         run(command, &offer, "expected", |s| stages.push(s)).unwrap();
         use Stage::*;
         assert_eq!(stages, [Checking, Downloading, Installing, Verifying]);
+        let mut uncertain = Command::new("/bin/sh");
+        uncertain.args(["-c", "read -r request; echo verifying; exit 80"]);
+        assert_eq!(
+            run(uncertain, &offer, "expected", |stage| assert_eq!(
+                stage,
+                Verifying
+            )),
+            Err("deb-confirm-install")
+        );
         for (code, expected) in [
             (126, "deb-cancelled"),
             (127, "deb-authorization"),

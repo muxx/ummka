@@ -4,7 +4,7 @@ use semver::Version;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri_plugin_updater::{Error, Update, UpdaterBuilder};
-use ummka_install_deb::apt::{Available, Check, Client, Stage};
+use ummka_install_deb::apt::{Available, CONFIRM_INSTALL, Check, Client, Stage};
 
 const CHANGED: &str = "deb-changed";
 
@@ -100,7 +100,7 @@ impl Session {
                 });
             },
         );
-        if matches!(result, Ok(()) | Err("deb-held")) {
+        if matches!(result, Ok(()) | Err("deb-held" | CONFIRM_INSTALL)) {
             self.current = None;
         }
         result

@@ -50,11 +50,14 @@ export async function installUpdate(
     const progress = new Channel<AptStage>(report);
     try {
       await invoke("install_app_update", { version, deb, progress });
-      return "installer" as const;
+    } catch (error) {
+      // APT finished. Let the usual installed-version check confirm the result.
+      if (error !== "deb-confirm-install") throw error;
     } finally {
       // A late message must not replace the result or a later attempt.
       progress.onmessage = () => {};
     }
+    return "installer" as const;
   }
   if (!isAndroid) {
     await invoke("install_app_update", deb ? { version, deb } : { version });
