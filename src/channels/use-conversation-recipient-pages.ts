@@ -1,8 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import {
-  type ChannelProfile,
-  newestProfile,
-} from "../mattermost/channel-profiles.ts";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { RecipientPage } from "../mattermost/conversation-recipients.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -30,12 +27,8 @@ export function useConversationRecipientPages(
   teamId: string,
   online: boolean,
   sessionIssue: (issue: "unauthorized" | "session") => void,
+  observeActivity: (people: readonly ChannelProfile[]) => void,
 ) {
-  // An omitted ID says nothing about an earlier selection. Keep explicit
-  // deactivations through refinements and partial remote-user responses.
-  const [deactivated, setDeactivated] = useState(
-    () => new Map<string, ChannelProfile>(),
-  );
   const [request, setRequest] = useState(() => firstPage(""));
   const [result, setResult] = useState<{
     request: PageRequest;
@@ -50,14 +43,8 @@ export function useConversationRecipientPages(
       if (!signal.aborted) setResult({ request, state });
     }
     function observe(page: RecipientPage) {
-      const inactive = page.deactivated;
-      if (signal.aborted || !inactive?.length) return;
-      setDeactivated((previous) => {
-        const next = new Map(previous);
-        for (const p of inactive)
-          next.set(p.id, newestProfile(next.get(p.id), p));
-        return next;
-      });
+      if (!signal.aborted)
+        observeActivity([...page.profiles, ...(page.deactivated ?? [])]);
     }
     async function load() {
       const { page, term, previous, retry } = request;
@@ -118,7 +105,7 @@ export function useConversationRecipientPages(
     }
     void load();
     return () => controller.abort();
-  }, [account, teamId, online, request]);
+  }, [account, teamId, online, request, observeActivity]);
   const state: PageState = !online
     ? { status: "offline", profiles: [], nextPage: null }
     : result?.request === request
@@ -131,7 +118,6 @@ export function useConversationRecipientPages(
 
   return {
     state,
-    deactivated,
     term: request.term,
     page: request.page,
     search: (term: string) => setRequest(firstPage(term)),

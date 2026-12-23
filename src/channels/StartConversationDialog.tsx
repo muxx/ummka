@@ -15,8 +15,8 @@ import {
   isDeactivated,
   type NameFormat,
   newestProfile,
-  profileActivityAt,
   teammateName,
+  withProfileActivity,
 } from "../mattermost/channel-profiles.ts";
 import { recentConversations } from "../mattermost/known-conversation-search.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
@@ -33,6 +33,7 @@ import {
   type ConversationProfileAccount,
   conversationProfiles,
   useKnownConversationProfiles,
+  useProfileActivity,
 } from "./use-known-conversation-profiles.ts";
 import { useRecipientConversationOpening } from "./use-recipient-conversation-opening.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -75,7 +76,7 @@ export function StartConversationDialog({
   online: boolean;
   directory: WorkspaceRead<TeamSidebar>;
   refresh: () => void;
-  choose: (room: Room, deactivatedAt?: number) => void;
+  choose: (room: Room) => void;
   dismiss: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -124,11 +125,13 @@ export function StartConversationDialog({
     roster.kind === "ready" &&
     roster.profiles.length === selected.size &&
     roster.profiles.every(({ id }) => selected.has(id));
+  const { activity, observeActivity } = useProfileActivity(account);
   const pages = useConversationRecipientPages(
     account,
     teamId,
     online && rosterReady,
     sessionIssue,
+    observeActivity,
   );
   const { state, page } = pages;
   const blocked =
@@ -233,14 +236,12 @@ export function StartConversationDialog({
     }
   });
 
-  function close(room?: Room, peer?: ChannelProfile) {
+  function close(room?: Room) {
     if (closed.current) return;
     closed.current = true;
     stop();
     dialog.current?.close();
-    if (room && peer && isDeactivated(peer))
-      choose(room, profileActivityAt(peer));
-    else if (room) choose(room);
+    if (room) choose(room);
     else dismiss();
   }
   function allowed(id: string, selection = selected) {
@@ -288,11 +289,11 @@ export function StartConversationDialog({
     () =>
       conversationProfiles(
         resolved?.profiles,
-        origin ? undefined : visible,
+        visible,
+        activity,
         state.profiles,
-        pages.deactivated,
       ),
-    [resolved, origin, visible, state.profiles, pages.deactivated],
+    [resolved, visible, state.profiles, activity],
   );
   useLayoutEffect(() => {
     if (!selected.size) return;
@@ -300,10 +301,15 @@ export function StartConversationDialog({
       // Existing group members stay selected until explicitly removed.
       ([id, person]) =>
         (roster.kind === "ready" && roster.profiles.includes(person)) ||
-        !isDeactivated(newestProfile(profiles.byId.get(id), person)),
+        !isDeactivated(
+          withProfileActivity(
+            newestProfile(profiles.byId.get(id), person),
+            activity,
+          ),
+        ),
     );
     if (keep.length !== selected.size) setSelected(new Map(keep));
-  }, [profiles, roster, selected]);
+  }, [profiles, roster, selected, activity]);
   const recent = useMemo(() => {
     if (!channels || !online || state.status === "denied") return [];
     return recentConversations(
@@ -615,7 +621,7 @@ export function StartConversationDialog({
                       className="recipient-picker__row"
                       disabled={disabled}
                       onClick={() => {
-                        if (!selecting) close(channel, profile);
+                        if (!selecting) close(channel);
                         else if (person) toggle(person);
                       }}
                     >

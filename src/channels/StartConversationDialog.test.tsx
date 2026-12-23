@@ -647,7 +647,7 @@ test("recent chats use last post time and allow opening deactivated history with
   fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
   expect(document.activeElement).toBe(first);
   fireEvent.click(first);
-  expect(props.choose).toHaveBeenCalledWith(history, 1);
+  expect(props.choose).toHaveBeenCalledWith(history);
   expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
 });
 test("selection prevents opening history, clearing it allows opening a matching group", async () => {
@@ -785,7 +785,7 @@ test("loads an uncached deactivated DM peer for history without granting recipie
   );
   expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
   fireEvent.click(historyButton);
-  expect(props.choose).toHaveBeenCalledWith(history, 42);
+  expect(props.choose).toHaveBeenCalledWith(history);
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });
 
@@ -837,7 +837,7 @@ test.each([false, true])(
     expect(document.activeElement).toBe(screen.getByRole("searchbox"));
     expect(tick("person-1")).toBeTruthy();
     fireEvent.click(button);
-    expect(props.choose).toHaveBeenCalledWith(history, 42);
+    expect(props.choose).toHaveBeenCalledWith(history);
   },
 );
 
@@ -946,4 +946,37 @@ test("a partial workspace profile cannot reactivate a saved deactivated peer", a
   expect(
     screen.getByRole("button", { name: /person-1.*Deactivated/ }),
   ).toBeTruthy();
+});
+
+test("a confirmed reactivation survives a search that omits the peer without making them eligible", async () => {
+  const { props } = recentSetup();
+  const active = { ...person(30), updateAt: 50 };
+  vi.mocked(props.account.readConversationRecipients)
+    .mockResolvedValueOnce({ profiles: [active], nextPage: null })
+    .mockResolvedValue({ profiles: [peers[0]], nextPage: null });
+  render(<StartConversationDialog {...props} />);
+  await screen.findByRole("checkbox", { name: /person-30/ });
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "person-30" },
+  });
+  await screen.findByRole("checkbox", { name: /person-1$/ });
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /person-30/ }).textContent,
+  ).not.toContain("Deactivated");
+});
+test("group expansion drops a newly deactivated selection but preserves the roster", async () => {
+  const props = groupSetup();
+  const view = render(<StartConversationDialog {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "person-3" }));
+  const visible = {
+    profiles: Object.fromEntries(
+      [peers[0], peers[2]].map((p) => [p.id, { ...p, deleteAt: 38 }]),
+    ),
+    usernames: {},
+  };
+  view.rerender(<StartConversationDialog {...props} visible={visible} />);
+  expect(screen.queryByRole("checkbox", { name: "person-3" })).toBeNull();
+  expect(tick("person-1").checked).toBe(true);
+  expect(screen.getByText("Same people · this conversation")).toBeTruthy();
 });

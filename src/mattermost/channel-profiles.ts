@@ -168,13 +168,15 @@ export function hasDeactivatedPartner(
 
 // Reads can finish out of order. A later profile update can confirm
 // reactivation. At equal times, keep the explicit deactivation.
-export function profileActivityAt(person: ChannelProfile) {
+export type ProfileActivity = Pick<ChannelProfile, "deleteAt" | "updateAt">;
+
+function profileActivityAt(person: ProfileActivity) {
   return Math.max(person.updateAt ?? 0, person.deleteAt ?? 0);
 }
 
-export function newestProfile(
-  prior: ChannelProfile | undefined,
-  person: ChannelProfile,
+export function newestProfile<T extends ProfileActivity>(
+  prior: T | undefined,
+  person: T,
 ) {
   if (!prior) return person;
   // A partial profile has no evidence of either activation or deactivation.
@@ -187,6 +189,15 @@ export function newestProfile(
   )
     return prior;
   return person;
+}
+
+export function withProfileActivity(
+  person: ChannelProfile,
+  activity: ReadonlyMap<string, ProfileActivity>,
+) {
+  const observed = activity.get(person.id);
+  if (!observed || newestProfile(observed, person) === person) return person;
+  return { ...person, ...observed };
 }
 
 export function indexChannelProfiles(

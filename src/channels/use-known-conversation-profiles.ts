@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  accountProfilesFor,
+  createWarmAuthorProfiles,
+} from "../mattermost/account-profile-observations.ts";
 import {
   addGroupUsernames,
   type ChannelProfile,
   directPartnerId,
   indexChannelProfiles,
   newestProfile,
+  type ProfileActivity,
+  withProfileActivity,
 } from "../mattermost/channel-profiles.ts";
 import { conversationHistory } from "../mattermost/known-conversation-search.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
@@ -13,11 +18,23 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+export function useProfileActivity(connection: { lifetime?: AbortSignal }) {
+  const store = useMemo(
+    () =>
+      connection.lifetime
+        ? accountProfilesFor(connection.lifetime)
+        : createWarmAuthorProfiles(),
+    [connection.lifetime],
+  );
+  const activity = useSyncExternalStore(store.subscribe, store.activity);
+  return { activity, observeActivity: store.observeActivity };
+}
+
 export function conversationProfiles(
   saved: SavedProfiles | null | undefined,
   visible: SavedProfiles | undefined,
+  activity: ReadonlyMap<string, ProfileActivity>,
   directory?: readonly ChannelProfile[],
-  deactivated?: ReadonlyMap<string, ChannelProfile>,
 ) {
   const latest = new Map<string, ChannelProfile>();
   function include(person: ChannelProfile) {
@@ -26,9 +43,10 @@ export function conversationProfiles(
   for (const person of Object.values(saved?.profiles ?? {})) include(person);
   for (const person of Object.values(visible?.profiles ?? {})) include(person);
   if (directory) for (const person of directory) include(person);
-  if (deactivated) for (const person of deactivated.values()) include(person);
   return indexChannelProfiles(
-    [...latest.values()],
+    Array.from(latest.values(), (person) =>
+      withProfileActivity(person, activity),
+    ),
     saved?.usernames ?? visible?.usernames,
   );
 }

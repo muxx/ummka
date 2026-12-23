@@ -33,6 +33,7 @@ import {
   type ConversationProfileAccount,
   conversationProfiles,
   useKnownConversationProfiles,
+  useProfileActivity,
 } from "./use-known-conversation-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -181,9 +182,14 @@ function QuickSwitchDialog({
     sessionIssue,
     source.online ? "switch" : undefined,
   );
+  const { activity } = useProfileActivity(connection);
   const search = useMemo(() => {
     if (!snapshot || !preferences) return null;
-    const profiles = conversationProfiles(resolved?.profiles, visible);
+    const profiles = conversationProfiles(
+      resolved?.profiles,
+      visible,
+      activity,
+    );
     return prepareKnownConversationSearch(
       snapshot,
       {
@@ -194,7 +200,16 @@ function QuickSwitchDialog({
       },
       [...recent].reverse(),
     );
-  }, [snapshot, preferences, visible, userId, language, resolved, recent]);
+  }, [
+    snapshot,
+    preferences,
+    visible,
+    userId,
+    language,
+    resolved,
+    recent,
+    activity,
+  ]);
   const categories = snapshot?.data.categories;
   const categoryTitles = useMemo(() => {
     const titles = new Map<string, string>();

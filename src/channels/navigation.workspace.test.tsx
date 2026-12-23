@@ -1400,6 +1400,28 @@ test.each(["switch", "picker", "directory"])(
     expect(
       screen.queryByRole("textbox", { name: /Write a message/ }),
     ).toBeNull();
+    if (entry === "directory") {
+      fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+      fireEvent.change(await screen.findByRole("combobox"), {
+        target: { value: "Home" },
+      });
+      fireEvent.click(await screen.findByRole("option", { name: "Home" }));
+      await screen.findByRole("main", { name: "Home" });
+      fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+      fireEvent.change(await screen.findByRole("combobox"), {
+        target: { value: "former" },
+      });
+      fireEvent.click(
+        await screen.findByRole("option", {
+          name: "former",
+          description: /Deactivated/,
+        }),
+      );
+      await screen.findByText("This account has been deactivated.");
+      expect(
+        screen.queryByRole("textbox", { name: /Write a message/ }),
+      ).toBeNull();
+    }
     expect(account.openRecipientConversation).not.toHaveBeenCalled();
   },
 );

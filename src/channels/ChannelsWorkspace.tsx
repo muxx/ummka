@@ -42,7 +42,6 @@ import {
   type Conversation,
   conversationName,
   directPartnerId,
-  indexChannelProfiles,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import { disclosureScope } from "../mattermost/image-disclosure.ts";
@@ -262,6 +261,10 @@ import {
   useCustomSidebarCategories,
 } from "./use-custom-sidebar-categories.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
+import {
+  conversationProfiles,
+  useProfileActivity,
+} from "./use-known-conversation-profiles.ts";
 import { useLinkDestination } from "./use-link-destination.ts";
 import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
 import {
@@ -499,12 +502,6 @@ export function ChannelsWorkspace({
     value: string;
   }>();
   const accountOverlayReturn = useRef<HTMLButtonElement | null>(null);
-  // A directory search can learn about deactivation before the stored
-  // peer is refreshed. Carry only that fact into the chosen conversation.
-  const [inactiveHistory, setInactiveHistory] = useState<{
-    roomId: string;
-    at: number;
-  }>();
   const [recipientDialog, setRecipientDialog] = useState<{
     opener: HTMLButtonElement;
     group?: { channelId: string; scope: string };
@@ -1564,9 +1561,10 @@ export function ChannelsWorkspace({
     }),
     [authorsById, authorsByName],
   );
+  const { activity: profileActivity } = useProfileActivity(connection);
   const profiles = useMemo(
-    () => indexChannelProfiles(Object.values(saved.profiles), saved.usernames),
-    [saved],
+    () => conversationProfiles(saved, undefined, profileActivity),
+    [saved, profileActivity],
   );
   const sections = useMemo(
     () =>
@@ -1821,12 +1819,12 @@ export function ChannelsWorkspace({
     };
   }
   function postingAccess(room: typeof channel | undefined) {
-    if (room && room.id === inactiveHistory?.roomId && room.kind === "D") {
+    if (room?.kind === "D") {
       const peer = directPartnerId(room.name, userId);
-      const current = peer ? profiles.byId.get(peer) : undefined;
       if (
-        current?.deleteAt !== 0 ||
-        (current.updateAt ?? 0) <= inactiveHistory.at
+        peer &&
+        !profiles.byId.has(peer) &&
+        profileActivity.get(peer)?.deleteAt
       )
         return "deactivated";
     }
@@ -5434,12 +5432,7 @@ export function ChannelsWorkspace({
             setRecipientDialog(null);
             activeRecipient.opener.focus({ preventScroll: true });
           }}
-          choose={(room, deactivatedAt) => {
-            setInactiveHistory(
-              deactivatedAt
-                ? { roomId: room.id, at: deactivatedAt }
-                : undefined,
-            );
+          choose={(room) => {
             setRecipientDialog(null);
             chooseKnownConversation(room.id, activeRecipient.opener, room);
           }}
