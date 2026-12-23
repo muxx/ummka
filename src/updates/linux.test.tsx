@@ -397,6 +397,17 @@ test.each(["retry", "offline check", "new offer"])(
   },
 );
 
+function guideFor(link: HTMLElement, language: "ru" | "en") {
+  const id = link.getAttribute("href")?.slice(1) ?? "";
+  const dialog = document.getElementById(id);
+  const label = language === "ru" ? "Инструкции APT" : "APT instructions";
+  expect(dialog?.lang).toBe(language);
+  expect(
+    dialog?.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.tabIndex,
+  ).toBe(0);
+  return dialog;
+}
+
 function updateSurfaces(
   language: "en" | "ru",
   settings: boolean,
@@ -535,20 +546,35 @@ test("a failed DEB recheck retires the previously downloaded offer", async () =>
   expect(screen.queryByText("Скачать")).toBeNull();
 });
 
-test("APT requires confirmation from the installed package before offering restart", async () => {
-  vi.mocked(invoke).mockImplementation(async (cmd) => {
-    if (cmd === "check_app_update") return aptOffer;
-    return null;
-  });
-  mount();
-  const action = await screen.findByRole("button", { name: "Обновить" });
-  action.focus();
-  fireEvent.click(action);
-  expect(document.activeElement).toBe(action);
-  await screen.findByText("Повторить");
-  expect(screen.queryByText("Перезапустить")).toBeNull();
-  expect(calls("download_app_update")).toHaveLength(0);
-});
+test.each([true, false])(
+  "retry confirms an APT install without running it again (Settings %s)",
+  async (settings) => {
+    let confirmed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "installed_app_update") {
+        if (confirmed) return version;
+        if (settings && calls("install_app_update").length) throw "offline";
+      }
+      return null;
+    });
+    mount(undefined, settings);
+    const action = await screen.findByRole("button", { name: "Обновить" });
+    action.focus();
+    fireEvent.click(action);
+    expect(document.activeElement).toBe(action);
+    await click("Повторить");
+    expect(screen.queryByText("Перезапустить")).toBeNull();
+    if (settings) await click("Проверить сейчас");
+    confirmed = true;
+    if (settings) fireEvent.focus(window);
+    else await click("Повторить");
+    await screen.findByText("Перезапустить");
+    expect(calls("install_app_update")).toHaveLength(1);
+    expect(calls("check_app_update")).toHaveLength(1);
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);
 
 test("hiding the card survives a replacement during installation from Settings", async () => {
   let changed = false;
@@ -645,15 +671,7 @@ test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
       expect(screen.queryAllByText("Check now")).toHaveLength(
         settings || reason === "deb-permissions" ? 1 : 0,
       );
-      const help = document.getElementById(
-        link.getAttribute("href")?.slice(1) ?? "",
-      );
-      expect(help?.lang).toBe("en");
-      expect(
-        help?.querySelector<HTMLElement>('[aria-label="APT instructions"]')
-          ?.tabIndex,
-      ).toBe(0);
-      expect(help?.textContent).toContain(
+      expect(guideFor(link, "en")?.textContent).toContain(
         setup ? "key fingerprint" : "leave the hold in place",
       );
     }
@@ -772,15 +790,7 @@ test.each([true, false])(
     const link = await screen.findByRole("link", {
       name: "Инструкция по обновлению",
     });
-    const help = document.getElementById(
-      link.getAttribute("href")?.slice(1) ?? "",
-    );
-    expect(help?.lang).toBe("ru");
-    expect(
-      help?.querySelector<HTMLElement>('[aria-label="Инструкции APT"]')
-        ?.tabIndex,
-    ).toBe(0);
-    expect(help?.textContent).toContain("оставьте блокировку");
+    expect(guideFor(link, "ru")?.textContent).toContain("оставьте блокировку");
     expect(screen.queryByText("Обновить")).toBeNull();
     expect(screen.queryByText("Повторить")).toBeNull();
     expect(calls("install_app_update")).toHaveLength(1);
@@ -848,9 +858,7 @@ test.each([true, false])(
     const link = await screen.findByRole("link");
     screen.getByRole("textbox").focus();
     link.focus();
-    const dialog = document.getElementById(
-      link.getAttribute("href")?.slice(1) ?? "",
-    ) as HTMLDialogElement;
+    const dialog = guideFor(link, "en") as HTMLDialogElement;
     dialog.open = true;
     dialog.close = () => {
       dialog.open = false;

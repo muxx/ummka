@@ -20,14 +20,11 @@ export const debMessages = {
   },
 };
 
+const refusals = Object.keys(debMessages);
 export function isDebRefusal(
   value: unknown,
 ): value is keyof typeof debMessages {
-  return (
-    value === "deb-permissions" ||
-    value === "deb-unconfigured" ||
-    value === "deb-held"
-  );
+  return typeof value === "string" && refusals.includes(value);
 }
 
 export type DebGuide = "connect" | "recover";

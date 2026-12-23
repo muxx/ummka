@@ -73,6 +73,7 @@ const words = {
     failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
+    confirmInstall: "Не удалось проверить установленную версию Ummka",
     failedInstall: "Не удалось установить обновление",
     missingDownload: "Скачайте обновление ещё раз",
     retry: "Повторить",
@@ -104,6 +105,7 @@ const words = {
     failedDraft: "Couldn’t save the draft",
     failedCheck: "Couldn’t check for updates",
     failedDownload: "Couldn’t download the update",
+    confirmInstall: "Couldn’t verify the installed version of Ummka",
     failedInstall: "Couldn’t install the update",
     missingDownload: "Download the update again",
     retry: "Retry",
@@ -129,6 +131,7 @@ type Phase =
   | "failedCheck"
   | "failedDownload"
   | "missingDownload"
+  | "confirmInstall"
   | "failedInstall"
   | "failedRestart"
   | "permission";
@@ -166,6 +169,13 @@ const Updates = createContext<{
   offeredVersion?: string;
   language: EntryLanguage;
 } | null>(null);
+
+function guardDebAction(event: React.KeyboardEvent<HTMLButtonElement>) {
+  guardButtonActivation(
+    event,
+    event.currentTarget.getAttribute("aria-disabled") === "true",
+  );
+}
 
 export function UpdateSettings({
   language,
@@ -219,12 +229,7 @@ export function UpdateSettings({
             ref={checkButton}
             disabled={update.installing}
             aria-disabled={update.checkingDisabled || undefined}
-            onKeyDown={
-              update.deb
-                ? (event) =>
-                    guardButtonActivation(event, update.checkingDisabled)
-                : undefined
-            }
+            onKeyDown={update.deb ? guardDebAction : undefined}
             onClick={() => {
               if (!update.checkingDisabled) update.check("settings");
             }}
@@ -238,15 +243,7 @@ export function UpdateSettings({
               key={update.actionKey}
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
-              onKeyDown={
-                update.deb
-                  ? (event) =>
-                      guardButtonActivation(
-                        event,
-                        update.refreshing || !notice.run,
-                      )
-                  : undefined
-              }
+              onKeyDown={update.deb ? guardDebAction : undefined}
               onClick={() => {
                 if (!update.refreshing && notice.run)
                   update.runInSettings(notice.run, saveDrafts);
@@ -570,11 +567,7 @@ export function UpdateNotice({
                 key={update.actionKey}
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
-                onKeyDown={
-                  update.deb
-                    ? (event) => guardButtonActivation(event, !notice.run)
-                    : undefined
-                }
+                onKeyDown={update.deb ? guardDebAction : undefined}
                 onClick={() => notice.run?.(saveDrafts)}
               >
                 <span>{notice.action}</span>
@@ -584,11 +577,7 @@ export function UpdateNotice({
               ref={close}
               className="update-dismiss"
               aria-disabled={update.installing || undefined}
-              onKeyDown={
-                update.deb
-                  ? (event) => guardButtonActivation(event, update.installing)
-                  : undefined
-              }
+              onKeyDown={update.deb ? guardDebAction : undefined}
               type="button"
               aria-label={w.hide}
               data-tooltip={w.hide}
@@ -694,13 +683,22 @@ function UpdateProvider({
     setPhase("installed");
     if (!dismissed.current) setCardSource("automatic");
   }, [linux, restartVersion]);
+  const retireOffer = useCallback(
+    (reason: keyof typeof debMessages | "failedCheck" | "confirmInstall") => {
+      downloaded.current = false;
+      setVersionOffered("");
+      setDeb(undefined);
+      setPhase(reason);
+    },
+    [],
+  );
   const installLinux = useCallback(
     async (version: string, offer?: DebOffer) => {
       if (offer) await installUpdate(version, offer);
       else await installUpdate(version);
       if (offer?.source === "apt") {
-        const installed = await installedUpdate();
-        if (!installed) throw Error("Update not installed");
+        const installed = await installedUpdate().catch(() => null);
+        if (!installed) return retireOffer("confirmInstall");
         setRestartVersion(installed);
         setPhase("installed");
         return;
@@ -712,16 +710,7 @@ function UpdateProvider({
         setPhase("ready");
       }
     },
-    [],
-  );
-  const retireOffer = useCallback(
-    (reason: keyof typeof debMessages | "failedCheck") => {
-      downloaded.current = false;
-      setVersionOffered("");
-      setDeb(undefined);
-      setPhase(reason);
-    },
-    [],
+    [retireOffer],
   );
   const downloadOffer = useCallback(
     async (version: string, offer?: DebOffer) => {
@@ -745,6 +734,7 @@ function UpdateProvider({
     },
     [installLinux, retireOffer],
   );
+  const confirming = phase === "confirmInstall";
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
       const manual = source !== "automatic";
@@ -764,6 +754,10 @@ function UpdateProvider({
       if (busy.current) return;
       if (!manual) dismissed.current = false;
       last.current = Date.now();
+      if (confirming) {
+        showResult(source);
+        return refreshInstalled();
+      }
       if (restartVersion) {
         setPhase("installed");
         showResult(source);
@@ -850,6 +844,8 @@ function UpdateProvider({
       }
     },
     [
+      confirming,
+      refreshInstalled,
       debMode,
       deb,
       versionOffered,
@@ -924,7 +920,7 @@ function UpdateProvider({
         else setPhase("failedInstall");
       } finally {
         busy.current = false;
-        if (!changed && !appImage.current) void refreshInstalled();
+        if (!changed && !appImage.current && !apt) void refreshInstalled();
       }
       if (changed) replaceOffer();
       return;
@@ -1037,6 +1033,8 @@ function UpdateProvider({
         };
       case "failedRestart":
         return { text: w.failedRestart, action: w.retryRestart, run: install };
+      case "confirmInstall":
+        return { text: w[phase], action: w.retry, run: refreshInstalled };
       case "failedInstall":
         return {
           text: w.failedInstall,
