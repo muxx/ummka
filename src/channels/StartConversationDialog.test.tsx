@@ -923,3 +923,29 @@ test.each([true, false])(
     expect(submit().getAttribute("aria-disabled")).toBe(String(explicit));
   },
 );
+
+test("a partial workspace profile cannot reactivate a saved deactivated peer", async () => {
+  const { props } = recentSetup();
+  const peer = peers[0];
+  const account = {
+    ...props.account,
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({
+        profiles: { [peer.id]: { ...peer, deleteAt: 42 } },
+        usernames: {},
+      }),
+  };
+  const visible = {
+    profiles: { [peer.id]: { ...peer, deleteAt: null, updateAt: 55 } },
+    usernames: {},
+  };
+  render(
+    <StartConversationDialog {...props} account={account} visible={visible} />,
+  );
+  await screen.findByRole("checkbox", { name: "person-2" });
+  expect(screen.queryByRole("checkbox", { name: /person-1$/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /person-1.*Deactivated/ }),
+  ).toBeTruthy();
+});

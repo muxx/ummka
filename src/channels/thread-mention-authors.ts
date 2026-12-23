@@ -8,6 +8,7 @@ import {
 import {
   type ChannelProfile,
   isDeactivated,
+  newestProfile,
 } from "../mattermost/channel-profiles.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
@@ -118,14 +119,8 @@ export function useThreadPeople(
     }
     if (excluded.length) record(excluded);
     const batch: string[] = [];
-    for (const [id, p] of authors) {
-      if (
-        known.has(id) ||
-        requested.has(id) ||
-        ready?.has(id) ||
-        (p && isDeactivated(p))
-      )
-        continue;
+    for (const id of authors.keys()) {
+      if (known.has(id) || requested.has(id) || ready?.has(id)) continue;
       requested.add(id);
       batch.push(id);
     }
@@ -175,7 +170,7 @@ export function useThreadPeople(
       const p = ready.get(authorId);
       if (
         !p ||
-        (author && isDeactivated(author)) ||
+        isDeactivated(newestProfile(author, p)) ||
         returned.some((r) => r.id === p.id || r.username === p.username)
       )
         continue;

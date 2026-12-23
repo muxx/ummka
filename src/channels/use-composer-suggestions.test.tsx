@@ -1591,7 +1591,7 @@ test("thread checks missing people once and keeps the selected user when an auth
   await waitFor(() =>
     expect(member).toHaveBeenCalledExactlyOnceWith(
       id(1),
-      [mallory.id, id(18)],
+      [mallory.id, id(18), id(19)],
       expect.any(AbortSignal),
     ),
   );
@@ -1860,3 +1860,44 @@ test("thread ranks authors without cached profiles and checks missing authors by
   expect(options[1].textContent).toContain("@mallory");
   expect(options[2].textContent).toContain("@alice");
 });
+
+test.each([27, 28, 40])(
+  "omitted author activity must be confirmed after deactivation, profile time %i",
+  async (updateAt) => {
+    const base = source([alice], []);
+    const history = channelProfile({ ...mallory, deleteAt: 28 });
+    const current = channelProfile({ ...mallory, deleteAt: 0, updateAt });
+    const member = vi.fn().mockResolvedValue(new Set([mallory.id]));
+    const read = vi.fn().mockResolvedValue([current]);
+    const mentions = {
+      ...base,
+      account: {
+        ...base.account,
+        readThreadMemberIds: member,
+        readVisibleProfiles: read,
+      },
+    };
+    render(
+      <ThreadMentionAuthors
+        value={{
+          id: "root",
+          channelId: id(1),
+          people: () => new Map([[mallory.id, history]]),
+        }}
+      >
+        <Editor mentions={mentions} />
+      </ThreadMentionAuthors>,
+    );
+    const field = input();
+    field.focus();
+    typeAt(field, "@");
+    await screen.findByText("@alice");
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect(member).toHaveBeenCalledOnce();
+    if (updateAt > 28)
+      expect(screen.getAllByRole("option")[0].textContent).toContain(
+        "@mallory",
+      );
+    else expect(screen.queryByText("@mallory")).toBeNull();
+  },
+);

@@ -177,6 +177,9 @@ export function newestProfile(
   person: ChannelProfile,
 ) {
   if (!prior) return person;
+  // A partial profile has no evidence of either activation or deactivation.
+  if (person.deleteAt === null && prior.deleteAt !== null) return prior;
+  if (prior.deleteAt === null && person.deleteAt !== null) return person;
   const delta = profileActivityAt(person) - profileActivityAt(prior);
   if (
     delta < 0 ||
