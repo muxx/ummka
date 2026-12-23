@@ -1584,10 +1584,16 @@ test("return to an unloaded source uses the same discussion and its saved window
     await openLinkedDiscussion(false);
   const old = account.readThreadWindow.getMockImplementation();
   const around: string[] = [];
+  const held = deferred();
+  const canceled = vi.fn();
   account.readThreadWindow.mockImplementation(async (query, options) => {
     if (query.position.kind === "around") {
       const id = query.position.postId;
       around.push(id);
+      if (id === source.id) {
+        options?.signal?.addEventListener("abort", canceled, { once: true });
+        await held.promise;
+      }
       return {
         kind: "ready",
         root,
@@ -1603,7 +1609,13 @@ test("return to an unloaded source uses the same discussion and its saved window
   fireEvent.click(link);
   await waitForPublishedReceipt(earlier.id);
   expect(link.isConnected).toBe(false);
-  fireEvent.click(await readingBack());
+  const back = await readingBack();
+  const goBack = () => (isMobile ? pressBack() : fireEvent.click(back));
+  goBack();
+  await waitFor(() => expect(around).toEqual([earlier.id, source.id]));
+  goBack();
+  expect(canceled).not.toHaveBeenCalled();
+  await act(async () => held.resolve());
   await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole("link", { name: "Earlier" }),

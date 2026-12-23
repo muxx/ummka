@@ -3640,8 +3640,8 @@ export function ChannelsWorkspace({
   keepSourceForDialog(dialogOpen, ownPublished.form);
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
-    if (!settings || readingBlocked) return;
-    if (inbox.visible && selection) beginInboxNavigation();
+    if (!settings || readingBlocked || readingReturn?.notice === "busy") return;
+    if (inbox.visible && selection) cancelPreparation();
     readingReturn?.back(
       settings.collapsedThreads,
       inbox.visible && selection && eventThread.current
