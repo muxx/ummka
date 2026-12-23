@@ -754,10 +754,6 @@ function UpdateProvider({
       if (busy.current) return;
       if (!manual) dismissed.current = false;
       last.current = Date.now();
-      if (confirming) {
-        showResult(source);
-        return refreshInstalled();
-      }
       if (restartVersion) {
         setPhase("installed");
         showResult(source);
@@ -772,9 +768,11 @@ function UpdateProvider({
       pendingCheck.current = source;
       if (manual) setPhase("checking");
       setRefreshing(true);
+      let awaitingRead = confirming;
       try {
         if (linux) {
           const installed = await installedUpdate();
+          awaitingRead = false;
           if (installed) {
             setRestartVersion(installed);
             setPhase("installed");
@@ -822,6 +820,11 @@ function UpdateProvider({
             : null,
         );
       } catch (error) {
+        if (awaitingRead) {
+          setPhase("confirmInstall");
+          showResult(pendingCheck.current);
+          return;
+        }
         const refusal =
           linux && !appImage.current && isDebRefusal(error) ? error : null;
         if (refusal) setDebMode(true);
@@ -845,7 +848,6 @@ function UpdateProvider({
     },
     [
       confirming,
-      refreshInstalled,
       debMode,
       deb,
       versionOffered,

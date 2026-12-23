@@ -565,7 +565,10 @@ test.each([true, false])(
     expect(document.activeElement).toBe(action);
     await click("Повторить");
     expect(screen.queryByText("Перезапустить")).toBeNull();
-    if (settings) await click("Проверить сейчас");
+    if (settings) {
+      await click("Проверить сейчас");
+      await screen.findByText("Повторить");
+    }
     confirmed = true;
     if (settings) fireEvent.focus(window);
     else await click("Повторить");
@@ -903,4 +906,33 @@ test("Space held on Check now cannot restart an external DEB upgrade", async () 
       ["restart_app_update", { version }],
     ]),
   );
+});
+
+test("Check now can get a fresh offer after an unconfirmed install rolls back", async () => {
+  const fresh = { ...aptOffer, version: "1.2.4", deb: { ...apt, id: "next" } };
+  let rollback = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return rollback ? fresh : aptOffer;
+    if (
+      cmd === "installed_app_update" &&
+      !rollback &&
+      calls("install_app_update").length
+    )
+      throw "offline";
+    return null;
+  });
+  mount(undefined, true);
+  await click("Обновить");
+  await screen.findByText("Повторить");
+  rollback = true;
+  await click("Повторить");
+  expect(calls("check_app_update")).toHaveLength(1);
+  await click("Проверить сейчас");
+  await screen.findByText("Доступна Ummka 1.2.4 · APT");
+  expect(calls("install_app_update")).toHaveLength(1);
+  await click("Обновить");
+  expect(calls("install_app_update")[1]?.[1]).toEqual({
+    version: fresh.version,
+    deb: fresh.deb,
+  });
 });
