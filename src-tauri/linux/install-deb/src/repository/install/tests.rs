@@ -76,6 +76,30 @@ fn distinguishes_dependency_and_package_downloads() {
     for (status, reason) in [
         ("404 Not Found", Failure::Missing),
         ("408 Request Timeout", Failure::Network),
+        (
+            "Invalid response from proxy: HTTP/1.1 408 Request Timeout",
+            Failure::Network,
+        ),
+        (
+            "Invalid response from proxy: HTTP/1.0 429 Too Many Requests",
+            Failure::Network,
+        ),
+        (
+            "Invalid response from proxy: HTTP/1.1 503 Service Unavailable",
+            Failure::Network,
+        ),
+        (
+            "Invalid response from proxy: HTTP/1.1 407 Proxy Authentication Required",
+            Failure::Apt,
+        ),
+        (
+            "Invalid response from proxy: HTTP/1.1 404 Not Found",
+            Failure::Apt,
+        ),
+        (
+            "Invalid response from proxy: HTTP/1.1 403 Forbidden 503",
+            Failure::Apt,
+        ),
         ("429 Too Many Requests", Failure::Network),
         ("503 Unavailable", Failure::Network),
     ] {
@@ -253,6 +277,19 @@ fn inside_offline_container() {
     assert!(Path::new("/.dockerenv").exists());
     assert!(rustix::process::geteuid().is_root());
     let mode = std::env::var("UMMKA_APT_PROBE").unwrap();
+    if mode == "proxy-archive" {
+        let uri = "https://127.0.0.1/apt/pool/main/ummka_1.0.10_amd64.deb";
+        let mut command = system_command("/usr/lib/apt/apt-helper");
+        command.args([
+            "-o",
+            "Acquire::Retries=0",
+            "download-file",
+            uri,
+            "/tmp/proxy.deb",
+        ]);
+        assert_eq!(run_apt(command, Some(uri)), Err(Failure::Network));
+        return;
+    }
     if mode == "archive-lock" {
         let _guard = lock_archives().unwrap();
         let ready = Path::new("/tmp/cache-locked");

@@ -20,6 +20,12 @@ perl -Mstrict -MIO::Socket::INET -e '
     while(my $client=$server->accept()) {
         my $req=<$client> || "";
         while (<$client>) {last if /^\r?\n$/}
+        my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
+                         -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
+        if ($req =~ m{^CONNECT 127[.]0[.]0[.]1:443 HTTP/}) {
+            print $client "HTTP/1.1 $error\r\nConnection: close\r\n\r\n";
+            next;
+        }
         my ($name)=$req =~ m{^GET /((?:apt|extra|foreign|distro)/[a-zA-Z0-9._/-]+) HTTP/};
         if (!$name || $name =~ /\.\./ || !-f $name) {
             print "missing $name\n" if $name && $name =~ /[.]deb$/;
@@ -33,8 +39,6 @@ perl -Mstrict -MIO::Socket::INET -e '
         my $kind = $name eq "apt/dists/ummka-stable/InRelease" ? "index" :
             $name =~ m{^apt/pool/.*[.]deb$} ? "archive" : "";
         if ($kind && -e "/tmp/$kind-error") {
-            my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
-                         -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
             print $client "HTTP/1.0 $error\r\n\r\n";
             next;
         }
@@ -518,6 +522,19 @@ for code in 408 429 503; do
     UMMKA_APT_PROBE=archive-unavailable probe
     rm /tmp/archive-error "/tmp/http-$code"
 done
+# Use the loopback server as a CONNECT proxy. Reject before TLS starts.
+source_file=/etc/apt/sources.list.d/ummka.sources
+mv "$source_file" /tmp/direct.sources
+cp apt/ummka.sources "$source_file"
+echo 'Acquire::https::Proxy "http://127.0.0.1:17829/";' > /etc/apt/apt.conf.d/99proxy
+for code in 408 429 503; do
+    touch "/tmp/http-$code"
+    check network
+    UMMKA_APT_PROBE=proxy-archive probe
+    rm "/tmp/http-$code"
+done
+rm /etc/apt/apt.conf.d/99proxy
+mv /tmp/direct.sources "$source_file"
 head -c 128 "/fixtures/second/$release" > "$release"
 check key
 UMMKA_APT_PROBE=unsigned-index probe

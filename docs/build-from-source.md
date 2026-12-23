@@ -67,6 +67,8 @@ For both callers, an explicit signature failure (including truncated signed data
 
 During download, HTTP 408, 429 and 503 for the selected Ummka archive return `deb-network`. Retry uses the same checked offer. For a dependency URL, return `deb-dependencies` and check for a new offer instead.
 
+Repeat the temporary HTTP failures through a local CONNECT proxy configured with `Acquire::https::Proxy`. A 408, 429 or 503 in the proxy status line must have the same retry behavior as a direct response. A proxy authentication refusal or proxy 404 must not be interpreted as a temporary transfer failure or a missing Ummka package.
+
 After `deb-busy`, `deb_installer_busy` checks kernel locks without elevated privileges. Use the archive directory selected by APT and both dpkg locks (`lock-frontend` and `lock`) beside the configured `Dir::State::status` and under `/var/lib/dpkg`. A status symlink can refer to the same database while APT uses a different lock directory. If the paths or lock state cannot be verified, report that the user should try later. The probe never authorizes or installs a package.
 
 In a disposable system, set a custom `Dir::Cache::archives` and point `Dir::State::status` at a symlink to the system status file in another directory. Hold a POSIX write lock on the custom archive lock and each alternate dpkg lock in turn. After a busy response, verify that Retry stays disabled on the card and in Settings and Check now cannot bypass the wait. Release the lock without deleting the file. Retry should become available without another authorization request until the user clicks it.

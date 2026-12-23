@@ -532,11 +532,20 @@ fn apt_reason(line: &str) -> Failure {
         // The first field is the URL. A failed download can also be a bad hash,
         // a server-side error or a stale package index.
         let detail = fetch.split_once(' ').map_or("", |(_, s)| s.trim_start());
+        // A CONNECT refusal describes the proxy, not the package.
+        let status = match detail.strip_prefix("Invalid response from proxy: ") {
+            Some(response) => {
+                let mut fields = response.split_whitespace();
+                match fields.next() {
+                    Some("HTTP/1.0" | "HTTP/1.1") => fields.next(),
+                    _ => None,
+                }
+            }
+            None => detail.split_whitespace().next(),
+        };
         if detail.starts_with("404 ") {
             Failure::Missing
-        } else if ["408 ", "429 ", "500 ", "502 ", "503 ", "504 "]
-            .iter()
-            .any(|s| detail.starts_with(s))
+        } else if matches!(status, Some("408" | "429" | "500" | "502" | "503" | "504"))
             || [
                 "Could not resolve",
                 "Temporary failure resolving",
