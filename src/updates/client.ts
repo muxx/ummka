@@ -33,6 +33,9 @@ export function downloadUpdate(version: string, deb?: DebOffer) {
     deb ? { version, deb } : { version },
   );
 }
+export function debInstallerBusy() {
+  return invoke<boolean | null>("deb_installer_busy");
+}
 export function installedUpdate() {
   return invoke<string | null>("installed_app_update");
 }

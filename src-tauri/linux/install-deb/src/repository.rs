@@ -745,7 +745,7 @@ mod tests {
             "permissions" => Err(Failure::UnsafePermissions),
             "key" => Err(Failure::InvalidSignature),
             "apt" => Err(Failure::Apt),
-            "network" => Err(Failure::Network),
+            "network" => Err(Failure::IndexUnavailable),
             _ => panic!("unknown APT probe"),
         };
         assert_eq!(check(), expected);

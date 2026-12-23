@@ -20,6 +20,26 @@ perl -Mstrict -MIO::Socket::INET -e '
     while(my $client=$server->accept()) {
         my $req=<$client> || "";
         while (<$client>) {last if /^\r?\n$/}
+        my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
+                         -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
+        if ($req =~ m{^CONNECT 127[.]0[.]0[.]1:443 HTTP/}) {
+            # Withhold the CONNECT reply until the client times out.
+            if (-e "/tmp/http-timeout") { read($client, my $ignored, 1); next }
+            if (-e "/tmp/http-reset") {
+                $client->sockopt(SO_LINGER, pack("ii", 1, 0)) or die;
+                print $client "HTTP/1.1 2";
+                next;
+            }
+            if (-e "/tmp/drop-handshake") {
+                print $client "HTTP/1.1 200 Connection established\r\n\r\n";
+                # Read the first TLS record, then drop the connection.
+                read($client, my $header, 5) == 5 or die;
+                read($client, my $body, unpack("x3n", $header));
+                next;
+            }
+            print $client "HTTP/1.1 $error\r\nConnection: close\r\n\r\n";
+            next;
+        }
         my ($name)=$req =~ m{^GET /((?:apt|extra|foreign|distro)/[a-zA-Z0-9._/-]+) HTTP/};
         if (!$name || $name =~ /\.\./ || !-f $name) {
             print "missing $name\n" if $name && $name =~ /[.]deb$/;
@@ -28,6 +48,19 @@ perl -Mstrict -MIO::Socket::INET -e '
         }
         if (-e "/tmp/index-unavailable" && $name eq "apt/dists/ummka-stable/InRelease") {
             close $client;
+            next;
+        }
+        my $kind = $name eq "apt/dists/ummka-stable/InRelease" ? "index" :
+            $name =~ m{^apt/pool/.*[.]deb$} ? "archive" : "";
+        if ($kind && -e "/tmp/$kind-error") {
+            if (-e "/tmp/http-partial") {
+                open my $part, "<", $name or die;
+                my $size = -s $part;
+                read($part, my $prefix, int($size / 2));
+                print $client "HTTP/1.1 200 OK\r\nContent-Length: $size\r\n\r\n", $prefix;
+            } else {
+                print $client "HTTP/1.0 $error\r\n\r\n";
+            }
             next;
         }
         # Apply the hold after the initial dpkg query and before the reply.
@@ -57,6 +90,10 @@ perl -Mstrict -MIO::Socket::INET -e '
         open my $in, "<", $name or die;
         local $/;
         my $body=<$in>;
+        if ($name =~ m{^apt/dists/.*/binary-amd64/}) {
+            $body .= "x" if -e "/tmp/index-size";
+            substr($body, 0, 1) ^= "x" if -e "/tmp/index-hash";
+        }
         print $client "HTTP/1.0 200 OK\r\nContent-Length: ".length($body)."\r\n\r\n", $body;
     }
 ' >/tmp/requests &
@@ -413,10 +450,10 @@ for index in undated extended; do
 done
 # Host minimum lifetimes must never extend the signed deadline.
 cp /fixtures/expired "$release"
-check apt
+check key
 for key in Acquire::Min-ValidTime Acquire::Min-ValidTime::Ummka Binary::apt-get::Acquire::Min-ValidTime::Ummka; do
     echo "$key \"604800\";" > /etc/apt/apt.conf.d/99lifetime
-    check apt
+    check key
 done
 rm /etc/apt/apt.conf.d/99lifetime
 cp "/fixtures/second/$release" "$release"
@@ -502,6 +539,49 @@ test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 touch /tmp/index-unavailable
 check network
 rm /tmp/index-unavailable
+for code in 408 429 503 partial; do
+    touch "/tmp/http-$code" /tmp/index-error
+    check network
+    UMMKA_APT_PROBE=index-unavailable probe
+    mv /tmp/index-error /tmp/archive-error
+    UMMKA_APT_PROBE=archive-unavailable probe
+    rm /tmp/archive-error "/tmp/http-$code"
+done
+# Use the loopback server as a CONNECT proxy.
+source_file=/etc/apt/sources.list.d/ummka.sources
+mv "$source_file" /tmp/direct.sources
+cp apt/ummka.sources "$source_file"
+echo 'Acquire::https::Proxy "http://127.0.0.1:17829/";' > /etc/apt/apt.conf.d/99proxy
+echo 'Acquire::https::127.0.0.1::Timeout "2";' >> /etc/apt/apt.conf.d/99proxy
+for code in 408 429 503 reset timeout; do
+    touch "/tmp/http-$code"
+    check network
+    UMMKA_APT_PROBE=proxy-archive probe
+    rm "/tmp/http-$code"
+done
+echo 'Acquire::https::CaInfo "/fixtures/root.pem";' >> /etc/apt/apt.conf.d/99proxy
+touch /tmp/drop-handshake
+check network
+UMMKA_APT_PROBE=proxy-archive probe
+rm /tmp/drop-handshake /etc/apt/apt.conf.d/99proxy
+mv /tmp/direct.sources "$source_file"
+for fault in size hash; do
+    touch "/tmp/index-$fault"
+    check key
+    UMMKA_APT_PROBE=invalid-index probe
+    rm "/tmp/index-$fault"
+done
+head -c 128 "/fixtures/second/$release" > "$release"
+check key
+UMMKA_APT_PROBE=invalid-index probe
+cp "/fixtures/second/$release" "$release"
+# Serve only an unsigned Release, with previously valid system lists.
+mv "$release" /tmp/InRelease
+mv apt/dists/ummka-stable/Release.gpg /tmp/Release.gpg
+check key
+UMMKA_APT_PROBE=invalid-index probe
+mv /tmp/InRelease "$release"
+mv /tmp/Release.gpg apt/dists/ummka-stable/Release.gpg
 # Neither signed indexes nor packages may redirect to a different host.
 cp apt/dists/ummka-stable/InRelease foreign/same-index
 touch /tmp/redirect-index
@@ -681,11 +761,11 @@ done
 rm /etc/apt/sources.list.d/zz-alternate.list
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
-check apt
+check key
 if update >/tmp/out 2>&1; then echo 'Accepted modified InRelease' >&2; exit 1; fi
 grep -Eiq 'signature|signed|verification' /tmp/out
 cp /fixtures/expired apt/dists/ummka-stable/InRelease
-check apt
+check key
 if update >/tmp/out 2>&1; then echo 'Accepted expired InRelease' >&2; exit 1; fi
 grep -iq 'expired' /tmp/out
 echo 'Upgrade, dependency, hold, pin, sandbox, modified DEB, invalid and expired metadata checks passed.'

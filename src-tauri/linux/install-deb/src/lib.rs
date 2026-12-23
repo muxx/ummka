@@ -27,6 +27,7 @@ pub enum Failure {
     Changed = 79,
     Unknown = 80,
     UnsafePermissions = 81,
+    IndexUnavailable = 82,
     Cancelled = 126,
     Authorization = 127,
 }
@@ -56,6 +57,7 @@ fn message(code: i32) -> &'static str {
         (Changed, "deb-changed"),
         (Unknown, "deb-unknown"),
         (UnsafePermissions, "deb-permissions"),
+        (IndexUnavailable, "deb-index-unavailable"),
         (Cancelled, "deb-cancelled"),
         (Authorization, "deb-authorization"),
     ]
@@ -101,6 +103,7 @@ mod tests {
             (79, "deb-changed"),
             (80, "deb-unknown"),
             (81, "deb-permissions"),
+            (82, "deb-index-unavailable"),
             (1, "deb-apt"),
             (100, "deb-apt"),
         ] {

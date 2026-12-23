@@ -1108,3 +1108,309 @@ test.each([true, false])(
     }
   },
 );
+
+test.each([
+  ["deb-invalid", "подпись"],
+  ["deb-identity", "Источник или версия"],
+  ["deb-unknown", "подтвердить установку"],
+  ["deb-conflict", "возможные конфликты"],
+  ["deb-interrupted", "Предыдущая установка"],
+  ["deb-dependencies", "подобрать или скачать зависимости"],
+  ["deb-missing", "Пакет не найден"],
+  ["deb-apt", "Проверьте причину"],
+] as const)(
+  "after %s a new check must precede another installation",
+  async (failure, message) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw failure;
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await screen.findByText(new RegExp(message));
+    await screen.findByRole("link", { name: "Инструкция по обновлению" });
+    expect(screen.queryByText(/GitHub|Перезапустить/)).toBeNull();
+    await click(
+      ["deb-invalid", "deb-identity", "deb-unknown"].includes(failure)
+        ? "Проверить сейчас"
+        : "Повторить",
+    );
+    await screen.findByText("Обновить");
+    expect(calls("check_app_update")).toHaveLength(2);
+    expect(calls("install_app_update")).toHaveLength(1);
+  },
+);
+
+test.each(["deb-space", "deb-network", "deb-authorization"])(
+  "retry after %s needs a user action",
+  async (failure) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw failure;
+      return null;
+    });
+    for (const settings of [false, true]) {
+      vi.mocked(invoke).mockClear();
+      const view = render(updateSurfaces("en", settings));
+      await click("Update");
+      await screen.findByRole("link", { name: "Update instructions" });
+      expect(screen.queryByText(/GitHub|Restart/)).toBeNull();
+      expect(calls("install_app_update")).toHaveLength(1);
+      await click("Retry");
+      await screen.findByText("Retry");
+      expect(calls("install_app_update").map(([, args]) => args)).toEqual([
+        { version, deb: apt, progress: expect.anything() },
+        { version, deb: apt, progress: expect.anything() },
+      ]);
+      expect(calls("check_app_update")).toHaveLength(1);
+      view.unmount();
+    }
+  },
+);
+
+test.each([true, false, null])(
+  "a busy package manager never retries by itself (lock %s)",
+  async (locked) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw "deb-busy";
+      if (cmd === "deb_installer_busy") return locked;
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await screen.findByText(
+      locked === null
+        ? /Менеджер пакетов занят/
+        : locked
+          ? /Другая программа/
+          : /Теперь можно повторить/,
+    );
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    expect(calls("install_app_update")).toHaveLength(1);
+    fireEvent.click(retry);
+    expect(calls("install_app_update")).toHaveLength(locked ? 1 : 2);
+  },
+);
+
+test("late lock results cannot replace an external upgrade", async () => {
+  let finish!: (value: boolean) => void;
+  let installed = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return aptOffer;
+    if (cmd === "installed_app_update" && installed) return version;
+    if (cmd === "install_app_update") throw "deb-busy";
+    if (cmd === "deb_installer_busy")
+      return new Promise<boolean>((resolve) => {
+        finish = resolve;
+      });
+    return null;
+  });
+  mount();
+  await click("Обновить");
+  await waitFor(() => expect(calls("deb_installer_busy")).toHaveLength(1));
+  await screen.findByText(/Другая программа/);
+  installed = true;
+  fireEvent.focus(window);
+  await screen.findByText("Перезапустить");
+  await act(async () => finish(false));
+  expect(screen.getByText("Перезапустить")).toBeTruthy();
+  expect(calls("install_app_update")).toHaveLength(1);
+});
+
+test("daily check keeps recovery only for the same APT action", async () => {
+  const clock = vi.spyOn(Date, "now");
+  try {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update")
+        return calls(cmd).length < 3
+          ? aptOffer
+          : { ...aptOffer, deb: { ...apt, id: "new" } };
+      if (cmd === "install_app_update") throw "deb-space";
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await screen.findByText(/Освободите место/);
+    async function day() {
+      clock.mockReturnValue(Date.now() + 86400000);
+      await act(async () => {
+        fireEvent(document, new Event("visibilitychange"));
+      });
+    }
+    await day();
+    expect(screen.getByText(/Освободите место/)).toBeTruthy();
+    await day();
+    await screen.findByText("Обновить");
+    expect(calls("install_app_update")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("Settings cannot replace a busy APT action by checking again", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return aptOffer;
+    if (cmd === "install_app_update") throw "deb-busy";
+    if (cmd === "deb_installer_busy") return true;
+    return null;
+  });
+  mount(undefined, true);
+  await click("Обновить");
+  await screen.findByText(/Другая программа/);
+  const check = screen.getByRole("button", { name: "Проверить сейчас" });
+  await act(async () => {
+    fireEvent.click(check);
+  });
+  expect(calls("check_app_update")).toHaveLength(1);
+  expect(check.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText("Обновить")).toBeNull();
+});
+
+test.each(["en", "ru"] as const)(
+  "recovery guide covers package configuration and authorization in %s",
+  async (language) => {
+    const settings = language === "en";
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update")
+        throw settings ? "deb-authorization" : "deb-interrupted";
+      return null;
+    });
+    render(updateSurfaces(language, settings));
+    await click(settings ? "Update" : "Обновить");
+    const guide = guideFor(await screen.findByRole("link"), language);
+    expect(guide?.textContent).toContain("dpkg --audit");
+    expect(guide?.textContent).toMatch(
+      /sudo apt update.*apt-cache policy ummka.*sudo apt install --only-upgrade --no-remove --no-install-recommends ummka:amd64/s,
+    );
+  },
+);
+
+test.each(["ru", "en"] as const)(
+  "a policy conflict while checking does not imply package removal in %s",
+  async (language) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") throw "deb-conflict";
+      return null;
+    });
+    render(updateSurfaces(language, language === "en"));
+    await screen.findByText(
+      language === "ru" ? /настройки APT/ : /APT configuration/,
+    );
+    expect(screen.queryByText(/удалить пакеты|would remove/)).toBeNull();
+    expect(calls("install_app_update")).toHaveLength(0);
+  },
+);
+
+test.each([true, false])(
+  "a press on disabled Retry cannot authorize an update (Settings %s)",
+  async (settings) => {
+    let release!: (value: boolean) => void;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw "deb-busy";
+      if (cmd === "deb_installer_busy")
+        return new Promise<boolean>((resolve) => {
+          release = resolve;
+        });
+      return null;
+    });
+    mount(undefined, settings);
+    await click("Обновить");
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    await waitFor(() => expect(calls("deb_installer_busy")).toHaveLength(1));
+    retry.focus();
+    fireEvent.pointerDown(retry);
+    await act(async () => release(false));
+    await screen.findByText(/Теперь можно/);
+    expect(document.activeElement).toBe(retry);
+    fireEvent.pointerUp(retry);
+    fireEvent.click(retry, { detail: 1 });
+    expect(calls("install_app_update")).toHaveLength(1);
+    fireEvent.pointerDown(retry);
+    fireEvent.pointerUp(retry);
+    fireEvent.click(retry, { detail: 1 });
+    expect(calls("install_app_update")).toHaveLength(2);
+  },
+);
+
+test("manifest transport failures do not suggest APT recovery", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") throw "deb-manifest";
+    return null;
+  });
+  const view = render(updateSurfaces("ru", false));
+  await waitFor(() => expect(calls("check_app_update")).toHaveLength(1));
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByText("Не удалось проверить обновления")).toBeNull();
+  view.rerender(updateSurfaces("ru", true));
+  await click("Проверить сейчас");
+  await screen.findByText("Не удалось проверить обновления");
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(calls("install_app_update")).toHaveLength(0);
+});
+
+test.each(["startup", "manual", "install"])(
+  "index errors at %s stop before downloading",
+  async (stage) => {
+    for (const settings of [false, true])
+      for (const failure of [
+        "deb-invalid",
+        "deb-index-unavailable",
+        "deb-space",
+      ]) {
+        vi.mocked(invoke)
+          .mockClear()
+          .mockImplementation(async (cmd) => {
+            if (cmd === "check_app_update") {
+              if (stage === "install") return aptOffer;
+              if (stage === "manual" && calls(cmd).length === 1)
+                throw "deb-permissions";
+              throw failure;
+            }
+            if (cmd === "install_app_update") throw failure;
+            return null;
+          });
+        const view = render(updateSurfaces(settings ? "en" : "ru", settings));
+        const check = settings ? "Check now" : "Проверить сейчас";
+        if (stage === "manual") {
+          await waitFor(() =>
+            expect(calls("check_app_update")).toHaveLength(1),
+          );
+          await click(check);
+        }
+        if (stage === "install") await click(settings ? "Update" : "Обновить");
+        const signature = failure === "deb-invalid";
+        const space = failure === "deb-space";
+        await screen.findByText(
+          space
+            ? settings
+              ? /Free up disk space/
+              : /Освободите место/
+            : signature
+              ? settings
+                ? /signature, file size, checksum and repository metadata validity/
+                : /подпись, размер, контрольную сумму и срок действия/
+              : settings
+                ? /server is unavailable/
+                : /сервер APT недоступен/,
+        );
+        expect(screen.queryByText(/GitHub/)).toBeNull();
+        const before = calls("check_app_update").length;
+        await click(signature ? check : settings ? "Retry" : "Повторить");
+        const reuse = space && stage === "install";
+        await waitFor(() =>
+          expect(calls("check_app_update")).toHaveLength(
+            reuse ? before : before + 1,
+          ),
+        );
+        expect(calls("download_app_update")).toHaveLength(0);
+        expect(calls("install_app_update")).toHaveLength(
+          reuse ? 2 : stage === "install" ? 1 : 0,
+        );
+        view.unmount();
+      }
+  },
+);

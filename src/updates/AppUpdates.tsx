@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -40,6 +41,7 @@ import {
   debMessages,
   InstallationGuide,
   isDebRefusal,
+  usePackageLock,
 } from "./deb";
 import {
   setUpdateStatistics,
@@ -187,6 +189,21 @@ function guardDebAction(event: React.KeyboardEvent<HTMLButtonElement>) {
   );
 }
 
+// Keep focus when a DEB action becomes available. A pointer press that
+// started while disabled cannot activate it on release. Keyboard and
+// assistive clicks have no pointer click count.
+const disabledPresses = new WeakSet<HTMLButtonElement>();
+function rememberPress(event: React.PointerEvent<HTMLButtonElement>) {
+  const button = event.currentTarget;
+  if (button.getAttribute("aria-disabled") === "true")
+    disabledPresses.add(button);
+  else disabledPresses.delete(button);
+}
+
+function startedDisabled(event: React.MouseEvent<HTMLButtonElement>) {
+  return event.detail > 0 && disabledPresses.has(event.currentTarget);
+}
+
 export function UpdateSettings({
   language,
   saveDrafts,
@@ -240,8 +257,10 @@ export function UpdateSettings({
             disabled={update.installing}
             aria-disabled={update.checkingDisabled || undefined}
             onKeyDown={update.deb ? guardDebAction : undefined}
-            onClick={() => {
-              if (!update.checkingDisabled) update.check("settings");
+            onPointerDown={update.deb ? rememberPress : undefined}
+            onClick={(event) => {
+              if (!startedDisabled(event) && !update.checkingDisabled)
+                update.check("settings");
             }}
           >
             {words[language].menu}
@@ -254,8 +273,9 @@ export function UpdateSettings({
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onKeyDown={update.deb ? guardDebAction : undefined}
-              onClick={() => {
-                if (!update.refreshing && notice.run)
+              onPointerDown={update.deb ? rememberPress : undefined}
+              onClick={(event) => {
+                if (!startedDisabled(event) && !update.refreshing && notice.run)
                   update.runInSettings(notice.run, saveDrafts);
               }}
             >
@@ -578,7 +598,10 @@ export function UpdateNotice({
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
                 onKeyDown={update.deb ? guardDebAction : undefined}
-                onClick={() => notice.run?.(saveDrafts)}
+                onPointerDown={update.deb ? rememberPress : undefined}
+                onClick={(event) => {
+                  if (!startedDisabled(event)) notice.run?.(saveDrafts);
+                }}
               >
                 <span>{notice.action}</span>
               </button>
@@ -748,10 +771,16 @@ function UpdateProvider({
     },
     [installLinux, retireOffer],
   );
-  const cancelled = phase === "cancelled";
+  const resume = useCallback((next: "deb-free" | "deb-wait") => {
+    setPhase((current) => (current === "deb-busy" ? next : current));
+  }, []);
+  const waitingForLock = apt && phase === "deb-busy";
+  usePackageLock(waitingForLock, resume);
+  const recovering = apt && (phase === "cancelled" || isDebRefusal(phase));
   const confirming = phase === "confirmInstall";
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
+      if (waitingForLock) return;
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
         setCardSource(dismissed.current ? null : origin);
@@ -826,15 +855,15 @@ function UpdateProvider({
         }
         if (result?.readOnlyVolume) setPhase("moveApp");
         else if (
-          cancelled &&
-          pendingCheck.current === "automatic" &&
-          nextDeb?.source === "apt" &&
-          deb?.source === "apt" &&
-          nextDeb.id === deb.id &&
-          result?.version === versionOffered
+          !(
+            recovering &&
+            pendingCheck.current === "automatic" &&
+            nextDeb?.source === "apt" &&
+            deb?.source === "apt" &&
+            nextDeb.id === deb.id &&
+            result?.version === versionOffered
+          )
         )
-          setPhase("cancelled");
-        else
           setPhase(
             result ? (downloaded.current ? "ready" : "offer") : "current",
           );
@@ -871,7 +900,8 @@ function UpdateProvider({
       }
     },
     [
-      cancelled,
+      waitingForLock,
+      recovering,
       confirming,
       debMode,
       deb,
@@ -894,12 +924,15 @@ function UpdateProvider({
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [linux, phase, refreshInstalled]);
+  // A visibility event can arrive after a cancellation renders but before
+  // React replaces the previous timer. Read the current offer and phase.
+  const scheduledCheck = useEffectEvent(() => check("automatic"));
   useEffect(() => {
+    const due = () => !document.hidden && Date.now() - last.current >= day;
+    if (due()) void check("automatic");
     const tick = () => {
-      if (!document.hidden && Date.now() - last.current >= day)
-        void check("automatic");
+      if (due()) void scheduledCheck();
     };
-    tick();
     const timer = window.setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
     return () => {
@@ -944,6 +977,14 @@ function UpdateProvider({
         await installLinux(versionOffered, deb);
       } catch (error) {
         if (deb && error === "deb-changed") changed = true;
+        else if (
+          apt &&
+          (error === "deb-network" ||
+            error === "deb-authorization" ||
+            error === "deb-space" ||
+            error === "deb-busy")
+        )
+          setPhase(error);
         else if (deb && isDebRefusal(error)) retireOffer(error);
         else if (apt && error === "deb-cancelled") setPhase("cancelled");
         else setPhase("failedInstall");
@@ -991,9 +1032,31 @@ function UpdateProvider({
     if (isDebRefusal(phase)) {
       const guide = phase === "deb-unconfigured" ? "connect" : "recover";
       const text = debMessages[phase][language];
-      return phase === "deb-permissions" && surface === "card"
-        ? { text, guide, action: w.menu, run: () => void check(surface) }
-        : { text, guide };
+      switch (phase) {
+        case "deb-unconfigured":
+        case "deb-held":
+          return { text, guide };
+        case "deb-permissions":
+        case "deb-invalid":
+        case "deb-identity":
+        case "deb-unknown":
+          return surface === "card"
+            ? { text, guide, action: w.menu, run: () => void check(surface) }
+            : { text, guide };
+        case "deb-busy":
+          if (apt) return { text, action: w.retry };
+          break;
+        case "deb-free":
+          if (apt) return { text, action: w.retry, run: install };
+          break;
+      }
+      // Only a transient install error retains a live APT action.
+      return {
+        text,
+        guide,
+        action: w.retry,
+        run: apt ? install : () => void check(surface),
+      };
     }
     switch (phase) {
       case null:
@@ -1128,6 +1191,7 @@ function UpdateProvider({
             ])
           : "",
         checkingDisabled:
+          waitingForLock ||
           installing ||
           (debMode &&
             (refreshing || phase === "downloading" || phase === "opening")),

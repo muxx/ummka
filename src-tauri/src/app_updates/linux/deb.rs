@@ -280,7 +280,7 @@ fn cached_after_error(
     }
     previous
         .filter(|p| same_source && p.archive.is_some())
-        .ok_or("deb-network")
+        .ok_or("deb-manifest")
 }
 
 fn interrupted(error: &reqwest::Error) -> bool {
@@ -464,7 +464,7 @@ mod tests {
             assert!(
                 cached_after_error(manifest_error(response).await, candidate(), false).is_err()
             );
-            assert!(
+            assert!(matches!(
                 cached_after_error(
                     manifest_error(response).await,
                     Some(Candidate {
@@ -472,9 +472,9 @@ mod tests {
                         archive: None
                     }),
                     true
-                )
-                .is_err()
-            );
+                ),
+                Err("deb-manifest")
+            ));
         }
         for reason in [h2::Reason::CANCEL, h2::Reason::INTERNAL_ERROR] {
             let saved = cached_after_error(reset_stream(reason).await, candidate(), true).unwrap();

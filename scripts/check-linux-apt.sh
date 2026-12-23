@@ -55,6 +55,9 @@ fi
 unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 node_modules/.bin/tauri signer generate --ci -p '' -w "$work/test.key" >/dev/null 2>&1
 cp "$work/test.key.pub" "$fixtures/public.key"
+# Minimal images lack system certificates. Use a public root for the offline handshake test.
+node -p 'require("node:tls").rootCertificates[0]' > "$fixtures/root.pem"
+chmod 644 "$fixtures/root.pem"
 # The offline images are always amd64. Cross builds need the matching
 # Rust standard library and GNU linker, even when Docker emulates amd64.
 if [[ $(uname -m) != x86_64 ]]; then

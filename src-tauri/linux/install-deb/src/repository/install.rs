@@ -17,34 +17,16 @@ fn require_clean_dpkg() -> Result<(), Failure> {
 
 fn lock_archives() -> Result<File, Failure> {
     use rustix::fs::{FlockOperation, OFlags, fcntl_lock};
-    // A separate archive path for a package manager would bypass our lock.
-    let config = output(system_command("/usr/bin/apt-config").args([
-        "shell",
-        "ARCHIVES",
-        "Dir::Cache::archives/d",
-        "OVERRIDE",
-        "Binary::apt::Dir::Cache",
-        "OVERRIDE",
-        "Binary::apt::Dir::Cache::archives",
-        "OVERRIDE",
-        "Binary::apt-get::Dir::Cache",
-        "OVERRIDE",
-        "Binary::apt-get::Dir::Cache::archives",
-    ]))?;
-    let dir = config
-        .strip_prefix("ARCHIVES='")
-        .and_then(|v| v.strip_suffix("'\n"))
-        .filter(|v| v.starts_with('/') && !v.contains(['\n', '\'']))
-        .ok_or(Failure::Conflict)?;
+    let dir = ummka_install_deb::apt::lock_paths()?.archives;
     // A minimal Debian system can have an empty /var/cache/apt.
-    fs::create_dir_all(dir)?;
+    fs::create_dir_all(&dir)?;
     let file = File::options()
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o640)
         .custom_flags(OFlags::NOFOLLOW.bits() as i32)
-        .open(Path::new(dir).join("lock"))?;
+        .open(dir.join("lock"))?;
     fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|e| match e {
         rustix::io::Errno::ACCESS | rustix::io::Errno::AGAIN => Failure::Busy,
         _ => Failure::Apt,
@@ -415,19 +397,38 @@ pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
     if child.wait()?.success() {
         return Ok(());
     }
-    let mut network = false;
     if read.is_err() || rest? != 0 {
         return Err(Failure::Apt);
     }
+    let mut space = false;
+    let mut network = false;
+    let mut unsigned = false;
+    let mut fetch_failed = false;
+    let mut other = false;
     for line in String::from_utf8_lossy(&bytes).lines() {
-        if apt_reason(line) == Failure::Network {
-            network = true;
-        } else if !line.starts_with("E: Some index files failed to download.") {
-            return Err(Failure::Apt);
+        fetch_failed |= line.starts_with("E: Failed to fetch ");
+        match apt_reason(line) {
+            // APT also appends this summary after a 503 or a rejected
+            // redirect. No package action survives a failed refresh.
+            Failure::InvalidSignature
+                if line.starts_with("E: The repository '")
+                    && line.ends_with(" InRelease' is not signed.") =>
+            {
+                unsigned = true
+            }
+            Failure::InvalidSignature => return Err(Failure::InvalidSignature),
+            Failure::Space => space = true,
+            Failure::Network => network = true,
+            _ if line.starts_with("E: Some index files failed to download.") => (),
+            _ => other = true,
         }
     }
-    Err(if network {
-        Failure::Network
+    Err(if space {
+        Failure::Space
+    } else if network && !other {
+        Failure::IndexUnavailable
+    } else if unsigned && !fetch_failed {
+        Failure::InvalidSignature
     } else {
         Failure::Apt
     })
@@ -481,10 +482,15 @@ fn read_apt_errors(mut stderr: impl BufRead, approved: Option<&str>) -> io::Resu
 
 fn apt_reason(line: &str) -> Failure {
     if line.contains("Hash Sum mismatch")
+        || line.contains("File has unexpected size")
+        || line.contains("is not valid yet")
         || line.contains("not signed")
         || line.contains("is expired")
         || line.contains("signatures couldn't be verified")
         || line.contains("signature verification failed")
+        || line.contains("Clearsigned file isn't valid")
+        || line.contains("into data and signature failed")
+        || line.contains("At least one invalid signature")
     {
         return Failure::InvalidSignature;
     }
@@ -528,11 +534,20 @@ fn apt_reason(line: &str) -> Failure {
         // The first field is the URL. A failed download can also be a bad hash,
         // a server-side error or a stale package index.
         let detail = fetch.split_once(' ').map_or("", |(_, s)| s.trim_start());
+        // A CONNECT refusal describes the proxy, not the package.
+        let status = match detail.strip_prefix("Invalid response from proxy: ") {
+            Some(response) => {
+                let mut fields = response.split_whitespace();
+                match fields.next() {
+                    Some("HTTP/1.0" | "HTTP/1.1") => fields.next(),
+                    _ => None,
+                }
+            }
+            None => detail.split_whitespace().next(),
+        };
         if detail.starts_with("404 ") {
             Failure::Missing
-        } else if ["500 ", "502 ", "503 ", "504 "]
-            .iter()
-            .any(|s| detail.starts_with(s))
+        } else if matches!(status, Some("408" | "429" | "500" | "502" | "503" | "504"))
             || [
                 "Could not resolve",
                 "Temporary failure resolving",
@@ -540,6 +555,11 @@ fn apt_reason(line: &str) -> Failure {
                 "Unable to connect",
                 "Connection timed out",
                 "Connection failed",
+                "Error reading from server",
+                "Reading from proxy failed",
+                "Writing to proxy failed",
+                "Could not handshake: The TLS connection was non-properly terminated.",
+                "SSL connection failed: error:0A000126:SSL routines::unexpected eof while reading",
                 "Network is unreachable",
             ]
             .iter()

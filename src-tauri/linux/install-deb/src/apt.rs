@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     os::unix::fs::MetadataExt,
+    path::PathBuf,
     process::{Command, Stdio},
 };
 
@@ -13,6 +14,64 @@ const HELPER: &str = "/usr/lib/Ummka/ummka-install-deb";
 pub const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
 pub const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
 pub const PIN: &str = "/etc/apt/preferences.d/ummka.pref";
+
+/// The desktop lock probe and the installer must use the same system configuration.
+pub struct LockPaths {
+    pub archives: PathBuf,
+    pub status: PathBuf,
+}
+
+pub fn lock_paths() -> Result<LockPaths, Failure> {
+    let mut command = Command::new("/usr/bin/apt-config");
+    command
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir("/")
+        .stdin(Stdio::null());
+    read_lock_paths(command)
+}
+
+fn read_lock_paths(mut command: Command) -> Result<LockPaths, Failure> {
+    // A separate archive path for a package manager would bypass our lock.
+    let result = command
+        .args([
+            "shell",
+            "ARCHIVES",
+            "Dir::Cache::archives/d",
+            "STATUS",
+            "Dir::State::status/f",
+            "OVERRIDE",
+            "Binary::apt::Dir::Cache",
+            "OVERRIDE",
+            "Binary::apt::Dir::Cache::archives",
+            "OVERRIDE",
+            "Binary::apt-get::Dir::Cache",
+            "OVERRIDE",
+            "Binary::apt-get::Dir::Cache::archives",
+        ])
+        .output()?;
+    if !result.status.success() || !result.stderr.is_empty() {
+        return Err(Failure::Apt);
+    }
+    let config = String::from_utf8(result.stdout).map_err(|_| Failure::Conflict)?;
+    let mut lines = config.lines();
+    let mut path = |prefix: &str| {
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix(prefix))
+            .and_then(|value| value.strip_suffix('\''))
+            .filter(|value| value.starts_with('/') && !value.contains('\''))
+            .map(PathBuf::from)
+            .ok_or(Failure::Conflict)
+    };
+    let archives = path("ARCHIVES='")?;
+    let status = path("STATUS='")?;
+    if status.file_name().is_none() || lines.next().is_some() {
+        return Err(Failure::Conflict);
+    }
+    Ok(LockPaths { archives, status })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
@@ -420,6 +479,23 @@ mod tests {
     use super::*;
 
     use crate::INVALID_SIGNATURE;
+
+    #[test]
+    fn archive_configuration_requires_an_unambiguous_system_path() {
+        let config = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            read_lock_paths(command)
+        };
+        let ok = r#"echo "ARCHIVES='/custom archives/'"; echo "STATUS='/alternate/status'""#;
+        let paths = config(ok).unwrap();
+        assert_eq!(paths.archives, std::path::Path::new("/custom archives"));
+        assert_eq!(paths.status, std::path::Path::new("/alternate/status"));
+        assert!(config(r#"echo "ARCHIVES='/custom/'""#).is_err());
+        for extra in ["exit 1", "echo warning >&2", "echo OVERRIDE=other"] {
+            assert!(config(&format!("{ok}; {extra}")).is_err());
+        }
+    }
 
     #[test]
     fn unpacking_alone_does_not_block_the_desktop_installer() {
@@ -930,6 +1006,7 @@ mod tests {
             (78, "deb-held"),
             (79, "deb-changed"),
             (80, "deb-unknown"),
+            (82, "deb-index-unavailable"),
         ] {
             let mut command = Command::new("/bin/sh");
             command.args(["-c", &format!("exit {code}")]);

@@ -73,20 +73,44 @@ fn the_dpkg_list_must_include_the_exact_protected_archive_path() {
 #[test]
 fn distinguishes_dependency_and_package_downloads() {
     let uri = "https://repo.example/ummka.deb";
-    for (status, reason) in [
-        ("404 Not Found", Failure::Missing),
-        ("503 Unavailable", Failure::Network),
-    ] {
+    let check = |status: &str, reason, refresh| {
         let error = format!("E: Failed to fetch {uri}  {status}\n");
         assert_eq!(
             read_apt_errors(error.as_bytes(), Some(uri)).unwrap(),
             reason
         );
+        assert_refresh(error.trim_end(), refresh);
         let both = format!("{error}E: Failed to fetch {uri}.dep  {status}\n");
         assert_eq!(
             read_apt_errors(both.as_bytes(), Some(uri)).unwrap(),
             Failure::Dependencies
         );
+    };
+    check("404 Not Found", Failure::Missing, Failure::Apt);
+    for status in [
+        "Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
+        "408 Request Timeout",
+        "Reading from proxy failed - select (115: Operation now in progress)",
+        "Reading from proxy failed - read (104: Connection reset by peer)",
+        "Writing to proxy failed - write (32: Broken pipe)",
+        "Error reading from server - read (104: Connection reset by peer)",
+        "Invalid response from proxy: HTTP/1.1 408 Request Timeout",
+        "Invalid response from proxy: HTTP/1.0 429 Too Many Requests",
+        "Invalid response from proxy: HTTP/1.1 503 Service Unavailable",
+        "429 Too Many Requests",
+        "503 Unavailable",
+        "Writing to proxy failed - write (104: Connection reset by peer)",
+    ] {
+        check(status, Failure::Network, Failure::IndexUnavailable);
+    }
+    for status in [
+        "Certificate verification failed: The certificate is NOT trusted. Could not handshake: Error in the certificate verification.",
+        "SSL connection failed: error:0A000086:SSL routines::certificate verify failed",
+        "Invalid response from proxy: HTTP/1.1 407 Proxy Authentication Required",
+        "Invalid response from proxy: HTTP/1.1 404 Not Found",
+        "Invalid response from proxy: HTTP/1.1 403 Forbidden 503",
+    ] {
+        check(status, Failure::Apt, Failure::Apt);
     }
 }
 
@@ -251,6 +275,19 @@ fn inside_offline_container() {
     assert!(Path::new("/.dockerenv").exists());
     assert!(rustix::process::geteuid().is_root());
     let mode = std::env::var("UMMKA_APT_PROBE").unwrap();
+    if mode == "proxy-archive" {
+        let uri = "https://127.0.0.1/apt/pool/main/ummka_1.0.10_amd64.deb";
+        let mut command = system_command("/usr/lib/apt/apt-helper");
+        command.args([
+            "-o",
+            "Acquire::Retries=0",
+            "download-file",
+            uri,
+            "/tmp/proxy.deb",
+        ]);
+        assert_eq!(run_apt(command, Some(uri)), Err(Failure::Network));
+        return;
+    }
     if mode == "archive-lock" {
         let _guard = lock_archives().unwrap();
         let ready = Path::new("/tmp/cache-locked");
@@ -363,7 +400,9 @@ fn inside_offline_container() {
     }
     let expected = match mode.as_str() {
         "pending" | "late-pending" => Err(Failure::Interrupted),
-        "wrong-key" => Err(Failure::InvalidSignature),
+        "wrong-key" | "invalid-index" => Err(Failure::InvalidSignature),
+        "index-unavailable" => Err(Failure::IndexUnavailable),
+        "archive-unavailable" => Err(Failure::Network),
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
@@ -380,4 +419,42 @@ fn inside_offline_container() {
         _ => panic!("unexpected mode"),
     };
     assert_eq!(run(), expected);
+}
+
+#[test]
+fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
+    for lines in [
+        "E: No space left on device\nE: The repository is not signed.",
+        "E: Failed to fetch index  Clearsigned file isn't valid, got 'NOSPLIT'",
+        "W: GPG error\nE: The repository is not signed.",
+        "E: Failed to fetch index  503 Service Unavailable\nE: The repository is not signed.",
+        "E: The repository 'test InRelease' is not signed.",
+        "E: Failed to fetch index  Hash Sum mismatch",
+        "E: Failed to fetch index  File has unexpected size (101 != 100). Mirror sync in progress?",
+        "E: Release file for test is not valid yet (invalid for another 1h).",
+    ] {
+        assert_refresh(lines, Failure::InvalidSignature);
+    }
+    assert_refresh(
+        "E: Write error - write (28: No space left on device)\nE: Some index files failed to download.",
+        Failure::Space,
+    );
+    assert_refresh(
+        "E: No space left on device\nE: The repository 'test InRelease' is not signed.",
+        Failure::Space,
+    );
+    assert_refresh(
+        "E: Failed to fetch index  503 Service Unavailable\nW: other error",
+        Failure::Apt,
+    );
+    assert_refresh(
+        "E: Failed to fetch index  503 Service Unavailable\nE: The repository 'test InRelease' is not signed.",
+        Failure::IndexUnavailable,
+    );
+}
+
+fn assert_refresh(lines: &str, expected: Failure) {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", r#"echo "$1" >&2; exit 100"#, "test", lines]);
+    assert_eq!(refresh_index(command), Err(expected), "{lines}");
 }

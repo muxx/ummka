@@ -95,3 +95,41 @@ fn open_test_deb() {
     }
     assert_eq!(default_handler(), "org.kde.ark.desktop");
 }
+
+#[test]
+fn retry_checks_the_lock_and_not_the_presence_of_the_file() {
+    let lock = tempfile::NamedTempFile::new().unwrap();
+    let other = tempfile::NamedTempFile::new().unwrap();
+    let files = [(lock.path(), LockKind::Flock)];
+    assert_eq!(locks_busy(&files), Some(false));
+    lock.as_file().lock().unwrap();
+    assert_eq!(locks_busy(&files), Some(true));
+    assert_eq!(locks_busy(&[(other.path(), LockKind::Flock)]), Some(false));
+    lock.as_file().unlock().unwrap();
+    assert_eq!(locks_busy(&files), Some(false));
+    assert_eq!(
+        locks_busy(&[(Path::new("/missing/apt-lock"), LockKind::Record)]),
+        None
+    );
+}
+
+#[test]
+fn retry_detects_posix_lock_in_custom_archives_directory() {
+    use rustix::fs::{FlockOperation, fcntl_lock};
+    let temp = tempfile::tempdir().unwrap();
+    let archives = temp.path().join("custom archives");
+    let lists = temp.path().join("lists");
+    fs::create_dir(&lists).unwrap();
+    let index = fs::File::create(lists.join("lock")).unwrap();
+    fcntl_lock(&index, FlockOperation::NonBlockingLockExclusive).unwrap();
+    fs::create_dir(&archives).unwrap();
+    let path = archives.join("lock");
+    let file = fs::File::create(&path).unwrap();
+    fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(locks_busy(&[(&path, LockKind::Flock)]), Some(false));
+    file.try_lock().unwrap();
+    assert_eq!(locks_busy(&[(&path, LockKind::Record)]), Some(true));
+    fcntl_lock(&file, FlockOperation::Unlock).unwrap();
+    assert_eq!(locks_busy(&[(&path, LockKind::Flock)]), Some(true));
+    assert_eq!(locks_busy(&[(&path, LockKind::Record)]), Some(false));
+}
