@@ -14,11 +14,6 @@ import {
 } from "../build-platform.ts";
 import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import {
-  addGroupUsernames,
-  directPartnerId,
-  indexChannelProfiles,
-} from "../mattermost/channel-profiles.ts";
 import { parseChannelsLink } from "../mattermost/channels-link.ts";
 import {
   conversationTitleMatch,
@@ -34,6 +29,12 @@ import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import { shortcutKey } from "./shortcut-key.ts";
+import {
+  type ConversationProfileAccount,
+  conversationProfiles,
+  useKnownConversationProfiles,
+  useProfileActivity,
+} from "./use-known-conversation-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -55,6 +56,7 @@ const copy = {
     recent: "Recent",
     matches: "Channels and direct messages",
     empty: "No conversations found",
+    deactivated: "Deactivated",
     archived: "Archived",
     unread: "Unread messages",
     keyboard: "↑ ↓ choose · Enter open · Esc close · paste a message link",
@@ -78,6 +80,7 @@ const copy = {
     recent: "Недавние",
     matches: "Каналы и личные сообщения",
     empty: "Беседа не найдена",
+    deactivated: "Деактивирован",
     archived: "В архиве",
     unread: "Есть непрочитанные",
     keyboard:
@@ -117,7 +120,8 @@ function SwitchIcon({ kind }: { kind: keyof typeof icons }) {
 }
 
 type Source = {
-  connection: Pick<WorkspaceConnection, "readSavedProfiles">;
+  connection: Pick<WorkspaceConnection, "readSavedProfiles"> &
+    ConversationProfileAccount;
   serverUrl: string;
   teamName: string;
   online: boolean;
@@ -170,57 +174,21 @@ function QuickSwitchDialog({
   const resolving = useRef<AbortController | null>(null);
   const [linkError, setLinkError] = useState("");
   useLayoutEffect(() => () => resolving.current?.abort(), []);
-  const [local, setLocal] = useState<{
-    channels: typeof channels;
-    account: Source["connection"];
-    profiles: SavedProfiles | null;
-  } | null>(null);
   useModalDialog(dialog, field);
-  const profileQuery = useMemo(() => {
-    if (!channels) return null;
-    const ids = new Set<string>();
-    const usernames = new Set<string>();
-    for (const row of channels) {
-      if (row.kind === "D") {
-        const peer = directPartnerId(row.name, userId);
-        if (peer) ids.add(peer);
-      } else if (row.kind === "G" && row.displayName !== row.name) {
-        addGroupUsernames(usernames, row.displayName);
-      }
-    }
-    return ids.size || usernames.size
-      ? { ids: [...ids], usernames: [...usernames] }
-      : null;
-  }, [channels, userId]);
-  useEffect(() => {
-    if (!profileQuery) return;
-    let active = true;
-    void connection.readSavedProfiles(profileQuery).then(
-      (profiles) => {
-        if (active) setLocal({ account: connection, channels, profiles });
-      },
-      (error) => {
-        if (!active) return;
-        const issue = workspaceFailure(error, "storage");
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-        else setLocal({ account: connection, channels, profiles: null });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [profileQuery, channels, connection, sessionIssue]);
-  const resolved =
-    local?.channels === channels && local?.account === connection
-      ? local
-      : null;
+  const { profileQuery, resolved } = useKnownConversationProfiles(
+    connection,
+    channels,
+    userId,
+    sessionIssue,
+    source.online ? "switch" : undefined,
+  );
+  const { activity } = useProfileActivity(connection);
   const search = useMemo(() => {
     if (!snapshot || !preferences) return null;
-    const saved = resolved?.profiles ?? visible;
-    const profiles = indexChannelProfiles(
-      Object.values(saved.profiles),
-      saved.usernames,
+    const profiles = conversationProfiles(
+      resolved?.profiles,
+      visible,
+      activity,
     );
     return prepareKnownConversationSearch(
       snapshot,
@@ -232,7 +200,16 @@ function QuickSwitchDialog({
       },
       [...recent].reverse(),
     );
-  }, [snapshot, preferences, visible, userId, language, resolved, recent]);
+  }, [
+    snapshot,
+    preferences,
+    visible,
+    userId,
+    language,
+    resolved,
+    recent,
+    activity,
+  ]);
   const categories = snapshot?.data.categories;
   const categoryTitles = useMemo(() => {
     const titles = new Map<string, string>();
@@ -405,11 +382,12 @@ function QuickSwitchDialog({
           )}
           {rows.map((row) => {
             const range = conversationTitleMatch(row.title, query);
-            const detail = row.archived
-              ? text.archived
-              : row.unread
-                ? text.unread
-                : "";
+            const detail = [
+              row.deactivated && text.deactivated,
+              row.archived ? text.archived : row.unread && text.unread,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             const category = categoryTitles.get(row.id);
             const description = `${list}-${row.id}`;
             const person =

@@ -982,3 +982,28 @@ test.each(["rename", "directory", "uncached"])(
     expect(target().get(a.username)?.verified).toBe(true);
   },
 );
+
+test("directory activity follows the account without granting access to a profile", () => {
+  const lifetime = new AbortController();
+  const store = accountProfilesFor(lifetime.signal);
+  const lookup = store.select([a.id]);
+  const former = { ...a, deleteAt: 42, updateAt: 42 };
+  store.observeActivity([former]);
+  expect(lookup().has(a.id)).toBe(false);
+  expect(store.activity().get(a.id)).toEqual({ deleteAt: 42, updateAt: 42 });
+  store.observeActivity([
+    { ...a, deleteAt: null, updateAt: 52 },
+    { ...a, deleteAt: 0, updateAt: 42 },
+  ]);
+  expect(store.activity().get(a.id)?.deleteAt).toBe(42);
+  const read = store.begin([a.id]);
+  read.publish([a.id], () => ({ ...a, deleteAt: 0, updateAt: 60 }), "server");
+  read.stop();
+  store.observeActivity([former]);
+  expect(
+    accountProfilesFor(lifetime.signal).activity().get(a.id)?.deleteAt,
+  ).toBe(0);
+  lifetime.abort();
+  store.observeActivity([former]);
+  expect(store.activity().size).toBe(0);
+});

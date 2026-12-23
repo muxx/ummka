@@ -13,6 +13,7 @@ import {
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ActivePostAttempt } from "../mattermost/post-activity.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
@@ -136,7 +137,7 @@ export type TimelineAuthor = (id: string) =>
   | {
       name: string;
       avatar?: ReactNode;
-      profile?: ProfileAvatarIdentity;
+      profile?: ProfileAvatarIdentity | ChannelProfile;
       isBot?: boolean;
     }
   | undefined;

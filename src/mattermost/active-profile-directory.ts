@@ -1,5 +1,5 @@
 import { type Configuration, UsersApi } from "../../vendor/mattermost/index.js";
-import { channelProfile } from "./channel-profiles.ts";
+import { channelProfile, isDeactivated } from "./channel-profiles.ts";
 
 const pageSize = 100;
 
@@ -44,12 +44,23 @@ export async function readActiveProfiles(
     throw TypeError("Invalid Mattermost recipient response.");
   const profiles = rows.map(channelProfile);
   if (
-    profiles.some((profile) => profile.deleteAt !== 0) ||
+    profiles.some((profile) => profile.deleteAt === null) ||
     new Set(profiles.map((p) => p.id)).size !== profiles.length
   ) {
     throw TypeError("Invalid Mattermost recipient identities.");
   }
   const nextPage =
     "page" in query && rows.length === pageSize ? query.page + 1 : null;
-  return { headers, rows, profiles, nextPage };
+  return {
+    headers,
+    profiles: profiles.filter((profile) => !isDeactivated(profile)),
+    activity: profiles
+      .filter((p) => p.deleteAt || p.updateAt)
+      .map(({ id, updateAt, deleteAt }) => ({ id, updateAt, deleteAt })),
+    remoteIds: new Set(
+      rows.filter((user) => user.remoteId).map((user) => user.id),
+    ),
+    lastId: profiles[profiles.length - 1]?.id,
+    nextPage,
+  };
 }

@@ -956,7 +956,7 @@ test.each(["direct", "retry"] as const)(
     const eve = member("eve");
     await act(async () => previousPage?.({ members: [lin, eve], nextPage: 2 }));
     expect(document.activeElement).toBe(
-      (await screen.findByText("@eve")).closest("li"),
+      (await screen.findByText("@lin")).closest("li"),
     );
     expect(read.mock.calls.map(([, query]) => query)).toEqual([
       { kind: "page", page: 2 },
@@ -1112,4 +1112,35 @@ test("checks an uncertain add after the write grant is revoked and leaves unsent
     ).checked,
   ).toBe(true);
   expect(add.getAttribute("aria-disabled")).toBeNull();
+});
+
+test("sorts administrators first across loaded pages and in name search", async () => {
+  const { props, read } = setup();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const admin = { ...member("zoe"), schemeAdmin: true };
+  const amy = member("amy");
+  amy.profile.firstName = "Zelda";
+  read
+    .mockResolvedValueOnce({ members: [amy, lin], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [ada, admin], nextPage: null })
+    .mockResolvedValueOnce({ members: [amy, ada, admin], nextPage: null });
+  render(<ChannelMembersPanel {...props} />);
+  const more = await screen.findByRole("button", { name: "Show more members" });
+  more.focus();
+  fireEvent.click(more);
+  const order = () => screen.getAllByText(/^@/).map((row) => row.textContent);
+  await waitFor(() =>
+    expect(order()).toEqual(["@zoe", "@ada", "@lin", "@amy"]),
+  );
+  expect(document.activeElement).toBe(screen.getByText("@zoe").closest("li"));
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "example" },
+  });
+  await waitFor(() => expect(order()).toEqual(["@zoe", "@ada", "@amy"]));
 });

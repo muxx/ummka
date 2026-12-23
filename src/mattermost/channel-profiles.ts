@@ -53,6 +53,18 @@ export function profilePictureVersion(user: User) {
   return timeField(user.lastPictureUpdate, Number.MIN_SAFE_INTEGER);
 }
 
+export function profileUpdateTime(user: User) {
+  return timeField(user.updateAt);
+}
+
+export function profileDeletionTime(user: User) {
+  return timeField(user.deleteAt);
+}
+
+export function isDeactivated(profile: { deleteAt?: number | null }) {
+  return (profile.deleteAt ?? 0) > 0;
+}
+
 export function channelProfile(user: User) {
   const names = profileNames(user);
   if (user.isBot !== undefined && typeof user.isBot !== "boolean")
@@ -67,8 +79,8 @@ export function channelProfile(user: User) {
   return {
     ...names,
     position: textField(user.position),
-    updateAt: timeField(user.updateAt),
-    deleteAt: timeField(user.deleteAt),
+    updateAt: profileUpdateTime(user),
+    deleteAt: profileDeletionTime(user),
     lastPictureUpdate: profilePictureVersion(user),
     isBot,
     ...(botDescription && { botDescription }),
@@ -81,6 +93,7 @@ export function channelProfile(user: User) {
 
 export type ChannelProfile = ReturnType<typeof channelProfile> & {
   nameObservation?: string;
+  activityUpdatedAt?: number | null;
   cardDetails?: {
     email?: string;
     systemAdmin: boolean;
@@ -154,7 +167,72 @@ export function hasDeactivatedPartner(
 ) {
   if (channel.kind !== "D") return false;
   const peer = directPartnerId(channel.name, userId);
-  return Boolean(peer && profiles.get(peer)?.deleteAt);
+  const profile = peer && profiles.get(peer);
+  return Boolean(profile && isDeactivated(profile));
+}
+
+// Reads can finish out of order. A later profile update can confirm
+// reactivation. At equal times, keep the explicit deactivation.
+export type ProfileActivity = Partial<
+  Pick<ChannelProfile, "deleteAt" | "updateAt" | "activityUpdatedAt">
+>;
+export type ActivityObservation = ProfileActivity & { id: string };
+
+function profileActivityAt(person: ProfileActivity) {
+  const updated =
+    person.activityUpdatedAt === undefined
+      ? person.updateAt
+      : person.activityUpdatedAt;
+  return Math.max(updated ?? 0, person.deleteAt ?? 0);
+}
+
+export function newestActivity(
+  prior: ProfileActivity | undefined,
+  person: ProfileActivity,
+) {
+  if (!prior) return person;
+  // A partial profile has no evidence of either activation or deactivation.
+  if (typeof person.deleteAt !== "number") return prior;
+  if (typeof prior.deleteAt !== "number") return person;
+  const delta = profileActivityAt(person) - profileActivityAt(prior);
+  if (
+    delta < 0 ||
+    (delta === 0 && isDeactivated(prior) && !isDeactivated(person))
+  )
+    return prior;
+  return person;
+}
+
+// Keep the activity timestamp independent of a rename or another partial
+// profile update. Never backdate the current name or advance an older deactivation.
+function applyActivity(
+  person: ChannelProfile,
+  observed: ProfileActivity,
+): ChannelProfile {
+  if (observed === person || typeof observed.deleteAt !== "number")
+    return person;
+  return {
+    ...person,
+    deleteAt: observed.deleteAt,
+    activityUpdatedAt: profileActivityAt(observed),
+  };
+}
+
+export function newestProfile(
+  prior: ChannelProfile | undefined,
+  person: ChannelProfile,
+) {
+  if (!prior) return person;
+  const body = (prior.updateAt ?? 0) > (person.updateAt ?? 0) ? prior : person;
+  return applyActivity(body, newestActivity(prior, person));
+}
+
+export function withProfileActivity(
+  person: ChannelProfile,
+  activity: ReadonlyMap<string, ProfileActivity>,
+) {
+  const observed = activity.get(person.id);
+  return applyActivity(person, newestActivity(observed, person));
 }
 
 export function indexChannelProfiles(

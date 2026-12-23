@@ -5,7 +5,10 @@ import {
   SharedChannelsApi,
 } from "../../vendor/mattermost/index.js";
 import { readActiveProfiles } from "./active-profile-directory.ts";
-import type { ChannelProfile } from "./channel-profiles.ts";
+import type {
+  ActivityObservation,
+  ChannelProfile,
+} from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 import type { ServerPolicy } from "./workspace-preferences.ts";
 
@@ -15,6 +18,7 @@ export type RecipientQuery =
 
 export type RecipientPage = {
   profiles: ChannelProfile[];
+  activity?: ActivityObservation[];
   nextPage: number | null;
 };
 type RecipientPolicy = Pick<
@@ -92,26 +96,33 @@ export async function readConversationRecipients(
   const { dmRecipientScope, sharedChannelDMs } = (await readPolicy()) ?? {};
   signal?.throwIfAborted();
   const team = dmRecipientScope === "any" ? undefined : teamId;
-  const { headers, rows, profiles, nextPage } = await readActiveProfiles(
+  const {
+    headers,
+    remoteIds: remote,
+    activity,
+    profiles,
+    nextPage,
+  } = await readActiveProfiles(
     config,
     team,
     page === null ? { term } : { page },
     signal,
   );
+  const metadata = activity.length ? { nextPage, activity } : { nextPage };
   const remoteIds = new Set(
     profiles
-      .filter((profile, index) => profile.id !== userId && rows[index].remoteId)
+      .filter((profile) => profile.id !== userId && remote.has(profile.id))
       .map((profile) => profile.id),
   );
   if (
     !remoteIds.size ||
     (sharedChannelDMs === true && predatesRemoteDmCheck(headers))
   )
-    return { profiles, nextPage };
+    return { profiles, ...metadata };
 
   const localPage = {
     profiles: profiles.filter((profile) => !remoteIds.has(profile.id)),
-    nextPage,
+    ...metadata,
   };
   if (sharedChannelDMs !== true) return localPage;
 
@@ -140,6 +151,6 @@ export async function readConversationRecipients(
     profiles: profiles.filter(
       (profile) => !remoteIds.has(profile.id) || allowed.has(profile.id),
     ),
-    nextPage,
+    ...metadata,
   };
 }

@@ -19,6 +19,12 @@ import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type ReadPreview = { id: string; through: number; verifiedEnd?: true };
 
+// An outstanding mention offers the same action as a new reply, but
+// does not add another thread to the server's unread tab.
+export function threadReadAction(unreadReplies: number, unreadMentions = 0) {
+  return unreadReplies || unreadMentions ? "read" : "unread";
+}
+
 export function hasThreadReadPreview(
   previews: readonly ReadPreview[],
   rootId: string,

@@ -1,4 +1,9 @@
-import { type ChannelProfile, directPartnerId } from "./channel-profiles.ts";
+import {
+  type ChannelProfile,
+  conversationName,
+  directPartnerId,
+  type NameFormat,
+} from "./channel-profiles.ts";
 import { conversationRow } from "./sidebar-rows.ts";
 import type { TeamSidebar } from "./team-sidebar.ts";
 
@@ -51,7 +56,11 @@ function profileNames(person: ChannelProfile) {
   ];
 }
 
-function searchNames(channel: Channel, title: string, ctx: Context) {
+function searchNames(
+  channel: Channel,
+  title: string,
+  ctx: Pick<Context, "userId" | "profiles">,
+) {
   if (channel.kind === "D") {
     const peer = directPartnerId(channel.name, ctx.userId);
     const profile = peer ? ctx.profiles.byId.get(peer) : undefined;
@@ -122,4 +131,48 @@ export function prepareKnownConversationSearch(
     }
     return groups.flat().slice(0, resultLimit);
   };
+}
+
+// Use the same window for resolving missing peers and showing their history.
+export function conversationHistory(
+  channels: readonly Channel[],
+  search: boolean,
+) {
+  const rooms = channels
+    .filter(
+      (c) => !c.deleteAt && c.lastPostAt && (c.kind === "D" || c.kind === "G"),
+    )
+    .sort(
+      (a, b) =>
+        (b.lastPostAt ?? 0) - (a.lastPostAt ?? 0) || a.id.localeCompare(b.id),
+    );
+  return search ? rooms : rooms.slice(0, 20);
+}
+
+export function recentConversations(
+  channels: readonly Channel[],
+  profiles: Context["profiles"],
+  userId: string,
+  format: NameFormat,
+  language: "ru" | "en",
+  query: string,
+) {
+  const term = knownConversationTerm(query);
+  const rows = [];
+  for (const channel of conversationHistory(channels, Boolean(term))) {
+    const title = conversationName(channel, userId, profiles, format, language);
+    if (!title || title === channel.name) continue;
+    const id =
+      channel.kind === "D" ? directPartnerId(channel.name, userId) : null;
+    const profile = id ? profiles.byId.get(id) : undefined;
+    if (
+      term &&
+      !searchNames(channel, title, { profiles, userId }).some((name) =>
+        fold(name).includes(term),
+      )
+    )
+      continue;
+    rows.push({ channel, title, profile });
+  }
+  return rows;
 }

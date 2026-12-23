@@ -3,7 +3,12 @@ import {
   UserAutocompleteFromJSON,
   type UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { profileNames, profilePictureVersion } from "./channel-profiles.ts";
+import {
+  profileDeletionTime,
+  profileNames,
+  profilePictureVersion,
+  profileUpdateTime,
+} from "./channel-profiles.ts";
 
 import {
   type CustomUserStatusObservation,
@@ -13,6 +18,8 @@ import {
 const limit = 25;
 
 export type MentionPerson = ReturnType<typeof profileNames> & {
+  deleteAt?: number;
+  updateAt?: number;
   lastPictureUpdate?: number;
   customStatus?: CustomUserStatusObservation;
 };
@@ -23,6 +30,8 @@ function mentionPerson(user: User): MentionPerson {
   if (!/^[a-z0-9._:-]{1,64}$/u.test(person.username))
     throw new TypeError("Invalid Mattermost mention username.");
   // The picture version lets the shared avatar cache reuse a permitted image.
+  const deleteAt = profileDeletionTime(user);
+  const updateAt = profileUpdateTime(user);
   const lastPictureUpdate = profilePictureVersion(user);
   const customStatus =
     user.isBot || user.deleteAt
@@ -30,6 +39,8 @@ function mentionPerson(user: User): MentionPerson {
       : profileCustomStatus(user.props, user.updateAt);
   return {
     ...person,
+    ...(deleteAt !== null && { deleteAt }),
+    ...(deleteAt !== null && updateAt !== null && { updateAt }),
     ...(lastPictureUpdate !== null && { lastPictureUpdate }),
     ...(customStatus !== undefined && { customStatus }),
   };

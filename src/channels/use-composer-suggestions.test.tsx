@@ -11,6 +11,7 @@ import { marked } from "marked";
 import { useRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import {
@@ -18,6 +19,10 @@ import {
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
 import * as channelIcons from "./DirectoryChannelIcon.tsx";
+import {
+  ThreadMentionAuthors,
+  threadAuthors,
+} from "./thread-mention-authors.ts";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -1537,4 +1542,406 @@ test("current joined-channel metadata supersedes an older directory reply", asyn
       .getByRole("option", { name: /~design-review/ })
       .getAttribute("aria-label"),
   ).toContain("Архивный канал");
+});
+
+test("thread checks missing people once and keeps the selected user when an author moves ahead", async () => {
+  const base = source([alice, bob], []);
+  const member = vi.fn<NonNullable<Account["readThreadMemberIds"]>>();
+  let finish!: (ids: Set<string>) => void;
+  member
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(new Set([mallory.id]))
+    .mockResolvedValue(new Set());
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: member,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
+  };
+  const authors = [
+    channelProfile(mallory),
+    channelProfile(person(18, "maria")),
+    channelProfile({ ...person(19, "max"), deleteAt: 42 }),
+    channelProfile(alice),
+  ];
+  const renderThread = (name: string) => (
+    <ThreadMentionAuthors
+      value={{
+        id: name,
+        channelId: id(1),
+        people: () => new Map(authors.map((p) => [p.id, p])),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>
+  );
+  const view = render(renderThread("first"));
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await waitFor(() =>
+    expect(member).toHaveBeenCalledExactlyOnceWith(
+      id(1),
+      [mallory.id, id(18), id(19)],
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@bob",
+  );
+  await act(async () => finish(new Set([mallory.id])));
+  expect(screen.getAllByRole("option")[0].textContent).toContain("@mallory");
+  expect(screen.queryByText("@maria")).toBeNull();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@bob ");
+  typeAt(field, "@m");
+  await screen.findByText("@mallory");
+  typeAt(field, "@ma");
+  await waitFor(() =>
+    expect(base.account.readMentionPeople.mock.lastCall?.[2]).toBe("ma"),
+  );
+  expect(member).toHaveBeenCalledTimes(2);
+  view.rerender(renderThread("second"));
+  expect(screen.queryByText("@mallory")).toBeNull();
+});
+
+test.each([true, false])(
+  "refining a thread mention cannot restore a deactivated user or a non-member (delayed profiles: %s)",
+  async (delayed) => {
+    const base = source([], []);
+    const alina = person(22, "alina");
+    const read = base.account.readMentionPeople;
+    read.mockResolvedValueOnce({
+      users: [{ ...alice, deleteAt: 2 }],
+      outOfChannel: [alina],
+    });
+    const member = vi
+      .fn<NonNullable<Account["readThreadMemberIds"]>>()
+      .mockResolvedValue(new Set([alice.id, alina.id]));
+    const mentions = {
+      ...base,
+      account: {
+        ...base.account,
+        readThreadMemberIds: member,
+        readVisibleProfiles: vi
+          .fn()
+          .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+      },
+    };
+    const authors = [channelProfile(alice), channelProfile(alina)];
+    const editor = (loaded: boolean) => (
+      <ThreadMentionAuthors
+        value={{
+          id: "root",
+          channelId: id(1),
+          people: () => new Map((loaded ? authors : []).map((p) => [p.id, p])),
+        }}
+      >
+        <Editor mentions={mentions} />
+      </ThreadMentionAuthors>
+    );
+    const view = render(editor(!delayed));
+    const field = input();
+    field.focus();
+    typeAt(field, "@a");
+    await screen.findByText("@alina");
+    expect(screen.queryByText("@alice")).toBeNull();
+    typeAt(field, "@al");
+    await waitFor(() => expect(read.mock.lastCall?.[2]).toBe("al"));
+    await waitFor(() => expect(screen.queryByText("@alina")).toBeNull());
+    expect(screen.queryByText("@alice")).toBeNull();
+    if (delayed) view.rerender(editor(true));
+    await act(async () => {});
+    expect(screen.queryByText("@alice")).toBeNull();
+    expect(member).not.toHaveBeenCalled();
+  },
+);
+
+test("refining keeps in-flight membership checks and closing cancels pending IDs", async () => {
+  const maria = person(18, "maria");
+  const base = source([], []);
+  base.account.readMentionPeople
+    .mockResolvedValueOnce({ users: [], outOfChannel: [] })
+    .mockResolvedValueOnce({ users: [maria], outOfChannel: [] });
+  const member = vi.fn<NonNullable<Account["readThreadMemberIds"]>>();
+  let finish!: (ids: Set<string>) => void;
+  member.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: member,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
+  };
+  const authors = [channelProfile(mallory), channelProfile(maria)];
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () => new Map(authors.map((p) => [p.id, p])),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await waitFor(() => expect(member).toHaveBeenCalledOnce());
+  const signal = member.mock.calls[0][2];
+  typeAt(field, "@ma");
+  await screen.findByText("@maria");
+  expect(signal.aborted).toBe(false);
+  expect(member).toHaveBeenCalledOnce();
+  await act(async () => finish(new Set([mallory.id, maria.id])));
+  await screen.findByText("@mallory");
+  expect(screen.getAllByText("@maria")).toHaveLength(1);
+  typeAt(field, "");
+  typeAt(field, "@m");
+  await waitFor(() => expect(member).toHaveBeenCalledTimes(2));
+  const next = member.mock.calls[1][2];
+  typeAt(field, "");
+  expect(next.aborted).toBe(true);
+});
+
+test("thread membership cannot restore a deactivated author with a stale local profile", async () => {
+  const base = source([], []);
+  const readVisibleProfiles = vi
+    .fn()
+    .mockResolvedValue([{ ...channelProfile(mallory), deleteAt: 28 }]);
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: vi.fn().mockResolvedValue(new Set([mallory.id])),
+      readVisibleProfiles,
+    },
+  };
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () =>
+          new Map([[mallory.id, channelProfile({ ...mallory, deleteAt: 0 })]]),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@ma");
+  await waitFor(() =>
+    expect(mentions.account.readThreadMemberIds).toHaveBeenCalledOnce(),
+  );
+  expect(screen.queryByText("@mallory")).toBeNull();
+  expect(readVisibleProfiles).toHaveBeenCalledExactlyOnceWith(
+    { ids: [mallory.id], usernames: [] },
+    expect.any(AbortSignal),
+  );
+});
+test("membership denial removes earlier fallback rows and cancels other batches", async () => {
+  const base = source([alice], []);
+  const lookup = vi.fn<NonNullable<Account["readThreadMemberIds"]>>();
+  let finish!: (ids: Set<string>) => void;
+  lookup
+    .mockResolvedValueOnce(new Set([mallory.id]))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: lookup,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
+  };
+  const editor = (count: number) => (
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () =>
+          new Map(
+            [mallory, bob, person(24, "carol"), person(25, "dana")]
+              .slice(0, count)
+              .map((p) => [p.id, channelProfile(p)]),
+          ),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>
+  );
+  const view = render(editor(1));
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByText("@mallory");
+  view.rerender(editor(2));
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+  view.rerender(editor(3));
+  await waitFor(() => expect(screen.queryByText("@mallory")).toBeNull());
+  expect(lookup.mock.calls[1][2].aborted).toBe(true);
+  await act(async () => finish(new Set([bob.id])));
+  view.rerender(editor(4));
+  expect(lookup).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText("@bob")).toBeNull();
+  expect(screen.getByText("@alice")).toBeTruthy();
+});
+
+test("thread ranks authors without cached profiles and checks missing authors by ID", async () => {
+  const zoe = person(22, "zoe");
+  const base = source([alice, zoe], []);
+  const member = vi.fn().mockResolvedValue(new Set([mallory.id]));
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: member,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
+  };
+  const posts = [zoe.id, mallory.id, zoe.id, id(9)].map((userId) => ({
+    userId,
+  }));
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "thread",
+        channelId: id(1),
+        people: () => threadAuthors(posts, id(9), () => undefined),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByText("@mallory");
+  expect(member).toHaveBeenCalledExactlyOnceWith(
+    id(1),
+    [mallory.id],
+    expect.any(AbortSignal),
+  );
+  const options = screen.getAllByRole("option");
+  expect(options[0].textContent).toContain("@zoe");
+  expect(options[1].textContent).toContain("@mallory");
+  expect(options[2].textContent).toContain("@alice");
+});
+
+test.each([27, 28, 40])(
+  "omitted author activity must be confirmed after deactivation, profile time %i",
+  async (updateAt) => {
+    const base = source([alice], []);
+    const history = channelProfile({ ...mallory, deleteAt: 28 });
+    const current = channelProfile({ ...mallory, deleteAt: 0, updateAt });
+    const member = vi.fn().mockResolvedValue(new Set([mallory.id]));
+    const read = vi.fn().mockResolvedValue([current]);
+    const mentions = {
+      ...base,
+      account: {
+        ...base.account,
+        readThreadMemberIds: member,
+        readVisibleProfiles: read,
+      },
+    };
+    render(
+      <ThreadMentionAuthors
+        value={{
+          id: "root",
+          channelId: id(1),
+          people: () => new Map([[mallory.id, history]]),
+        }}
+      >
+        <Editor mentions={mentions} />
+      </ThreadMentionAuthors>,
+    );
+    const field = input();
+    field.focus();
+    typeAt(field, "@");
+    await screen.findByText("@alice");
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect(member).toHaveBeenCalledOnce();
+    if (updateAt > 28)
+      expect(screen.getAllByRole("option")[0].textContent).toContain(
+        "@mallory",
+      );
+    else expect(screen.queryByText("@mallory")).toBeNull();
+  },
+);
+
+test("partial autocomplete cannot reverse a confirmed deactivation before a newer explicit reactivation", async () => {
+  const base = source([], []);
+  base.account.readMentionPeople
+    .mockResolvedValueOnce({ users: [], outOfChannel: [] })
+    .mockResolvedValueOnce({ users: [mallory], outOfChannel: [] })
+    .mockResolvedValueOnce({
+      users: [{ ...mallory, deleteAt: 0, updateAt: 40 }],
+      outOfChannel: [],
+    });
+  const read = vi
+    .fn()
+    .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 28 })]);
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: vi.fn().mockResolvedValue(new Set([mallory.id])),
+      readVisibleProfiles: read,
+    },
+  };
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () => new Map([[mallory.id, undefined]]),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@m");
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  typeAt(field, "@ma");
+  await waitFor(() =>
+    expect(base.account.readMentionPeople.mock.lastCall?.[2]).toBe("ma"),
+  );
+  expect(screen.queryByText("@mallory")).toBeNull();
+  typeAt(field, "@mal");
+  await screen.findByText("@mallory");
 });

@@ -28,7 +28,11 @@ import {
   type ThreadReadCommands,
 } from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
-import { hasThreadReadPreview, type ThreadInboxPlace } from "./thread-inbox.ts";
+import {
+  hasThreadReadPreview,
+  type ThreadInboxPlace,
+  threadReadAction,
+} from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
 import type {
@@ -849,7 +853,7 @@ export function ThreadInboxPane({
                   {post && readCommands && (
                     <ThreadActions
                       placement="list"
-                      action={unreadReplies > 0 ? "read" : "unread"}
+                      action={threadReadAction(unreadReplies, unreadMentions)}
                       commands={readCommands}
                       compact={compact}
                       model={model}

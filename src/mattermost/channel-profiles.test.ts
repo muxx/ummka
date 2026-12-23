@@ -5,6 +5,7 @@ import {
   conversationName,
   directPartnerId,
   indexChannelProfiles,
+  newestProfile,
   teammateName,
   teammateNameFormat,
 } from "./channel-profiles.ts";
@@ -212,4 +213,27 @@ test("keeps the server group label until every username resolves and respects kn
   expect(conversationName(gm, me, known, "username", "ru", new Set([me]))).toBe(
     "",
   );
+});
+
+test("name and activity updates keep separate timestamps regardless of read order", () => {
+  const inactive = { ...anna, deleteAt: 42, updateAt: 42 };
+  const rename = { ...anna, username: "newname", updateAt: 60 };
+  const reactivated = { ...anna, updateAt: 50, deleteAt: 0 };
+  for (const merged of [
+    newestProfile(inactive, rename),
+    newestProfile(rename, inactive),
+  ]) {
+    expect(merged).toMatchObject({
+      username: "newname",
+      updateAt: 60,
+      deleteAt: 42,
+      activityUpdatedAt: 42,
+    });
+    expect(newestProfile(merged, reactivated)).toMatchObject({
+      username: "newname",
+      updateAt: 60,
+      deleteAt: 0,
+      activityUpdatedAt: 50,
+    });
+  }
 });
