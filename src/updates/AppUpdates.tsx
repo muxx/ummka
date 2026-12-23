@@ -1050,6 +1050,7 @@ function UpdateProvider({
   // Pending work and retries belong to the same command, even when its label changes.
   function command() {
     if (restartVersion) return "restart";
+    if (confirming) return "confirm";
     if (!deb) return "check";
     return apt || downloaded.current ? "install" : "download";
   }

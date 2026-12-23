@@ -936,3 +936,29 @@ test("Check now can get a fresh offer after an unconfirmed install rolls back", 
     deb: fresh.deb,
   });
 });
+
+test("holding Space on confirmation Retry cannot start a new offer check", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "check_app_update") return null;
+    if (calls(cmd).length === 1) return aptOffer;
+    throw "offline";
+  });
+  mount();
+  await click("Обновить");
+  const retry = await screen.findByRole("button", { name: "Повторить" });
+  retry.focus();
+  fireEvent.keyDown(retry, { key: " " });
+  const tomorrow = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    await act(async () => {
+      fireEvent(document, new Event("visibilitychange"));
+    });
+  } finally {
+    tomorrow.mockRestore();
+  }
+  expect(retry.isConnected).toBe(false);
+  fireEvent.keyUp(document.activeElement ?? document.body, { key: " " });
+  expect(calls("check_app_update")).toHaveLength(2);
+  await click("Повторить");
+  await waitFor(() => expect(calls("check_app_update")).toHaveLength(3));
+});
