@@ -907,7 +907,8 @@ function UpdateProvider({
         if (debMode || refusal) {
           // A failed check cannot vouch for a previous source, even offline.
           retireOffer(
-            github && refusal === "deb-index-unavailable"
+            github &&
+              (refusal === "deb-index-unavailable" || refusal === "deb-network")
               ? "failedCheck"
               : (refusal ?? "failedCheck"),
           );

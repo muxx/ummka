@@ -1600,3 +1600,30 @@ test("if APT recovers during GitHub lookup, the user confirms a new APT offer", 
   expect(calls("install_app_update")).toHaveLength(0);
   expect(screen.queryByText(/GitHub/)).toBeNull();
 });
+
+test.each([true, false])(
+  "losing the GitHub lookup connection retries APT (settings=%s)",
+  async (settings) => {
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd !== "check_app_update") return null;
+      if (args) throw "deb-network";
+      if (calls(cmd).length === 1) throw "deb-index-unavailable";
+      return aptOffer;
+    });
+    const ru = !settings;
+    render(updateSurfaces(ru ? "ru" : "en", settings));
+    await click(ru ? "Проверить на GitHub" : "Check GitHub");
+    await screen.findByText(
+      ru ? "Не удалось проверить обновления" : "Couldn’t check for updates",
+    );
+    await click(ru ? "Повторить" : "Retry");
+    await screen.findByText(ru ? "Обновить" : "Update");
+    expect(calls("check_app_update").map(([, args]) => args)).toEqual([
+      undefined,
+      { github: true },
+      undefined,
+    ]);
+    expect(calls("download_app_update")).toHaveLength(0);
+    expect(calls("install_app_update")).toHaveLength(0);
+  },
+);

@@ -211,7 +211,7 @@ pub struct Client {
     fallback: Option<Fallback>,
     // A later outage must not turn a rejected package into a GitHub offer.
     trust_error: Option<&'static str>,
-    // Keep the first digest even when a failed check invalidates the button.
+    // Only the signed APT index can pin a digest for the session.
     pinned: BTreeMap<String, String>,
 }
 
@@ -317,18 +317,26 @@ impl Client {
         let result = result?;
         let stamp = stamp.ok_or("deb-changed")?;
         let Some(package) = result else {
+            if !github {
+                self.trust_error = None;
+            }
             return Ok(Check::Apt(None));
         };
         let version = package.version.clone();
-        let digest = self
+        if self
             .pinned
-            .entry(version.clone())
-            .or_insert_with(|| package.sha256.clone());
-        if *digest != package.sha256 {
+            .get(&version)
+            .is_some_and(|digest| *digest != package.sha256)
+        {
             self.trust_error = Some(INVALID_PACKAGE);
             return Err(INVALID_PACKAGE);
         }
-        self.trust_error = None;
+        if !github {
+            self.pinned
+                .entry(version.clone())
+                .or_insert_with(|| package.sha256.clone());
+            self.trust_error = None;
+        }
         // Preserve the button across identical automatic checks. A different
         // setup must require a new action even for the same package.
         let id = match previous {
@@ -1139,6 +1147,64 @@ mod tests {
     }
 
     #[test]
+    fn a_successful_apt_check_without_an_update_clears_the_previous_error() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let offline = || Err("deb-index-unavailable");
+            assert_eq!(
+                client.check_with(files, || Err(INVALID_SIGNATURE)),
+                Err(INVALID_SIGNATURE)
+            );
+            assert_eq!(client.check_with(files, offline), Err(INVALID_SIGNATURE));
+            assert_eq!(client.check_with(files, || Ok(None)), Ok(Check::Apt(None)));
+            assert_eq!(
+                client.check_with(files, offline),
+                Err("deb-index-unavailable")
+            );
+            assert_eq!(
+                client.query_with(true, files, || Ok(None)),
+                Ok(Check::Apt(None))
+            );
+        });
+    }
+
+    #[test]
+    fn github_metadata_cannot_pin_the_digest_after_apt_recovers() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let github = Offer {
+                sha256: "b".repeat(64),
+                ..offer()
+            };
+            assert_eq!(
+                client.check_with(files, || Err("deb-index-unavailable")),
+                Err("deb-index-unavailable")
+            );
+            let Check::Apt(Some(temporary)) = client
+                .query_with(true, files, || Ok(Some(github.clone())))
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert!(
+                matches!(&client.pending, Some(Pending::Apt {package,..}) if package == &github)
+            );
+            let signed = select(&mut client, files);
+            assert_ne!(temporary, signed);
+            assert_eq!(
+                client.apply_with(true, &temporary, files, previous, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            client
+                .install_with(&signed, files, previous, |package, _| {
+                    assert_eq!(package, &offer());
+                    Ok(())
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
     fn github_lookup_requires_an_unchanged_offline_setup_and_the_same_digest() {
         with_setup(|files| {
             let mut client = Client::default();
@@ -1153,7 +1219,10 @@ mod tests {
                 client.check_with(files, offline),
                 Err("deb-index-unavailable")
             );
-            std::fs::write(files[0], "new").unwrap();
+            // Replace the inode even if both changes share a filesystem clock tick.
+            let replacement = std::path::Path::new(files[0]).with_extension("new");
+            std::fs::write(&replacement, "new").unwrap();
+            std::fs::rename(replacement, files[0]).unwrap();
             assert_eq!(
                 client.query_with(true, files, || panic!()),
                 Err("deb-changed")
