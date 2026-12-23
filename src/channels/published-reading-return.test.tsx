@@ -1623,14 +1623,19 @@ test.each(["saved start", "remote start", "latest", "return"])(
     const hidden = scenario.endsWith("start");
     const old = account.readThreadWindow.getMockImplementation();
     const held = deferred();
-    let pending: AbortSignal | undefined;
+    const canceled = vi.fn();
+    const started = deferred();
+    function hold(signal?: AbortSignal) {
+      signal?.addEventListener("abort", canceled, { once: true });
+      started.resolve();
+      return held.promise;
+    }
     let startReads = 0;
     const cursor = { id: earlier.id, createAt: earlier.createAt };
     account.readThreadWindow.mockImplementation(async (query, options) => {
       if (query.position.kind === "around") {
         if (query.position.postId === source.id) {
-          pending = options?.signal;
-          await held.promise;
+          await hold(options?.signal);
           return {
             kind: "ready",
             root,
@@ -1674,8 +1679,7 @@ test.each(["saved start", "remote start", "latest", "return"])(
     if (scenario === "latest") {
       const read = account.readThreadPage.getMockImplementation();
       account.readThreadPage.mockImplementationOnce(async (query, signal) => {
-        pending = signal;
-        await held.promise;
+        await hold(signal);
         if (!read) throw Error("Missing page fixture");
         return read(query, signal);
       });
@@ -1683,7 +1687,7 @@ test.each(["saved start", "remote start", "latest", "return"])(
         await screen.findByRole("button", { name: "Jump to latest reply" }),
       );
     } else if (scenario === "return") fireEvent.click(await readingBack());
-    if (!hidden) await waitFor(() => expect(pending).toBeDefined());
+    if (!hidden) await started.promise;
     fireEvent.click(toRoot);
     await waitFor(() =>
       expect(document.activeElement?.getAttribute("data-post-id")).toBe(
@@ -1692,8 +1696,11 @@ test.each(["saved start", "remote start", "latest", "return"])(
     );
     await waitForPublishedReceipt(root.id);
     if (!hidden) {
+      expect(canceled).toHaveBeenCalledTimes(1);
       await act(async () => held.resolve());
-      expect(pending?.aborted).toBe(true);
+      expect(document.activeElement?.getAttribute("data-post-id")).toBe(
+        root.id,
+      );
       expect(toRoot.isConnected).toBe(true);
     } else {
       const remote = scenario === "remote start";
