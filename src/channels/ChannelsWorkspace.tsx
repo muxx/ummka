@@ -133,6 +133,7 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { captureInboxLink } from "./inbox-link.ts";
 import { latestReactionTarget } from "./latest-reaction-target.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { signedChannelPage, unreadViewportPosition } from "./live-unread.ts";
@@ -2571,7 +2572,7 @@ export function ChannelsWorkspace({
     setPage,
   ]);
   function closeInboxThread() {
-    publishedReading?.interrupt();
+    publishedReading?.clear();
     position?.readingReturn?.thread?.close();
     setClosedRequest(position?.request.requestId ?? null);
     inbox.closeThread();
@@ -3772,13 +3773,17 @@ export function ChannelsWorkspace({
                   : undefined,
             })
           : null;
-        publishedLinks.open(
-          href,
-          anchor,
-          origin
-            ? publishedReading.capture(origin, { serverUrl, userId })
-            : undefined,
-        );
+        const reading = origin
+          ? publishedReading.capture(origin, { serverUrl, userId })
+          : undefined;
+        if (reading && origin?.inbox && origin.rootId)
+          reading.inbox = captureInboxLink(
+            eventThread,
+            origin,
+            team.name,
+            anchor,
+          );
+        publishedLinks.open(href, anchor, reading);
       },
     };
   }, [
@@ -3787,6 +3792,7 @@ export function ChannelsWorkspace({
     chosen,
     team.id,
     threadRootId,
+    team.name,
     panePost?.channelId,
     selection,
     roomTitle,
@@ -5238,18 +5244,23 @@ export function ChannelsWorkspace({
               online={online}
               visible={inbox.visible}
               model={inbox.model}
-              onNavigate={cancelCollectionOpen}
+              onNavigate={() => {
+                cancelCollectionOpen();
+                publishedReading?.interrupt();
+              }}
               state={inbox.state}
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}
               threadOpen={Boolean(inbox.selection)}
-              choose={(row, offset, onOpen) =>
-                inbox.choose(
+              choose={(row, offset, onOpen) => {
+                if (selection && selection.id !== row.id)
+                  publishedReading?.clear();
+                return inbox.choose(
                   row,
                   compact && !inbox.selectedId ? undefined : offset,
                   onOpen,
-                )
-              }
+                );
+              }}
               place={inbox.returnPlace}
               finishListReturn={inbox.finishListReturn}
               didRestoreViewport={inbox.didRestoreViewport}

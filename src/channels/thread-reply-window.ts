@@ -79,9 +79,9 @@ type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
 > & {
-  readLatestThreadWindow?: ReturnType<
+  readJumpWindow?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
-  >["readLatestThreadWindow"];
+  >["readJumpWindow"];
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
@@ -1581,11 +1581,24 @@ export function openThreadReplyWindow(
 
   // A jump replaces the displayed slice only once its destination is ready.
   // A row outside the current slice does not imply a gap in saved history.
-  async function jumpToLatest(
+  async function jump(
     attempt: AbortSignal,
-    online: boolean,
-    readMembershipAt?: () => number | undefined,
+    destination:
+      | { target: LocalPost }
+      | { online: boolean; readMembershipAt?: () => number | undefined },
   ) {
+    const target = "target" in destination ? destination.target : undefined;
+    const readMembershipAt =
+      "readMembershipAt" in destination
+        ? destination.readMembershipAt
+        : undefined;
+    if (
+      target &&
+      (target.channelId !== channelId ||
+        target.rootId !== rootId ||
+        !canShow(target))
+    )
+      return false;
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1593,9 +1606,9 @@ export function openThreadReplyWindow(
       let seed: StoredThreadSeed;
       let membershipAt: number | undefined;
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
-      if (!online) {
+      if ("target" in destination || !destination.online) {
         const revision = accessRevision;
-        const local = await account.readLatestThreadWindow?.(scope, signal);
+        const local = await account.readJumpWindow?.(scope, signal, target);
         signal.throwIfAborted();
         if (revision !== accessRevision) return false;
         if (local?.kind === "unavailable") {
@@ -1608,10 +1621,28 @@ export function openThreadReplyWindow(
         const current = state.replies.at(-1);
         const latest =
           local?.kind === "ready" ? local.seed.replies.at(-1) : undefined;
-        if (current && (!latest || compareReplies(latest, current) <= 0))
+        if (
+          !target &&
+          current &&
+          (!latest || compareReplies(latest, current) <= 0)
+        )
           return true;
         if (local?.kind !== "ready") return false;
         seed = local.seed;
+        if (target) {
+          if (seed.root.id !== rootId || seed.root.channelId !== channelId)
+            return false;
+          if (
+            !seed.replies.some(
+              (row) =>
+                row.id === target.id &&
+                row.channelId === channelId &&
+                row.rootId === rootId &&
+                canShow(row),
+            )
+          )
+            return false;
+        }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
         if (revision !== accessRevision) return false;
@@ -2033,8 +2064,13 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
-    jumpToLatest: (...args: Parameters<typeof jumpToLatest>) =>
-      trackRead(jumpToLatest(...args)),
+    jumpToLatest: (
+      attempt: AbortSignal,
+      online: boolean,
+      readMembershipAt?: () => number | undefined,
+    ) => trackRead(jump(attempt, { online, readMembershipAt })),
+    jumpToReply: (target: LocalPost, attempt: AbortSignal) =>
+      trackRead(jump(attempt, { target })),
     verifyEnd() {
       if (
         requests.down ||

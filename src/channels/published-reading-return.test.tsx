@@ -2,6 +2,7 @@ import {
   acks,
   base,
   boot,
+  deferred,
   enqueue,
   foreign,
   href,
@@ -1262,3 +1263,216 @@ test.each([
     expect(available.commit()).toBe(true);
   },
 );
+
+async function openLinkedDiscussion(loaded = true) {
+  const { account } = boot();
+  const source = {
+    ...reply,
+    id: "v".repeat(26),
+    createAt: 450,
+    updateAt: 450,
+    message: `[Earlier](${href(reply.id)}) [Self](${href("v".repeat(26))})`,
+  };
+  const earlier = { ...reply, message: `[Root](${href(root.id)})` };
+  const rows = [earlier, source];
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      {
+        id: root.id,
+        post: root,
+        participantIds: [],
+        replyCount: 2,
+        lastReplyAt: 450,
+        lastViewedAt: 450,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        isUrgent: false,
+      },
+    ],
+    nextBefore: null,
+  });
+  account.readThreadPage.mockResolvedValue({
+    kind: "page",
+    root: {
+      ...root,
+      rootId: "",
+      messageSource: undefined,
+      deleteAt: 0,
+      isFollowing: true,
+    },
+    replies: (loaded ? rows : [source]).map((row) => ({
+      ...row,
+      messageSource: undefined,
+      deleteAt: 0,
+    })),
+    next: null,
+  });
+  account.readPostAnchor.mockImplementation(async (postId) => {
+    const post = rows.find((row) => row.id === postId) ?? root;
+    return { postId, channelId: design, rootId: post.rootId, post };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Published root/ });
+  fireEvent.click(row);
+  const link = await screen.findByRole("link", { name: "Earlier" });
+  const field = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(field, { target: { value: "A draft" } });
+  account.readPostAnchor.mockClear();
+  return { account, field, link, row, earlier, source };
+}
+test("links to a reply and root keep the selected discussion and its editor mounted", async () => {
+  const { account, field, link, row } = await openLinkedDiscussion();
+  const reads = account.readThreadPage.mock.calls.length;
+  fireEvent.click(link);
+  await waitForPublishedReceipt(reply.id);
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(row.closest("[hidden]")).toBeNull();
+  expect(document.activeElement?.closest(".thread-feed")).toBe(
+    link.closest(".thread-feed"),
+  );
+  expect(document.activeElement?.hasAttribute("data-post-arrival")).toBe(true);
+  await readingBack();
+  fireEvent.click(screen.getByRole("link", { name: "Root" }));
+  await waitForPublishedReceipt(root.id);
+  expect(account.readThreadPage.mock.calls.length).toBe(reads);
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox", { name: "Reply in thread…" })).toBe(field);
+  expect((field as HTMLTextAreaElement).value).toBe("A draft");
+  fireEvent.click(await readingBack());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Root" }),
+    ),
+  );
+  fireEvent.click(await readingBack());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Earlier" }),
+    ),
+  );
+});
+
+test("a link to its own post highlights it without a return step", async () => {
+  const { link } = await openLinkedDiscussion();
+  const self = screen.getByRole("link", { name: "Self" });
+  fireEvent.click(self);
+  await waitFor(() =>
+    expect(link.closest("article")?.hasAttribute("data-post-arrival")).toBe(
+      true,
+    ),
+  );
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+});
+
+test.each([false, true])(
+  "a link to an older reply keeps the source visible until its saved window is ready (superseded %s)",
+  async (superseded) => {
+    const { account, field, link, earlier, source } =
+      await openLinkedDiscussion(false);
+    const old = account.readThreadWindow.getMockImplementation();
+    const { promise, resolve } = deferred();
+    let waiting = false;
+    account.readThreadWindow.mockImplementation(async (query, options) => {
+      if (
+        query.position.kind === "around" &&
+        query.position.postId === earlier.id
+      ) {
+        waiting = true;
+        await promise;
+        return {
+          kind: "ready",
+          root,
+          replies: [earlier, source],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      }
+      if (!old) throw Error("Missing history fixture");
+      return old(query, options);
+    });
+    const count = account.readThreadPage.mock.calls.length;
+    fireEvent.click(link);
+    await waitFor(() => expect(waiting).toBe(true));
+    expect(link.isConnected).toBe(true);
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+    expect(screen.queryByRole("link", { name: "Root" })).toBeNull();
+    if (superseded) {
+      fireEvent.click(screen.getByRole("link", { name: "Self" }));
+      await waitFor(() =>
+        expect(link.closest("article")?.hasAttribute("data-post-arrival")).toBe(
+          true,
+        ),
+      );
+      await act(async () => resolve());
+      expect(screen.queryByRole("link", { name: "Root" })).toBeNull();
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
+    } else {
+      resolve();
+      await waitForPublishedReceipt(earlier.id);
+    }
+    expect(account.readThreadPage.mock.calls.length).toBe(count);
+    expect(screen.getByRole("textbox", { name: "Reply in thread…" })).toBe(
+      field,
+    );
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
+test("the return bar keeps the linked reply centered at 125% until manual scrolling", async () => {
+  const sizes = new Map<Element, ResizeObserverCallback[]>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(node: Element) {
+        sizes.set(node, [...(sizes.get(node) ?? []), this.callback]);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const { link } = await openLinkedDiscussion();
+  const pane = link.closest<HTMLElement>(".thread-feed");
+  const frame = pane?.closest(".timeline-frame");
+  const target = screen.getByRole("link", { name: "Root" }).closest("article");
+  if (!pane || !target || !frame) throw Error("Missing mounted thread");
+  const scale = 1.25;
+  for (const day of pane.querySelectorAll(".timeline-day"))
+    day.getBoundingClientRect = () => new DOMRect(0, 0, 400, 24);
+  let height = 360;
+  Object.defineProperties(pane, {
+    clientHeight: { get: () => height },
+    scrollHeight: { value: 1000 },
+    currentCSSZoom: { value: scale },
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, height * scale);
+  target.getBoundingClientRect = () =>
+    new DOMRect(0, (600 - pane.scrollTop) * scale, 400, 40 * scale);
+  const resize = (h: number) => {
+    height = h;
+    act(() => {
+      for (const observer of sizes.get(frame) ?? [])
+        observer(
+          [
+            {
+              target: frame,
+              contentRect: new DOMRect(0, 0, 320, height),
+            } as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+    });
+  };
+  fireEvent.click(link);
+  await waitForPublishedReceipt(reply.id);
+  expect(pane.scrollTop).toBeCloseTo(440);
+  resize(320);
+  expect(pane.scrollTop).toBeCloseTo(460);
+  fireEvent.wheel(pane, { deltaY: -40 });
+  pane.scrollTop = 420;
+  fireEvent.scroll(pane);
+  resize(300);
+  expect(pane.scrollTop).toBeCloseTo(420);
+});

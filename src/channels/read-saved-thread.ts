@@ -339,20 +339,39 @@ export function threadHistoryAccount(
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     prepareOpeningPosts: connection.prepareOpeningPosts,
-    async readLatestThreadWindow(
+    async readJumpWindow(
       address: Omit<ThreadAddress, "teamId">,
       signal: AbortSignal,
+      target?: LocalPost,
     ) {
       const scope = { ...address, teamId };
-      const snapshot = await connection.readThreadWindow(
-        {
-          ...scope,
-          position: { kind: "latest", includeOpen: true },
-          limit: localThreadWindowLimit,
-        },
-        { signal },
-      );
+      const read = (position: ThreadWindowQuery["position"]) =>
+        connection.readThreadWindow(
+          { ...scope, position, limit: localThreadWindowLimit },
+          { signal },
+        );
+      const position: ThreadWindowQuery["position"] = target
+        ? { kind: "around", postId: target.id }
+        : { kind: "latest", includeOpen: true };
+      let snapshot = await read(position);
       signal.throwIfAborted();
+      if (target && snapshot.kind === "missing") {
+        // A signed post alone does not establish a continuous interval.
+        const cursor = { id: target.id, createAt: target.createAt };
+        const pages = await Promise.all(
+          (["up", "down"] as const).map((direction) =>
+            connection.readThreadPage(
+              { ...address, direction, cursor },
+              signal,
+            ),
+          ),
+        );
+        signal.throwIfAborted();
+        if (pages.some((page) => page.kind !== "page"))
+          return { kind: "unavailable" as const, reason: "reply" as const };
+        snapshot = await read(position);
+        signal.throwIfAborted();
+      }
       if (snapshot.kind !== "ready") return snapshot;
       const prepared = await prepareThreadWindow(
         connection,

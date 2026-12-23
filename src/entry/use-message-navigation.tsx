@@ -735,6 +735,21 @@ export function useMessageNavigation(
         reportDestination("unavailable");
         return;
       }
+      const link = system?.request.inboxLink;
+      if (
+        link &&
+        system &&
+        target.kind === "ready" &&
+        target.post.id === system.request.target.postId &&
+        team.id === system.request.publishedFromTeam &&
+        team.id === sourceDirectory.selectedTeam &&
+        target.channelId === link.channelId &&
+        (target.post.rootId ?? target.post.id) === link.rootId
+      ) {
+        setModal(null);
+        await link.open(system.request, target.post);
+        return;
+      }
       const acceptedSource = source;
       const destination: Position = {
         request: {

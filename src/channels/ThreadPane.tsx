@@ -215,6 +215,7 @@ const copy = {
 type Reader = ReturnType<typeof openThreadReplyWindow>;
 type LocalOpening = Awaited<ReturnType<typeof readSavedThread>>;
 export type OpenThreadSession = {
+  showLink?: (id: string) => void;
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
 };
@@ -336,11 +337,15 @@ export function ThreadPane(props: Props) {
   const focus = useRef<ThreadReadingPlace["focus"]>(undefined);
   const [session, setSession] = useState<{
     reader: Reader;
+    inboxLink?: { id: string };
     following?: Following;
     restoredRoot?: LocalPost;
     waitingForContext?: boolean;
     retained?: ThreadVisitPlace;
   } | null>(null);
+  const showLink = useCallback((id: string) => {
+    setSession((current) => current && { ...current, inboxLink: { id } });
+  }, []);
   const rootId = post.rootId ?? post.id;
   const read = useThreadPaneRead(
     props.reading?.account,
@@ -626,7 +631,7 @@ export function ThreadPane(props: Props) {
       }
     }
     if (opening.readContext) void prepareContext(reader, opening.readContext);
-    eventReader.current = { reader, following };
+    eventReader.current = { reader, following, showLink };
     const apply: HistoryListener = (
       _source,
       changes,
@@ -671,7 +676,7 @@ export function ThreadPane(props: Props) {
           restored,
         );
         following = follow(reader);
-        eventReader.current = { reader, following };
+        eventReader.current = { reader, following, showLink };
         setSession({
           reader,
           following,
@@ -734,6 +739,7 @@ export function ThreadPane(props: Props) {
     teamId,
     eventReader,
     registerWindow,
+    showLink,
     park,
     historyByChannel,
   ]);
@@ -883,6 +889,7 @@ function ThreadContent({
   userId,
   post,
   arrivalRequest,
+  inboxLink,
   returningToLink,
   preparedRoot,
   online,
@@ -915,6 +922,7 @@ function ThreadContent({
   focusRef,
   composerRef,
 }: Props & {
+  inboxLink?: { id: string };
   checkingOpeningMark: boolean;
   waitingForMark: boolean;
   openingBoundary?: number;
@@ -1862,8 +1870,11 @@ function ThreadContent({
           }
           timeZone={time.timeZone}
           dialogOrigin={dialogOrigin}
-          focusedId={post.rootId && !returningToLink ? post.id : undefined}
-          arrivalRequest={arrivalRequest}
+          focusedId={
+            inboxLink?.id ??
+            (post.rootId && !returningToLink ? post.id : undefined)
+          }
+          arrivalRequest={inboxLink ?? arrivalRequest}
           firstUnread={firstUnread}
           placeOpeningAtEnd={
             openingBoundary === undefined &&
@@ -2351,7 +2362,7 @@ type FeedProps = {
   state: WindowState;
   focusedId?: string;
   dialogOrigin?: HTMLElement;
-  arrivalRequest?: number;
+  arrivalRequest?: number | { id: string };
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
   newOpeningUnread: boolean;
@@ -2509,7 +2520,26 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       pane.style.height = `${size.height}px`;
     }
     if (!pane.clientHeight || !isReadingVisible(pane)) return;
-    if (place)
+    // A first jump adds the return bar above the already mounted feed.
+    // Keep the focused target centered when the frame changes height.
+    const target =
+      size &&
+      typeof this.props.arrivalRequest === "object" &&
+      this.openingLink &&
+      this.postRow(pane, this.openingLink);
+    if (
+      target &&
+      target === pane.ownerDocument.activeElement &&
+      !this.centering.pending
+    ) {
+      this.lastCorrection = undefined;
+      positionTimelineTarget(
+        pane,
+        target,
+        "center",
+        threadReplyEntranceY(target),
+      );
+    } else if (place)
       this.restorePlace(
         pane,
         place,
@@ -2544,7 +2574,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
   private readonly centering = new PostCentering();
   private clearArrival?: () => void;
-  private lastArrival?: number;
+  private lastArrival?: FeedProps["arrivalRequest"];
   private lastCorrection?: TimelineScrollCorrection;
 
   private positionOpeningReply = true;
@@ -2682,7 +2712,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
 
   private placeOpeningEnd() {
     const pane = this.pane.current;
-    if (!pane || !this.positionOpeningReply || this.props.retainedPlace) return;
+    if (
+      !pane ||
+      !this.positionOpeningReply ||
+      this.props.retainedPlace ||
+      this.props.focusedId
+    )
+      return;
     // The older half may arrive first. Keep its newest rows in view without
     // committing the unread divider or a receipt until the forward page arrives.
     const { openingPreview, state } = this.props;

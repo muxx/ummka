@@ -374,7 +374,18 @@ export function capturePublishedReadingOrigin(
 }
 
 type Account = Parameters<typeof inspectPostTarget>[0];
+export type InboxLink = {
+  teamName: string;
+  rootId: string;
+  channelId: string;
+  open: (
+    request: import("../entry/use-system-permalink.tsx").SystemPostRequest,
+    post?: LocalPost,
+  ) => Promise<boolean>;
+};
+
 export type PublishedReadingProposal = {
+  inbox?: InboxLink;
   serverUrl: string;
   userId: string;
   sourceTeam: string;

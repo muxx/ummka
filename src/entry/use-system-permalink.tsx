@@ -75,6 +75,7 @@ export type SystemPostRequest = {
   readonly pushSnapshot?: string;
   published?: true;
   publishedFromTeam?: string;
+  inboxLink?: PublishedReadingProposal["inbox"];
   signal: AbortSignal;
   matchesUser: (userId: string) => boolean;
   readonly conversationScope: ConversationLinkScope;
@@ -614,6 +615,7 @@ export function useSystemPermalink(
           pushSnapshot: recipient?.pushSnapshot,
           ...(gate.source && { published: true }),
           publishedFromTeam: sameAccount?.sourceTeam,
+          inboxLink: sameAccount?.inbox,
           signal,
           matchesUser: (id) => {
             userId ??= id;
