@@ -1209,6 +1209,7 @@ test("late lock results cannot replace an external upgrade", async () => {
   });
   mount();
   await click("Обновить");
+  await waitFor(() => expect(calls("deb_installer_busy")).toHaveLength(1));
   await screen.findByText(/Другая программа/);
   installed = true;
   fireEvent.focus(window);
@@ -1319,6 +1320,7 @@ test.each([true, false])(
     mount(undefined, settings);
     await click("Обновить");
     const retry = await screen.findByRole("button", { name: "Повторить" });
+    await waitFor(() => expect(calls("deb_installer_busy")).toHaveLength(1));
     retry.focus();
     fireEvent.pointerDown(retry);
     await act(async () => release(false));
