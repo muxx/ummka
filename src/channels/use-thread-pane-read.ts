@@ -41,11 +41,7 @@ type Membership = NonNullable<ReturnType<ThreadInboxModel["latestMembership"]>>;
 // when the pane reopened. Keep the opening boundary for navigation.
 function pendingThreadEnd(opening: Mark, current: Membership) {
   if (hasEndMention(current))
-    return {
-      at: current.lastViewedAt,
-      kind: "mention",
-      readAt: current.lastViewedAt + 1,
-    } as const;
+    return { at: current.lastViewedAt, kind: "mention" } as const;
   // A changed timestamp can be a manual unread on another device, even
   // when the newly marked reply is later than the old end.
   if (opening.unreadReplies || current.lastViewedAt !== opening.lastViewedAt)
@@ -55,13 +51,7 @@ function pendingThreadEnd(opening: Mark, current: Membership) {
     current.lastReplyAt !== undefined &&
     current.lastReplyAt > (opening.lastReplyAt ?? opening.lastViewedAt)
   )
-    // Mattermost counts replies strictly after the boundary, but
-    // includes mentions at the boundary itself.
-    return {
-      at: current.lastReplyAt,
-      kind: "reply",
-      readAt: current.lastReplyAt + (current.unreadMentions ? 1 : 0),
-    } as const;
+    return { at: current.lastReplyAt, kind: "reply" } as const;
 }
 
 function sameReadPosition(a: Membership, b: Membership) {
@@ -311,8 +301,7 @@ export function useThreadPaneRead(
       return Boolean(
         next &&
           next.at === confirmingEnd?.at &&
-          next.kind === confirmingEnd.kind &&
-          next.readAt === confirmingEnd.readAt,
+          next.kind === confirmingEnd.kind,
       );
     };
     const prepareWindow = () => {
@@ -357,7 +346,10 @@ export function useThreadPaneRead(
             previousViewedAt,
             ...(confirmingEnd &&
               window.readAt === undefined && {
-                readAt: confirmingEnd.readAt,
+                // A count cannot locate the mention. Only step past the
+                // reply after the server confirms a mention at that time.
+                readAt:
+                  confirmingEnd.at + (confirmingEnd.kind === "mention" ? 1 : 0),
                 endMention: confirmingEnd.kind === "mention",
                 stillCurrent,
               }),
@@ -403,8 +395,7 @@ export function useThreadPaneRead(
         hasEndMention(membership) &&
         window.atEnd &&
         window.readAt === undefined &&
-        (recovery?.recovery?.endMention ||
-          reply?.createAt === window.through) &&
+        (recovery?.recovery?.endMention || confirmingEnd?.kind === "mention") &&
         membership.lastReplyAt === window.through;
       if (
         !endMention &&
@@ -553,9 +544,6 @@ export function useThreadPaneRead(
         // snapshots with another point read before considering a write.
         if (!sameReadPosition(mark, answer)) return true;
         if (visit.resolveAuto(attempt, mark)) {
-          // A different client may have read the reply at its timestamp.
-          // Its remaining mention needs a distinct visible-end check.
-          if (hasEndMention(mark)) setCommandMark(undefined);
           setObservation(mark);
           return;
         }
@@ -615,7 +603,7 @@ export function useThreadPaneRead(
   );
   const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
   const pendingEnd =
-    mark && membership && !manual && !commandMark
+    mark && membership && !manual && (!commandMark || hasEndMention(membership))
       ? pendingThreadEnd(mark, membership)
       : undefined;
   const action: "read" | "unread" | undefined = known

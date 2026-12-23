@@ -336,3 +336,66 @@ test.each(["before", "after"])(
     expect(mark.unreadMentions).toBe(0);
   },
 );
+
+test("a late end mention remains bounded after focus returns above it", async () => {
+  const { mark, write, row, focus, teamRead } = await openInbox(1, 1);
+  focus.mockReturnValue(false);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.matches(".thread-feed") ? 700 : 0;
+    },
+  );
+  fireEvent.click(row);
+  const feed = (
+    await (await pane()).findByText("Earlier")
+  ).closest<HTMLElement>(".thread-feed");
+  if (!feed) throw Error("Missing feed");
+  feed.scrollTop = 100;
+  fireEvent.scroll(feed);
+  mark.lastViewedAt = 202;
+  mark.unreadReplies = 0;
+  await teamRead();
+  write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+    sent?.();
+    mark.lastReplyAt = 301;
+    mark.lastViewedAt = at ?? Date.now();
+    mark.unreadReplies = Number(mark.lastReplyAt > mark.lastViewedAt);
+    mark.unreadMentions = Number(202 >= mark.lastViewedAt);
+    return { ...mark };
+  });
+  focus.mockReturnValue(true);
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(write).not.toHaveBeenCalled();
+  feed.scrollTop = 400;
+  fireEvent.scroll(feed);
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(mark.lastViewedAt).toBe(203);
+  expect(mark.unreadReplies).toBe(1);
+});
+
+test.each([299, 301])(
+  "a late list with a mention at %i confirms only the verified boundary",
+  async (mentionAt) => {
+    const { mark, write, teamRead } = await reopenBeforeList();
+    mark.unreadReplies = 2;
+    mark.unreadMentions = 1;
+    write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+      sent?.();
+      if (mentionAt === 299) mark.lastReplyAt = 302;
+      mark.lastViewedAt = at ?? Date.now();
+      mark.unreadReplies = Number(mark.lastReplyAt > mark.lastViewedAt);
+      mark.unreadMentions = Number(mentionAt >= mark.lastViewedAt);
+      return { ...mark };
+    });
+    await teamRead();
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledTimes(mentionAt === 299 ? 1 : 2),
+    );
+    expect(write.mock.calls[0]?.[2]).toBe(301);
+    expect(mark.unreadMentions).toBe(0);
+    if (mentionAt === 299) expect(mark.unreadReplies).toBe(1);
+    else expect(write.mock.calls[1]?.[2]).toBe(302);
+  },
+);

@@ -581,7 +581,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
-              if (reply && !observer.aborted) prepareWindow?.();
+              // A read reply can still have an outstanding mention at
+              // exactly its timestamp. It is a distinct, bounded receipt.
+              const endMention =
+                reply && !observer.aborted && prepareWindow?.().endMention;
               while (root.autoWrite) {
                 try {
                   await waitForActiveRead(observer, root.autoWrite);
@@ -602,7 +605,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (
                 manual ||
                 (!retryOf &&
-                  (reply ? covered.has(reply.id) : entryConfirmed)) ||
+                  (reply
+                    ? !endMention && covered.has(reply.id)
+                    : entryConfirmed)) ||
                 root.active
               )
                 return notSent("busy");

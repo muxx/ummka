@@ -1085,6 +1085,7 @@ function ThreadContent({
   const canMark = Boolean(
     confirmView &&
       (lastViewedAt !== undefined || replyToRead) &&
+      (!pendingEnd || endReceipt.kind !== "mention" || verifiedEnd) &&
       !review &&
       refreshed === reader &&
       reader.hasReadPage() &&
@@ -1237,8 +1238,8 @@ function ThreadContent({
   const readTarget = replyToRead
     ? pendingEnd &&
       replyToRead.createAt === endReceipt.at &&
-      endReceipt.readAt > endReceipt.at
-      ? `${endReceipt.kind}:${endReceipt.readAt}:${replyToRead.id}`
+      endReceipt.kind === "mention"
+      ? `mention:${replyToRead.id}`
       : replyToRead.id
     : "entry";
   const readFailed = canMark && failedTarget === readTarget;
