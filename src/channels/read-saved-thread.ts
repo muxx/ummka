@@ -325,6 +325,7 @@ export function threadHistoryAccount(
   let filling = false;
   type ProjectionPlace = ThreadReadingPlace & {
     visibleCount?: number;
+    visibleFrom?: Pick<LocalPost, "id" | "createAt">;
     visibleThrough?: Pick<LocalPost, "id" | "createAt">;
   };
   let currentPlace: (() => ProjectionPlace | null | undefined) | undefined;
@@ -495,13 +496,13 @@ export function threadHistoryAccount(
         const anchor = snapshot.replies.findIndex((row) => row.id === id);
         if (anchor < 0) {
           if (!linkedCursor) return { kind: "around", postId: id };
-          // The anchor can be in a separate fragment above a gap. Only
-          // expand through the verified page's own local edge. One adjacent
-          // slice recovers rows displaced by this page without scanning history.
+          // Follow only connected local slices, stopping at the first
+          // visible reply even when it has since been deleted.
           if (
+            place.visibleFrom &&
             snapshot.up.kind === "local" &&
             !invalidated.has(snapshot.up.cursor.id) &&
-            snapshot.replies.length <= localThreadWindowLimit
+            compareReplies(snapshot.up.cursor, place.visibleFrom) > 0
           )
             return { kind: "before", cursor: snapshot.up.cursor };
           return;

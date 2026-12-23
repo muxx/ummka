@@ -523,6 +523,21 @@ export function openThreadReplyWindow(
       signal,
     );
   }
+  // Only the connected replies establish how far a linked check may read.
+  // An earlier fragment above a gap has its own independent window.
+  const observe = account.observeReadingPlace;
+  const observeReadingPlace: Account["observeReadingPlace"] =
+    !observe || !focus || storedTarget
+      ? observe
+      : (read) =>
+          observe(() => {
+            const place = read();
+            if (!place?.id || place.atEnd) return place;
+            return {
+              ...place,
+              visibleFrom: state.replies.find((row) => row.id === place.id),
+            };
+          });
   function publish(next: ReplyWindow) {
     if (next.earlier) {
       const first = next.replies[0];
@@ -2089,7 +2104,7 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
-    observeReadingPlace: account.observeReadingPlace,
+    observeReadingPlace,
     watchReplyPages(observer: ReplyPageObserver) {
       observeReplyPage = observer;
       return () => {

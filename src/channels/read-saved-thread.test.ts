@@ -647,27 +647,32 @@ const scope = {
   collapsedThreads: true,
 };
 
-test.each(["empty", "nonempty"])(
-  "a local older edge retains a visible reply clipped by linked verification (%s)",
-  async (page) => {
-    const rows = numberedReplies(121);
-    const linked = rows[119];
+test.each([
+  ["empty", 121],
+  ["nonempty", 121],
+  ["empty", 301],
+  ["nonempty", 301],
+] as const)(
+  "a local older edge retains a visible reply clipped by linked verification (%s, %i replies)",
+  async (page, count) => {
+    const rows = numberedReplies(count);
+    const linked = rows[count - 2];
     const readThreadWindow = vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) => {
-        if (position.kind === "before")
-          return {
-            kind: "ready",
-            root,
-            replies: [rows[0]],
-            up: { kind: "end" },
-            down: { kind: "local", cursor: rows[0] },
-          };
+        const end =
+          position.kind === "before"
+            ? rows.findIndex((row) => row.id === position.cursor.id)
+            : count;
+        const start = Math.max(0, end - 120);
         return {
           kind: "ready",
           root,
-          replies: rows.slice(1),
-          up: { kind: "local", cursor: rows[1] },
-          down: { kind: "end" },
+          replies: rows.slice(start, end),
+          up: start ? { kind: "local", cursor: rows[start] } : { kind: "end" },
+          down:
+            end === count
+              ? { kind: "end" }
+              : { kind: "local", cursor: rows[end - 1] },
         };
       },
     );
@@ -681,7 +686,7 @@ test.each(["empty", "nonempty"])(
         readThreadPage: vi.fn().mockResolvedValue({
           kind: "page",
           root,
-          replies: page === "empty" ? [] : [rows[120]],
+          replies: page === "empty" ? [] : [rows[count - 1]],
           next: null,
         }),
       },
@@ -692,6 +697,7 @@ test.each(["empty", "nonempty"])(
       id: rows[0].id,
       atEnd: false,
       visibleCount: 3,
+      visibleFrom: rows[0],
       visibleThrough: rows[2],
     }));
     const result = await reader.readThreadPage(
@@ -708,9 +714,12 @@ test.each(["empty", "nonempty"])(
     expect(result.stored?.replies.map((row) => row.id)).toEqual(
       rows.map((row) => row.id),
     );
-    expect(readThreadWindow.mock.calls.map(([q]) => q.position.kind)).toEqual(
-      page === "empty" ? ["latest", "before"] : ["around", "before", "around"],
-    );
+    expect(readThreadWindow.mock.calls.map(([q]) => q.position.kind)).toEqual([
+      page === "empty" ? "latest" : "around",
+      "before",
+      ...(count > 240 ? ["before"] : []),
+      ...(page === "empty" ? [] : ["around"]),
+    ]);
   },
 );
 
