@@ -127,6 +127,9 @@ const words = {
 };
 type Phase =
   | keyof typeof debMessages
+  | "githubOffer"
+  | "githubCheck"
+  | "githubCancelled"
   | "checking"
   | "current"
   | "offer"
@@ -136,6 +139,7 @@ type Phase =
   | "installed"
   | "cancelled"
   | "opening"
+  | "githubOpening"
   | "applying"
   | "files"
   | "editing"
@@ -718,7 +722,13 @@ function UpdateProvider({
     if (!dismissed.current) setCardSource("automatic");
   }, [linux, restartVersion]);
   const retireOffer = useCallback(
-    (reason: keyof typeof debMessages | "failedCheck" | "confirmInstall") => {
+    (
+      reason:
+        | "githubCancelled"
+        | keyof typeof debMessages
+        | "failedCheck"
+        | "confirmInstall",
+    ) => {
       downloaded.current = false;
       setVersionOffered("");
       setDeb(undefined);
@@ -727,9 +737,9 @@ function UpdateProvider({
     [],
   );
   const installLinux = useCallback(
-    async (version: string, offer?: DebOffer) => {
+    async (version: string, offer?: DebOffer, github = false) => {
       if (offer?.source === "apt")
-        await installUpdate(version, offer, setStage);
+        await installUpdate(version, offer, setStage, github);
       else if (offer) await installUpdate(version, offer);
       else await installUpdate(version);
       if (offer?.source === "apt") {
@@ -774,12 +784,18 @@ function UpdateProvider({
   const resume = useCallback((next: "deb-free" | "deb-wait") => {
     setPhase((current) => (current === "deb-busy" ? next : current));
   }, []);
-  const waitingForLock = apt && phase === "deb-busy";
+  const waitingForLock = phase === "deb-busy";
   usePackageLock(waitingForLock, resume);
-  const recovering = apt && (phase === "cancelled" || isDebRefusal(phase));
+  const githubInstall =
+    apt && (phase === "githubOffer" || phase === "deb-archive-offline");
+  const githubAction = githubInstall || phase === "deb-index-unavailable";
+  const recovering =
+    apt && !githubInstall && (phase === "cancelled" || isDebRefusal(phase));
   const confirming = phase === "confirmInstall";
   const check = useCallback(
-    async (source: CheckSource, replacement = false) => {
+    async (source: CheckSource, reason?: "replacement" | "github") => {
+      let github = reason === "github";
+      const replacement = reason === "replacement";
       if (waitingForLock) return;
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
@@ -792,7 +808,7 @@ function UpdateProvider({
             current === "downloading" ? current : "checking",
           );
         }
-        if (!replacement) dismissed.current = false;
+        if (!reason) dismissed.current = false;
         showResult(source);
       }
       if (busy.current) return;
@@ -810,7 +826,7 @@ function UpdateProvider({
       busy.current = true;
       revision.current++;
       pendingCheck.current = source;
-      if (manual) setPhase("checking");
+      if (manual || githubAction) setPhase(github ? "githubCheck" : "checking");
       setRefreshing(true);
       let awaitingRead = confirming;
       try {
@@ -824,7 +840,14 @@ function UpdateProvider({
             return;
           }
         }
-        const result = await checkUpdate(manual ? "manual" : "automatic");
+        const result = github
+          ? await checkUpdate("manual", true).catch((error) => {
+              if (error !== "deb-changed") throw error;
+              github = false;
+              setPhase("checking");
+              return checkUpdate("manual");
+            })
+          : await checkUpdate(manual ? "manual" : "automatic");
         const nextDeb = linux && !result?.appImage ? result?.deb : undefined;
         if (nextDeb) setDebMode(true);
         if (nextDeb && result?.cached) {
@@ -853,7 +876,8 @@ function UpdateProvider({
           showResult(pendingCheck.current);
           return;
         }
-        if (result?.readOnlyVolume) setPhase("moveApp");
+        if (github && nextDeb?.source === "apt") setPhase("githubOffer");
+        else if (result?.readOnlyVolume) setPhase("moveApp");
         else if (
           !(
             recovering &&
@@ -883,7 +907,12 @@ function UpdateProvider({
         if (refusal) setDebMode(true);
         if (debMode || refusal) {
           // A failed check cannot vouch for a previous source, even offline.
-          retireOffer(refusal ?? "failedCheck");
+          retireOffer(
+            github &&
+              (refusal === "deb-index-unavailable" || refusal === "deb-network")
+              ? "failedCheck"
+              : (refusal ?? "failedCheck"),
+          );
           showResult(pendingCheck.current);
         } else if (pendingCheck.current !== "automatic") {
           setPhase("failedCheck");
@@ -902,6 +931,7 @@ function UpdateProvider({
     [
       waitingForLock,
       recovering,
+      githubAction,
       confirming,
       debMode,
       deb,
@@ -951,7 +981,7 @@ function UpdateProvider({
     // Even the same version from a different source needs a new click.
     downloaded.current = false;
     setVersionOffered("");
-    void check("card", true);
+    void check("card", "replacement");
   }
   const download = async () => {
     if (!versionOffered || busy.current) return;
@@ -971,12 +1001,23 @@ function UpdateProvider({
     if (linux && !restartVersion) {
       revision.current++;
       setStage(undefined);
-      setPhase("opening");
+      setPhase(githubInstall ? "githubOpening" : "opening");
       let changed = false;
       try {
-        await installLinux(versionOffered, deb);
+        await installLinux(versionOffered, deb, githubInstall);
       } catch (error) {
         if (deb && error === "deb-changed") changed = true;
+        else if (githubInstall) {
+          retireOffer(
+            error === "deb-cancelled"
+              ? "githubCancelled"
+              : isDebRefusal(error) &&
+                  error !== "deb-index-unavailable" &&
+                  error !== "deb-archive-offline"
+                ? error
+                : "failedCheck",
+          );
+        } else if (apt && error === "deb-archive-offline") setPhase(error);
         else if (
           apt &&
           (error === "deb-network" ||
@@ -1029,10 +1070,33 @@ function UpdateProvider({
   const w = words[language];
   const sourceLabel = deb ? (apt ? " · APT" : " · GitHub") : "";
   function notice(surface: "card" | "settings"): Notice | null {
+    if (githubInstall) {
+      return {
+        text:
+          phase === "githubOffer"
+            ? language === "ru"
+              ? `На GitHub доступна Ummka ${versionOffered}`
+              : `Ummka ${versionOffered} is available on GitHub`
+            : debMessages["deb-archive-offline"][language].replace(
+                "{version}",
+                versionOffered,
+              ),
+        action: language === "ru" ? "Обновить с GitHub" : "Update from GitHub",
+        run: install,
+      };
+    }
     if (isDebRefusal(phase)) {
       const guide = phase === "deb-unconfigured" ? "connect" : "recover";
       const text = debMessages[phase][language];
       switch (phase) {
+        case "deb-github-download":
+          return { text, action: w.retry, run: () => void check(surface) };
+        case "deb-index-unavailable":
+          return {
+            text,
+            action: language === "ru" ? "Проверить на GitHub" : "Check GitHub",
+            run: () => void check(surface, "github"),
+          };
         case "deb-unconfigured":
         case "deb-held":
           return { text, guide };
@@ -1044,8 +1108,7 @@ function UpdateProvider({
             ? { text, guide, action: w.menu, run: () => void check(surface) }
             : { text, guide };
         case "deb-busy":
-          if (apt) return { text, action: w.retry };
-          break;
+          return { text, action: w.retry };
         case "deb-free":
           if (apt) return { text, action: w.retry, run: install };
           break;
@@ -1060,6 +1123,21 @@ function UpdateProvider({
     }
     switch (phase) {
       case null:
+        return null;
+      case "githubCheck":
+        return {
+          text:
+            language === "ru"
+              ? "Проверяем обновления на GitHub…"
+              : "Checking GitHub for updates…",
+        };
+      case "githubCancelled":
+        return {
+          text: w.cancelled,
+          action: w.retry,
+          run: () => void check(surface),
+        };
+      case "githubOffer":
         return null;
       case "offer":
         return {
@@ -1087,6 +1165,7 @@ function UpdateProvider({
         };
       case "cancelled":
         return { text: w.cancelled, action: w.update, run: install };
+      case "githubOpening":
       case "opening":
       case "ready":
         if (apt) {
@@ -1150,6 +1229,8 @@ function UpdateProvider({
   // Pending work and retries belong to the same command, even when its label changes.
   function command() {
     if (restartVersion) return "restart";
+    if (githubInstall || phase === "githubOpening") return "githubInstall";
+    if (phase === "deb-index-unavailable") return "githubCheck";
     if (confirming) return "confirm";
     if (!deb) return "check";
     return apt || downloaded.current ? "install" : "download";
@@ -1170,7 +1251,8 @@ function UpdateProvider({
         saveStatistics,
         check,
         runInSettings(action, saveDrafts) {
-          if (!debMode || restartVersion) dismissed.current = true;
+          if (githubInstall) dismissed.current = false;
+          else if (!debMode || restartVersion) dismissed.current = true;
           setCardSource(dismissed.current ? "settings" : "automatic");
           action(saveDrafts);
         },
@@ -1194,7 +1276,10 @@ function UpdateProvider({
           waitingForLock ||
           installing ||
           (debMode &&
-            (refreshing || phase === "downloading" || phase === "opening")),
+            (refreshing ||
+              phase === "downloading" ||
+              phase === "opening" ||
+              phase === "githubOpening")),
         appImageInstalled,
         refreshing,
         foreground: cardSource === "card" && !debMode,

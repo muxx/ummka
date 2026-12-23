@@ -111,14 +111,19 @@ pub async fn install_app_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
     version: String,
     deb: Option<deb::Action>,
+    github: Option<bool>,
     progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<(), String> {
     let mut slot = pending.candidate.lock().await;
+    let github = github.unwrap_or_default();
+    if github && !(deb::enabled() && matches!(deb, Some(deb::Action::Apt { .. }))) {
+        return Err("deb-changed".into());
+    }
     if deb::enabled() {
         if let Some(action @ deb::Action::Apt { .. }) = deb {
             let channel = progress.ok_or("deb-changed")?.channel_on(webview);
             return pending
-                .with_deb(move |s| s.install(&action, &version, channel))
+                .with_deb(move |s| s.install(&action, &version, github, channel))
                 .await;
         }
         pending

@@ -854,6 +854,7 @@ mod tests {
             "key" => Err(Failure::InvalidSignature),
             "apt" => Err(Failure::Apt),
             "network" => Err(Failure::IndexUnavailable),
+            "github-missing" => Err(Failure::ManifestUnavailable),
             _ => panic!("unknown APT probe"),
         };
         assert_eq!(check(mode.starts_with("github")), expected);

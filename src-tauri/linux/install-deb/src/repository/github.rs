@@ -71,21 +71,34 @@ fn download(parent: &Path, url: &str, limit: u64) -> Result<impl Read, Failure> 
 
 fn json(parent: &Path, url: &str) -> Result<Value, Failure> {
     let mut bytes = Vec::new();
-    download(parent, url, MAX_JSON)?.read_to_end(&mut bytes)?;
+    download(parent, url, MAX_JSON)
+        .map_err(|reason| match reason {
+            // apt-helper reports HTTP refusals such as 403 as a generic APT error.
+            Failure::Missing | Failure::Network | Failure::Apt => Failure::ManifestUnavailable,
+            other => other,
+        })?
+        .read_to_end(&mut bytes)?;
     serde_json::from_slice(&bytes).map_err(|_| Failure::InvalidPackage)
 }
 
 // Re-read the same release after authorization when the index is offline.
 // This digest pins the offer, it never authorizes installation.
 pub(super) fn latest(cache: &Path) -> Result<Offer, Failure> {
-    let release = json(cache, LATEST)?;
-    let tag = release["tag_name"]
-        .as_str()
-        .ok_or(Failure::InvalidPackage)?;
-    let version = tag.strip_prefix('v').ok_or(Failure::InvalidPackage)?;
+    let release = json(cache, LATEST).map_err(|reason| match reason {
+        Failure::InvalidPackage => Failure::ManifestUnavailable,
+        other => other,
+    })?;
+    // Incomplete release metadata can be corrected while APT is still offline.
+    // Only a complete offer can be compared with the signed APT digest.
+    release_offer(&release).ok_or(Failure::ManifestUnavailable)
+}
+
+fn release_offer(release: &Value) -> Option<Offer> {
+    let tag = release["tag_name"].as_str()?;
+    let version = tag.strip_prefix('v')?;
     let url = format!("{RELEASES}/{tag}/{ASSET}");
     if release["draft"] != false || release["prerelease"] != false {
-        return Err(Failure::InvalidPackage);
+        return None;
     }
     let digest = release["assets"]
         .as_array()
@@ -95,9 +108,8 @@ pub(super) fn latest(cache: &Path) -> Result<Offer, Failure> {
                 .find(|a| a["name"] == ASSET && a["browser_download_url"] == url)
         })
         .and_then(|a| a["digest"].as_str())
-        .and_then(|s| s.strip_prefix("sha256:"))
-        .ok_or(Failure::InvalidPackage)?;
-    Offer::parse(&format!("{version} {digest}"))
+        .and_then(|s| s.strip_prefix("sha256:"))?;
+    Offer::parse(&format!("{version} {digest}")).ok()
 }
 
 pub(super) fn signature(cache: &Path, version: &str) -> Result<String, Failure> {
@@ -120,7 +132,10 @@ pub(super) fn signature(cache: &Path, version: &str) -> Result<String, Failure> 
 // the private copy's SHA256, release signature, version, name and architecture.
 pub(super) fn archive(cache: &Path, version: &str) -> Result<(), Failure> {
     let url = format!("{RELEASES}/v{version}/{ASSET}");
-    let mut source = download(cache, &url, MAX_DEB)?;
+    let mut source = download(cache, &url, MAX_DEB).map_err(|reason| match reason {
+        Failure::Missing | Failure::Network | Failure::Apt => Failure::GithubDownload,
+        other => other,
+    })?;
     let mut copy = File::options()
         .write(true)
         .create_new(true)

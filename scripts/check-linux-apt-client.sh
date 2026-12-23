@@ -46,6 +46,10 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.0 404 Not Found\r\n\r\n";
             next;
         }
+        if ($name eq "github/latest" && -e "/tmp/github-forbidden") {
+            print $client "HTTP/1.0 403 Forbidden\r\n\r\n";
+            next;
+        }
         if (-e "/tmp/index-unavailable" && $name eq "apt/dists/ummka-stable/InRelease") {
             close $client;
             next;
@@ -613,6 +617,11 @@ apt-mark unhold ummka >/dev/null
 UMMKA_APT_PROBE=github-no-failure probe
 test "$(grep -c '^github/' /tmp/requests)" = 0
 UMMKA_APT_PROBE=archive-unavailable probe
+mv "$asset" /tmp/github-archive
+UMMKA_APT_PROBE=github-archive-missing probe
+mv /tmp/github-archive "$asset"
+UMMKA_APT_PROBE=github-no-failure probe
+UMMKA_APT_PROBE=archive-unavailable probe
 printf 'X' | dd of="$asset" bs=1 count=1 conv=notrunc status=none
 UMMKA_APT_PROBE=github-corrupt probe
 cp "$archive" "$asset"
@@ -642,6 +651,16 @@ for lists in cached absent; do
     echo X >>"$key_file"
     UMMKA_APT_PROBE=github-invalid probe
     mv /tmp/key.orig "$key_file"
+    touch /tmp/github-forbidden
+    check github-missing
+    rm /tmp/github-forbidden
+    mv github/latest /tmp/latest
+    check github-missing
+    echo '{"draft":false,"prerelease":false,"tag_name":"v1.0.10","assets":[]}' >github/latest
+    check github-missing
+    sed 's/sha256:[a-f0-9]*/sha256:abc/' /tmp/latest >github/latest
+    check github-missing
+    mv /tmp/latest github/latest
     check github
     cp github/latest /tmp/latest
     sed -i 's/1[.]0[.]10/1.0.11/g' github/latest

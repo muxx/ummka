@@ -43,12 +43,20 @@ export const debMessages = {
     en: "Free up disk space and try again.",
   },
   "deb-index-unavailable": {
-    ru: "Не удалось проверить обновления. Проверьте подключение или повторите позже, если сервер APT недоступен.",
-    en: "Couldn’t check for updates. Check your connection or try again later if the APT server is unavailable.",
+    ru: "Сервер APT недоступен.",
+    en: "Can’t reach the APT repository.",
+  },
+  "deb-archive-offline": {
+    ru: "APT не смог скачать Ummka {version}.",
+    en: "APT couldn’t download Ummka {version}.",
   },
   "deb-network": {
     ru: "Не удалось скачать пакеты. Проверьте подключение или повторите позже.",
     en: "Couldn’t download packages. Check your connection or try again later.",
+  },
+  "deb-github-download": {
+    ru: "Не удалось скачать Ummka с GitHub. Повторите проверку через APT.",
+    en: "Couldn’t download Ummka from GitHub. Check again through APT.",
   },
   "deb-missing": {
     ru: "Пакет не найден. Обновите списки пакетов в APT.",

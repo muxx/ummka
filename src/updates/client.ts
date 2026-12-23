@@ -16,10 +16,14 @@ export type Offer = {
 };
 export async function checkUpdate(
   mode: UpdateCheckMode,
+  github = false,
 ): Promise<Offer | null> {
   // Statistics must never delay the updater, including when storage is unavailable.
   void captureUpdateCheck(mode).catch(() => {});
-  if (!isAndroid) return invoke("check_app_update");
+  if (!isAndroid)
+    return github
+      ? invoke("check_app_update", { github })
+      : invoke("check_app_update");
   const result = await invoke<Offer | Record<string, never>>(
     "plugin:app-updates|check",
   );
@@ -48,11 +52,17 @@ export async function installUpdate(
   version: string,
   deb?: DebOffer,
   report?: (stage: AptStage) => void,
+  github = false,
 ) {
   if (targetPlatform === "linux" && deb?.source === "apt") {
     const progress = new Channel<AptStage>(report);
     try {
-      await invoke("install_app_update", { version, deb, progress });
+      await invoke("install_app_update", {
+        version,
+        deb,
+        progress,
+        ...(github ? { github } : {}),
+      });
     } catch (error) {
       // APT finished. Let the usual installed-version check confirm the result.
       if (error !== "deb-confirm-install") throw error;

@@ -416,6 +416,7 @@ pub(crate) fn update(
         if matches!(fetched, Err(Failure::Network | Failure::Missing)) {
             unchanged()?;
             lock.write_all_at(binding.as_bytes(), 0)?;
+            progress("archive-unavailable");
         }
         fetched?;
     }
