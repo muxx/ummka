@@ -562,9 +562,10 @@ class TimelineScroller extends Component<ScrollProps> {
       )
         return false;
     }
-    // A gesture can stop just inside the two-pixel rounding tolerance.
+    // Remember the gesture even far from the end. Shrinking content
+    // can later put this same position inside the rounding tolerance.
     return (
-      isTimelineAtEnd(pane) &&
+      !isTimelineAtEnd(pane) ||
       pane.scrollTop <
         (clampedTimelineOffset(pane, pane.scrollHeight) ??
           pane.scrollHeight - pane.clientHeight)

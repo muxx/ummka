@@ -2882,6 +2882,15 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
       {} as ResizeObserver,
     );
   };
+  // A shrink can bring the end close to a stationary reader.
+  pane.scrollTop -= 3;
+  fireEvent.scroll(pane);
+  grow(-2);
+  grow(1);
+  expect(pane.scrollTop).toBe(497);
+  grow(1);
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
   for (const pixels of [5, 4, 3, 2, 1]) {
     grow(pixels);
     expect(pane.scrollTop).toBe(height - 300);
