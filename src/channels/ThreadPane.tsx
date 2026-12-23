@@ -2638,10 +2638,23 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.positionOpeningReply = false;
     this.lastCorrection = undefined;
     this.readingPlace = undefined;
-    const stop = restoreReadingLink(this.frame, origin, (notice) => {
-      signal.removeEventListener("abort", stop);
-      landed(notice);
-    });
+    const stop = restoreReadingLink(
+      this.frame,
+      origin,
+      (notice) => {
+        signal.removeEventListener("abort", stop);
+        landed(notice);
+      },
+      () => {
+        // A deletion before the focus frame can leave a placeholder with
+        // the same post id. Check the active reader before focusing it.
+        const { root, replies } = this.props.reader.getSnapshot();
+        return (
+          root?.id !== origin.postId &&
+          !replies.some((row) => row.id === origin.postId)
+        );
+      },
+    );
     this.clearArrival = () => {
       signal.removeEventListener("abort", stop);
       stop();

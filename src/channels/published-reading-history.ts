@@ -246,7 +246,7 @@ function postLinkMatches(row: HTMLElement, href: string) {
   ).filter((link) => link.href === href && !link.closest(cardOriginSelector));
 }
 
-export type PublishedLinkLanding = "edited" | "unmatchedLink";
+export type PublishedLinkLanding = "edited" | "unmatchedLink" | "unavailable";
 
 export function publishedOriginLink(
   row: HTMLElement,

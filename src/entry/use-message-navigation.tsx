@@ -108,12 +108,7 @@ type Position = {
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
 };
-type ReadingNotice =
-  | "busy"
-  | "offline"
-  | "failed"
-  | "unavailable"
-  | PublishedLinkLanding;
+type ReadingNotice = "busy" | "offline" | "failed" | PublishedLinkLanding;
 const noReading = () => undefined;
 const subscribeToNothing = () => () => {};
 type Queue = <T>(work: () => Promise<T>) => Promise<T>;

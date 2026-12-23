@@ -49,6 +49,7 @@ export function restoreReadingLink(
   host: RefObject<HTMLElement | null>,
   origin: PublishedReadingOrigin,
   landed: (notice?: PublishedLinkLanding) => void,
+  sourceUnavailable?: () => boolean,
 ) {
   let frame: number;
   let revealed = false;
@@ -63,7 +64,9 @@ export function restoreReadingLink(
     const row = pane?.querySelector<HTMLElement>(
       `[data-post-id="${CSS.escape(origin.postId)}"]`,
     );
-    if (!pane || !row || row.closest("[inert], [hidden]")) return;
+    if (!pane || pane.closest("[inert], [hidden]")) return;
+    if (sourceUnavailable?.()) return landed("unavailable");
+    if (!row || row.closest("[inert], [hidden]")) return;
     const destination = publishedOriginLink(row, origin.link);
     const link = "link" in destination ? destination.link : undefined;
     if (!revealed && link && revealReadingLink(link, origin.link.expanded)) {

@@ -1384,6 +1384,32 @@ test("links to a reply and root keep the selected discussion and its editor moun
   );
 });
 
+test("return notices a deleted source before the focus frame", async () => {
+  const { account, field, link, source } = await openLinkedDiscussion();
+  fireEvent.click(link);
+  await waitForPublishedReceipt(reply.id);
+  const back = await readingBack();
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  try {
+    await act(async () => fireEvent.click(back));
+    expect(link.isConnected).toBe(true);
+    await act(async () =>
+      account.notifyChannelHistoryChanged(design, undefined, [
+        { kind: "remove", channelId: design, id: source.id },
+      ]),
+    );
+    expect(link.isConnected).toBe(false);
+    await act(async () => vi.advanceTimersToNextFrame());
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(document.activeElement).toBe(screen.getByText("Message unavailable"));
+  expect(field.isConnected).toBe(true);
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+});
+
 test("a link to its own post highlights it without a return step", async () => {
   const { link } = await openLinkedDiscussion();
   const self = screen.getByRole("link", { name: "Self" });
