@@ -82,14 +82,17 @@ impl Fixture {
         self.store_post(
             1,
             Some(ROOT),
-            json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"table.csv"}]}),
+            json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"reply.txt"}]}),
         )
         .await;
     }
 
     async fn discover_post(&self, server: &Server, operation: ResourceId) {
         let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::join!(self.read(true, operation), server.describe(POST))
+            tokio::join!(
+                self.read(true, operation),
+                server.describe(POST, "readme", " Text/Plain ; charset=UTF-8")
+            )
         })
         .await
         .unwrap();
@@ -134,7 +137,13 @@ async fn utf8_text_obeys_the_byte_limit_for_any_source() {
 }
 
 #[tokio::test]
-async fn local_markdown_is_read_through_its_draft_preview_until_closed() {
+async fn local_documents_are_read_through_their_draft_preview_until_closed() {
+    for name in ["notes.md", "notes.txt"] {
+        check_local_document(name).await;
+    }
+}
+
+async fn check_local_document(name: &str) {
     let f = Fixture::new(
         "https://media.example.test",
         NativeHttp::with_policy(|builder| builder).unwrap(),
@@ -145,7 +154,7 @@ async fn local_markdown_is_read_through_its_draft_preview_until_closed() {
     let bytes = b"# Draft";
     let source = SelectedDocument::from_pasted_image(
         DocumentInfo {
-            name: "notes.md".into(),
+            name: name.into(),
             size: Some(bytes.len() as u64),
             mime_type: None,
         },
@@ -243,7 +252,10 @@ async fn desktop_export_rechecks_the_message_before_publishing_the_original() {
         Err(ExportError::Unavailable)
     ));
     let op = operation();
-    let (discovered, ()) = tokio::join!(save(op, Source::Cache, true), server.describe(POST));
+    let (discovered, ()) = tokio::join!(
+        save(op, Source::Cache, true),
+        server.describe(POST, "notes.md", "text/markdown")
+    );
     assert!(matches!(discovered, Err(ExportError::RefreshPost {channel}) if channel == CHANNEL));
     // Before attachment records existed, history could contain only the post itself.
     f.store_post(0, None, serde_json::Value::Null).await;
@@ -491,9 +503,9 @@ impl Server {
         socket.shutdown().await.unwrap();
     }
 
-    async fn describe(&self, post: &str) {
+    async fn describe(&self, post: &str, name: &str, mime: &str) {
         let metadata = json!({"id":FILE,"post_id":post,"channel_id":CHANNEL,
-                              "name":"notes.md","mime_type":"text/markdown"});
+                              "name":name,"mime_type":mime});
         respond(
             &mut self.request(&format!("files/{FILE}/info")).await,
             &metadata.to_string(),
@@ -811,7 +823,7 @@ async fn standalone_document_needs_a_signed_descriptor_and_is_unavailable_offlin
     let op = f.operation();
     let read = |online| read_message_document(f.view(), f.rid, op, None, FILE.into(), online, None);
     let serve = async {
-        server.describe("").await;
+        server.describe("", "notes.md", "text/markdown").await;
         respond(&mut server.original_request().await, "# Notes").await;
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {

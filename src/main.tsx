@@ -8,7 +8,7 @@ import {
 import { observeKeyboardNavigation } from "./appearance/keyboard-navigation";
 import { windowAppearance } from "./appearance/window";
 import { isAndroid, isDesktop, targetPlatform } from "./build-platform";
-import { copyPublishedMentions } from "./channels/published-mention-copy";
+import { copyPublishedSelection } from "./channels/published-selection-copy";
 import { observeOverlayScrollbars } from "./controls/overlay-scrollbars";
 import { observeTextTooltips } from "./controls/text-tooltip";
 import { startZoom } from "./desktop/zoom";
@@ -31,14 +31,14 @@ const stopSystemBars = isAndroid
   ? windowAppearance.subscribe(syncAndroidSystemBars)
   : undefined;
 const navigation = new AbortController();
-document.addEventListener("copy", copyPublishedMentions);
+document.addEventListener("copy", copyPublishedSelection);
 import.meta.hot?.dispose(() => {
   navigation.abort();
   stopKeyboardNavigation();
   stopTooltips();
   stopScrollbars?.();
   stopSystemBars?.();
-  document.removeEventListener("copy", copyPublishedMentions);
+  document.removeEventListener("copy", copyPublishedSelection);
 });
 
 const root = createRoot(container);

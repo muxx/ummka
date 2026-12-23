@@ -41,17 +41,38 @@ struct ReceivedFile {
     archived: Option<bool>,
 }
 
+pub(crate) fn media_type(mime: Option<&str>) -> &str {
+    mime.unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+}
+
+fn file_extension(extension: Option<&str>, name: Option<&str>) -> String {
+    extension
+        .map(str::trim)
+        .filter(|ext| !ext.is_empty())
+        .or_else(|| name?.rsplit_once('.').map(|(_, ext)| ext))
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
 pub(crate) fn text_document(
     mime: Option<&str>,
     extension: Option<&str>,
     name: Option<&str>,
 ) -> bool {
-    matches!(mime, Some("text/markdown" | "text/csv"))
-        || extension
-            .map(str::trim)
-            .filter(|ext| !ext.is_empty())
-            .or_else(|| name?.rsplit_once('.').map(|(_, ext)| ext))
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("csv"))
+    let mime = media_type(mime).to_ascii_lowercase();
+    let ext = file_extension(extension, name);
+    match ext.as_str() {
+        "md" | "csv" => true,
+        "txt" | "text" | "log" => {
+            mime.is_empty() || mime == "application/octet-stream" || mime.starts_with("text/")
+        }
+        "" if mime == "text/plain" => true,
+        _ => matches!(mime.as_str(), "text/markdown" | "text/csv"),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -76,22 +97,12 @@ impl VideoType {
         }
     }
     pub(crate) fn matches(self, mime: Option<&str>, ext: Option<&str>, name: Option<&str>) -> bool {
-        let mime = mime
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim();
+        let mime = media_type(mime);
         if !mime.is_empty() && !mime.eq_ignore_ascii_case("application/octet-stream") {
             return mime.eq_ignore_ascii_case(self.mime())
                 || (self == Self::Mp4 && mime.eq_ignore_ascii_case("video/x-m4v"));
         }
-        let ext = ext
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .or_else(|| name?.rsplit_once('.').map(|(_, e)| e))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let ext = file_extension(ext, name);
         matches!(
             (self, ext.as_str()),
             (Self::Mp4, "mp4" | "m4v")

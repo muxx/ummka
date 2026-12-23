@@ -1,0 +1,40 @@
+[
+  { "name": "notes.TXT", "format": "txt" },
+  { "name": "empty.text", "mimeType": "text/plain", "format": "txt" },
+  {
+    "name": "build.1.Log",
+    "mimeType": "application/octet-stream",
+    "format": "txt"
+  },
+  {
+    "name": "readme",
+    "mimeType": " Text/Plain ; charset=UTF-8",
+    "format": "txt"
+  },
+  { "name": "notes.txt", "mimeType": "text/markdown", "format": "txt" },
+  { "name": "notes.md", "extension": " TXT ", "format": "txt" },
+  { "name": "notes.md", "mimeType": "text/plain", "format": "md" },
+  {
+    "name": "table.CSV",
+    "extension": " ",
+    "mimeType": "text/plain",
+    "format": "csv"
+  },
+  {
+    "name": "notes",
+    "mimeType": "text/markdown; charset=utf-8",
+    "format": "md"
+  },
+  { "name": "table", "mimeType": "TEXT/CSV", "format": "csv" },
+  { "name": "notes.txt", "mimeType": "image/png", "format": null },
+  { "name": "notes.txt", "mimeType": "application/pdf", "format": null },
+  {
+    "name": "notes.txt",
+    "extension": "zip",
+    "mimeType": "text/plain",
+    "format": null
+  },
+  { "name": "notes.html", "mimeType": "text/plain", "format": null },
+  { "name": "style.css", "mimeType": "text/css", "format": null },
+  { "name": "readme", "format": null }
+]

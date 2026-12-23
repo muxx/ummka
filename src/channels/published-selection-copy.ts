@@ -1,7 +1,7 @@
 const mention = "bdi[data-mention-literal][data-copy-mention-display]";
 
-/** Recover authored handles in copied selections without changing the live selection. */
-export function copyPublishedMentions(event: ClipboardEvent) {
+/** Preserve literal file text and authored handles without changing the live selection. */
+export function copyPublishedSelection(event: ClipboardEvent) {
   // The Android reader's capture listener has already enforced clipboard policy.
   const clipboard = event.clipboardData;
   if (event.defaultPrevented || !clipboard) return;
@@ -19,6 +19,12 @@ export function copyPublishedMentions(event: ClipboardEvent) {
   const ancestor = range.commonAncestorContainer;
   const context =
     ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  if (context?.closest("[data-plain-document]")) {
+    // The browser's rendered selection drops a final line feed.
+    clipboard.setData("text/plain", range.toString());
+    event.preventDefault();
+    return;
+  }
   const enclosing = context?.closest<HTMLElement>(mention);
   if (!enclosing && !context?.querySelector(mention)) return;
 

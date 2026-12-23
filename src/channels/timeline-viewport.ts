@@ -253,7 +253,7 @@ export function withinThreadReceiptDistance(pane: HTMLElement) {
   );
 }
 
-function withinEndDistance(
+export function withinEndDistance(
   pane: HTMLElement,
   threshold: number,
   physicalScale?: number,

@@ -13,6 +13,9 @@ import { withVisibleTestWindow } from "./visible-window.ts";
 
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
+const plainId = "l".repeat(26);
+const checks = "Check passed for this build\n".repeat(60);
+const plainText = `# Build\n\n  **draft**\t<test> ${"x".repeat(256)}\n${checks}Reading position\n${checks}`;
 const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
@@ -21,6 +24,7 @@ const connection = {
   canInferPublishedImagePreview: true,
   canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
+    if (file === plainId) return plainText;
     return file === fileId
       ? "---\nstate: ready\n---\n# Sample document\n\n1. Parent\n\n   - Child\n\n2. Next"
       : "Name,State\nOne,Ready";
@@ -72,7 +76,7 @@ function Fixture() {
               messageSource: null,
               hashtags: "",
               attachments: {
-                fileIds: [fileId, "i".repeat(26), "t".repeat(26)],
+                fileIds: [fileId, "i".repeat(26), "t".repeat(26), plainId],
                 files: [
                   { id: fileId, name, size: 0 },
                   {
@@ -81,6 +85,7 @@ function Fixture() {
                     hasPreviewImage: true,
                   },
                   { id: "t".repeat(26), name: "Metrics.csv" },
+                  { id: plainId, name: "Build.log" },
                 ],
               },
             },
@@ -254,8 +259,12 @@ async function checkSavedPhotoLayout() {
     host.remove();
   }
 }
-export async function checkAttachmentWidth() {
-  await withVisibleTestWindow(checkSavedPhotoLayout);
+export function checkAttachmentWidth() {
+  return withVisibleTestWindow(checkAttachmentLayout);
+}
+
+async function checkAttachmentLayout() {
+  await checkSavedPhotoLayout();
   const host = document.createElement("div");
   host.style.width = "320px";
   host.style.height = "260px";
@@ -329,8 +338,107 @@ export async function checkAttachmentWidth() {
     }
     if (dialog.scrollWidth > dialog.clientWidth + 1)
       throw Error("Long file name overflowed the document viewer");
+    const typography = (node: Element) => {
+      const style = getComputedStyle(node);
+      return [
+        style.fontFamily,
+        style.fontSize,
+        style.lineHeight,
+        style.color,
+      ].join(" ");
+    };
+    const markdownStyle = typography(next);
     flushSync(() =>
       fireEvent.click(within(dialog).getByRole("button", { name: "Close" })),
+    );
+    const log = within(host).getByRole("button", {
+      name: /Open attachment Build.log/,
+    });
+    flushSync(() => fireEvent.click(log));
+    const reader = await within(document.body).findByRole("dialog", {
+      name: "Build.log",
+    });
+    const text = await within(reader).findByText(plainText, {
+      normalizer: (value) => value,
+    });
+    const paper = text.closest(".media-paper");
+    if (
+      !paper ||
+      paper.scrollWidth > paper.clientWidth + 1 ||
+      typography(text) !== markdownStyle ||
+      getComputedStyle(text).whiteSpace !== "pre-wrap" ||
+      getComputedStyle(text).tabSize !== "4" ||
+      !["anywhere", "break-word"].includes(
+        getComputedStyle(text).overflowWrap,
+      ) ||
+      text.childElementCount ||
+      reader.querySelector(".media-modes")
+    )
+      throw Error(
+        "Plain text must wrap literally using Markdown body typography",
+      );
+    const body = within(reader).getByRole("region", { name: "File contents" });
+    const title = within(reader).getByRole("heading", { name: "Build.log" });
+    const line = document.createRange();
+    // Measure inside the word. WebKit 26 includes the preceding newline
+    // in the bounding box of its first letter.
+    const offset = plainText.indexOf("Reading position") + 1;
+    line.setStart(text.firstChild as Text, offset);
+    line.setEnd(text.firstChild as Text, offset + 1);
+    const lineTop = () =>
+      line.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const reflow = async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    };
+    await reflow();
+    body.focus({ preventScroll: true });
+    body.scrollTop += lineTop() - 3;
+    await reflow();
+    for (const [width, fontSize] of [
+      ["10ch", ""],
+      ["10ch", "125%"],
+      ["", ""],
+    ]) {
+      text.style.maxWidth = width;
+      text.style.fontSize = fontSize;
+      await reflow();
+      if (Math.abs(lineTop() - 3) > 3 || document.activeElement !== body)
+        throw Error(
+          `Reflow to ${width || "full width"} at ${fontSize || "normal size"} moved the focused log line to ${lineTop()}px (scroll ${body.scrollTop}, focus ${document.activeElement === body})`,
+        );
+    }
+    const top = title.getBoundingClientRect().top;
+    body.scrollTop = body.scrollHeight;
+    if (
+      body.scrollTop <= 0 ||
+      top < 0 ||
+      title.getBoundingClientRect().top !== top ||
+      reader.getBoundingClientRect().bottom > window.innerHeight + 1 ||
+      text.getBoundingClientRect().bottom >
+        body.getBoundingClientRect().bottom + 1
+    )
+      throw Error("Long logs must scroll to the end under a fixed header");
+    for (const follow of [false, true]) {
+      body.scrollTop = body.scrollHeight;
+      if (!follow) {
+        const end = body.scrollTop;
+        body.scrollTop -= 1 / window.devicePixelRatio;
+        if (body.scrollTop === end) body.scrollTop -= 1;
+      }
+      await reflow();
+      text.style.maxWidth = "10ch";
+      await reflow();
+      const distance = body.scrollHeight - body.clientHeight - body.scrollTop;
+      if (follow ? distance > 1 : distance < 20)
+        throw Error(
+          `Reflow left ${distance}px below the log (follow ${follow})`,
+        );
+      text.style.maxWidth = "";
+      await reflow();
+    }
+    flushSync(() =>
+      fireEvent.click(within(reader).getByRole("button", { name: "Close" })),
     );
     flushSync(() =>
       fireEvent.click(

@@ -16,7 +16,7 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import { Chevron } from "./ChannelsFrame.tsx";
 import { fencedMarkdown } from "./composer-markdown.ts";
-import { ImageStage, MediaMark } from "./MediaViewer.tsx";
+import { ImageStage, MediaMark, MediaModes } from "./MediaViewer.tsx";
 import { CodeCopy } from "./PublishedCodeReader.tsx";
 import {
   PublishedReaderWindow,
@@ -286,7 +286,7 @@ function DiagramDialog({
         step(action);
       }}
     >
-      <header className="media-header" data-modes>
+      <header className="media-header">
         <div className="diagram-heading">
           <button
             type="button"
@@ -302,22 +302,12 @@ function DiagramDialog({
             {location && <small>{location}</small>}
           </h2>
         </div>
-        <div className="media-modes">
-          <button
-            type="button"
-            aria-pressed={!source}
-            onClick={() => showSource(false)}
-          >
-            {labels.title}
-          </button>
-          <button
-            type="button"
-            aria-pressed={source}
-            onClick={() => showSource(true)}
-          >
-            {labels.code}
-          </button>
-        </div>
+        <MediaModes
+          label={labels.title}
+          sourceLabel={labels.code}
+          source={source}
+          onChange={showSource}
+        />
         <div className="media-actions" ref={actions}>
           {!source && (
             <div className="diagram-zoom">

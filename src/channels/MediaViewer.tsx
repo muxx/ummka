@@ -157,6 +157,37 @@ function MediaSaveButton({
   );
 }
 
+export function MediaModes({
+  label,
+  sourceLabel,
+  source,
+  onChange,
+}: {
+  label: string;
+  sourceLabel: string;
+  source: boolean;
+  onChange: (source: boolean) => void;
+}) {
+  return (
+    <div className="media-modes">
+      <button
+        type="button"
+        aria-pressed={!source}
+        onClick={() => onChange(false)}
+      >
+        {label}
+      </button>
+      <button
+        type="button"
+        aria-pressed={source}
+        onClick={() => onChange(true)}
+      >
+        {sourceLabel}
+      </button>
+    </div>
+  );
+}
+
 export function MediaHeader({
   name,
   heading,
@@ -167,7 +198,6 @@ export function MediaHeader({
   closeRef,
   closeLabel,
   actions,
-  hasModes = false,
 }: {
   name: string;
   heading: string;
@@ -178,11 +208,10 @@ export function MediaHeader({
   closeRef?: Ref<HTMLButtonElement>;
   closeLabel?: string;
   actions?: ReactNode;
-  hasModes?: boolean;
 }) {
   const label = closeLabel ?? (language === "ru" ? "Закрыть" : "Close");
   return (
-    <div className="media-header" data-modes={hasModes || undefined}>
+    <div className="media-header">
       <h2 id={heading} title={name}>
         {name}
       </h2>

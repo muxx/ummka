@@ -2,6 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import type { TextFormat } from "./post-attachment-cards.ts";
+import { withinEndDistance } from "./timeline-viewport.ts";
 
 function csvDelimiter(text: string) {
   const separators = [",", ";", "\t"];
@@ -122,6 +124,39 @@ function Csv({ text, language }: { text: string; language: EntryLanguage }) {
   );
 }
 
+// Hit testing a single text node can scan every line on each scroll. Keep
+// complete lines together so copying and wrapping preserve the file contents.
+function plainBlocks(text: string) {
+  const blocks = [];
+  let start = 0;
+  while (start < text.length) {
+    const next = text.indexOf("\n", start + 4096) + 1;
+    const end = next || text.length;
+    if (!start && end === text.length) return text;
+    blocks.push(<div key={start}>{text.slice(start, end)}</div>);
+    start = end;
+  }
+  return blocks;
+}
+
+function PlainText({
+  text,
+  language,
+}: {
+  text: string;
+  language: EntryLanguage;
+}) {
+  const content = useMemo(
+    () => plainBlocks(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")),
+    [text],
+  );
+  return content.length ? (
+    <div className="published-post post-literal">{content}</div>
+  ) : (
+    <p role="status">{language === "ru" ? "Файл пуст" : "File is empty"}</p>
+  );
+}
+
 function MarkdownSource({ text }: { text: string }) {
   const tokens = useMemo(
     () =>
@@ -196,6 +231,71 @@ function MarkdownDocument({
   );
 }
 
+// WebKit 26 includes a zero-width rect on the preceding line for the
+// first character after a newline. Only the glyph tracks the reading line.
+function characterTop(range: Range) {
+  for (const rect of range.getClientRects()) {
+    if (rect.width) return rect.top;
+  }
+  return range.getBoundingClientRect().top;
+}
+
+// Keep a character at the reading edge, even when the lines above it rewrap.
+function keepReadingPosition(paper: HTMLElement | null) {
+  const body = paper?.parentElement;
+  if (!paper || !body) return;
+  let anchor: { range: Range; top: number } | undefined;
+  let atEnd = false;
+  let height = 0;
+  const remember = () => {
+    // The browser can clamp the scroll offset before reporting a resize.
+    if ((anchor || atEnd) && height !== paper.offsetHeight) return;
+    height = paper.offsetHeight;
+    anchor = undefined;
+    atEnd = body.scrollTop > 0 && withinEndDistance(body, 0);
+    if (body.scrollTop <= 0 || atEnd) return;
+    const content = paper.querySelector(".published-post");
+    if (!content) return;
+    const top = body.getBoundingClientRect().top;
+    const range = document.caretRangeFromPoint?.(
+      content.getBoundingClientRect().left + 2,
+      top + 10,
+    );
+    if (
+      !range ||
+      !(range.startContainer instanceof Text) ||
+      !paper.contains(range.startContainer)
+    )
+      return;
+    if (range.startOffset < range.startContainer.length)
+      range.setEnd(range.startContainer, range.startOffset + 1);
+    anchor = { range, top: characterTop(range) - top };
+  };
+  const restore = () => {
+    height = paper.offsetHeight;
+    if (atEnd) body.scrollTop = body.scrollHeight;
+    else if (anchor && paper.contains(anchor.range.startContainer))
+      body.scrollTop +=
+        characterTop(anchor.range) -
+        body.getBoundingClientRect().top -
+        anchor.top;
+  };
+  const observer =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(restore)
+      : undefined;
+  if (observer) {
+    observer.observe(paper);
+    observer.observe(body);
+  } else window.addEventListener("resize", restore);
+  body.addEventListener("scroll", remember);
+  return () => {
+    body.removeEventListener("scroll", remember);
+    observer?.disconnect();
+    window.removeEventListener("resize", restore);
+  };
+}
+
 export function MediaDocument({
   name,
   read,
@@ -224,7 +324,7 @@ export function MediaDocument({
   workspace?: number;
   online: boolean;
   language: EntryLanguage;
-  format: "md" | "csv";
+  format: TextFormat;
   raw: boolean;
 }) {
   const obtain = workspace === undefined && online;
@@ -266,11 +366,15 @@ export function MediaDocument({
       key={String(raw)}
       className="media-doc-body"
       data-table={(format === "csv" && !raw) || undefined}
+      data-plain-document={format === "txt" || undefined}
       aria-label={language === "ru" ? "Содержимое файла" : "File contents"}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need a scroll target even when a document contains no links.
       tabIndex={0}
     >
-      <article className="media-paper">
+      <article
+        className="media-paper"
+        ref={!raw && format !== "csv" ? keepReadingPosition : undefined}
+      >
         {!result ? (
           <p role="status">
             {language === "ru" ? "Загружаем файл…" : "Loading file…"}
@@ -281,6 +385,8 @@ export function MediaDocument({
               ? "Предпросмотр недоступен."
               : "Preview unavailable."}
           </p>
+        ) : format === "txt" ? (
+          <PlainText text={result.text} language={language} />
         ) : raw ? (
           format === "md" ? (
             <MarkdownSource text={result.text} />

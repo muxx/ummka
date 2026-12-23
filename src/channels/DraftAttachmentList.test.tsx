@@ -526,77 +526,83 @@ test("a missing selected PDF asks for a new selection without fetching a server 
   expect(within(document.body).queryByRole("dialog")).toBeNull();
 });
 
-test("a draft Markdown attachment opens the same reader before and after upload", async () => {
-  const local: DraftFile = {
-    id: "local-key",
-    workspace: 9,
-    document: { name: "notes.md", mimeType: "text/markdown", size: "20" },
-    upload: { kind: "selected" },
-  };
-  const remote = "f".repeat(26);
-  const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
-  const connection = {
-    readPostFiles: vi.fn(),
-    canReadImagePreviews: false,
-    draftImageFormats: [],
-    canInferPublishedImagePreview: false,
-    canReadPdf: false,
-    openCachedPdf: vi.fn(),
-    observeOriginal: vi.fn(),
-    readMessageDocument,
-    openDraftPreview: vi
-      .fn()
-      .mockResolvedValue({ id: local.id, workspace: 99 }),
-    readChannelFile: vi.fn().mockResolvedValue({
-      postId: null,
-      file: { id: remote, name: "notes.md", mimeType: "text/markdown" },
-    }),
-  };
-  const view = render(
-    <DraftPreviewFixture connection={connection} file={local} />,
-  );
-  const page = within(document.body);
-  fireEvent.click(
-    within(view.container).getByRole("button", { name: "notes.md" }),
-  );
-  const dialog = await page.findByRole("dialog", { name: "notes.md" });
-  await within(dialog).findByRole("heading", { name: "Draft contents" });
-  expect(within(dialog).queryByRole("button", { name: /Download/ })).toBeNull();
-  expect(readMessageDocument).toHaveBeenLastCalledWith(
-    null,
-    local.id,
-    false,
-    expect.any(AbortSignal),
-    99,
-  );
-  view.rerender(
-    <DraftPreviewFixture
-      connection={connection}
-      file={{
-        ...local,
-        upload: { kind: "ready", id: remote, name: "notes.md", size: "20" },
-      }}
-    />,
-  );
-  expect(readMessageDocument).toHaveBeenCalledTimes(1);
-  expect(page.getByRole("dialog", { name: "notes.md" })).toBe(dialog);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-  expect(connection.openDraftPreview.mock.calls[0][2].aborted).toBe(true);
-  fireEvent.click(
-    within(view.container).getByRole("button", { name: "notes.md" }),
-  );
-  await within(
-    await page.findByRole("dialog", { name: "notes.md" }),
-  ).findByRole("heading", { name: "Draft contents" });
-  expect(readMessageDocument).toHaveBeenLastCalledWith(
-    null,
-    remote,
-    true,
-    expect.any(AbortSignal),
-    undefined,
-  );
-  view.unmount();
-});
+test.each([
+  { name: "notes.md", mimeType: "text/markdown" },
+  { name: "notes.txt", mimeType: "text/plain" },
+])(
+  "a draft $name opens the same reader before and after upload",
+  async ({ name, mimeType }) => {
+    const local: DraftFile = {
+      id: "local-key",
+      workspace: 9,
+      document: { name, mimeType, size: "20" },
+      upload: { kind: "selected" },
+    };
+    const remote = "f".repeat(26);
+    const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
+    const connection = {
+      readPostFiles: vi.fn(),
+      canReadImagePreviews: false,
+      draftImageFormats: [],
+      canInferPublishedImagePreview: false,
+      canReadPdf: false,
+      openCachedPdf: vi.fn(),
+      observeOriginal: vi.fn(),
+      readMessageDocument,
+      openDraftPreview: vi
+        .fn()
+        .mockResolvedValue({ id: local.id, workspace: 99 }),
+      readChannelFile: vi.fn().mockResolvedValue({
+        postId: null,
+        file: { id: remote, name, mimeType },
+      }),
+    };
+    const view = render(
+      <DraftPreviewFixture connection={connection} file={local} />,
+    );
+    const page = within(document.body);
+    fireEvent.click(within(view.container).getByRole("button", { name }));
+    const dialog = await page.findByRole("dialog", { name });
+    const checkContents = (viewer: HTMLElement) =>
+      mimeType === "text/plain"
+        ? within(viewer).findByText("# Draft contents")
+        : within(viewer).findByRole("heading", { name: "Draft contents" });
+    await checkContents(dialog);
+    expect(
+      within(dialog).queryByRole("button", { name: /Download/ }),
+    ).toBeNull();
+    expect(readMessageDocument).toHaveBeenLastCalledWith(
+      null,
+      local.id,
+      false,
+      expect.any(AbortSignal),
+      99,
+    );
+    view.rerender(
+      <DraftPreviewFixture
+        connection={connection}
+        file={{
+          ...local,
+          upload: { kind: "ready", id: remote, name, size: "20" },
+        }}
+      />,
+    );
+    expect(readMessageDocument).toHaveBeenCalledTimes(1);
+    expect(page.getByRole("dialog", { name })).toBe(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(connection.openDraftPreview.mock.calls[0][2].aborted).toBe(true);
+    fireEvent.click(within(view.container).getByRole("button", { name }));
+    await checkContents(await page.findByRole("dialog", { name }));
+    expect(readMessageDocument).toHaveBeenLastCalledWith(
+      null,
+      remote,
+      true,
+      expect.any(AbortSignal),
+      undefined,
+    );
+    view.unmount();
+  },
+);
 
 test.each(["notes.md", "archive.zip", "manual.pdf", "photo.png"])(
   "a recovered %s stays removable when its host has no reader or export command",
