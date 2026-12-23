@@ -4799,6 +4799,7 @@ dependencies = [
  "gdkx11",
  "gio-unix",
  "gtk",
+ "h2",
  "http-body-util",
  "http-cache-semantics",
  "httpdate",

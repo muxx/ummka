@@ -256,11 +256,18 @@ async fn manifest(builder: UpdaterBuilder) -> Result<Option<Update>, ManifestErr
         })
         .build()
         .map_err(|_| ManifestError::Invalid)?;
-    updater.check().await.map_err(|error| match error {
-        Error::ReleaseNotFound if temporary.load(Ordering::Relaxed) => ManifestError::Temporary,
+    updater
+        .check()
+        .await
+        .map_err(|error| manifest_failure(error, temporary.load(Ordering::Relaxed)))
+}
+
+fn manifest_failure(error: Error, temporary: bool) -> ManifestError {
+    match error {
+        Error::ReleaseNotFound if temporary => ManifestError::Temporary,
         Error::Reqwest(e) if interrupted(&e) => ManifestError::Temporary,
         _ => ManifestError::Invalid,
-    })
+    }
 }
 
 fn cached_after_error(
@@ -298,6 +305,20 @@ fn interrupted(error: &reqwest::Error) -> bool {
                     | ErrorKind::BrokenPipe
                     | ErrorKind::TimedOut
             );
+        }
+        if let Some(h2) = err.downcast_ref::<h2::Error>() {
+            use h2::Reason;
+            return h2.is_remote()
+                && (h2.is_reset() || h2.is_go_away())
+                && matches!(
+                    h2.reason(),
+                    Some(
+                        Reason::CANCEL
+                            | Reason::INTERNAL_ERROR
+                            | Reason::REFUSED_STREAM
+                            | Reason::NO_ERROR
+                    )
+                );
         }
         if err
             .downcast_ref::<hyper::Error>()
@@ -392,6 +413,32 @@ mod tests {
         result.err().expect("expected failed manifest request")
     }
 
+    async fn reset_stream(reason: h2::Reason) -> ManifestError {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut connection = h2::server::handshake(socket).await.unwrap();
+            let (_, mut stream) = connection.accept().await.unwrap().unwrap();
+            stream.send_reset(reason);
+            // Drive the connection until the client receives the reset.
+            let _ = connection.accept().await;
+        });
+        let result = reqwest::Client::builder()
+            .no_proxy()
+            .http2_prior_knowledge()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/latest.json"))
+            .send()
+            .await;
+        server.abort();
+        let error = result.unwrap_err();
+        assert!(!error.is_timeout());
+        manifest_failure(error.into(), false)
+    }
+
     #[tokio::test]
     async fn interrupted_manifest_keeps_only_the_same_verified_download() {
         let dir = tempfile::tempdir().unwrap();
@@ -429,6 +476,15 @@ mod tests {
                 .is_err()
             );
         }
+        for reason in [h2::Reason::CANCEL, h2::Reason::INTERNAL_ERROR] {
+            let saved = cached_after_error(reset_stream(reason).await, candidate(), true).unwrap();
+            assert!(Arc::ptr_eq(&archive, &saved.archive.unwrap()));
+            assert!(cached_after_error(reset_stream(reason).await, candidate(), false).is_err());
+        }
+        assert!(matches!(
+            reset_stream(h2::Reason::PROTOCOL_ERROR).await,
+            ManifestError::Invalid
+        ));
         // A missing release and a complete but malformed body retire the offer.
         for response in [
             "404 Not Found\r\nContent-Length: 0\r\n\r\n",
