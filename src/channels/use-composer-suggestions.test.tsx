@@ -129,6 +129,7 @@ function Editor({
   emojiAccount,
   ownReactions,
   edited,
+  hasAttachments,
   complete,
   online = true,
   sessionIssue = () => {},
@@ -138,6 +139,7 @@ function Editor({
   emojiAccount?: ComposerEmojiAccount;
   ownReactions?: () => string[];
   edited?: boolean;
+  hasAttachments?: boolean;
   complete?: (text: string) => void;
   online?: boolean;
   sessionIssue?: (issue: "session" | "unauthorized") => void;
@@ -156,6 +158,7 @@ function Editor({
       })),
     mentions,
     edited,
+    hasAttachments,
     location: { channelId: id(1) },
     field,
     language: "ru",
@@ -2552,3 +2555,65 @@ test("minus emoji prefers an exact case-sensitive custom name over a more recent
     ),
   ).toEqual({ kind: "reaction", action: "remove", emoji: "Team_wave" });
 });
+
+test.each([false, true])(
+  "a late exact emoji removal overrides only an automatic choice (navigated %s)",
+  async (navigated) => {
+    observePageMarkers();
+    const account = emojiSource();
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "custom", id: id(2), name: "team_wave" },
+      { kind: "custom", id: id(4), name: "team_wave_more" },
+    ]);
+    type Answer = Awaited<
+      ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>
+    >;
+    let finish!: (value: Answer) => void;
+    const delayed = new Promise<Answer>((done) => {
+      finish = done;
+    });
+    account.searchCustomEmoji.mockImplementation(async (term) =>
+      term === "Team_wave" ? delayed : { kind: "ready", emoji: [] },
+    );
+    render(
+      <Editor
+        emojiAccount={account}
+        ownReactions={() => ["team_wave", "Team_wave"]}
+      />,
+    );
+    const field = input();
+    field.focus();
+    typeAt(field, "-:Team_wave");
+    await screen.findByRole("option", { name: ":team_wave:", selected: true });
+    if (navigated) {
+      fireEvent.keyDown(field, { key: "ArrowDown" });
+      fireEvent.keyDown(field, { key: "ArrowUp" });
+    }
+    await waitFor(() =>
+      expect(account.searchCustomEmoji).toHaveBeenCalledTimes(2),
+    );
+    await act(async () =>
+      finish({ kind: "ready", emoji: [serverEmoji("Team_wave", 3)] }),
+    );
+    expect(labels()[0]).toBe(":Team_wave:");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(navigated ? "-:team_wave: " : "-:Team_wave: ");
+  },
+);
+
+test.each([{ edited: true }, { hasAttachments: true }])(
+  "signed emoji codes keep their full text names in messages %j",
+  async (props) => {
+    render(<Editor emojiAccount={emojiSource()} {...props} online={false} />);
+    const field = input();
+    field.focus();
+    const long =
+      "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+    for (const sign of ["+", "-"]) {
+      typeAt(field, sign + ":" + long);
+      await screen.findByRole("option", { name: ":" + long + ":" });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(field.value).toBe(sign + ":" + long + ": ");
+    }
+  },
+);

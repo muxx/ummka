@@ -187,6 +187,7 @@ export function useComposerSuggestions({
   ownReactions,
   mentions,
   edited = false,
+  hasAttachments = false,
   location,
   field,
   language,
@@ -202,6 +203,7 @@ export function useComposerSuggestions({
   mentions?: ComposerMentionSource;
   /** Completion edits a saved post, which doesn't notify anyone. */
   edited?: boolean;
+  hasAttachments?: boolean;
   location: { channelId: string; rootId?: string };
   field: RefObject<HTMLTextAreaElement | null>;
   language: EntryLanguage;
@@ -324,7 +326,12 @@ export function useComposerSuggestions({
         : null,
     [eligible, emojiAccount, commandText, terms],
   );
-  const reaction = emojiTerm?.from === 1 && /^[+-]:/.test(beforeCaret);
+  const reaction =
+    !edited &&
+    !hasAttachments &&
+    emojiTerm?.from === 1 &&
+    /^[+-]:/.test(beforeCaret) &&
+    /^:?\s*$/.test(message.slice(beforeCaret.length));
   const own =
     reaction && beforeCaret.startsWith("-:") ? ownReactions : undefined;
   const {
@@ -642,9 +649,13 @@ export function useComposerSuggestions({
     active?.emoji || active?.channel
       ? optionCursor(active, selected)
       : undefined;
+  // An exact owned name can arrive after a cached alias. Keep the automatic
+  // removal choice on the best match until the user navigates by keyboard.
+  const automaticRemoval = Boolean(own && typeof cursor === "number");
   useLayoutEffect(() => {
-    if (activeKey && cursor !== activeKey) setCursor(activeKey);
-  }, [activeKey, cursor]);
+    if (!automaticRemoval && activeKey && cursor !== activeKey)
+      setCursor(activeKey);
+  }, [activeKey, cursor, automaticRemoval]);
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
@@ -652,7 +663,11 @@ export function useComposerSuggestions({
   // A signed response can insert sections above the current keyboard choice.
   // Emoji results can reorder a flat list while the user is scrolling.
   // Reveal on keyboard selection changes, independent of the row index.
-  const revealKey = active?.emoji ? activeKey : activeId;
+  const revealKey = automaticRemoval
+    ? "automatic-removal"
+    : active?.emoji
+      ? activeKey
+      : activeId;
   const layout = active?.emoji
     ? "emoji"
     : options

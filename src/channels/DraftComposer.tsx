@@ -667,6 +667,7 @@ function DraftField({
   const suggestions = useComposerSuggestions({
     emojiAccount,
     ownReactions: editing.ownReactions,
+    hasAttachments: visibleFiles.length > 0,
     commands,
     mentions,
     location: editor.location,
