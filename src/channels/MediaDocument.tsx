@@ -3,6 +3,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import type { TextFormat } from "./post-attachment-cards.ts";
+import { withinEndDistance } from "./timeline-viewport.ts";
 
 function csvDelimiter(text: string) {
   const separators = [",", ";", "\t"];
@@ -123,6 +124,21 @@ function Csv({ text, language }: { text: string; language: EntryLanguage }) {
   );
 }
 
+// Hit testing a single text node can scan every line on each scroll. Keep
+// complete lines together so copying and wrapping preserve the file contents.
+function plainBlocks(text: string) {
+  const blocks = [];
+  let start = 0;
+  while (start < text.length) {
+    const next = text.indexOf("\n", start + 4096) + 1;
+    const end = next || text.length;
+    if (!start && end === text.length) return text;
+    blocks.push(<div key={start}>{text.slice(start, end)}</div>);
+    start = end;
+  }
+  return blocks;
+}
+
 function PlainText({
   text,
   language,
@@ -130,8 +146,11 @@ function PlainText({
   text: string;
   language: EntryLanguage;
 }) {
-  const content = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  return content ? (
+  const content = useMemo(
+    () => plainBlocks(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")),
+    [text],
+  );
+  return content.length ? (
     <div className="published-post post-literal">{content}</div>
   ) : (
     <p role="status">{language === "ru" ? "Файл пуст" : "File is empty"}</p>
@@ -224,9 +243,7 @@ function keepReadingPosition(paper: HTMLElement | null) {
     if ((anchor || atEnd) && height !== paper.offsetHeight) return;
     height = paper.offsetHeight;
     anchor = undefined;
-    atEnd =
-      body.scrollTop > 0 &&
-      body.scrollHeight - body.clientHeight - body.scrollTop <= 1;
+    atEnd = body.scrollTop > 0 && withinEndDistance(body, 0);
     if (body.scrollTop <= 0 || atEnd) return;
     const content = paper.querySelector(".published-post");
     if (!content) return;

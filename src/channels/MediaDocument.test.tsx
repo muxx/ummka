@@ -12,6 +12,23 @@ import { MediaDownloads, MediaSave } from "./MediaViewer.tsx";
 
 afterEach(cleanup);
 
+async function openPlain(text: string) {
+  render(
+    <MediaDocument
+      read={async () => text}
+      fileId="f"
+      postId="p"
+      format="txt"
+      language="en"
+      online
+      raw={false}
+    />,
+  );
+  const region = screen.getByRole("region");
+  await waitFor(() => expect(region.textContent).not.toBe("Loading file…"));
+  return region;
+}
+
 test.each([
   ["", "File is empty"],
   ["\uFEFF", "File is empty"],
@@ -19,21 +36,20 @@ test.each([
 ])(
   "plain text distinguishes empty files from whitespace: %j",
   async (text, expected) => {
-    render(
-      <MediaDocument
-        read={async () => text}
-        fileId="f"
-        postId="p"
-        format="txt"
-        language="en"
-        online
-        raw={false}
-      />,
-    );
-    const region = screen.getByRole("region");
-    await waitFor(() => expect(region.textContent).toBe(expected));
+    expect((await openPlain(text)).textContent).toBe(expected);
   },
 );
+
+test("large logs keep complete lines and exact whitespace across blocks", async () => {
+  const text = `${"x\n".repeat(250000)}\n${"a".repeat(8192)}\n\t<end>`;
+  const region = await openPlain(text);
+  expect(region.textContent).toBe(text);
+  const blocks = Array.from(region.querySelectorAll(".post-literal > div"));
+  expect(blocks.length).toBeGreaterThan(1);
+  expect(
+    blocks.slice(0, -1).every((block) => block.textContent?.endsWith("\n")),
+  ).toBe(true);
+});
 
 test("CSV preserves quoted newlines, delimiters, escaped quotes, empty cells and a BOM", () => {
   expect(csvRows('\uFEFFname,note,\r\n"one, two","a""b\nc",\r\n')).toEqual([

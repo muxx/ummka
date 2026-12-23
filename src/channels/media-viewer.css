@@ -296,6 +296,7 @@
 .media-paper .published-post h3 {
   font-size: 1.18em;
 }
+.media-paper .post-literal > div,
 .media-paper .published-post :first-child {
   margin-block-start: 0;
 }

@@ -412,6 +412,24 @@ async function checkAttachmentLayout() {
         body.getBoundingClientRect().bottom + 1
     )
       throw Error("Long logs must scroll to the end under a fixed header");
+    for (const follow of [false, true]) {
+      body.scrollTop = body.scrollHeight;
+      if (!follow) {
+        const end = body.scrollTop;
+        body.scrollTop -= 1 / window.devicePixelRatio;
+        if (body.scrollTop === end) body.scrollTop -= 1;
+      }
+      await reflow();
+      text.style.maxWidth = "10ch";
+      await reflow();
+      const distance = body.scrollHeight - body.clientHeight - body.scrollTop;
+      if (follow ? distance > 1 : distance < 20)
+        throw Error(
+          `Reflow left ${distance}px below the log (follow ${follow})`,
+        );
+      text.style.maxWidth = "";
+      await reflow();
+    }
     flushSync(() =>
       fireEvent.click(within(reader).getByRole("button", { name: "Close" })),
     );
