@@ -186,36 +186,53 @@ fn launch_installer(path: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LockKind {
+    Flock,
+    Record,
+}
+
 // APT lock files persist after APT exits and often cannot be opened by the
 // desktop user. Compare their device/inode with active kernel locks instead.
 // This is only a hint for Retry. APT still acquires its own locks on every run.
-fn locks_busy(paths: &[&Path]) -> Option<bool> {
+fn locks_busy(paths: &[(&Path, LockKind)]) -> Option<bool> {
     use rustix::fs::{major, minor};
     use std::{fs, os::unix::fs::MetadataExt};
     let mut keys = Vec::new();
-    for path in paths {
+    for &(path, kind) in paths {
         let meta = match fs::metadata(path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => return None,
         };
-        keys.push(format!(
-            "{:02x}:{:02x}:{}",
-            major(meta.dev()),
-            minor(meta.dev()),
-            meta.ino()
+        keys.push((
+            kind,
+            format!(
+                "{:02x}:{:02x}:{}",
+                major(meta.dev()),
+                minor(meta.dev()),
+                meta.ino()
+            ),
         ));
     }
     if keys.is_empty() {
         return None;
     }
     let locks = fs::read_to_string("/proc/locks").ok()?;
-    Some(
-        locks
-            .lines()
-            .filter_map(|line| line.split_whitespace().nth(5))
-            .any(|key| keys.iter().any(|k| k == key)),
-    )
+    Some(locks.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        // On local Linux filesystems flock and record locks are independent.
+        // OFD locks conflict with POSIX locks. Ignore queued waiters (->).
+        let kind = match fields.nth(1) {
+            Some("FLOCK") => LockKind::Flock,
+            Some("POSIX" | "OFDLCK") => LockKind::Record,
+            _ => return false,
+        };
+        fields.nth(3).is_some_and(|key| {
+            keys.iter()
+                .any(|(expected, id)| *expected == kind && id == key)
+        })
+    }))
 }
 
 #[tauri::command]
@@ -227,14 +244,15 @@ pub async fn deb_installer_busy() -> Option<bool> {
         }
         // APT places its locks next to the configured path, even for a status symlink.
         let dpkg = paths.status.parent()?;
+        use LockKind::{Flock, Record};
         locks_busy(&[
-            Path::new("/run/ummka-apt.lock"),
-            Path::new("/var/lib/dpkg/lock-frontend"),
-            Path::new("/var/lib/dpkg/lock"),
-            &dpkg.join("lock-frontend"),
-            &dpkg.join("lock"),
-            &paths.archives.join("lock"),
-            Path::new("/var/lib/apt/lists/lock"),
+            (Path::new("/run/ummka-apt.lock"), Flock),
+            (Path::new("/var/lib/dpkg/lock-frontend"), Record),
+            (Path::new("/var/lib/dpkg/lock"), Record),
+            (&dpkg.join("lock-frontend"), Record),
+            (&dpkg.join("lock"), Record),
+            (&paths.archives.join("lock"), Record),
+            (Path::new("/var/lib/apt/lists/lock"), Record),
         ])
     })
     .await
