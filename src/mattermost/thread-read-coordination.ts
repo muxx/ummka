@@ -48,7 +48,7 @@ type Unknown = Readonly<{
   };
 }>;
 type Manual =
-  | { kind: "read" }
+  | { kind: "read"; readAt?: number }
   | {
       kind: "unread";
       lastPost: (signal: AbortSignal) => Promise<ThreadMarkPost | null>;
@@ -391,7 +391,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                           )
                         : undefined;
                     }
-                  : undefined,
+                  : command.kind === "read"
+                    ? command.readAt
+                    : undefined,
                 signal,
                 onSend,
                 ...(command.kind === "auto" && command.checkBeforeRead

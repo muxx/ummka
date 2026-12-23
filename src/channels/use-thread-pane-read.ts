@@ -82,8 +82,12 @@ function earlierUnread(mark: Mark | undefined, window: ThreadReadWindow) {
   };
 }
 
-function coversUnread(attempt: Attempt, mark: Mark, window: ThreadReadWindow) {
-  const prefix = attempt.recovery?.earlierUnread;
+export function coversUnread(
+  mark: Mark,
+  window: ThreadReadWindow,
+  attempt?: Attempt,
+) {
+  const prefix = attempt?.recovery?.earlierUnread;
   const verified = window.rows.filter(
     (row) =>
       row.createAt > mark.lastViewedAt &&
@@ -109,7 +113,7 @@ function canRepeatView(
       (attempt.recovery.endMention
         ? window.readAt === undefined && window.through === mark.lastViewedAt
         : window.through > mark.lastViewedAt) &&
-      coversUnread(attempt, mark, window),
+      coversUnread(mark, window, attempt),
   );
 }
 
@@ -307,6 +311,8 @@ export function useThreadPaneRead(
         next &&
           next.at === confirmingEnd?.at &&
           next.kind === confirmingEnd.kind &&
+          current &&
+          coversUnread(current, readWindow()) &&
           isEndVisible?.(),
       );
     };
@@ -577,12 +583,12 @@ export function useThreadPaneRead(
         if (
           attempt.recovery?.through &&
           window.atEnd &&
-          !coversUnread(attempt, mark, window)
+          !coversUnread(mark, window, attempt)
         ) {
           await verifyEnd();
           // Let the refreshed replies render before checking the viewport again.
           return (
-            !signal.aborted && coversUnread(attempt, mark, visibleWindow())
+            !signal.aborted && coversUnread(mark, visibleWindow(), attempt)
           );
         }
         if (canRepeatView(attempt, mark, window)) {
@@ -605,7 +611,7 @@ export function useThreadPaneRead(
           visit.getUncertainty() === attempt &&
           (!latest ||
             !sameUnreadBoundary(attempt, latest) ||
-            !coversUnread(attempt, latest, visibleWindow()));
+            !coversUnread(latest, visibleWindow(), attempt));
         if (superseded || temporaryHistoryFailure(error)) {
           if (attempt?.recovery)
             attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
@@ -660,7 +666,7 @@ export function useThreadPaneRead(
         !denied,
     ),
     openingMark: mark ?? undefined,
-    pendingEnd,
+    pendingEnd: pendingEnd && membership && { ...pendingEnd, membership },
     readThrough: mark?.lastViewedAt,
     lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:

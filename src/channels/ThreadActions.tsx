@@ -14,9 +14,10 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
-import type {
-  AccountThreadReads,
-  ThreadMarkPost,
+import {
+  type AccountThreadReads,
+  hasEndMention,
+  type ThreadMarkPost,
 } from "../mattermost/thread-read-coordination.ts";
 import {
   canUsePublishedPostActions,
@@ -322,9 +323,16 @@ export function ThreadActions({
             : undefined;
         let refreshed: Promise<void> | undefined;
         try {
+          const mark = model.latestMembership(rootId);
           const result = await command.manual(
             unread
-              ? { kind: "read" }
+              ? {
+                  kind: "read",
+                  readAt:
+                    mark && hasEndMention(mark)
+                      ? mark.lastViewedAt + 1
+                      : undefined,
+                }
               : {
                   kind: "unread",
                   lastPost: lastReply,
@@ -336,7 +344,13 @@ export function ThreadActions({
           if (!available()) return;
           if (result.kind === "confirmed") {
             refreshed = model.confirmRead(result.mark);
-            report(unread ? text.markedRead : text.markedUnread, "success");
+            if (
+              unread &&
+              (result.mark.unreadReplies || result.mark.unreadMentions)
+            )
+              report(text.markFailed);
+            else
+              report(unread ? text.markedRead : text.markedUnread, "success");
           } else if (
             result.kind === "unknown" ||
             (result.kind === "not-sent" && result.reason === "previous-unknown")

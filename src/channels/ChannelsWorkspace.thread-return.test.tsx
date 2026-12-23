@@ -67,10 +67,11 @@ async function openInbox(mentions = 0, unread = 0, queuedRecovery = false) {
     ...mark,
     following: true,
   }));
+  const newReplies = [last];
   account.readThreadPage.mockImplementation(async () => ({
     ...page,
     root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
-    replies: mark.lastReplyAt === 202 ? [first] : [first, last],
+    replies: mark.lastReplyAt === 202 ? [first] : [first, ...newReplies],
   }));
   const write = account.markFollowedThreadRead;
   write.mockImplementation(async (_team, _root, at, _signal, sent) => {
@@ -82,7 +83,7 @@ async function openInbox(mentions = 0, unread = 0, queuedRecovery = false) {
   });
   fireEvent.click(await threads());
   const row = await screen.findByRole("button", { name: /Review this build/ });
-  return { account, focus, teamRead, mark, write, row, post };
+  return { account, focus, teamRead, mark, write, row, post, newReplies };
 }
 
 test.each(["before", "after"])(
@@ -170,22 +171,38 @@ test("a mention outside the visible end waits for the reader to scroll", async (
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
 });
 
-test("a mention alone offers Mark as read in the list", async () => {
-  const { row, write } = await openInbox(1);
-  const item = row.closest("li");
-  if (!item) throw Error("Missing inbox row");
-  fireEvent.click(
-    within(item).getByRole("button", { name: "Discussion actions" }),
-  );
-  const menu = within(
-    await screen.findByRole("dialog", { name: "Discussion actions" }),
-  );
-  fireEvent.click(menu.getByRole("button", { name: "Mark as read" }));
-  await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  await waitFor(() =>
-    expect(row.querySelector(".inbox-mention-count")).toBeNull(),
-  );
-});
+test.each([true, false])(
+  "a manual end mention read uses the signed time and checks the result (cleared: %s)",
+  async (cleared) => {
+    const { row, write, mark } = await openInbox(1);
+    write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+      sent?.();
+      mark.lastViewedAt = at ?? 142;
+      mark.unreadReplies = Number(mark.lastViewedAt < 202);
+      mark.unreadMentions = Number(!cleared || mark.lastViewedAt <= 202);
+      return { ...mark };
+    });
+    const item = row.closest("li");
+    if (!item) throw Error("Missing inbox row");
+    fireEvent.click(
+      within(item).getByRole("button", { name: "Discussion actions" }),
+    );
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    );
+    fireEvent.click(menu.getByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect(write.mock.calls[0]?.[2]).toBe(203);
+    if (!cleared) {
+      await screen.findByText("Couldn’t update the read status.");
+      expect(screen.queryByText("Marked as read.")).toBeNull();
+      return;
+    }
+    await waitFor(() =>
+      expect(row.querySelector(".inbox-mention-count")).toBeNull(),
+    );
+  },
+);
 
 test("a newer mention beyond the loaded end cannot confirm the current window", async () => {
   const { row, mark, teamRead, write } = await openInbox();
@@ -283,9 +300,17 @@ test("the first mention receipt leaves a reply arriving on the server unread", a
   expect(mark.unreadMentions).toBe(0);
 });
 
-async function reopenBeforeList() {
+async function reopenBeforeList(withEarlierReply = false) {
   const view = await openInbox();
-  const { row, mark } = view;
+  const { row, mark, newReplies } = view;
+  if (withEarlierReply)
+    newReplies.unshift({
+      ...newReplies[0],
+      id: "q".repeat(26),
+      createAt: 299,
+      updateAt: 299,
+      message: "Before the last reply",
+    });
   fireEvent.click(row);
   await (await pane()).findByText("Earlier");
   fireEvent.click(screen.getByRole("button", { name: "General" }));
@@ -382,7 +407,7 @@ test("a late end mention remains bounded after focus returns above it", async ()
 test.each([299, 301])(
   "a late list with a mention at %i confirms only the verified boundary",
   async (mentionAt) => {
-    const { mark, write, teamRead } = await reopenBeforeList();
+    const { mark, write, teamRead } = await reopenBeforeList(true);
     mark.unreadReplies = 2;
     mark.unreadMentions = 1;
     write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
@@ -550,5 +575,51 @@ test.each(["scroll", "blur"])(
     await waitFor(() => expect(mark.lastViewedAt).toBe(203));
     expect(write).toHaveBeenCalledTimes(2);
     expect(thread.queryByRole("button", check)).toBeNull();
+  },
+);
+
+test.each(["before", "during"])(
+  "a tied reply reported %s receipt preparation must appear before dispatch",
+  async (phase) => {
+    const { account, mark, write, teamRead } = await reopenBeforeList();
+    const original = await account.readThreadPage.mock.results.at(-1)?.value;
+    const last = original?.replies.at(-1);
+    if (!last || !original) throw Error("Missing page");
+    const release = deferred<void>();
+    const sentOld = vi.fn();
+    if (phase === "during") {
+      write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+        await release.promise;
+        sent?.();
+        sentOld();
+        return { ...mark };
+      });
+      mark.unreadReplies = 1;
+      await teamRead();
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    }
+    const refreshed = deferred<typeof original>();
+    account.readThreadPage.mockReturnValueOnce(refreshed.promise);
+    const calls = account.readThreadPage.mock.calls.length;
+    mark.unreadReplies = 2;
+    await teamRead();
+    await act(async () => release.resolve());
+    expect(sentOld).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(phase === "during" ? 1 : 0);
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(calls + 1),
+    );
+    await act(async () =>
+      refreshed.resolve({
+        ...original,
+        replies: [
+          ...original.replies,
+          { ...last, id: "z".repeat(26), message: "Tied" },
+        ],
+      }),
+    );
+    await (await pane()).findByText("Tied");
+    await waitFor(() => expect(mark.lastViewedAt).toBe(301));
+    expect(write).toHaveBeenCalledTimes(phase === "during" ? 2 : 1);
   },
 );

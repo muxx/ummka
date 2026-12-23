@@ -144,7 +144,7 @@ import {
   timelinePostRevision,
 } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
-import { useThreadPaneRead } from "./use-thread-pane-read.ts";
+import { coversUnread, useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type {
@@ -1022,6 +1022,12 @@ function ThreadContent({
       : undefined;
   const pendingEnd =
     endReceipt !== undefined && last?.createAt === endReceipt.at;
+  // A second reply can share the last timestamp. A receipt for either
+  // would also mark the other, so verify the signed count first.
+  const missingReplies =
+    pendingEnd &&
+    endReceipt.kind === "reply" &&
+    !coversUnread(endReceipt.membership, reader.readReceiptWindow());
   const replyToRead =
     !boundedLink && liveReply
       ? liveReply
@@ -1061,7 +1067,7 @@ function ThreadContent({
       !confirmView ||
       refreshed !== reader ||
       !reachedEnd ||
-      verifiedEnd ||
+      (verifiedEnd && !missingReplies) ||
       (!pendingEnd &&
         (lastViewedAt === undefined || reachedEnd.createAt <= lastViewedAt)) ||
       checkingEnd.current === reachedEnd.id ||
@@ -1077,6 +1083,7 @@ function ThreadContent({
     reader,
     reachedEnd,
     verifiedEnd,
+    missingReplies,
     pendingEnd,
     state.down.status,
     lastViewedAt,
@@ -1086,6 +1093,7 @@ function ThreadContent({
   const canMark = Boolean(
     confirmView &&
       (lastViewedAt !== undefined || replyToRead) &&
+      !missingReplies &&
       (!pendingEnd || endReceipt.kind !== "mention" || verifiedEnd) &&
       !review &&
       refreshed === reader &&
