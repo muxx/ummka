@@ -144,6 +144,7 @@ test("waits for a complete roster, retries only the read and keeps selected peer
     .mockResolvedValue({ kind: "G", profiles: [peers[0], second] });
   vi.mocked(p.account.readConversationRecipients).mockResolvedValue({
     profiles: [own, peers[2]],
+    deactivated: [second],
     nextPage: null,
   });
   render(<StartConversationDialog {...p} />);

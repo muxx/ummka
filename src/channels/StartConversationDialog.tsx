@@ -297,11 +297,13 @@ export function StartConversationDialog({
   useLayoutEffect(() => {
     if (!selected.size) return;
     const keep = Array.from(selected).filter(
+      // Existing group members stay selected until explicitly removed.
       ([id, person]) =>
+        (roster.kind === "ready" && roster.profiles.includes(person)) ||
         !isDeactivated(newestProfile(profiles.byId.get(id), person)),
     );
     if (keep.length !== selected.size) setSelected(new Map(keep));
-  }, [profiles, selected]);
+  }, [profiles, roster, selected]);
   const recent = useMemo(() => {
     if (!channels || !online || state.status === "denied") return [];
     return recentConversations(
