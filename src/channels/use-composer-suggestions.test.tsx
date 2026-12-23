@@ -2617,3 +2617,34 @@ test.each([{ edited: true }, { hasAttachments: true }])(
     }
   },
 );
+
+test("late unowned emoji matches leave the selected removal intact", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.searchCustomEmoji.mockResolvedValue({
+    kind: "ready",
+    emoji: [serverEmoji("tad")],
+  });
+  render(<Editor emojiAccount={account} ownReactions={() => []} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "-:tad");
+  await screen.findByRole("option", { name: ":tada:", selected: true });
+  await screen.findByRole("option", { name: ":tad:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:tada: ");
+});
+
+test("vertical caret navigation reopens emoji suggestions in a focused multiline draft", async () => {
+  render(<Editor emojiAccount={emojiSource()} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":tad\nready");
+  act(() => field.blur());
+  field.focus();
+  field.setSelectionRange(4, 4);
+  fireEvent.keyUp(field, { key: "ArrowUp" });
+  await screen.findByRole("option", { name: ":tada:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":tada:\nready");
+});

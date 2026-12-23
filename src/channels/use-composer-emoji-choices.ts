@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { isMattermostEmojiName } from "../mattermost/model-fields.ts";
 import type { StandardEmojiTone } from "../mattermost/standard-emoji-picker.ts";
@@ -13,6 +13,7 @@ export type ComposerReactionSource = () =>
   | {
       subscribe: (notify: () => void) => () => void;
       snapshot: () => ReactionWrite | null;
+      customEmojiId?: (name: string) => Promise<string | undefined>;
       names: (write: ReactionWrite | null) => string[];
     }
   | undefined;
@@ -21,6 +22,7 @@ export type EmojiChoice = {
   reference: RecentEmoji;
   glyph?: string;
   alias?: string;
+  owned: boolean;
 };
 type Directory = Exclude<
   ReturnType<typeof useStandardEmojiCatalog>,
@@ -41,6 +43,7 @@ function rankMatches(
   recent: readonly RecentEmoji[],
   server: Snapshot,
   lowercase: Snapshot | undefined,
+  badges: readonly RecentEmoji[],
   own: readonly string[],
   reaction: boolean,
 ) {
@@ -67,11 +70,13 @@ function rankMatches(
         ? item.kind === "custom" && item.id === reference.id
         : item.kind === "standard" && item.name === canonical,
     );
+    const owned = own.includes(reference.name);
     const candidate = {
+      owned,
       reference,
       glyph,
       alias: reference.name.toLowerCase().includes(term) ? undefined : match,
-      rank: own.includes(reference.name)
+      rank: owned
         ? reference.name === query
           ? -1
           : strength(reference.name.toLowerCase())
@@ -130,6 +135,7 @@ function rankMatches(
     for (const item of [
       ...remote,
       ...fallback,
+      ...badges,
       ...server.browse.entries,
       ...recent,
     ]) {
@@ -204,6 +210,54 @@ export function useComposerEmojiChoices(
     folded !== term ? folded : undefined,
     online,
   );
+  // Reuse exact lookups from reaction badges. A case-sensitive server
+  // search can miss the spelling already present on the target post.
+  const lookup = target?.customEmojiId;
+  // Badge snapshots can refresh without changing any names. Emoji codes
+  // never contain spaces, so the joined names provide a stable lookup key.
+  const names = useMemo(() => {
+    if (
+      !online ||
+      !lookup ||
+      !folded ||
+      !local ||
+      local === "failed" ||
+      server?.denied
+    )
+      return "";
+    return own
+      .filter(
+        (name) =>
+          name.toLowerCase().includes(folded) &&
+          !local.findStandardEmoji(name) &&
+          isMattermostEmojiName(name),
+      )
+      .join(" ");
+  }, [online, lookup, folded, local, server?.denied, own]);
+  const [resolved, setResolved] = useState<{
+    lookup: typeof lookup;
+    names: string;
+    rows: RecentEmoji[];
+  }>();
+  useEffect(() => {
+    if (!names || !lookup) return;
+    let live = true;
+    void Promise.all(
+      names.split(" ").map(async (name) => {
+        const id = await lookup(name);
+        return id ? [{ kind: "custom" as const, id, name }] : [];
+      }),
+    ).then((entries) => {
+      if (live) setResolved({ lookup, names, rows: entries.flat() });
+    });
+    return () => {
+      live = false;
+    };
+  }, [lookup, names]);
+  const badges =
+    resolved && resolved.lookup === lookup && resolved.names === names
+      ? resolved.rows
+      : empty;
   const choices = useMemo(
     () =>
       local && local !== "failed" && tone && term && server
@@ -214,17 +268,19 @@ export function useComposerEmojiChoices(
             recent ?? empty,
             server,
             lowercase,
+            badges,
             own,
             reaction,
           )
         : [],
-    [local, term, tone, recent, server, lowercase, own, reaction],
+    [local, term, tone, recent, server, lowercase, badges, own, reaction],
   );
   const initializing = Boolean(
     active && (local === undefined || tone === undefined),
   );
   const pending =
     initializing ||
+    Boolean(names && badges === empty) ||
     Boolean(
       online &&
         (searchPending(server, term) || searchPending(lowercase, folded)),

@@ -231,6 +231,7 @@ export function useComposerSuggestions({
   const request = useRef<AbortController | null>(null);
   const selection = useRef<{ node: HTMLTextAreaElement; input: Input }>(null);
   const [input, setInput] = useState<Input | null>(null);
+  const [navigated, setNavigated] = useState(false);
   const [cursor, setCursor] = useState<string | number>(0);
   const [response, setResponse] = useState<{
     input: Input;
@@ -633,29 +634,29 @@ export function useComposerSuggestions({
       ? `${option.mention.section}:${option.completion}`
       : index;
   }
+  // An owned match may supersede an automatic fallback. Other late rows
+  // preserve the selection, as does any explicit keyboard choice.
   const selected =
-    typeof cursor === "number"
-      ? Math.min(cursor, options.length - 1)
-      : options.length
-        ? Math.max(
-            0,
-            options.findIndex(
-              (option, i) => optionCursor(option, i) === cursor,
-            ),
-          )
-        : -1;
+    !navigated && options[0]?.emoji?.owned
+      ? 0
+      : typeof cursor === "number"
+        ? Math.min(cursor, options.length - 1)
+        : options.length
+          ? Math.max(
+              0,
+              options.findIndex(
+                (option, i) => optionCursor(option, i) === cursor,
+              ),
+            )
+          : -1;
   const active = options[selected];
   const activeKey =
     active?.emoji || active?.channel
       ? optionCursor(active, selected)
       : undefined;
-  // An exact owned name can arrive after a cached alias. Keep the automatic
-  // removal choice on the best match until the user navigates by keyboard.
-  const automaticRemoval = Boolean(own && typeof cursor === "number");
   useLayoutEffect(() => {
-    if (!automaticRemoval && activeKey && cursor !== activeKey)
-      setCursor(activeKey);
-  }, [activeKey, cursor, automaticRemoval]);
+    if (activeKey && cursor !== activeKey) setCursor(activeKey);
+  }, [activeKey, cursor]);
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
@@ -663,11 +664,7 @@ export function useComposerSuggestions({
   // A signed response can insert sections above the current keyboard choice.
   // Emoji results can reorder a flat list while the user is scrolling.
   // Reveal on keyboard selection changes, independent of the row index.
-  const revealKey = automaticRemoval
-    ? "automatic-removal"
-    : active?.emoji
-      ? activeKey
-      : activeId;
+  const revealKey = active?.emoji ? activeKey : activeId;
   const layout = active?.emoji
     ? "emoji"
     : options
@@ -713,6 +710,7 @@ export function useComposerSuggestions({
     request.current?.abort();
     current.current = next;
     setInput(next);
+    setNavigated(false);
     setCursor(0);
   }
   function dismiss() {
@@ -930,6 +928,7 @@ export function useComposerSuggestions({
     const index = nextSuggestionIndex(event.key, selected, options.length);
     if (index === null) return false;
     event.preventDefault();
+    setNavigated(true);
     setCursor(optionCursor(options[index], index));
     return true;
   }
@@ -1003,7 +1002,14 @@ export function useComposerSuggestions({
       onKeyUpCapture: (event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (
           !event.nativeEvent.isComposing &&
-          ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
+          [
+            "ArrowLeft",
+            "ArrowRight",
+            "ArrowUp",
+            "ArrowDown",
+            "Home",
+            "End",
+          ].includes(event.key)
         )
           revisitShortcode(event.currentTarget);
       },

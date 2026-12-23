@@ -3910,6 +3910,7 @@ export function ChannelsWorkspace({
           const access = publishedReactions.timeline.access(target.id);
           return {
             ...publishedReactions.writes.row(id),
+            customEmojiId: publishedReactions.customEmojiId,
             names: (write) =>
               acknowledgedReactionRows(
                 userId,
