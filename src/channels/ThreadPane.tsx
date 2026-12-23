@@ -221,7 +221,10 @@ type Reader = ReturnType<typeof openThreadReplyWindow>;
 type LocalOpening = Awaited<ReturnType<typeof readSavedThread>>;
 export type OpenThreadSession = {
   showLink?: (id: string) => void;
-  restoreLink?: ThreadFeed["restoreLink"];
+  feed?: RefObject<Pick<
+    ThreadFeed,
+    "beginLink" | "restoreLink" | "hasRoot"
+  > | null>;
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
 };
@@ -353,10 +356,6 @@ export function ThreadPane(props: Props) {
   const showLink = useCallback((id: string) => {
     setSession((current) => current && { ...current, inboxLink: { id } });
   }, []);
-  const restoreLink = useCallback<ThreadFeed["restoreLink"]>(
-    (...args) => feed.current?.restoreLink(...args),
-    [],
-  );
   const rootId = post.rootId ?? post.id;
   const read = useThreadPaneRead(
     props.reading?.account,
@@ -642,7 +641,7 @@ export function ThreadPane(props: Props) {
       }
     }
     if (opening.readContext) void prepareContext(reader, opening.readContext);
-    eventReader.current = { reader, following, showLink, restoreLink };
+    eventReader.current = { reader, following, showLink, feed };
     const apply: HistoryListener = (
       _source,
       changes,
@@ -687,7 +686,7 @@ export function ThreadPane(props: Props) {
           restored,
         );
         following = follow(reader);
-        eventReader.current = { reader, following, showLink, restoreLink };
+        eventReader.current = { reader, following, showLink, feed };
         setSession({
           reader,
           following,
@@ -751,7 +750,6 @@ export function ThreadPane(props: Props) {
     eventReader,
     registerWindow,
     showLink,
-    restoreLink,
     park,
     historyByChannel,
   ]);
@@ -2438,6 +2436,17 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   };
   private get lastReplyAt() {
     return knownThreadEnd(this.props.state, this.props.membershipAt);
+  }
+  hasRoot() {
+    return Boolean(
+      this.pane.current?.querySelector(".thread-root [data-post-id]"),
+    );
+  }
+  beginLink() {
+    if (!this.jumping) return;
+    this.jumping.abort();
+    this.jumping = undefined;
+    this.setState({ jump: "idle" });
   }
   private jumpToLatest = async () => {
     if (this.jumping) return;

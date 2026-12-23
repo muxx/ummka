@@ -1582,3 +1582,100 @@ test("return to an unloaded source uses the same discussion and its saved window
   expect(field.isConnected).toBe(true);
   expect(observedReadingHistory().hasPrevious()).toBe(false);
 });
+
+test.each(["saved start", "remote start", "latest", "return"])(
+  "a root link takes over the current discussion (%s)",
+  async (scenario) => {
+    const { account, field, link, earlier, source } =
+      await openLinkedDiscussion(false);
+    const hidden = scenario.endsWith("start");
+    const old = account.readThreadWindow.getMockImplementation();
+    const held = deferred();
+    let pending: AbortSignal | undefined;
+    let startReads = 0;
+    const cursor = { id: earlier.id, createAt: earlier.createAt };
+    account.readThreadWindow.mockImplementation(async (query, options) => {
+      if (query.position.kind === "around") {
+        if (query.position.postId === source.id) {
+          pending = options?.signal;
+          await held.promise;
+          return {
+            kind: "ready",
+            root,
+            replies: [source],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          };
+        }
+        return {
+          kind: "ready",
+          root,
+          replies: [earlier],
+          up: hidden ? { kind: "local", cursor } : { kind: "end" },
+          down: { kind: "remote", cursor },
+        };
+      }
+      if (
+        query.position.kind === "unread" &&
+        query.position.lastViewedAt === 0
+      ) {
+        startReads++;
+        if (scenario === "remote start" && startReads === 1)
+          return { kind: "missing" };
+        return {
+          kind: "ready",
+          root,
+          replies: [earlier],
+          up: { kind: "end" },
+          down: { kind: "remote", cursor },
+        };
+      }
+      if (!old) throw Error("Missing history fixture");
+      return old(query, options);
+    });
+    fireEvent.click(link);
+    await waitForPublishedReceipt(earlier.id);
+    const toRoot = await screen.findByRole("link", { name: "Root" });
+    const feed = toRoot.closest(".thread-feed");
+    expect(Boolean(feed?.querySelector(".thread-root article"))).toBe(!hidden);
+    const reads = account.readThreadPage.mock.calls.length;
+    if (scenario === "latest") {
+      const read = account.readThreadPage.getMockImplementation();
+      account.readThreadPage.mockImplementationOnce(async (query, signal) => {
+        pending = signal;
+        await held.promise;
+        if (!read) throw Error("Missing page fixture");
+        return read(query, signal);
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Jump to latest reply" }),
+      );
+    } else if (scenario === "return") fireEvent.click(await readingBack());
+    if (!hidden) await waitFor(() => expect(pending).toBeDefined());
+    fireEvent.click(toRoot);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-post-id")).toBe(
+        root.id,
+      ),
+    );
+    await waitForPublishedReceipt(root.id);
+    if (!hidden) {
+      await act(async () => held.resolve());
+      expect(pending?.aborted).toBe(true);
+      expect(toRoot.isConnected).toBe(true);
+    } else {
+      const remote = scenario === "remote start";
+      expect(startReads).toBe(remote ? 2 : 1);
+      expect(account.readThreadPage.mock.calls.length).toBe(
+        reads + Number(remote),
+      );
+      if (remote)
+        expect(account.readThreadPage.mock.calls.at(-1)?.[0]).toMatchObject({
+          direction: "down",
+          rootId: root.id,
+        });
+    }
+    expect(field.isConnected).toBe(true);
+    expect(observedReadingHistory().getSnapshot()?.postId).toBe(earlier.id);
+  },
+);

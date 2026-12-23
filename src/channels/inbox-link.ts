@@ -31,6 +31,7 @@ export function captureInboxLink(
   )
     return;
   const { reader } = session;
+  session.feed?.current?.beginLink();
   return {
     teamName,
     rootId,
@@ -44,12 +45,15 @@ export function captureInboxLink(
         request.dismiss();
         return true;
       }
+      const root = id === current.root?.id ? current.root : undefined;
       if (
-        id !== current.root?.id &&
-        !current.replies.some((row) => row.id === id)
+        root
+          ? !session.feed?.current?.hasRoot()
+          : !current.replies.some((row) => row.id === id)
       ) {
-        if (!post) return false;
-        const loaded = await reader.jumpToReply(post, signal);
+        const target = root ?? post;
+        if (!target) return false;
+        const loaded = await reader.jumpToPost(target, signal);
         if (signal.aborted || active.current !== session) {
           request.dismiss();
           return true;

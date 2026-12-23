@@ -838,7 +838,7 @@ export function useMessageNavigation(
       return;
     const previous = publishedReading.getSnapshot();
     const local =
-      inbox?.restoreLink &&
+      inbox?.feed?.current &&
       previous?.inbox &&
       previous.teamId === directory.selectedTeam &&
       previous.teamId === inbox.teamId &&
@@ -846,6 +846,8 @@ export function useMessageNavigation(
       previous.rootId === inbox.reader.rootId
         ? inbox
         : undefined;
+    const feed = local?.feed?.current;
+    feed?.beginLink();
     const snapshot = local?.reader.getSnapshot();
     const mounted =
       snapshot?.root && !snapshot.unavailable
@@ -892,9 +894,9 @@ export function useMessageNavigation(
       function unavailable() {
         if (commit()) setReadingNotice("unavailable");
       }
-      if (local && mounted) {
-        if (!mounted.post) {
-          const loaded = await local.reader.jumpToReply(post, signal);
+      if (local && mounted && feed) {
+        if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
+          const loaded = await local.reader.jumpToPost(post, signal);
           if (signal.aborted) return;
           if (loaded === "unavailable") return unavailable();
           if (!loaded) {
@@ -903,7 +905,7 @@ export function useMessageNavigation(
           }
         }
         if (!commit()) return;
-        local.restoreLink?.(origin, signal, setReadingNotice);
+        feed.restoreLink(origin, signal, setReadingNotice);
         return;
       }
       const team = directory.teams.find(({ id }) => id === origin.teamId);

@@ -1595,7 +1595,7 @@ export function openThreadReplyWindow(
     if (
       target &&
       (target.channelId !== channelId ||
-        target.rootId !== rootId ||
+        (target.rootId ?? target.id) !== rootId ||
         !canShow(target))
     )
       return false;
@@ -1632,7 +1632,9 @@ export function openThreadReplyWindow(
         if (target) {
           if (seed.root.id !== rootId || seed.root.channelId !== channelId)
             return false;
-          if (
+          if (target.id === rootId) {
+            if (seed.up.status === "ready") return false;
+          } else if (
             !seed.replies.some(
               (row) =>
                 row.id === target.id &&
@@ -2072,7 +2074,7 @@ export function openThreadReplyWindow(
       trackRead(jump(attempt, { online, readMembershipAt })).then(
         (result) => result === true,
       ),
-    jumpToReply: (target: LocalPost, attempt: AbortSignal) =>
+    jumpToPost: (target: LocalPost, attempt: AbortSignal) =>
       trackRead(jump(attempt, { target })),
     verifyEnd() {
       if (

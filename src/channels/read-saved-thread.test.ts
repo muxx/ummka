@@ -1968,7 +1968,7 @@ test.each(["ready", "denied", "cancelled", "failed"])(
       },
     );
     const before = reader.getSnapshot();
-    expect(await reader.jumpToReply(reply, attempt.signal)).toBe(
+    expect(await reader.jumpToPost(reply, attempt.signal)).toBe(
       outcome === "denied" ? "unavailable" : outcome === "ready",
     );
     expect(account.readThreadPage.mock.calls.map(([query]) => query)).toEqual(

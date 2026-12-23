@@ -3778,6 +3778,9 @@ export function ChannelsWorkspace({
                   : undefined,
             })
           : null;
+        // A mounted target can bypass message navigation. Interrupt the old
+        // return before capturing the signal for this link.
+        if (origin?.inbox && origin.rootId) publishedReading.interrupt();
         const reading = origin
           ? publishedReading.capture(origin, { serverUrl, userId })
           : undefined;

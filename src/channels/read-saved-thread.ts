@@ -350,22 +350,34 @@ export function threadHistoryAccount(
           { ...scope, position, limit: localThreadWindowLimit },
           { signal },
         );
-      const position: ThreadWindowQuery["position"] = target
-        ? { kind: "around", postId: target.id }
-        : { kind: "latest", includeOpen: true };
+      // Around the root selects the tail in SQLite. A zero boundary
+      // selects the interval starting at the first reply.
+      const start = target?.id === address.rootId;
+      const position: ThreadWindowQuery["position"] = start
+        ? { kind: "unread", lastViewedAt: 0 }
+        : target
+          ? { kind: "around", postId: target.id }
+          : { kind: "latest", includeOpen: true };
       let snapshot = await read(position);
       signal.throwIfAborted();
       if (target && snapshot.kind === "missing") {
         // A signed post alone does not establish a continuous interval.
         const cursor = { id: target.id, createAt: target.createAt };
-        const pages = await Promise.all(
-          (["up", "down"] as const).map((direction) =>
-            connection.readThreadPage(
-              { ...address, direction, cursor },
-              signal,
-            ),
-          ),
-        );
+        const pages = start
+          ? [
+              await connection.readThreadPage(
+                { ...address, direction: "down" },
+                signal,
+              ),
+            ]
+          : await Promise.all(
+              (["up", "down"] as const).map((direction) =>
+                connection.readThreadPage(
+                  { ...address, direction, cursor },
+                  signal,
+                ),
+              ),
+            );
         signal.throwIfAborted();
         if (pages.some((page) => page.kind !== "page"))
           return { kind: "unavailable" as const, reason: "reply" as const };
