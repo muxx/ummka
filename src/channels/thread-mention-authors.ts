@@ -10,13 +10,29 @@ import {
   isDeactivated,
 } from "../mattermost/channel-profiles.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
+import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
+
+export function threadAuthors(
+  posts: readonly { userId: string }[],
+  self: string,
+  profile: (id: string) => ChannelProfile | undefined,
+) {
+  // History can be ready before its profiles. The order belongs to posts.
+  const authors = new Map<string, ChannelProfile | undefined>();
+  for (let i = posts.length - 1; i >= 0; i--) {
+    const id = posts[i].userId;
+    if (id !== self && isMattermostId(id) && !authors.has(id))
+      authors.set(id, profile(id));
+  }
+  return authors;
+}
 
 type Authors = {
   id: string;
   channelId: string;
-  people: () => ReadonlyMap<string, ChannelProfile>;
+  people: () => ReadonlyMap<string, ChannelProfile | undefined>;
 };
 export const ThreadMentionAuthors = createContext<Authors | null>(null);
 
@@ -102,16 +118,16 @@ export function useThreadPeople(
     }
     if (excluded.length) record(excluded);
     const batch: string[] = [];
-    for (const p of authors.values()) {
+    for (const [id, p] of authors) {
       if (
-        known.has(p.id) ||
-        requested.has(p.id) ||
-        ready?.has(p.id) ||
-        isDeactivated(p)
+        known.has(id) ||
+        requested.has(id) ||
+        ready?.has(id) ||
+        (p && isDeactivated(p))
       )
         continue;
-      requested.add(p.id);
-      batch.push(p.id);
+      requested.add(id);
+      batch.push(id);
     }
     if (!batch.length) return;
     const readProfiles = account.readVisibleProfiles;
@@ -155,11 +171,11 @@ export function useThreadPeople(
   const rank = new Map(ids.map((id, i) => [id, i]));
   const extra: MentionPerson[] = [];
   if (ready) {
-    for (const author of authors.values()) {
-      const p = ready.get(author.id);
+    for (const [authorId, author] of authors) {
+      const p = ready.get(authorId);
       if (
         !p ||
-        isDeactivated(author) ||
+        (author && isDeactivated(author)) ||
         returned.some((r) => r.id === p.id || r.username === p.username)
       )
         continue;

@@ -19,7 +19,6 @@ import { isMobile, targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
-import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
   type NameFormat,
   teammateName,
@@ -91,7 +90,10 @@ import {
   type ThreadVisitPlace,
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
-import { ThreadMentionAuthors } from "./thread-mention-authors.ts";
+import {
+  ThreadMentionAuthors,
+  threadAuthors,
+} from "./thread-mention-authors.ts";
 import { compareReplies } from "./thread-page-policy.ts";
 import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
@@ -2044,21 +2046,17 @@ function ThreadContent({
           : {
               id: reader.rootId,
               channelId: post.channelId,
-              people: () => {
-                const authors = new Map<string, ChannelProfile>();
-                for (const row of [
-                  ...(root ? [root] : []),
-                  ...context,
-                  ...state.replies,
-                ].reverse()) {
-                  if (row.userId === userId || authors.has(row.userId))
-                    continue;
-                  const profile = resolve(row.userId)?.profile;
-                  if (profile && "username" in profile)
-                    authors.set(row.userId, profile);
-                }
-                return authors;
-              },
+              people: () =>
+                threadAuthors(
+                  [...(root ? [root] : []), ...context, ...state.replies],
+                  userId,
+                  (id) => {
+                    const profile = resolve(id)?.profile;
+                    return profile && "username" in profile
+                      ? profile
+                      : undefined;
+                  },
+                ),
             }
       }
     >

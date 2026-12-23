@@ -753,11 +753,11 @@ test("loads an uncached deactivated DM peer for history without granting recipie
   const { props, history } = recentSetup();
   const peer = { ...person(30), deleteAt: 42 };
   const saved = { profiles: {}, usernames: {} };
-  const readVisibleProfiles = vi.fn().mockResolvedValue([peer]);
+  const refreshSavedProfiles = vi.fn().mockResolvedValue([peer]);
   const account = {
     ...props.account,
     readSavedProfiles: vi.fn().mockResolvedValue(saved),
-    readVisibleProfiles,
+    refreshSavedProfiles,
   };
   const directory = {
     ...props.directory,
@@ -777,7 +777,7 @@ test("loads an uncached deactivated DM peer for history without granting recipie
   const historyButton = await screen.findByRole("button", {
     name: /person-30.*Deactivated/,
   });
-  expect(readVisibleProfiles).toHaveBeenCalledExactlyOnceWith(
+  expect(refreshSavedProfiles).toHaveBeenCalledExactlyOnceWith(
     { ids: [peer.id], usernames: [] },
     expect.any(AbortSignal),
   );

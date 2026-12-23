@@ -19,7 +19,10 @@ import {
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
 import * as channelIcons from "./DirectoryChannelIcon.tsx";
-import { ThreadMentionAuthors } from "./thread-mention-authors.ts";
+import {
+  ThreadMentionAuthors,
+  threadAuthors,
+} from "./thread-mention-authors.ts";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -1813,4 +1816,47 @@ test("membership denial removes earlier fallback rows and cancels other batches"
   expect(lookup).toHaveBeenCalledTimes(3);
   expect(screen.queryByText("@bob")).toBeNull();
   expect(screen.getByText("@alice")).toBeTruthy();
+});
+
+test("thread ranks authors without cached profiles and checks missing authors by ID", async () => {
+  const zoe = person(22, "zoe");
+  const base = source([alice, zoe], []);
+  const member = vi.fn().mockResolvedValue(new Set([mallory.id]));
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: member,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
+  };
+  const posts = [zoe.id, mallory.id, zoe.id, id(9)].map((userId) => ({
+    userId,
+  }));
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "thread",
+        channelId: id(1),
+        people: () => threadAuthors(posts, id(9), () => undefined),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByText("@mallory");
+  expect(member).toHaveBeenCalledExactlyOnceWith(
+    id(1),
+    [mallory.id],
+    expect.any(AbortSignal),
+  );
+  const options = screen.getAllByRole("option");
+  expect(options[0].textContent).toContain("@zoe");
+  expect(options[1].textContent).toContain("@mallory");
+  expect(options[2].textContent).toContain("@alice");
 });

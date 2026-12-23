@@ -1275,3 +1275,104 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
+
+test("holds the deactivation notice while opening history with a pending destination refresh", async () => {
+  const { account, profileReads } = fixture();
+  vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
+  vi.mocked(getCurrentAccountId).mockResolvedValue(user);
+  const peer = channelProfile({
+    id: "x".repeat(26),
+    username: "former",
+    deleteAt: 42,
+    updateAt: 42,
+  });
+  const conversation = "m".repeat(26);
+  const read = account.readTeamSidebar.getMockImplementation();
+  if (!read) throw Error("Missing sidebar fixture");
+  account.readTeamSidebar.mockImplementation(async (team) => {
+    const sidebar = await read(team);
+    const room = sidebar?.data.channels[0];
+    if (!sidebar || !room) throw Error("Missing workspace membership");
+    return {
+      ...sidebar,
+      data: {
+        channels: [
+          ...sidebar.data.channels,
+          {
+            ...room,
+            id: conversation,
+            kind: "D",
+            name: `${user}__${peer.id}`,
+            shared: false,
+            displayName: "",
+            lastPostAt: 200,
+            totalMsgCount: 1,
+            msgCount: 1,
+            totalMsgCountRoot: 1,
+            msgCountRoot: 1,
+            mentionCount: 0,
+            mentionCountRoot: 0,
+          },
+        ],
+        categories: [
+          ...sidebar.data.categories,
+          {
+            id: "direct-category",
+            kind: "direct_messages",
+            displayName: "Direct messages",
+            sorting: "recent",
+            collapsed: false,
+            muted: false,
+            channelIds: [conversation],
+          },
+        ],
+      },
+    };
+  });
+  account.readConversationRecipients.mockResolvedValue({
+    profiles: [],
+    nextPage: null,
+  });
+  let resolved = false;
+  // refreshSavedProfiles commits to SQLite before returning. Hold the
+  // destination's SQLite read first, then its network refresh.
+  let release!: () => void;
+  const pending = new Promise<void>((complete) => {
+    release = complete;
+  });
+  account.readSavedProfiles.mockImplementation(
+    async ({ ids }: { ids: string[] }) => {
+      if (!resolved || !ids.includes(peer.id))
+        return { profiles: {}, usernames: {} };
+      await pending;
+      return { profiles: { [peer.id]: peer }, usernames: {} };
+    },
+  );
+  profileReads.mockImplementation(async ({ ids }) => {
+    if (!ids.includes(peer.id)) return [];
+    if (resolved) return new Promise(() => {});
+    resolved = true;
+    return [peer];
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Direct message actions" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "New direct message" }),
+  );
+  fireEvent.click(
+    await picker.findByRole("button", { name: /former.*Deactivated/ }),
+  );
+  await screen.findByText("This account has been deactivated.");
+  expect(screen.queryByRole("textbox", { name: /Write a message/ })).toBeNull();
+  await act(async () => release());
+  await waitFor(() =>
+    expect(
+      profileReads.mock.calls.filter(([q]) => q.ids.includes(peer.id)),
+    ).toHaveLength(2),
+  );
+  expect(screen.getByText("This account has been deactivated.")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: /Write a message/ })).toBeNull();
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+});

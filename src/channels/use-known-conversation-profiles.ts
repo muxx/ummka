@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import {
   addGroupUsernames,
   directPartnerId,
@@ -10,7 +11,10 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Account = Partial<
-  Pick<WorkspaceConnection, "readSavedProfiles" | "readVisibleProfiles">
+  Pick<
+    WorkspaceConnection,
+    "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
+  >
 >;
 export function useKnownConversationProfiles(
   connection: Account,
@@ -47,12 +51,23 @@ export function useKnownConversationProfiles(
     const { signal } = controller;
     async function read() {
       if (!profileQuery || !channels || !connection.readSavedProfiles) return;
+      const observation =
+        history && connection.lifetime
+          ? accountProfilesFor(connection.lifetime).begin(profileQuery.ids)
+          : undefined;
+      if (observation)
+        signal.addEventListener("abort", observation.stop, { once: true });
       let profiles: SavedProfiles | null = null;
       try {
         profiles = await connection.readSavedProfiles(profileQuery);
         if (signal.aborted) return;
+        observation?.publish(
+          Object.keys(profiles.profiles),
+          (id) => profiles?.profiles[id],
+          "saved",
+        );
         setLocal({ account: connection, userId, channels, profiles });
-        if (!history || !connection.readVisibleProfiles) return;
+        if (!history || !connection.refreshSavedProfiles) return;
         // A hidden, read DM may never have shown up in the visible sidebar.
         // Resolve its title independently of eligibility to start a new DM.
         const ids = new Set<string>();
@@ -64,7 +79,7 @@ export function useKnownConversationProfiles(
           if (peer && !profiles.profiles[peer]) ids.add(peer);
         }
         if (!ids.size) return;
-        const people = await connection.readVisibleProfiles(
+        const people = await connection.refreshSavedProfiles(
           { ids: [...ids], usernames: [] },
           signal,
         );
@@ -72,6 +87,13 @@ export function useKnownConversationProfiles(
         const merged = { ...profiles.profiles };
         for (const person of people)
           if (ids.has(person.id)) merged[person.id] = person;
+        // The picker unmounts on navigation. Posting access must already
+        // see the peer while the destination refresh is still pending.
+        observation?.publish(
+          people.map((p) => p.id),
+          (id) => merged[id],
+          "server",
+        );
         setLocal({
           account: connection,
           userId,
@@ -85,6 +107,9 @@ export function useKnownConversationProfiles(
           sessionIssue(issue);
         else if (!profiles)
           setLocal({ account: connection, userId, channels, profiles: null });
+      } finally {
+        if (observation) signal.removeEventListener("abort", observation.stop);
+        observation?.stop();
       }
     }
     void read();

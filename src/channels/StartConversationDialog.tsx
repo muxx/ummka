@@ -58,7 +58,10 @@ export function StartConversationDialog({
     "readConversationRecipients" | "openRecipientConversation"
   > &
     Partial<
-      Pick<WorkspaceConnection, "readSavedProfiles" | "readVisibleProfiles">
+      Pick<
+        WorkspaceConnection,
+        "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
+      >
     >;
   visible?: SavedProfiles;
   origin?: {
