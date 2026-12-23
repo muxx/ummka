@@ -2835,12 +2835,13 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 390, 300),
   );
-  render(
+  const show = (message: string) => (
     <ChannelTimeline
       {...base}
-      page={page(post("last", 20), post("earlier", 10))}
-    />,
+      page={page({ ...post("last", 20), message }, post("earlier", 10))}
+    />
   );
+  const view = render(show("last"));
   const pane = screen.getByRole("region", { name: "Channel messages" });
   const row = within(pane).getAllByRole("article")[0];
   const resize = observers.get(row);
@@ -2848,7 +2849,7 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   let height = 800;
   Object.defineProperties(pane, {
     clientHeight: { value: 300 },
-    scrollHeight: { get: () => height },
+    scrollHeight: { get: () => Math.round(height) },
     scrollTop: {
       get: () => top,
       set: (value: number) => {
@@ -2858,7 +2859,7 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   });
   let top = 500;
   vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-    (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    (_el, requested) => Math.min(requested, height - 300),
   );
   fireEvent.scroll(pane);
   const grow = (pixels: number) => {
@@ -2882,6 +2883,8 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   }
   pane.scrollTop -= 1;
   fireEvent.scroll(pane);
+  view.rerender(show("edited"));
+  expect(pane.scrollTop).toBe(514);
   grow(1);
   expect(pane.scrollTop).toBe(514);
   grow(2);
@@ -2902,6 +2905,17 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   fireEvent.scroll(pane);
   grow(1);
   expect(pane.scrollTop).toBe(height - 300);
+  // At 125% zoom the last physical pixel can fit inside the rounded range.
+  grow(0.6);
+  grow(0.8);
+  expect(pane.scrollTop).toBeCloseTo(height - 300);
+  pane.scrollTop -= 0.4;
+  fireEvent.scroll(pane);
+  const fractional = pane.scrollTop;
+  grow(0);
+  view.rerender(show("edited again"));
+  grow(0.8);
+  expect(pane.scrollTop).toBeCloseTo(fractional);
   pane.scrollTop -= 90;
   const dragging = pane.scrollTop;
   grow(2);

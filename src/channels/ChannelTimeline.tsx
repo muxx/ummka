@@ -421,7 +421,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
   private readingPlace?: ReadingSnapshot &
-    ReturnType<typeof recordTimelineScroll>;
+    ReturnType<typeof recordTimelineScroll> & { manual?: boolean };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -474,7 +474,6 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private restoreContentLayout(pane: HTMLElement) {
     const reading = this.readingPlace;
-    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
     if (
       !reading ||
       !pane.clientHeight ||
@@ -486,9 +485,8 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       reading.place?.anchors.length ||
       (!reading.place &&
-        // A gradual reveal may grow by less than the rounding tolerance
-        // on its final frames. Keep following those changes through the end.
-        (end > reading.maxTop || end - pane.scrollTop > 2) &&
+        // CSSOM rounds the scroll range. Let the browser clamp to the
+        // true end even when a resize only adds a fraction of a CSS pixel.
         this.props.page?.newer.kind === "end" &&
         !this.props.historical &&
         !edgeLoading(this.props.edgeReads))
@@ -530,7 +528,7 @@ class TimelineScroller extends Component<ScrollProps> {
     };
   }
 
-  private rememberReading(pane: HTMLElement, movement = 0) {
+  private rememberReading(pane: HTMLElement, scrolled = false) {
     if (!pane.clientHeight || this.viewportChanged()) return;
     if (
       this.lastCorrection?.clamped &&
@@ -546,15 +544,15 @@ class TimelineScroller extends Component<ScrollProps> {
     // A gesture can stop just inside the two-pixel rounding tolerance.
     // Follow again only when it reaches the actual end, in either direction.
     const previous = this.readingPlace;
-    const hold = movement
+    const manual = scrolled
       ? isTimelineAtEnd(pane) &&
         pane.scrollTop <
           (clampedTimelineOffset(pane, pane.scrollHeight) ??
             pane.scrollHeight - pane.clientHeight)
-      : previous?.place?.atBottom &&
-        previous.top === pane.scrollTop &&
-        previous.top < previous.maxTop;
-    this.readingPlace = this.measureReading(pane, hold ? true : undefined);
+      : previous?.manual && previous.top === pane.scrollTop;
+    this.readingPlace = manual
+      ? { ...this.measureReading(pane, true), manual: true }
+      : this.measureReading(pane);
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
@@ -565,7 +563,8 @@ class TimelineScroller extends Component<ScrollProps> {
       saved &&
       isReadingVisible(pane) &&
       isTimelineScrollPosition(pane, saved) &&
-      ((this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
+      (saved.manual ||
+        (this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
         (!historical && saved.place === null))
     )
       return saved;
@@ -948,8 +947,7 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             }
             this.handleReaderMovement(pane, movement);
-            if (previous !== top || movement)
-              this.rememberReading(pane, movement);
+            if (previous !== top || movement) this.rememberReading(pane, true);
             this.observeUnread();
           }}
           aria-label={this.props.label}
