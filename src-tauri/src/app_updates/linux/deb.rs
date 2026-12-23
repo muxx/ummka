@@ -72,7 +72,11 @@ impl Session {
             return Err(CHANGED);
         };
         let id = self.validate(action, version)?.id.clone();
-        self.client.guard_github(&id, running)
+        let result = self.client.guard_github(&id, running);
+        if result == Err("deb-held") {
+            self.current = None;
+        }
+        result
     }
 
     pub fn install(
@@ -96,7 +100,7 @@ impl Session {
                 });
             },
         );
-        if result.is_ok() {
+        if matches!(result, Ok(()) | Err("deb-held")) {
             self.current = None;
         }
         result

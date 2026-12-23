@@ -803,8 +803,10 @@ test.each([
 ] as const)(
   "a hold retires the action (Settings %s, offer %j)",
   async (settings, offer, action) => {
+    const fresh = { ...offer, deb: { ...offer.deb, id: "after-hold" } };
     vi.mocked(invoke).mockImplementation(async (cmd) => {
-      if (cmd === "check_app_update") return offer;
+      if (cmd === "check_app_update")
+        return calls(cmd).length === 1 ? offer : fresh;
       if (cmd === "install_app_update") throw "deb-held";
       return null;
     });
@@ -821,6 +823,12 @@ test.each([
     if (settings) {
       await click("Проверить сейчас");
       await screen.findByText(action);
+      expect(calls("install_app_update")).toHaveLength(1);
+      await click(action);
+      expect(calls("install_app_update")[1]?.[1]).toMatchObject({
+        version,
+        deb: fresh.deb,
+      });
     }
   },
 );

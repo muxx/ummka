@@ -327,8 +327,10 @@ impl Client {
             self.pending = None;
             return Ok(());
         }
-        require_install(&current).map_err(|reason| message(reason as i32))?;
-        let result = apply(package, stamp);
+        // A hold consumes the action whether detected here or by the helper.
+        let result = require_install(&current)
+            .map_err(|reason| message(reason as i32))
+            .and_then(|()| apply(package, stamp));
         if result.is_err() && Setup::read(files).stamp().as_ref() != Some(stamp) {
             self.pending = None;
             return Err("deb-changed");
@@ -542,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_setup_takes_precedence_over_a_dpkg_error() {
+    fn apt_hold_requires_a_new_offer_before_authorization() {
         with_setup(|files| {
             let mut client = Client::default();
             let action = select(&mut client, files);
@@ -555,6 +557,23 @@ mod tests {
                 ),
                 Err("deb-held")
             );
+            let fresh = select(&mut client, files);
+            assert_ne!(fresh.id, action.id);
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            client
+                .install_with(&fresh, files, previous, |_, _| Ok(()))
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn changed_setup_takes_precedence_over_a_dpkg_error() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let action = select(&mut client, files);
             std::fs::remove_file(files[2]).unwrap();
             assert_eq!(
                 client.install_with(&action, files, || Err(Failure::Held), |_, _| panic!()),
