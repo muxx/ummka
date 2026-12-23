@@ -330,7 +330,12 @@ export function ThreadActions({
                   kind: "read",
                   readAt:
                     mark && hasEndMention(mark)
-                      ? mark.lastViewedAt + 1
+                      ? () => {
+                          const latest = model.latestMembership(rootId);
+                          return latest && hasEndMention(latest)
+                            ? latest.lastViewedAt + 1
+                            : undefined;
+                        }
                       : undefined,
                 }
               : {
@@ -356,6 +361,15 @@ export function ThreadActions({
             (result.kind === "not-sent" && result.reason === "previous-unknown")
           ) {
             report(text.markUnknown);
+          } else if (
+            unread &&
+            result.kind === "not-sent" &&
+            result.reason === "cancelled"
+          ) {
+            const latest = model.latestMembership(rootId);
+            if (latest && !latest.unreadReplies && !latest.unreadMentions)
+              report(text.markedRead, "success");
+            else report(text.markFailed);
           } else if (result.kind === "not-sent" && result.reason === "busy") {
             setFeedback(undefined);
           } else if (result.kind === "not-sent" && result.reason === "empty") {

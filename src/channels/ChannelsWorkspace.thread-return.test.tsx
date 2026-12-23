@@ -171,6 +171,18 @@ test("a mention outside the visible end waits for the reader to scroll", async (
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
 });
 
+async function markRowRead(row: HTMLElement) {
+  const item = row.closest("li");
+  if (!item) throw Error("Missing inbox row");
+  fireEvent.click(
+    within(item).getByRole("button", { name: "Discussion actions" }),
+  );
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  fireEvent.click(menu.getByRole("button", { name: "Mark as read" }));
+}
+
 test.each([true, false])(
   "a manual end mention read uses the signed time and checks the result (cleared: %s)",
   async (cleared) => {
@@ -182,15 +194,7 @@ test.each([true, false])(
       mark.unreadMentions = Number(!cleared || mark.lastViewedAt <= 202);
       return { ...mark };
     });
-    const item = row.closest("li");
-    if (!item) throw Error("Missing inbox row");
-    fireEvent.click(
-      within(item).getByRole("button", { name: "Discussion actions" }),
-    );
-    const menu = within(
-      await screen.findByRole("dialog", { name: "Discussion actions" }),
-    );
-    fireEvent.click(menu.getByRole("button", { name: "Mark as read" }));
+    await markRowRead(row);
     await waitFor(() => expect(write).toHaveBeenCalledOnce());
     expect(write.mock.calls[0]?.[2]).toBe(203);
     if (!cleared) {
@@ -621,5 +625,72 @@ test.each(["before", "during"])(
     await (await pane()).findByText("Tied");
     await waitFor(() => expect(mark.lastViewedAt).toBe(301));
     expect(write).toHaveBeenCalledTimes(phase === "during" ? 2 : 1);
+  },
+);
+
+test("a signed read during native preparation cancels the stale manual timestamp", async () => {
+  const { mark, row, teamRead, write } = await openInbox(1);
+  const release = deferred<void>();
+  const sentOld = vi.fn();
+  write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+    await release.promise;
+    sent?.();
+    sentOld();
+    mark.lastViewedAt = at ?? 142;
+    mark.unreadReplies = Number(mark.lastViewedAt < mark.lastReplyAt);
+    return { ...mark };
+  });
+  await markRowRead(row);
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  mark.lastReplyAt = 301;
+  mark.lastViewedAt = 301;
+  mark.unreadMentions = 0;
+  await teamRead();
+  await act(async () => release.resolve());
+  expect(sentOld).not.toHaveBeenCalled();
+  expect(mark.lastViewedAt).toBe(301);
+  expect(row.querySelector(".inbox-mention-count")).toBeNull();
+  expect(screen.queryByText("Couldn’t update the read status.")).toBeNull();
+});
+
+test.each([2, 3])(
+  "a signed count of %i while verifying tied replies only rechecks a changed count",
+  async (count) => {
+    const { account, mark, write, teamRead } = await reopenBeforeList();
+    const original = await account.readThreadPage.mock.results.at(-1)?.value;
+    const last = original?.replies.at(-1);
+    if (!last || !original) throw Error("Missing page");
+    const pageWithTies = (n: number) => ({
+      ...original,
+      replies: [
+        ...original.replies.slice(0, -1),
+        ...["a", "b"]
+          .slice(0, n)
+          .map((id) => ({ ...last, id: id.repeat(26), message: `Tied ${id}` })),
+        last,
+      ],
+    });
+    const checked = deferred<typeof original>();
+    const calls = account.readThreadPage.mock.calls.length;
+    account.readThreadPage
+      .mockReturnValueOnce(checked.promise)
+      .mockResolvedValue(pageWithTies(2));
+    mark.unreadReplies = 2;
+    await teamRead();
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(calls + 1),
+    );
+    mark.unreadReplies = count;
+    await teamRead();
+    await act(async () => checked.resolve(pageWithTies(count === 3 ? 1 : 0)));
+    if (count === 2) {
+      expect(account.readThreadPage).toHaveBeenCalledTimes(calls + 1);
+      expect(write).not.toHaveBeenCalled();
+    } else {
+      await (await pane()).findByText("Tied b");
+      expect(account.readThreadPage).toHaveBeenCalledTimes(calls + 2);
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(mark.lastViewedAt).toBe(301);
+    }
   },
 );

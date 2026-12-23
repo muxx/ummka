@@ -48,7 +48,7 @@ type Unknown = Readonly<{
   };
 }>;
 type Manual =
-  | { kind: "read"; readAt?: number }
+  | { kind: "read"; readAt?: () => number | undefined }
   | {
       kind: "unread";
       lastPost: (signal: AbortSignal) => Promise<ThreadMarkPost | null>;
@@ -314,6 +314,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               once: true,
             });
             observer?.addEventListener("abort", stopObserving, { once: true });
+            let manualAt: number | undefined;
             const onSend = () => {
               // Native preparation is asynchronous. Recheck the live viewport
               // and membership before committing to the prepared timestamp.
@@ -330,8 +331,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   "AbortError",
                 );
               if (
-                dispatchedWindow?.stillCurrent &&
-                !dispatchedWindow.stillCurrent()
+                (dispatchedWindow?.stillCurrent &&
+                  !dispatchedWindow.stillCurrent()) ||
+                (command.kind === "read" &&
+                  command.readAt &&
+                  command.readAt() !== manualAt)
               ) {
                 operation.cancel();
                 signal.throwIfAborted();
@@ -391,8 +395,15 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                           )
                         : undefined;
                     }
-                  : command.kind === "read"
-                    ? command.readAt
+                  : command.kind === "read" && command.readAt
+                    ? () => {
+                        manualAt = command.readAt?.();
+                        if (manualAt === undefined) {
+                          operation.cancel();
+                          signal.throwIfAborted();
+                        }
+                        return manualAt;
+                      }
                     : undefined,
                 signal,
                 onSend,

@@ -1038,6 +1038,10 @@ function ThreadContent({
             liveReply)
         ? reachedEnd
         : undefined;
+  // A tied reply may sort before the last ID even after verification.
+  const endCheck =
+    reachedEnd &&
+    `${reachedEnd.id}:${pendingEnd ? endReceipt.membership.unreadReplies : 0}`;
   const checkingEnd = useRef<string>(undefined);
   const mark = useEffectEvent(async (signal: AbortSignal) => {
     const confirmed = await confirmView?.(
@@ -1070,18 +1074,19 @@ function ThreadContent({
       (verifiedEnd && !missingReplies) ||
       (!pendingEnd &&
         (lastViewedAt === undefined || reachedEnd.createAt <= lastViewedAt)) ||
-      checkingEnd.current === reachedEnd.id ||
+      checkingEnd.current === endCheck ||
       state.unavailable ||
       review
     )
       return;
-    if (reader.verifyEnd()) checkingEnd.current = reachedEnd.id;
+    if (reader.verifyEnd()) checkingEnd.current = endCheck;
   }, [
     online,
     confirmView,
     refreshed,
     reader,
     reachedEnd,
+    endCheck,
     verifiedEnd,
     missingReplies,
     pendingEnd,
