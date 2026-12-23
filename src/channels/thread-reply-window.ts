@@ -1612,9 +1612,9 @@ export function openThreadReplyWindow(
         signal.throwIfAborted();
         if (revision !== accessRevision) return false;
         if (local?.kind === "unavailable") {
-          if (local.reason === "reply") return false;
-          stop(local.reason === "deleted" ? "deleted" : "forbidden");
-          return false;
+          if (local.reason !== "reply")
+            stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          return target ? ("unavailable" as const) : false;
         }
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
@@ -2068,7 +2068,10 @@ export function openThreadReplyWindow(
       attempt: AbortSignal,
       online: boolean,
       readMembershipAt?: () => number | undefined,
-    ) => trackRead(jump(attempt, { online, readMembershipAt })),
+    ) =>
+      trackRead(jump(attempt, { online, readMembershipAt })).then(
+        (result) => result === true,
+      ),
     jumpToReply: (target: LocalPost, attempt: AbortSignal) =>
       trackRead(jump(attempt, { target })),
     verifyEnd() {

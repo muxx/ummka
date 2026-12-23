@@ -1334,23 +1334,21 @@ test("links to a reply and root keep the selected discussion and its editor moun
   );
   expect(document.activeElement?.hasAttribute("data-post-arrival")).toBe(true);
   await readingBack();
-  fireEvent.click(screen.getByRole("link", { name: "Root" }));
+  const toRoot = screen.getByRole("link", { name: "Root" });
+  fireEvent.click(toRoot);
   await waitForPublishedReceipt(root.id);
   expect(account.readThreadPage.mock.calls.length).toBe(reads);
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox", { name: "Reply in thread…" })).toBe(field);
   expect((field as HTMLTextAreaElement).value).toBe("A draft");
   fireEvent.click(await readingBack());
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("link", { name: "Root" }),
-    ),
-  );
+  await waitFor(() => expect(document.activeElement).toBe(toRoot));
   fireEvent.click(await readingBack());
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("link", { name: "Earlier" }),
-    ),
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(account.readThreadPage.mock.calls.length).toBe(reads);
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(toRoot.closest("article")?.hasAttribute("data-post-arrival")).toBe(
+    false,
   );
 });
 
@@ -1475,4 +1473,112 @@ test("the return bar keeps the linked reply centered at 125% until manual scroll
   fireEvent.scroll(pane);
   resize(300);
   expect(pane.scrollTop).toBeCloseTo(420);
+});
+
+test.each(["denied", "retry"])(
+  "a missing linked reply distinguishes a confirmed denial from a temporary failure (%s)",
+  async (mode) => {
+    const { account, field, link, earlier } = await openLinkedDiscussion(false);
+    const old = account.readThreadWindow.getMockImplementation();
+    account.readThreadWindow.mockImplementation(async (query, options) => {
+      if (
+        query.position.kind === "around" &&
+        query.position.postId === earlier.id
+      ) {
+        if (mode === "retry") throw new Error("storage");
+        return { kind: "unavailable", reason: "reply" };
+      }
+      if (!old) throw Error("Missing history fixture");
+      return old(query, options);
+    });
+    fireEvent.click(link);
+    if (mode === "retry")
+      await screen.findByRole("button", { name: "Try again" });
+    else {
+      await screen.findByText("This message is unavailable.");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    }
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+    expect(field.isConnected).toBe(true);
+    expect(link.isConnected).toBe(true);
+  },
+);
+
+test("jumping to latest cancels a pending link to an earlier reply", async () => {
+  const { account, link, earlier } = await openLinkedDiscussion(false);
+  const feed = screen.getByRole("region", { name: "Replies" });
+  Object.defineProperties(feed, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: 800 },
+  });
+  feed.scrollTop = 180;
+  fireEvent.scroll(feed);
+  const jump = await screen.findByRole("button", {
+    name: "Jump to latest reply",
+  });
+  const old = account.readThreadWindow.getMockImplementation();
+  const held = deferred();
+  let pending: AbortSignal | undefined;
+  account.readThreadWindow.mockImplementation(async (query, options) => {
+    if (
+      query.position.kind === "around" &&
+      query.position.postId === earlier.id
+    ) {
+      pending = options?.signal;
+      await held.promise;
+      return {
+        kind: "ready",
+        root,
+        replies: [earlier],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    }
+    if (!old) throw Error("Missing history fixture");
+    return old(query, options);
+  });
+  fireEvent.click(link);
+  await waitFor(() => expect(pending).toBeDefined());
+  fireEvent.click(jump);
+  await act(async () => held.resolve());
+  expect(pending?.aborted).toBe(true);
+  expect(link.isConnected).toBe(true);
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+  expect(screen.queryByRole("link", { name: "Root" })).toBeNull();
+});
+
+test("return to an unloaded source uses the same discussion and its saved window", async () => {
+  const { account, field, link, earlier, source } =
+    await openLinkedDiscussion(false);
+  const old = account.readThreadWindow.getMockImplementation();
+  const around: string[] = [];
+  account.readThreadWindow.mockImplementation(async (query, options) => {
+    if (query.position.kind === "around") {
+      const id = query.position.postId;
+      around.push(id);
+      return {
+        kind: "ready",
+        root,
+        replies: [id === earlier.id ? earlier : source],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    }
+    if (!old) throw Error("Missing history fixture");
+    return old(query, options);
+  });
+  const reads = account.readThreadPage.mock.calls.length;
+  fireEvent.click(link);
+  await waitForPublishedReceipt(earlier.id);
+  expect(link.isConnected).toBe(false);
+  fireEvent.click(await readingBack());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Earlier" }),
+    ),
+  );
+  expect(around).toEqual([earlier.id, source.id]);
+  expect(account.readThreadPage.mock.calls.length).toBe(reads);
+  expect(field.isConnected).toBe(true);
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
 });

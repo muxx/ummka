@@ -23,6 +23,7 @@ import {
   type savedReadingSource,
 } from "../channels/published-reading-history.ts";
 import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
+import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
@@ -195,6 +196,9 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
   }
 }
 
+type ActiveInbox = OpenThreadSession & {
+  teamId: string;
+};
 export type MessageNavigation = {
   readonly requestId: number;
   dialogOpen: boolean;
@@ -204,7 +208,7 @@ export type MessageNavigation = {
     previous?: PublishedReadingOrigin;
     saved?: ReturnType<typeof savedReadingSource>;
     notice?: ReadingNotice;
-    back: (collapsedThreads: boolean) => void;
+    back: (collapsedThreads: boolean, inbox?: ActiveInbox) => void;
     landed: (requestId: number, notice?: PublishedLinkLanding) => void;
   };
   open: (
@@ -821,7 +825,10 @@ export function useMessageNavigation(
       if (current.current?.controller === task) current.current = null;
     }
   }
-  async function returnToReading(collapsedThreads: boolean) {
+  async function returnToReading(
+    collapsedThreads: boolean,
+    inbox?: ActiveInbox,
+  ) {
     if (
       !connection ||
       !directory?.selectedTeam ||
@@ -829,7 +836,28 @@ export function useMessageNavigation(
       current.current
     )
       return;
-    if (!online) {
+    const previous = publishedReading.getSnapshot();
+    const local =
+      inbox?.restoreLink &&
+      previous?.inbox &&
+      previous.teamId === directory.selectedTeam &&
+      previous.teamId === inbox.teamId &&
+      previous.channelId === inbox.reader.channelId &&
+      previous.rootId === inbox.reader.rootId
+        ? inbox
+        : undefined;
+    const snapshot = local?.reader.getSnapshot();
+    const mounted =
+      snapshot?.root && !snapshot.unavailable
+        ? {
+            root: snapshot.root,
+            post:
+              snapshot.root.id === previous?.postId
+                ? snapshot.root
+                : snapshot.replies.find((row) => row.id === previous?.postId),
+          }
+        : undefined;
+    if (!online && !mounted?.post) {
       setReadingNotice("offline");
       return;
     }
@@ -843,7 +871,12 @@ export function useMessageNavigation(
     let attemptSignal = task.signal;
     let consume: (() => boolean) | undefined;
     try {
-      const result = await publishedReading.prepareReturn(task.signal);
+      const result = await publishedReading.prepareReturn(
+        local
+          ? AbortSignal.any([task.signal, local.reader.signal])
+          : task.signal,
+        mounted,
+      );
       if (task.signal.aborted) return;
       if (result.kind !== "ready") {
         if (result.kind === "unavailable") setReadingNotice("unavailable");
@@ -858,6 +891,20 @@ export function useMessageNavigation(
       consume = commit;
       function unavailable() {
         if (commit()) setReadingNotice("unavailable");
+      }
+      if (local && mounted) {
+        if (!mounted.post) {
+          const loaded = await local.reader.jumpToReply(post, signal);
+          if (signal.aborted) return;
+          if (loaded === "unavailable") return unavailable();
+          if (!loaded) {
+            setReadingNotice("failed");
+            return;
+          }
+        }
+        if (!commit()) return;
+        local.restoreLink?.(origin, signal, setReadingNotice);
+        return;
       }
       const team = directory.teams.find(({ id }) => id === origin.teamId);
       if (!team) return unavailable();

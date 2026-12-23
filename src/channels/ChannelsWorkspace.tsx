@@ -3637,7 +3637,12 @@ export function ChannelsWorkspace({
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
     if (settings && !readingBlocked)
-      readingReturn?.back(settings.collapsedThreads);
+      readingReturn?.back(
+        settings.collapsedThreads,
+        inbox.visible && selection && eventThread.current
+          ? { ...eventThread.current, teamId: team.id }
+          : undefined,
+      );
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
   const back = workspaceBack({
@@ -5148,6 +5153,9 @@ export function ChannelsWorkspace({
                           : undefined
                     }
                     eventReader={eventThread}
+                    onJumpToLatest={
+                      selection ? publishedReading?.interrupt : undefined
+                    }
                     historyByChannel={channelHistoryAccess}
                     liveUnread={threadUnread}
                     renderComposer={composer}

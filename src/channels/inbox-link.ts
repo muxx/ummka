@@ -54,8 +54,8 @@ export function captureInboxLink(
           request.dismiss();
           return true;
         }
-        if (!loaded) {
-          request.stop("failed");
+        if (loaded !== true) {
+          request.stop(loaded === "unavailable" ? "unavailable" : "failed");
           return true;
         }
       }

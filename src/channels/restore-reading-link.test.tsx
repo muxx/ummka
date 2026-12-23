@@ -72,3 +72,49 @@ test.each(["cancel", "resize", "still limited"])(
     expect(row.hasAttribute("data-post-arrival")).toBe(false);
   },
 );
+
+test("a link return restores the source offset in a zoomed feed", () => {
+  vi.useFakeTimers();
+  const { container } = render(
+    <div className="thread-feed">
+      <article data-post-id="source">
+        <a href="https://example.test/" data-published-link="">
+          Source
+        </a>
+      </article>
+    </div>,
+  );
+  const row = screen.getByRole("article");
+  const link = screen.getByRole("link");
+  const pane = row.parentElement;
+  if (!pane) throw Error("Missing viewport");
+  Object.defineProperties(pane, {
+    currentCSSZoom: { value: 1.25 },
+    clientHeight: { value: 400 },
+    scrollHeight: { value: 1200 },
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 500);
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 600 - pane.scrollTop * 1.25, 300, 50);
+  link.getBoundingClientRect = row.getBoundingClientRect;
+  const stop = restoreReadingLink(
+    { current: container },
+    {
+      teamId: "team",
+      channelId: "channel",
+      rootId: "root",
+      postId: "source",
+      link: { href: "https://example.test/", occurrence: 0 },
+      reading: {
+        atBottom: false,
+        top: 0,
+        anchors: [{ id: "source", offset: 100, published: true }],
+      },
+    },
+    vi.fn(),
+  );
+  vi.advanceTimersToNextFrame();
+  expect(pane.scrollTop).toBe(400);
+  expect(document.activeElement).toBe(link);
+  stop();
+});

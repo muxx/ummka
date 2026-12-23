@@ -57,6 +57,10 @@ import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
+import type {
+  PublishedLinkLanding,
+  PublishedReadingOrigin,
+} from "./published-reading-history.ts";
 import {
   affectsThreadAccess,
   readSavedThread,
@@ -70,6 +74,7 @@ import {
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
+import { restoreReadingLink } from "./restore-reading-link.ts";
 import { ThreadActions } from "./ThreadActions.tsx";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import {
@@ -216,6 +221,7 @@ type Reader = ReturnType<typeof openThreadReplyWindow>;
 type LocalOpening = Awaited<ReturnType<typeof readSavedThread>>;
 export type OpenThreadSession = {
   showLink?: (id: string) => void;
+  restoreLink?: ThreadFeed["restoreLink"];
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
 };
@@ -255,6 +261,7 @@ type Props = {
   nameFormat: NameFormat;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   eventReader: RefObject<OpenThreadSession | null>;
+  onJumpToLatest?: () => void;
   historyByChannel?: ReadonlyMap<string, ChannelHistoryAccess>;
   liveUnread?: LiveUnread;
   onLocalRead?: (ready: boolean) => void;
@@ -346,6 +353,10 @@ export function ThreadPane(props: Props) {
   const showLink = useCallback((id: string) => {
     setSession((current) => current && { ...current, inboxLink: { id } });
   }, []);
+  const restoreLink = useCallback<ThreadFeed["restoreLink"]>(
+    (...args) => feed.current?.restoreLink(...args),
+    [],
+  );
   const rootId = post.rootId ?? post.id;
   const read = useThreadPaneRead(
     props.reading?.account,
@@ -631,7 +642,7 @@ export function ThreadPane(props: Props) {
       }
     }
     if (opening.readContext) void prepareContext(reader, opening.readContext);
-    eventReader.current = { reader, following, showLink };
+    eventReader.current = { reader, following, showLink, restoreLink };
     const apply: HistoryListener = (
       _source,
       changes,
@@ -676,7 +687,7 @@ export function ThreadPane(props: Props) {
           restored,
         );
         following = follow(reader);
-        eventReader.current = { reader, following, showLink };
+        eventReader.current = { reader, following, showLink, restoreLink };
         setSession({
           reader,
           following,
@@ -740,6 +751,7 @@ export function ThreadPane(props: Props) {
     eventReader,
     registerWindow,
     showLink,
+    restoreLink,
     park,
     historyByChannel,
   ]);
@@ -878,6 +890,7 @@ export function ThreadPane(props: Props) {
 
 function ThreadContent({
   reader,
+  onJumpToLatest,
   waitingForContext,
   following,
   controlsHost,
@@ -1845,6 +1858,7 @@ function ThreadContent({
         }
       >
         <ThreadFeed
+          onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}
           ref={feedRef}
           reader={reader}
@@ -2347,6 +2361,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  onJumpToLatest?: () => void;
   ownsRoute?: () => boolean;
   reader: Reader;
   online: boolean;
@@ -2426,6 +2441,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
   private jumpToLatest = async () => {
     if (this.jumping) return;
+    this.props.onJumpToLatest?.();
     this.markUserScroll();
     const { state, reader, online } = this.props;
     const last = state.replies.at(-1);
@@ -2594,6 +2610,27 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       pane.clientHeight > 0 &&
       pane.scrollHeight <= pane.clientHeight
     );
+  }
+
+  restoreLink(
+    origin: PublishedReadingOrigin,
+    signal: AbortSignal,
+    landed: (notice?: PublishedLinkLanding) => void,
+  ) {
+    this.centering.cancel();
+    this.clearArrival?.();
+    this.positionOpeningReply = false;
+    this.lastCorrection = undefined;
+    this.readingPlace = undefined;
+    const stop = restoreReadingLink(this.frame, origin, (notice) => {
+      signal.removeEventListener("abort", stop);
+      landed(notice);
+    });
+    this.clearArrival = () => {
+      signal.removeEventListener("abort", stop);
+      stop();
+    };
+    signal.addEventListener("abort", stop, { once: true });
   }
 
   private markUserScroll = () => {
