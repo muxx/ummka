@@ -23,7 +23,7 @@ const threads = () => screen.findByRole("button", { name: /^Threads/ });
 const pane = async () =>
   within(await screen.findByRole("complementary", { name: "Thread" }));
 
-async function openInbox(mentions = 0) {
+async function openInbox(mentions = 0, unread = 0) {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
     function (this: HTMLElement) {
@@ -50,9 +50,9 @@ async function openInbox(mentions = 0) {
   };
   const mark = {
     id: post.id,
-    unreadReplies: 0,
+    unreadReplies: unread,
     unreadMentions: mentions,
-    lastViewedAt: 202,
+    lastViewedAt: 202 - unread,
     lastReplyAt: 202,
   };
   account.readFollowedThreads.mockImplementation(async () => ({
@@ -196,3 +196,67 @@ test("a newer mention beyond the loaded end cannot confirm the current window", 
   );
   expect(write).not.toHaveBeenCalled();
 });
+
+test("a manual unread sent with the new last reply wins over reopening", async () => {
+  const { row, teamRead, mark, write, focus } = await openInbox();
+  fireEvent.click(row);
+  await (await pane()).findByText("Earlier");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  focus.mockReturnValue(false);
+  mark.lastReplyAt = 301;
+  fireEvent.click(await threads());
+  await (await pane()).findByText("Just in");
+  mark.lastViewedAt = 300;
+  mark.unreadReplies = 1;
+  await teamRead();
+  focus.mockReturnValue(true);
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("a refreshed end mention supersedes the opening unread count", async () => {
+  const { row, teamRead, mark, write, focus } = await openInbox(1, 1);
+  focus.mockReturnValue(false);
+  fireEvent.click(row);
+  await (await pane()).findByText("Earlier");
+  mark.lastViewedAt = 202;
+  mark.unreadReplies = 0;
+  await teamRead();
+  expect(write).not.toHaveBeenCalled();
+  focus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(mark.lastViewedAt).toBeGreaterThan(202);
+});
+
+test.each([true, false])(
+  "a lost end mention receipt is checked before retry (applied: %s)",
+  async (applied) => {
+    const { row, mark, write } = await openInbox(1);
+    write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+      sent?.();
+      if (applied) {
+        mark.lastViewedAt = at ?? Date.now();
+        mark.unreadMentions = 0;
+      }
+      throw new TypeError("Lost receipt");
+    });
+    fireEvent.click(row);
+    await (await pane()).findByText("Earlier");
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(row.querySelector(".inbox-mention-count")).toBeNull(),
+    );
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(applied ? 1 : 2));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Check read status" }),
+      ).toBeNull(),
+    );
+    expect(mark.lastViewedAt).toBeGreaterThan(202);
+    if (!applied) expect(write.mock.calls[1]?.[2]).toBe(203);
+  },
+);

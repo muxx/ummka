@@ -10,6 +10,7 @@ import {
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   type AccountThreadReads,
+  hasEndMention,
   sameUnreadBoundary,
   type ThreadMarkPost,
   type ThreadReadReply,
@@ -36,22 +37,14 @@ type VisibleWindow = ThreadReadWindow & { atEnd: boolean };
 
 type Membership = NonNullable<ReturnType<ThreadInboxModel["latestMembership"]>>;
 
-// Mattermost counts mentions at the exact read timestamp even when the
-// corresponding reply is already read.
-function hasEndMention(mark: Membership) {
-  return (
-    mark.unreadReplies === 0 &&
-    mark.unreadMentions > 0 &&
-    mark.lastViewedAt === mark.lastReplyAt
-  );
-}
-
 // A late list refresh can describe a reply newer than the one known
 // when the pane reopened. Keep the opening boundary for navigation.
 function pendingThreadEnd(opening: Mark, current: Membership) {
-  if (opening.unreadReplies || current.lastViewedAt < opening.lastViewedAt)
-    return;
   if (hasEndMention(current)) return current.lastReplyAt;
+  // A changed timestamp can be a manual unread on another device, even
+  // when the newly marked reply is later than the old end.
+  if (opening.unreadReplies || current.lastViewedAt !== opening.lastViewedAt)
+    return;
   if (
     current.unreadReplies &&
     current.lastReplyAt !== undefined &&
@@ -60,9 +53,11 @@ function pendingThreadEnd(opening: Mark, current: Membership) {
     return current.lastReplyAt;
 }
 
-function sameReadPosition(a: Mark, b: Mark) {
+function sameReadPosition(a: Membership, b: Membership) {
   return (
-    a.lastViewedAt === b.lastViewedAt && a.unreadReplies === b.unreadReplies
+    a.lastViewedAt === b.lastViewedAt &&
+    a.unreadReplies === b.unreadReplies &&
+    hasEndMention(a) === hasEndMention(b)
   );
 }
 
@@ -101,7 +96,7 @@ function coversUnread(attempt: Attempt, mark: Mark, window: ThreadReadWindow) {
 
 function canRepeatView(
   attempt: Attempt,
-  mark: Mark | undefined,
+  mark: Membership | undefined,
   window: VisibleWindow,
 ) {
   return Boolean(
@@ -110,7 +105,9 @@ function canRepeatView(
       attempt.recovery?.through &&
       window.atEnd &&
       window.through >= attempt.recovery?.through &&
-      window.through > mark.lastViewedAt &&
+      (attempt.recovery.endMention
+        ? window.readAt === undefined && window.through === mark.lastViewedAt
+        : window.through > mark.lastViewedAt) &&
       coversUnread(attempt, mark, window),
   );
 }
@@ -293,6 +290,16 @@ export function useThreadPaneRead(
     let atEnd: boolean | undefined;
     let previewMembership: ReturnType<typeof inbox.currentMembership>;
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
+    const confirmingEnd =
+      !recovery &&
+      pendingEndAt !== undefined &&
+      reply?.createAt === pendingEndAt;
+    const stillCurrent = () => {
+      const current = inbox.currentMembership(rootId);
+      return Boolean(
+        mark && current && pendingThreadEnd(mark, current) === pendingEndAt,
+      );
+    };
     const prepareWindow = () => {
       const window = readWindow();
       const next =
@@ -333,6 +340,10 @@ export function useThreadPaneRead(
         : {
             ...window,
             previousViewedAt,
+            ...(confirmingEnd && {
+              endMention: membership && hasEndMention(membership),
+              stillCurrent,
+            }),
             earlierUnread: earlierUnread(membership, window),
           };
     };
@@ -352,6 +363,7 @@ export function useThreadPaneRead(
         if (recovery && membership && !sameReadPosition(membership, observed))
           membership = undefined;
       }
+      if (confirmingEnd && !stillCurrent()) return membership;
       if (recovery && !sameUnreadBoundary(recovery, membership))
         return membership;
       const window = readWindow();
@@ -373,7 +385,8 @@ export function useThreadPaneRead(
         hasEndMention(membership) &&
         window.atEnd &&
         window.readAt === undefined &&
-        reply?.createAt === window.through &&
+        (recovery?.recovery?.endMention ||
+          reply?.createAt === window.through) &&
         membership.lastReplyAt === window.through;
       if (
         !endMention &&

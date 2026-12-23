@@ -1134,6 +1134,7 @@ function ThreadContent({
       ...window,
       atEnd: Boolean(
         window.atEnd &&
+          !(post.rootId && readVisit?.getUncertainty()?.recovery?.endMention) &&
           online &&
           reading?.visible &&
           refreshed === reader &&

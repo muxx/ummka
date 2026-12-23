@@ -27,6 +27,8 @@ export type ThreadReadWindow = {
   readAt?: number;
   nextReplyAt?: number;
   previousViewedAt?: number;
+  endMention?: boolean;
+  stillCurrent?: () => boolean;
   hasEarlier?: boolean;
   earlierUnread?: { before: number; count: number };
 };
@@ -37,6 +39,7 @@ type Unknown = Readonly<{
   post?: ThreadMarkPost;
   previousViewedAt?: number;
   recovery?: {
+    endMention?: boolean;
     through?: number;
     readAt?: number;
     nextReplyAt?: number;
@@ -91,13 +94,22 @@ type Root = {
 };
 const cancelled = Symbol("Thread read operation cancelled");
 
-// Deleting the last unread reply can clear the count without moving the timestamp.
-export function sameUnreadBoundary(
-  attempt: Unknown,
-  mark: Pick<ReadState, "unreadReplies" | "lastViewedAt">,
-) {
+// A thread read at the last reply timestamp can leave just its mention.
+export function hasEndMention(mark: ReadState) {
   return (
-    mark.unreadReplies > 0 && mark.lastViewedAt === attempt.previousViewedAt
+    mark.unreadReplies === 0 &&
+    mark.unreadMentions > 0 &&
+    mark.lastViewedAt === mark.lastReplyAt
+  );
+}
+
+// Deleting the last unread reply can clear the count without moving the timestamp.
+export function sameUnreadBoundary(attempt: Unknown, mark: ReadState) {
+  return (
+    mark.lastViewedAt === attempt.previousViewedAt &&
+    (attempt.recovery?.endMention
+      ? hasEndMention(mark)
+      : mark.unreadReplies > 0)
   );
 }
 
@@ -317,6 +329,13 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   "Thread recovery superseded",
                   "AbortError",
                 );
+              if (
+                dispatchedWindow?.stillCurrent &&
+                !dispatchedWindow.stillCurrent()
+              ) {
+                operation.cancel();
+                signal.throwIfAborted();
+              }
               // Spend the single retry only when native preparation succeeded.
               if (command.kind === "auto" && command.retryOf?.recovery)
                 command.retryOf.recovery.through = undefined;
@@ -430,6 +449,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                     dispatchedWindow && {
                       previousViewedAt: dispatchedWindow.previousViewedAt,
                       recovery: command.retryOf?.recovery ?? {
+                        endMention: dispatchedWindow.endMention,
                         through: dispatchedWindow.through,
                         readAt: dispatchedWindow.readAt,
                         nextReplyAt: dispatchedWindow.nextReplyAt,
