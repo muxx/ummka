@@ -2146,6 +2146,7 @@ async function openLinkedReply(
     savedContext?: true | "partial";
     staleTail?: (typeof disjointTails)[number];
     denyLinkedReply?: boolean;
+    readingEarlier?: boolean;
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2222,6 +2223,25 @@ async function openLinkedReply(
   const retry = deferred<void>();
   let verifying = false;
   account.readThreadWindow.mockImplementation(async ({ position }) => {
+    if (options.readingEarlier && live && !up) {
+      if (position.kind === "around" && position.postId === earlier.id)
+        return {
+          kind: "ready",
+          root: post,
+          replies: [{ ...earlier, messageSource: null }],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      if (position.kind === "around" && position.postId === incoming.id)
+        return { kind: "missing" };
+      return {
+        kind: "ready",
+        root: post,
+        replies: [{ ...later, messageSource: null }],
+        up: { kind: "remote", cursor: incoming },
+        down: { kind: "end" },
+      };
+    }
     const stale = down && !up && !live && options.staleTail;
     if (stale && position.kind === "around" && position.postId === incoming.id)
       return options.denyLinkedReply && (stale !== "racing" || verifying)
@@ -2655,6 +2675,29 @@ test.each([
     else expect(feed.scrollTop).toBe(72);
   },
 );
+
+test("verification while reading the older fragment keeps both sides of the gap", async () => {
+  const { feed, row, settle, verifyTail } = await openLinkedReply({
+    savedContext: true,
+    staleTail: "newer",
+    readingEarlier: true,
+  });
+  await settle("down");
+  const earlier = within(feed).getByText("Earlier reply").closest("article");
+  if (!earlier) throw Error("Missing earlier article");
+  earlier.getBoundingClientRect = () =>
+    new DOMRect(0, 100 - feed.scrollTop, 400, 80);
+  fireEvent.wheel(feed, { deltaY: -100 });
+  feed.scrollTop = 70;
+  fireEvent.scroll(feed);
+  await verifyTail();
+  expect(within(feed).getByText("Later reply")).toBeTruthy();
+  expect(row.isConnected).toBe(true);
+  expect(earlier.isConnected).toBe(true);
+  expect(feed.querySelector('[data-thread-edge="up"]')).toBeTruthy();
+  await settle("up");
+  expect(feed.querySelector('[data-thread-edge="up"]')).toBeNull();
+});
 
 test.each(disjointTails)(
   "a refusal while checking a disjoint tail removes the linked reply (%s)",

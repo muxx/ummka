@@ -459,7 +459,9 @@ export function threadHistoryAccount(
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
       function lookup(): ThreadWindowQuery["position"] | undefined {
-        if (!keepPlace || emptyLinkedTail || snapshot.kind !== "ready") return;
+        // The reading position can belong to a separate earlier fragment.
+        // Only the linked window supplies the continuation through this gap.
+        if (!keepPlace || linkedCursor || snapshot.kind !== "ready") return;
         const place = currentPlace?.();
         if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
           return;
