@@ -6,7 +6,16 @@ import type { ComposerEmojiAccount } from "./ComposerEmojiPicker.tsx";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import { composerEmojiTone } from "./composer-emoji-tone.ts";
 import { openEmojiPaletteResults } from "./emoji-palette-results.ts";
+import type { ReactionWrite } from "./use-published-reactions.ts";
 import { useStandardEmojiCatalog } from "./use-standard-emoji-catalog.ts";
+
+export type ComposerReactionSource = () =>
+  | {
+      subscribe: (notify: () => void) => () => void;
+      snapshot: () => ReactionWrite | null;
+      names: (write: ReactionWrite | null) => string[];
+    }
+  | undefined;
 
 export type EmojiChoice = {
   reference: RecentEmoji;
@@ -63,7 +72,9 @@ function rankMatches(
       glyph,
       alias: reference.name.toLowerCase().includes(term) ? undefined : match,
       rank: own.includes(reference.name)
-        ? strength(reference.name.toLowerCase())
+        ? reference.name === query
+          ? -1
+          : strength(reference.name.toLowerCase())
         : 4 + strength(match),
       order: index < 0 ? recent.length : index,
     };
@@ -156,9 +167,18 @@ export function useComposerEmojiChoices(
   account: ComposerEmojiAccount | undefined,
   term: string | undefined,
   online: boolean,
-  own: readonly string[],
+  ownReactions: ComposerReactionSource | undefined,
   reaction: boolean,
 ) {
+  const target = useMemo(() => ownReactions?.(), [ownReactions]);
+  const write = useSyncExternalStore(
+    target?.subscribe ?? inactive,
+    target?.snapshot ?? none,
+  );
+  const own = useMemo(
+    () => target?.names(write ?? null) ?? [],
+    [target, write],
+  );
   const active = term ? account : undefined;
   const local = useStandardEmojiCatalog(Boolean(active));
   const history = active && composerEmojiHistory(active);

@@ -88,6 +88,42 @@ function supportsReactions(post: Post) {
   return !post.type.startsWith("system_") && post.type !== "burn_on_read";
 }
 
+export function acknowledgedReactionRows(
+  userId: string,
+  reactions: Post["reactions"],
+  {
+    archived,
+    add,
+    remove,
+  }: Pick<
+    PostReactionAccess,
+    "archived" | "add" | "remove"
+  > = unavailableAccess,
+  activities: ReactionWrite["badges"],
+) {
+  let rows = reactions ?? empty;
+  if (!archived) {
+    for (const { acknowledged } of activities?.values() ?? []) {
+      if (!acknowledged) continue;
+      const owns = (row: (typeof rows)[number]) =>
+        row.userId === userId && row.emojiName === acknowledged.name;
+      if (
+        acknowledged.action === "add" &&
+        add === "allowed" &&
+        !rows.some(owns)
+      )
+        rows = [...rows, acknowledged.reaction];
+      if (
+        acknowledged.action === "remove" &&
+        remove === "allowed" &&
+        rows.some(owns)
+      )
+        rows = rows.filter((row) => !owns(row));
+    }
+  }
+  return rows;
+}
+
 function useAcknowledgedReactions(
   userId: string,
   post: Post,
@@ -97,26 +133,12 @@ function useAcknowledgedReactions(
   const { id, reactions } = post;
   const { archived, add, remove } = access;
   return useMemo(() => {
-    let rows = reactions ?? empty;
-    if (!archived) {
-      for (const { acknowledged } of activities?.values() ?? []) {
-        if (!acknowledged) continue;
-        const owns = (row: (typeof rows)[number]) =>
-          row.userId === userId && row.emojiName === acknowledged.name;
-        if (
-          acknowledged.action === "add" &&
-          add === "allowed" &&
-          !rows.some(owns)
-        )
-          rows = [...rows, acknowledged.reaction];
-        if (
-          acknowledged.action === "remove" &&
-          remove === "allowed" &&
-          rows.some(owns)
-        )
-          rows = rows.filter((row) => !owns(row));
-      }
-    }
+    const rows = acknowledgedReactionRows(
+      userId,
+      reactions,
+      { archived, add, remove },
+      activities,
+    );
     return { rows, badges: postReactionBadges(id, userId, rows) };
   }, [id, userId, reactions, activities, archived, add, remove]);
 }

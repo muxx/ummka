@@ -162,7 +162,11 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-import { ReactionFeedback, ReactionIcon } from "./PublishedPostReactions.tsx";
+import {
+  acknowledgedReactionRows,
+  ReactionFeedback,
+  ReactionIcon,
+} from "./PublishedPostReactions.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,
@@ -3897,16 +3901,25 @@ export function ChannelsWorkspace({
             : timeline.latest &&
               posts &&
               latestReactionTarget(target.id, posts);
-          if (!id) return [];
+          if (!id) return;
           const row =
             state?.root?.id === id
               ? state.root
               : posts?.find((post) => post.id === id);
-          return (
-            row?.reactions
-              ?.filter((reaction) => reaction.userId === userId)
-              .map((reaction) => reaction.emojiName) ?? []
-          );
+          if (!row) return;
+          const access = publishedReactions.timeline.access(target.id);
+          return {
+            ...publishedReactions.writes.row(id),
+            names: (write) =>
+              acknowledgedReactionRows(
+                userId,
+                row.reactions,
+                access,
+                write?.badges,
+              )
+                .filter((reaction) => reaction.userId === userId)
+                .map((reaction) => reaction.emojiName),
+          };
         }}
         sendContext={channelDraftActions(
           workspace,

@@ -147,7 +147,13 @@ function Editor({
   const suggestions = useComposerSuggestions({
     commands,
     emojiAccount,
-    ownReactions,
+    ownReactions:
+      ownReactions &&
+      (() => ({
+        subscribe: () => () => {},
+        snapshot: () => null,
+        names: ownReactions,
+      })),
     mentions,
     edited,
     location: { channelId: id(1) },
@@ -2512,4 +2518,37 @@ test("emoji choices remain available after an unavailable or absent local tone",
     await screen.findByRole("option", { name: ":clap:" });
     fireEvent.keyDown(field, { key: "Escape" });
   }
+});
+
+test("minus emoji prefers an exact case-sensitive custom name over a more recent spelling", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "custom", id: id(2), name: "team_wave" },
+    { kind: "custom", id: id(3), name: "Team_wave" },
+  ]);
+  render(
+    <Editor
+      emojiAccount={account}
+      online={false}
+      ownReactions={() => ["team_wave", "Team_wave"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "-:Team_wave");
+  await screen.findByRole("option", { name: ":Team_wave:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:Team_wave: ");
+  expect(
+    await resolveComposerSubmission(
+      { message: field.value, hasAttachments: false, scheduled: false },
+      {
+        readCustomEmoji: vi.fn().mockResolvedValue({
+          kind: "found",
+          emoji: serverEmoji("Team_wave", 3),
+        }),
+      },
+    ),
+  ).toEqual({ kind: "reaction", action: "remove", emoji: "Team_wave" });
 });

@@ -2020,3 +2020,36 @@ test("minus emoji suggestions use the latest loaded reaction in their own conver
   expect(channel.value).toBe("-:clap_dark_skin_tone: ");
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
 });
+
+test("minus emoji follows the acknowledged badge while the list refresh fails", async () => {
+  const name = "clap_dark_skin_tone";
+  const peer = fixtureReaction(root.id, name, foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+  const added = deferred<Reaction>();
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockReturnValue(added.promise);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction clap_dark_skin_tone, 1/,
+  });
+  fireEvent.click(badge);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  field.focus();
+  fireEvent.change(field, { target: { value: "-:clap" } });
+  await screen.findByRole("option", { name: ":clap:" });
+  await act(async () => added.resolve(fixtureReaction(root.id, name)));
+  await screen.findByRole("button", { name: "Check" });
+  expect(badge.getAttribute("aria-pressed")).toBe("true");
+  await screen.findByRole("option", { name: ":clap_dark_skin_tone:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap_dark_skin_tone: ");
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});

@@ -72,6 +72,7 @@ import { useComposerHeight } from "./use-composer-height.ts";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
+  type ComposerReactionSource,
   useComposerSuggestions,
 } from "./use-composer-suggestions.tsx";
 import {
@@ -94,7 +95,7 @@ type FieldProps = {
   attachments?: ComposerDraftFiles;
   commands?: ComposerCommandSource;
   mentions?: ComposerMentionSource;
-  ownReactions?: () => string[];
+  ownReactions?: ComposerReactionSource;
   editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability

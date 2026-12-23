@@ -44,6 +44,7 @@ import {
   useComposerChannelChoices,
 } from "./use-composer-channel-choices.ts";
 import {
+  type ComposerReactionSource,
   type EmojiChoice,
   useComposerEmojiChoices,
 } from "./use-composer-emoji-choices.ts";
@@ -58,7 +59,7 @@ import { workspaceFailure } from "./workspace-data.ts";
 import "./draft-command-suggestions.css";
 import "./composer-mention.css";
 
-export type { ComposerMentionSource };
+export type { ComposerMentionSource, ComposerReactionSource };
 
 export type ComposerCommandSource = {
   teamId: string;
@@ -197,7 +198,7 @@ export function useComposerSuggestions({
 }: {
   commands?: ComposerCommandSource;
   emojiAccount?: ComposerEmojiAccount;
-  ownReactions?: () => string[];
+  ownReactions?: ComposerReactionSource;
   mentions?: ComposerMentionSource;
   /** Completion edits a saved post, which doesn't notify anyone. */
   edited?: boolean;
@@ -324,11 +325,8 @@ export function useComposerSuggestions({
     [eligible, emojiAccount, commandText, terms],
   );
   const reaction = emojiTerm?.from === 1 && /^[+-]:/.test(beforeCaret);
-  const own = useMemo(
-    () =>
-      reaction && beforeCaret.startsWith("-:") ? (ownReactions?.() ?? []) : [],
-    [reaction, beforeCaret, ownReactions],
-  );
+  const own =
+    reaction && beforeCaret.startsWith("-:") ? ownReactions : undefined;
   const {
     choices: emojiChoices,
     pending: emojiPending,
