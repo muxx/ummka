@@ -118,6 +118,10 @@ fn retry_detects_posix_lock_in_custom_archives_directory() {
     use rustix::fs::{FlockOperation, fcntl_lock};
     let temp = tempfile::tempdir().unwrap();
     let archives = temp.path().join("custom archives");
+    let lists = temp.path().join("lists");
+    fs::create_dir(&lists).unwrap();
+    let index = fs::File::create(lists.join("lock")).unwrap();
+    fcntl_lock(&index, FlockOperation::NonBlockingLockExclusive).unwrap();
     fs::create_dir(&archives).unwrap();
     let path = archives.join("lock");
     let file = fs::File::create(&path).unwrap();

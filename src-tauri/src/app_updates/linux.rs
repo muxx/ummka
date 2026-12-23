@@ -244,6 +244,8 @@ pub async fn deb_installer_busy() -> Option<bool> {
         }
         // APT places its locks next to the configured path, even for a status symlink.
         let dpkg = paths.status.parent()?;
+        // Refresh and installation both use private lists, so a system
+        // index refresh alone cannot block this transaction.
         use LockKind::{Flock, Record};
         locks_busy(&[
             (Path::new("/run/ummka-apt.lock"), Flock),
@@ -252,7 +254,6 @@ pub async fn deb_installer_busy() -> Option<bool> {
             (&dpkg.join("lock-frontend"), Record),
             (&dpkg.join("lock"), Record),
             (&paths.archives.join("lock"), Record),
-            (Path::new("/var/lib/apt/lists/lock"), Record),
         ])
     })
     .await
