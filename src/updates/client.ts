@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAndroid, targetPlatform } from "../build-platform";
 
@@ -39,7 +39,26 @@ export function installedUpdate() {
 export function restartUpdate(version: string) {
   return invoke<void>("restart_app_update", { version });
 }
-export async function installUpdate(version: string, deb?: DebOffer) {
+export type AptStage = "checking" | "downloading" | "installing" | "verifying";
+
+export async function installUpdate(
+  version: string,
+  deb?: DebOffer,
+  report?: (stage: AptStage) => void,
+) {
+  if (targetPlatform === "linux" && deb?.source === "apt") {
+    const progress = new Channel<AptStage>(report);
+    try {
+      await invoke("install_app_update", { version, deb, progress });
+    } catch (error) {
+      // APT finished. Let the usual installed-version check confirm the result.
+      if (error !== "deb-confirm-install") throw error;
+    } finally {
+      // A late message must not replace the result or a later attempt.
+      progress.onmessage = () => {};
+    }
+    return "installer" as const;
+  }
   if (!isAndroid) {
     await invoke("install_app_update", deb ? { version, deb } : { version });
     return targetPlatform === "linux"

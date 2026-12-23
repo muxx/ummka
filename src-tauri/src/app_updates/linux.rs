@@ -1,4 +1,5 @@
 pub mod appimage;
+pub mod deb;
 use super::PendingUpdate;
 use gtk::gio::{self, prelude::*};
 use semver::Version;
@@ -105,14 +106,32 @@ fn stage(dir: &Path, version: &str, bytes: &[u8]) -> Result<NamedTempFile, Strin
 
 #[tauri::command]
 pub async fn install_app_update<R: Runtime>(
+    webview: tauri::Webview<R>,
     app: AppHandle<R>,
     pending: State<'_, PendingUpdate>,
     version: String,
+    deb: Option<deb::Action>,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<(), String> {
+    let mut slot = pending.candidate.lock().await;
+    if deb::enabled() {
+        if let Some(action @ deb::Action::Apt { .. }) = deb {
+            let channel = progress.ok_or("deb-changed")?.channel_on(webview);
+            return pending
+                .with_deb(move |s| s.install(&action, &version, channel))
+                .await;
+        }
+        pending
+            .guard_download(
+                deb.clone(),
+                version.clone(),
+                app.package_info().version.clone(),
+            )
+            .await?;
+    }
     if installed_app_update(app.clone()).await?.is_some() {
         return Ok(());
     }
-    let mut slot = pending.candidate.lock().await;
     let candidate = slot
         .as_ref()
         .filter(|c| c.update.version == version)
@@ -134,6 +153,11 @@ pub async fn install_app_update<R: Runtime>(
             .lock()
             .map_err(|_| "installer unavailable")?
             .prepare(&home, &version, &bytes)?;
+        if deb::enabled() {
+            let state = app.state::<PendingUpdate>();
+            let mut session = state.deb.lock().map_err(|_| "deb-unknown")?;
+            session.guard(deb.as_ref(), &version, &app.package_info().version)?;
+        }
         launch_installer(&path)
     })
     .await

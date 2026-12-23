@@ -25,6 +25,7 @@ import {
 } from "../controls/use-focus-on-removal";
 import type { EntryLanguage } from "../entry/language";
 import {
+  type AptStage,
   checkUpdate,
   type DebOffer,
   downloadUpdate,
@@ -56,6 +57,10 @@ const words = {
     offer: (v: string) => `Доступна Ummka ${v}`,
     download: "Скачать",
     update: "Обновить",
+    checkingPackages: "Проверяем пакеты…",
+    installingPackage: "Идёт установка…",
+    verifying: "Проверяем установку…",
+    cancelled: "Обновление отменено",
     confirm: "Подтвердите обновление в системном окне",
     downloading: (v: string) => `Загружаем Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} загружена`,
@@ -89,6 +94,10 @@ const words = {
     offer: (v: string) => `Ummka ${v} is available`,
     download: "Download",
     update: "Update",
+    checkingPackages: "Checking packages…",
+    installingPackage: "Installing update…",
+    verifying: "Verifying installation…",
+    cancelled: "Update cancelled",
     confirm: "Confirm the update in the system dialog",
     downloading: (v: string) => `Downloading Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} downloaded`,
@@ -123,6 +132,7 @@ type Phase =
   | "downloading"
   | "ready"
   | "installed"
+  | "cancelled"
   | "opening"
   | "applying"
   | "files"
@@ -641,6 +651,7 @@ function UpdateProvider({
   const [debMode, setDebMode] = useState(false);
   const [replacement, setReplacement] = useState(0);
   const [deb, setDeb] = useState<DebOffer>();
+  const [stage, setStage] = useState<AptStage>();
   const apt = deb?.source === "apt";
   const revision = useRef(0);
   const downloaded = useRef(false);
@@ -694,9 +705,12 @@ function UpdateProvider({
   );
   const installLinux = useCallback(
     async (version: string, offer?: DebOffer) => {
-      if (offer) await installUpdate(version, offer);
+      if (offer?.source === "apt")
+        await installUpdate(version, offer, setStage);
+      else if (offer) await installUpdate(version, offer);
       else await installUpdate(version);
       if (offer?.source === "apt") {
+        setStage("verifying");
         const installed = await installedUpdate().catch(() => null);
         if (!installed) return retireOffer("confirmInstall");
         setRestartVersion(installed);
@@ -734,6 +748,7 @@ function UpdateProvider({
     },
     [installLinux, retireOffer],
   );
+  const cancelled = phase === "cancelled";
   const confirming = phase === "confirmInstall";
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
@@ -810,6 +825,15 @@ function UpdateProvider({
           return;
         }
         if (result?.readOnlyVolume) setPhase("moveApp");
+        else if (
+          cancelled &&
+          pendingCheck.current === "automatic" &&
+          nextDeb?.source === "apt" &&
+          deb?.source === "apt" &&
+          nextDeb.id === deb.id &&
+          result?.version === versionOffered
+        )
+          setPhase("cancelled");
         else
           setPhase(
             result ? (downloaded.current ? "ready" : "offer") : "current",
@@ -847,6 +871,7 @@ function UpdateProvider({
       }
     },
     [
+      cancelled,
       confirming,
       debMode,
       deb,
@@ -912,6 +937,7 @@ function UpdateProvider({
     busy.current = true;
     if (linux && !restartVersion) {
       revision.current++;
+      setStage(undefined);
       setPhase("opening");
       let changed = false;
       try {
@@ -919,6 +945,7 @@ function UpdateProvider({
       } catch (error) {
         if (deb && error === "deb-changed") changed = true;
         else if (deb && isDebRefusal(error)) retireOffer(error);
+        else if (apt && error === "deb-cancelled") setPhase("cancelled");
         else setPhase("failedInstall");
       } finally {
         busy.current = false;
@@ -995,9 +1022,19 @@ function UpdateProvider({
           action: w.restart,
           run: install,
         };
+      case "cancelled":
+        return { text: w.cancelled, action: w.update, run: install };
       case "opening":
       case "ready":
-        if (apt) return { text: w.confirm, action: w.update };
+        if (apt) {
+          const message = {
+            checking: w.checkingPackages,
+            downloading: w.downloading(versionOffered),
+            installing: w.installingPackage,
+            verifying: w.verifying,
+          };
+          return { text: stage ? message[stage] : w.confirm, action: w.update };
+        }
         return {
           text: w.ready(versionOffered) + sourceLabel,
           action: isAndroid || linux ? w.install : w.restart,

@@ -8,6 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+pub const CONFIRM_INSTALL: &str = "deb-confirm-install";
 const HELPER: &str = "/usr/lib/Ummka/ummka-install-deb";
 pub const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
 pub const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
@@ -127,8 +128,8 @@ fn require_install(info: &str) -> Result<(), Failure> {
     }
 }
 
-// Opening a verified file leaves installation policy to the desktop installer.
-// The APT helper always uses installed(), which rejects held packages.
+// A configured external upgrade can require a restart even on hold.
+// Check installation policy separately before offering another update.
 fn configured_version(info: &str) -> Result<Version, Failure> {
     let version = info
         .split_once(' ')
@@ -250,13 +251,28 @@ impl Client {
 
     /// Check again before downloading from GitHub and before opening the DEB.
     pub fn guard_github(&mut self, id: &str, running: &Version) -> Result<(), &'static str> {
-        self.guard_with(id, FILES)?;
-        let current = installed_status();
-        self.guard_with(id, FILES)?;
+        self.guard_github_with(id, running, FILES, installed_status)
+    }
+
+    fn guard_github_with(
+        &mut self,
+        id: &str,
+        running: &Version,
+        files: [&str; 3],
+        status: impl FnOnce() -> Result<String, Failure>,
+    ) -> Result<(), &'static str> {
+        self.guard_with(id, files)?;
+        let current = status();
+        self.guard_with(id, files)?;
         let current = current.map_err(|reason| message(reason as i32))?;
         if desktop_replaced(&current, running) {
             self.pending = None;
             return Err("deb-changed");
+        }
+        // A hold can be set after download. Lifting it requires a fresh offer.
+        if let Err(reason) = require_install(&current) {
+            self.pending = None;
+            return Err(message(reason as i32));
         }
         Ok(())
     }
@@ -312,9 +328,13 @@ impl Client {
             self.pending = None;
             return Ok(());
         }
-        require_install(&current).map_err(|reason| message(reason as i32))?;
-        let result = apply(package, stamp);
-        if result.is_err() && Setup::read(files).stamp().as_ref() != Some(stamp) {
+        // A hold consumes the action whether detected here or by the helper.
+        let result = require_install(&current)
+            .map_err(|reason| message(reason as i32))
+            .and_then(|()| apply(package, stamp));
+        if !matches!(result, Ok(()) | Err(CONFIRM_INSTALL))
+            && Setup::read(files).stamp().as_ref() != Some(stamp)
+        {
             self.pending = None;
             return Err("deb-changed");
         }
@@ -372,21 +392,26 @@ fn run(
         offer.version,
         offer.sha256
     );
+    let mut applied = false;
     for line in BufReader::new(child.stdout.take().expect("piped stdout")).lines() {
         match line.as_deref() {
             Ok("checking") => progress(Stage::Checking),
             Ok("downloading") => progress(Stage::Downloading),
             Ok("installing") => progress(Stage::Installing),
-            Ok("verifying") => progress(Stage::Verifying),
+            Ok("verifying") => {
+                // The helper emits this only after APT reports success.
+                applied = true;
+                progress(Stage::Verifying);
+            }
             Ok(_) => continue,
             Err(_) => break,
         }
     }
-    let result = child.wait().map_err(|_| "deb-unknown")?;
-    if result.success() && sent.is_ok() {
-        Ok(())
-    } else {
-        Err(message(result.code().unwrap_or_default()))
+    match child.wait() {
+        Ok(result) if result.success() && sent.is_ok() => Ok(()),
+        _ if applied => Err(CONFIRM_INSTALL),
+        Ok(result) => Err(message(result.code().unwrap_or_default())),
+        Err(_) => Err("deb-unknown"),
     }
 }
 
@@ -527,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_setup_takes_precedence_over_a_dpkg_error() {
+    fn apt_hold_requires_a_new_offer_before_authorization() {
         with_setup(|files| {
             let mut client = Client::default();
             let action = select(&mut client, files);
@@ -540,6 +565,23 @@ mod tests {
                 ),
                 Err("deb-held")
             );
+            let fresh = select(&mut client, files);
+            assert_ne!(fresh.id, action.id);
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            client
+                .install_with(&fresh, files, previous, |_, _| Ok(()))
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn changed_setup_takes_precedence_over_a_dpkg_error() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let action = select(&mut client, files);
             std::fs::remove_file(files[2]).unwrap();
             assert_eq!(
                 client.install_with(&action, files, || Err(Failure::Held), |_, _| panic!()),
@@ -554,6 +596,40 @@ mod tests {
             panic!()
         };
         id
+    }
+
+    #[test]
+    fn github_hold_blocks_an_offer_and_retires_a_downloaded_action() {
+        with_setup(|files| {
+            for file in files {
+                std::fs::remove_file(file).unwrap();
+            }
+            let running = Version::new(1, 0, 9);
+            let held = || Ok("hold ok installed amd64 1.0.9".to_owned());
+            let mut client = Client::default();
+            let first = github(&mut client, files);
+            assert_eq!(
+                client.guard_github_with(&first, &running, files, held),
+                Err("deb-held")
+            );
+            let download = github(&mut client, files);
+            assert_ne!(first, download);
+            client
+                .guard_github_with(&download, &running, files, previous)
+                .unwrap();
+            assert_eq!(
+                client.guard_github_with(&download, &running, files, held),
+                Err("deb-held")
+            );
+            assert_eq!(
+                client.guard_github_with(&download, &running, files, previous),
+                Err("deb-changed")
+            );
+            let fresh = github(&mut client, files);
+            client
+                .guard_github_with(&fresh, &running, files, previous)
+                .unwrap();
+        });
     }
 
     #[test]
@@ -577,6 +653,28 @@ mod tests {
             assert_eq!(client.guard_with(&old, files), Err("deb-changed"));
             client.guard_with(&new, files).unwrap();
         });
+    }
+
+    #[test]
+    fn applied_update_still_needs_confirmation_after_setup_changes() {
+        for disconnect in [false, true] {
+            with_setup(|files| {
+                let mut client = Client::default();
+                let action = select(&mut client, files);
+                let result = client.install_with(&action, files, previous, |offer, stamp| {
+                    if disconnect {
+                        std::fs::remove_file(files[2]).unwrap();
+                    }
+                    let mut command = Command::new("/bin/sh");
+                    command.args(["-c", "read -r request; echo verifying; exit 80"]);
+                    run(command, offer, stamp, |stage| {
+                        assert_eq!(stage, Stage::Verifying)
+                    })
+                });
+                assert_eq!(result, Err("deb-confirm-install"));
+                assert!(client.pending.is_none());
+            });
+        }
     }
 
     #[test]

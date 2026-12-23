@@ -30,7 +30,14 @@ case "$build_profile:$arch:$libs" in
         debian=$(cat "$check/debian")
         ;;
 esac
-config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" "${debian#shlibs:Depends=}" <<'JS'
+if [ "${UMMKA_DEB_APT_UPDATES:-}" = 1 ]; then
+    test "$arch" = amd64
+    cargo_profile=dev
+    if [ "$build_profile" = release ]; then cargo_profile=release; fi
+    cargo build --locked --manifest-path src-tauri/linux/install-deb/Cargo.toml \
+        --profile "$cargo_profile" --bin ummka-install-deb
+fi
+config=$(UMMKA_DEB_PROFILE="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/$build_profile" node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" "${debian#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
 // Each distribution supplies a matching libavutil through its libavcodec.
 // Keep dpkg's version floors and name the extra codec providers explicitly.
@@ -52,6 +59,13 @@ if (process.argv[4]) {
     alternative(trixie, "libjpeg8", "libjpeg62-turbo");
 }
 const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
+if (process.env.UMMKA_DEB_APT_UPDATES === "1") {
+    config.bundle.linux.deb.depends.push("pkexec");
+    const profile = process.env.UMMKA_DEB_PROFILE;
+    config.bundle.linux.deb.files = {
+        "/usr/lib/Ummka/ummka-install-deb": profile + "/ummka-install-deb",
+    };
+}
 if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
 process.stdout.write(JSON.stringify(config));
 JS
@@ -69,6 +83,18 @@ test "$(dpkg-deb -f "$package" Package)" = ummka
 test "$(dpkg-deb -f "$package" Version)" = "$version"
 test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
 dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka" -
+dependencies=$(dpkg-deb -f "$package" Depends)
+dependencies=$(printf '%s\n' "$dependencies" | tr ',' '\n' | awk '{print $1}')
+if [ "${UMMKA_DEB_APT_UPDATES:-}" = 1 ]; then
+    printf '%s\n' "$dependencies" | grep -Fxq pkexec
+    helper=usr/lib/Ummka/ummka-install-deb
+    dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" "$helper"
+    test -x "$check/$helper"
+    cmp "$profile/ummka-install-deb" "$check/$helper"
+elif printf '%s\n' "$dependencies" | grep -Fxq pkexec; then
+    echo 'Unexpected pkexec dependency in the ordinary DEB' >&2
+    exit 1
+fi
 # Compare every license and both native binaries with the verified build inputs.
 dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf usr/lib/Ummka/image
 diff -qr src-tauri/target/linux-image "$check/usr/lib/Ummka/image"
