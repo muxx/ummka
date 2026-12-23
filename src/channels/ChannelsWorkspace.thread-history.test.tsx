@@ -2130,6 +2130,7 @@ const disjointTails = [
   "older",
   "pending",
   "newer",
+  "racing",
   "restrictedDown",
   "restrictedUp",
 ] as const;
@@ -2218,13 +2219,15 @@ async function openLinkedReply(
       : { kind: "end" as const };
   };
   const tail = deferred<void>();
+  const retry = deferred<void>();
+  let verifying = false;
   account.readThreadWindow.mockImplementation(async ({ position }) => {
     const stale = down && !up && !live && options.staleTail;
-    if (stale && position.kind === "around")
-      return options.denyLinkedReply
+    if (stale && position.kind === "around" && position.postId === incoming.id)
+      return options.denyLinkedReply && (stale !== "racing" || verifying)
         ? { kind: "unavailable", reason: "reply" }
         : { kind: "missing" };
-    if (stale === "newer")
+    if (stale === "newer" || stale === "racing")
       return {
         kind: "ready",
         root: post,
@@ -2277,6 +2280,16 @@ async function openLinkedReply(
       if (cursor.id !== incoming.id)
         throw Error("Verification crossed the gap");
       await tail.promise;
+      if (options.staleTail === "racing" && !verifying) {
+        verifying = true;
+        return {
+          ...page,
+          root: { ...root, message: post.message, isFollowing: true },
+          replies: [later],
+          next: null,
+        };
+      }
+      if (verifying) await retry.promise;
       live = true;
     }
     if (direction === "up") up = true;
@@ -2346,6 +2359,7 @@ async function openLinkedReply(
     editor,
     start,
     verifyTail: () => act(async () => tail.resolve()),
+    retryTail: () => act(async () => retry.resolve()),
     settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
     async failNewer() {
       await act(async () =>
@@ -2645,12 +2659,16 @@ test.each([
 test.each(disjointTails)(
   "a refusal while checking a disjoint tail removes the linked reply (%s)",
   async (staleTail) => {
-    const { feed, settle } = await openLinkedReply({
+    const { feed, settle, verifyTail } = await openLinkedReply({
       savedContext: true,
       staleTail,
       denyLinkedReply: true,
     });
     await settle("down");
+    if (staleTail === "racing") {
+      expect(within(feed).getByText(reply.message)).toBeTruthy();
+      await verifyTail();
+    }
     expect(within(feed).queryByText(reply.message)).toBeNull();
     await settle("up");
     expect(within(feed).queryByText(reply.message)).toBeNull();
@@ -2660,10 +2678,11 @@ test.each(disjointTails)(
 test.each(disjointTails)(
   "a disjoint local tail cannot displace the linked last reply while the gap closes (%s)",
   async (staleTail) => {
-    const { feed, row, editor, settle, verifyTail } = await openLinkedReply({
-      savedContext: true,
-      staleTail,
-    });
+    const { feed, row, editor, settle, verifyTail, retryTail } =
+      await openLinkedReply({
+        savedContext: true,
+        staleTail,
+      });
     act(() => editor.focus());
     const checkFrame = (gap: boolean) => {
       expect(within(feed).getByText(reply.message).closest("article")).toBe(
@@ -2680,6 +2699,11 @@ test.each(disjointTails)(
     if (staleTail !== "older") {
       expect(within(feed).queryByText("Later reply")).toBeNull();
       await verifyTail();
+      if (staleTail === "racing") {
+        checkFrame(true);
+        expect(within(feed).queryByText("Later reply")).toBeNull();
+        await retryTail();
+      }
       expect(within(feed).getByText("Later reply")).toBeTruthy();
       checkFrame(true);
     }

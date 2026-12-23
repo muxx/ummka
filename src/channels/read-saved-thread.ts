@@ -633,7 +633,9 @@ export function threadHistoryAccount(
           throw new Error("Committed thread window is no longer available.");
         if (continuation && middle?.id !== continuation.id) {
           const access = await readWindow(
-            { kind: "aroundCursor", cursor: continuation },
+            linkedCursor
+              ? { kind: "around", postId: continuation.id }
+              : { kind: "aroundCursor", cursor: continuation },
             1,
           );
           signal?.throwIfAborted();

@@ -34,7 +34,10 @@ import type {
   ThreadWindowEdge,
 } from "../mattermost/local-history.ts";
 import { localThreadWindowLimit } from "../mattermost/local-history.ts";
-import { retryPostObservation } from "../mattermost/message-anchors.ts";
+import {
+  PostObservationSuperseded,
+  retryPostObservation,
+} from "../mattermost/message-anchors.ts";
 import {
   isMattermostId,
   isMattermostTime,
@@ -870,6 +873,19 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
+  function spansReply(
+    seed: StoredThreadSeed,
+    rows: readonly LocalPost[],
+    cursor: Cursor,
+  ) {
+    return (
+      seed.up.cursor?.id === cursor.id ||
+      seed.down.cursor?.id === cursor.id ||
+      (rows.length > 0 &&
+        compareReplies(rows[0], cursor) < 0 &&
+        compareReplies(rows[rows.length - 1], cursor) > 0)
+    );
+  }
   function storedView(
     seed: StoredThreadSeed,
     source: Direction | "live" | "jump",
@@ -903,11 +919,7 @@ export function openThreadReplyWindow(
       canShow(focus) &&
       !replies.some((row) => row.id === focus.id) &&
       state.replies.some((row) => row.id === focus.id) &&
-      (seed.up.cursor?.id === focus.id ||
-        seed.down.cursor?.id === focus.id ||
-        (replies[0] &&
-          compareReplies(replies[0], focus) < 0 &&
-          compareReplies(replies[replies.length - 1], focus) > 0))
+      spansReply(seed, replies, focus)
     ) {
       replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
@@ -1124,7 +1136,25 @@ export function openThreadReplyWindow(
         const revision = accessRevision;
         const page = await account.readThreadPage(request, signal, keepPlace);
         signal.throwIfAborted();
-        return prepareVisiblePage(page, direction, signal, revision);
+        const result = await prepareVisiblePage(
+          page,
+          direction,
+          signal,
+          revision,
+        );
+        // A newer interval can supersede the signed page during a tail check.
+        // Retry from the link before replacing its still-visible article.
+        const stored = result?.page.stored;
+        if (
+          request.linkedCursor &&
+          stored &&
+          focus &&
+          canShow(focus) &&
+          !stored.replies.some((row) => row.id === focus.id) &&
+          !spansReply(stored, stored.replies.filter(canShow), focus)
+        )
+          throw new PostObservationSuperseded();
+        return result;
       }, signal);
       if (!visible || !acceptsContinuation(visible.page, direction)) {
         if (!signal.aborted) finish(direction);
