@@ -1,0 +1,198 @@
+import { inboxRow } from "./workspace-thread-mount.test-utils.tsx";
+
+// Install the native mocks before importing Tauri.
+
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import {
+  design,
+  foreign,
+  inboxItem,
+  page,
+  reply,
+} from "./workspace-thread.test-utils.ts";
+import { liveWorkspace } from "./workspace-thread-actions.test-utils.tsx";
+
+const threads = () => screen.findByRole("button", { name: /^Threads/ });
+const pane = async () =>
+  within(await screen.findByRole("complementary", { name: "Thread" }));
+
+async function openInbox(mentions = 0) {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.matches(".thread-feed") ? 300 : 0;
+    },
+  );
+  const { account, teamRead } = liveWorkspace();
+  const post = inboxRow(account);
+  const first = {
+    ...reply,
+    channelId: design,
+    rootId: post.id,
+    userId: foreign,
+    message: "Earlier",
+    createAt: 202,
+    updateAt: 202,
+  };
+  const last = {
+    ...first,
+    id: "p".repeat(26),
+    createAt: 301,
+    updateAt: 301,
+    message: "Just in",
+  };
+  const mark = {
+    id: post.id,
+    unreadReplies: 0,
+    unreadMentions: mentions,
+    lastViewedAt: 202,
+    lastReplyAt: 202,
+  };
+  account.readFollowedThreads.mockImplementation(async () => ({
+    items: [{ ...inboxItem(post), ...mark }],
+    nextBefore: null,
+  }));
+  account.readFollowedThreadState.mockImplementation(async () => ({
+    ...mark,
+    following: true,
+  }));
+  account.readThreadPage.mockImplementation(async () => ({
+    ...page,
+    root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
+    replies: mark.lastReplyAt === 202 ? [first] : [first, last],
+  }));
+  const write = account.markFollowedThreadRead;
+  write.mockImplementation(async (_team, _root, at, _signal, sent) => {
+    sent?.();
+    mark.lastViewedAt = at ?? Date.now();
+    mark.unreadReplies = 0;
+    mark.unreadMentions = 0;
+    return { ...mark };
+  });
+  fireEvent.click(await threads());
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  return { focus, teamRead, mark, write, row };
+}
+
+test.each(["before", "after"])(
+  "the unread list refresh arrives %s reopening the active thread",
+  async (order) => {
+    const { row, teamRead, mark, write } = await openInbox();
+    fireEvent.click(row);
+    await (await pane()).findByText("Earlier");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByRole("main", { name: "General" });
+    mark.lastReplyAt = 301;
+    mark.unreadReplies = 1;
+    if (order === "before") await teamRead();
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(await threads());
+    await (await pane()).findByText("Just in");
+    if (order === "after") await teamRead();
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect(mark.lastViewedAt).toBeGreaterThan(301);
+    const selected = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    expect(selected.getAttribute("aria-current")).toBe("true");
+    await waitFor(() =>
+      expect(selected.hasAttribute("data-unread")).toBe(false),
+    );
+  },
+);
+
+test("a manual unread boundary on the same reply survives a list refresh", async () => {
+  const { row, teamRead, mark, write } = await openInbox();
+  fireEvent.click(row);
+  await (await pane()).findByText("Earlier");
+  mark.lastViewedAt = 201;
+  mark.unreadReplies = 1;
+  await teamRead();
+  await waitFor(() => expect(row.hasAttribute("data-unread")).toBe(true));
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("a mention at the last viewed millisecond clears only on a focused visit", async () => {
+  const { row, focus, write, mark } = await openInbox(1);
+  focus.mockReturnValue(false);
+  fireEvent.click(row);
+  const thread = await pane();
+  await thread.findByText("Earlier");
+  expect(row.querySelector(".inbox-mention-count")?.textContent).toBe("1");
+  expect(
+    thread.queryByRole("separator", { name: "Unread replies" }),
+  ).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+  focus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(mark.lastViewedAt).toBeGreaterThan(202);
+  await waitFor(() =>
+    expect(row.querySelector(".inbox-mention-count")).toBeNull(),
+  );
+  fireEvent.focus(window);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+test("a mention outside the visible end waits for the reader to scroll", async () => {
+  const { row, write, focus } = await openInbox(1);
+  focus.mockReturnValue(false);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.matches(".thread-feed") ? 700 : 0;
+    },
+  );
+  fireEvent.click(row);
+  const feed = (
+    await (await pane()).findByText("Earlier")
+  ).closest<HTMLElement>(".thread-feed");
+  if (!feed) throw Error("Missing thread feed");
+  feed.scrollTop = 200;
+  fireEvent.scroll(feed);
+  focus.mockReturnValue(true);
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(write).not.toHaveBeenCalled();
+  feed.scrollTop = 400;
+  fireEvent.scroll(feed);
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+});
+
+test("a mention alone offers Mark as read in the list", async () => {
+  const { row, write } = await openInbox(1);
+  const item = row.closest("li");
+  if (!item) throw Error("Missing inbox row");
+  fireEvent.click(
+    within(item).getByRole("button", { name: "Discussion actions" }),
+  );
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  fireEvent.click(menu.getByRole("button", { name: "Mark as read" }));
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(row.querySelector(".inbox-mention-count")).toBeNull(),
+  );
+});
+
+test("a newer mention beyond the loaded end cannot confirm the current window", async () => {
+  const { row, mark, teamRead, write } = await openInbox();
+  fireEvent.click(row);
+  await (await pane()).findByText("Earlier");
+  mark.lastReplyAt = 301;
+  mark.lastViewedAt = 301;
+  mark.unreadMentions = 1;
+  await teamRead();
+  await waitFor(() =>
+    expect(row.querySelector(".inbox-mention-count")?.textContent).toBe("1"),
+  );
+  expect(write).not.toHaveBeenCalled();
+});

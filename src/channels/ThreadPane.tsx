@@ -852,6 +852,7 @@ export function ThreadPane(props: Props) {
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={unreadBoundary}
+        pendingEndAt={post.rootId ? undefined : read.pendingEndAt}
         readThrough={read.readThrough}
         lastReplyAt={read.lastReplyAt ?? navigationMark?.lastReplyAt}
         confirmView={
@@ -900,6 +901,7 @@ function ThreadContent({
   newOpeningUnread,
   retryObservation,
   lastViewedAt,
+  pendingEndAt,
   readThrough,
   lastReplyAt,
   manual,
@@ -920,6 +922,7 @@ function ThreadContent({
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
+  pendingEndAt?: number;
   readThrough?: number;
   lastReplyAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
@@ -1017,11 +1020,15 @@ function ThreadContent({
     arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
       : undefined;
+  const pendingEnd =
+    pendingEndAt !== undefined && last?.createAt === pendingEndAt;
   const replyToRead =
     !boundedLink && liveReply
       ? liveReply
       : verifiedEnd &&
-          ((lastViewedAt !== undefined && reachedEnd.createAt > lastViewedAt) ||
+          (pendingEnd ||
+            (lastViewedAt !== undefined &&
+              reachedEnd.createAt > lastViewedAt) ||
             liveReply)
         ? reachedEnd
         : undefined;
@@ -1054,8 +1061,8 @@ function ThreadContent({
       refreshed !== reader ||
       !reachedEnd ||
       verifiedEnd ||
-      lastViewedAt === undefined ||
-      reachedEnd.createAt <= lastViewedAt ||
+      (!pendingEnd &&
+        (lastViewedAt === undefined || reachedEnd.createAt <= lastViewedAt)) ||
       checkingEnd.current === reachedEnd.id ||
       state.unavailable ||
       review
@@ -1069,6 +1076,7 @@ function ThreadContent({
     reader,
     reachedEnd,
     verifiedEnd,
+    pendingEnd,
     state.down.status,
     lastViewedAt,
     state.unavailable,
@@ -1789,9 +1797,11 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
-          measureLinkedEnd={boundedLink && !linkedEnd}
+          measureEnd={pendingEnd || (boundedLink && !linkedEnd)}
           onEnd={
-            ((lastViewedAt !== undefined || (boundedLink && liveReply)) &&
+            ((pendingEnd ||
+              lastViewedAt !== undefined ||
+              (boundedLink && liveReply)) &&
               confirmView) ||
             uncertainty?.action === "auto"
               ? setReached
@@ -2285,7 +2295,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
-  measureLinkedEnd?: boolean;
+  measureEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   releaseOlder?: () => void;
@@ -2586,7 +2596,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         !this.jumping &&
         last &&
         (this.userNavigated ||
-          (this.props.measureLinkedEnd && pane.clientHeight > 0)) &&
+          (this.props.measureEnd && pane.clientHeight > 0)) &&
         // A temporary range clamp must not turn a saved reading
         // position into an end receipt.
         this.withinReceiptDistance &&

@@ -18,7 +18,10 @@ import {
 } from "../mattermost/thread-read-coordination.ts";
 import { retryDelay } from "./read-state-checks.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
-import type { ThreadOpeningMark as Mark } from "./thread-inbox.ts";
+import {
+  type ThreadOpeningMark as Mark,
+  threadReadAction,
+} from "./thread-inbox.ts";
 import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
 import {
   mayKeepCache,
@@ -30,6 +33,32 @@ type Following = ReturnType<typeof openThreadFollowControl>;
 
 type Attempt = NonNullable<ReturnType<ThreadReadVisit["getUncertainty"]>>;
 type VisibleWindow = ThreadReadWindow & { atEnd: boolean };
+
+type Membership = NonNullable<ReturnType<ThreadInboxModel["latestMembership"]>>;
+
+// Mattermost counts mentions at the exact read timestamp even when the
+// corresponding reply is already read.
+function hasEndMention(mark: Membership) {
+  return (
+    mark.unreadReplies === 0 &&
+    mark.unreadMentions > 0 &&
+    mark.lastViewedAt === mark.lastReplyAt
+  );
+}
+
+// A late list refresh can describe a reply newer than the one known
+// when the pane reopened. Keep the opening boundary for navigation.
+function pendingThreadEnd(opening: Mark, current: Membership) {
+  if (opening.unreadReplies || current.lastViewedAt < opening.lastViewedAt)
+    return;
+  if (hasEndMention(current)) return current.lastReplyAt;
+  if (
+    current.unreadReplies &&
+    current.lastReplyAt !== undefined &&
+    current.lastReplyAt > (opening.lastReplyAt ?? opening.lastViewedAt)
+  )
+    return current.lastReplyAt;
+}
 
 function sameReadPosition(a: Mark, b: Mark) {
   return (
@@ -339,7 +368,15 @@ export function useThreadPaneRead(
         membership.lastViewedAt >= visibleThrough
       )
         return membership;
+      // Only a verified, unbounded end can move beyond a mention.
+      const endMention =
+        hasEndMention(membership) &&
+        window.atEnd &&
+        window.readAt === undefined &&
+        reply?.createAt === window.through &&
+        membership.lastReplyAt === window.through;
       if (
+        !endMention &&
         !membership.unreadReplies &&
         (!reply || reply.createAt <= membership.lastViewedAt)
       )
@@ -536,12 +573,14 @@ export function useThreadPaneRead(
     () => inbox?.latestMembership(rootId),
   );
   const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
-  const action = known
-    ? known.unreadReplies > 0
-      ? ("read" as const)
-      : ("unread" as const)
+  const pendingEndAt =
+    mark && membership && !manual && !commandMark
+      ? pendingThreadEnd(mark, membership)
+      : undefined;
+  const action: "read" | "unread" | undefined = known
+    ? threadReadAction(known.unreadReplies, membership?.unreadMentions)
     : missing || observation === "missing"
-      ? ("unread" as const)
+      ? "unread"
       : undefined;
   return {
     visit,
@@ -564,6 +603,7 @@ export function useThreadPaneRead(
         !denied,
     ),
     openingMark: mark ?? undefined,
+    pendingEndAt,
     readThrough: mark?.lastViewedAt,
     lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:
