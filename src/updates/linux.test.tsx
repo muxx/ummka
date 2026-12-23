@@ -1601,12 +1601,17 @@ test("if APT recovers during GitHub lookup, the user confirms a new APT offer", 
   expect(screen.queryByText(/GitHub/)).toBeNull();
 });
 
-test.each([true, false])(
-  "losing the GitHub lookup connection retries APT (settings=%s)",
-  async (settings) => {
+test.each([
+  ["deb-network", true],
+  ["deb-network", false],
+  ["deb-manifest", true],
+  ["deb-manifest", false],
+] as const)(
+  "a failed GitHub lookup (%s) retries APT (settings=%s)",
+  async (failure, settings) => {
     vi.mocked(invoke).mockImplementation(async (cmd, args) => {
       if (cmd !== "check_app_update") return null;
-      if (args) throw "deb-network";
+      if (args) throw failure;
       if (calls(cmd).length === 1) throw "deb-index-unavailable";
       return aptOffer;
     });

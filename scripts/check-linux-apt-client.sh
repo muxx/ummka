@@ -642,6 +642,9 @@ for lists in cached absent; do
     echo X >>"$key_file"
     UMMKA_APT_PROBE=github-invalid probe
     mv /tmp/key.orig "$key_file"
+    mv github/latest /tmp/latest
+    check github-missing
+    mv /tmp/latest github/latest
     check github
     cp github/latest /tmp/latest
     sed -i 's/1[.]0[.]10/1.0.11/g' github/latest

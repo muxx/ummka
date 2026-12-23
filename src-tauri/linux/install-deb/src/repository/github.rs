@@ -71,7 +71,12 @@ fn download(parent: &Path, url: &str, limit: u64) -> Result<impl Read, Failure> 
 
 fn json(parent: &Path, url: &str) -> Result<Value, Failure> {
     let mut bytes = Vec::new();
-    download(parent, url, MAX_JSON)?.read_to_end(&mut bytes)?;
+    download(parent, url, MAX_JSON)
+        .map_err(|reason| match reason {
+            Failure::Missing | Failure::Network => Failure::ManifestUnavailable,
+            other => other,
+        })?
+        .read_to_end(&mut bytes)?;
     serde_json::from_slice(&bytes).map_err(|_| Failure::InvalidPackage)
 }
 
