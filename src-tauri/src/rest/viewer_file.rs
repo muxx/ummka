@@ -41,10 +41,11 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
     {
         return None;
     }
-    let mime = if parsed.mime_type.is_empty() {
+    let media_type = crate::history::media_type(Some(&parsed.mime_type));
+    let mime = if parsed.mime_type.trim().is_empty() {
         "application/octet-stream".to_owned()
     } else {
-        let value = parsed.mime_type.parse::<mime::Mime>().ok()?;
+        let value = media_type.parse::<mime::Mime>().ok()?;
         if value.type_() == mime::STAR || value.subtype() == mime::STAR {
             return None;
         }
@@ -192,7 +193,9 @@ mod tests {
             ("channel_id", "/path"),
             ("name", "../report"),
             ("name", ""),
-            ("mime_type", "text/*"),
+            ("mime_type", " Text/* ; charset=UTF-8"),
+            ("mime_type", "*/*"),
+            ("mime_type", "; charset=UTF-8"),
             ("mime_type", "broken"),
         ] {
             let mut wrong = source.clone();

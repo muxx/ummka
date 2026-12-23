@@ -362,6 +362,10 @@ export async function checkAttachmentWidth() {
       paper.scrollWidth > paper.clientWidth + 1 ||
       typography(text) !== markdownStyle ||
       getComputedStyle(text).whiteSpace !== "pre-wrap" ||
+      getComputedStyle(text).tabSize !== "4" ||
+      !["anywhere", "break-word"].includes(
+        getComputedStyle(text).overflowWrap,
+      ) ||
       text.childElementCount ||
       reader.querySelector(".media-modes")
     )

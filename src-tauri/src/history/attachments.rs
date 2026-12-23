@@ -41,7 +41,7 @@ struct ReceivedFile {
     archived: Option<bool>,
 }
 
-fn media_type(mime: Option<&str>) -> &str {
+pub(crate) fn media_type(mime: Option<&str>) -> &str {
     mime.unwrap_or_default()
         .split(';')
         .next()

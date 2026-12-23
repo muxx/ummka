@@ -299,7 +299,8 @@
   --post-list-indent: 1.4em;
   margin: 0.4em 0 0.8em;
 }
-.media-paper :is(pre, .post-literal) {
+.media-paper pre,
+.media-paper .post-literal {
   tab-size: 4;
 }
 .media-paper pre {
