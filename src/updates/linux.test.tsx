@@ -1295,3 +1295,50 @@ test.each(["ru", "en"] as const)(
     expect(calls("install_app_update")).toHaveLength(0);
   },
 );
+
+test.each([true, false])(
+  "a press on disabled Retry cannot authorize an update (Settings %s)",
+  async (settings) => {
+    let release!: (value: boolean) => void;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw "deb-busy";
+      if (cmd === "deb_installer_busy")
+        return new Promise<boolean>((resolve) => {
+          release = resolve;
+        });
+      return null;
+    });
+    mount(undefined, settings);
+    await click("Обновить");
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    retry.focus();
+    fireEvent.pointerDown(retry);
+    await act(async () => release(false));
+    await screen.findByText(/Теперь можно/);
+    expect(document.activeElement).toBe(retry);
+    fireEvent.pointerUp(retry);
+    fireEvent.click(retry, { detail: 1 });
+    expect(calls("install_app_update")).toHaveLength(1);
+    fireEvent.pointerDown(retry);
+    fireEvent.pointerUp(retry);
+    fireEvent.click(retry, { detail: 1 });
+    expect(calls("install_app_update")).toHaveLength(2);
+  },
+);
+
+test("manifest transport failures do not suggest APT recovery", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") throw "deb-manifest";
+    return null;
+  });
+  const view = render(updateSurfaces("ru", false));
+  await waitFor(() => expect(calls("check_app_update")).toHaveLength(1));
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByText("Не удалось проверить обновления")).toBeNull();
+  view.rerender(updateSurfaces("ru", true));
+  await click("Проверить сейчас");
+  await screen.findByText("Не удалось проверить обновления");
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(calls("install_app_update")).toHaveLength(0);
+});
