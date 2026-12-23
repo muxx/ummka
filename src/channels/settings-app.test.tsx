@@ -597,15 +597,16 @@ test("Display offers a retry when the pending time zone read fails", async () =>
     dialog.queryByRole("tab", { name: "Display" }) ??
       dialog.getByRole("button", { name: "Display" }),
   );
-  expect(
-    dialog
-      .getByRole("button", { name: "Time zone —" })
-      .getAttribute("aria-disabled"),
-  ).toBe("true");
+  const pendingPicker = dialog.getByRole("button", { name: "Time zone —" });
+  const loading = dialog.getByText("Loading time zone…");
+  expect(pendingPicker.getAttribute("aria-disabled")).toBe("true");
+  expect(pendingPicker.getAttribute("aria-describedby")).toBe(loading.id);
+  expect(loading.closest(".workspace-announcement")).toBeTruthy();
   const pendingAnnouncements = dialog.getAllByRole("status");
   expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
   await act(async () => refuseRead());
   const failure = await dialog.findByText("Couldn’t load the time zone.");
+  expect(loading.textContent).toBe("");
   expect(pendingAnnouncements).toContain(failure);
   expect(failure.getAttribute("aria-live")).toBe("polite");
   const retry = dialog.getByRole("button", { name: "Retry" });
@@ -665,7 +666,8 @@ test("the time zone list retries separately, searches server choices and keeps a
   const picker = await dialog.findByRole("button", {
     name: "Time zone Madrid",
   });
-  const loading = await dialog.findByText("Loading time zones…");
+  const loading = await dialog.findByText("Loading time zone…");
+  expect(loading.closest(".workspace-announcement")).toBeTruthy();
   expect(picker.getAttribute("aria-disabled")).toBe("true");
   expect(picker.getAttribute("aria-describedby")).toBe(loading.id);
   catalog.resolve();
@@ -674,6 +676,7 @@ test("the time zone list retries separately, searches server choices and keeps a
   );
   expect(announcements).toContain(error);
   expect(error).toBe(loading);
+  expect(error.closest(".settings-result")).toBeTruthy();
   expect(error.getAttribute("aria-live")).toBe("polite");
   expect(picker.getAttribute("aria-describedby")).toBe(error.id);
   expect(picker.getAttribute("aria-disabled")).toBe("true");
