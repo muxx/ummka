@@ -45,6 +45,7 @@ import {
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
+import { compareReplies, linkedReplyPlacement } from "./thread-page-policy.ts";
 import { timelinePreparation } from "./timeline-paging.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
@@ -62,7 +63,7 @@ type SavedRefusal = Extract<
 export type ThreadPage =
   | (NativeThreadPage & {
       stored?: StoredThreadSeed;
-      pendingLinkedTail?: RetainedEdge;
+      verifyLinkedFrom?: Cursor;
       signedReplyIds?: ReadonlySet<string>;
       continuation?: Cursor;
       recheckAccess?: () => Promise<ThreadPage>;
@@ -272,13 +273,6 @@ function visibleRow(
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,
   };
-}
-
-export function compareReplies(
-  a: Pick<LocalPost, "id" | "createAt">,
-  b: Pick<LocalPost, "id" | "createAt">,
-) {
-  return a.createAt - b.createAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 type RestoredThread = {
@@ -888,19 +882,6 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
-  function spansReply(
-    seed: StoredThreadSeed,
-    rows: readonly LocalPost[],
-    cursor: Cursor,
-  ) {
-    return (
-      seed.up.cursor?.id === cursor.id ||
-      seed.down.cursor?.id === cursor.id ||
-      (rows.length > 0 &&
-        compareReplies(rows[0], cursor) < 0 &&
-        compareReplies(rows[rows.length - 1], cursor) > 0)
-    );
-  }
   function storedView(
     seed: StoredThreadSeed,
     source: Direction | "live" | "jump",
@@ -932,9 +913,8 @@ export function openThreadReplyWindow(
     if (
       focus &&
       canShow(focus) &&
-      !replies.some((row) => row.id === focus.id) &&
-      state.replies.some((row) => row.id === focus.id) &&
-      spansReply(seed, replies, focus)
+      linkedReplyPlacement(seed, replies, focus) === "retain" &&
+      state.replies.some((row) => row.id === focus.id)
     ) {
       replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
@@ -1165,8 +1145,8 @@ export function openThreadReplyWindow(
           stored &&
           focus &&
           canShow(focus) &&
-          !stored.replies.some((row) => row.id === focus.id) &&
-          !spansReply(stored, stored.replies.filter(canShow), focus)
+          linkedReplyPlacement(stored, stored.replies, focus, canShow) ===
+            "disjoint"
         )
           throw new PostObservationSuperseded();
         return result;
@@ -1219,10 +1199,14 @@ export function openThreadReplyWindow(
       }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
-      const { pendingLinkedTail } = visible.page;
+      const { verifyLinkedFrom } = visible.page;
+      const pendingLinkedTail: RetainedEdge | undefined = verifyLinkedFrom && {
+        status: "ready",
+        pendingTail: true,
+        cursor: verifyLinkedFrom,
+      };
       setLocalEdge(direction, pendingLinkedTail);
-      cursors[direction] =
-        pendingLinkedTail?.cursor ?? visible.page.next ?? undefined;
+      cursors[direction] = verifyLinkedFrom ?? visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
       const next: ReplyWindow = {
         ...state,
