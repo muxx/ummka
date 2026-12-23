@@ -260,8 +260,12 @@ function withinEndDistance(
 ) {
   const limit = threshold / (physicalScale ?? 1);
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-  if (Math.abs(distance - limit) > scrollRangeRounding(pane))
-    return distance <= limit;
+  // Chromium can snap the scroll range to a whole layout pixel before
+  // CSS zoom is divided out, even at emulated 2x density. Only widen
+  // the band for probing, never the cutoff itself.
+  const uncertainty =
+    scrollRangeRounding(pane) + 1 / (pane.currentCSSZoom ?? 1);
+  if (Math.abs(distance - limit) > uncertainty) return distance <= limit;
   // Only the cutoff needs the engine's exact maximum. The real pane stays put.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
   const exact = maximum === undefined ? distance : maximum - pane.scrollTop;

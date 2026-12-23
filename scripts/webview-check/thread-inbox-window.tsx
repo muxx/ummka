@@ -80,8 +80,13 @@ function checkTimelineScrollRange() {
           );
       }
       marker.remove();
-      content.removeAttribute("style");
-      for (const height of ["210.5px", "210.75px"]) {
+    }
+    content.removeAttribute("style");
+    for (const zoom of ["1", "1.1", "1.25", "4"]) {
+      pane.style.zoom = zoom;
+      // At 110% and 2x density Chromium can report 3466px for a
+      // 3464.5454px scroll range, just beyond the integer rounding band.
+      for (const height of ["210.5px", "210.75px", "3543.6px"]) {
         content.style.height = height;
         pane.scrollTop = pane.scrollHeight;
         const end = pane.scrollTop;

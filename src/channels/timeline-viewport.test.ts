@@ -135,6 +135,27 @@ test("the cutoff includes exactly sixty physical pixels at 150% display scale", 
   expect(isWithinFollowDistance(pane)).toBe(false);
 });
 
+test.each([
+  [3546, 3464.54541015625],
+  [3549, 3467.272705078125],
+])(
+  "a rounded height of %i at 110% zoom still probes the inclusive cutoff",
+  (height, end) => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    const pane = document.createElement("section");
+    Object.defineProperties(pane, {
+      scrollHeight: { value: height },
+      clientHeight: { value: 80 },
+      currentCSSZoom: { value: 1.1 },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(end);
+    pane.scrollTop = end - 40;
+    expect(isWithinFollowDistance(pane)).toBe(true);
+    pane.scrollTop -= 1 / 2.2;
+    expect(isWithinFollowDistance(pane)).toBe(false);
+  },
+);
+
 test("deep channel scrolls measure the visible range without reading every earlier post", () => {
   const pane = document.createElement("section");
   pane.getBoundingClientRect = () => new DOMRect(0, 10, 400, 60);
