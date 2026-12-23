@@ -7,6 +7,7 @@ import {
   profileDeletionTime,
   profileNames,
   profilePictureVersion,
+  profileUpdateTime,
 } from "./channel-profiles.ts";
 
 import {
@@ -18,6 +19,7 @@ const limit = 25;
 
 export type MentionPerson = ReturnType<typeof profileNames> & {
   deleteAt?: number;
+  updateAt?: number;
   lastPictureUpdate?: number;
   customStatus?: CustomUserStatusObservation;
 };
@@ -29,6 +31,7 @@ function mentionPerson(user: User): MentionPerson {
     throw new TypeError("Invalid Mattermost mention username.");
   // The picture version lets the shared avatar cache reuse a permitted image.
   const deleteAt = profileDeletionTime(user);
+  const updateAt = profileUpdateTime(user);
   const lastPictureUpdate = profilePictureVersion(user);
   const customStatus =
     user.isBot || user.deleteAt
@@ -36,7 +39,8 @@ function mentionPerson(user: User): MentionPerson {
       : profileCustomStatus(user.props, user.updateAt);
   return {
     ...person,
-    ...(deleteAt && { deleteAt }),
+    ...(deleteAt !== null && { deleteAt }),
+    ...(deleteAt !== null && updateAt !== null && { updateAt }),
     ...(lastPictureUpdate !== null && { lastPictureUpdate }),
     ...(customStatus !== undefined && { customStatus }),
   };

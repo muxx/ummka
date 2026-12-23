@@ -54,7 +54,9 @@ export async function readActiveProfiles(
   return {
     headers,
     profiles: profiles.filter((profile) => !isDeactivated(profile)),
-    deactivated: profiles.filter(isDeactivated),
+    activity: profiles
+      .filter((p) => p.deleteAt || p.updateAt)
+      .map(({ id, updateAt, deleteAt }) => ({ id, updateAt, deleteAt })),
     remoteIds: new Set(
       rows.filter((user) => user.remoteId).map((user) => user.id),
     ),

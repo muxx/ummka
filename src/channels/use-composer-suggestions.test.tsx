@@ -1901,3 +1901,47 @@ test.each([27, 28, 40])(
     else expect(screen.queryByText("@mallory")).toBeNull();
   },
 );
+
+test("partial autocomplete cannot reverse a confirmed deactivation before a newer explicit reactivation", async () => {
+  const base = source([], []);
+  base.account.readMentionPeople
+    .mockResolvedValueOnce({ users: [], outOfChannel: [] })
+    .mockResolvedValueOnce({ users: [mallory], outOfChannel: [] })
+    .mockResolvedValueOnce({
+      users: [{ ...mallory, deleteAt: 0, updateAt: 40 }],
+      outOfChannel: [],
+    });
+  const read = vi
+    .fn()
+    .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 28 })]);
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: vi.fn().mockResolvedValue(new Set([mallory.id])),
+      readVisibleProfiles: read,
+    },
+  };
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () => new Map([[mallory.id, undefined]]),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@m");
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  typeAt(field, "@ma");
+  await waitFor(() =>
+    expect(base.account.readMentionPeople.mock.lastCall?.[2]).toBe("ma"),
+  );
+  expect(screen.queryByText("@mallory")).toBeNull();
+  typeAt(field, "@mal");
+  await screen.findByText("@mallory");
+});

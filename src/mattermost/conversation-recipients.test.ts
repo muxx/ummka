@@ -176,5 +176,5 @@ test("mixed search skips inactive rows without shifting remote restrictions", as
     async () => ({ dmRecipientScope: "team" }),
   );
   expect(result.profiles.map((p) => p.id)).toEqual([id(2), id(5)]);
-  expect(result.deactivated?.map((p) => p.id)).toEqual([id(3)]);
+  expect(result.activity?.map((p) => p.id)).toEqual([id(3)]);
 });

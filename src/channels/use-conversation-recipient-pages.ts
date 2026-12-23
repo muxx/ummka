@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import type {
+  ActivityObservation,
+  ChannelProfile,
+} from "../mattermost/channel-profiles.ts";
 import type { RecipientPage } from "../mattermost/conversation-recipients.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -27,7 +30,7 @@ export function useConversationRecipientPages(
   teamId: string,
   online: boolean,
   sessionIssue: (issue: "unauthorized" | "session") => void,
-  observeActivity: (people: readonly ChannelProfile[]) => void,
+  observeActivity: (people: readonly ActivityObservation[]) => void,
 ) {
   const [request, setRequest] = useState(() => firstPage(""));
   const [result, setResult] = useState<{
@@ -43,8 +46,7 @@ export function useConversationRecipientPages(
       if (!signal.aborted) setResult({ request, state });
     }
     function observe(page: RecipientPage) {
-      if (!signal.aborted)
-        observeActivity([...page.profiles, ...(page.deactivated ?? [])]);
+      if (!signal.aborted) observeActivity(page.activity ?? page.profiles);
     }
     async function load() {
       const { page, term, previous, retry } = request;

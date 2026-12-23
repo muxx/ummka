@@ -792,3 +792,18 @@ test("keeps a deactivated author available to history search", async () => {
   ]);
   await account.close();
 });
+
+test("keeps explicit activation time on a mention row", async () => {
+  fixture(() => ({
+    body: {
+      users: [{ id: inside, username: "vera", delete_at: 0, update_at: 43 }],
+    },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    const result = await account.readMentionPeople(team, channel, "ve");
+    expect(result.users[0]).toMatchObject({ deleteAt: 0, updateAt: 43 });
+  } finally {
+    await account.close();
+  }
+});

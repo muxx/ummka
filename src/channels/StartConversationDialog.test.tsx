@@ -144,7 +144,7 @@ test("waits for a complete roster, retries only the read and keeps selected peer
     .mockResolvedValue({ kind: "G", profiles: [peers[0], second] });
   vi.mocked(p.account.readConversationRecipients).mockResolvedValue({
     profiles: [own, peers[2]],
-    deactivated: [second],
+    activity: [second],
     nextPage: null,
   });
   render(<StartConversationDialog {...p} />);
@@ -979,4 +979,79 @@ test("group expansion drops a newly deactivated selection but preserves the rost
   expect(screen.queryByRole("checkbox", { name: "person-3" })).toBeNull();
   expect(tick("person-1").checked).toBe(true);
   expect(screen.getByText("Same people · this conversation")).toBeTruthy();
+});
+
+test("remote reactivation changes history without granting DM eligibility", async () => {
+  const { props } = recentSetup();
+  const fetchApi = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json([
+      {
+        id: person(30).id,
+        username: "person-30",
+        delete_at: 0,
+        update_at: 50,
+        remote_id: "r".repeat(26),
+      },
+      { id: peers[0].id, username: peers[0].username, delete_at: 0 },
+    ]),
+  );
+  const config = new Configuration({
+    basePath: "https://example.test",
+    fetchApi,
+  });
+  props.account.readConversationRecipients = (team, query, signal, early) =>
+    readConversationRecipients(
+      config,
+      own.id,
+      team,
+      query,
+      async () => ({ dmRecipientScope: "team", sharedChannelDMs: false }),
+      signal,
+      early,
+    );
+  render(<StartConversationDialog {...props} />);
+  await screen.findByRole("checkbox", { name: /person-1$/ });
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /person-30/ }).textContent,
+  ).not.toContain("Deactivated");
+});
+
+test("Quick Switch indexes a renamed partial profile while retaining confirmed activity", async () => {
+  const { props, history } = recentSetup();
+  const renamed = {
+    ...person(30),
+    username: "current-login",
+    deleteAt: null,
+    updateAt: 50,
+  };
+  const saved = { ...person(30), deleteAt: 42, updateAt: 42 };
+  const source = {
+    ...props,
+    visible: { profiles: { [renamed.id]: renamed }, usernames: {} },
+    connection: {
+      readSavedProfiles: async () => ({
+        profiles: { [saved.id]: saved },
+        usernames: {},
+      }),
+    },
+    serverUrl: "https://chat.example.test",
+    teamName: "demo",
+    snapshot: props.directory.value,
+    preferences: workspacePreferences(own.id, [], {}, {}),
+    recent: new Set([history.id]),
+    unavailable: "No channel list",
+  };
+  render(<QuickSwitch source={source} />);
+  fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "current-login" },
+  });
+  expect(
+    screen.getByRole("option", {
+      name: "current-login",
+      description: /Deactivated/,
+    }),
+  ).toBeTruthy();
 });

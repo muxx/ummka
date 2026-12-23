@@ -289,13 +289,18 @@
   color: var(--muted);
 }
 .recipient-picker__chat {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
+  display: flex;
   align-items: stretch;
 }
+.recipient-picker__chat > label,
+.recipient-picker__chat > span {
+  flex: 0 0 44px;
+  min-height: 44px;
+}
 .recipient-picker__chat label {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 .recipient-picker__chat input {
@@ -304,6 +309,8 @@
   accent-color: var(--accent);
 }
 .recipient-picker__chat .recipient-picker__row {
+  flex: 1;
+  min-width: 0;
   padding-left: 0;
   background: transparent;
   border: 0;
@@ -320,6 +327,7 @@
 }
 .recipient-picker__chat .directory-kind {
   width: 34px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }

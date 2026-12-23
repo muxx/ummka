@@ -6,12 +6,14 @@ import {
   useState,
 } from "react";
 import {
+  type ActivityObservation,
   type ChannelProfile,
   isDeactivated,
-  newestProfile,
+  newestActivity,
 } from "../mattermost/channel-profiles.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import { useProfileActivity } from "./use-known-conversation-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -38,12 +40,15 @@ type Authors = {
 export const ThreadMentionAuthors = createContext<Authors | null>(null);
 
 type Account = Partial<
-  Pick<WorkspaceConnection, "readThreadMemberIds" | "readVisibleProfiles">
+  Pick<
+    WorkspaceConnection,
+    "lifetime" | "readThreadMemberIds" | "readVisibleProfiles"
+  >
 >;
 type People = { users: MentionPerson[]; outOfChannel: MentionPerson[] };
 
 // Retain the membership check for this open list only. A refined query can
-// change either section; server rows always supersede local author profiles.
+// change either section. Explicit activity survives partial responses.
 export function useThreadPeople(
   account: Account | undefined,
   thread: Authors | null,
@@ -51,6 +56,10 @@ export function useThreadPeople(
   rows: People | undefined,
   onIssue: (issue: "session" | "unauthorized") => void,
 ) {
+  const { activity, observeActivity } = useProfileActivity(account ?? {});
+  useEffect(() => {
+    if (rows) observeActivity([...rows.users, ...rows.outOfChannel]);
+  }, [rows, observeActivity]);
   const authors = thread && rows ? thread.people() : undefined;
   const ids = authors ? [...authors.keys()] : [];
   const [checked, setChecked] = useState<{
@@ -137,6 +146,8 @@ export function useThreadPeople(
           { ids: [...members], usernames: [] },
           signal,
         );
+        if (signal.aborted) return;
+        observeActivity(profiles);
         record(
           batch,
           new Map(
@@ -160,17 +171,28 @@ export function useThreadPeople(
           setChecked(undefined);
         } else record(batch);
       });
-  }, [account, scope, channelId, authors, rows, ready]);
-  if (!authors || !rows) return { people: rows };
+  }, [account, scope, channelId, authors, rows, ready, observeActivity]);
+  if (!rows) return { people: rows };
+  function active(person: ActivityObservation) {
+    const author = authors?.get(person.id);
+    const known = activity.get(person.id);
+    const prior = author ? newestActivity(known, author) : known;
+    return !isDeactivated(newestActivity(prior, person));
+  }
+  const people = {
+    users: rows.users.filter(active),
+    outOfChannel: rows.outOfChannel.filter(active),
+  };
+  if (!authors) return { people };
   const returned = [...rows.users, ...rows.outOfChannel];
   const rank = new Map(ids.map((id, i) => [id, i]));
   const extra: MentionPerson[] = [];
   if (ready) {
-    for (const [authorId, author] of authors) {
+    for (const authorId of authors.keys()) {
       const p = ready.get(authorId);
       if (
         !p ||
-        isDeactivated(newestProfile(author, p)) ||
+        !active(p) ||
         returned.some((r) => r.id === p.id || r.username === p.username)
       )
         continue;
@@ -197,7 +219,7 @@ export function useThreadPeople(
     }
   }
   return {
-    people: { ...rows, users: [...rows.users, ...extra] },
+    people: { ...people, users: [...people.users, ...extra] },
     authors: rank,
   };
 }

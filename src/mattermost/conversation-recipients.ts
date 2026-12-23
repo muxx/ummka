@@ -5,7 +5,10 @@ import {
   SharedChannelsApi,
 } from "../../vendor/mattermost/index.js";
 import { readActiveProfiles } from "./active-profile-directory.ts";
-import type { ChannelProfile } from "./channel-profiles.ts";
+import type {
+  ActivityObservation,
+  ChannelProfile,
+} from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 import type { ServerPolicy } from "./workspace-preferences.ts";
 
@@ -15,7 +18,7 @@ export type RecipientQuery =
 
 export type RecipientPage = {
   profiles: ChannelProfile[];
-  deactivated?: ChannelProfile[];
+  activity?: ActivityObservation[];
   nextPage: number | null;
 };
 type RecipientPolicy = Pick<
@@ -96,7 +99,7 @@ export async function readConversationRecipients(
   const {
     headers,
     remoteIds: remote,
-    deactivated,
+    activity,
     profiles,
     nextPage,
   } = await readActiveProfiles(
@@ -105,9 +108,7 @@ export async function readConversationRecipients(
     page === null ? { term } : { page },
     signal,
   );
-  const metadata = deactivated.length
-    ? { nextPage, deactivated }
-    : { nextPage };
+  const metadata = activity.length ? { nextPage, activity } : { nextPage };
   const remoteIds = new Set(
     profiles
       .filter((profile) => profile.id !== userId && remote.has(profile.id))

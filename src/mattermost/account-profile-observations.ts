@@ -3,8 +3,9 @@ import type {
   MembershipAudienceChange,
 } from "./account-channel-events.ts";
 import {
+  type ActivityObservation,
   type ChannelProfile,
-  newestProfile,
+  newestActivity,
   type ProfileActivity,
 } from "./channel-profiles.ts";
 import type {
@@ -170,14 +171,14 @@ export function createWarmAuthorProfiles() {
   // Directory pages can establish activity without granting profile access.
   // Never retain their names or create a visible profile from these facts.
   let activity = new Map<string, ProfileActivity>();
-  function rememberActivity(people: Iterable<ChannelProfile>) {
+  function rememberActivity(people: Iterable<ActivityObservation>) {
     let next: Map<string, ProfileActivity> | undefined;
     for (const { id, deleteAt, updateAt } of people) {
-      if (deleteAt === null || (!deleteAt && !updateAt)) continue;
+      if (typeof deleteAt !== "number" || (!deleteAt && !updateAt)) continue;
       const prior = (next ?? activity).get(id);
       if (prior?.deleteAt === deleteAt && prior.updateAt === updateAt) continue;
       const candidate = { deleteAt, updateAt };
-      if (newestProfile(prior, candidate) === prior) continue;
+      if (newestActivity(prior, candidate) === prior) continue;
       next ??= new Map(activity);
       next.set(id, candidate);
     }
@@ -584,7 +585,7 @@ export function createWarmAuthorProfiles() {
 
   return {
     activity: (): ReadonlyMap<string, ProfileActivity> => activity,
-    observeActivity(people: readonly ChannelProfile[]) {
+    observeActivity(people: readonly ActivityObservation[]) {
       if (!closed && rememberActivity(people)) changed();
     },
     isClosed: () => closed,

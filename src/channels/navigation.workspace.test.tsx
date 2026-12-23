@@ -1333,7 +1333,7 @@ test.each(["switch", "picker", "directory"])(
     });
     account.readConversationRecipients.mockResolvedValue({
       profiles: [],
-      deactivated: entry === "directory" ? [peer] : undefined,
+      activity: entry === "directory" ? [peer] : undefined,
       nextPage: null,
     });
     const stored =
