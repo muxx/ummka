@@ -1,5 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { flushSync } from "react-dom";
+import { fixtureStep } from "./fixture-step.ts";
 import { waitForNativeMinimize } from "./visible-window.ts";
 
 export async function checkDesktopBackground(
@@ -10,15 +12,23 @@ export async function checkDesktopBackground(
   const options = { container: host, timeout: 8000, interval: 25 };
   const room = within(host);
   const native = getCurrentWindow();
-  async function minimized<T>(run: () => Promise<T>) {
-    await native.minimize();
+  async function minimized<T>(
+    message: "root" | "reply",
+    run: () => Promise<T>,
+  ) {
+    const stage = `background-${message}`;
     try {
-      await waitForNativeMinimize(native, true);
-      return await run();
+      await fixtureStep(`${stage}-minimize`, async () => {
+        await native.minimize();
+        await waitForNativeMinimize(native, true);
+      });
+      return await fixtureStep(`${stage}-delivery`, run);
     } finally {
-      await native.unminimize();
-      await native.setFocus();
-      await waitForNativeMinimize(native, false);
+      await fixtureStep(`${stage}-restore`, async () => {
+        await native.unminimize();
+        await waitForNativeMinimize(native, false);
+        await native.setFocus();
+      });
     }
   }
   await room.findByText(
@@ -28,7 +38,7 @@ export async function checkDesktopBackground(
   );
   fireEvent.input(draft, { target: { value: "Keep the channel draft" } });
   const notice = /^Mention received while minimized/;
-  const first = await minimized(async () => {
+  const first = await minimized("root", async () => {
     await control("background-root");
     await room.findByText(notice, {}, options);
     await control("background-root-edited");
@@ -64,22 +74,30 @@ export async function checkDesktopBackground(
     pane.scrollTop = pane.scrollHeight;
     fireEvent.scroll(pane);
   }
-  fireEvent.input(replyDraft, { target: { value: "Keep the reply draft" } });
+  flushSync(() =>
+    fireEvent.input(replyDraft, { target: { value: "Keep the reply draft" } }),
+  );
   const offset = () =>
     previous.getBoundingClientRect().top - replies.getBoundingClientRect().top;
-  // Measure the reading position after WebKit has laid out the edited composer and the reply pane.
-  await new Promise<void>((done) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => done())),
+  const frame = replies.closest<HTMLElement>(".timeline-frame");
+  if (!frame) throw Error("Missing thread timeline frame");
+  const before = await fixtureStep("background-reading-position", () =>
+    waitFor(() => {
+      // The reply pane tracks its resized frame after the composer edit.
+      if (!frame.clientHeight || replies.clientHeight !== frame.clientHeight)
+        throw Error("The reply pane did not fit its frame after editing");
+      replies.scrollTop = replies.scrollHeight;
+      fireEvent.scroll(replies);
+      const top = offset();
+      if (
+        top >= replies.clientHeight ||
+        previous.getBoundingClientRect().bottom <=
+          replies.getBoundingClientRect().top
+      )
+        throw Error("The original reply is outside the viewport");
+      return top;
+    }, options),
   );
-  replies.scrollTop = replies.scrollHeight;
-  fireEvent.scroll(replies);
-  const before = offset();
-  if (
-    before >= replies.clientHeight ||
-    previous.getBoundingClientRect().bottom <=
-      replies.getBoundingClientRect().top
-  )
-    throw Error("The original reply is outside the viewport");
   await control("background-baseline");
   const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, "onLine");
   function online(value: boolean) {
@@ -93,7 +111,7 @@ export async function checkDesktopBackground(
     )
       throw Error("Background events replaced a working draft");
   }
-  const { newReply, divider } = await minimized(async () => {
+  const { newReply, divider } = await minimized("reply", async () => {
     await control("background-reply");
     const newReply = await thread.findByText(
       /^Reply received while minimized/,
