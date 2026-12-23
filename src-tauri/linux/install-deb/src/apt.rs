@@ -1006,6 +1006,7 @@ mod tests {
             (78, "deb-held"),
             (79, "deb-changed"),
             (80, "deb-unknown"),
+            (82, "deb-index-unavailable"),
         ] {
             let mut command = Command::new("/bin/sh");
             command.args(["-c", &format!("exit {code}")]);

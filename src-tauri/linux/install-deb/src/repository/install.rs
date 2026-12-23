@@ -397,19 +397,34 @@ pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
     if child.wait()?.success() {
         return Ok(());
     }
-    let mut network = false;
     if read.is_err() || rest? != 0 {
         return Err(Failure::Apt);
     }
+    let mut network = false;
+    let mut unsigned = false;
+    let mut fetch_failed = false;
+    let mut other = false;
     for line in String::from_utf8_lossy(&bytes).lines() {
-        if apt_reason(line) == Failure::Network {
-            network = true;
-        } else if !line.starts_with("E: Some index files failed to download.") {
-            return Err(Failure::Apt);
+        fetch_failed |= line.starts_with("E: Failed to fetch ");
+        match apt_reason(line) {
+            // APT also appends this summary after a 503 or a rejected
+            // redirect. No package action survives a failed refresh.
+            Failure::InvalidSignature
+                if line.starts_with("E: The repository '")
+                    && line.ends_with(" InRelease' is not signed.") =>
+            {
+                unsigned = true
+            }
+            Failure::InvalidSignature => return Err(Failure::InvalidSignature),
+            Failure::Network => network = true,
+            _ if line.starts_with("E: Some index files failed to download.") => (),
+            _ => other = true,
         }
     }
-    Err(if network {
-        Failure::Network
+    Err(if network && !other {
+        Failure::IndexUnavailable
+    } else if unsigned && !fetch_failed {
+        Failure::InvalidSignature
     } else {
         Failure::Apt
     })

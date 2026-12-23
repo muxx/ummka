@@ -1342,3 +1342,54 @@ test("manifest transport failures do not suggest APT recovery", async () => {
   expect(screen.queryByRole("link")).toBeNull();
   expect(calls("install_app_update")).toHaveLength(0);
 });
+
+test.each(["startup", "manual", "install"])(
+  "index errors at %s stop before downloading",
+  async (stage) => {
+    for (const settings of [false, true])
+      for (const failure of ["deb-invalid", "deb-index-unavailable"]) {
+        vi.mocked(invoke)
+          .mockClear()
+          .mockImplementation(async (cmd) => {
+            if (cmd === "check_app_update") {
+              if (stage === "install") return aptOffer;
+              if (stage === "manual" && calls(cmd).length === 1)
+                throw "deb-permissions";
+              throw failure;
+            }
+            if (cmd === "install_app_update") throw failure;
+            return null;
+          });
+        const view = render(updateSurfaces(settings ? "en" : "ru", settings));
+        const check = settings ? "Check now" : "Проверить сейчас";
+        if (stage === "manual") {
+          await waitFor(() =>
+            expect(calls("check_app_update")).toHaveLength(1),
+          );
+          await click(check);
+        }
+        if (stage === "install") await click(settings ? "Update" : "Обновить");
+        const signature = failure === "deb-invalid";
+        await screen.findByText(
+          signature
+            ? settings
+              ? /Signature verification failed/
+              : /проверить подпись/
+            : settings
+              ? /server is unavailable/
+              : /сервер APT недоступен/,
+        );
+        expect(screen.queryByText(/GitHub/)).toBeNull();
+        const before = calls("check_app_update").length;
+        await click(signature ? check : settings ? "Retry" : "Повторить");
+        await waitFor(() =>
+          expect(calls("check_app_update")).toHaveLength(before + 1),
+        );
+        expect(calls("download_app_update")).toHaveLength(0);
+        expect(calls("install_app_update")).toHaveLength(
+          stage === "install" ? 1 : 0,
+        );
+        view.unmount();
+      }
+  },
+);

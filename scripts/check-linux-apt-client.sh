@@ -30,6 +30,10 @@ perl -Mstrict -MIO::Socket::INET -e '
             close $client;
             next;
         }
+        if (-e "/tmp/index-503" && $name eq "apt/dists/ummka-stable/InRelease") {
+            print $client "HTTP/1.0 503 Service Unavailable\r\n\r\n";
+            next;
+        }
         # Apply the hold after the initial dpkg query and before the reply.
         if ($name eq "apt/dists/ummka-stable/InRelease" && unlink "/tmp/hold-on-refresh") {
             system("apt-mark", "hold", "ummka") == 0 or die;
@@ -413,10 +417,10 @@ for index in undated extended; do
 done
 # Host minimum lifetimes must never extend the signed deadline.
 cp /fixtures/expired "$release"
-check apt
+check key
 for key in Acquire::Min-ValidTime Acquire::Min-ValidTime::Ummka Binary::apt-get::Acquire::Min-ValidTime::Ummka; do
     echo "$key \"604800\";" > /etc/apt/apt.conf.d/99lifetime
-    check apt
+    check key
 done
 rm /etc/apt/apt.conf.d/99lifetime
 cp "/fixtures/second/$release" "$release"
@@ -502,6 +506,17 @@ test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 touch /tmp/index-unavailable
 check network
 rm /tmp/index-unavailable
+touch /tmp/index-503
+check network
+UMMKA_APT_PROBE=index-unavailable probe
+rm /tmp/index-503
+# Serve only an unsigned Release, with previously valid system lists.
+mv "$release" /tmp/InRelease
+mv apt/dists/ummka-stable/Release.gpg /tmp/Release.gpg
+check key
+UMMKA_APT_PROBE=unsigned-index probe
+mv /tmp/InRelease "$release"
+mv /tmp/Release.gpg apt/dists/ummka-stable/Release.gpg
 # Neither signed indexes nor packages may redirect to a different host.
 cp apt/dists/ummka-stable/InRelease foreign/same-index
 touch /tmp/redirect-index
@@ -681,11 +696,11 @@ done
 rm /etc/apt/sources.list.d/zz-alternate.list
 # Invalid signed metadata must not be accepted, even with usable old lists.
 sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
-check apt
+check key
 if update >/tmp/out 2>&1; then echo 'Accepted modified InRelease' >&2; exit 1; fi
 grep -Eiq 'signature|signed|verification' /tmp/out
 cp /fixtures/expired apt/dists/ummka-stable/InRelease
-check apt
+check key
 if update >/tmp/out 2>&1; then echo 'Accepted expired InRelease' >&2; exit 1; fi
 grep -iq 'expired' /tmp/out
 echo 'Upgrade, dependency, hold, pin, sandbox, modified DEB, invalid and expired metadata checks passed.'

@@ -363,7 +363,8 @@ fn inside_offline_container() {
     }
     let expected = match mode.as_str() {
         "pending" | "late-pending" => Err(Failure::Interrupted),
-        "wrong-key" => Err(Failure::InvalidSignature),
+        "wrong-key" | "unsigned-index" => Err(Failure::InvalidSignature),
+        "index-unavailable" => Err(Failure::IndexUnavailable),
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
@@ -380,4 +381,41 @@ fn inside_offline_container() {
         _ => panic!("unexpected mode"),
     };
     assert_eq!(run(), expected);
+}
+
+#[test]
+fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
+    for (lines, expected) in [
+        (
+            "W: GPG error
+E: The repository is not signed.",
+            Failure::InvalidSignature,
+        ),
+        (
+            "E: Failed to fetch index  503 Service Unavailable
+E: The repository is not signed.",
+            Failure::InvalidSignature,
+        ),
+        (
+            "E: Failed to fetch index  503 Service Unavailable
+W: other error",
+            Failure::Apt,
+        ),
+        (
+            "E: Failed to fetch index  503 Service Unavailable",
+            Failure::IndexUnavailable,
+        ),
+        (
+            "E: Failed to fetch index  503 Service Unavailable\nE: The repository 'test InRelease' is not signed.",
+            Failure::IndexUnavailable,
+        ),
+        (
+            "E: The repository 'test InRelease' is not signed.",
+            Failure::InvalidSignature,
+        ),
+    ] {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", r#"echo "$1" >&2; exit 100"#, "test", lines]);
+        assert_eq!(refresh_index(command), Err(expected));
+    }
 }
