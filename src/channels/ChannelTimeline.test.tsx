@@ -2801,13 +2801,18 @@ test.each(["visible", "above", "reduced motion"])(
         <ChannelTimeline
           {...base}
           collapsedThreads
+          author={() => ({ name: "Alexandra September-Hamilton" })}
           onOpenThread={open}
           page={page(counted("last", 1), counted("earlier", count))}
         />
       );
       const view = render(timeline(0));
+      const row = screen.getByText("earlier").closest("article");
+      const reserved = row?.dataset.toolbarButtons;
+      expect(reserved).toBe("1");
       expect(animate).not.toHaveBeenCalled();
       view.rerender(timeline(2));
+      expect(row?.dataset.toolbarButtons).toBe(reserved);
       view.rerender(timeline(3));
       if (scenario === "visible")
         expect(animate).toHaveBeenCalledExactlyOnceWith(
@@ -2872,9 +2877,15 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
     grow(pixels);
     expect(pane.scrollTop).toBe(height - 300);
   }
+  pane.scrollTop -= 1;
+  fireEvent.scroll(pane);
+  grow(1);
+  expect(pane.scrollTop).toBe(514);
+  grow(2);
+  expect(pane.scrollTop).toBe(514);
   pane.scrollTop -= 90;
   grow(2);
-  expect(pane.scrollTop).toBe(425);
+  expect(pane.scrollTop).toBe(424);
 });
 
 function observeTimelineSizes() {

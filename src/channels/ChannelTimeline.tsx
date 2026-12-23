@@ -528,7 +528,7 @@ class TimelineScroller extends Component<ScrollProps> {
     };
   }
 
-  private rememberReading(pane: HTMLElement) {
+  private rememberReading(pane: HTMLElement, movement = 0) {
     if (!pane.clientHeight || this.viewportChanged()) return;
     if (
       this.lastCorrection?.clamped &&
@@ -541,7 +541,16 @@ class TimelineScroller extends Component<ScrollProps> {
       );
       return;
     }
-    this.readingPlace = this.measureReading(pane);
+    // An upward gesture can leave the end by less than the rounding
+    // tolerance. Keep its anchor across the remaining resize frames.
+    const previous = this.readingPlace;
+    const hold =
+      movement < 0 ||
+      (!movement &&
+        previous?.place?.atBottom &&
+        previous.top === pane.scrollTop &&
+        previous.top < previous.maxTop);
+    this.readingPlace = this.measureReading(pane, hold ? true : undefined);
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
@@ -935,7 +944,8 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             }
             this.handleReaderMovement(pane, movement);
-            if (previous !== top) this.rememberReading(pane);
+            if (previous !== top || movement < 0)
+              this.rememberReading(pane, movement);
             this.observeUnread();
           }}
           aria-label={this.props.label}

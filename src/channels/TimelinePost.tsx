@@ -766,10 +766,10 @@ const TimelinePostRow = memo(function TimelinePostRow({
     onOpenThread
       ? () => onOpenThread(post)
       : undefined;
-  // Reserve the same width before and after the canonical post gains its buttons.
-  const toolbarButtons =
-    Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
-    (hasMenu ? (isMobile ? 1 : 2) : 0);
+  // Keep the author line at the same width when the reply action moves
+  // below the message. Otherwise a wrapped name can lose a line mid-reveal.
+  const replySlot = Boolean(post.outgoing ? onOpenThread : open && !system);
+  const toolbarButtons = Number(replySlot) + (hasMenu ? (isMobile ? 1 : 2) : 0);
   const attachments = !post.outgoing && post.attachments;
   const hasAttachments =
     attachments &&
@@ -896,7 +896,10 @@ const TimelinePostRow = memo(function TimelinePostRow({
             </span>
           )}
           {!post.outgoing && (
-            <div className="timeline-post-tools">
+            <div
+              className="timeline-post-tools"
+              data-reply-slot={(replySlot && showDiscussion) || undefined}
+            >
               {open && !showDiscussion && (
                 <button
                   type="button"
