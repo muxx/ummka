@@ -2857,6 +2857,9 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
     },
   });
   let top = 500;
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+    (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+  );
   fireEvent.scroll(pane);
   const grow = (pixels: number) => {
     height += pixels;
@@ -2883,9 +2886,26 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   expect(pane.scrollTop).toBe(514);
   grow(2);
   expect(pane.scrollTop).toBe(514);
-  pane.scrollTop -= 90;
+  // Turning back towards the end is different from reaching it.
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  pane.scrollTop -= 2;
+  fireEvent.scroll(pane);
+  pane.scrollTop += 1;
+  fireEvent.scroll(pane);
+  const stopped = pane.scrollTop;
+  grow(1);
+  expect(pane.scrollTop).toBe(stopped);
   grow(2);
-  expect(pane.scrollTop).toBe(424);
+  expect(pane.scrollTop).toBe(stopped);
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  grow(1);
+  expect(pane.scrollTop).toBe(height - 300);
+  pane.scrollTop -= 90;
+  const dragging = pane.scrollTop;
+  grow(2);
+  expect(pane.scrollTop).toBe(dragging);
 });
 
 function observeTimelineSizes() {

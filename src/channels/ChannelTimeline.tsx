@@ -64,10 +64,12 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
+import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   focusOutsideTimelinePost,
   isReadingVisible,
+  isTimelineAtEnd,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
   measureTimeline,
@@ -541,15 +543,17 @@ class TimelineScroller extends Component<ScrollProps> {
       );
       return;
     }
-    // An upward gesture can leave the end by less than the rounding
-    // tolerance. Keep its anchor across the remaining resize frames.
+    // A gesture can stop just inside the two-pixel rounding tolerance.
+    // Follow again only when it reaches the actual end, in either direction.
     const previous = this.readingPlace;
-    const hold =
-      movement < 0 ||
-      (!movement &&
-        previous?.place?.atBottom &&
+    const hold = movement
+      ? isTimelineAtEnd(pane) &&
+        pane.scrollTop <
+          (clampedTimelineOffset(pane, pane.scrollHeight) ??
+            pane.scrollHeight - pane.clientHeight)
+      : previous?.place?.atBottom &&
         previous.top === pane.scrollTop &&
-        previous.top < previous.maxTop);
+        previous.top < previous.maxTop;
     this.readingPlace = this.measureReading(pane, hold ? true : undefined);
   }
 
@@ -944,7 +948,7 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             }
             this.handleReaderMovement(pane, movement);
-            if (previous !== top || movement < 0)
+            if (previous !== top || movement)
               this.rememberReading(pane, movement);
             this.observeUnread();
           }}
