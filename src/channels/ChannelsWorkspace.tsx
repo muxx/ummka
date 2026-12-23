@@ -5398,6 +5398,7 @@ export function ChannelsWorkspace({
       {quickSwitch.dialog}
       {activeRecipient && settings && (
         <StartConversationDialog
+          visible={saved}
           key={activeRecipient.group?.scope ?? "new"}
           account={connection}
           origin={

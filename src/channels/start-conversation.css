@@ -282,3 +282,44 @@
     min-height: 44px;
   }
 }
+
+.recipient-picker__section {
+  margin: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.recipient-picker__chat {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: stretch;
+}
+.recipient-picker__chat label {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.recipient-picker__chat input {
+  height: 17px;
+  width: 17px;
+  accent-color: var(--accent);
+}
+.recipient-picker__chat .recipient-picker__row {
+  padding-left: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.recipient-picker__chat .recipient-picker__person {
+  flex: 1;
+}
+.recipient-picker__chat .recipient-picker__row:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.recipient-picker__chat .directory-kind {
+  width: 34px;
+  display: grid;
+  place-items: center;
+}

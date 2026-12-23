@@ -5,7 +5,7 @@ import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-type Channel = Pick<
+type Channel = { lastViewedAt?: number | null } & Pick<
   TeamSidebar["data"]["channels"][number],
   "id" | "kind" | "displayName" | "name" | "deleteAt"
 >;

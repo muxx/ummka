@@ -1,4 +1,9 @@
-import { type ChannelProfile, directPartnerId } from "./channel-profiles.ts";
+import {
+  type ChannelProfile,
+  conversationName,
+  directPartnerId,
+  type NameFormat,
+} from "./channel-profiles.ts";
 import { conversationRow } from "./sidebar-rows.ts";
 import type { TeamSidebar } from "./team-sidebar.ts";
 
@@ -51,7 +56,11 @@ function profileNames(person: ChannelProfile) {
   ];
 }
 
-function searchNames(channel: Channel, title: string, ctx: Context) {
+function searchNames(
+  channel: Channel,
+  title: string,
+  ctx: Pick<Context, "userId" | "profiles">,
+) {
   if (channel.kind === "D") {
     const peer = directPartnerId(channel.name, ctx.userId);
     const profile = peer ? ctx.profiles.byId.get(peer) : undefined;
@@ -122,4 +131,43 @@ export function prepareKnownConversationSearch(
     }
     return groups.flat().slice(0, resultLimit);
   };
+}
+
+export function recentConversations(
+  channels: readonly Channel[],
+  profiles: Context["profiles"],
+  userId: string,
+  format: NameFormat,
+  language: "ru" | "en",
+  query: string,
+) {
+  const term = knownConversationTerm(query);
+  const rows = [];
+  for (const channel of channels) {
+    if (
+      channel.deleteAt ||
+      !channel.lastPostAt ||
+      (channel.kind !== "D" && channel.kind !== "G")
+    )
+      continue;
+    const title = conversationName(channel, userId, profiles, format, language);
+    if (!title || title === channel.name) continue;
+    const id =
+      channel.kind === "D" ? directPartnerId(channel.name, userId) : null;
+    const profile = id ? profiles.byId.get(id) : undefined;
+    if (
+      term &&
+      !searchNames(channel, title, { profiles, userId }).some((name) =>
+        fold(name).includes(term),
+      )
+    )
+      continue;
+    rows.push({ channel, title, profile });
+  }
+  rows.sort(
+    (a, b) =>
+      (b.channel.lastPostAt ?? 0) - (a.channel.lastPostAt ?? 0) ||
+      a.title.localeCompare(b.title, language),
+  );
+  return term ? rows : rows.slice(0, 20);
 }

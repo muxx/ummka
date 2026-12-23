@@ -1,6 +1,7 @@
 import {
   type Dispatch,
   type SetStateAction,
+  useContext,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -8,6 +9,7 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelPermission } from "../mattermost/channel-permissions.ts";
+import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import {
   composerMentionChoices,
   mergeRefinedMembers,
@@ -16,6 +18,10 @@ import {
   readSuggestedMentionGroups,
   type SuggestedMentionGroup,
 } from "./group-mention-audience.ts";
+import {
+  ThreadMentionAuthors,
+  useThreadPeople,
+} from "./thread-mention-authors.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -26,7 +32,10 @@ type People = Awaited<ReturnType<WorkspaceConnection["readMentionPeople"]>>;
 /** Everything the @ list may read for one channel or thread. */
 export type ComposerMentionSource = {
   teamId: string;
-  account: GroupAccount & Pick<WorkspaceConnection, "readMentionPeople">;
+  account: GroupAccount &
+    Pick<WorkspaceConnection, "readMentionPeople"> &
+    Partial<Pick<WorkspaceConnection, "readThreadMemberIds">>;
+  userId?: string;
   channel: Place;
   team: Place | null;
   /** Server group settings. Unknown settings offer no groups. */
@@ -53,6 +62,7 @@ type Reading<T> = {
   scope: Scope;
   attempt: number;
   failed: boolean;
+  denied?: boolean;
   term: string;
   rows: T;
 };
@@ -62,6 +72,7 @@ const delay = 150;
 function useMentionScope(
   source: ComposerMentionSource | undefined,
   recipientQuery: string | null,
+  threadId?: string,
 ) {
   const teamId = source?.teamId;
   const channelId = source?.channel.id;
@@ -78,6 +89,7 @@ function useMentionScope(
     if (!teamId || !channelId) return null;
     return {
       recipientQuery,
+      threadId,
       teamId,
       channel: { id: channelId, groupConstrained: channelConstraint },
       team: parentId
@@ -86,6 +98,7 @@ function useMentionScope(
       policy: { canMentionGroups, ldapGroups, customGroups },
     };
   }, [
+    threadId,
     recipientQuery,
     teamId,
     channelId,
@@ -120,7 +133,23 @@ export function useComposerMentionChoices({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const account = source?.account;
-  const scope = useMentionScope(source, peopleOnly ? term : null);
+  const context = useContext(ThreadMentionAuthors);
+  const thread =
+    !peopleOnly && context?.channelId === source?.channel.id ? context : null;
+  const scope = useMentionScope(source, peopleOnly ? term : null, thread?.id);
+  const joined = source?.channels?.joined,
+    userId = source?.userId;
+  const active = online && term !== null && !peopleOnly;
+  const viewed = useMemo(() => {
+    if (!active || !joined || !userId) return;
+    const times = new Map<string, number>();
+    for (const c of joined) {
+      if (c.kind !== "D" || c.deleteAt || !c.lastViewedAt) continue;
+      const peer = directPartnerId(c.name, userId);
+      if (peer) times.set(peer, c.lastViewedAt);
+    }
+    return times;
+  }, [active, joined, userId]);
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((n) => n + 1);
   const [people, setPeople] = useState<Reading<People> | null>(null);
@@ -160,6 +189,7 @@ export function useComposerMentionChoices({
         publish((previous) => ({
           ...owner,
           failed,
+          denied: !failed,
           rows:
             failed && previous?.account === account && previous?.scope === scope
               ? previous.rows
@@ -212,8 +242,6 @@ export function useComposerMentionChoices({
     };
   }, [account, scope, term, online, attempt]);
 
-  if (!source || term === null)
-    return { choices: [], pending: false, failed: false, retry };
   function scoped<T>(reading: Reading<T> | null) {
     return online && reading?.account === account && reading?.scope === scope
       ? reading
@@ -221,9 +249,19 @@ export function useComposerMentionChoices({
   }
   const currentPeople = scoped(people);
   const currentGroups = scoped(groups);
+  const ranked = useThreadPeople(
+    account,
+    active && !currentPeople?.denied ? thread : null,
+    scope,
+    currentPeople?.rows,
+    sessionIssue,
+  );
+  if (!source || term === null)
+    return { choices: [], pending: false, failed: false, retry };
   const choices = composerMentionChoices({
     term,
-    people: currentPeople?.rows,
+    ...ranked,
+    viewed,
     serverMatchedPeople: peopleOnly,
     groups: currentGroups?.rows,
     channelMentions: !peopleOnly && source.channelPermission === "allowed",

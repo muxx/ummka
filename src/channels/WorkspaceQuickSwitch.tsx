@@ -15,8 +15,6 @@ import {
 import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
-  addGroupUsernames,
-  directPartnerId,
   indexChannelProfiles,
   isDeactivated,
 } from "../mattermost/channel-profiles.ts";
@@ -35,6 +33,7 @@ import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import { shortcutKey } from "./shortcut-key.ts";
+import { useKnownConversationProfiles } from "./use-known-conversation-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -173,51 +172,13 @@ function QuickSwitchDialog({
   const resolving = useRef<AbortController | null>(null);
   const [linkError, setLinkError] = useState("");
   useLayoutEffect(() => () => resolving.current?.abort(), []);
-  const [local, setLocal] = useState<{
-    channels: typeof channels;
-    account: Source["connection"];
-    profiles: SavedProfiles | null;
-  } | null>(null);
   useModalDialog(dialog, field);
-  const profileQuery = useMemo(() => {
-    if (!channels) return null;
-    const ids = new Set<string>();
-    const usernames = new Set<string>();
-    for (const row of channels) {
-      if (row.kind === "D") {
-        const peer = directPartnerId(row.name, userId);
-        if (peer) ids.add(peer);
-      } else if (row.kind === "G" && row.displayName !== row.name) {
-        addGroupUsernames(usernames, row.displayName);
-      }
-    }
-    return ids.size || usernames.size
-      ? { ids: [...ids], usernames: [...usernames] }
-      : null;
-  }, [channels, userId]);
-  useEffect(() => {
-    if (!profileQuery) return;
-    let active = true;
-    void connection.readSavedProfiles(profileQuery).then(
-      (profiles) => {
-        if (active) setLocal({ account: connection, channels, profiles });
-      },
-      (error) => {
-        if (!active) return;
-        const issue = workspaceFailure(error, "storage");
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-        else setLocal({ account: connection, channels, profiles: null });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [profileQuery, channels, connection, sessionIssue]);
-  const resolved =
-    local?.channels === channels && local?.account === connection
-      ? local
-      : null;
+  const { profileQuery, resolved } = useKnownConversationProfiles(
+    connection,
+    channels,
+    userId,
+    sessionIssue,
+  );
   const search = useMemo(() => {
     if (!snapshot || !preferences) return null;
     const saved = resolved?.profiles ?? visible;

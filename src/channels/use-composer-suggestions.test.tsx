@@ -11,6 +11,7 @@ import { marked } from "marked";
 import { useRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import {
@@ -18,6 +19,7 @@ import {
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
 import * as channelIcons from "./DirectoryChannelIcon.tsx";
+import { ThreadMentionAuthors } from "./thread-mention-authors.ts";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -1537,4 +1539,108 @@ test("current joined-channel metadata supersedes an older directory reply", asyn
       .getByRole("option", { name: /~design-review/ })
       .getAttribute("aria-label"),
   ).toContain("Архивный канал");
+});
+
+test("thread checks missing people once and keeps the selected user when an author moves ahead", async () => {
+  const base = source([alice, bob], []);
+  const member = vi.fn<NonNullable<Account["readThreadMemberIds"]>>();
+  let finish!: (ids: Set<string>) => void;
+  member
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(new Set([mallory.id]))
+    .mockResolvedValue(new Set());
+  const mentions = {
+    ...base,
+    account: { ...base.account, readThreadMemberIds: member },
+  };
+  const authors = [
+    channelProfile(mallory),
+    channelProfile(person(18, "maria")),
+    channelProfile({ ...person(19, "max"), deleteAt: 42 }),
+    channelProfile(alice),
+  ];
+  const renderThread = (name: string) => (
+    <ThreadMentionAuthors
+      value={{
+        id: name,
+        channelId: id(1),
+        people: () => new Map(authors.map((p) => [p.id, p])),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>
+  );
+  const view = render(renderThread("first"));
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await waitFor(() =>
+    expect(member).toHaveBeenCalledExactlyOnceWith(
+      id(1),
+      [mallory.id, id(18)],
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@bob",
+  );
+  await act(async () => finish(new Set([mallory.id])));
+  expect(screen.getAllByRole("option")[0].textContent).toContain("@mallory");
+  expect(screen.queryByText("@maria")).toBeNull();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@bob ");
+  typeAt(field, "@m");
+  await screen.findByText("@mallory");
+  typeAt(field, "@ma");
+  await waitFor(() =>
+    expect(base.account.readMentionPeople.mock.lastCall?.[2]).toBe("ma"),
+  );
+  expect(member).toHaveBeenCalledTimes(2);
+  view.rerender(renderThread("second"));
+  expect(screen.queryByText("@mallory")).toBeNull();
+});
+
+test("refining a thread mention cannot restore a deactivated user or a non-member from history", async () => {
+  const base = source([], []);
+  const alina = person(22, "alina");
+  const read = base.account.readMentionPeople;
+  read.mockResolvedValueOnce({
+    users: [{ ...alice, deleteAt: 2 }],
+    outOfChannel: [alina],
+  });
+  const member = vi
+    .fn<NonNullable<Account["readThreadMemberIds"]>>()
+    .mockResolvedValue(new Set([alice.id, alina.id]));
+  const mentions = {
+    ...base,
+    account: { ...base.account, readThreadMemberIds: member },
+  };
+  const authors = [channelProfile(alice), channelProfile(alina)];
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () => new Map(authors.map((p) => [p.id, p])),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@a");
+  await screen.findByText("@alina");
+  expect(screen.queryByText("@alice")).toBeNull();
+  typeAt(field, "@al");
+  await waitFor(() => expect(read.mock.lastCall?.[2]).toBe("al"));
+  await waitFor(() => expect(screen.queryByText("@alina")).toBeNull());
+  expect(screen.queryByText("@alice")).toBeNull();
+  expect(member).not.toHaveBeenCalled();
 });

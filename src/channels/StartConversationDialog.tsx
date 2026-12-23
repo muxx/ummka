@@ -1,8 +1,10 @@
 import {
+  type KeyboardEvent,
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -10,16 +12,23 @@ import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type ChannelProfile,
+  indexChannelProfiles,
+  isDeactivated,
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import { recentConversations } from "../mattermost/known-conversation-search.ts";
+import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
+import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import { useConversationRecipientPages } from "./use-conversation-recipient-pages.ts";
+import { useKnownConversationProfiles } from "./use-known-conversation-profiles.ts";
 import { useRecipientConversationOpening } from "./use-recipient-conversation-opening.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
@@ -31,6 +40,7 @@ type Roster =
   | { kind: "ready"; profiles: ChannelProfile[] };
 export function StartConversationDialog({
   account,
+  visible,
   origin,
   teamId,
   userId,
@@ -46,7 +56,9 @@ export function StartConversationDialog({
   account: Pick<
     WorkspaceConnection,
     "readConversationRecipients" | "openRecipientConversation"
-  >;
+  > &
+    Partial<Pick<WorkspaceConnection, "readSavedProfiles">>;
+  visible?: SavedProfiles;
   origin?: {
     id: string;
     read: WorkspaceConnection["readPrivateConversationRoster"];
@@ -236,6 +248,39 @@ export function StartConversationDialog({
     void recipient.open(Array.from(selected.keys()));
   }
 
+  const channels = origin ? undefined : directory.value?.data.channels;
+  const { resolved } = useKnownConversationProfiles(
+    account,
+    channels,
+    userId,
+    sessionIssue,
+  );
+  const saved = resolved?.profiles ?? visible;
+  const recent = useMemo(() => {
+    if (!channels || !online || state.status === "denied") return [];
+    const profiles = indexChannelProfiles(
+      [...Object.values(saved?.profiles ?? {}), ...state.profiles],
+      saved?.usernames,
+    );
+    return recentConversations(
+      channels,
+      profiles,
+      userId,
+      format,
+      language,
+      pages.term,
+    );
+  }, [
+    channels,
+    online,
+    state.status,
+    state.profiles,
+    saved,
+    userId,
+    format,
+    language,
+    pages.term,
+  ]);
   const people = new Map<string, ChannelProfile>();
   if (
     rosterReady &&
@@ -246,9 +291,83 @@ export function StartConversationDialog({
       const person = selected.get(id);
       if (person) people.set(id, person);
     }
+  const chats = recent.filter(
+    (row) => !row.profile || !people.has(row.profile.id),
+  );
+  const candidates = new Map(state.profiles.map((p) => [p.id, p]));
+  const options = new Map(candidates);
+  for (const { profile } of chats) if (profile) options.delete(profile.id);
   if (rosterReady)
-    for (const person of state.profiles)
+    for (const person of [...options.values()].sort((a, b) =>
+      a.username.localeCompare(b.username, language),
+    ))
       if (!origin || person.id !== userId) people.set(person.id, person);
+  function checkbox(person: ChannelProfile, chat: boolean) {
+    const self = person.id === userId,
+      name = teammateName(person, format),
+      available = allowed(person.id);
+    return (
+      <input
+        type="checkbox"
+        id={`${statusId}-select-${person.id}`}
+        data-recipient={person.id}
+        checked={selected.has(person.id)}
+        aria-label={
+          (chat ? text.select + " " : "") + name + (self ? " " + text.you : "")
+        }
+        aria-disabled={!available || undefined}
+        aria-describedby={[
+          !available && statusId,
+          !chat && `${statusId}-${person.id}`,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        onClick={(event) => {
+          if (!available) event.preventDefault();
+        }}
+        onChange={() => toggle(person)}
+      />
+    );
+  }
+  function avatar(profile: ChannelProfile, name: string) {
+    return (
+      <span className="recipient-picker__avatar" aria-hidden="true">
+        <ProfileAvatar profile={profile}>
+          {Array.from(initials(name))[0]}
+        </ProfileAvatar>
+      </span>
+    );
+  }
+  function navigate(event: KeyboardEvent) {
+    const { key, target } = event;
+    if (
+      key === "Enter" &&
+      target instanceof HTMLInputElement &&
+      target.type === "checkbox"
+    ) {
+      event.preventDefault();
+      target.click();
+      return;
+    }
+    if ((key !== "ArrowDown" && key !== "ArrowUp") || !scroll.current) return;
+    const items = Array.from(
+      scroll.current.querySelectorAll<HTMLElement>(
+        "input:not([aria-disabled=true]), button:not(:disabled)",
+      ),
+    );
+    const index = items.indexOf(target as HTMLElement);
+    if (index < 0 && target !== field.current) return;
+    const next =
+      key === "ArrowDown"
+        ? items[index + 1]
+        : index > 0
+          ? items[index - 1]
+          : field.current;
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  }
   const note = rosterStatus
     ? rosterStatus === "loading" || rosterStatus === "retrying"
       ? text.regroup.selectionLoading
@@ -266,7 +385,7 @@ export function StartConversationDialog({
     state.status,
     page,
     rawTerm.trim(),
-    people.size,
+    people.size + chats.length,
     state.nextPage,
     text,
   );
@@ -368,6 +487,7 @@ export function StartConversationDialog({
           </svg>
           <input
             ref={field}
+            onKeyDown={navigate}
             type="search"
             aria-label={text.field}
             placeholder={text.placeholder}
@@ -393,39 +513,80 @@ export function StartConversationDialog({
       <section
         className="modal-scroll recipient-picker__results"
         ref={scroll}
+        onKeyDown={navigate}
         aria-label={text.recipients}
         tabIndex={-1}
       >
+        {chats.length > 0 && (
+          <>
+            <h3 className="recipient-picker__section">
+              {pages.term ? text.chats : text.recent}
+            </h3>
+            <ul className="recipient-picker__rows">
+              {chats.map(({ channel, title, profile }) => {
+                const person = profile && candidates.get(profile.id);
+                const selecting = selected.size > 0;
+                const disabled =
+                  blocked || (selecting && (!person || !allowed(person.id)));
+                const detail =
+                  selecting && !person
+                    ? text.clearSelection
+                    : profile
+                      ? "@" +
+                        (profile.remoteUsername || profile.username) +
+                        (isDeactivated(profile) ? " · " + text.deactivated : "")
+                      : text.groupChat;
+                return (
+                  <li className="recipient-picker__chat" key={channel.id}>
+                    {person ? (
+                      <label htmlFor={`${statusId}-select-${person.id}`}>
+                        {checkbox(person, true)}
+                      </label>
+                    ) : (
+                      <span />
+                    )}
+                    <button
+                      type="button"
+                      className="recipient-picker__row"
+                      disabled={disabled}
+                      onClick={() => {
+                        if (!selecting) close(channel);
+                        else if (person) toggle(person);
+                      }}
+                    >
+                      {profile ? (
+                        avatar(profile, title)
+                      ) : (
+                        <DirectoryChannelIcon kind="group" size={22} />
+                      )}
+                      <span className="recipient-picker__person">
+                        {title}
+                        {profile?.id === userId ? " " + text.you : ""}
+                        <small>{detail}</small>
+                      </span>
+                      {!selecting && <PaneActionIcon name="fold" />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {people.size > 0 && (
+              <h3 className="recipient-picker__section">{text.people}</h3>
+            )}
+          </>
+        )}
         <ul className="recipient-picker__rows">
           {Array.from(people.values(), (person) => {
             const self = person.id === userId;
             const name = teammateName(person, format);
-            const available = allowed(person.id);
             return (
               <li key={person.id}>
-                <label className="recipient-picker__row">
-                  <input
-                    type="checkbox"
-                    data-recipient={person.id}
-                    checked={selected.has(person.id)}
-                    aria-label={self ? `${name} ${text.you}` : name}
-                    aria-disabled={!available || undefined}
-                    aria-describedby={[
-                      !available && statusId,
-                      `${statusId}-${person.id}`,
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    onClick={(event) => {
-                      if (!available) event.preventDefault();
-                    }}
-                    onChange={() => toggle(person)}
-                  />
-                  <span className="recipient-picker__avatar" aria-hidden="true">
-                    <ProfileAvatar profile={person}>
-                      {Array.from(initials(name))[0]}
-                    </ProfileAvatar>
-                  </span>
+                <label
+                  className="recipient-picker__row"
+                  htmlFor={`${statusId}-select-${person.id}`}
+                >
+                  {checkbox(person, false)}
+                  {avatar(person, name)}
                   <span className="recipient-picker__person">
                     <CustomStatusName
                       person={person}

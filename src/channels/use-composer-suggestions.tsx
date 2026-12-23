@@ -557,6 +557,8 @@ export function useComposerSuggestions({
 
   function optionCursor(option: Option, index: number) {
     if (option.channel) return option.channel.id;
+    if (option.mention?.kind === "person")
+      return "person:" + option.mention.person.id;
     return option.mention
       ? `${option.mention.section}:${option.completion}`
       : index;

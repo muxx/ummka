@@ -5,6 +5,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -144,7 +145,19 @@ export function ChannelMembersPanel({
   useImperativeHandle(refreshMembers, () => (id: string) => {
     if (channelId === id && online) reading.refresh();
   });
-  const { state, rows } = reading;
+  const { state } = reading;
+  const rows = useMemo(() => {
+    const compare = new Intl.Collator(language).compare;
+    return [...reading.rows].sort(
+      (a, b) =>
+        Number(b.schemeAdmin) - Number(a.schemeAdmin) ||
+        compare(
+          teammateName(a.profile, nameFormat),
+          teammateName(b.profile, nameFormat),
+        ) ||
+        compare(a.profile.username, b.profile.username),
+    );
+  }, [reading.rows, language, nameFormat]);
   const profileScope = useContext(PublishedMentionProfiles);
   const authors = profileScope && authorsFor(profileScope.account);
   const visibleMembers = useRef(null);

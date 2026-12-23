@@ -153,38 +153,7 @@ export async function readChannelMemberDirectory(
       { ...query },
       signal,
     );
-    const roles = new Map<
-      string,
-      { roles: string; schemeAdmin: boolean; schemeGuest: boolean }
-    >();
-    if (profiles.length) {
-      const members = await new ChannelsApi(config).getChannelMembersByIds(
-        { channelId, requestBody: [...ids] },
-        { signal },
-      );
-      signal?.throwIfAborted();
-      if (!Array.isArray(members))
-        throw TypeError("Invalid Mattermost channel membership list.");
-      for (const member of members) {
-        if (
-          member.channelId !== channelId ||
-          !isMattermostId(member.userId) ||
-          !ids.has(member.userId) ||
-          roles.has(member.userId) ||
-          typeof member.roles !== "string" ||
-          (member.schemeAdmin !== undefined &&
-            typeof member.schemeAdmin !== "boolean") ||
-          (member.schemeGuest !== undefined &&
-            typeof member.schemeGuest !== "boolean")
-        )
-          throw TypeError("Invalid Mattermost channel member.");
-        roles.set(member.userId, {
-          roles: member.roles,
-          schemeAdmin: member.schemeAdmin === true,
-          schemeGuest: member.schemeGuest === true,
-        });
-      }
-    }
+    const roles = await readChannelRoles(config, channelId, ids, signal);
     // An account can leave after the profile query. Only return confirmed members.
     const members = profiles.flatMap((profile) => {
       const membership = roles.get(profile.id);
@@ -203,6 +172,77 @@ export async function readChannelMemberDirectory(
     if (error instanceof ResponseError && error !== signal?.reason)
       await releaseErrorBody(error);
     signal?.throwIfAborted();
+    throw error;
+  }
+}
+
+async function readChannelRoles(
+  config: Configuration,
+  channelId: string,
+  ids: Set<string>,
+  signal?: AbortSignal,
+) {
+  const roles = new Map<
+    string,
+    { roles: string; schemeAdmin: boolean; schemeGuest: boolean }
+  >();
+  if (ids.size) {
+    const members = await new ChannelsApi(config).getChannelMembersByIds(
+      { channelId, requestBody: [...ids] },
+      { signal },
+    );
+    signal?.throwIfAborted();
+    if (!Array.isArray(members))
+      throw TypeError("Invalid Mattermost channel membership list.");
+    for (const member of members) {
+      if (
+        member.channelId !== channelId ||
+        !isMattermostId(member.userId) ||
+        !ids.has(member.userId) ||
+        roles.has(member.userId) ||
+        typeof member.roles !== "string" ||
+        (member.schemeAdmin !== undefined &&
+          typeof member.schemeAdmin !== "boolean") ||
+        (member.schemeGuest !== undefined &&
+          typeof member.schemeGuest !== "boolean")
+      )
+        throw TypeError("Invalid Mattermost channel member.");
+      roles.set(member.userId, {
+        roles: member.roles,
+        schemeAdmin: member.schemeAdmin === true,
+        schemeGuest: member.schemeGuest === true,
+      });
+    }
+  }
+
+  return roles;
+}
+
+export async function readThreadMemberIds(
+  config: Configuration,
+  channelId: string,
+  ids: string[],
+  signal: AbortSignal,
+) {
+  if (!isMattermostId(channelId) || !ids.every(isMattermostId))
+    throw TypeError("Invalid thread membership scope.");
+  const confirmed = new Set<string>();
+  try {
+    for (let i = 0; i < ids.length; i += pageSize) {
+      signal.throwIfAborted();
+      const roles = await readChannelRoles(
+        config,
+        channelId,
+        new Set(ids.slice(i, i + pageSize)),
+        signal,
+      );
+      for (const id of roles.keys()) confirmed.add(id);
+    }
+    return confirmed;
+  } catch (error) {
+    if (error instanceof ResponseError && error !== signal.reason)
+      await releaseErrorBody(error);
+    signal.throwIfAborted();
     throw error;
   }
 }

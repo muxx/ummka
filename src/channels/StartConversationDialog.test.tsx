@@ -577,3 +577,93 @@ test("ignores a superseded search's partial and final recipients", async () => {
   view.unmount();
   expect(reads.mock.calls.at(-1)?.[2]?.aborted).toBe(true);
 });
+
+function recentSetup() {
+  const props = setup();
+  const former = { ...person(30), deleteAt: 1 };
+  const active = peers[0];
+  const direct = (p: typeof active, n: number) => ({
+    ...room(p.id, "D", own.id + "__" + p.id),
+    lastPostAt: n,
+  });
+  const group = {
+    ...room("g".repeat(26), "G", "private-group"),
+    displayName: "person-1, person-2",
+    lastPostAt: 22,
+  };
+  const history = direct(former, 30);
+  const profiles = [
+    active,
+    former,
+    ...Array.from({ length: 21 }, (_, i) => person(i + 40)),
+  ];
+  const channels = [
+    direct(active, 21),
+    group,
+    history,
+    direct(peers[1], 0),
+    ...profiles.slice(2).map((p, i) => direct(p, 20 - i)),
+  ];
+  const visible = {
+    profiles: Object.fromEntries(profiles.map((p) => [p.id, p])),
+    usernames: {},
+  };
+  return {
+    props: {
+      ...props,
+      visible,
+      directory: {
+        ...props.directory,
+        value: { selectedChannel: null, data: { categories: [], channels } },
+      },
+    },
+    history,
+    group,
+  };
+}
+test("recent chats use last post time and allow opening deactivated history without creating a conversation", async () => {
+  const { props, history } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  const first = await screen.findByRole("button", {
+    name: /person-30.*Deactivated/,
+  });
+  await screen.findByRole("checkbox", { name: "Select person-1" });
+  const buttons = screen.getAllByRole("button").filter((b) => b.closest("li"));
+  expect(buttons).toHaveLength(20);
+  expect(buttons.slice(0, 3).map((b) => b.textContent)).toEqual([
+    expect.stringContaining("person-30"),
+    expect.stringContaining("Group message"),
+    expect.stringContaining("person-1"),
+  ]);
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  expect(screen.getAllByRole("checkbox", { name: /person-1$/ })).toHaveLength(
+    1,
+  );
+  expect(tick("person-2")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.click(first);
+  expect(props.choose).toHaveBeenCalledWith(history);
+  expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
+});
+test("selection prevents opening history, clearing it allows opening a matching group", async () => {
+  const { props, group } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  const check = await screen.findByRole("checkbox", {
+    name: "Select person-1",
+  });
+  fireEvent.keyDown(check, { key: "Enter" });
+  expect((check as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(
+    screen.getAllByRole("button", { name: /Clear selection/ })[0],
+  );
+  expect(props.choose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /person-1\s*@person-1/ }));
+  expect((check as HTMLInputElement).checked).toBe(false);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "@person-2" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Group message/ }));
+  expect(props.choose).toHaveBeenCalledWith(group);
+  expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
+});

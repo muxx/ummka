@@ -266,6 +266,8 @@ export function composerMentionChoices({
   term,
   people,
   serverMatchedPeople = false,
+  authors,
+  viewed,
   groups,
   channelMentions,
   edited,
@@ -278,6 +280,8 @@ export function composerMentionChoices({
   } | null;
   /** These rows belong to the exact invite query and were matched by the server. */
   serverMatchedPeople?: boolean;
+  authors?: ReadonlyMap<string, number>;
+  viewed?: ReadonlyMap<string, number>;
   groups?: readonly SuggestedMentionGroup[] | null;
   channelMentions: boolean;
   edited: boolean;
@@ -302,16 +306,28 @@ export function composerMentionChoices({
   };
   const byPrefix = (left: MentionChoice, right: MentionChoice) =>
     handleRank(left.handle) - handleRank(right.handle);
+  function orderPeople(a: MentionChoice, b: MentionChoice) {
+    if (serverMatchedPeople || a.kind !== "person" || b.kind !== "person")
+      return byPrefix(a, b);
+    const order = (row: typeof a) =>
+      row.handle === term ? -1 : (authors?.get(row.person.id) ?? Infinity);
+    return (
+      order(a) - order(b) ||
+      byPrefix(a, b) ||
+      (viewed?.get(b.person.id) ?? 0) - (viewed?.get(a.person.id) ?? 0) ||
+      a.handle.localeCompare(b.handle, language)
+    );
+  }
   const named = new Set<string>();
   const members = (people?.users ?? [])
     .filter(keep)
     .map(person("members"))
-    .sort(byPrefix);
+    .sort(orderPeople);
   for (const row of members) named.add(row.handle);
   const outside = (people?.outOfChannel ?? [])
     .filter((row) => keep(row) && !named.has(row.username))
     .map(person("outside"))
-    .sort(byPrefix);
+    .sort(orderPeople);
   const groupChoices = (groups ?? [])
     .filter((group) => groupMatches(group, term))
     .sort((a, b) => a.name.localeCompare(b.name, "en"))

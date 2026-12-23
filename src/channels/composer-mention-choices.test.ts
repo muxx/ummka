@@ -236,3 +236,41 @@ test.each([true, false])(
     ).toEqual(["bob"]);
   },
 );
+
+test("orders people inside their sections by exact login, authors, prefix, DM views and login", () => {
+  const users = [
+    person("t", "albert"),
+    person("v", "alvin"),
+    person("f", "fred", { firstName: "Alan" }),
+    person("l", "leon", { nickname: "Al" }),
+    alice,
+    person("s", "al"),
+  ];
+  const options = {
+    term: "al",
+    people: { users, outOfChannel: [person("z", "alex")] },
+    channelMentions: false,
+    edited: false,
+    language: "en" as const,
+    viewed: new Map([
+      [users[1].id, 42],
+      [users[2].id, 93],
+    ]),
+  };
+  const authors = new Map([
+    [users[3].id, 0],
+    [alice.id, 1],
+  ]);
+  expect(
+    composerMentionChoices({ ...options, authors }).map((r) => r.handle),
+  ).toEqual(["al", "leon", "alice", "alvin", "albert", "fred", "alex"]);
+  expect(composerMentionChoices(options).map((r) => r.handle)).toEqual([
+    "al",
+    "alvin",
+    "albert",
+    "alice",
+    "fred",
+    "leon",
+    "alex",
+  ]);
+});
