@@ -387,6 +387,26 @@ fn inside_offline_container() {
 fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
     for (lines, expected) in [
         (
+            "E: Failed to fetch index  429 Too Many Requests",
+            Failure::IndexUnavailable,
+        ),
+        (
+            "E: Write error - write (28: No space left on device)\nE: Some index files failed to download.",
+            Failure::Space,
+        ),
+        (
+            "E: No space left on device\nE: The repository is not signed.",
+            Failure::InvalidSignature,
+        ),
+        (
+            "E: No space left on device\nE: The repository 'test InRelease' is not signed.",
+            Failure::Space,
+        ),
+        (
+            "E: Failed to fetch index  Clearsigned file isn't valid, got 'NOSPLIT'",
+            Failure::InvalidSignature,
+        ),
+        (
             "W: GPG error
 E: The repository is not signed.",
             Failure::InvalidSignature,

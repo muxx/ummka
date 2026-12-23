@@ -34,6 +34,10 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.0 503 Service Unavailable\r\n\r\n";
             next;
         }
+        if (-e "/tmp/index-429" && $name eq "apt/dists/ummka-stable/InRelease") {
+            print $client "HTTP/1.0 429 Too Many Requests\r\n\r\n";
+            next;
+        }
         # Apply the hold after the initial dpkg query and before the reply.
         if ($name eq "apt/dists/ummka-stable/InRelease" && unlink "/tmp/hold-on-refresh") {
             system("apt-mark", "hold", "ummka") == 0 or die;
@@ -510,6 +514,14 @@ touch /tmp/index-503
 check network
 UMMKA_APT_PROBE=index-unavailable probe
 rm /tmp/index-503
+touch /tmp/index-429
+check network
+UMMKA_APT_PROBE=index-unavailable probe
+rm /tmp/index-429
+head -c 128 "/fixtures/second/$release" > "$release"
+check key
+UMMKA_APT_PROBE=unsigned-index probe
+cp "/fixtures/second/$release" "$release"
 # Serve only an unsigned Release, with previously valid system lists.
 mv "$release" /tmp/InRelease
 mv apt/dists/ummka-stable/Release.gpg /tmp/Release.gpg

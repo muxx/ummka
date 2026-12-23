@@ -35,8 +35,8 @@ export const debMessages = {
     en: "Couldn’t get permission. Update Ummka in a terminal or try again.",
   },
   "deb-dependencies": {
-    ru: "Не хватает нужных версий системных пакетов. Обновите систему.",
-    en: "Required packages are missing. Update your system.",
+    ru: "Не удалось подобрать или скачать зависимости. Проверьте источники пакетов или повторите позже.",
+    en: "Couldn’t resolve or download dependencies. Check the package sources or try again later.",
   },
   "deb-space": {
     ru: "Освободите место на диске и повторите попытку.",

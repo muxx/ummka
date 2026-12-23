@@ -400,6 +400,7 @@ pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
     if read.is_err() || rest? != 0 {
         return Err(Failure::Apt);
     }
+    let mut space = false;
     let mut network = false;
     let mut unsigned = false;
     let mut fetch_failed = false;
@@ -416,12 +417,22 @@ pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
                 unsigned = true
             }
             Failure::InvalidSignature => return Err(Failure::InvalidSignature),
+            Failure::Space => space = true,
             Failure::Network => network = true,
+            _ if line
+                .strip_prefix("E: Failed to fetch ")
+                .and_then(|fetch| fetch.split_whitespace().nth(1))
+                == Some("429") =>
+            {
+                network = true
+            }
             _ if line.starts_with("E: Some index files failed to download.") => (),
             _ => other = true,
         }
     }
-    Err(if network && !other {
+    Err(if space {
+        Failure::Space
+    } else if network && !other {
         Failure::IndexUnavailable
     } else if unsigned && !fetch_failed {
         Failure::InvalidSignature
@@ -482,6 +493,9 @@ fn apt_reason(line: &str) -> Failure {
         || line.contains("is expired")
         || line.contains("signatures couldn't be verified")
         || line.contains("signature verification failed")
+        || line.contains("Clearsigned file isn't valid")
+        || line.contains("into data and signature failed")
+        || line.contains("At least one invalid signature")
     {
         return Failure::InvalidSignature;
     }

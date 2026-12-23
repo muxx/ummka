@@ -1115,7 +1115,7 @@ test.each([
   ["deb-unknown", "подтвердить установку"],
   ["deb-conflict", "возможные конфликты"],
   ["deb-interrupted", "Предыдущая установка"],
-  ["deb-dependencies", "системных пакетов"],
+  ["deb-dependencies", "подобрать или скачать зависимости"],
   ["deb-missing", "Пакет не найден"],
   ["deb-apt", "Проверьте причину"],
 ] as const)(
@@ -1347,7 +1347,11 @@ test.each(["startup", "manual", "install"])(
   "index errors at %s stop before downloading",
   async (stage) => {
     for (const settings of [false, true])
-      for (const failure of ["deb-invalid", "deb-index-unavailable"]) {
+      for (const failure of [
+        "deb-invalid",
+        "deb-index-unavailable",
+        "deb-space",
+      ]) {
         vi.mocked(invoke)
           .mockClear()
           .mockImplementation(async (cmd) => {
@@ -1370,24 +1374,32 @@ test.each(["startup", "manual", "install"])(
         }
         if (stage === "install") await click(settings ? "Update" : "Обновить");
         const signature = failure === "deb-invalid";
+        const space = failure === "deb-space";
         await screen.findByText(
-          signature
+          space
             ? settings
-              ? /Signature verification failed/
-              : /проверить подпись/
-            : settings
-              ? /server is unavailable/
-              : /сервер APT недоступен/,
+              ? /Free up disk space/
+              : /Освободите место/
+            : signature
+              ? settings
+                ? /Signature verification failed/
+                : /проверить подпись/
+              : settings
+                ? /server is unavailable/
+                : /сервер APT недоступен/,
         );
         expect(screen.queryByText(/GitHub/)).toBeNull();
         const before = calls("check_app_update").length;
         await click(signature ? check : settings ? "Retry" : "Повторить");
+        const reuse = space && stage === "install";
         await waitFor(() =>
-          expect(calls("check_app_update")).toHaveLength(before + 1),
+          expect(calls("check_app_update")).toHaveLength(
+            reuse ? before : before + 1,
+          ),
         );
         expect(calls("download_app_update")).toHaveLength(0);
         expect(calls("install_app_update")).toHaveLength(
-          stage === "install" ? 1 : 0,
+          reuse ? 2 : stage === "install" ? 1 : 0,
         );
         view.unmount();
       }
