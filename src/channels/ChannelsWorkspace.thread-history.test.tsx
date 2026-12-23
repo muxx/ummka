@@ -2135,13 +2135,8 @@ async function openLinkedReply(
     shortAppend?: boolean;
     largePage?: boolean;
     savedContext?: true | "partial";
-    staleTail?:
-      | "missing"
-      | "denied"
-      | "pending"
-      | "pendingDenied"
-      | "newer"
-      | "newerDenied";
+    staleTail?: "older" | "pending" | "newer" | "restricted";
+    denyLinkedReply?: boolean;
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2218,12 +2213,10 @@ async function openLinkedReply(
   account.readThreadWindow.mockImplementation(async ({ position }) => {
     const stale = down && !up && !live && options.staleTail;
     if (stale && position.kind === "around")
-      return stale === "denied" ||
-        stale === "pendingDenied" ||
-        stale === "newerDenied"
+      return options.denyLinkedReply
         ? { kind: "unavailable", reason: "reply" }
         : { kind: "missing" };
-    if (stale === "newer" || stale === "newerDenied")
+    if (stale === "newer")
       return {
         kind: "ready",
         root: post,
@@ -2231,13 +2224,16 @@ async function openLinkedReply(
         up: { kind: "remote", cursor: later },
         down: { kind: "end" },
       };
-    if (stale === "pending" || stale === "pendingDenied")
+    if (stale === "pending" || stale === "restricted")
       return {
         kind: "ready",
         root: post,
         replies: [],
         up: { kind: "end" },
-        down: { kind: "pendingTail", cursor: null },
+        down:
+          stale === "pending"
+            ? { kind: "pendingTail", cursor: null }
+            : { kind: "restricted" },
       };
     return {
       kind: "ready",
@@ -2265,7 +2261,8 @@ async function openLinkedReply(
     if (
       direction === "down" &&
       down &&
-      (options.staleTail === "pending" || options.staleTail === "newer")
+      options.staleTail &&
+      options.staleTail !== "older"
     ) {
       if (cursor.id !== incoming.id)
         throw Error("Verification crossed the gap");
@@ -2635,12 +2632,14 @@ test.each([
   },
 );
 
-test.each(["denied", "pendingDenied", "newerDenied"] as const)(
+const disjointTails = ["older", "pending", "newer", "restricted"] as const;
+test.each(disjointTails)(
   "a refusal while checking a disjoint tail removes the linked reply (%s)",
   async (staleTail) => {
     const { feed, settle } = await openLinkedReply({
       savedContext: true,
       staleTail,
+      denyLinkedReply: true,
     });
     await settle("down");
     expect(within(feed).queryByText(reply.message)).toBeNull();
@@ -2649,7 +2648,7 @@ test.each(["denied", "pendingDenied", "newerDenied"] as const)(
   },
 );
 
-test.each(["missing", "pending", "newer"] as const)(
+test.each(disjointTails)(
   "a disjoint local tail cannot displace the linked last reply while the gap closes (%s)",
   async (staleTail) => {
     const { feed, row, editor, settle, verifyTail } = await openLinkedReply({
@@ -2669,7 +2668,7 @@ test.each(["missing", "pending", "newer"] as const)(
     checkFrame(true);
     await settle("down");
     checkFrame(true);
-    if (staleTail !== "missing") {
+    if (staleTail !== "older") {
       expect(within(feed).queryByText("Later reply")).toBeNull();
       await verifyTail();
       expect(within(feed).getByText("Later reply")).toBeTruthy();

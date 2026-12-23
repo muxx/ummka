@@ -575,8 +575,6 @@ export function threadHistoryAccount(
           emptyLinkedTail &&
           cursor &&
           snapshot.kind === "ready" &&
-          (snapshot.down.kind === "end" ||
-            snapshot.down.kind === "pendingTail") &&
           !snapshot.replies.some((row) => row.id === cursor.id)
         ) {
           const linked = await readWindow({
@@ -590,7 +588,7 @@ export function threadHistoryAccount(
               signedReplyIds,
               // A newer page can win the race with this empty response.
               // Verify from the linked reply without crossing the gap.
-              ...((snapshot.down.kind === "pendingTail" ||
+              ...((snapshot.down.kind !== "end" ||
                 snapshot.replies.some(
                   (row) => compareReplies(row, cursor) > 0,
                 )) && {
