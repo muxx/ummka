@@ -57,7 +57,9 @@ export function StartConversationDialog({
     WorkspaceConnection,
     "readConversationRecipients" | "openRecipientConversation"
   > &
-    Partial<Pick<WorkspaceConnection, "readSavedProfiles">>;
+    Partial<
+      Pick<WorkspaceConnection, "readSavedProfiles" | "readVisibleProfiles">
+    >;
   visible?: SavedProfiles;
   origin?: {
     id: string;
@@ -270,6 +272,11 @@ export function StartConversationDialog({
     channels,
     userId,
     sessionIssue,
+    online && state.status !== "denied"
+      ? pages.term
+        ? "search"
+        : "recent"
+      : undefined,
   );
   const saved = resolved?.profiles ?? visible;
   const recent = useMemo(() => {

@@ -1556,7 +1556,13 @@ test("thread checks missing people once and keeps the selected user when an auth
     .mockResolvedValue(new Set());
   const mentions = {
     ...base,
-    account: { ...base.account, readThreadMemberIds: member },
+    account: {
+      ...base.account,
+      readThreadMemberIds: member,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
   };
   const authors = [
     channelProfile(mallory),
@@ -1621,7 +1627,13 @@ test.each([true, false])(
       .mockResolvedValue(new Set([alice.id, alina.id]));
     const mentions = {
       ...base,
-      account: { ...base.account, readThreadMemberIds: member },
+      account: {
+        ...base.account,
+        readThreadMemberIds: member,
+        readVisibleProfiles: vi
+          .fn()
+          .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+      },
     };
     const authors = [channelProfile(alice), channelProfile(alina)];
     const editor = (loaded: boolean) => (
@@ -1668,7 +1680,13 @@ test("refining keeps in-flight membership checks and closing cancels pending IDs
   );
   const mentions = {
     ...base,
-    account: { ...base.account, readThreadMemberIds: member },
+    account: {
+      ...base.account,
+      readThreadMemberIds: member,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
   };
   const authors = [channelProfile(mallory), channelProfile(maria)];
   render(
@@ -1700,4 +1718,99 @@ test("refining keeps in-flight membership checks and closing cancels pending IDs
   const next = member.mock.calls[1][2];
   typeAt(field, "");
   expect(next.aborted).toBe(true);
+});
+
+test("thread membership cannot restore a deactivated author with a stale local profile", async () => {
+  const base = source([], []);
+  const readVisibleProfiles = vi
+    .fn()
+    .mockResolvedValue([{ ...channelProfile(mallory), deleteAt: 28 }]);
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: vi.fn().mockResolvedValue(new Set([mallory.id])),
+      readVisibleProfiles,
+    },
+  };
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () =>
+          new Map([[mallory.id, channelProfile({ ...mallory, deleteAt: 0 })]]),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@ma");
+  await waitFor(() =>
+    expect(mentions.account.readThreadMemberIds).toHaveBeenCalledOnce(),
+  );
+  expect(screen.queryByText("@mallory")).toBeNull();
+  expect(readVisibleProfiles).toHaveBeenCalledExactlyOnceWith(
+    { ids: [mallory.id], usernames: [] },
+    expect.any(AbortSignal),
+  );
+});
+test("membership denial removes earlier fallback rows and cancels other batches", async () => {
+  const base = source([alice], []);
+  const lookup = vi.fn<NonNullable<Account["readThreadMemberIds"]>>();
+  let finish!: (ids: Set<string>) => void;
+  lookup
+    .mockResolvedValueOnce(new Set([mallory.id]))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  const mentions = {
+    ...base,
+    account: {
+      ...base.account,
+      readThreadMemberIds: lookup,
+      readVisibleProfiles: vi
+        .fn()
+        .mockResolvedValue([channelProfile({ ...mallory, deleteAt: 0 })]),
+    },
+  };
+  const editor = (count: number) => (
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () =>
+          new Map(
+            [mallory, bob, person(24, "carol"), person(25, "dana")]
+              .slice(0, count)
+              .map((p) => [p.id, channelProfile(p)]),
+          ),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>
+  );
+  const view = render(editor(1));
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByText("@mallory");
+  view.rerender(editor(2));
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+  view.rerender(editor(3));
+  await waitFor(() => expect(screen.queryByText("@mallory")).toBeNull());
+  expect(lookup.mock.calls[1][2].aborted).toBe(true);
+  await act(async () => finish(new Set([bob.id])));
+  view.rerender(editor(4));
+  expect(lookup).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText("@bob")).toBeNull();
+  expect(screen.getByText("@alice")).toBeTruthy();
 });

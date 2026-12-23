@@ -133,6 +133,22 @@ export function prepareKnownConversationSearch(
   };
 }
 
+// Use the same window for resolving missing peers and showing their history.
+export function conversationHistory(
+  channels: readonly Channel[],
+  search: boolean,
+) {
+  const rooms = channels
+    .filter(
+      (c) => !c.deleteAt && c.lastPostAt && (c.kind === "D" || c.kind === "G"),
+    )
+    .sort(
+      (a, b) =>
+        (b.lastPostAt ?? 0) - (a.lastPostAt ?? 0) || a.id.localeCompare(b.id),
+    );
+  return search ? rooms : rooms.slice(0, 20);
+}
+
 export function recentConversations(
   channels: readonly Channel[],
   profiles: Context["profiles"],
@@ -143,13 +159,7 @@ export function recentConversations(
 ) {
   const term = knownConversationTerm(query);
   const rows = [];
-  for (const channel of channels) {
-    if (
-      channel.deleteAt ||
-      !channel.lastPostAt ||
-      (channel.kind !== "D" && channel.kind !== "G")
-    )
-      continue;
+  for (const channel of conversationHistory(channels, Boolean(term))) {
     const title = conversationName(channel, userId, profiles, format, language);
     if (!title || title === channel.name) continue;
     const id =
@@ -164,10 +174,5 @@ export function recentConversations(
       continue;
     rows.push({ channel, title, profile });
   }
-  rows.sort(
-    (a, b) =>
-      (b.channel.lastPostAt ?? 0) - (a.channel.lastPostAt ?? 0) ||
-      a.title.localeCompare(b.title, language),
-  );
-  return term ? rows : rows.slice(0, 20);
+  return rows;
 }

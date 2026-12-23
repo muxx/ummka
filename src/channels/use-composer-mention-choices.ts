@@ -34,7 +34,9 @@ export type ComposerMentionSource = {
   teamId: string;
   account: GroupAccount &
     Pick<WorkspaceConnection, "readMentionPeople"> &
-    Partial<Pick<WorkspaceConnection, "readThreadMemberIds">>;
+    Partial<
+      Pick<WorkspaceConnection, "readThreadMemberIds" | "readVisibleProfiles">
+    >;
   userId?: string;
   channel: Place;
   team: Place | null;

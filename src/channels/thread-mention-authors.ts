@@ -20,7 +20,9 @@ type Authors = {
 };
 export const ThreadMentionAuthors = createContext<Authors | null>(null);
 
-type Account = Partial<Pick<WorkspaceConnection, "readThreadMemberIds">>;
+type Account = Partial<
+  Pick<WorkspaceConnection, "readThreadMemberIds" | "readVisibleProfiles">
+>;
 type People = { users: MentionPerson[]; outOfChannel: MentionPerson[] };
 
 // Retain the membership check for this open list only. A refined query can
@@ -37,7 +39,7 @@ export function useThreadPeople(
   const [checked, setChecked] = useState<{
     account: Account;
     scope: object;
-    members: Map<string, boolean>;
+    members: Map<string, ChannelProfile | null>;
   }>();
   const ready =
     checked && checked.scope === scope && checked.account === account
@@ -80,9 +82,9 @@ export function useThreadPeople(
     const returned = [...rows.users, ...rows.outOfChannel];
     const known = new Set(returned.map((row) => row.id));
     const excluded = [...rows.users.filter(isDeactivated), ...rows.outOfChannel]
-      .filter((p) => ready?.get(p.id) !== false)
+      .filter((p) => ready?.get(p.id) !== null)
       .map((p) => p.id);
-    function record(ids: string[], confirmed?: Set<string>) {
+    function record(ids: string[], confirmed?: Map<string, ChannelProfile>) {
       if (signal.aborted || !account || !scope) return;
       setChecked((previous) => {
         const members = new Map(
@@ -92,8 +94,8 @@ export function useThreadPeople(
         );
         for (const id of ids) {
           // A late membership reply cannot undo an explicit exclusion.
-          if (members.get(id) !== false)
-            members.set(id, confirmed?.has(id) ?? false);
+          if (members.get(id) !== null)
+            members.set(id, confirmed?.get(id) ?? null);
         }
         return { account, scope, members };
       });
@@ -112,25 +114,52 @@ export function useThreadPeople(
       batch.push(p.id);
     }
     if (!batch.length) return;
-    void account.readThreadMemberIds(channelId, batch, signal).then(
-      (members) => record(batch, members),
-      (error) => {
+    const readProfiles = account.readVisibleProfiles;
+    if (!readProfiles) return;
+    void account
+      .readThreadMemberIds(channelId, batch, signal)
+      .then(async (members) => {
+        if (signal.aborted || !members.size) return;
+        // Membership can survive deactivation. Use current names and activity
+        // from the account profile endpoint before enabling a mention.
+        const profiles = await readProfiles(
+          { ids: [...members], usernames: [] },
+          signal,
+        );
+        record(
+          batch,
+          new Map(
+            profiles
+              .filter((p) => members.has(p.id) && p.deleteAt === 0)
+              .map((p) => [p.id, p]),
+          ),
+        );
+      })
+      .catch((error) => {
         if (signal.aborted) return;
         const problem = workspaceFailure(error, "network");
         if (problem === "session" || problem === "unauthorized") issue(problem);
-        record(batch);
-      },
-    );
+        if (
+          problem === "forbidden" ||
+          problem === "session" ||
+          problem === "unauthorized"
+        ) {
+          current.controller.abort();
+          checks.current = null;
+          setChecked(undefined);
+        } else record(batch);
+      });
   }, [account, scope, channelId, authors, rows, ready]);
   if (!authors || !rows) return { people: rows };
   const returned = [...rows.users, ...rows.outOfChannel];
   const rank = new Map(ids.map((id, i) => [id, i]));
   const extra: MentionPerson[] = [];
   if (ready) {
-    for (const p of authors.values()) {
+    for (const author of authors.values()) {
+      const p = ready.get(author.id);
       if (
-        !ready.get(p.id) ||
-        isDeactivated(p) ||
+        !p ||
+        isDeactivated(author) ||
         returned.some((r) => r.id === p.id || r.username === p.username)
       )
         continue;

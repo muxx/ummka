@@ -748,3 +748,41 @@ function QuickSwitch({
     </>
   );
 }
+
+test("loads an uncached deactivated DM peer for history without granting recipient eligibility", async () => {
+  const { props, history } = recentSetup();
+  const peer = { ...person(30), deleteAt: 42 };
+  const saved = { profiles: {}, usernames: {} };
+  const readVisibleProfiles = vi.fn().mockResolvedValue([peer]);
+  const account = {
+    ...props.account,
+    readSavedProfiles: vi.fn().mockResolvedValue(saved),
+    readVisibleProfiles,
+  };
+  const directory = {
+    ...props.directory,
+    value: {
+      selectedChannel: null,
+      data: { channels: [history], categories: [] },
+    },
+  };
+  render(
+    <StartConversationDialog
+      {...props}
+      account={account}
+      visible={saved}
+      directory={directory}
+    />,
+  );
+  const historyButton = await screen.findByRole("button", {
+    name: /person-30.*Deactivated/,
+  });
+  expect(readVisibleProfiles).toHaveBeenCalledExactlyOnceWith(
+    { ids: [peer.id], usernames: [] },
+    expect.any(AbortSignal),
+  );
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  fireEvent.click(historyButton);
+  expect(props.choose).toHaveBeenCalledWith(history);
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+});
