@@ -1244,8 +1244,8 @@ function ThreadContent({
       ? `mention:${replyToRead.id}`
       : replyToRead.id
     : "entry";
-  const endRevision = pendingEnd ? endReceipt.revision : undefined;
   const readFailed = canMark && failedTarget === readTarget;
+  const retryOnly = pendingEnd && readFailed;
   const finishMark = useEffectEvent(() => {
     if (
       !readVisit?.getAutoReview() &&
@@ -1255,13 +1255,7 @@ function ThreadContent({
     setFailedTarget(undefined);
   });
   useEffect(() => {
-    if (
-      !online ||
-      !canMark ||
-      endRevision === "loading" ||
-      marked.current === readTarget
-    )
-      return;
+    if (!online || !canMark || marked.current === readTarget) return;
     const lifetime = new AbortController();
     let attempt: AbortController | undefined;
     function leave() {
@@ -1290,19 +1284,23 @@ function ThreadContent({
       }
     }
     retryRead.current = read;
-    void read();
-    window.addEventListener("focus", read);
+    function autoRead() {
+      if (document.visibilityState !== "visible") leave();
+      else if (!retryOnly) void read();
+    }
+    autoRead();
+    window.addEventListener("focus", autoRead);
     window.addEventListener("blur", leave);
-    document.addEventListener("visibilitychange", read);
+    document.addEventListener("visibilitychange", autoRead);
     return () => {
       lifetime.abort();
       leave();
       retryRead.current = null;
       window.removeEventListener("blur", leave);
-      window.removeEventListener("focus", read);
-      document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("focus", autoRead);
+      document.removeEventListener("visibilitychange", autoRead);
     };
-  }, [online, canMark, readTarget, readVisit, endRevision]);
+  }, [online, canMark, readTarget, readVisit, retryOnly]);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure
   > | null>(null);

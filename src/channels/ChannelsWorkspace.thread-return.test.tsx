@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import * as threadInbox from "./thread-inbox.ts";
 import {
   design,
@@ -458,5 +459,39 @@ test.each(["scroll", "refresh", "later total", "focus loss"])(
       await act(async () => held.resolve(list()));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
     expect(mark.lastViewedAt).toBe(203);
+  },
+);
+
+test.each(["reply", "mention"])(
+  "refreshing an unchanged %s after a refusal waits for an explicit retry",
+  async (kind) => {
+    const { row, account, write, mark, teamRead } =
+      kind === "reply" ? await reopenBeforeList() : await openInbox(1);
+    const initialReads = account.readFollowedThreads.mock.calls.length;
+    write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+      sent?.();
+      throw new ResponseError(new Response(null, { status: 400 }));
+    });
+    if (kind === "reply") {
+      mark.unreadReplies = 1;
+      await teamRead();
+    } else fireEvent.click(row);
+    const thread = await pane();
+    await waitFor(() =>
+      expect(account.readFollowedThreads).toHaveBeenCalledTimes(
+        initialReads + (kind === "reply" ? 2 : 1),
+      ),
+    );
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    expect(write).toHaveBeenCalledOnce();
+    const retry = await thread.findByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(mark.lastViewedAt).toBe(kind === "reply" ? 301 : 203),
+    );
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(thread.queryByRole("button", { name: "Try again" })).toBeNull();
   },
 );

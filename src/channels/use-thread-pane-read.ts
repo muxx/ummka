@@ -174,12 +174,11 @@ export function useThreadPaneRead(
   }>();
   const [commandMark, setCommandMark] = useState<Mark>();
   const manualPending = useRef(false);
-  const subscribeInbox = useCallback(
-    (listener: () => void) => inbox?.subscribe(listener) ?? (() => {}),
-    [inbox],
-  );
   const denied = useSyncExternalStore(
-    subscribeInbox,
+    useCallback(
+      (listener) => inbox?.subscribe(listener) ?? (() => {}),
+      [inbox],
+    ),
     () => inbox?.isRootDenied(rootId) ?? false,
   );
   useLayoutEffect(() => {
@@ -299,8 +298,10 @@ export function useThreadPaneRead(
       isEndVisible && pendingEnd && reply?.createAt === pendingEnd.at
         ? pendingEnd
         : undefined;
+    let expired = false;
     const stillCurrent = () => {
       const current = inbox.currentMembership(rootId);
+      expired = !current;
       const next = mark && current && pendingThreadEnd(mark, current);
       return Boolean(
         next &&
@@ -410,13 +411,23 @@ export function useThreadPaneRead(
         return membership;
     };
     try {
-      const outcome = await visit.auto(
-        signal,
-        reply,
-        prepareWindow,
-        checkBeforeRead,
-        recovery,
-      );
+      const attempt = () =>
+        visit.auto(signal, reply, prepareWindow, checkBeforeRead, recovery);
+      let outcome = await attempt();
+      // A newer team total can expire the row during native preparation.
+      // Recheck the membership only for that unsent receipt. A refresh
+      // after a refusal must never trigger another write.
+      while (
+        expired &&
+        outcome.kind === "not-sent" &&
+        outcome.reason === "cancelled" &&
+        !signal.aborted &&
+        visit.isCurrent() &&
+        isEndVisible?.()
+      ) {
+        expired = false;
+        outcome = await attempt();
+      }
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         if (finishPreview) finishPreview(outcome.mark, through);
         else
@@ -601,11 +612,12 @@ export function useThreadPaneRead(
       (typeof observation === "object" ? observation : undefined) ??
       listed ??
       (!online || visit?.getAutoReview() ? cached : undefined));
-  const membership = useSyncExternalStore(subscribeInbox, () =>
-    inbox?.latestMembership(rootId),
-  );
-  const revision = useSyncExternalStore(subscribeInbox, () =>
-    inbox?.endReadRevision(rootId),
+  const membership = useSyncExternalStore(
+    useCallback(
+      (listener) => inbox?.subscribe(listener) ?? (() => {}),
+      [inbox],
+    ),
+    () => inbox?.latestMembership(rootId),
   );
   const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
   const pendingEnd =
@@ -638,7 +650,7 @@ export function useThreadPaneRead(
         !denied,
     ),
     openingMark: mark ?? undefined,
-    pendingEnd: pendingEnd && { ...pendingEnd, revision },
+    pendingEnd,
     readThrough: mark?.lastViewedAt,
     lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:
