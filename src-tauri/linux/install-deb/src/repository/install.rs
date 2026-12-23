@@ -373,6 +373,10 @@ pub(crate) fn update(
     };
     let candidate = || {
         if local {
+            // Preferences can change while the archive and dependencies transfer.
+            if !offline_candidate(cache, &url, &offered)? {
+                return Err(Failure::Changed);
+            }
             Ok(())
         } else {
             check_candidate(&cache.join("lists"), &url, &offered.version)
@@ -409,7 +413,7 @@ pub(crate) fn update(
     if !github {
         progress("downloading");
         let fetched = run_apt(command("--download-only"), Some(uri.trim_matches('\'')));
-        if fetched == Err(Failure::Network) {
+        if matches!(fetched, Err(Failure::Network | Failure::Missing)) {
             unchanged()?;
             lock.write_all_at(binding.as_bytes(), 0)?;
         }

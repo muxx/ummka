@@ -666,6 +666,11 @@ fn offline_policy(cache: &Path, url: &str, offer: &Offer) -> Result<bool, Failur
     fs::remove_dir_all(&lists)?;
     fs::create_dir(&lists)?;
     link_system(&lists, &policy_lists(&lists)?, None)?;
+    offline_candidate(cache, url, offer)
+}
+
+fn offline_candidate(cache: &Path, url: &str, offer: &Offer) -> Result<bool, Failure> {
+    let lists = cache.join("lists");
     let query =
         |action| output(private_cache("/usr/bin/apt-cache", &lists).args([action, "ummka:amd64"]));
     let sources = query("madison")?;
@@ -683,20 +688,29 @@ fn offline_policy(cache: &Path, url: &str, offer: &Offer) -> Result<bool, Failur
         }
         return Ok(false);
     }
+    let current = installed()?;
+    let next = Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?;
+    // A pin can hide an intermediate release from Candidate, but not madison.
+    // Validate it even when the installed version wins or no candidate remains.
+    for line in sources.lines() {
+        let version = line.split('|').nth(1).ok_or(Failure::Conflict)?.trim();
+        if let Ok(v) = Version::parse(version)
+            && current < v
+            && v < next
+        {
+            check_candidate(&lists, url, version)?;
+        }
+    }
     let policy = query("policy")?;
     let candidate = policy
         .lines()
         .find_map(|line| line.trim().strip_prefix("Candidate: "))
         .ok_or(Failure::Conflict)?;
-    let current = installed()?;
     if candidate != "(none)" && candidate != current.to_string() {
         let version = Version::parse(candidate).map_err(|_| Failure::Conflict)?;
-        if version <= current
-            || version >= Version::parse(&offer.version).map_err(|_| Failure::InvalidPackage)?
-        {
+        if version <= current || version >= next {
             return Err(Failure::Conflict);
         }
-        check_candidate(&lists, url, candidate)?;
     }
     Ok(true)
 }
@@ -793,7 +807,7 @@ mod tests {
                 sha256: std::env::var("UMMKA_APT_DIGEST").unwrap(),
             })),
             "current" => Ok(None),
-            "conflict" => Err(Failure::Conflict),
+            "conflict" | "github-pinned" => Err(Failure::Conflict),
             "held" => Err(Failure::Held),
             "unconfigured" => Err(Failure::Unconfigured),
             "invalid" => Err(Failure::InvalidPackage),
@@ -803,6 +817,6 @@ mod tests {
             "network" => Err(Failure::IndexUnavailable),
             _ => panic!("unknown APT probe"),
         };
-        assert_eq!(check(mode == "github"), expected);
+        assert_eq!(check(mode.starts_with("github")), expected);
     }
 }

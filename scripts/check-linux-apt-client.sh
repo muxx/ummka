@@ -620,13 +620,15 @@ UMMKA_APT_PROBE=github-no-failure probe
 UMMKA_APT_PROBE=archive-unavailable probe
 UMMKA_APT_PROBE=github-wrong-key probe
 test "$(cat /usr/share/ummka/version)" = 1.0.9
-UMMKA_APT_PROBE=archive-unavailable probe
+rm /tmp/archive-error
+mv "$archive" /tmp/missing-package
+UMMKA_APT_PROBE=archive-missing probe
 UMMKA_APT_PROBE=github-install probe
+mv /tmp/missing-package "$archive"
 test "$(cat /usr/share/ummka/version)" = 1.0.10
 test "$(cat /usr/share/ummka-apt-dep/version)" = 1.0.0
 test "$(grep -c "^$asset$" /tmp/requests)" = 3
 grep -q "^$asset uid=$(id -u _apt)$" /tmp/requests
-rm /tmp/archive-error
 touch /tmp/index-error
 for lists in cached absent; do
     dpkg --purge ummka ummka-apt-dep >/dev/null
@@ -653,13 +655,24 @@ cp -r /fixtures/first/apt/. apt/
 update
 touch /tmp/index-error
 check github
-printf 'Package: ummka:amd64\nPin: version 1.0.9\nPin-Priority: 1001\n' >/etc/apt/preferences.d/00-admin.pref
+admin=/etc/apt/preferences.d/00-admin.pref
+for priority in 1001 -1; do
+    printf 'Package: ummka:amd64\nPin: version 1.0.9\nPin-Priority: %s\n' "$priority" >"$admin"
+    check github-pinned
+    UMMKA_APT_PROBE=github-pinned probe
+done
+printf 'Package: ummka:amd64\nPin: version 1.0.8\nPin-Priority: 1001\n' >"$admin"
+test "$(candidate ummka)" = 1.0.8
+check github-pinned
 UMMKA_APT_PROBE=github-pinned probe
-rm /etc/apt/preferences.d/00-admin.pref
+rm "$admin"
 test "$(grep -c "^$asset$" /tmp/requests)" = 5
+UMMKA_APT_PROBE=github-late-pin probe
+test "$(cat /usr/share/ummka/version)" = 1.0.8
+rm "$admin"
 UMMKA_APT_PROBE=github-install probe
 test "$(cat /usr/share/ummka/version)" = 1.0.10
-test "$(grep -c "^$asset$" /tmp/requests)" = 6
+test "$(grep -c "^$asset$" /tmp/requests)" = 7
 cp -r /fixtures/second/apt/. apt/
 rm /tmp/index-error
 dpkg --purge ummka ummka-apt-dep >/dev/null
@@ -770,6 +783,7 @@ dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
 dep=ummka-apt-dep-1.0.0.deb
 mv "distro/$dep" /tmp/
 UMMKA_APT_PROBE=dep-404 probe
+UMMKA_APT_PROBE=github-no-failure probe
 mv "/tmp/$dep" distro/
 test "$(cat /usr/share/ummka/version)" = 1.0.9
 

@@ -345,6 +345,13 @@ fn inside_offline_container() {
     }
     let run = || {
         update(request.as_bytes(), key.trim(), |stage| {
+            if mode == "github-late-pin" && stage == "staging" {
+                fs::write(
+                    "/etc/apt/preferences.d/00-admin.pref",
+                    "Package: ummka:amd64\nPin: version 1.0.9\nPin-Priority: 1001\n",
+                )
+                .unwrap();
+            }
             if matches!(
                 (stage, mode.as_str()),
                 ("policy", "external-policy")
@@ -408,7 +415,8 @@ fn inside_offline_container() {
         "github-wrong-key" | "github-corrupt" | "github-invalid" => Err(Failure::InvalidSignature),
         "github-held" => Err(Failure::Held),
         "github-changed" | "github-no-failure" => Err(Failure::Changed),
-        "github-pinned" => Err(Failure::Conflict),
+        "archive-missing" => Err(Failure::Missing),
+        "github-pinned" | "github-late-pin" => Err(Failure::Conflict),
         "github-install" => Ok(()),
         "pending" | "late-pending" => Err(Failure::Interrupted),
         "wrong-key" | "invalid-index" => Err(Failure::InvalidSignature),
