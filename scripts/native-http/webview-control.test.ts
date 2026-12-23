@@ -6,6 +6,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startFixture } from "./fixture.ts";
+import { verifySignedWebviewReceipts } from "./webview.ts";
+
+test("background team receipts can outnumber foreground preference receipts", () => {
+  const teams = "browser-entry-users/me/teams";
+  const memberships = "browser-entry-users/me/teams/members";
+  const preferences = "browser-entry-users/me/preferences";
+  const foreground = [teams, memberships, preferences, preferences];
+  const background = [teams, memberships, teams, memberships];
+
+  verifySignedWebviewReceipts(
+    [...foreground, ...background],
+    [...foreground],
+    "android",
+  );
+  assert.throws(
+    () =>
+      verifySignedWebviewReceipts(
+        [teams, memberships, preferences, ...background],
+        [...foreground],
+        "android",
+      ),
+    /Missing required signed request: browser-entry-users\/me\/preferences/u,
+  );
+});
 
 function ping(agent: https.Agent, port: number, path: string) {
   return new Promise<{ connection?: string; socket: Socket }>(
