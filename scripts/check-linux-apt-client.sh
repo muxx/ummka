@@ -644,6 +644,10 @@ for lists in cached absent; do
     mv /tmp/key.orig "$key_file"
     mv github/latest /tmp/latest
     check github-missing
+    echo '{"draft":false,"prerelease":false,"tag_name":"v1.0.10","assets":[]}' >github/latest
+    check github-missing
+    sed 's/sha256:[a-f0-9]*/sha256:abc/' /tmp/latest >github/latest
+    check github-missing
     mv /tmp/latest github/latest
     check github
     cp github/latest /tmp/latest

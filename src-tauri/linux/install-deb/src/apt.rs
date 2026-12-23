@@ -1169,6 +1169,35 @@ mod tests {
     }
 
     #[test]
+    fn a_corrected_release_can_be_checked_during_the_same_outage() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            select(&mut client, files);
+            let offline = || Err("deb-index-unavailable");
+            assert_eq!(
+                client.check_with(files, offline),
+                Err("deb-index-unavailable")
+            );
+            assert_eq!(
+                client.query_with(true, files, || Err("deb-manifest")),
+                Err("deb-manifest")
+            );
+            assert_eq!(
+                client.query_with(true, files, || panic!()),
+                Err("deb-changed")
+            );
+            assert_eq!(
+                client.check_with(files, offline),
+                Err("deb-index-unavailable")
+            );
+            assert!(matches!(
+                client.query_with(true, files, || Ok(Some(offer()))),
+                Ok(Check::Apt(Some(_)))
+            ));
+        });
+    }
+
+    #[test]
     fn github_metadata_cannot_pin_the_digest_after_apt_recovers() {
         with_setup(|files| {
             let mut client = Client::default();

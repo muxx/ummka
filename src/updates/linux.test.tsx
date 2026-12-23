@@ -1632,3 +1632,44 @@ test.each([
     expect(calls("install_app_update")).toHaveLength(0);
   },
 );
+
+test.each([true, false])(
+  "GitHub authorization and transfer keep the focused action (settings=%s)",
+  async (settings) => {
+    let finish!: () => void;
+    let installed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "check_app_update") {
+        if (!args) throw "deb-index-unavailable";
+        return aptOffer;
+      }
+      if (cmd === "installed_app_update" && installed) return version;
+      if (cmd === "install_app_update")
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      return null;
+    });
+    render(updateSurfaces("en", settings));
+    await click("Check GitHub");
+    const button = await screen.findByRole("button", {
+      name: "Update from GitHub",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByText("Confirm the update in the system dialog");
+    expect(document.activeElement).toBe(button);
+    const { progress } = (calls("install_app_update")[0]?.[1] ?? {}) as {
+      progress: { onmessage: (s: string) => void };
+    };
+    act(() => progress.onmessage("downloading"));
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(calls("install_app_update")).toHaveLength(1);
+    installed = true;
+    await act(async () => finish());
+    await screen.findByText("Restart");
+    expect(button.isConnected).toBe(false);
+  },
+);

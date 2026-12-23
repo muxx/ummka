@@ -139,6 +139,7 @@ type Phase =
   | "installed"
   | "cancelled"
   | "opening"
+  | "githubOpening"
   | "applying"
   | "files"
   | "editing"
@@ -1001,7 +1002,7 @@ function UpdateProvider({
     if (linux && !restartVersion) {
       revision.current++;
       setStage(undefined);
-      setPhase("opening");
+      setPhase(githubInstall ? "githubOpening" : "opening");
       let changed = false;
       try {
         await installLinux(versionOffered, deb, githubInstall);
@@ -1163,6 +1164,7 @@ function UpdateProvider({
         };
       case "cancelled":
         return { text: w.cancelled, action: w.update, run: install };
+      case "githubOpening":
       case "opening":
       case "ready":
         if (apt) {
@@ -1226,7 +1228,7 @@ function UpdateProvider({
   // Pending work and retries belong to the same command, even when its label changes.
   function command() {
     if (restartVersion) return "restart";
-    if (githubInstall) return "githubInstall";
+    if (githubInstall || phase === "githubOpening") return "githubInstall";
     if (phase === "deb-index-unavailable") return "githubCheck";
     if (confirming) return "confirm";
     if (!deb) return "check";
@@ -1273,7 +1275,10 @@ function UpdateProvider({
           waitingForLock ||
           installing ||
           (debMode &&
-            (refreshing || phase === "downloading" || phase === "opening")),
+            (refreshing ||
+              phase === "downloading" ||
+              phase === "opening" ||
+              phase === "githubOpening")),
         appImageInstalled,
         refreshing,
         foreground: cardSource === "card" && !debMode,
