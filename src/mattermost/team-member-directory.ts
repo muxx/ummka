@@ -7,7 +7,7 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
-import { channelProfile } from "./channel-profiles.ts";
+import { channelProfile, isDeactivated } from "./channel-profiles.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 const pageSize = 100;
@@ -117,7 +117,9 @@ export async function readTeamMemberDirectory(
     return {
       members: ordered.flatMap((entry) => {
         const role = roles.get(entry.profile.id);
-        return role && !entry.profile.deleteAt ? [{ ...entry, role }] : [];
+        return role && !isDeactivated(entry.profile)
+          ? [{ ...entry, role }]
+          : [];
       }),
       nextPage,
     };

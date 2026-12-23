@@ -53,6 +53,14 @@ export function profilePictureVersion(user: User) {
   return timeField(user.lastPictureUpdate, Number.MIN_SAFE_INTEGER);
 }
 
+export function profileDeletionTime(user: User) {
+  return timeField(user.deleteAt);
+}
+
+export function isDeactivated(profile: { deleteAt?: number | null }) {
+  return (profile.deleteAt ?? 0) > 0;
+}
+
 export function channelProfile(user: User) {
   const names = profileNames(user);
   if (user.isBot !== undefined && typeof user.isBot !== "boolean")
@@ -68,7 +76,7 @@ export function channelProfile(user: User) {
     ...names,
     position: textField(user.position),
     updateAt: timeField(user.updateAt),
-    deleteAt: timeField(user.deleteAt),
+    deleteAt: profileDeletionTime(user),
     lastPictureUpdate: profilePictureVersion(user),
     isBot,
     ...(botDescription && { botDescription }),
@@ -154,7 +162,8 @@ export function hasDeactivatedPartner(
 ) {
   if (channel.kind !== "D") return false;
   const peer = directPartnerId(channel.name, userId);
-  return Boolean(peer && profiles.get(peer)?.deleteAt);
+  const profile = peer && profiles.get(peer);
+  return Boolean(profile && isDeactivated(profile));
 }
 
 export function indexChannelProfiles(

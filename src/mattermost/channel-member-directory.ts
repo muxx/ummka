@@ -6,7 +6,7 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
-import { channelProfile } from "./channel-profiles.ts";
+import { channelProfile, isDeactivated } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 
 const pageSize = 100;
@@ -82,9 +82,9 @@ async function readChannelProfiles(
       ? query.page + 1
       : null;
   return {
-    profiles: candidate
-      ? profiles.filter(({ deleteAt }) => deleteAt === 0)
-      : profiles,
+    profiles: profiles.filter((profile) =>
+      candidate ? profile.deleteAt === 0 : !isDeactivated(profile),
+    ),
     ids,
     remoteIds: new Set(
       rows.filter((user) => user.remoteId).map((user) => user.id),

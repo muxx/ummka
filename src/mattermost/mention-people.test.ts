@@ -781,3 +781,14 @@ test("a fresh autocomplete result rechecks status visibility after a refusal", a
     await account.close();
   }
 });
+
+test("keeps a deactivated author available to history search", async () => {
+  fixture(() => ({
+    body: { users: [{ id: inside, username: "former", delete_at: 7 }] },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  expect(await account.readSearchAuthors(team, "for")).toMatchObject([
+    { id: inside, deleteAt: 7 },
+  ]);
+  await account.close();
+});

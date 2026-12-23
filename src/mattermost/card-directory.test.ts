@@ -114,11 +114,11 @@ test("channel picks distinguish matching labels, retain server order and use the
     ),
   );
 });
-test("rejects invalid addresses, duplicate IDs, inactive people and other teams", async () => {
+test("rejects invalid addresses, duplicate IDs, missing activity and other teams", async () => {
   const { read, fetchApi } = directory(
     [{ ...user("a"), id: "" }],
     [user("a"), user("a")],
-    [{ ...user("a"), delete_at: 4 }],
+    [{ ...user("a"), delete_at: undefined }],
     [{ ...room("p"), team_id: "x".repeat(26) }],
     [{ ...room("p"), id: "" }],
   );
@@ -148,3 +148,25 @@ test.each([people, channels])(
     await expect(read(query)).resolves.toEqual([]);
   },
 );
+
+test("reaches the next card page after a hidden page and skips inactive search matches", async () => {
+  const inactive = Array.from({ length: 100 }, (_, i) => ({
+    ...user("b"),
+    id: String(i).padStart(26, "b"),
+    delete_at: 4,
+  }));
+  const { read, fetchApi } = directory(
+    inactive,
+    [user("a")],
+    [inactive[0], user("a")],
+    [inactive[0]],
+  );
+  expect(await read(people)).toMatchObject([{ username: "a" }]);
+  expect(
+    new URL(String(fetchApi.mock.calls[1][0])).searchParams.get("page"),
+  ).toBe("1");
+  expect(await read({ ...people, term: "a" })).toMatchObject([
+    { username: "a" },
+  ]);
+  expect(await read({ ...people, term: "b" })).toEqual([]);
+});

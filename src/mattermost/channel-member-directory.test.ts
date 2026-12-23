@@ -238,3 +238,18 @@ test("rejects a stale team ID before browsing or searching candidates", async ()
     `/api-base/api/v4/channels/${channel}`,
   ]);
 });
+
+test.each([
+  { kind: "page", page: 0 },
+  { kind: "search", term: "person" },
+] as const)("omits deactivated channel members for $kind", async (query) => {
+  const { api } = config(
+    [{ ...profile(1), delete_at: 13 }, profile(2)],
+    [membership(1), membership(2)],
+  );
+  expect(
+    (await readChannelMemberDirectory(api, channel, query)).members.map(
+      (m) => m.profile.id,
+    ),
+  ).toEqual([id(2)]);
+});

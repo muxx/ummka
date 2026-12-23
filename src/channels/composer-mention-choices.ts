@@ -1,5 +1,6 @@
 import { marked as markdown, type Token } from "marked";
 import type { EntryLanguage } from "../entry/language.ts";
+import { isDeactivated } from "../mattermost/channel-profiles.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { mentionableText } from "../mattermost/post-mentions.ts";
@@ -284,7 +285,8 @@ export function composerMentionChoices({
 }): MentionChoice[] {
   const profileTerm = withoutAccents(term);
   const keep = (person: MentionPerson) =>
-    serverMatchedPeople || personMatches(person, profileTerm);
+    !isDeactivated(person) &&
+    (serverMatchedPeople || personMatches(person, profileTerm));
   const person =
     (section: "members" | "outside") =>
     (row: MentionPerson): MentionChoice => ({

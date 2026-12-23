@@ -18,6 +18,7 @@ import {
   addGroupUsernames,
   directPartnerId,
   indexChannelProfiles,
+  isDeactivated,
 } from "../mattermost/channel-profiles.ts";
 import { parseChannelsLink } from "../mattermost/channels-link.ts";
 import {
@@ -55,6 +56,7 @@ const copy = {
     recent: "Recent",
     matches: "Channels and direct messages",
     empty: "No conversations found",
+    deactivated: "Deactivated",
     archived: "Archived",
     unread: "Unread messages",
     keyboard: "↑ ↓ choose · Enter open · Esc close · paste a message link",
@@ -78,6 +80,7 @@ const copy = {
     recent: "Недавние",
     matches: "Каналы и личные сообщения",
     empty: "Беседа не найдена",
+    deactivated: "Деактивирован",
     archived: "В архиве",
     unread: "Есть непрочитанные",
     keyboard:
@@ -405,11 +408,14 @@ function QuickSwitchDialog({
           )}
           {rows.map((row) => {
             const range = conversationTitleMatch(row.title, query);
-            const detail = row.archived
-              ? text.archived
-              : row.unread
-                ? text.unread
-                : "";
+            const detail =
+              row.profile && isDeactivated(row.profile)
+                ? text.deactivated
+                : row.archived
+                  ? text.archived
+                  : row.unread
+                    ? text.unread
+                    : "";
             const category = categoryTitles.get(row.id);
             const description = `${list}-${row.id}`;
             const person =

@@ -92,7 +92,12 @@ export async function readConversationRecipients(
   const { dmRecipientScope, sharedChannelDMs } = (await readPolicy()) ?? {};
   signal?.throwIfAborted();
   const team = dmRecipientScope === "any" ? undefined : teamId;
-  const { headers, rows, profiles, nextPage } = await readActiveProfiles(
+  const {
+    headers,
+    remoteIds: remote,
+    profiles,
+    nextPage,
+  } = await readActiveProfiles(
     config,
     team,
     page === null ? { term } : { page },
@@ -100,7 +105,7 @@ export async function readConversationRecipients(
   );
   const remoteIds = new Set(
     profiles
-      .filter((profile, index) => profile.id !== userId && rows[index].remoteId)
+      .filter((profile) => profile.id !== userId && remote.has(profile.id))
       .map((profile) => profile.id),
   );
   if (

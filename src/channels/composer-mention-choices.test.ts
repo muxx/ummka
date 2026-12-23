@@ -216,3 +216,23 @@ test.each([
   const at = text.indexOf("dev") + 3;
   expect(composerChannelTerm(text, at)).toBeNull();
 });
+
+test.each([true, false])(
+  "omits deactivated people inside and outside, including invites (%s)",
+  (serverMatchedPeople) => {
+    const people = {
+      users: [{ ...alice, deleteAt: 22 }, bob],
+      outOfChannel: [{ ...person("d", "dan"), deleteAt: 2 }],
+    };
+    expect(
+      composerMentionChoices({
+        people,
+        serverMatchedPeople,
+        term: "",
+        language: "en",
+        channelMentions: false,
+        edited: false,
+      }).map((c) => c.handle),
+    ).toEqual(["bob"]);
+  },
+);
