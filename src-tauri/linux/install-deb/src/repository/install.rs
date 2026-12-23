@@ -17,7 +17,7 @@ fn require_clean_dpkg() -> Result<(), Failure> {
 
 fn lock_archives() -> Result<File, Failure> {
     use rustix::fs::{FlockOperation, OFlags, fcntl_lock};
-    let dir = ummka_install_deb::apt::archives_dir()?;
+    let dir = ummka_install_deb::apt::lock_paths()?.archives;
     // A minimal Debian system can have an empty /var/cache/apt.
     fs::create_dir_all(&dir)?;
     let file = File::options()

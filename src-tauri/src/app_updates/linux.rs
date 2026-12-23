@@ -221,12 +221,19 @@ fn locks_busy(paths: &[&Path]) -> Option<bool> {
 #[tauri::command]
 pub async fn deb_installer_busy() -> Option<bool> {
     tauri::async_runtime::spawn_blocking(|| {
-        let archives = ummka_install_deb::apt::archives_dir().ok()?;
+        let paths = ummka_install_deb::apt::lock_paths().ok()?;
+        if !same_file::is_same_file(&paths.status, "/var/lib/dpkg/status").ok()? {
+            return None;
+        }
+        // APT places its locks next to the configured path, even for a status symlink.
+        let dpkg = paths.status.parent()?;
         locks_busy(&[
             Path::new("/run/ummka-apt.lock"),
             Path::new("/var/lib/dpkg/lock-frontend"),
             Path::new("/var/lib/dpkg/lock"),
-            &archives.join("lock"),
+            &dpkg.join("lock-frontend"),
+            &dpkg.join("lock"),
+            &paths.archives.join("lock"),
             Path::new("/var/lib/apt/lists/lock"),
         ])
     })

@@ -1113,7 +1113,7 @@ test.each([
   ["deb-invalid", "подпись"],
   ["deb-identity", "Источник или версия"],
   ["deb-unknown", "подтвердить установку"],
-  ["deb-conflict", "удалить пакеты"],
+  ["deb-conflict", "возможные конфликты"],
   ["deb-interrupted", "Предыдущая установка"],
   ["deb-dependencies", "системных пакетов"],
   ["deb-missing", "Пакет не найден"],
@@ -1277,5 +1277,21 @@ test.each(["en", "ru"] as const)(
     expect(guide?.textContent).toMatch(
       /sudo apt update.*apt-cache policy ummka.*sudo apt install --only-upgrade --no-remove --no-install-recommends ummka:amd64/s,
     );
+  },
+);
+
+test.each(["ru", "en"] as const)(
+  "a policy conflict while checking does not imply package removal in %s",
+  async (language) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") throw "deb-conflict";
+      return null;
+    });
+    render(updateSurfaces(language, language === "en"));
+    await screen.findByText(
+      language === "ru" ? /настройки APT/ : /APT configuration/,
+    );
+    expect(screen.queryByText(/удалить пакеты|would remove/)).toBeNull();
+    expect(calls("install_app_update")).toHaveLength(0);
   },
 );

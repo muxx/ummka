@@ -55,8 +55,8 @@ export const debMessages = {
     en: "A previous installation was interrupted. Finish configuring packages.",
   },
   "deb-conflict": {
-    ru: "Для обновления потребуется удалить пакеты или понизить их версии.",
-    en: "This update would remove or downgrade packages.",
+    ru: "Обновление остановлено. Проверьте настройки APT и возможные конфликты пакетов.",
+    en: "Update stopped. Check the APT configuration and possible package conflicts.",
   },
   "deb-wait": {
     ru: "Менеджер пакетов занят. Повторите попытку позже.",
@@ -215,6 +215,11 @@ export function InstallationGuide({
                   {ru
                     ? "Если пакет не найден, обновите списки пакетов командой sudo apt update и повторите попытку. При ошибке подписи остановитесь и проверьте источник и ключ."
                     : "If the package is missing, run sudo apt update and retry. Stop on a signature error and check the source and key."}
+                </p>
+                <p>
+                  {ru
+                    ? "При конфликте попросите администратора проверить настройки источников и базы пакетов. Не подтверждайте удаление пакетов или понижение их версий."
+                    : "For a conflict, ask an administrator to check the sources and package database settings. Do not approve package removals or downgrades."}
                 </p>
                 <p>
                   {ru
