@@ -10,6 +10,7 @@ import {
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   type AccountThreadReads,
+  hasEndMention,
   sameUnreadBoundary,
   type ThreadMarkPost,
   type ThreadReadReply,
@@ -18,7 +19,10 @@ import {
 } from "../mattermost/thread-read-coordination.ts";
 import { retryDelay } from "./read-state-checks.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
-import type { ThreadOpeningMark as Mark } from "./thread-inbox.ts";
+import {
+  type ThreadOpeningMark as Mark,
+  threadReadAction,
+} from "./thread-inbox.ts";
 import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
 import {
   mayKeepCache,
@@ -31,9 +35,30 @@ type Following = ReturnType<typeof openThreadFollowControl>;
 type Attempt = NonNullable<ReturnType<ThreadReadVisit["getUncertainty"]>>;
 type VisibleWindow = ThreadReadWindow & { atEnd: boolean };
 
-function sameReadPosition(a: Mark, b: Mark) {
+type Membership = NonNullable<ReturnType<ThreadInboxModel["latestMembership"]>>;
+
+// A late list refresh can describe a reply newer than the one known
+// when the pane reopened. Keep the opening boundary for navigation.
+function pendingThreadEnd(opening: Mark, current: Membership) {
+  if (hasEndMention(current))
+    return { at: current.lastViewedAt, kind: "mention" } as const;
+  // A changed timestamp can be a manual unread on another device, even
+  // when the newly marked reply is later than the old end.
+  if (opening.unreadReplies || current.lastViewedAt !== opening.lastViewedAt)
+    return;
+  if (
+    current.unreadReplies &&
+    current.lastReplyAt !== undefined &&
+    current.lastReplyAt > (opening.lastReplyAt ?? opening.lastViewedAt)
+  )
+    return { at: current.lastReplyAt, kind: "reply" } as const;
+}
+
+function sameReadPosition(a: Membership, b: Membership) {
   return (
-    a.lastViewedAt === b.lastViewedAt && a.unreadReplies === b.unreadReplies
+    a.lastViewedAt === b.lastViewedAt &&
+    a.unreadReplies === b.unreadReplies &&
+    hasEndMention(a) === hasEndMention(b)
   );
 }
 
@@ -57,8 +82,12 @@ function earlierUnread(mark: Mark | undefined, window: ThreadReadWindow) {
   };
 }
 
-function coversUnread(attempt: Attempt, mark: Mark, window: ThreadReadWindow) {
-  const prefix = attempt.recovery?.earlierUnread;
+export function coversUnread(
+  mark: Mark,
+  window: ThreadReadWindow,
+  attempt?: Attempt,
+) {
+  const prefix = attempt?.recovery?.earlierUnread;
   const verified = window.rows.filter(
     (row) =>
       row.createAt > mark.lastViewedAt &&
@@ -72,7 +101,7 @@ function coversUnread(attempt: Attempt, mark: Mark, window: ThreadReadWindow) {
 
 function canRepeatView(
   attempt: Attempt,
-  mark: Mark | undefined,
+  mark: Membership | undefined,
   window: VisibleWindow,
 ) {
   return Boolean(
@@ -81,8 +110,10 @@ function canRepeatView(
       attempt.recovery?.through &&
       window.atEnd &&
       window.through >= attempt.recovery?.through &&
-      window.through > mark.lastViewedAt &&
-      coversUnread(attempt, mark, window),
+      (attempt.recovery.endMention
+        ? window.readAt === undefined && window.through === mark.lastViewedAt
+        : window.through > mark.lastViewedAt) &&
+      coversUnread(mark, window, attempt),
   );
 }
 
@@ -257,13 +288,34 @@ export function useThreadPaneRead(
     signal: AbortSignal,
     readWindow: () => VisibleWindow,
     reply?: ThreadReadReply,
-    recovery?: Attempt,
+    {
+      recovery,
+      isEndVisible,
+    }: { recovery?: Attempt; isEndVisible?: () => boolean } = {},
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
     let atEnd: boolean | undefined;
     let previewMembership: ReturnType<typeof inbox.currentMembership>;
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
+    const confirmingEnd =
+      isEndVisible && pendingEnd && reply?.createAt === pendingEnd.at
+        ? pendingEnd
+        : undefined;
+    let expired = false;
+    const stillCurrent = () => {
+      const current = inbox.currentMembership(rootId);
+      expired = !current;
+      const next = mark && current && pendingThreadEnd(mark, current);
+      return Boolean(
+        next &&
+          next.at === confirmingEnd?.at &&
+          next.kind === confirmingEnd.kind &&
+          current &&
+          coversUnread(current, readWindow()) &&
+          isEndVisible?.(),
+      );
+    };
     const prepareWindow = () => {
       const window = readWindow();
       const next =
@@ -304,6 +356,15 @@ export function useThreadPaneRead(
         : {
             ...window,
             previousViewedAt,
+            ...(confirmingEnd &&
+              window.readAt === undefined && {
+                // A count cannot locate the mention. Only step past the
+                // reply after the server confirms a mention at that time.
+                readAt:
+                  confirmingEnd.at + (confirmingEnd.kind === "mention" ? 1 : 0),
+                endMention: confirmingEnd.kind === "mention",
+                stillCurrent,
+              }),
             earlierUnread: earlierUnread(membership, window),
           };
     };
@@ -323,8 +384,15 @@ export function useThreadPaneRead(
         if (recovery && membership && !sameReadPosition(membership, observed))
           membership = undefined;
       }
-      if (recovery && !sameUnreadBoundary(recovery, membership))
-        return membership;
+      if (confirmingEnd && !stillCurrent())
+        throw new DOMException("Thread end superseded", "AbortError");
+      if (recovery) {
+        if (!sameUnreadBoundary(recovery, membership)) return membership;
+        // An unchanged end mention has zero unread replies. Only the
+        // recovery window can authorize a retry. Losing visibility must
+        // leave it pending, not confirm the unchanged membership.
+        if (recovery.recovery?.endMention) return;
+      }
       const window = readWindow();
       if (
         window.readAt !== undefined &&
@@ -339,20 +407,38 @@ export function useThreadPaneRead(
         membership.lastViewedAt >= visibleThrough
       )
         return membership;
+      // Only a verified, unbounded end can move beyond a mention.
+      const endMention =
+        hasEndMention(membership) &&
+        window.atEnd &&
+        window.readAt === undefined &&
+        confirmingEnd?.kind === "mention" &&
+        membership.lastReplyAt === window.through;
       if (
+        !endMention &&
         !membership.unreadReplies &&
         (!reply || reply.createAt <= membership.lastViewedAt)
       )
         return membership;
     };
     try {
-      const outcome = await visit.auto(
-        signal,
-        reply,
-        prepareWindow,
-        checkBeforeRead,
-        recovery,
-      );
+      const attempt = () =>
+        visit.auto(signal, reply, prepareWindow, checkBeforeRead, recovery);
+      let outcome = await attempt();
+      // A newer team total can expire the row during native preparation.
+      // Recheck the membership only for that unsent receipt. A refresh
+      // after a refusal must never trigger another write.
+      while (
+        expired &&
+        outcome.kind === "not-sent" &&
+        outcome.reason === "cancelled" &&
+        !signal.aborted &&
+        visit.isCurrent() &&
+        isEndVisible?.()
+      ) {
+        expired = false;
+        outcome = await attempt();
+      }
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         if (finishPreview) finishPreview(outcome.mark, through);
         else
@@ -372,6 +458,13 @@ export function useThreadPaneRead(
       } else if ("error" in outcome && outcome.error !== undefined)
         throw outcome.error;
     } catch (error) {
+      if (
+        confirmingEnd &&
+        !stillCurrent() &&
+        error instanceof DOMException &&
+        error.name === "AbortError"
+      )
+        return;
       if (visit.isCurrent()) {
         handleError(error, visit);
         if (reply && !inbox.isRootUnavailable(rootId))
@@ -460,7 +553,12 @@ export function useThreadPaneRead(
           inbox.observeMissingMembership(rootId);
           return;
         }
-        const mark = accept(answer, true);
+        // An unchanged mention is still pending. Reconciling it as a
+        // completed read starts a totals request that can invalidate the
+        // queued membership check before the retry is prepared.
+        const pendingMention =
+          attempt?.recovery?.endMention && sameUnreadBoundary(attempt, answer);
+        const mark = accept(answer, !pendingMention);
         if (!mark) return;
         if (
           manual?.status === "unknown" &&
@@ -485,17 +583,19 @@ export function useThreadPaneRead(
         if (
           attempt.recovery?.through &&
           window.atEnd &&
-          !coversUnread(attempt, mark, window)
+          !coversUnread(mark, window, attempt)
         ) {
           await verifyEnd();
           // Let the refreshed replies render before checking the viewport again.
           return (
-            !signal.aborted && coversUnread(attempt, mark, visibleWindow())
+            !signal.aborted && coversUnread(mark, visibleWindow(), attempt)
           );
         }
         if (canRepeatView(attempt, mark, window)) {
           preparingRetry = true;
-          await confirmView(signal, visibleWindow, undefined, attempt);
+          await confirmView(signal, visibleWindow, undefined, {
+            recovery: attempt,
+          });
         }
       }
     } catch (error) {
@@ -511,7 +611,7 @@ export function useThreadPaneRead(
           visit.getUncertainty() === attempt &&
           (!latest ||
             !sameUnreadBoundary(attempt, latest) ||
-            !coversUnread(attempt, latest, visibleWindow()));
+            !coversUnread(latest, visibleWindow(), attempt));
         if (superseded || temporaryHistoryFailure(error)) {
           if (attempt?.recovery)
             attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
@@ -536,12 +636,14 @@ export function useThreadPaneRead(
     () => inbox?.latestMembership(rootId),
   );
   const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
-  const action = known
-    ? known.unreadReplies > 0
-      ? ("read" as const)
-      : ("unread" as const)
+  const pendingEnd =
+    mark && membership && !manual && (!commandMark || hasEndMention(membership))
+      ? pendingThreadEnd(mark, membership)
+      : undefined;
+  const action: "read" | "unread" | undefined = known
+    ? threadReadAction(known.unreadReplies, membership?.unreadMentions)
     : missing || observation === "missing"
-      ? ("unread" as const)
+      ? "unread"
       : undefined;
   return {
     visit,
@@ -564,6 +666,7 @@ export function useThreadPaneRead(
         !denied,
     ),
     openingMark: mark ?? undefined,
+    pendingEnd: pendingEnd && membership && { ...pendingEnd, membership },
     readThrough: mark?.lastViewedAt,
     lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:

@@ -27,6 +27,8 @@ export type ThreadReadWindow = {
   readAt?: number;
   nextReplyAt?: number;
   previousViewedAt?: number;
+  endMention?: boolean;
+  stillCurrent?: () => boolean;
   hasEarlier?: boolean;
   earlierUnread?: { before: number; count: number };
 };
@@ -37,6 +39,7 @@ type Unknown = Readonly<{
   post?: ThreadMarkPost;
   previousViewedAt?: number;
   recovery?: {
+    endMention?: boolean;
     through?: number;
     readAt?: number;
     nextReplyAt?: number;
@@ -45,7 +48,7 @@ type Unknown = Readonly<{
   };
 }>;
 type Manual =
-  | { kind: "read" }
+  | { kind: "read"; readAt?: () => number | undefined }
   | {
       kind: "unread";
       lastPost: (signal: AbortSignal) => Promise<ThreadMarkPost | null>;
@@ -91,13 +94,22 @@ type Root = {
 };
 const cancelled = Symbol("Thread read operation cancelled");
 
-// Deleting the last unread reply can clear the count without moving the timestamp.
-export function sameUnreadBoundary(
-  attempt: Unknown,
-  mark: Pick<ReadState, "unreadReplies" | "lastViewedAt">,
-) {
+// A thread read at the last reply timestamp can leave just its mention.
+export function hasEndMention(mark: ReadState) {
   return (
-    mark.unreadReplies > 0 && mark.lastViewedAt === attempt.previousViewedAt
+    mark.unreadReplies === 0 &&
+    mark.unreadMentions > 0 &&
+    mark.lastViewedAt === mark.lastReplyAt
+  );
+}
+
+// Deleting the last unread reply can clear the count without moving the timestamp.
+export function sameUnreadBoundary(attempt: Unknown, mark: ReadState) {
+  return (
+    mark.lastViewedAt === attempt.previousViewedAt &&
+    (attempt.recovery?.endMention
+      ? hasEndMention(mark)
+      : mark.unreadReplies > 0)
   );
 }
 
@@ -302,6 +314,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               once: true,
             });
             observer?.addEventListener("abort", stopObserving, { once: true });
+            let manualAt: number | undefined;
             const onSend = () => {
               // Native preparation is asynchronous. Recheck the live viewport
               // and membership before committing to the prepared timestamp.
@@ -317,6 +330,16 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   "Thread recovery superseded",
                   "AbortError",
                 );
+              if (
+                (dispatchedWindow?.stillCurrent &&
+                  !dispatchedWindow.stillCurrent()) ||
+                (command.kind === "read" &&
+                  command.readAt &&
+                  command.readAt() !== manualAt)
+              ) {
+                operation.cancel();
+                signal.throwIfAborted();
+              }
               // Spend the single retry only when native preparation succeeded.
               if (command.kind === "auto" && command.retryOf?.recovery)
                 command.retryOf.recovery.through = undefined;
@@ -372,7 +395,16 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                           )
                         : undefined;
                     }
-                  : undefined,
+                  : command.kind === "read" && command.readAt
+                    ? () => {
+                        manualAt = command.readAt?.();
+                        if (manualAt === undefined) {
+                          operation.cancel();
+                          signal.throwIfAborted();
+                        }
+                        return manualAt;
+                      }
+                    : undefined,
                 signal,
                 onSend,
                 ...(command.kind === "auto" && command.checkBeforeRead
@@ -430,6 +462,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                     dispatchedWindow && {
                       previousViewedAt: dispatchedWindow.previousViewedAt,
                       recovery: command.retryOf?.recovery ?? {
+                        endMention: dispatchedWindow.endMention,
                         through: dispatchedWindow.through,
                         readAt: dispatchedWindow.readAt,
                         nextReplyAt: dispatchedWindow.nextReplyAt,
@@ -561,7 +594,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
-              if (reply && !observer.aborted) prepareWindow?.();
+              // A read reply can still have an outstanding mention at
+              // exactly its timestamp. It is a distinct, bounded receipt.
+              const endMention =
+                reply && !observer.aborted && prepareWindow?.().endMention;
               while (root.autoWrite) {
                 try {
                   await waitForActiveRead(observer, root.autoWrite);
@@ -582,7 +618,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (
                 manual ||
                 (!retryOf &&
-                  (reply ? covered.has(reply.id) : entryConfirmed)) ||
+                  (reply
+                    ? !endMention && covered.has(reply.id)
+                    : entryConfirmed)) ||
                 root.active
               )
                 return notSent("busy");

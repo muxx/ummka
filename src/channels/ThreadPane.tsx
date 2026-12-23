@@ -144,7 +144,7 @@ import {
   timelinePostRevision,
 } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
-import { useThreadPaneRead } from "./use-thread-pane-read.ts";
+import { coversUnread, useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type {
@@ -852,6 +852,7 @@ export function ThreadPane(props: Props) {
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={unreadBoundary}
+        endReceipt={post.rootId ? undefined : read.pendingEnd}
         readThrough={read.readThrough}
         lastReplyAt={read.lastReplyAt ?? navigationMark?.lastReplyAt}
         confirmView={
@@ -900,6 +901,7 @@ function ThreadContent({
   newOpeningUnread,
   retryObservation,
   lastViewedAt,
+  endReceipt,
   readThrough,
   lastReplyAt,
   manual,
@@ -920,6 +922,7 @@ function ThreadContent({
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
+  endReceipt?: ReturnType<typeof useThreadPaneRead>["pendingEnd"];
   readThrough?: number;
   lastReplyAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
@@ -1017,20 +1020,50 @@ function ThreadContent({
     arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
       : undefined;
+  const pendingEnd =
+    endReceipt !== undefined && last?.createAt === endReceipt.at;
+  // A second reply can share the last timestamp. A receipt for either
+  // would also mark the other, so verify the signed count first.
+  const missingReplies =
+    pendingEnd &&
+    endReceipt.kind === "reply" &&
+    !coversUnread(endReceipt.membership, reader.readReceiptWindow());
   const replyToRead =
     !boundedLink && liveReply
       ? liveReply
       : verifiedEnd &&
-          ((lastViewedAt !== undefined && reachedEnd.createAt > lastViewedAt) ||
+          (pendingEnd ||
+            (lastViewedAt !== undefined &&
+              reachedEnd.createAt > lastViewedAt) ||
             liveReply)
         ? reachedEnd
         : undefined;
+  // A tied reply may sort before the last ID even after verification.
+  const endCheck =
+    reachedEnd &&
+    `${reachedEnd.id}:${pendingEnd ? endReceipt.membership.unreadReplies : 0}`;
   const checkingEnd = useRef<string>(undefined);
   const mark = useEffectEvent(async (signal: AbortSignal) => {
     const confirmed = await confirmView?.(
       signal,
       () => reader.readReceiptWindow(limit),
       replyToRead,
+      pendingEnd
+        ? {
+            isEndVisible: () => {
+              const visible = visibleEndWindow().atEnd;
+              // The browser may coalesce scrolling away and back into one
+              // event. Let the next measurement report even the same last ID.
+              if (
+                !visible &&
+                !signal.aborted &&
+                !feedRef.current?.isReceiptEnd()
+              )
+                setReached(undefined);
+              return visible;
+            },
+          }
+        : undefined,
     );
     if (confirmed && readVisit)
       liveUnread?.retireCovered(readVisit.coversReply);
@@ -1053,22 +1086,25 @@ function ThreadContent({
       !confirmView ||
       refreshed !== reader ||
       !reachedEnd ||
-      verifiedEnd ||
-      lastViewedAt === undefined ||
-      reachedEnd.createAt <= lastViewedAt ||
-      checkingEnd.current === reachedEnd.id ||
+      (verifiedEnd && !missingReplies) ||
+      (!pendingEnd &&
+        (lastViewedAt === undefined || reachedEnd.createAt <= lastViewedAt)) ||
+      checkingEnd.current === endCheck ||
       state.unavailable ||
       review
     )
       return;
-    if (reader.verifyEnd()) checkingEnd.current = reachedEnd.id;
+    if (reader.verifyEnd()) checkingEnd.current = endCheck;
   }, [
     online,
     confirmView,
     refreshed,
     reader,
     reachedEnd,
+    endCheck,
     verifiedEnd,
+    missingReplies,
+    pendingEnd,
     state.down.status,
     lastViewedAt,
     state.unavailable,
@@ -1077,6 +1113,8 @@ function ThreadContent({
   const canMark = Boolean(
     confirmView &&
       (lastViewedAt !== undefined || replyToRead) &&
+      !missingReplies &&
+      (!pendingEnd || endReceipt.kind !== "mention" || verifiedEnd) &&
       !review &&
       refreshed === reader &&
       reader.hasReadPage() &&
@@ -1120,20 +1158,22 @@ function ThreadContent({
       ?.querySelector<HTMLElement>(".thread-heading h2")
       ?.focus({ preventScroll: true });
   }, []);
-  const recoveryWindow = useEffectEvent(() => {
+  const visibleEndWindow = useEffectEvent(() => {
     const window = reader.readReceiptWindow();
     return {
       ...window,
       atEnd: Boolean(
         window.atEnd &&
+          !(post.rootId && readVisit?.getUncertainty()?.recovery?.endMention) &&
           online &&
           reading?.visible &&
           refreshed === reader &&
           !state.unavailable &&
           state.isFollowing !== false &&
           !reader.pendingTailCursor() &&
+          document.visibilityState === "visible" &&
           document.hasFocus() &&
-          feedRef.current?.isReadingAtEnd(),
+          feedRef.current?.isReceiptEnd(),
       ),
     };
   });
@@ -1161,7 +1201,7 @@ function ThreadContent({
         )
           focusHeading();
       },
-      recoveryWindow,
+      visibleEndWindow,
       reader.verifyEnd,
     );
     const request = { visit: readVisit, controller, result };
@@ -1223,8 +1263,17 @@ function ThreadContent({
   }, [online, visible, uncertainty, readVisit, endId]);
   const retryRead = useRef<(() => void) | null>(null);
   const marked = useRef<string>(undefined);
-  const readTarget = replyToRead?.id ?? "entry";
+  // A second device can read the reply while leaving its mention.
+  // Restart the pending check even though the last reply ID stayed the same.
+  const readTarget = replyToRead
+    ? pendingEnd &&
+      replyToRead.createAt === endReceipt.at &&
+      endReceipt.kind === "mention"
+      ? `mention:${replyToRead.id}`
+      : replyToRead.id
+    : "entry";
   const readFailed = canMark && failedTarget === readTarget;
+  const retryOnly = pendingEnd && readFailed;
   const finishMark = useEffectEvent(() => {
     if (
       !readVisit?.getAutoReview() &&
@@ -1263,19 +1312,23 @@ function ThreadContent({
       }
     }
     retryRead.current = read;
-    void read();
-    window.addEventListener("focus", read);
+    function autoRead() {
+      if (document.visibilityState !== "visible") leave();
+      else if (!retryOnly) void read();
+    }
+    autoRead();
+    window.addEventListener("focus", autoRead);
     window.addEventListener("blur", leave);
-    document.addEventListener("visibilitychange", read);
+    document.addEventListener("visibilitychange", autoRead);
     return () => {
       lifetime.abort();
       leave();
       retryRead.current = null;
       window.removeEventListener("blur", leave);
-      window.removeEventListener("focus", read);
-      document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("focus", autoRead);
+      document.removeEventListener("visibilitychange", autoRead);
     };
-  }, [online, canMark, readTarget, readVisit]);
+  }, [online, canMark, readTarget, readVisit, retryOnly]);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure
   > | null>(null);
@@ -1789,9 +1842,11 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
-          measureLinkedEnd={boundedLink && !linkedEnd}
+          measureEnd={pendingEnd || (boundedLink && !linkedEnd)}
           onEnd={
-            ((lastViewedAt !== undefined || (boundedLink && liveReply)) &&
+            ((pendingEnd ||
+              lastViewedAt !== undefined ||
+              (boundedLink && liveReply)) &&
               confirmView) ||
             uncertainty?.action === "auto"
               ? setReached
@@ -2285,7 +2340,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
-  measureLinkedEnd?: boolean;
+  measureEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   releaseOlder?: () => void;
@@ -2586,12 +2641,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         !this.jumping &&
         last &&
         (this.userNavigated ||
-          (this.props.measureLinkedEnd && pane.clientHeight > 0)) &&
+          (this.props.measureEnd && pane.clientHeight > 0)) &&
         // A temporary range clamp must not turn a saved reading
         // position into an end receipt.
-        this.withinReceiptDistance &&
         isLatestThreadWindow(state, this.lastReplyAt) &&
-        this.isReadingAtEnd()
+        this.isReceiptEnd()
       )
         this.props.onEnd(last.id);
     }
@@ -2919,6 +2973,15 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
       offset: top - bounds.top,
     };
+  }
+  isReceiptEnd() {
+    const pane = this.pane.current;
+    return (
+      pane &&
+      this.withinReceiptDistance &&
+      withinThreadReceiptDistance(pane) &&
+      this.isReadingAtEnd()
+    );
   }
   isReadingAtEnd() {
     const pane = this.pane.current;
