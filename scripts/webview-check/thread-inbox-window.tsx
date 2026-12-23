@@ -10,6 +10,7 @@ import { clampedTimelineOffset } from "../../src/channels/timeline-scroll-range.
 import {
   isWithinFollowDistance,
   positionTimelineTarget,
+  withinThreadReceiptDistance,
 } from "../../src/channels/timeline-viewport.ts";
 import {
   connectInstallation,
@@ -86,19 +87,31 @@ function checkTimelineScrollRange() {
         const end = pane.scrollTop;
         if (!end) throw Error("Expected an overflowing test timeline");
         const scale = window.devicePixelRatio * (pane.currentCSSZoom ?? 1);
-        for (const distance of isAndroid ? [59, 60, 61] : [9, 10, 11]) {
-          pane.scrollTop = end - distance / (isAndroid ? scale : 1);
+        const receiptGaps = isAndroid
+          ? [59, 60, 61].map((pixels) => pixels / scale)
+          : [9, 10, 11];
+        for (const distance of [39, 40, 41, ...receiptGaps]) {
+          pane.scrollTop = end - distance;
           const before = pane.scrollTop;
           // Read the position the current engine can actually represent.
           const gap = end - before;
-          const shouldFollow = isAndroid
-            ? Math.round(gap * scale) <= 60
-            : Number(gap.toFixed(4)) <= 10;
+          const cssGap = Number(gap.toFixed(4));
+          const shouldFollow = cssGap <= 40;
           if (
             isWithinFollowDistance(pane) !== shouldFollow ||
             pane.scrollTop !== before
           )
             throw Error(`Follow distance at zoom ${zoom}, ${gap} CSS pixels`);
+          const withinReceipt = isAndroid
+            ? Math.round(gap * scale) <= 60
+            : cssGap <= 10;
+          if (
+            withinThreadReceiptDistance(pane) !== withinReceipt ||
+            pane.scrollTop !== before
+          )
+            throw Error(
+              `Thread receipt distance at zoom ${zoom}, ${gap} CSS pixels`,
+            );
         }
         for (const target of [end - 1, end + 2]) {
           pane.scrollTop = target;
