@@ -14,6 +14,47 @@ pub const SOURCE: &str = "/etc/apt/sources.list.d/ummka.sources";
 pub const KEY: &str = "/etc/apt/keyrings/ummka.gpg";
 pub const PIN: &str = "/etc/apt/preferences.d/ummka.pref";
 
+/// The desktop lock probe and the installer must use the same system configuration.
+pub fn archives_dir() -> Result<std::path::PathBuf, Failure> {
+    let mut command = Command::new("/usr/bin/apt-config");
+    command
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir("/")
+        .stdin(Stdio::null());
+    read_archives_dir(command)
+}
+
+fn read_archives_dir(mut command: Command) -> Result<std::path::PathBuf, Failure> {
+    // A separate archive path for a package manager would bypass our lock.
+    let result = command
+        .args([
+            "shell",
+            "ARCHIVES",
+            "Dir::Cache::archives/d",
+            "OVERRIDE",
+            "Binary::apt::Dir::Cache",
+            "OVERRIDE",
+            "Binary::apt::Dir::Cache::archives",
+            "OVERRIDE",
+            "Binary::apt-get::Dir::Cache",
+            "OVERRIDE",
+            "Binary::apt-get::Dir::Cache::archives",
+        ])
+        .output()?;
+    if !result.status.success() || !result.stderr.is_empty() {
+        return Err(Failure::Apt);
+    }
+    let config = String::from_utf8(result.stdout).map_err(|_| Failure::Conflict)?;
+    let dir = config
+        .strip_prefix("ARCHIVES='")
+        .and_then(|v| v.strip_suffix("'\n"))
+        .filter(|v| v.starts_with('/') && !v.contains(['\n', '\'']))
+        .ok_or(Failure::Conflict)?;
+    Ok(dir.into())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub version: String,
@@ -420,6 +461,23 @@ mod tests {
     use super::*;
 
     use crate::INVALID_SIGNATURE;
+
+    #[test]
+    fn archive_configuration_requires_an_unambiguous_system_path() {
+        let config = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            read_archives_dir(command)
+        };
+        let ok = "echo \"ARCHIVES='/custom archives/'\"";
+        assert_eq!(
+            config(ok).unwrap(),
+            std::path::Path::new("/custom archives")
+        );
+        for extra in ["exit 1", "echo warning >&2", "echo OVERRIDE=other"] {
+            assert!(config(&format!("{ok}; {extra}")).is_err());
+        }
+    }
 
     #[test]
     fn unpacking_alone_does_not_block_the_desktop_installer() {

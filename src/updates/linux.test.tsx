@@ -1240,3 +1240,42 @@ test("daily check keeps recovery only for the same APT action", async () => {
     clock.mockRestore();
   }
 });
+
+test("Settings cannot replace a busy APT action by checking again", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return aptOffer;
+    if (cmd === "install_app_update") throw "deb-busy";
+    if (cmd === "deb_installer_busy") return true;
+    return null;
+  });
+  mount(undefined, true);
+  await click("Обновить");
+  await screen.findByText(/Другая программа/);
+  const check = screen.getByRole("button", { name: "Проверить сейчас" });
+  await act(async () => {
+    fireEvent.click(check);
+  });
+  expect(calls("check_app_update")).toHaveLength(1);
+  expect(check.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText("Обновить")).toBeNull();
+});
+
+test.each(["en", "ru"] as const)(
+  "recovery guide covers package configuration and authorization in %s",
+  async (language) => {
+    const settings = language === "en";
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update")
+        throw settings ? "deb-authorization" : "deb-interrupted";
+      return null;
+    });
+    render(updateSurfaces(language, settings));
+    await click(settings ? "Update" : "Обновить");
+    const guide = guideFor(await screen.findByRole("link"), language);
+    expect(guide?.textContent).toContain("dpkg --audit");
+    expect(guide?.textContent).toMatch(
+      /sudo apt update.*apt-cache policy ummka.*sudo apt install --only-upgrade --no-remove --no-install-recommends ummka:amd64/s,
+    );
+  },
+);

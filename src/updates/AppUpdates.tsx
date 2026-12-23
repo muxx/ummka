@@ -752,11 +752,13 @@ function UpdateProvider({
   const resume = useCallback((next: "deb-free" | "deb-wait") => {
     setPhase((current) => (current === "deb-busy" ? next : current));
   }, []);
-  usePackageLock(apt && phase === "deb-busy", resume);
+  const waitingForLock = apt && phase === "deb-busy";
+  usePackageLock(waitingForLock, resume);
   const recovering = apt && (phase === "cancelled" || isDebRefusal(phase));
   const confirming = phase === "confirmInstall";
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
+      if (waitingForLock) return;
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
         setCardSource(dismissed.current ? null : origin);
@@ -876,6 +878,7 @@ function UpdateProvider({
       }
     },
     [
+      waitingForLock,
       recovering,
       confirming,
       debMode,
@@ -1163,6 +1166,7 @@ function UpdateProvider({
             ])
           : "",
         checkingDisabled:
+          waitingForLock ||
           installing ||
           (debMode &&
             (refreshing || phase === "downloading" || phase === "opening")),

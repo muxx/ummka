@@ -17,34 +17,16 @@ fn require_clean_dpkg() -> Result<(), Failure> {
 
 fn lock_archives() -> Result<File, Failure> {
     use rustix::fs::{FlockOperation, OFlags, fcntl_lock};
-    // A separate archive path for a package manager would bypass our lock.
-    let config = output(system_command("/usr/bin/apt-config").args([
-        "shell",
-        "ARCHIVES",
-        "Dir::Cache::archives/d",
-        "OVERRIDE",
-        "Binary::apt::Dir::Cache",
-        "OVERRIDE",
-        "Binary::apt::Dir::Cache::archives",
-        "OVERRIDE",
-        "Binary::apt-get::Dir::Cache",
-        "OVERRIDE",
-        "Binary::apt-get::Dir::Cache::archives",
-    ]))?;
-    let dir = config
-        .strip_prefix("ARCHIVES='")
-        .and_then(|v| v.strip_suffix("'\n"))
-        .filter(|v| v.starts_with('/') && !v.contains(['\n', '\'']))
-        .ok_or(Failure::Conflict)?;
+    let dir = ummka_install_deb::apt::archives_dir()?;
     // A minimal Debian system can have an empty /var/cache/apt.
-    fs::create_dir_all(dir)?;
+    fs::create_dir_all(&dir)?;
     let file = File::options()
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o640)
         .custom_flags(OFlags::NOFOLLOW.bits() as i32)
-        .open(Path::new(dir).join("lock"))?;
+        .open(dir.join("lock"))?;
     fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|e| match e {
         rustix::io::Errno::ACCESS | rustix::io::Errno::AGAIN => Failure::Busy,
         _ => Failure::Apt,

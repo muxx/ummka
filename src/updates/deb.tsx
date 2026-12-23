@@ -213,8 +213,13 @@ export function InstallationGuide({
                 </p>
                 <p>
                   {ru
-                    ? "Обновите списки пакетов командой sudo apt update. Если APT сообщает об ошибке подписи, источника или зависимостей, обратитесь к администратору."
-                    : "Refresh the package lists with sudo apt update. If APT reports a signature, source or dependency error, contact your administrator."}
+                    ? "Если пакет не найден, обновите списки пакетов командой sudo apt update и повторите попытку. При ошибке подписи остановитесь и проверьте источник и ключ."
+                    : "If the package is missing, run sudo apt update and retry. Stop on a signature error and check the source and key."}
+                </p>
+                <p>
+                  {ru
+                    ? "Если установка прервалась, проверьте список незавершённых пакетов командой dpkg --audit. Попросите администратора завершить их настройку перед повторной попыткой."
+                    : "If installation was interrupted, run dpkg --audit and ask an administrator to finish configuring the listed packages before retrying."}
                 </p>
                 <p>
                   {ru
@@ -226,6 +231,42 @@ export function InstallationGuide({
                     ? "При ошибке доступа попросите администратора проверить владельца и права доступа к файлам APT и их родительским папкам."
                     : "For permission errors, ask an administrator to check ownership and permissions on the APT files and their parent directories."}
                 </p>
+                <p>
+                  {ru
+                    ? "На MX Linux 25.3 Xfce проверьте источник, обновите систему через APT и перезапустите Ummka."
+                    : "On MX Linux 25.3 Xfce, verify the source, update the system through APT and restart Ummka."}
+                </p>
+                <p>
+                  {ru
+                    ? "Если репозиторий подключён, но окно подтверждения не появляется, откройте терминал."
+                    : "If the repository is configured but no authorization dialog appears, open a terminal."}
+                </p>
+                <ol>
+                  <li>
+                    {ru
+                      ? "Обновите списки пакетов командой "
+                      : "Refresh the package lists with "}
+                    <code>sudo apt update</code>.
+                  </li>
+                  <li>
+                    {ru
+                      ? "Проверьте версию и адрес источника командой "
+                      : "Check the candidate version and source with "}
+                    <code>apt-cache policy ummka</code>.
+                  </li>
+                  <li>
+                    {ru
+                      ? "Если всё верно, выполните "
+                      : "If both are correct, run "}
+                    <code>
+                      sudo apt install --only-upgrade --no-remove
+                      --no-install-recommends ummka:amd64
+                    </code>
+                    {ru
+                      ? ". Проверьте список изменений перед подтверждением."
+                      : ". Review the changes before confirming."}
+                  </li>
+                </ol>
               </>
             )}
             <p>
