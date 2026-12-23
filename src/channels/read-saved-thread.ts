@@ -568,7 +568,7 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
-        // An empty page after a permalink cannot join an older interval.
+        // An empty page after a permalink cannot join a disjoint interval.
         // Check for lost access or a concurrent join before keeping the gap.
         const cursor = query.cursor;
         if (
@@ -577,9 +577,7 @@ export function threadHistoryAccount(
           snapshot.kind === "ready" &&
           (snapshot.down.kind === "end" ||
             snapshot.down.kind === "pendingTail") &&
-          snapshot.replies.every(
-            (row) => row.id !== cursor.id && compareReplies(row, cursor) < 0,
-          )
+          !snapshot.replies.some((row) => row.id === cursor.id)
         ) {
           const linked = await readWindow({
             kind: "around",
@@ -590,8 +588,12 @@ export function threadHistoryAccount(
             return {
               ...signed,
               signedReplyIds,
-              // Verify from the linked reply, never across the older gap.
-              ...(snapshot.down.kind === "pendingTail" && {
+              // A newer page can win the race with this empty response.
+              // Verify from the linked reply without crossing the gap.
+              ...((snapshot.down.kind === "pendingTail" ||
+                snapshot.replies.some(
+                  (row) => compareReplies(row, cursor) > 0,
+                )) && {
                 pendingLinkedTail: {
                   status: "ready",
                   pendingTail: true,
