@@ -327,12 +327,8 @@ export function useComposerSuggestions({
       emojiTerm && beforeCaret.startsWith("-:") ? (ownReactions?.() ?? []) : [],
     [emojiTerm, beforeCaret, ownReactions],
   );
-  const emojiChoices = useComposerEmojiChoices(
-    emojiAccount,
-    emojiTerm?.term,
-    online,
-    own,
-  );
+  const { choices: emojiChoices, pending: emojiPending } =
+    useComposerEmojiChoices(emojiAccount, emojiTerm?.term, online, own);
   const emojiOptions = useMemo(
     () =>
       emojiTerm
@@ -857,6 +853,7 @@ export function useComposerSuggestions({
         missing ||
         (query && !commandResponse) ||
         notice ||
+        emojiPending ||
         (terms && suggestions.pending))
     ) {
       event.preventDefault();
@@ -1100,6 +1097,8 @@ const SuggestionOption = memo(function SuggestionOption({
         .filter(Boolean)
         .join(". ")}
       onPointerDown={(event) => event.preventDefault()}
+      // Older WebViews focus on the compatibility mouse event after a tap.
+      onMouseDown={(event) => event.preventDefault()}
       onClick={() => choose.current(option)}
     >
       {option.emoji && emojiAccount && (

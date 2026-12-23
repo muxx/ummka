@@ -6,6 +6,7 @@ import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { mentionableText } from "../mattermost/post-mentions.ts";
 import type { SuggestedMentionGroup } from "./group-mention-audience.ts";
 import { insideSourceEmail } from "./mention-email.ts";
+import { textEmoticons } from "./post-emoticons.ts";
 
 // Mattermost usernames and group names are at most 64 characters. A letter,
 // digit or underscore before @ belongs to an address, not a mention.
@@ -98,7 +99,15 @@ export function composerEmojiTerm(message: string, caret: number) {
   const match = /(?:^|\s|^[+-])(:([a-z0-9_+-]{2,}))$/i.exec(
     message.slice(0, caret),
   );
-  return match && checkedTerm(message, caret, match[1], match[2], false);
+  if (!match) return null;
+  if (
+    !/^[+-]:/.test(match[0]) &&
+    textEmoticons(match[1], "", "", () => "convert").some(
+      ({ start, end }) => start === 0 && end === match[1].length,
+    )
+  )
+    return null;
+  return checkedTerm(message, caret, match[1], match[2], false);
 }
 
 function checkedTerm(

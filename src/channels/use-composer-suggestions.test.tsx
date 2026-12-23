@@ -2165,3 +2165,110 @@ test("recent server emoji are available offline, but retire on denial and never 
   expect(field.value).toBe(":tad");
   expect(options()).toHaveLength(0);
 });
+
+test("Escape cancels emoji debounce and pending custom-only searches before the inline edit", async () => {
+  const account = emojiSource();
+  type Answer = Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>;
+  let resolve!: (answer: Answer) => void;
+  account.searchCustomEmoji.mockReturnValueOnce(
+    new Promise<Answer>((done) => {
+      resolve = done;
+    }),
+  );
+  render(<Editor emojiAccount={account} edited />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":auror_x");
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+  await settle();
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  typeAt(field, ":auror_xy");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  const signal = account.searchCustomEmoji.mock.calls[0][1];
+  expect(options()).toHaveLength(0);
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    resolve({ kind: "ready", emoji: [serverEmoji("auror_xyz")] }),
+  );
+  expect(options()).toHaveLength(0);
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+  typeAt(field, ":auror_xyz");
+  await settle();
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+});
+
+test("plain text emoticons skip emoji lookups except in a quick reaction", async () => {
+  const account = emojiSource();
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Ready :-D");
+  await settle();
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  typeAt(field, "+:-D");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  expect(account.searchCustomEmoji.mock.calls[0][0]).toBe("-d");
+});
+
+test("a removal completes the matching owned tone even when a sibling sorts first", async () => {
+  render(
+    <Editor
+      emojiAccount={emojiSource()}
+      ownReactions={() => ["clap_medium_skin_tone"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "-:clap_medium");
+  await screen.findByRole("option");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap_medium_skin_tone: ");
+});
+
+test("an exact standard alias outranks a recent custom prefix", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "custom", id: id(2), name: "thinking_custom" },
+  ]);
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":thinking");
+  await screen.findByRole("option", { name: ":thinking_custom:" });
+  expect(labels()[0]).toBe(":thinking_face:");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":thinking_face: ");
+});
+
+test("custom emoji match case-insensitively and keep spelling and ID offline and online", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  const item = { kind: "custom", id: id(2), name: "Team_Wave" } as const;
+  account.readRecentEmoji.mockResolvedValue([item]);
+  account.searchCustomEmoji.mockResolvedValue({
+    kind: "ready",
+    emoji: [serverEmoji("Team_Wa")],
+  });
+  const view = render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":Team_Wa");
+  await screen.findByRole("option", { name: ":Team_Wave:" });
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  view.rerender(<Editor emojiAccount={account} />);
+  await screen.findByRole("option", { name: ":Team_Wa:" });
+  expect(labels()).toEqual([":Team_Wa:", ":Team_Wave:"]);
+  const row = options()[1];
+  expect(fireEvent.mouseDown(row)).toBe(false);
+  fireEvent.click(row);
+  expect(field.value).toBe(":Team_Wave: ");
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledWith(item),
+  );
+});

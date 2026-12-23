@@ -42,7 +42,7 @@ function rankMatches(
     choices.push({
       reference,
       glyph,
-      alias: reference.name.includes(term) ? undefined : match,
+      alias: reference.name.toLowerCase().includes(term) ? undefined : match,
       rank: own.includes(reference.name)
         ? 0
         : match === term
@@ -55,7 +55,11 @@ function rankMatches(
   }
   const seen = new Set<string>();
   const variant = /_(?:medium_)?(?:light|medium|dark)_skin_tone$/;
-  for (const { primaryName, match } of local.searchStandardEmoji(term)) {
+  const matches = local.searchStandardEmoji(term);
+  const matchingNames = own.length
+    ? new Set(matches.map((row) => row.primaryName))
+    : undefined;
+  for (const { primaryName, aliases, match } of matches) {
     if (primaryName.startsWith("skin-tone-")) continue;
     const base = primaryName.replace(variant, "");
     if (seen.has(base)) continue;
@@ -63,8 +67,8 @@ function rankMatches(
       const owned = local.findStandardEmoji(name)?.primaryName;
       return (
         owned &&
-        (owned === primaryName ||
-          (primaryName === base && owned.replace(variant, "") === base))
+        owned.replace(variant, "") === base &&
+        (matchingNames?.has(base) || matchingNames?.has(owned))
       );
     });
     const selected = exact
@@ -74,7 +78,7 @@ function rankMatches(
     seen.add(base);
     add(
       { kind: "standard", name: exact ?? selected.primaryName },
-      match,
+      aliases.includes(term) ? term : match,
       selected.glyph,
     );
   }
@@ -82,18 +86,19 @@ function rankMatches(
     const remote = server.search.term === term ? server.search.entries : [];
     const seenIds = new Set<string>();
     for (const item of [...remote, ...server.browse.entries, ...recent]) {
+      if (item.kind !== "custom") continue;
+      const name = item.name.toLowerCase();
       if (
-        item.kind !== "custom" ||
-        !item.name.includes(term) ||
-        local.findStandardEmoji(item.name) ||
-        seen.has(item.name) ||
+        !name.includes(term) ||
+        local.findStandardEmoji(name) ||
+        seen.has(name) ||
         seenIds.has(item.id) ||
         server.browse.missing?.has(item.id)
       )
         continue;
       seenIds.add(item.id);
-      seen.add(item.name);
-      add(item, item.name);
+      seen.add(name);
+      add(item, name);
     }
   }
   // For a shared "thumb" prefix keep the positive choice first, as in Mattermost.
@@ -151,7 +156,7 @@ export function useComposerEmojiChoices(
       results.clearSearch();
     };
   }, [results, term, online, server?.denied]);
-  return useMemo(
+  const choices = useMemo(
     () =>
       local && local !== "failed" && term && server
         ? rankMatches(
@@ -165,4 +170,13 @@ export function useComposerEmojiChoices(
         : [],
     [local, term, tone, recent, server, own],
   );
+  const pending = Boolean(
+    active &&
+      server &&
+      (local === undefined ||
+        (online &&
+          !server.denied &&
+          (server.search.term !== term || server.search.phase === "loading"))),
+  );
+  return { choices, pending };
 }
