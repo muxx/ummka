@@ -26,8 +26,12 @@ export async function checkDesktopBackground(
     } finally {
       await fixtureStep(`${stage}-restore`, async () => {
         await native.unminimize();
-        await waitForNativeMinimize(native, false);
         await native.setFocus();
+        await waitForNativeMinimize(native, false);
+        await waitFor(() => {
+          if (!document.hasFocus())
+            throw Error("The restored WebView did not regain input focus");
+        }, options);
       });
     }
   }
@@ -81,23 +85,23 @@ export async function checkDesktopBackground(
     previous.getBoundingClientRect().top - replies.getBoundingClientRect().top;
   const frame = replies.closest<HTMLElement>(".timeline-frame");
   if (!frame) throw Error("Missing thread timeline frame");
-  const before = await fixtureStep("background-reading-position", () =>
-    waitFor(() => {
+  const before = await fixtureStep("background-reading-position", async () => {
+    await waitFor(() => {
       // The reply pane tracks its resized frame after the composer edit.
       if (!frame.clientHeight || replies.clientHeight !== frame.clientHeight)
         throw Error("The reply pane did not fit its frame after editing");
-      replies.scrollTop = replies.scrollHeight;
-      fireEvent.scroll(replies);
-      const top = offset();
-      if (
-        top >= replies.clientHeight ||
-        previous.getBoundingClientRect().bottom <=
-          replies.getBoundingClientRect().top
-      )
-        throw Error("The original reply is outside the viewport");
-      return top;
-    }, options),
-  );
+    }, options);
+    replies.scrollTop = replies.scrollHeight;
+    fireEvent.scroll(replies);
+    const top = offset();
+    if (
+      top >= replies.clientHeight ||
+      previous.getBoundingClientRect().bottom <=
+        replies.getBoundingClientRect().top
+    )
+      throw Error("The original reply is outside the viewport");
+    return top;
+  });
   await control("background-baseline");
   const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, "onLine");
   function online(value: boolean) {
