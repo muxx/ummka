@@ -530,11 +530,10 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private rememberReading(pane: HTMLElement, scrolled = false) {
     if (!pane.clientHeight || this.viewportChanged()) return;
-    if (
-      this.lastCorrection?.clamped &&
-      this.lastCorrection.top === pane.scrollTop &&
-      this.readingPlace?.place
-    ) {
+    // Returning to a previously clamped offset after a gesture is a new position.
+    if (this.lastCorrection?.top !== pane.scrollTop)
+      this.lastCorrection = undefined;
+    if (this.lastCorrection?.clamped && this.readingPlace?.place) {
       Object.assign(
         this.readingPlace,
         recordTimelineScroll(pane, this.readingPlace.withinFollowDistance),
@@ -549,7 +548,9 @@ class TimelineScroller extends Component<ScrollProps> {
         pane.scrollTop <
           (clampedTimelineOffset(pane, pane.scrollHeight) ??
             pane.scrollHeight - pane.clientHeight)
-      : previous?.manual && previous.top === pane.scrollTop;
+      : previous?.manual &&
+        (previous.top === pane.scrollTop ||
+          this.lastCorrection?.top === pane.scrollTop);
     this.readingPlace = manual
       ? { ...this.measureReading(pane, true), manual: true }
       : this.measureReading(pane);

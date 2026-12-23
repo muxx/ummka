@@ -2847,19 +2847,24 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   const resize = observers.get(row);
   if (!resize) throw Error("missing post observer");
   let height = 800;
+  const shift = () => (pane.textContent?.includes("taller") ? 30 : 0);
+  Object.defineProperty(row, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 550 + shift() - pane.scrollTop, 390, 40),
+  });
+
   Object.defineProperties(pane, {
     clientHeight: { value: 300 },
-    scrollHeight: { get: () => Math.round(height) },
+    scrollHeight: { get: () => Math.round(height + shift()) },
     scrollTop: {
       get: () => top,
       set: (value: number) => {
-        top = Math.min(value, height - 300);
+        top = Math.min(value, height + shift() - 300);
       },
     },
   });
   let top = 500;
   vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-    (_el, requested) => Math.min(requested, height - 300),
+    (_el, requested) => Math.min(requested, height + shift() - 300),
   );
   fireEvent.scroll(pane);
   const grow = (pixels: number) => {
@@ -2885,8 +2890,11 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   fireEvent.scroll(pane);
   view.rerender(show("edited"));
   expect(pane.scrollTop).toBe(514);
+  view.rerender(show("taller"));
+  expect(pane.scrollTop).toBe(544);
   grow(1);
-  expect(pane.scrollTop).toBe(514);
+  expect(pane.scrollTop).toBe(544);
+  view.rerender(show("edited"));
   grow(2);
   expect(pane.scrollTop).toBe(514);
   // Turning back towards the end is different from reaching it.
@@ -2904,6 +2912,18 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   pane.scrollTop = height - 300;
   fireEvent.scroll(pane);
   grow(1);
+  expect(pane.scrollTop).toBe(height - 300);
+  // A shorter page can clamp the anchor. Scrolling away and back to that
+  // same offset should resume following the end.
+  pane.scrollTop -= 1;
+  fireEvent.scroll(pane);
+  top = height - 300 - 8;
+  grow(-8);
+  pane.scrollTop -= 8;
+  fireEvent.scroll(pane);
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  grow(2);
   expect(pane.scrollTop).toBe(height - 300);
   // At 125% zoom the last physical pixel can fit inside the rounded range.
   grow(0.6);
