@@ -246,7 +246,7 @@ function postLinkMatches(row: HTMLElement, href: string) {
   ).filter((link) => link.href === href && !link.closest(cardOriginSelector));
 }
 
-export type PublishedLinkLanding = "edited" | "unmatchedLink";
+export type PublishedLinkLanding = "edited" | "unmatchedLink" | "unavailable";
 
 export function publishedOriginLink(
   row: HTMLElement,
@@ -374,7 +374,18 @@ export function capturePublishedReadingOrigin(
 }
 
 type Account = Parameters<typeof inspectPostTarget>[0];
+export type InboxLink = {
+  teamName: string;
+  rootId: string;
+  channelId: string;
+  open: (
+    request: import("../entry/use-system-permalink.tsx").SystemPostRequest,
+    post?: LocalPost,
+  ) => Promise<boolean>;
+};
+
 export type PublishedReadingProposal = {
+  inbox?: InboxLink;
   serverUrl: string;
   userId: string;
   sourceTeam: string;
@@ -454,7 +465,10 @@ export function createPublishedReadingHistory(account: Account) {
       closed = true;
       clear();
     },
-    async prepareReturn(caller: AbortSignal) {
+    async prepareReturn(
+      caller: AbortSignal,
+      mounted?: { root: LocalPost; post?: LocalPost },
+    ) {
       const entry = entries.at(-1);
       if (!entry) return { kind: "empty" } as const;
       const { origin } = entry;
@@ -467,12 +481,19 @@ export function createPublishedReadingHistory(account: Account) {
         return { kind: "unavailable" } as const;
       };
       try {
-        const target = await inspectPostTarget(
-          account,
-          { kind: "post", id: origin.postId },
-          origin.teamId,
-          signal,
-        );
+        const target = mounted?.post
+          ? ({
+              kind: "ready",
+              post: mounted.post,
+              channelId: mounted.post.channelId,
+              teamId: origin.teamId,
+            } as const)
+          : await inspectPostTarget(
+              account,
+              { kind: "post", id: origin.postId },
+              origin.teamId,
+              signal,
+            );
         if (!current()) return { kind: "cancelled" } as const;
         if (
           target.kind !== "ready" ||
@@ -483,8 +504,9 @@ export function createPublishedReadingHistory(account: Account) {
             (target.post.rootId ?? target.post.id) !== origin.rootId)
         )
           return unavailable();
-        let threadRoot: LocalPost | undefined;
-        if (origin.rootId && origin.rootId !== origin.postId) {
+        let threadRoot = mounted?.root;
+        if (origin.rootId === origin.postId) threadRoot = target.post;
+        else if (origin.rootId && !threadRoot) {
           const root = await account.readPostAnchor(origin.rootId, signal);
           if (!current()) return { kind: "cancelled" } as const;
           if (
@@ -495,8 +517,6 @@ export function createPublishedReadingHistory(account: Account) {
           )
             return unavailable();
           threadRoot = root.post;
-        } else if (origin.rootId) {
-          threadRoot = target.post;
         }
         return {
           kind: "ready",

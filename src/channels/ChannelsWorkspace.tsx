@@ -133,6 +133,7 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { captureInboxLink } from "./inbox-link.ts";
 import { latestReactionTarget } from "./latest-reaction-target.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { signedChannelPage, unreadViewportPosition } from "./live-unread.ts";
@@ -1235,6 +1236,10 @@ export function ChannelsWorkspace({
     sessionIssue,
   );
   const { cancelPreparation } = inbox;
+  const beginInboxNavigation = useCallback(() => {
+    cancelPreparation();
+    publishedReading?.interrupt();
+  }, [cancelPreparation, publishedReading]);
   const cancelCollectionOpen = collections.cancelPreparation;
   const claimVisibleSource = useCallback(() => {
     cancelCollectionOpen();
@@ -2571,7 +2576,7 @@ export function ChannelsWorkspace({
     setPage,
   ]);
   function closeInboxThread() {
-    publishedReading?.interrupt();
+    publishedReading?.clear();
     position?.readingReturn?.thread?.close();
     setClosedRequest(position?.request.requestId ?? null);
     inbox.closeThread();
@@ -3635,8 +3640,14 @@ export function ChannelsWorkspace({
   keepSourceForDialog(dialogOpen, ownPublished.form);
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
-    if (settings && !readingBlocked)
-      readingReturn?.back(settings.collapsedThreads);
+    if (!settings || readingBlocked || readingReturn?.notice === "busy") return;
+    if (inbox.visible && selection) cancelPreparation();
+    readingReturn?.back(
+      settings.collapsedThreads,
+      inbox.visible && selection && eventThread.current
+        ? { ...eventThread.current, teamId: team.id }
+        : undefined,
+    );
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
   const back = workspaceBack({
@@ -3772,21 +3783,30 @@ export function ChannelsWorkspace({
                   : undefined,
             })
           : null;
-        publishedLinks.open(
-          href,
-          anchor,
-          origin
-            ? publishedReading.capture(origin, { serverUrl, userId })
-            : undefined,
-        );
+        // A mounted target can bypass message navigation. Interrupt the old
+        // return before capturing the signal for this link.
+        if (origin?.inbox && origin.rootId) beginInboxNavigation();
+        const reading = origin
+          ? publishedReading.capture(origin, { serverUrl, userId })
+          : undefined;
+        if (reading && origin?.inbox && origin.rootId)
+          reading.inbox = captureInboxLink(
+            eventThread,
+            origin,
+            team.name,
+            anchor,
+          );
+        publishedLinks.open(href, anchor, reading);
       },
     };
   }, [
     publishedLinks,
     publishedReading,
+    beginInboxNavigation,
     chosen,
     team.id,
     threadRootId,
+    team.name,
     panePost?.channelId,
     selection,
     roomTitle,
@@ -5142,6 +5162,9 @@ export function ChannelsWorkspace({
                           : undefined
                     }
                     eventReader={eventThread}
+                    onJumpToLatest={
+                      selection ? beginInboxNavigation : undefined
+                    }
                     historyByChannel={channelHistoryAccess}
                     liveUnread={threadUnread}
                     renderComposer={composer}
@@ -5238,7 +5261,10 @@ export function ChannelsWorkspace({
               online={online}
               visible={inbox.visible}
               model={inbox.model}
-              onNavigate={cancelCollectionOpen}
+              onNavigate={() => {
+                cancelCollectionOpen();
+                publishedReading?.interrupt();
+              }}
               state={inbox.state}
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}
@@ -5247,7 +5273,11 @@ export function ChannelsWorkspace({
                 inbox.choose(
                   row,
                   compact && !inbox.selectedId ? undefined : offset,
-                  onOpen,
+                  () => {
+                    if (selection && selection.id !== row.id)
+                      publishedReading?.clear();
+                    onOpen?.();
+                  },
                 )
               }
               place={inbox.returnPlace}

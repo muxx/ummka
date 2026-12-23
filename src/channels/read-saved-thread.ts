@@ -339,20 +339,65 @@ export function threadHistoryAccount(
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     prepareOpeningPosts: connection.prepareOpeningPosts,
-    async readLatestThreadWindow(
+    async readJumpWindow(
       address: Omit<ThreadAddress, "teamId">,
       signal: AbortSignal,
+      target?: LocalPost,
     ) {
       const scope = { ...address, teamId };
-      const snapshot = await connection.readThreadWindow(
-        {
-          ...scope,
-          position: { kind: "latest", includeOpen: true },
-          limit: localThreadWindowLimit,
-        },
-        { signal },
-      );
+      const read = (position: ThreadWindowQuery["position"]) =>
+        connection.readThreadWindow(
+          { ...scope, position, limit: localThreadWindowLimit },
+          { signal },
+        );
+      // Around the root selects the tail in SQLite. A zero boundary
+      // selects the interval starting at the first reply.
+      const start = target?.id === address.rootId;
+      const position: ThreadWindowQuery["position"] = start
+        ? { kind: "unread", lastViewedAt: 0 }
+        : target
+          ? { kind: "around", postId: target.id }
+          : { kind: "latest", includeOpen: true };
+      let snapshot = await read(position);
       signal.throwIfAborted();
+      if (target && snapshot.kind === "missing") {
+        // A signed post alone does not establish a continuous interval.
+        const cursor = { id: target.id, createAt: target.createAt };
+        const pages = start
+          ? [
+              await connection.readThreadPage(
+                { ...address, direction: "down" },
+                signal,
+              ),
+            ]
+          : await Promise.all(
+              (["up", "down"] as const).map((direction) =>
+                connection.readThreadPage(
+                  { ...address, direction, cursor },
+                  signal,
+                ),
+              ),
+            );
+        signal.throwIfAborted();
+        if (pages.some((page) => page.kind !== "page"))
+          return { kind: "unavailable" as const, reason: "reply" as const };
+        snapshot = await read(position);
+        signal.throwIfAborted();
+        // Another observation may have superseded a page. A remote
+        // continuation still at the requested cursor has not advanced.
+        if (!start && snapshot.kind === "ready") {
+          for (const [index, edge] of [snapshot.up, snapshot.down].entries()) {
+            const page = pages[index];
+            if (
+              edge.kind === "remote" &&
+              edge.cursor.id === target.id &&
+              page.kind === "page" &&
+              page.replies.length
+            )
+              return { kind: "missing" as const };
+          }
+        }
+      }
       if (snapshot.kind !== "ready") return snapshot;
       const prepared = await prepareThreadWindow(
         connection,

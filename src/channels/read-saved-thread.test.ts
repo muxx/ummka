@@ -1902,3 +1902,99 @@ test.each([
     expect(account.readPostDestination).not.toHaveBeenCalled();
   },
 );
+
+test.each(["ready", "denied", "cancelled", "failed", "superseded"])(
+  "a missing linked reply waits for both sides of the committed window (%s)",
+  async (outcome) => {
+    const attempt = new AbortController();
+    const scope = {
+      channelId: root.channelId,
+      rootId: root.id,
+      collapsedThreads: true,
+    };
+    const source = { ...reply, id: "s".repeat(26), createAt: 500 };
+    const account = {
+      lifetime: new AbortController().signal,
+      prepareOpeningPosts: vi.fn(),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      completeThreadHistory: vi.fn(),
+      readThreadWindow: vi
+        .fn<WorkspaceConnection["readThreadWindow"]>()
+        .mockResolvedValueOnce({ kind: "missing" })
+        .mockResolvedValue(
+          outcome === "denied"
+            ? { kind: "unavailable", reason: "reply" }
+            : {
+                kind: "ready",
+                root,
+                replies: [reply],
+                up: { kind: "end" },
+                down: {
+                  kind: "remote",
+                  cursor: { id: reply.id, createAt: reply.createAt },
+                },
+              },
+        ),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async ({ direction }) => {
+          if (direction === "down") {
+            if (outcome === "cancelled") attempt.abort();
+            if (outcome === "failed") throw Error("offline");
+          }
+          return {
+            kind: "page",
+            root: {
+              ...root,
+              rootId: "",
+              messageSource: undefined,
+              deleteAt: 0,
+            },
+            replies:
+              outcome === "superseded" && direction === "down"
+                ? [
+                    {
+                      ...source,
+                      rootId: root.id,
+                      messageSource: undefined,
+                      deleteAt: 0,
+                    },
+                  ]
+                : [],
+            next: null,
+          };
+        },
+      ),
+    };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, "t".repeat(26)),
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: [source],
+        up: { status: "ready" },
+        down: { status: "end" },
+      },
+    );
+    const before = reader.getSnapshot();
+    expect(await reader.jumpToPost(reply, attempt.signal)).toBe(
+      outcome === "denied" ? "unavailable" : outcome === "ready",
+    );
+    expect(account.readThreadPage.mock.calls.map(([query]) => query)).toEqual(
+      ["up", "down"].map((direction) => ({
+        ...scope,
+        direction,
+        cursor: { id: reply.id, createAt: reply.createAt },
+      })),
+    );
+    if (outcome === "ready") {
+      expect(reader.getSnapshot()).toMatchObject({
+        replies: [reply],
+        down: { status: "ready" },
+      });
+      expect(reader.isReplyVerified(reply.id)).toBe(false);
+    } else expect(reader.getSnapshot()).toBe(before);
+    reader.close();
+  },
+);

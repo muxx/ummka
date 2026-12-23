@@ -26,10 +26,7 @@ type ThreadAccount = Parameters<typeof openWithProfiles>[0];
 function openThreadReplyWindow(
   account: Pick<ThreadAccount, "readThreadPage"> &
     Partial<
-      Pick<
-        ThreadAccount,
-        "lifetime" | "readSavedProfiles" | "readLatestThreadWindow"
-      >
+      Pick<ThreadAccount, "lifetime" | "readSavedProfiles" | "readJumpWindow">
     >,
   ...position: Parameters<typeof openWithProfiles> extends [
     unknown,
@@ -2915,7 +2912,7 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
     const reader = openThreadReplyWindow(
       {
         readThreadPage,
-        readLatestThreadWindow: async () => ({ kind: "missing" }),
+        readJumpWindow: async () => ({ kind: "missing" }),
       },
       scope,
       first,
@@ -2980,7 +2977,7 @@ test("a latest window with an isolated reply keeps an intervening unfollow and v
     {
       readThreadPage,
       readSavedProfiles,
-      readLatestThreadWindow: async () => ({ kind: "ready", seed }),
+      readJumpWindow: async () => ({ kind: "ready", seed }),
     },
     scope,
     { ...unreadFromStart, lastViewedAt: 125 },
@@ -3027,7 +3024,7 @@ test.each([true, false])(
     const reader = openThreadReplyWindow(
       {
         readThreadPage: async () => ({ ...page([]), stored }),
-        readLatestThreadWindow: async () => ({ kind: "missing" }),
+        readJumpWindow: async () => ({ kind: "missing" }),
       },
       scope,
       focus,

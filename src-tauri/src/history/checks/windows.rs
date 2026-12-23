@@ -3606,6 +3606,46 @@ mod thread_evidence {
     }
 
     #[test]
+    fn opposite_link_pages_keep_both_neighbors_when_the_later_request_finishes_first()
+    -> Result<(), HistoryError> {
+        for first in ["up", "down"] {
+            let dir = tempfile::tempdir().unwrap();
+            let owner = account(URL, ALICE);
+            let mut db = AccountHistory::open(dir.path(), &owner)?;
+            setup(&mut db)?;
+            // A resolved link has a visible post but no certified interval yet.
+            apply(&mut db, &signed_thread_page(&[(C, 120)], "up", None, None))?;
+            db.write(|tx| tx.execute_batch("DELETE FROM thread_window"))?;
+            let cursor = Some((C, 120));
+            let up = signed_thread_page(&[(B, 110)], "up", cursor, None);
+            let down = signed_thread_page(&[(D, 130)], "down", cursor, None);
+            let (slow, fast) = if first == "up" {
+                (&up, &down)
+            } else {
+                (&down, &up)
+            };
+            let earlier = db.begin_channel_load(CHANNEL)?;
+            let later = db.begin_channel_load(CHANNEL)?;
+            db.commit_channel_window(later, fast)?;
+            db.commit_channel_window(earlier, slow)?;
+            drop(db);
+            let mut db = AccountHistory::open(dir.path(), &owner)?;
+            let Slice::Ready {
+                replies, up, down, ..
+            } = read(&mut db, json!({"kind":"around","postId":C}), 60)?
+            else {
+                panic!("missing context around the linked reply");
+            };
+            assert_eq!(
+                replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+                [B, C, D]
+            );
+            assert!(matches!((up, down), (Edge::End, Edge::End)));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn offline_jump_keeps_the_newest_saved_intervals_forward_cursor() -> Result<(), HistoryError> {
         let dir = tempfile::tempdir().unwrap();
         let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;

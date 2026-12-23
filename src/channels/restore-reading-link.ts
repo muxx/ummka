@@ -6,7 +6,10 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { revealReadingLink } from "./reading-disclosure.ts";
-import { setTimelineScrollTop } from "./timeline-viewport.ts";
+import {
+  restoreTimelineAnchor,
+  setTimelineScrollTop,
+} from "./timeline-viewport.ts";
 
 function scrollReadingLinkIntoView(
   pane: HTMLElement,
@@ -34,8 +37,8 @@ function scrollReadingLinkIntoView(
   const targetTop =
     pane.scrollTop +
     (linkBounds.top < top
-      ? Math.floor(linkBounds.top - top)
-      : Math.ceil(linkBounds.bottom - bottom));
+      ? Math.floor((linkBounds.top - top) / (pane.currentCSSZoom ?? 1))
+      : Math.ceil((linkBounds.bottom - bottom) / (pane.currentCSSZoom ?? 1)));
   setTimelineScrollTop(pane, targetTop);
 
   // At the end of a thread the old feed height can limit the scroll range.
@@ -46,6 +49,7 @@ export function restoreReadingLink(
   host: RefObject<HTMLElement | null>,
   origin: PublishedReadingOrigin,
   landed: (notice?: PublishedLinkLanding) => void,
+  sourceUnavailable?: () => boolean,
 ) {
   let frame: number;
   let revealed = false;
@@ -60,7 +64,9 @@ export function restoreReadingLink(
     const row = pane?.querySelector<HTMLElement>(
       `[data-post-id="${CSS.escape(origin.postId)}"]`,
     );
-    if (!pane || !row || row.closest("[inert], [hidden]")) return;
+    if (!pane || pane.closest("[inert], [hidden]")) return;
+    if (sourceUnavailable?.()) return landed("unavailable");
+    if (!row || row.closest("[inert], [hidden]")) return;
     const destination = publishedOriginLink(row, origin.link);
     const link = "link" in destination ? destination.link : undefined;
     if (!revealed && link && revealReadingLink(link, origin.link.expanded)) {
@@ -70,13 +76,7 @@ export function restoreReadingLink(
     }
     const offset = origin.reading.anchors[0]?.offset;
     if (offset !== undefined)
-      setTimelineScrollTop(
-        pane,
-        pane.scrollTop +
-          row.getBoundingClientRect().top -
-          pane.getBoundingClientRect().top -
-          offset,
-      );
+      restoreTimelineAnchor(pane, row, { top: pane.scrollTop, offset });
     const visibleLink =
       link && !link.closest("[inert], [hidden]") ? link : null;
     if (visibleLink) {

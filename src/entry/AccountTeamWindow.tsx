@@ -815,6 +815,17 @@ function AccountWindow({
         const target = request.target;
         const owner = connection.current;
         if (!owner) return;
+        // The current account already owns these visible rows. Named channel
+        // addresses still need the normal channel and membership checks.
+        if (
+          request.inboxLink &&
+          target.kind === "permalink" &&
+          (!target.team || target.team === request.inboxLink.teamName) &&
+          directory?.selectedTeam === request.publishedFromTeam &&
+          (await request.inboxLink.open(request))
+        )
+          return;
+        signal.throwIfAborted();
         if (request.pushSnapshot !== undefined) {
           const valid = await matchesAndroidPush(
             owner.rid,

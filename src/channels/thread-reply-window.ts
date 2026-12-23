@@ -79,9 +79,9 @@ type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
 > & {
-  readLatestThreadWindow?: ReturnType<
+  readJumpWindow?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
-  >["readLatestThreadWindow"];
+  >["readJumpWindow"];
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
@@ -486,10 +486,11 @@ export function openThreadReplyWindow(
     | "archived"
     | "limited"
     | undefined;
+  const restricted = (post: Pick<LocalPost, "id" | "createAt">) =>
+    (post.createAt <= cutoff && !confirmedBelowCutoff.has(post.id)) ||
+    withheld.has(post.id);
   const hasAccess = (post: Pick<LocalPost, "id" | "createAt">) =>
-    (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
-    !withheld.has(post.id) &&
-    !awaitingBody.has(post.id);
+    !restricted(post) && !awaitingBody.has(post.id);
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     hasAccess(post) && !deleted.has(post.id);
 
@@ -1581,11 +1582,30 @@ export function openThreadReplyWindow(
 
   // A jump replaces the displayed slice only once its destination is ready.
   // A row outside the current slice does not imply a gap in saved history.
-  async function jumpToLatest(
+  async function jump(
     attempt: AbortSignal,
-    online: boolean,
-    readMembershipAt?: () => number | undefined,
+    destination:
+      | { target: LocalPost; beforePublish?: (lastId?: string) => void }
+      | { online: boolean; readMembershipAt?: () => number | undefined },
   ) {
+    const target = "target" in destination ? destination.target : undefined;
+    const readMembershipAt =
+      "readMembershipAt" in destination
+        ? destination.readMembershipAt
+        : undefined;
+    if (
+      target &&
+      (target.channelId !== channelId ||
+        (target.rootId ?? target.id) !== rootId)
+    )
+      return false;
+    // A changed access revision invalidates the window. Only a confirmed
+    // restriction or deletion of this target rules out retrying the link.
+    const rejectedJump = () =>
+      target && (deleted.has(target.id) || restricted(target))
+        ? ("unavailable" as const)
+        : false;
+    if (target && !canShow(target)) return rejectedJump();
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1593,28 +1613,48 @@ export function openThreadReplyWindow(
       let seed: StoredThreadSeed;
       let membershipAt: number | undefined;
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
-      if (!online) {
+      if ("target" in destination || !destination.online) {
         const revision = accessRevision;
-        const local = await account.readLatestThreadWindow?.(scope, signal);
+        const local = await account.readJumpWindow?.(scope, signal, target);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return false;
+        if (revision !== accessRevision) return rejectedJump();
         if (local?.kind === "unavailable") {
-          if (local.reason === "reply") return false;
-          stop(local.reason === "deleted" ? "deleted" : "forbidden");
-          return false;
+          if (local.reason !== "reply")
+            stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          return target ? ("unavailable" as const) : false;
         }
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
         const current = state.replies.at(-1);
         const latest =
           local?.kind === "ready" ? local.seed.replies.at(-1) : undefined;
-        if (current && (!latest || compareReplies(latest, current) <= 0))
+        if (
+          !target &&
+          current &&
+          (!latest || compareReplies(latest, current) <= 0)
+        )
           return true;
         if (local?.kind !== "ready") return false;
         seed = local.seed;
+        if (target) {
+          if (seed.root.id !== rootId || seed.root.channelId !== channelId)
+            return false;
+          if (target.id === rootId) {
+            if (seed.up.status === "ready") return false;
+          } else if (
+            !seed.replies.some(
+              (row) =>
+                row.id === target.id &&
+                row.channelId === channelId &&
+                row.rootId === rootId &&
+                canShow(row),
+            )
+          )
+            return false;
+        }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return false;
+        if (revision !== accessRevision) return rejectedJump();
       } else {
         // Inbox and saved history can both lag by several pages. Only a
         // cursorless request reaches the newest page in one jump.
@@ -1663,6 +1703,9 @@ export function openThreadReplyWindow(
         (empty || signed.replies.some((row) => row.id === end?.id))
           ? { membershipAt, replyId: end?.id }
           : undefined;
+      // Subscribers may measure receipts synchronously during publish,
+      // before the caller can position the destination.
+      if ("target" in destination) destination.beforePublish?.(end?.id);
       publish({
         ...state,
         ...view,
@@ -1673,8 +1716,9 @@ export function openThreadReplyWindow(
       });
       return true;
     } catch (error) {
-      if (!signal.aborted) stopOnReadRefusal(error);
-      return false;
+      if (signal.aborted) return false;
+      stopOnReadRefusal(error);
+      return rejectedJump();
     }
   }
   if (removedRoot) stop("deleted");
@@ -2005,6 +2049,10 @@ export function openThreadReplyWindow(
       });
     },
     getSnapshot: () => state,
+    // A deleted post can still have a placeholder with the same DOM id.
+    hasPost: (id: string) =>
+      !state.unavailable &&
+      (state.root?.id === id || state.replies.some((row) => row.id === id)),
     isReplyVerified: (id: string) => verified.has(id),
     readReceiptWindow(throughId?: string) {
       const end = throughId
@@ -2033,8 +2081,19 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
-    jumpToLatest: (...args: Parameters<typeof jumpToLatest>) =>
-      trackRead(jumpToLatest(...args)),
+    jumpToLatest: (
+      attempt: AbortSignal,
+      online: boolean,
+      readMembershipAt?: () => number | undefined,
+    ) =>
+      trackRead(jump(attempt, { online, readMembershipAt })).then(
+        (result) => result === true,
+      ),
+    jumpToPost: (
+      target: LocalPost,
+      attempt: AbortSignal,
+      beforePublish?: (lastId?: string) => void,
+    ) => trackRead(jump(attempt, { target, beforePublish })),
     verifyEnd() {
       if (
         requests.down ||

@@ -256,10 +256,14 @@ pub(super) fn record(
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    // Opposite unread halves meet at a synthetic timestamp without sharing
-    // any message. Either can commit first and both prove their own side.
-    if old.iter().any(|(_, lo, hi, stamp, _, _)| {
-        *stamp > observation && !(hi == &page_lo && hi.id == "~" || lo == &page_hi && lo.id == "~")
+    // Opposite pages can finish in either order. The unread timestamp
+    // and the excluded fromPost cursor are not overwritten by this page.
+    // Only allow a real cursor already confirmed in the touching window.
+    // The access check below still prevents joining across a refusal.
+    if old.iter().any(|(_, lo, hi, stamp, shared, _)| {
+        let boundary =
+            |key: &Cursor| key.id == "~" || (*shared && bounds.cursor.as_ref() == Some(key));
+        *stamp > observation && !(hi == &page_lo && boundary(hi) || lo == &page_hi && boundary(lo))
     }) {
         return Ok(());
     }
