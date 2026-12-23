@@ -329,14 +329,17 @@ export function useComposerSuggestions({
       reaction && beforeCaret.startsWith("-:") ? (ownReactions?.() ?? []) : [],
     [reaction, beforeCaret, ownReactions],
   );
-  const { choices: emojiChoices, pending: emojiPending } =
-    useComposerEmojiChoices(
-      emojiAccount,
-      emojiTerm?.term,
-      online,
-      own,
-      reaction,
-    );
+  const {
+    choices: emojiChoices,
+    pending: emojiPending,
+    initializing: awaitingLocalEmoji,
+  } = useComposerEmojiChoices(
+    emojiAccount,
+    emojiTerm?.term,
+    online,
+    own,
+    reaction,
+  );
   const emojiOptions = useMemo(
     () =>
       emojiTerm
@@ -898,7 +901,10 @@ export function useComposerSuggestions({
       (!commandResponse || (recipient && suggestions.pending));
     if (
       event.key === "Enter" &&
-      (selected >= 0 || awaitingInviteSuggestion || (slash && event.repeat))
+      (selected >= 0 ||
+        awaitingLocalEmoji ||
+        awaitingInviteSuggestion ||
+        (slash && event.repeat))
     ) {
       event.preventDefault();
       if (!event.repeat && selected >= 0) {

@@ -2465,3 +2465,51 @@ test("uppercase emoji queries also find uncached lowercase names and cancel both
     expect(signal?.aborted).toBe(true);
   expect(labels()).not.toContain(":team_wave:");
 });
+
+test("the first emoji completion waits for the saved tone without submitting an unfinished code", async () => {
+  const account = emojiSource();
+  type Saved = Awaited<
+    ReturnType<ComposerEmojiAccount["readSavedComposerPreferences"]>
+  >;
+  let finish!: (value: Saved) => void;
+  account.readSavedComposerPreferences.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        finish = done;
+      }),
+  );
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":clap");
+  await settle();
+  expect(options()).toHaveLength(0);
+  expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false);
+  expect(field.value).toBe(":clap");
+  await act(async () =>
+    finish({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+      emojiTone: "1F3FD",
+    }),
+  );
+  await screen.findByRole("option", { name: ":clap_medium_skin_tone:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":clap_medium_skin_tone: ");
+});
+
+test("emoji choices remain available after an unavailable or absent local tone", async () => {
+  const account = emojiSource();
+  account.readSavedComposerPreferences
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+    });
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  for (const prefix of [":clap", ":cla"]) {
+    typeAt(field, prefix);
+    await screen.findByRole("option", { name: ":clap:" });
+    fireEvent.keyDown(field, { key: "Escape" });
+  }
+});

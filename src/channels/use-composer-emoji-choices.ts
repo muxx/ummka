@@ -169,7 +169,7 @@ export function useComposerEmojiChoices(
   );
   const tone = useSyncExternalStore(
     tones?.subscribe ?? inactive,
-    tones?.getSnapshot ?? none,
+    tones?.getSuggestionTone ?? none,
   );
   useEffect(() => {
     void history?.refresh();
@@ -186,11 +186,11 @@ export function useComposerEmojiChoices(
   );
   const choices = useMemo(
     () =>
-      local && local !== "failed" && term && server
+      local && local !== "failed" && tone && term && server
         ? rankMatches(
             local,
             term,
-            tone ?? "default",
+            tone,
             recent ?? empty,
             server,
             lowercase,
@@ -200,13 +200,16 @@ export function useComposerEmojiChoices(
         : [],
     [local, term, tone, recent, server, lowercase, own, reaction],
   );
-  const pending = Boolean(
-    active &&
-      (local === undefined ||
-        (online &&
-          (searchPending(server, term) || searchPending(lowercase, folded)))),
+  const initializing = Boolean(
+    active && (local === undefined || tone === undefined),
   );
-  return { choices, pending };
+  const pending =
+    initializing ||
+    Boolean(
+      online &&
+        (searchPending(server, term) || searchPending(lowercase, folded)),
+    );
+  return { choices, pending, initializing };
 }
 
 function searchPending(server: Snapshot | undefined, term: string | undefined) {

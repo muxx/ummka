@@ -61,6 +61,7 @@ function retired(error: unknown) {
 
 function createTone(account: ComposerEmojiToneAccount) {
   let confirmed: ConfirmedTone;
+  let initialized = false;
   let attempt: ToneAttempt | null = null;
   let revision = 0;
   const listeners = new Set<() => void>();
@@ -70,7 +71,8 @@ function createTone(account: ComposerEmojiToneAccount) {
   }
 
   function publish(tone: ConfirmedTone) {
-    if (tone === confirmed) return;
+    if (initialized && tone === confirmed) return;
+    initialized = true;
     confirmed = tone;
     notify();
   }
@@ -87,6 +89,7 @@ function createTone(account: ComposerEmojiToneAccount) {
       if (requested === revision) publish(saved.emojiTone);
     } catch {
       // A failed local read leaves the most recent confirmed value usable.
+      if (requested === revision) publish(confirmed);
     }
   }
 
@@ -190,6 +193,9 @@ function createTone(account: ComposerEmojiToneAccount) {
 
   return {
     getSnapshot: () => confirmed,
+    // Preserve the distinction between absent and unknown preferences in the picker.
+    getSuggestionTone: () =>
+      initialized ? (confirmed ?? "default") : undefined,
     getAttempt: () => attempt,
     subscribe(listener: () => void) {
       listeners.add(listener);
