@@ -16,7 +16,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import * as buildPlatform from "../build-platform";
-import { isAndroid } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { accountEventConnections } from "../mattermost/account-event-connections.ts";
 import type {
@@ -418,12 +417,9 @@ test.each(["channel", "thread"] as const)(
 
 test.each([
   { name: "passive clamp", pixels: null },
-  ...(isAndroid
-    ? [
-        { name: "Android at 60 physical pixels", pixels: 60 },
-        { name: "Android at 61 physical pixels", pixels: 61 },
-      ]
-    : []),
+  { name: "39 CSS pixels", pixels: 39 },
+  { name: "40 CSS pixels", pixels: 40 },
+  { name: "41 CSS pixels", pixels: 41 },
 ])(
   "a signed reply preserves the reader's append decision after $name",
   async ({ pixels }) => {
@@ -450,7 +446,7 @@ test.each([
     let extent = 800;
     const height = () =>
       extent + (pane.querySelector(`[data-post-id="${peer.id}"]`) ? 240 : 0);
-    const start = pixels === null ? 160 : 600 - pixels / (2.625 * zoom);
+    const start = pixels === null ? 160 : 600 - pixels;
     let offset = start;
     Object.defineProperties(pane, {
       currentCSSZoom: { value: zoom },
@@ -482,7 +478,10 @@ test.each([
     }
     await deliver(liveReply);
     await thread.findByText(peer.message);
-    expect(offset).toBeCloseTo(pixels === 60 ? 840 : start, 4);
+    expect(offset).toBeCloseTo(
+      pixels !== null && pixels <= 40 ? 840 : start,
+      4,
+    );
   },
 );
 
@@ -541,7 +540,7 @@ test.each([
   },
 );
 
-test.each([0, 10, 40])(
+test.each([0, 10, 40, 41])(
   "a reopened inbox thread resumes from %i px above its mounted end",
   checkResumedThread,
 );
@@ -715,7 +714,7 @@ async function checkResumedThread(distance: number) {
     expect(feed.scrollTop).toBe(600 - distance);
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
-    const follows = buildPlatform.targetPlatform === "darwin" && distance <= 10;
+    const follows = buildPlatform.targetPlatform === "darwin" && distance <= 40;
     expect(feed.scrollTop).toBe(follows ? 875 : 600 - distance);
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     received = [...received, restored];

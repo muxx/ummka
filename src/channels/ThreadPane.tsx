@@ -130,6 +130,7 @@ import {
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelineScrollCorrection,
+  withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
@@ -2299,7 +2300,7 @@ function atThreadEnd(pane: HTMLElement) {
   );
 }
 
-class ThreadFeed extends Component<FeedProps, JumpState> {
+export class ThreadFeed extends Component<FeedProps, JumpState> {
   state: JumpState = { jump: "idle" };
 
   static getDerivedStateFromProps(
@@ -2380,16 +2381,20 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private readingPlace?: FeedPlace;
   private lastViewport?: ReturnType<typeof recordTimelineScroll>;
 
+  private withinReceiptDistance = true;
   private followOnReturn = false;
 
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
+    const clamped =
+      this.lastCorrection?.clamped &&
+      this.lastCorrection.top === pane.scrollTop;
+    if (!clamped || !this.lastViewport)
+      this.withinReceiptDistance = withinThreadReceiptDistance(pane);
     this.lastViewport = recordTimelineScroll(
       pane,
-      this.lastCorrection?.clamped && this.lastCorrection.top === pane.scrollTop
-        ? this.lastViewport?.withinFollowDistance
-        : undefined,
+      clamped ? this.lastViewport?.withinFollowDistance : undefined,
     );
     this.followOnReturn =
       this.props.state.down.status === "end" &&
@@ -2553,9 +2558,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         last &&
         (this.userNavigated ||
           (this.props.measureLinkedEnd && pane.clientHeight > 0)) &&
-        // At high zoom a few CSS pixels can exceed Android's physical
-        // follow distance. A receipt must not pull the reader back down.
-        this.lastViewport?.withinFollowDistance !== false &&
+        // A temporary range clamp must not turn a saved reading
+        // position into an end receipt.
+        this.withinReceiptDistance &&
         isLatestThreadWindow(state, this.lastReplyAt) &&
         this.isReadingAtEnd()
       )
