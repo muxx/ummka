@@ -332,7 +332,9 @@ impl Client {
         let result = require_install(&current)
             .map_err(|reason| message(reason as i32))
             .and_then(|()| apply(package, stamp));
-        if result.is_err() && Setup::read(files).stamp().as_ref() != Some(stamp) {
+        if !matches!(result, Ok(()) | Err(CONFIRM_INSTALL))
+            && Setup::read(files).stamp().as_ref() != Some(stamp)
+        {
             self.pending = None;
             return Err("deb-changed");
         }
@@ -654,6 +656,28 @@ mod tests {
     }
 
     #[test]
+    fn applied_update_still_needs_confirmation_after_setup_changes() {
+        for disconnect in [false, true] {
+            with_setup(|files| {
+                let mut client = Client::default();
+                let action = select(&mut client, files);
+                let result = client.install_with(&action, files, previous, |offer, stamp| {
+                    if disconnect {
+                        std::fs::remove_file(files[2]).unwrap();
+                    }
+                    let mut command = Command::new("/bin/sh");
+                    command.args(["-c", "read -r request; echo verifying; exit 80"]);
+                    run(command, offer, stamp, |stage| {
+                        assert_eq!(stage, Stage::Verifying)
+                    })
+                });
+                assert_eq!(result, Err("deb-confirm-install"));
+                assert!(client.pending.is_none());
+            });
+        }
+    }
+
+    #[test]
     fn cancelled_authorization_only_keeps_an_unchanged_offer() {
         with_setup(|files| {
             let mut client = Client::default();
@@ -899,15 +923,6 @@ mod tests {
         run(command, &offer, "expected", |s| stages.push(s)).unwrap();
         use Stage::*;
         assert_eq!(stages, [Checking, Downloading, Installing, Verifying]);
-        let mut uncertain = Command::new("/bin/sh");
-        uncertain.args(["-c", "read -r request; echo verifying; exit 80"]);
-        assert_eq!(
-            run(uncertain, &offer, "expected", |stage| assert_eq!(
-                stage,
-                Verifying
-            )),
-            Err("deb-confirm-install")
-        );
         for (code, expected) in [
             (126, "deb-cancelled"),
             (127, "deb-authorization"),
