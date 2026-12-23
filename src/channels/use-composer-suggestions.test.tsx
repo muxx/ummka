@@ -2094,6 +2094,9 @@ test("a removal completes the original reaction alias and tone, ordinary inserti
   typeAt(field, "-:cl");
   fireEvent.keyDown(field, { key: "Enter" });
   expect(field.value).toBe("-:clap: ");
+  typeAt(field, "-:clap: text :clap");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap: text :clap_medium_skin_tone: ");
 });
 
 test("remote emoji preserve navigation, drop duplicates, cancel stale reads and remember the server id", async () => {
@@ -2212,7 +2215,7 @@ test("plain text emoticons skip emoji lookups except in a quick reaction", async
   await waitFor(() =>
     expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
   );
-  expect(account.searchCustomEmoji.mock.calls[0][0]).toBe("-d");
+  expect(account.searchCustomEmoji.mock.calls[0][0]).toBe("-D");
 });
 
 test("a removal completes the matching owned tone even when a sibling sorts first", async () => {
@@ -2271,4 +2274,57 @@ test("custom emoji match case-insensitively and keep spelling and ID offline and
   await waitFor(() =>
     expect(account.rememberRecentEmoji).toHaveBeenCalledWith(item),
   );
+});
+
+test("the first emoji search preserves the typed case and distinct server spellings", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  const all = [serverEmoji("Team_wave"), serverEmoji("team_wave", 2)];
+  account.searchCustomEmoji.mockImplementation(async (term) => ({
+    kind: "ready",
+    emoji: all.filter((item) => item.name.includes(term)),
+  }));
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":Team_wa");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  expect(account.searchCustomEmoji.mock.calls[0][0]).toBe("Team_wa");
+  await screen.findByRole("option", { name: ":Team_wave:" });
+  typeAt(field, ":_wave");
+  await screen.findByRole("option", { name: ":team_wave:" });
+  expect(labels()).toContain(":Team_wave:");
+  fireEvent.click(screen.getByRole("option", { name: ":team_wave:" }));
+  expect(field.value).toBe(":team_wave: ");
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledWith({
+      kind: "custom",
+      id: id(2),
+      name: "team_wave",
+    }),
+  );
+});
+
+test("focused caret interaction reopens a shortcode after blur or Escape without reopening on Escape keyup", async () => {
+  const account = emojiSource();
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "До :tad");
+  await screen.findByRole("option", { name: ":tada:" });
+  act(() => field.blur());
+  expect(options()).toHaveLength(0);
+  field.focus();
+  fireEvent.click(field);
+  expect(labels()[0]).toBe(":tada:");
+  fireEvent.keyDown(field, { key: "Escape" });
+  fireEvent.keyUp(field, { key: "Escape" });
+  expect(options()).toHaveLength(0);
+  fireEvent.keyUp(field, { key: "End" });
+  expect(labels()[0]).toBe(":tada:");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("До :tada: ");
+  expect(options()).toHaveLength(0);
 });

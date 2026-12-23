@@ -1,5 +1,6 @@
 import {
   type KeyboardEvent,
+  type MouseEvent,
   memo,
   type RefObject,
   useEffect,
@@ -324,7 +325,9 @@ export function useComposerSuggestions({
   );
   const own = useMemo(
     () =>
-      emojiTerm && beforeCaret.startsWith("-:") ? (ownReactions?.() ?? []) : [],
+      emojiTerm?.from === 1 && beforeCaret.startsWith("-:")
+        ? (ownReactions?.() ?? [])
+        : [],
     [emojiTerm, beforeCaret, ownReactions],
   );
   const { choices: emojiChoices, pending: emojiPending } =
@@ -745,6 +748,23 @@ export function useComposerSuggestions({
     // is committing a completion. A caret event doesn't replace the draft.
     if (current.current?.message === node.value) type(node);
   }
+  function revisitShortcode(node: HTMLTextAreaElement) {
+    // A click or navigation key can return to a restored draft even when the
+    // browser reports no selection change. Passive selection events stay inert.
+    if (
+      enabled &&
+      emojiAccount &&
+      !composing.current &&
+      !selection.current &&
+      node === document.activeElement &&
+      node.value === message &&
+      node.selectionStart === node.selectionEnd &&
+      !(source && message.startsWith("/")) &&
+      composerEmojiTerm(message, node.selectionStart)
+    ) {
+      retain(fieldInput(node, false));
+    }
+  }
   function composition(node: HTMLTextAreaElement, active: boolean) {
     composing.current = active;
     type(node);
@@ -949,6 +969,15 @@ export function useComposerSuggestions({
     composition,
     keyDown,
     fieldProps: {
+      onClick: (event: MouseEvent<HTMLTextAreaElement>) =>
+        revisitShortcode(event.currentTarget),
+      onKeyUpCapture: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+        if (
+          !event.nativeEvent.isComposing &&
+          ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
+        )
+          revisitShortcode(event.currentTarget);
+      },
       "aria-autocomplete":
         (source || mentions || emojiAccount) && enabled
           ? ("list" as const)

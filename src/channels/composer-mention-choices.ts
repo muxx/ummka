@@ -107,7 +107,9 @@ export function composerEmojiTerm(message: string, caret: number) {
     )
   )
     return null;
-  return checkedTerm(message, caret, match[1], match[2], false);
+  const token = checkedTerm(message, caret, match[1], match[2], false);
+  // Mattermost searches custom emoji using a case-sensitive LIKE.
+  return token && { from: token.from, term: match[2] };
 }
 
 function checkedTerm(

@@ -26,12 +26,13 @@ const none = () => undefined;
 
 function rankMatches(
   local: Directory,
-  term: string,
+  query: string,
   tone: StandardEmojiTone,
   recent: readonly RecentEmoji[],
   server: Snapshot,
   own: readonly string[],
 ) {
+  const term = query.toLowerCase();
   const choices: (EmojiChoice & { rank: number; order: number })[] = [];
   function add(reference: RecentEmoji, match: string, glyph?: string) {
     const index = recent.findIndex((item) =>
@@ -83,21 +84,21 @@ function rankMatches(
     );
   }
   if (!server.denied) {
-    const remote = server.search.term === term ? server.search.entries : [];
+    const remote = server.search.term === query ? server.search.entries : [];
     const seenIds = new Set<string>();
     for (const item of [...remote, ...server.browse.entries, ...recent]) {
       if (item.kind !== "custom") continue;
       const name = item.name.toLowerCase();
       if (
         !name.includes(term) ||
-        local.findStandardEmoji(name) ||
-        seen.has(name) ||
+        local.findStandardEmoji(item.name) ||
+        seen.has(item.name) ||
         seenIds.has(item.id) ||
         server.browse.missing?.has(item.id)
       )
         continue;
       seenIds.add(item.id);
-      seen.add(name);
+      seen.add(item.name);
       add(item, name);
     }
   }
