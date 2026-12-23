@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import * as threadInbox from "./thread-inbox.ts";
 import {
   design,
   foreign,
@@ -78,7 +79,7 @@ async function openInbox(mentions = 0, unread = 0) {
   });
   fireEvent.click(await threads());
   const row = await screen.findByRole("button", { name: /Review this build/ });
-  return { focus, teamRead, mark, write, row };
+  return { account, focus, teamRead, mark, write, row, post };
 }
 
 test.each(["before", "after"])(
@@ -397,5 +398,65 @@ test.each([299, 301])(
     expect(mark.unreadMentions).toBe(0);
     if (mentionAt === 299) expect(mark.unreadReplies).toBe(1);
     else expect(write.mock.calls[1]?.[2]).toBe(302);
+  },
+);
+
+test.each(["scroll", "refresh", "later total", "focus loss"])(
+  "dispatch rechecks the visible end after a %s",
+  async (change) => {
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const { account, post, row, mark, write, focus } = await openInbox(1);
+    const release = deferred<void>();
+    const sentOld = vi.fn();
+    write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+      await release.promise;
+      sent?.();
+      sentOld();
+      return { ...mark };
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.matches(".thread-feed") ? 700 : 0;
+      },
+    );
+    fireEvent.click(row);
+    const feed = (
+      await (await pane()).findByText("Earlier")
+    ).closest<HTMLElement>(".thread-feed");
+    if (!feed) throw Error("Missing feed");
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    const inbox = opened.mock.results.at(-1)?.value;
+    if (!inbox) throw Error("Missing inbox");
+    const list = () => ({
+      items: [{ ...inboxItem(post), ...mark }],
+      nextBefore: null,
+    });
+    const held = deferred<ReturnType<typeof list>>();
+    if (change === "scroll") feed.scrollTop = 100;
+    else if (change === "focus loss") focus.mockReturnValue(false);
+    else if (change === "later total") {
+      await act(async () => inbox.refreshTotals());
+    } else {
+      account.readFollowedThreads.mockReturnValueOnce(held.promise);
+      await act(async () => {
+        void inbox.refreshReadState();
+      });
+      await waitFor(() =>
+        expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+      );
+    }
+    await act(async () => release.resolve());
+    expect(sentOld).not.toHaveBeenCalled();
+    if (change === "scroll") {
+      fireEvent.scroll(feed);
+      feed.scrollTop = 400;
+      fireEvent.scroll(feed);
+    } else if (change === "focus loss") {
+      focus.mockReturnValue(true);
+      fireEvent.focus(window);
+    } else if (change === "refresh")
+      await act(async () => held.resolve(list()));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(mark.lastViewedAt).toBe(203);
   },
 );

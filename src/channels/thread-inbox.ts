@@ -1298,6 +1298,14 @@ export function openThreadInbox(
   return {
     latestMembership: (id: string) => memberships.get(id)?.mark,
     currentMembership,
+    // A total expires even an unchanged row. Wait for any in-flight list,
+    // then let the receipt recheck it once for this total. A membership
+    // fetched by that check must not cancel its own receipt.
+    endReadRevision(id: string) {
+      return !currentMembership(id) && pages[tab].status === "loading"
+        ? ("loading" as const)
+        : totalsOrder;
+    },
     hasCurrentMembership(row: Row) {
       const current = currentMembership(row.id);
       return Boolean(current && sameRead(current, row));

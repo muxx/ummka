@@ -174,11 +174,12 @@ export function useThreadPaneRead(
   }>();
   const [commandMark, setCommandMark] = useState<Mark>();
   const manualPending = useRef(false);
+  const subscribeInbox = useCallback(
+    (listener: () => void) => inbox?.subscribe(listener) ?? (() => {}),
+    [inbox],
+  );
   const denied = useSyncExternalStore(
-    useCallback(
-      (listener) => inbox?.subscribe(listener) ?? (() => {}),
-      [inbox],
-    ),
+    subscribeInbox,
     () => inbox?.isRootDenied(rootId) ?? false,
   );
   useLayoutEffect(() => {
@@ -284,7 +285,10 @@ export function useThreadPaneRead(
     signal: AbortSignal,
     readWindow: () => VisibleWindow,
     reply?: ThreadReadReply,
-    recovery?: Attempt,
+    {
+      recovery,
+      isEndVisible,
+    }: { recovery?: Attempt; isEndVisible?: () => boolean } = {},
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
@@ -292,7 +296,7 @@ export function useThreadPaneRead(
     let previewMembership: ReturnType<typeof inbox.currentMembership>;
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const confirmingEnd =
-      !recovery && pendingEnd && reply?.createAt === pendingEnd.at
+      isEndVisible && pendingEnd && reply?.createAt === pendingEnd.at
         ? pendingEnd
         : undefined;
     const stillCurrent = () => {
@@ -301,7 +305,8 @@ export function useThreadPaneRead(
       return Boolean(
         next &&
           next.at === confirmingEnd?.at &&
-          next.kind === confirmingEnd.kind,
+          next.kind === confirmingEnd.kind &&
+          isEndVisible?.(),
       );
     };
     const prepareWindow = () => {
@@ -561,7 +566,9 @@ export function useThreadPaneRead(
         }
         if (canRepeatView(attempt, mark, window)) {
           preparingRetry = true;
-          await confirmView(signal, visibleWindow, undefined, attempt);
+          await confirmView(signal, visibleWindow, undefined, {
+            recovery: attempt,
+          });
         }
       }
     } catch (error) {
@@ -594,12 +601,11 @@ export function useThreadPaneRead(
       (typeof observation === "object" ? observation : undefined) ??
       listed ??
       (!online || visit?.getAutoReview() ? cached : undefined));
-  const membership = useSyncExternalStore(
-    useCallback(
-      (listener) => inbox?.subscribe(listener) ?? (() => {}),
-      [inbox],
-    ),
-    () => inbox?.latestMembership(rootId),
+  const membership = useSyncExternalStore(subscribeInbox, () =>
+    inbox?.latestMembership(rootId),
+  );
+  const revision = useSyncExternalStore(subscribeInbox, () =>
+    inbox?.endReadRevision(rootId),
   );
   const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
   const pendingEnd =
@@ -632,7 +638,7 @@ export function useThreadPaneRead(
         !denied,
     ),
     openingMark: mark ?? undefined,
-    pendingEnd,
+    pendingEnd: pendingEnd && { ...pendingEnd, revision },
     readThrough: mark?.lastViewedAt,
     lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:

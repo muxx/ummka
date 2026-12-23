@@ -1038,6 +1038,7 @@ function ThreadContent({
       signal,
       () => reader.readReceiptWindow(limit),
       replyToRead,
+      pendingEnd ? { isEndVisible: () => visibleEndWindow().atEnd } : undefined,
     );
     if (confirmed && readVisit)
       liveUnread?.retireCovered(readVisit.coversReply);
@@ -1129,7 +1130,7 @@ function ThreadContent({
       ?.querySelector<HTMLElement>(".thread-heading h2")
       ?.focus({ preventScroll: true });
   }, []);
-  const recoveryWindow = useEffectEvent(() => {
+  const visibleEndWindow = useEffectEvent(() => {
     const window = reader.readReceiptWindow();
     return {
       ...window,
@@ -1142,8 +1143,9 @@ function ThreadContent({
           !state.unavailable &&
           state.isFollowing !== false &&
           !reader.pendingTailCursor() &&
+          document.visibilityState === "visible" &&
           document.hasFocus() &&
-          feedRef.current?.isReadingAtEnd(),
+          feedRef.current?.isReceiptEnd(),
       ),
     };
   });
@@ -1171,7 +1173,7 @@ function ThreadContent({
         )
           focusHeading();
       },
-      recoveryWindow,
+      visibleEndWindow,
       reader.verifyEnd,
     );
     const request = { visit: readVisit, controller, result };
@@ -1242,6 +1244,7 @@ function ThreadContent({
       ? `mention:${replyToRead.id}`
       : replyToRead.id
     : "entry";
+  const endRevision = pendingEnd ? endReceipt.revision : undefined;
   const readFailed = canMark && failedTarget === readTarget;
   const finishMark = useEffectEvent(() => {
     if (
@@ -1252,7 +1255,13 @@ function ThreadContent({
     setFailedTarget(undefined);
   });
   useEffect(() => {
-    if (!online || !canMark || marked.current === readTarget) return;
+    if (
+      !online ||
+      !canMark ||
+      endRevision === "loading" ||
+      marked.current === readTarget
+    )
+      return;
     const lifetime = new AbortController();
     let attempt: AbortController | undefined;
     function leave() {
@@ -1293,7 +1302,7 @@ function ThreadContent({
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [online, canMark, readTarget, readVisit]);
+  }, [online, canMark, readTarget, readVisit, endRevision]);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure
   > | null>(null);
@@ -2939,6 +2948,15 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
       offset: top - bounds.top,
     };
+  }
+  isReceiptEnd() {
+    const pane = this.pane.current;
+    return (
+      pane &&
+      this.withinReceiptDistance &&
+      withinThreadReceiptDistance(pane) &&
+      this.isReadingAtEnd()
+    );
   }
   isReadingAtEnd() {
     const pane = this.pane.current;
