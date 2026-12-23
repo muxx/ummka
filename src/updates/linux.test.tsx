@@ -415,6 +415,8 @@ function updateSurfaces(
 const version = "1.2.3";
 const apt = { source: "apt", id: "apt-1" };
 const github = { source: "github", id: "github-1" };
+const aptOffer = { version, downloaded: false, deb: apt };
+const archive = { version, downloaded: true, deb: github };
 
 test("current DEB hosts keep the original GitHub command arguments", async () => {
   vi.mocked(invoke).mockImplementation(async (cmd) => {
@@ -522,8 +524,7 @@ test.each(["download", "install", "update"])(
 test("a failed DEB recheck retires the previously downloaded offer", async () => {
   vi.mocked(invoke).mockImplementation(async (cmd) => {
     if (cmd === "installed_app_update") return null;
-    if (cmd === "check_app_update" && calls(cmd).length === 1)
-      return { version, downloaded: true, deb: github };
+    if (cmd === "check_app_update" && calls(cmd).length === 1) return archive;
     throw "deb-permissions";
   });
   mount(undefined, true);
@@ -536,12 +537,14 @@ test("a failed DEB recheck retires the previously downloaded offer", async () =>
 
 test("APT requires confirmation from the installed package before offering restart", async () => {
   vi.mocked(invoke).mockImplementation(async (cmd) => {
-    if (cmd === "check_app_update")
-      return { version, downloaded: false, deb: apt };
+    if (cmd === "check_app_update") return aptOffer;
     return null;
   });
   mount();
-  await click("Обновить");
+  const action = await screen.findByRole("button", { name: "Обновить" });
+  action.focus();
+  fireEvent.click(action);
+  expect(document.activeElement).toBe(action);
   await screen.findByText("Повторить");
   expect(screen.queryByText("Перезапустить")).toBeNull();
   expect(calls("download_app_update")).toHaveLength(0);
@@ -618,7 +621,7 @@ test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
       if (cmd === "installed_app_update") return null;
       if (cmd === "check_app_update") {
         if (changed) throw reason;
-        return { version, downloaded: false, deb: apt };
+        return aptOffer;
       }
       if (cmd === "install_app_update") {
         changed = true;
@@ -665,7 +668,7 @@ test.each(["current", "offline"])(
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       if (cmd === "installed_app_update") return null;
       if (cmd === "check_app_update") {
-        if (!changed) return { version, downloaded: false, deb: apt };
+        if (!changed) return aptOffer;
         if (result === "offline") throw "offline";
         return null;
       }
@@ -705,7 +708,7 @@ test("holding Enter through the permissions check does not dismiss the pending c
     if (cmd === "check_app_update" && calls(cmd).length === 1)
       throw "deb-permissions";
     await wait;
-    return { version, downloaded: false, deb: apt };
+    return aptOffer;
   });
   mount();
   const button = await screen.findByRole("button", {
@@ -728,8 +731,7 @@ test.each(["same", "changed", "unknown"])(
   async (state) => {
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       if (cmd !== "check_app_update") return null;
-      if (calls(cmd).length === 1)
-        return { version, downloaded: true, deb: github };
+      if (calls(cmd).length === 1) return archive;
       if (state === "unknown") throw "offline";
       return {
         version,
@@ -743,7 +745,12 @@ test.each(["same", "changed", "unknown"])(
     await click("Проверить сейчас");
     await screen.findByText(/Не удалось проверить обновления/);
     if (state === "same") {
-      await click("Установить");
+      const install = screen.getByText("Установить");
+      install.focus();
+      await act(async () => {
+        fireEvent.click(install);
+      });
+      expect(document.activeElement).toBe(install);
       expect(calls("install_app_update")).toEqual([
         ["install_app_update", { version, deb: github }],
       ]);
@@ -756,8 +763,7 @@ test.each([true, false])(
   "a hold added after checking retires Update (Settings %s)",
   async (settings) => {
     vi.mocked(invoke).mockImplementation(async (cmd) => {
-      if (cmd === "check_app_update")
-        return { version, downloaded: false, deb: apt };
+      if (cmd === "check_app_update") return aptOffer;
       if (cmd === "install_app_update") throw "deb-held";
       return null;
     });

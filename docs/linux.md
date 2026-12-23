@@ -45,18 +45,6 @@ You can turn off update statistics in the same settings. This does not affect up
 
 Updates retain your account, local history and drafts. If you used the development preview, sign in once. Your preview data remains in its separate profile.
 
-### Set up APT
-
-The standard release still checks GitHub. Installing a deb does not connect an APT repository. Only use APT setup instructions published for your release. If none are available, keep using the standard release.
-
-If an APT-enabled build reports incomplete setup, ask your administrator to check all three files against the release instructions. The source in `/etc/apt/sources.list.d/ummka.sources` must use the dedicated key in `/etc/apt/keyrings/ummka.gpg`. Verify its fingerprint against the published value and check the package policy in `/etc/apt/preferences.d/ummka.pref`. After setup, select **Settings → Application → Check now**.
-
-### Troubleshoot APT
-
-If Ummka reports a permissions problem, ask your administrator to check the ownership and permissions of the [three APT files](#set-up-apt) and their parent directories. Keep them protected from writes by ordinary users. Do not run Ummka as root. After the repair, select **Check now**.
-
-If APT has placed Ummka on hold, leave the hold in place and contact the administrator who set it.
-
 ## Verify the download
 
 For the AppImage, use `ummka-linux-amd64.AppImage` as the filename in this command. With a current GitHub CLI signed in, replace `vX.Y.Z` with the tag shown on the [release page](https://github.com/muxx/ummka/releases/latest).

@@ -1047,6 +1047,12 @@ function UpdateProvider({
         return { text: w[phase] };
     }
   }
+  // Pending work and retries belong to the same command, even when its label changes.
+  function command() {
+    if (restartVersion) return "restart";
+    if (!deb) return "check";
+    return apt || downloaded.current ? "install" : "download";
+  }
   const settingsNotice = notice("settings");
   const appImageInstalled = appImage.current && Boolean(restartVersion);
   // An installed AppImage needs a Restart action even if Application closed
@@ -1076,18 +1082,13 @@ function UpdateProvider({
         actionKey: debMode
           ? JSON.stringify([
               replacement,
-              // Draft checks and retries still target the same restart.
-              restartVersion
-                ? "restart"
-                : phase === "downloading"
-                  ? "offer"
-                  : phase,
+              command(),
               deb?.source,
               deb?.id,
               versionOffered,
               restartVersion,
             ])
-          : String(replacement),
+          : "",
         checkingDisabled:
           installing ||
           (debMode &&
