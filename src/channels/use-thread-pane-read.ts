@@ -40,7 +40,8 @@ type Membership = NonNullable<ReturnType<ThreadInboxModel["latestMembership"]>>;
 // A late list refresh can describe a reply newer than the one known
 // when the pane reopened. Keep the opening boundary for navigation.
 function pendingThreadEnd(opening: Mark, current: Membership) {
-  if (hasEndMention(current)) return current.lastReplyAt;
+  if (hasEndMention(current))
+    return { at: current.lastViewedAt, kind: "mention" } as const;
   // A changed timestamp can be a manual unread on another device, even
   // when the newly marked reply is later than the old end.
   if (opening.unreadReplies || current.lastViewedAt !== opening.lastViewedAt)
@@ -50,7 +51,7 @@ function pendingThreadEnd(opening: Mark, current: Membership) {
     current.lastReplyAt !== undefined &&
     current.lastReplyAt > (opening.lastReplyAt ?? opening.lastViewedAt)
   )
-    return current.lastReplyAt;
+    return { at: current.lastReplyAt, kind: "reply" } as const;
 }
 
 function sameReadPosition(a: Membership, b: Membership) {
@@ -291,13 +292,16 @@ export function useThreadPaneRead(
     let previewMembership: ReturnType<typeof inbox.currentMembership>;
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const confirmingEnd =
-      !recovery &&
-      pendingEndAt !== undefined &&
-      reply?.createAt === pendingEndAt;
+      !recovery && pendingEnd && reply?.createAt === pendingEnd.at
+        ? pendingEnd
+        : undefined;
     const stillCurrent = () => {
       const current = inbox.currentMembership(rootId);
+      const next = mark && current && pendingThreadEnd(mark, current);
       return Boolean(
-        mark && current && pendingThreadEnd(mark, current) === pendingEndAt,
+        next &&
+          next.at === confirmingEnd?.at &&
+          next.kind === confirmingEnd.kind,
       );
     };
     const prepareWindow = () => {
@@ -340,10 +344,14 @@ export function useThreadPaneRead(
         : {
             ...window,
             previousViewedAt,
-            ...(confirmingEnd && {
-              endMention: membership && hasEndMention(membership),
-              stillCurrent,
-            }),
+            // The server counts mentions inclusively. Move only one
+            // millisecond beyond the verified end, never to wall time.
+            ...(confirmingEnd &&
+              window.readAt === undefined && {
+                readAt: confirmingEnd.at + 1,
+                endMention: confirmingEnd.kind === "mention",
+                stillCurrent,
+              }),
             earlierUnread: earlierUnread(membership, window),
           };
     };
@@ -363,7 +371,8 @@ export function useThreadPaneRead(
         if (recovery && membership && !sameReadPosition(membership, observed))
           membership = undefined;
       }
-      if (confirmingEnd && !stillCurrent()) return membership;
+      if (confirmingEnd && !stillCurrent())
+        throw new DOMException("Thread end superseded", "AbortError");
       if (recovery && !sameUnreadBoundary(recovery, membership))
         return membership;
       const window = readWindow();
@@ -422,6 +431,13 @@ export function useThreadPaneRead(
       } else if ("error" in outcome && outcome.error !== undefined)
         throw outcome.error;
     } catch (error) {
+      if (
+        confirmingEnd &&
+        !stillCurrent() &&
+        error instanceof DOMException &&
+        error.name === "AbortError"
+      )
+        return;
       if (visit.isCurrent()) {
         handleError(error, visit);
         if (reply && !inbox.isRootUnavailable(rootId))
@@ -586,7 +602,7 @@ export function useThreadPaneRead(
     () => inbox?.latestMembership(rootId),
   );
   const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
-  const pendingEndAt =
+  const pendingEnd =
     mark && membership && !manual && !commandMark
       ? pendingThreadEnd(mark, membership)
       : undefined;
@@ -616,7 +632,7 @@ export function useThreadPaneRead(
         !denied,
     ),
     openingMark: mark ?? undefined,
-    pendingEndAt,
+    pendingEnd,
     readThrough: mark?.lastViewedAt,
     lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:

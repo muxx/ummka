@@ -1,4 +1,4 @@
-import { inboxRow } from "./workspace-thread-mount.test-utils.tsx";
+import { deferred, inboxRow } from "./workspace-thread-mount.test-utils.tsx";
 
 // Install the native mocks before importing Tauri.
 
@@ -260,3 +260,52 @@ test.each([true, false])(
     if (!applied) expect(write.mock.calls[1]?.[2]).toBe(203);
   },
 );
+
+test("the first mention receipt leaves a reply arriving on the server unread", async () => {
+  const { mark, write, row } = await openInbox(1);
+  write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
+    sent?.();
+    mark.lastReplyAt = 301;
+    mark.lastViewedAt = at ?? Date.now();
+    mark.unreadReplies = Number(mark.lastReplyAt > mark.lastViewedAt);
+    mark.unreadMentions = Number(202 >= mark.lastViewedAt);
+    return { ...mark };
+  });
+  fireEvent.click(row);
+  await (await pane()).findByText("Earlier");
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(mark.lastViewedAt).toBe(203);
+  expect(mark.unreadReplies).toBe(1);
+  expect(mark.unreadMentions).toBe(0);
+});
+
+test("a reply becoming an end mention before dispatch starts a fresh receipt", async () => {
+  const { row, teamRead, mark, write } = await openInbox();
+  fireEvent.click(row);
+  await (await pane()).findByText("Earlier");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  mark.lastReplyAt = 301;
+  fireEvent.click(await threads());
+  await (await pane()).findByText("Just in");
+  const release = deferred<void>();
+  const sentOld = vi.fn();
+  write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+    await release.promise;
+    sent?.();
+    sentOld();
+    throw new TypeError("Lost receipt");
+  });
+  mark.unreadReplies = 1;
+  await teamRead();
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  mark.lastViewedAt = 301;
+  mark.unreadReplies = 0;
+  mark.unreadMentions = 1;
+  await teamRead();
+  await act(async () => release.resolve());
+  expect(sentOld).not.toHaveBeenCalled();
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(mark.lastViewedAt).toBe(302);
+  expect(mark.unreadMentions).toBe(0);
+});

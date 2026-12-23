@@ -852,7 +852,7 @@ export function ThreadPane(props: Props) {
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={unreadBoundary}
-        pendingEndAt={post.rootId ? undefined : read.pendingEndAt}
+        endReceipt={post.rootId ? undefined : read.pendingEnd}
         readThrough={read.readThrough}
         lastReplyAt={read.lastReplyAt ?? navigationMark?.lastReplyAt}
         confirmView={
@@ -901,7 +901,7 @@ function ThreadContent({
   newOpeningUnread,
   retryObservation,
   lastViewedAt,
-  pendingEndAt,
+  endReceipt,
   readThrough,
   lastReplyAt,
   manual,
@@ -922,7 +922,7 @@ function ThreadContent({
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
-  pendingEndAt?: number;
+  endReceipt?: ReturnType<typeof useThreadPaneRead>["pendingEnd"];
   readThrough?: number;
   lastReplyAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
@@ -1021,7 +1021,7 @@ function ThreadContent({
       ? arrival
       : undefined;
   const pendingEnd =
-    pendingEndAt !== undefined && last?.createAt === pendingEndAt;
+    endReceipt !== undefined && last?.createAt === endReceipt.at;
   const replyToRead =
     !boundedLink && liveReply
       ? liveReply
@@ -1232,7 +1232,13 @@ function ThreadContent({
   }, [online, visible, uncertainty, readVisit, endId]);
   const retryRead = useRef<(() => void) | null>(null);
   const marked = useRef<string>(undefined);
-  const readTarget = replyToRead?.id ?? "entry";
+  // A second device can read the reply while leaving its mention.
+  // Restart the pending check even though the last reply ID stayed the same.
+  const readTarget = replyToRead
+    ? pendingEnd && endReceipt.kind === "mention"
+      ? `mention:${replyToRead.id}`
+      : replyToRead.id
+    : "entry";
   const readFailed = canMark && failedTarget === readTarget;
   const finishMark = useEffectEvent(() => {
     if (
