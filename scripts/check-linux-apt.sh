@@ -159,5 +159,5 @@ for fixture in extra distro foreign; do (
 xz -c </dev/null > "$fixtures/empty.xz"
 for image in "${images[@]}"; do
     docker run --rm --pull=never --network none --platform linux/amd64 \
-      -v "$fixtures:/fixtures:ro" -i "$image" bash -seu < scripts/check-linux-apt-client.sh
+      --tmpfs /small-cache:rw,size=64k,mode=755 -v "$fixtures:/fixtures:ro" -i "$image" bash -seu < scripts/check-linux-apt-client.sh
 done

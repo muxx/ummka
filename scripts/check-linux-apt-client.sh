@@ -620,6 +620,9 @@ UMMKA_APT_PROBE=github-no-failure probe
 UMMKA_APT_PROBE=archive-unavailable probe
 UMMKA_APT_PROBE=github-wrong-key probe
 test "$(cat /usr/share/ummka/version)" = 1.0.9
+mkdir -p github/v1.0.11
+truncate -s 256K github/v1.0.11/ummka-linux-amd64.deb
+UMMKA_APT_PROBE=github-space probe
 rm /tmp/archive-error
 mv "$archive" /tmp/missing-package
 UMMKA_APT_PROBE=archive-missing probe

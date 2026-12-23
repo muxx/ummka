@@ -276,6 +276,13 @@ fn inside_offline_container() {
     assert!(Path::new("/.dockerenv").exists());
     assert!(rustix::process::geteuid().is_root());
     let mode = std::env::var("UMMKA_APT_PROBE").unwrap();
+    if mode == "github-space" {
+        assert_eq!(
+            github::archive(Path::new("/small-cache"), "1.0.11"),
+            Err(Failure::Space)
+        );
+        return;
+    }
     if mode == "proxy-archive" {
         let uri = "https://127.0.0.1/apt/pool/main/ummka_1.0.10_amd64.deb";
         let mut command = system_command("/usr/lib/apt/apt-helper");

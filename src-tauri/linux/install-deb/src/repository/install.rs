@@ -505,7 +505,7 @@ pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
     })
 }
 
-fn run_apt(mut command: Command, approved: Option<&str>) -> Result<(), Failure> {
+pub(super) fn run_apt(mut command: Command, approved: Option<&str>) -> Result<(), Failure> {
     let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

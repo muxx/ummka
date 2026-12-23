@@ -43,7 +43,7 @@ fn download(parent: &Path, url: &str, limit: u64) -> Result<impl Read, Failure> 
     } else {
         system_command("/usr/bin/prlimit")
     };
-    if !command
+    command
         .args([
             &format!("--fsize={limit}"),
             "--",
@@ -55,14 +55,8 @@ fn download(parent: &Path, url: &str, limit: u64) -> Result<impl Read, Failure> 
             "download-file",
             url,
         ])
-        .arg(&path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?
-        .success()
-    {
-        return Err(Failure::Network);
-    }
+        .arg(&path);
+    install::run_apt(command, None)?;
     use rustix::fs::OFlags;
     let file = File::options()
         .read(true)
