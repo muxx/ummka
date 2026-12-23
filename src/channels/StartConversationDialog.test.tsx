@@ -7,9 +7,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import "./workspace-dom.test-utils.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { readConversationRecipients } from "../mattermost/conversation-recipients.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
@@ -645,7 +646,7 @@ test("recent chats use last post time and allow opening deactivated history with
   fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
   expect(document.activeElement).toBe(first);
   fireEvent.click(first);
-  expect(props.choose).toHaveBeenCalledWith(history);
+  expect(props.choose).toHaveBeenCalledWith(history, 1);
   expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
 });
 test("selection prevents opening history, clearing it allows opening a matching group", async () => {
@@ -783,7 +784,7 @@ test("loads an uncached deactivated DM peer for history without granting recipie
   );
   expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
   fireEvent.click(historyButton);
-  expect(props.choose).toHaveBeenCalledWith(history);
+  expect(props.choose).toHaveBeenCalledWith(history, 42);
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });
 
@@ -835,7 +836,7 @@ test.each([false, true])(
     expect(document.activeElement).toBe(screen.getByRole("searchbox"));
     expect(tick("person-1")).toBeTruthy();
     fireEvent.click(button);
-    expect(props.choose).toHaveBeenCalledWith(history);
+    expect(props.choose).toHaveBeenCalledWith(history, 42);
   },
 );
 
@@ -853,3 +854,71 @@ test("a reactivated recipient with a newer update is selectable despite old deac
     screen.queryByRole("button", { name: /person-30.*Deactivated/ }),
   ).toBeNull();
 });
+
+test("live workspace deactivation overrides an older saved peer while the picker stays open", async () => {
+  const { props } = recentSetup();
+  const active = { ...peers[0], updateAt: 10 };
+  const saved = { profiles: { [active.id]: active }, usernames: {} };
+  const account = {
+    ...props.account,
+    readSavedProfiles: vi.fn().mockResolvedValue(saved),
+  };
+  const view = render(
+    <StartConversationDialog {...props} visible={saved} account={account} />,
+  );
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Select person-1" }),
+  );
+  const visible = {
+    profiles: { [active.id]: { ...active, deleteAt: 44 } },
+    usernames: {},
+  };
+  view.rerender(
+    <StartConversationDialog {...props} visible={visible} account={account} />,
+  );
+  expect(screen.queryByRole("checkbox", { name: /person-1$/ })).toBeNull();
+  expect(submit().getAttribute("aria-disabled")).toBe("true");
+  expect(
+    screen.getByRole("button", { name: /person-1.*Deactivated/ }),
+  ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "directory deactivation clears selection only on explicit evidence, returned %s",
+  async (explicit) => {
+    const props = setup();
+    const row = (i: number, delete_at = 0) => ({
+      id: person(i).id,
+      username: "person-" + i,
+      delete_at,
+    });
+    const fetchApi = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([row(1), row(2)]))
+      .mockResolvedValueOnce(
+        Response.json(explicit ? [row(1, 34), row(2)] : [row(2)]),
+      );
+    const config = new Configuration({
+      basePath: "https://example.test",
+      fetchApi,
+    });
+    props.account.readConversationRecipients = (team, query, signal, early) =>
+      readConversationRecipients(
+        config,
+        own.id,
+        team,
+        query,
+        async () => ({ dmRecipientScope: "team" }),
+        signal,
+        early,
+      );
+    render(<StartConversationDialog {...props} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "person-1" }));
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "person" },
+    });
+    await screen.findByRole("checkbox", { name: "person-2" });
+    expect(screen.queryByRole("checkbox", { name: "person-1" })).toBeNull();
+    expect(submit().getAttribute("aria-disabled")).toBe(String(explicit));
+  },
+);

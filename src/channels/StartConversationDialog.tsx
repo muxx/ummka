@@ -12,9 +12,10 @@ import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type ChannelProfile,
-  indexChannelProfiles,
   isDeactivated,
   type NameFormat,
+  newestProfile,
+  profileActivityAt,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import { recentConversations } from "../mattermost/known-conversation-search.ts";
@@ -28,27 +29,17 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import { useConversationRecipientPages } from "./use-conversation-recipient-pages.ts";
-import { useKnownConversationProfiles } from "./use-known-conversation-profiles.ts";
+import {
+  type ConversationProfileAccount,
+  conversationProfiles,
+  useKnownConversationProfiles,
+} from "./use-known-conversation-profiles.ts";
 import { useRecipientConversationOpening } from "./use-recipient-conversation-opening.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 import "./start-conversation.css";
 
 type Room = TeamSidebar["data"]["channels"][number];
-// A directory page and a history lookup can finish in either order.
-// Require a later profile update to supersede a known deactivation.
-function deactivatedSince(
-  person: ChannelProfile,
-  history: ChannelProfile | undefined,
-) {
-  return (
-    history &&
-    isDeactivated(history) &&
-    Math.max(history.deleteAt ?? 0, history.updateAt ?? 0) >=
-      (person.updateAt ?? 0)
-  );
-}
-
 type Roster =
   | { kind: "loading" | "retrying" | "incomplete" | "denied" }
   | { kind: "ready"; profiles: ChannelProfile[] };
@@ -71,12 +62,7 @@ export function StartConversationDialog({
     WorkspaceConnection,
     "readConversationRecipients" | "openRecipientConversation"
   > &
-    Partial<
-      Pick<
-        WorkspaceConnection,
-        "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
-      >
-    >;
+    ConversationProfileAccount;
   visible?: SavedProfiles;
   origin?: {
     id: string;
@@ -89,7 +75,7 @@ export function StartConversationDialog({
   online: boolean;
   directory: WorkspaceRead<TeamSidebar>;
   refresh: () => void;
-  choose: (room: Room) => void;
+  choose: (room: Room, deactivatedAt?: number) => void;
   dismiss: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -247,12 +233,14 @@ export function StartConversationDialog({
     }
   });
 
-  function close(room?: Room) {
+  function close(room?: Room, peer?: ChannelProfile) {
     if (closed.current) return;
     closed.current = true;
     stop();
     dialog.current?.close();
-    if (room) choose(room);
+    if (room && peer && isDeactivated(peer))
+      choose(room, profileActivityAt(peer));
+    else if (room) choose(room);
     else dismiss();
   }
   function allowed(id: string, selection = selected) {
@@ -296,29 +284,24 @@ export function StartConversationDialog({
         : "recent"
       : undefined,
   );
-  const saved = origin ? undefined : (resolved?.profiles ?? visible);
-  const eligible = useMemo(
-    () =>
-      state.profiles.filter(
-        (person) => !deactivatedSince(person, saved?.profiles[person.id]),
-      ),
-    [state.profiles, saved],
-  );
   const profiles = useMemo(
     () =>
-      indexChannelProfiles(
-        [...Object.values(saved?.profiles ?? {}), ...eligible],
-        saved?.usernames,
+      conversationProfiles(
+        resolved?.profiles,
+        origin ? undefined : visible,
+        state.profiles,
+        pages.deactivated,
       ),
-    [saved, eligible],
+    [resolved, origin, visible, state.profiles, pages.deactivated],
   );
   useLayoutEffect(() => {
-    if (!saved || !selected.size) return;
+    if (!selected.size) return;
     const keep = Array.from(selected).filter(
-      ([id, person]) => !deactivatedSince(person, profiles.byId.get(id)),
+      ([id, person]) =>
+        !isDeactivated(newestProfile(profiles.byId.get(id), person)),
     );
     if (keep.length !== selected.size) setSelected(new Map(keep));
-  }, [profiles, saved, selected]);
+  }, [profiles, selected]);
   const recent = useMemo(() => {
     if (!channels || !online || state.status === "denied") return [];
     return recentConversations(
@@ -352,7 +335,11 @@ export function StartConversationDialog({
   const chats = recent.filter(
     (row) => !row.profile || !people.has(row.profile.id),
   );
-  const candidates = new Map(eligible.map((p) => [p.id, p]));
+  const candidates = new Map<string, ChannelProfile>();
+  for (const person of state.profiles) {
+    const profile = profiles.byId.get(person.id);
+    if (profile && !isDeactivated(profile)) candidates.set(profile.id, profile);
+  }
   const options = new Map(candidates);
   for (const { profile } of chats) if (profile) options.delete(profile.id);
   if (rosterReady)
@@ -626,7 +613,7 @@ export function StartConversationDialog({
                       className="recipient-picker__row"
                       disabled={disabled}
                       onClick={() => {
-                        if (!selecting) close(channel);
+                        if (!selecting) close(channel, profile);
                         else if (person) toggle(person);
                       }}
                     >

@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import {
   addGroupUsernames,
+  type ChannelProfile,
   directPartnerId,
+  indexChannelProfiles,
+  newestProfile,
 } from "../mattermost/channel-profiles.ts";
 import { conversationHistory } from "../mattermost/known-conversation-search.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
@@ -10,22 +13,42 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-type Account = Partial<
+export function conversationProfiles(
+  saved: SavedProfiles | null | undefined,
+  visible: SavedProfiles | undefined,
+  directory?: readonly ChannelProfile[],
+  deactivated?: ReadonlyMap<string, ChannelProfile>,
+) {
+  const latest = new Map<string, ChannelProfile>();
+  function include(person: ChannelProfile) {
+    latest.set(person.id, newestProfile(latest.get(person.id), person));
+  }
+  for (const person of Object.values(saved?.profiles ?? {})) include(person);
+  for (const person of Object.values(visible?.profiles ?? {})) include(person);
+  if (directory) for (const person of directory) include(person);
+  if (deactivated) for (const person of deactivated.values()) include(person);
+  return indexChannelProfiles(
+    [...latest.values()],
+    saved?.usernames ?? visible?.usernames,
+  );
+}
+
+export type ConversationProfileAccount = Partial<
   Pick<
     WorkspaceConnection,
     "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
   >
 >;
 export function useKnownConversationProfiles(
-  connection: Account,
+  connection: ConversationProfileAccount,
   channels: TeamSidebar["data"]["channels"] | undefined,
   userId: string,
   sessionIssue: (issue: "session" | "unauthorized") => void,
-  history?: "recent" | "search",
+  history?: "recent" | "search" | "switch",
 ) {
   const [local, setLocal] = useState<{
     channels: typeof channels;
-    account: Account;
+    account: ConversationProfileAccount;
     userId: string;
     profiles: SavedProfiles | null;
   } | null>(null);
@@ -71,10 +94,11 @@ export function useKnownConversationProfiles(
         // A hidden, read DM may never have shown up in the visible sidebar.
         // Resolve its title independently of eligibility to start a new DM.
         const ids = new Set<string>();
-        for (const room of conversationHistory(
-          channels,
-          history === "search",
-        )) {
+        const rooms =
+          history === "switch"
+            ? channels
+            : conversationHistory(channels, history === "search");
+        for (const room of rooms) {
           const peer = room.kind === "D" && directPartnerId(room.name, userId);
           if (peer && !profiles.profiles[peer]) ids.add(peer);
         }

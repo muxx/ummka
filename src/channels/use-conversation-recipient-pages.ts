@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import {
+  type ChannelProfile,
+  newestProfile,
+} from "../mattermost/channel-profiles.ts";
 import type { RecipientPage } from "../mattermost/conversation-recipients.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -28,6 +31,11 @@ export function useConversationRecipientPages(
   online: boolean,
   sessionIssue: (issue: "unauthorized" | "session") => void,
 ) {
+  // An omitted ID says nothing about an earlier selection. Keep explicit
+  // deactivations through refinements and partial remote-user responses.
+  const [deactivated, setDeactivated] = useState(
+    () => new Map<string, ChannelProfile>(),
+  );
   const [request, setRequest] = useState(() => firstPage(""));
   const [result, setResult] = useState<{
     request: PageRequest;
@@ -40,6 +48,16 @@ export function useConversationRecipientPages(
     const { signal } = controller;
     function publish(state: PageState) {
       if (!signal.aborted) setResult({ request, state });
+    }
+    function observe(page: RecipientPage) {
+      const inactive = page.deactivated;
+      if (signal.aborted || !inactive?.length) return;
+      setDeactivated((previous) => {
+        const next = new Map(previous);
+        for (const p of inactive)
+          next.set(p.id, newestProfile(next.get(p.id), p));
+        return next;
+      });
     }
     async function load() {
       const { page, term, previous, retry } = request;
@@ -58,6 +76,7 @@ export function useConversationRecipientPages(
           signal,
           (partial) => {
             if (signal.aborted) return;
+            observe(partial);
             local = new Set(partial.profiles.map(({ id }) => id));
             publish({
               status: "checking",
@@ -66,6 +85,7 @@ export function useConversationRecipientPages(
             });
           },
         );
+        observe(next);
         const firstNew = next.profiles.find(({ id }) => !completed.has(id));
         publish({
           status: "ready",
@@ -111,6 +131,7 @@ export function useConversationRecipientPages(
 
   return {
     state,
+    deactivated,
     term: request.term,
     page: request.page,
     search: (term: string) => setRequest(firstPage(term)),

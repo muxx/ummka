@@ -166,6 +166,26 @@ export function hasDeactivatedPartner(
   return Boolean(profile && isDeactivated(profile));
 }
 
+// Reads can finish out of order. A later profile update can confirm
+// reactivation. At equal times, keep the explicit deactivation.
+export function profileActivityAt(person: ChannelProfile) {
+  return Math.max(person.updateAt ?? 0, person.deleteAt ?? 0);
+}
+
+export function newestProfile(
+  prior: ChannelProfile | undefined,
+  person: ChannelProfile,
+) {
+  if (!prior) return person;
+  const delta = profileActivityAt(person) - profileActivityAt(prior);
+  if (
+    delta < 0 ||
+    (delta === 0 && isDeactivated(prior) && !isDeactivated(person))
+  )
+    return prior;
+  return person;
+}
+
 export function indexChannelProfiles(
   profiles: readonly ChannelProfile[],
   matchedNames?: Readonly<Record<string, string>>,

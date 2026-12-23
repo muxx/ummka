@@ -15,6 +15,7 @@ export type RecipientQuery =
 
 export type RecipientPage = {
   profiles: ChannelProfile[];
+  deactivated?: ChannelProfile[];
   nextPage: number | null;
 };
 type RecipientPolicy = Pick<
@@ -95,6 +96,7 @@ export async function readConversationRecipients(
   const {
     headers,
     remoteIds: remote,
+    deactivated,
     profiles,
     nextPage,
   } = await readActiveProfiles(
@@ -103,6 +105,9 @@ export async function readConversationRecipients(
     page === null ? { term } : { page },
     signal,
   );
+  const metadata = deactivated.length
+    ? { nextPage, deactivated }
+    : { nextPage };
   const remoteIds = new Set(
     profiles
       .filter((profile) => profile.id !== userId && remote.has(profile.id))
@@ -112,11 +117,11 @@ export async function readConversationRecipients(
     !remoteIds.size ||
     (sharedChannelDMs === true && predatesRemoteDmCheck(headers))
   )
-    return { profiles, nextPage };
+    return { profiles, ...metadata };
 
   const localPage = {
     profiles: profiles.filter((profile) => !remoteIds.has(profile.id)),
-    nextPage,
+    ...metadata,
   };
   if (sharedChannelDMs !== true) return localPage;
 
@@ -145,6 +150,6 @@ export async function readConversationRecipients(
     profiles: profiles.filter(
       (profile) => !remoteIds.has(profile.id) || allowed.has(profile.id),
     ),
-    nextPage,
+    ...metadata,
   };
 }

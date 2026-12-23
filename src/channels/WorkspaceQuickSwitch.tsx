@@ -14,7 +14,6 @@ import {
 } from "../build-platform.ts";
 import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import { indexChannelProfiles } from "../mattermost/channel-profiles.ts";
 import { parseChannelsLink } from "../mattermost/channels-link.ts";
 import {
   conversationTitleMatch,
@@ -30,7 +29,11 @@ import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import { shortcutKey } from "./shortcut-key.ts";
-import { useKnownConversationProfiles } from "./use-known-conversation-profiles.ts";
+import {
+  type ConversationProfileAccount,
+  conversationProfiles,
+  useKnownConversationProfiles,
+} from "./use-known-conversation-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -116,7 +119,8 @@ function SwitchIcon({ kind }: { kind: keyof typeof icons }) {
 }
 
 type Source = {
-  connection: Pick<WorkspaceConnection, "readSavedProfiles">;
+  connection: Pick<WorkspaceConnection, "readSavedProfiles"> &
+    ConversationProfileAccount;
   serverUrl: string;
   teamName: string;
   online: boolean;
@@ -175,14 +179,11 @@ function QuickSwitchDialog({
     channels,
     userId,
     sessionIssue,
+    source.online ? "switch" : undefined,
   );
   const search = useMemo(() => {
     if (!snapshot || !preferences) return null;
-    const saved = resolved?.profiles ?? visible;
-    const profiles = indexChannelProfiles(
-      Object.values(saved.profiles),
-      saved.usernames,
-    );
+    const profiles = conversationProfiles(resolved?.profiles, visible);
     return prepareKnownConversationSearch(
       snapshot,
       {
