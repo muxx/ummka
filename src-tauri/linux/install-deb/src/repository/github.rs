@@ -132,7 +132,10 @@ pub(super) fn signature(cache: &Path, version: &str) -> Result<String, Failure> 
 // the private copy's SHA256, release signature, version, name and architecture.
 pub(super) fn archive(cache: &Path, version: &str) -> Result<(), Failure> {
     let url = format!("{RELEASES}/v{version}/{ASSET}");
-    let mut source = download(cache, &url, MAX_DEB)?;
+    let mut source = download(cache, &url, MAX_DEB).map_err(|reason| match reason {
+        Failure::Missing | Failure::Network | Failure::Apt => Failure::GithubDownload,
+        other => other,
+    })?;
     let mut copy = File::options()
         .write(true)
         .create_new(true)

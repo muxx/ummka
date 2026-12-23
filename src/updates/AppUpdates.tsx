@@ -1090,6 +1090,8 @@ function UpdateProvider({
       const guide = phase === "deb-unconfigured" ? "connect" : "recover";
       const text = debMessages[phase][language];
       switch (phase) {
+        case "deb-github-download":
+          return { text, action: w.retry, run: () => void check(surface) };
         case "deb-index-unavailable":
           return {
             text,

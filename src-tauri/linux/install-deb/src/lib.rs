@@ -29,6 +29,7 @@ pub enum Failure {
     UnsafePermissions = 81,
     IndexUnavailable = 82,
     ManifestUnavailable = 83,
+    GithubDownload = 84,
     Cancelled = 126,
     Authorization = 127,
 }
@@ -60,6 +61,7 @@ fn message(code: i32) -> &'static str {
         (UnsafePermissions, "deb-permissions"),
         (IndexUnavailable, "deb-index-unavailable"),
         (ManifestUnavailable, "deb-manifest"),
+        (GithubDownload, "deb-github-download"),
         (Cancelled, "deb-cancelled"),
         (Authorization, "deb-authorization"),
     ]
@@ -107,6 +109,7 @@ mod tests {
             (81, "deb-permissions"),
             (82, "deb-index-unavailable"),
             (83, "deb-manifest"),
+            (84, "deb-github-download"),
             (1, "deb-apt"),
             (100, "deb-apt"),
         ] {

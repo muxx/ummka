@@ -54,6 +54,10 @@ export const debMessages = {
     ru: "Не удалось скачать пакеты. Проверьте подключение или повторите позже.",
     en: "Couldn’t download packages. Check your connection or try again later.",
   },
+  "deb-github-download": {
+    ru: "Не удалось скачать Ummka с GitHub. Повторите проверку через APT.",
+    en: "Couldn’t download Ummka from GitHub. Check again through APT.",
+  },
   "deb-missing": {
     ru: "Пакет не найден. Обновите списки пакетов в APT.",
     en: "Package not found. Refresh the APT package lists.",

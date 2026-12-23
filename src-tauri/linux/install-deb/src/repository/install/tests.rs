@@ -423,6 +423,7 @@ fn inside_offline_container() {
         "github-held" => Err(Failure::Held),
         "github-changed" | "github-no-failure" => Err(Failure::Changed),
         "archive-missing" => Err(Failure::Missing),
+        "github-archive-missing" => Err(Failure::GithubDownload),
         "github-pinned" | "github-late-pin" => Err(Failure::Conflict),
         "github-install" => Ok(()),
         "pending" | "late-pending" => Err(Failure::Interrupted),

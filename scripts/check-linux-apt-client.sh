@@ -617,6 +617,11 @@ apt-mark unhold ummka >/dev/null
 UMMKA_APT_PROBE=github-no-failure probe
 test "$(grep -c '^github/' /tmp/requests)" = 0
 UMMKA_APT_PROBE=archive-unavailable probe
+mv "$asset" /tmp/github-archive
+UMMKA_APT_PROBE=github-archive-missing probe
+mv /tmp/github-archive "$asset"
+UMMKA_APT_PROBE=github-no-failure probe
+UMMKA_APT_PROBE=archive-unavailable probe
 printf 'X' | dd of="$asset" bs=1 count=1 conv=notrunc status=none
 UMMKA_APT_PROBE=github-corrupt probe
 cp "$archive" "$asset"

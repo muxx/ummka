@@ -1459,19 +1459,27 @@ for (const settings of [false, true]) {
     },
   );
 
-  test.each(["deb-archive-offline", "deb-index-unavailable"])(
-    `interrupted GitHub transfer after %s checks APT again (settings=${settings})`,
-    async (error) => {
+  test.each([
+    ["deb-archive-offline", "deb-network"],
+    ["deb-archive-offline", "deb-github-download"],
+    ["deb-index-unavailable", "deb-github-download"],
+  ] as const)(
+    `GitHub transfer after %s fails with %s and checks APT again (settings=${settings})`,
+    async (error, failure) => {
       vi.mocked(invoke).mockImplementation(async (cmd, args) => {
         if (cmd === "check_app_update") return aptOffer;
         if (cmd === "install_app_update")
-          throw (args as { github?: boolean }).github ? "deb-network" : error;
+          throw (args as { github?: boolean }).github ? failure : error;
         return null;
       });
       render(updateSurfaces("en", settings));
       await click("Update");
       if (error === "deb-index-unavailable") await click("Check GitHub");
       await click("Update from GitHub");
+      if (failure === "deb-github-download") {
+        await screen.findByText(/Couldn’t download Ummka from GitHub/);
+        expect(screen.queryByText(/Refresh the APT package lists/)).toBeNull();
+      }
       expect(calls("install_app_update").map(([, args]) => args)).toEqual([
         { version, deb: apt, progress: expect.anything() },
         { version, deb: apt, github: true, progress: expect.anything() },
