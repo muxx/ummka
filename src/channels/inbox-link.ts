@@ -30,8 +30,8 @@ export function captureInboxLink(
     session.reader.channelId !== channelId
   )
     return;
-  const { reader } = session;
-  session.feed?.current?.beginLink();
+  const { reader, feed } = session;
+  feed?.current?.beginLink();
   return {
     teamName,
     rootId,
@@ -46,17 +46,13 @@ export function captureInboxLink(
         return true;
       }
       const root = id === current.root?.id ? current.root : undefined;
-      if (
-        root
-          ? !session.feed?.current?.hasRoot()
-          : !current.replies.some((row) => row.id === id)
-      ) {
+      if (root ? !feed?.current?.hasRoot() : !reader.hasPost(id)) {
         const target = root ?? post;
         if (!target) return false;
         const loaded = await reader.jumpToPost(
           target,
           signal,
-          session.feed?.current?.holdLinkEnd,
+          feed?.current?.holdLinkEnd,
         );
         if (signal.aborted || active.current !== session) {
           request.dismiss();
@@ -84,14 +80,25 @@ export function captureInboxLink(
         () => {},
         () => {
           if (active.current !== session) request.dismiss();
-          else if (focusedPostPosition(panes, id, true) === "visible") {
-            signal.removeEventListener("abort", stop);
+          else if (!reader.hasPost(id)) {
+            request.stop("unavailable");
+            if (
+              focusedPostPosition(panes, origin.postId, true, anchor) ===
+              "visible"
+            )
+              anchor.focus({ preventScroll: true });
+          } else if (focusedPostPosition(panes, id, true) === "visible") {
+            signal.removeEventListener("abort", cancel);
             stop();
             request.shown(id);
           } else request.showPendingActions();
         },
       );
-      signal.addEventListener("abort", stop, { once: true });
+      function cancel() {
+        stop();
+        if (active.current === session) feed?.current?.cancelLinkPosition();
+      }
+      signal.addEventListener("abort", cancel, { once: true });
       return true;
     },
   };

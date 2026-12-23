@@ -223,7 +223,11 @@ export type OpenThreadSession = {
   showLink?: (id: string) => void;
   feed?: RefObject<Pick<
     ThreadFeed,
-    "beginLink" | "restoreLink" | "hasRoot" | "holdLinkEnd"
+    | "beginLink"
+    | "cancelLinkPosition"
+    | "restoreLink"
+    | "hasRoot"
+    | "holdLinkEnd"
   > | null>;
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
@@ -2443,6 +2447,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
   beginLink() {
+    if (typeof this.props.arrivalRequest === "object")
+      this.cancelLinkPosition();
     if (!this.jumping) return;
     this.jumping.abort();
     this.jumping = undefined;
@@ -2627,17 +2633,22 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
 
+  cancelLinkPosition() {
+    this.centering.cancel();
+    this.clearArrival?.();
+    this.clearArrival = undefined;
+    this.positionOpeningReply = false;
+    this.lastCorrection = undefined;
+    this.readingPlace = undefined;
+  }
+
   restoreLink(
     origin: PublishedReadingOrigin,
     signal: AbortSignal,
     landed: (notice?: PublishedLinkLanding) => void,
   ) {
     this.holdLinkEnd(this.props.state.replies.at(-1)?.id);
-    this.centering.cancel();
-    this.clearArrival?.();
-    this.positionOpeningReply = false;
-    this.lastCorrection = undefined;
-    this.readingPlace = undefined;
+    this.cancelLinkPosition();
     const stop = restoreReadingLink(
       this.frame,
       origin,
@@ -2645,15 +2656,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         signal.removeEventListener("abort", stop);
         landed(notice);
       },
-      () => {
-        // A deletion before the focus frame can leave a placeholder with
-        // the same post id. Check the active reader before focusing it.
-        const { root, replies } = this.props.reader.getSnapshot();
-        return (
-          root?.id !== origin.postId &&
-          !replies.some((row) => row.id === origin.postId)
-        );
-      },
+      () => !this.props.reader.hasPost(origin.postId),
     );
     this.clearArrival = () => {
       signal.removeEventListener("abort", stop);

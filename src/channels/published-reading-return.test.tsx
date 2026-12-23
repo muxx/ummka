@@ -1384,6 +1384,59 @@ test("links to a reply and root keep the selected discussion and its editor moun
   );
 });
 
+test.each(["deleted", "superseded"])(
+  "an unconfirmed link cannot finish after its target is %s",
+  async (change) => {
+    const { account, field, link, earlier } = await openLinkedDiscussion();
+    const toRoot = screen.getByRole("link", { name: "Root" });
+    const pane = link.closest<HTMLElement>(".thread-feed");
+    const target = toRoot.closest("article");
+    if (!pane || !target) throw Error("Missing mounted thread");
+    Object.defineProperties(pane, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 700 },
+    });
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    target.getBoundingClientRect = () =>
+      new DOMRect(0, 310 - pane.scrollTop, 400, 40);
+    pane.scrollTop = 90;
+    const held = deferred();
+    vi.useFakeTimers({
+      toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    try {
+      await act(async () => fireEvent.click(link));
+      expect(document.activeElement).toBe(target);
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
+      if (change === "deleted") {
+        await act(async () =>
+          account.notifyChannelHistoryChanged(design, undefined, [
+            { kind: "remove", channelId: design, id: earlier.id },
+          ]),
+        );
+        expect(toRoot.isConnected).toBe(false);
+      } else {
+        vi.mocked(getCurrentAccountId).mockImplementationOnce(async () => {
+          await held.promise;
+          return user;
+        });
+        await act(async () => fireEvent.click(toRoot));
+      }
+      await act(async () => vi.advanceTimersToNextFrame());
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
+      expect(field.isConnected).toBe(true);
+      if (change === "deleted") {
+        expect(screen.getByText("This message is unavailable.")).toBeTruthy();
+        expect(document.activeElement).toBe(link);
+      } else expect(pane.scrollTop).toBe(90);
+    } finally {
+      vi.useRealTimers();
+      await act(async () => held.resolve());
+    }
+    if (change === "superseded") await waitForPublishedReceipt(root.id);
+  },
+);
+
 test("return notices a deleted source before the focus frame", async () => {
   const { account, field, link, source } = await openLinkedDiscussion();
   fireEvent.click(link);

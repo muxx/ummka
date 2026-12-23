@@ -2049,6 +2049,10 @@ export function openThreadReplyWindow(
       });
     },
     getSnapshot: () => state,
+    // A deleted post can still have a placeholder with the same DOM id.
+    hasPost: (id: string) =>
+      !state.unavailable &&
+      (state.root?.id === id || state.replies.some((row) => row.id === id)),
     isReplyVerified: (id: string) => verified.has(id),
     readReceiptWindow(throughId?: string) {
       const end = throughId
