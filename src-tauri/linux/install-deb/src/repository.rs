@@ -712,7 +712,46 @@ fn offline_candidate(cache: &Path, url: &str, offer: &Offer) -> Result<bool, Fai
             return Err(Failure::Conflict);
         }
     }
+    check_unlisted(cache, url, &offer.version)?;
     Ok(true)
+}
+
+// Ask APT to apply its actual preferences to the proposed version. Keep this
+// policy-only record out of the lists used for verification and installation.
+fn check_unlisted(cache: &Path, url: &str, version: &str) -> Result<(), Failure> {
+    let dir = tempfile::tempdir_in(cache)?;
+    let lists = dir.path();
+    let target = output(
+        scoped("/usr/bin/apt-get", lists, &cache.join("sources")).args([
+            "indextargets",
+            "--no-release-info",
+            "--format",
+            "$(FILENAME)",
+            "Identifier: Packages",
+            "Architecture: amd64",
+            "Component: main",
+        ]),
+    )?;
+    let name = Path::new(target.trim())
+        .strip_prefix(lists)
+        .ok()
+        .and_then(|path| path.to_str())
+        .filter(|s| !s.contains(['/', '\n']))
+        .ok_or(Failure::Conflict)?;
+    let prefix = name
+        .strip_suffix("main_binary-amd64_Packages")
+        .filter(|s| s.ends_with("_dists_ummka-stable_"))
+        .ok_or(Failure::Conflict)?;
+    fs::write(
+        lists.join(name),
+        format!("Package: ummka\nVersion: {version}\nArchitecture: amd64\n\n"),
+    )?;
+    fs::write(
+        lists.join(format!("{prefix}Release")),
+        "Origin: Ummka\nLabel: Ummka\nSuite: ummka-stable\nCodename: ummka-stable\nArchitectures: amd64\nComponents: main\n",
+    )?;
+    link_system(lists, &policy_lists(lists)?, Some(prefix))?;
+    check_candidate(lists, url, version)
 }
 
 fn check_candidate(lists: &Path, url: &str, version: &str) -> Result<(), Failure> {

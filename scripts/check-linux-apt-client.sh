@@ -659,6 +659,12 @@ update
 touch /tmp/index-error
 check github
 admin=/etc/apt/preferences.d/00-admin.pref
+# The offered version does not appear in the system lists.
+for priority in -1 700; do
+    printf 'Package: ummka:amd64\nPin: version 1.0.10\nPin-Priority: %s\n' "$priority" >"$admin"
+    check github-pinned
+    UMMKA_APT_PROBE=github-pinned probe
+done
 for priority in 1001 -1; do
     printf 'Package: ummka:amd64\nPin: version 1.0.9\nPin-Priority: %s\n' "$priority" >"$admin"
     check github-pinned
