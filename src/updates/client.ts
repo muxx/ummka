@@ -4,7 +4,11 @@ import { isAndroid, targetPlatform } from "../build-platform";
 
 import { captureUpdateCheck, type UpdateCheckMode } from "./telemetry";
 
+// Opaque handle for this offer, including its source. Legacy hosts omit it.
+export type DebOffer = { source: "apt" | "github"; id: string };
 export type Offer = {
+  deb?: DebOffer;
+  cached?: boolean;
   appImage?: boolean;
   version: string;
   downloaded: boolean;
@@ -23,10 +27,10 @@ export async function checkUpdate(
     ? { version: result.version, downloaded: result.downloaded }
     : null;
 }
-export function downloadUpdate(version: string) {
+export function downloadUpdate(version: string, deb?: DebOffer) {
   return invoke(
     isAndroid ? "plugin:app-updates|download" : "download_app_update",
-    { version },
+    deb ? { version, deb } : { version },
   );
 }
 export function installedUpdate() {
@@ -35,9 +39,9 @@ export function installedUpdate() {
 export function restartUpdate(version: string) {
   return invoke<void>("restart_app_update", { version });
 }
-export async function installUpdate(version: string) {
+export async function installUpdate(version: string, deb?: DebOffer) {
   if (!isAndroid) {
-    await invoke("install_app_update", { version });
+    await invoke("install_app_update", deb ? { version, deb } : { version });
     return targetPlatform === "linux"
       ? ("installer" as const)
       : ("restarting" as const);

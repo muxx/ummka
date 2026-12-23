@@ -17,6 +17,7 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
+import { guardButtonActivation } from "../controls/button-activation";
 import { openDialog, watchDialogs } from "../controls/open-dialog";
 import {
   returnWindowFocus,
@@ -25,6 +26,7 @@ import {
 import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
+  type DebOffer,
   downloadUpdate,
   installedUpdate,
   installUpdate,
@@ -32,6 +34,12 @@ import {
   openInstallSettings,
   restartUpdate,
 } from "./client";
+import {
+  type DebGuide,
+  debMessages,
+  InstallationGuide,
+  isDebRefusal,
+} from "./deb";
 import {
   setUpdateStatistics,
   sharesUpdateStatistics,
@@ -47,6 +55,8 @@ const words = {
     checking: "Проверяем обновления…",
     offer: (v: string) => `Доступна Ummka ${v}`,
     download: "Скачать",
+    update: "Обновить",
+    confirm: "Подтвердите обновление в системном окне",
     downloading: (v: string) => `Загружаем Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} загружена`,
     installed: (v: string) => `Ummka ${v} установлена`,
@@ -63,6 +73,7 @@ const words = {
     failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
+    confirmInstall: "Не удалось проверить установленную версию Ummka",
     failedInstall: "Не удалось установить обновление",
     missingDownload: "Скачайте обновление ещё раз",
     retry: "Повторить",
@@ -77,6 +88,8 @@ const words = {
     checking: "Checking for updates…",
     offer: (v: string) => `Ummka ${v} is available`,
     download: "Download",
+    update: "Update",
+    confirm: "Confirm the update in the system dialog",
     downloading: (v: string) => `Downloading Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} downloaded`,
     installed: (v: string) => `Ummka ${v} installed`,
@@ -92,6 +105,7 @@ const words = {
     failedDraft: "Couldn’t save the draft",
     failedCheck: "Couldn’t check for updates",
     failedDownload: "Couldn’t download the update",
+    confirmInstall: "Couldn’t verify the installed version of Ummka",
     failedInstall: "Couldn’t install the update",
     missingDownload: "Download the update again",
     retry: "Retry",
@@ -101,6 +115,7 @@ const words = {
   },
 };
 type Phase =
+  | keyof typeof debMessages
   | "checking"
   | "current"
   | "offer"
@@ -116,12 +131,14 @@ type Phase =
   | "failedCheck"
   | "failedDownload"
   | "missingDownload"
+  | "confirmInstall"
   | "failedInstall"
   | "failedRestart"
   | "permission";
 export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
 type CheckSource = "card" | "settings" | "automatic";
 type Notice = {
+  guide?: DebGuide;
   text: string;
   action?: string;
   run?: (saveDrafts?: SaveUpdateDrafts) => void;
@@ -142,6 +159,9 @@ const Updates = createContext<{
   notice: Notice | null;
   settingsNotice: Notice | null;
   settingsRef: (section: HTMLElement | null) => void;
+  deb: boolean;
+  actionKey: string;
+  checkingDisabled: boolean;
   appImageInstalled: boolean;
   refreshing: boolean;
   installing: boolean;
@@ -149,6 +169,13 @@ const Updates = createContext<{
   offeredVersion?: string;
   language: EntryLanguage;
 } | null>(null);
+
+function guardDebAction(event: React.KeyboardEvent<HTMLButtonElement>) {
+  guardButtonActivation(
+    event,
+    event.currentTarget.getAttribute("aria-disabled") === "true",
+  );
+}
 
 export function UpdateSettings({
   language,
@@ -185,13 +212,27 @@ export function UpdateSettings({
               ? "Ummka проверяет обновления при запуске и раз в сутки."
               : "Ummka checks at startup and once a day."}
           </p>
-          <p role="status">{notice?.text}</p>
+          <p role="status">
+            {notice?.text}
+            {notice?.guide && (
+              <InstallationGuide
+                key={notice.guide}
+                language={language}
+                state={notice.guide}
+                fallback={checkButton}
+              />
+            )}
+          </p>
           <button
             type="button"
             className="form-action"
             ref={checkButton}
             disabled={update.installing}
-            onClick={() => update.check("settings")}
+            aria-disabled={update.checkingDisabled || undefined}
+            onKeyDown={update.deb ? guardDebAction : undefined}
+            onClick={() => {
+              if (!update.checkingDisabled) update.check("settings");
+            }}
           >
             {words[language].menu}
           </button>
@@ -199,8 +240,10 @@ export function UpdateSettings({
             <button
               type="button"
               className="form-action"
+              key={update.actionKey}
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
+              onKeyDown={update.deb ? guardDebAction : undefined}
               onClick={() => {
                 if (!update.refreshing && notice.run)
                   update.runInSettings(notice.run, saveDrafts);
@@ -440,8 +483,22 @@ export function UpdateNotice({
     return () => {
       const previous = previousFocus.current;
       previousFocus.current = null;
-      if (!strip.contains(document.activeElement)) return;
-      returnWindowFocus(previous, strip.parentElement);
+      const frame = strip.parentElement;
+      const active = document.activeElement;
+      if (strip.contains(active)) return returnWindowFocus(previous, frame);
+      // React can remove Hide before the portaled guide closes. The modal
+      // still makes the workspace inert until its cleanup runs.
+      const guide = active?.closest("dialog.update-help");
+      if (
+        guide &&
+        strip.querySelector(".update-guide")?.getAttribute("href") ===
+          `#${guide.id}`
+      ) {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body && frame?.isConnected)
+            returnWindowFocus(previous, frame);
+        });
+      }
     };
   }, []);
   const close = useRef<HTMLButtonElement>(null);
@@ -456,6 +513,8 @@ export function UpdateNotice({
       style={covered ? { visibility: "hidden" } : undefined}
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
+        // The help dialog is a portal. Focus returning from it still belongs to this card.
+        if (from instanceof Element && from.closest(".update-help")) return;
         if (
           from instanceof HTMLElement &&
           from !== document.body &&
@@ -465,6 +524,7 @@ export function UpdateNotice({
         }
       }}
       className={notice ? "app-update-card" : "app-update-idle"}
+      data-deb={update.deb || undefined}
       data-foreground-overlay={foregroundOverlay || undefined}
       data-reading-overlay={
         (!foregroundOverlay && Boolean(anchor)) || undefined
@@ -473,7 +533,7 @@ export function UpdateNotice({
     >
       <div
         className="update-card-body"
-        data-action={Boolean(notice?.action) || undefined}
+        data-action={Boolean(notice?.action || notice?.guide) || undefined}
       >
         {measuring && <p aria-hidden="true">{notice?.text}</p>}
         <p role="status" hidden={measuring}>
@@ -490,14 +550,24 @@ export function UpdateNotice({
           ) : (
             !measuring && notice?.text
           )}
+          {!measuring && notice?.guide && (
+            <InstallationGuide
+              key={notice.guide}
+              language={update.language}
+              state={notice.guide}
+              fallback={close}
+            />
+          )}
         </p>
         {notice && (
           <span className="update-card-actions" ref={controlsRef}>
             {notice.action && (
               <button
                 type="button"
+                key={update.actionKey}
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
+                onKeyDown={update.deb ? guardDebAction : undefined}
                 onClick={() => notice.run?.(saveDrafts)}
               >
                 <span>{notice.action}</span>
@@ -507,6 +577,7 @@ export function UpdateNotice({
               ref={close}
               className="update-dismiss"
               aria-disabled={update.installing || undefined}
+              onKeyDown={update.deb ? guardDebAction : undefined}
               type="button"
               aria-label={w.hide}
               data-tooltip={w.hide}
@@ -565,6 +636,13 @@ function UpdateProvider({
   );
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
+  // The host supports DEB offers for the whole session. Retiring an offer
+  // must not drop the keyboard guards or move status out of Settings.
+  const [debMode, setDebMode] = useState(false);
+  const [replacement, setReplacement] = useState(0);
+  const [deb, setDeb] = useState<DebOffer>();
+  const apt = deb?.source === "apt";
+  const revision = useRef(0);
   const downloaded = useRef(false);
   const appImage = useRef(false);
   const pendingCheck = useRef<CheckSource | null>(null);
@@ -586,9 +664,11 @@ function UpdateProvider({
   const [restartVersion, setRestartVersion] = useState("");
   const refreshInstalled = useCallback(async () => {
     if (!linux || busy.current || document.hidden) return;
+    const read = ++revision.current;
     const installed = await installedUpdate().catch(() => undefined);
     if (
       busy.current ||
+      read !== revision.current ||
       installed === undefined ||
       restartVersion === (installed ?? "")
     )
@@ -603,31 +683,60 @@ function UpdateProvider({
     setPhase("installed");
     if (!dismissed.current) setCardSource("automatic");
   }, [linux, restartVersion]);
-  const installLinux = useCallback(async (version: string) => {
-    await installUpdate(version);
-    if (appImage.current) {
-      setRestartVersion(version);
-      setPhase("installed");
-    } else {
-      setPhase("ready");
-    }
-  }, []);
+  const retireOffer = useCallback(
+    (reason: keyof typeof debMessages | "failedCheck" | "confirmInstall") => {
+      downloaded.current = false;
+      setVersionOffered("");
+      setDeb(undefined);
+      setPhase(reason);
+    },
+    [],
+  );
+  const installLinux = useCallback(
+    async (version: string, offer?: DebOffer) => {
+      if (offer) await installUpdate(version, offer);
+      else await installUpdate(version);
+      if (offer?.source === "apt") {
+        const installed = await installedUpdate().catch(() => null);
+        if (!installed) return retireOffer("confirmInstall");
+        setRestartVersion(installed);
+        setPhase("installed");
+        return;
+      }
+      if (appImage.current) {
+        setRestartVersion(version);
+        setPhase("installed");
+      } else {
+        setPhase("ready");
+      }
+    },
+    [retireOffer],
+  );
   const downloadOffer = useCallback(
-    async (version: string) => {
+    async (version: string, offer?: DebOffer) => {
       setPhase("downloading");
       try {
-        if (!downloaded.current) await downloadUpdate(version);
+        if (!downloaded.current) {
+          if (offer) await downloadUpdate(version, offer);
+          else await downloadUpdate(version);
+        }
         downloaded.current = true;
         if (appImage.current) await installLinux(version);
         else setPhase("ready");
-      } catch {
+      } catch (error) {
+        if (offer && error === "deb-changed") return true;
+        if (offer && isDebRefusal(error)) {
+          retireOffer(error);
+          return;
+        }
         setPhase(downloaded.current ? "failedInstall" : "failedDownload");
       }
     },
-    [installLinux],
+    [installLinux, retireOffer],
   );
+  const confirming = phase === "confirmInstall";
   const check = useCallback(
-    async (source: CheckSource) => {
+    async (source: CheckSource, replacement = false) => {
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
         setCardSource(dismissed.current ? null : origin);
@@ -639,7 +748,7 @@ function UpdateProvider({
             current === "downloading" ? current : "checking",
           );
         }
-        dismissed.current = false;
+        if (!replacement) dismissed.current = false;
         showResult(source);
       }
       if (busy.current) return;
@@ -655,12 +764,15 @@ function UpdateProvider({
         return;
       }
       busy.current = true;
+      revision.current++;
       pendingCheck.current = source;
       if (manual) setPhase("checking");
       setRefreshing(true);
+      let awaitingRead = confirming;
       try {
         if (linux) {
           const installed = await installedUpdate();
+          awaitingRead = false;
           if (installed) {
             setRestartVersion(installed);
             setPhase("installed");
@@ -669,7 +781,27 @@ function UpdateProvider({
           }
         }
         const result = await checkUpdate(manual ? "manual" : "automatic");
-        downloaded.current = result?.downloaded ?? false;
+        const nextDeb = linux && !result?.appImage ? result?.deb : undefined;
+        if (nextDeb) setDebMode(true);
+        if (nextDeb && result?.cached) {
+          const retained =
+            !replacement &&
+            downloaded.current &&
+            result.downloaded &&
+            nextDeb.source === "github" &&
+            deb?.source === "github" &&
+            nextDeb.id === deb.id &&
+            result.version === versionOffered;
+          if (!retained) retireOffer("failedCheck");
+          else
+            setPhase(
+              pendingCheck.current === "automatic" ? "ready" : "failedCheck",
+            );
+          showResult(pendingCheck.current);
+          return;
+        }
+        setDeb(nextDeb);
+        downloaded.current = nextDeb?.source !== "apt" && !!result?.downloaded;
         setVersionOffered(result?.version ?? "");
         appImage.current = linux && !!result?.appImage;
         if (appImage.current && result) {
@@ -680,15 +812,27 @@ function UpdateProvider({
         if (result?.readOnlyVolume) setPhase("moveApp");
         else
           setPhase(
-            result ? (result.downloaded ? "ready" : "offer") : "current",
+            result ? (downloaded.current ? "ready" : "offer") : "current",
           );
         showResult(
           result || pendingCheck.current !== "automatic"
             ? pendingCheck.current
             : null,
         );
-      } catch {
-        if (pendingCheck.current !== "automatic") {
+      } catch (error) {
+        if (awaitingRead) {
+          setPhase("confirmInstall");
+          showResult(pendingCheck.current);
+          return;
+        }
+        const refusal =
+          linux && !appImage.current && isDebRefusal(error) ? error : null;
+        if (refusal) setDebMode(true);
+        if (debMode || refusal) {
+          // A failed check cannot vouch for a previous source, even offline.
+          retireOffer(refusal ?? "failedCheck");
+          showResult(pendingCheck.current);
+        } else if (pendingCheck.current !== "automatic") {
           setPhase("failedCheck");
           showResult(pendingCheck.current);
         } else {
@@ -702,7 +846,16 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [downloadOffer, linux, restartVersion],
+    [
+      confirming,
+      debMode,
+      deb,
+      versionOffered,
+      retireOffer,
+      downloadOffer,
+      linux,
+      restartVersion,
+    ],
   );
   useEffect(() => {
     if (!linux) return;
@@ -734,28 +887,44 @@ function UpdateProvider({
     dismissed.current = true;
     setCardSource(null);
   };
+  function replaceOffer() {
+    // Even an immediate response can replace a focused action in one render.
+    setReplacement((previous) => previous + 1);
+    // Even the same version from a different source needs a new click.
+    downloaded.current = false;
+    setVersionOffered("");
+    void check("card", true);
+  }
   const download = async () => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
+    revision.current++;
+    let changed = false;
     try {
-      await downloadOffer(versionOffered);
+      changed = !!(await downloadOffer(versionOffered, deb));
     } finally {
       busy.current = false;
     }
+    if (changed) replaceOffer();
   };
   const install = async (saveDrafts?: SaveUpdateDrafts) => {
     if ((!versionOffered && !restartVersion) || busy.current) return;
     busy.current = true;
     if (linux && !restartVersion) {
+      revision.current++;
       setPhase("opening");
+      let changed = false;
       try {
-        await installLinux(versionOffered);
-      } catch {
-        setPhase("failedInstall");
+        await installLinux(versionOffered, deb);
+      } catch (error) {
+        if (deb && error === "deb-changed") changed = true;
+        else if (deb && isDebRefusal(error)) retireOffer(error);
+        else setPhase("failedInstall");
       } finally {
         busy.current = false;
-        if (!appImage.current) void refreshInstalled();
+        if (!changed && !appImage.current && !apt) void refreshInstalled();
       }
+      if (changed) replaceOffer();
       return;
     }
     setPhase("applying");
@@ -790,15 +959,23 @@ function UpdateProvider({
     }
   };
   const w = words[language];
+  const sourceLabel = deb ? (apt ? " · APT" : " · GitHub") : "";
   function notice(surface: "card" | "settings"): Notice | null {
+    if (isDebRefusal(phase)) {
+      const guide = phase === "deb-unconfigured" ? "connect" : "recover";
+      const text = debMessages[phase][language];
+      return phase === "deb-permissions" && surface === "card"
+        ? { text, guide, action: w.menu, run: () => void check(surface) }
+        : { text, guide };
+    }
     switch (phase) {
       case null:
         return null;
       case "offer":
         return {
-          text: w.offer(versionOffered),
-          action: w.download,
-          run: download,
+          text: w.offer(versionOffered) + sourceLabel,
+          action: apt ? w.update : w.download,
+          run: apt ? install : download,
         };
       case "downloading":
         return { text: w.downloading(versionOffered), action: w.download };
@@ -820,8 +997,9 @@ function UpdateProvider({
         };
       case "opening":
       case "ready":
+        if (apt) return { text: w.confirm, action: w.update };
         return {
-          text: w.ready(versionOffered),
+          text: w.ready(versionOffered) + sourceLabel,
           action: isAndroid || linux ? w.install : w.restart,
           run: phase === "opening" ? undefined : install,
         };
@@ -830,7 +1008,7 @@ function UpdateProvider({
       case "failedCheck":
         if (linux && downloaded.current) {
           return {
-            text: `${w.failedCheck}. ${w.ready(versionOffered)}`,
+            text: `${w.failedCheck}. ${w.ready(versionOffered)}${sourceLabel}`,
             action: appImage.current ? w.retry : w.install,
             run: install,
           };
@@ -857,6 +1035,8 @@ function UpdateProvider({
         };
       case "failedRestart":
         return { text: w.failedRestart, action: w.retryRestart, run: install };
+      case "confirmInstall":
+        return { text: w[phase], action: w.retry, run: refreshInstalled };
       case "failedInstall":
         return {
           text: w.failedInstall,
@@ -867,13 +1047,20 @@ function UpdateProvider({
         return { text: w[phase] };
     }
   }
+  // Pending work and retries belong to the same command, even when its label changes.
+  function command() {
+    if (restartVersion) return "restart";
+    if (confirming) return "confirm";
+    if (!deb) return "check";
+    return apt || downloaded.current ? "install" : "download";
+  }
   const settingsNotice = notice("settings");
   const appImageInstalled = appImage.current && Boolean(restartVersion);
   // An installed AppImage needs a Restart action even if Application closed
   // while the download or replacement was in progress.
   const showCard = appImageInstalled
     ? !settingsSection
-    : cardSource !== "settings";
+    : cardSource !== "settings" && !(debMode && settingsSection);
   const currentNotice = cardSource && showCard ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
@@ -883,8 +1070,8 @@ function UpdateProvider({
         saveStatistics,
         check,
         runInSettings(action, saveDrafts) {
-          dismissed.current = true;
-          setCardSource("settings");
+          if (!debMode || restartVersion) dismissed.current = true;
+          setCardSource(dismissed.current ? "settings" : "automatic");
           action(saveDrafts);
         },
         dismiss,
@@ -892,11 +1079,28 @@ function UpdateProvider({
         notice: currentNotice,
         settingsNotice,
         settingsRef: setSettingsSection,
+        deb: debMode,
+        actionKey: debMode
+          ? JSON.stringify([
+              replacement,
+              command(),
+              deb?.source,
+              deb?.id,
+              versionOffered,
+              restartVersion,
+            ])
+          : "",
+        checkingDisabled:
+          installing ||
+          (debMode &&
+            (refreshing || phase === "downloading" || phase === "opening")),
         appImageInstalled,
         refreshing,
-        foreground: cardSource === "card",
+        foreground: cardSource === "card" && !debMode,
         offeredVersion:
-          currentNotice && phase === "offer" ? versionOffered : undefined,
+          currentNotice && !deb && phase === "offer"
+            ? versionOffered
+            : undefined,
         language,
       }}
     >

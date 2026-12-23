@@ -187,3 +187,76 @@
 .app-update-card[data-reading-overlay]:not([data-positioned]) button {
   visibility: hidden;
 }
+/* Keep the first and last line equally far from the card edge, including
+   wrapped actions and messages without an action button. */
+.app-update-card[data-deb] .update-card-body {
+  padding-bottom: var(--corner);
+}
+.app-update-card[data-deb] .update-card-body:not([data-action]) p {
+  min-height: 0;
+  padding-bottom: calc(var(--hit) / 2 - 9px);
+}
+.app-update-card[data-deb] .update-card-body button:not(.update-dismiss) {
+  padding-block: calc(var(--hit) / 2 - 12px);
+}
+
+.update-guide {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--link);
+  padding-block: calc(var(--hit, 32px) / 2 - 9px);
+  overflow-wrap: anywhere;
+}
+
+.update-help {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100% - 24px);
+  padding: 18px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  font:
+    14px / 1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.update-help[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+.update-help-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.update-help-body p:first-child {
+  margin-top: 0;
+}
+.update-help-body p:last-child {
+  margin-bottom: 0;
+}
+.update-help h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.update-help::backdrop {
+  background: #06183966;
+}
+.update-help .secondary-action {
+  align-self: flex-end;
+  flex: none;
+  min-height: 32px;
+  cursor: pointer;
+}
+@media (any-pointer: coarse) {
+  .settings-updates .update-guide {
+    --hit: 46px;
+  }
+  .update-help .secondary-action {
+    min-height: 46px;
+  }
+}

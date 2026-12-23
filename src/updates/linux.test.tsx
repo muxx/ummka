@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../build-platform", () => ({
   targetPlatform: "linux",
   isAndroid: false,
+  isMobile: false,
   usesMacOSOverlay: false,
   updatesFromGitHub: true,
 }));
@@ -395,3 +396,569 @@ test.each(["retry", "offline check", "new offer"])(
     expect(calls("restart_app_update")).toHaveLength(0);
   },
 );
+
+function guideFor(link: HTMLElement, language: "ru" | "en") {
+  const id = link.getAttribute("href")?.slice(1) ?? "";
+  const dialog = document.getElementById(id);
+  const label = language === "ru" ? "Инструкции APT" : "APT instructions";
+  expect(dialog?.lang).toBe(language);
+  expect(
+    dialog?.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.tabIndex,
+  ).toBe(0);
+  return dialog;
+}
+
+function updateSurfaces(
+  language: "en" | "ru",
+  settings: boolean,
+  saveDrafts?: SaveUpdateDrafts,
+) {
+  return (
+    <AppUpdates language={language}>
+      <UpdateNotice />
+      {settings && (
+        <UpdateSettings language={language} saveDrafts={saveDrafts} />
+      )}
+    </AppUpdates>
+  );
+}
+
+const version = "1.2.3";
+const apt = { source: "apt", id: "apt-1" };
+const github = { source: "github", id: "github-1" };
+const aptOffer = { version, downloaded: false, deb: apt };
+const archive = { version, downloaded: true, deb: github };
+
+test("current DEB hosts keep the original GitHub command arguments", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return { version, downloaded: false };
+    return null;
+  });
+  mount();
+  await click("Скачать");
+  await click("Установить");
+  expect(calls("download_app_update")).toEqual([
+    ["download_app_update", { version }],
+  ]);
+  expect(calls("install_app_update")).toEqual([
+    ["install_app_update", { version }],
+  ]);
+});
+
+test.each(["ru", "en"] as const)(
+  "APT shares one offer across both surfaces in %s",
+  async (language) => {
+    const ru = language === "ru";
+    const update = ru ? "Обновить" : "Update";
+    let installed: string | null = null;
+    const next = { ...apt, id: "apt-2" };
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return installed;
+      if (cmd === "check_app_update")
+        return {
+          version,
+          downloaded: false,
+          deb: calls(cmd).length === 1 ? apt : next,
+        };
+      if (cmd === "install_app_update") installed = version;
+    });
+    const { rerender } = render(updateSurfaces(language, false));
+    const action = await screen.findByRole("button", { name: update });
+    expect(screen.getByText(/1.2.3.* · APT/)).toBeTruthy();
+    expect(fireEvent.keyDown(action, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    await click(
+      ru ? "Скрыть до следующей проверки" : "Hide until the next check",
+    );
+    let done!: () => void;
+    const save = () =>
+      new Promise<"files">((resolve) => {
+        done = () => resolve("files");
+      });
+    rerender(updateSurfaces(language, true, save));
+    await click(ru ? "Проверить сейчас" : "Check now");
+    await click(update);
+    const restart = await screen.findByRole("button", {
+      name: ru ? "Перезапустить" : "Restart",
+    });
+    restart.focus();
+    fireEvent.click(restart);
+    expect(document.activeElement).toBe(restart);
+    await act(async () => done());
+    expect(document.activeElement).toBe(
+      await screen.findByText(ru ? "Повторить" : "Retry"),
+    );
+    expect(calls("restart_app_update")).toHaveLength(0);
+    expect(calls("install_app_update")).toEqual([
+      ["install_app_update", { version, deb: next }],
+    ]);
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);
+
+test.each(["download", "install", "update"])(
+  "a source change at %s requires a fresh click for the same version",
+  async (step) => {
+    let changed = false;
+    const fromApt = step === "update";
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update")
+        return {
+          version,
+          downloaded: !changed && step === "install",
+          deb: changed === fromApt ? github : apt,
+        };
+      if (cmd === "install_app_update" || cmd === "download_app_update") {
+        changed = true;
+        throw "deb-changed";
+      }
+    });
+    mount();
+    await click(
+      fromApt ? "Обновить" : step === "download" ? "Скачать" : "Установить",
+    );
+    await screen.findByRole("button", {
+      name: fromApt ? "Скачать" : "Обновить",
+    });
+    expect(calls("check_app_update")).toHaveLength(2);
+    const command =
+      step === "download" ? "download_app_update" : "install_app_update";
+    expect([
+      ...calls("download_app_update"),
+      ...calls("install_app_update"),
+    ]).toEqual([[command, { version, deb: fromApt ? apt : github }]]);
+  },
+);
+
+test("a failed DEB recheck retires the previously downloaded offer", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    if (cmd === "check_app_update" && calls(cmd).length === 1) return archive;
+    throw "deb-permissions";
+  });
+  mount(undefined, true);
+  await screen.findByText("Установить");
+  await click("Проверить сейчас");
+  await screen.findByRole("link", { name: "Инструкция по обновлению" });
+  expect(screen.queryByText("Установить")).toBeNull();
+  expect(screen.queryByText("Скачать")).toBeNull();
+});
+
+test.each([true, false])(
+  "retry confirms an APT install without running it again (Settings %s)",
+  async (settings) => {
+    let confirmed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "installed_app_update") {
+        if (confirmed) return version;
+        if (settings && calls("install_app_update").length) throw "offline";
+      }
+      return null;
+    });
+    mount(undefined, settings);
+    const action = await screen.findByRole("button", { name: "Обновить" });
+    action.focus();
+    fireEvent.click(action);
+    expect(document.activeElement).toBe(action);
+    await click("Повторить");
+    expect(screen.queryByText("Перезапустить")).toBeNull();
+    if (settings) {
+      await click("Проверить сейчас");
+      await screen.findByText("Повторить");
+    }
+    confirmed = true;
+    if (settings) fireEvent.focus(window);
+    else await click("Повторить");
+    await screen.findByText("Перезапустить");
+    expect(calls("install_app_update")).toHaveLength(1);
+    expect(calls("check_app_update")).toHaveLength(1);
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);
+
+test("hiding the card survives a replacement during installation from Settings", async () => {
+  let changed = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    if (cmd === "check_app_update")
+      return { version, downloaded: false, deb: changed ? github : apt };
+    if (cmd === "install_app_update") {
+      changed = true;
+      throw "deb-changed";
+    }
+  });
+  const { rerender } = render(updateSurfaces("ru", false));
+  await click("Скрыть до следующей проверки");
+  rerender(updateSurfaces("ru", true));
+  await click("Обновить");
+  await screen.findByText("Доступна Ummka 1.2.3 · GitHub");
+  rerender(updateSurfaces("ru", false));
+  expect(screen.queryByText("Скачать")).toBeNull();
+  expect(calls("download_app_update")).toHaveLength(0);
+});
+
+test.each([true, false])(
+  "Settings restores focus after changing the DEB source (APT first %s)",
+  async (fromApt) => {
+    let changed = false;
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") {
+        if (changed) await wait;
+        return {
+          version,
+          downloaded: false,
+          deb: fromApt !== changed ? apt : github,
+        };
+      }
+      changed = true;
+      throw "deb-changed";
+    });
+    mount(undefined, true);
+    const button = await screen.findByRole("button", {
+      name: fromApt ? "Обновить" : "Скачать",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(calls("check_app_update")).toHaveLength(2));
+    const check = screen.getByRole("button", { name: "Проверить сейчас" });
+    expect(document.activeElement).toBe(check);
+    fireEvent.click(check);
+    await act(async () => finish());
+    await screen.findByRole("button", {
+      name: fromApt ? "Скачать" : "Обновить",
+    });
+    expect(document.activeElement).toBe(check);
+    expect(calls("check_app_update")).toHaveLength(2);
+  },
+);
+
+test.each(["deb-unconfigured", "deb-permissions", "deb-held"])(
+  "a replacement with %s retires the action on both surfaces",
+  async (reason) => {
+    const setup = reason === "deb-unconfigured";
+    const label = setup ? "How to set up APT" : "Update instructions";
+    let changed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") {
+        if (changed) throw reason;
+        return aptOffer;
+      }
+      if (cmd === "install_app_update") {
+        changed = true;
+        throw "deb-changed";
+      }
+    });
+    const { rerender } = render(updateSurfaces("en", false));
+    await click("Update");
+    for (const settings of [false, true]) {
+      if (settings) rerender(updateSurfaces("en", true));
+      const link = await screen.findByRole("link", { name: label });
+      expect(link.parentElement?.textContent).toContain(
+        setup
+          ? "setup is incomplete"
+          : reason === "deb-held"
+            ? "on hold"
+            : "check permissions",
+      );
+      expect(screen.queryByText("Update")).toBeNull();
+      expect(screen.queryByText("Download")).toBeNull();
+      expect(screen.queryAllByText("Check now")).toHaveLength(
+        settings || reason === "deb-permissions" ? 1 : 0,
+      );
+      expect(guideFor(link, "en")?.textContent).toContain(
+        setup ? "key fingerprint" : "leave the hold in place",
+      );
+    }
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);
+
+test.each(["current", "offline"])(
+  "Settings owns the DEB replacement result without an offer (%s)",
+  async (result) => {
+    let changed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") {
+        if (!changed) return aptOffer;
+        if (result === "offline") throw "offline";
+        return null;
+      }
+      if (cmd === "install_app_update") {
+        changed = true;
+        throw "deb-changed";
+      }
+    });
+    const { rerender } = render(updateSurfaces("en", true));
+    const button = await screen.findByRole("button", { name: "Update" });
+    button.focus();
+    fireEvent.click(button);
+    const message =
+      result === "offline" ? /Couldn’t check for updates/ : /is up to date/;
+    await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(1));
+    expect(
+      screen.queryByRole("button", { name: "Hide until the next check" }),
+    ).toBeNull();
+    const check = screen.getByRole("button", { name: "Check now" });
+    expect(document.activeElement).toBe(check);
+    expect(fireEvent.keyDown(check, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    rerender(updateSurfaces("en", false));
+    await screen.findByText(message);
+    expect(calls("check_app_update")).toHaveLength(2);
+  },
+);
+
+test("holding Enter through the permissions check does not dismiss the pending card", async () => {
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    if (cmd === "check_app_update" && calls(cmd).length === 1)
+      throw "deb-permissions";
+    await wait;
+    return aptOffer;
+  });
+  mount();
+  const button = await screen.findByRole("button", {
+    name: "Проверить сейчас",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByText("Проверяем обновления…");
+  const hide = screen.getByRole("button", {
+    name: "Скрыть до следующей проверки",
+  });
+  expect(document.activeElement).toBe(hide);
+  expect(fireEvent.keyDown(hide, { key: "Enter", repeat: true })).toBe(false);
+  await act(async () => finish());
+  await screen.findByText("Обновить");
+});
+
+test.each(["same", "changed", "unknown"])(
+  "offline GitHub check uses only a confirmed archive (%s)",
+  async (state) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd !== "check_app_update") return null;
+      if (calls(cmd).length === 1) return archive;
+      if (state === "unknown") throw "offline";
+      return {
+        version,
+        downloaded: true,
+        cached: true,
+        deb: state === "same" ? github : { ...github, id: "other" },
+      };
+    });
+    mount(undefined, true);
+    await screen.findByText("Установить");
+    await click("Проверить сейчас");
+    await screen.findByText(/Не удалось проверить обновления/);
+    if (state === "same") {
+      const install = screen.getByText("Установить");
+      install.focus();
+      await act(async () => {
+        fireEvent.click(install);
+      });
+      expect(document.activeElement).toBe(install);
+      expect(calls("install_app_update")).toEqual([
+        ["install_app_update", { version, deb: github }],
+      ]);
+    } else expect(screen.queryByText("Установить")).toBeNull();
+    expect(calls("download_app_update")).toHaveLength(0);
+  },
+);
+
+test.each([true, false])(
+  "a hold added after checking retires Update (Settings %s)",
+  async (settings) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw "deb-held";
+      return null;
+    });
+    mount(undefined, settings);
+    await click("Обновить");
+    const link = await screen.findByRole("link", {
+      name: "Инструкция по обновлению",
+    });
+    expect(guideFor(link, "ru")?.textContent).toContain("оставьте блокировку");
+    expect(screen.queryByText("Обновить")).toBeNull();
+    expect(screen.queryByText("Повторить")).toBeNull();
+    expect(calls("install_app_update")).toHaveLength(1);
+    if (settings) {
+      await click("Проверить сейчас");
+      await screen.findByText("Обновить");
+    }
+  },
+);
+
+test.each([false, true])(
+  "daily checks preserve only the same DEB action (Settings %s)",
+  async (settings) => {
+    let offer = github;
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      cmd === "check_app_update"
+        ? { version, downloaded: false, deb: offer }
+        : null,
+    );
+    mount(undefined, settings);
+    const button = await screen.findByRole("button", { name: "Скачать" });
+    button.focus();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      for (const next of [github, apt]) {
+        offer = next;
+        fireEvent.keyDown(button, { key: " " });
+        clock.mockReturnValue(Date.now() + 86400001);
+        await act(async () => {
+          fireEvent(document, new Event("visibilitychange"));
+        });
+        expect(button.isConnected).toBe(next === github);
+        if (next === github) expect(document.activeElement).toBe(button);
+      }
+      fireEvent.keyUp(button, { key: " " });
+      expect(calls("install_app_update")).toHaveLength(0);
+      await click("Обновить");
+      expect(calls("install_app_update")).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test.each([true, false])(
+  "a daily result removing the open guide returns to the workspace (opener present %s)",
+  async (present) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update" && calls(cmd).length === 1)
+        throw "deb-permissions";
+      return null;
+    });
+    const view = (editor: boolean) => (
+      <AppUpdates language="en">
+        <section>
+          <button type="button" data-window-focus-target>
+            Profile
+          </button>
+          {editor && <input aria-label="Editor" />}
+          <UpdateNotice />
+        </section>
+      </AppUpdates>
+    );
+    const { rerender } = render(view(true));
+    const link = await screen.findByRole("link");
+    screen.getByRole("textbox").focus();
+    link.focus();
+    const dialog = guideFor(link, "en") as HTMLDialogElement;
+    dialog.open = true;
+    dialog.close = () => {
+      dialog.open = false;
+    };
+    dialog.querySelector("button")?.focus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    if (!present) rerender(view(false));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+    try {
+      await act(async () => {
+        fireEvent(document, new Event("visibilitychange"));
+      });
+      expect(link.isConnected).toBe(false);
+      expect(document.activeElement).toBe(
+        present ? screen.getByRole("textbox") : screen.getByText("Profile"),
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("Space held on Check now cannot restart an external DEB upgrade", async () => {
+  let installed: string | null = null;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") throw "deb-permissions";
+    if (cmd === "installed_app_update") return installed;
+  });
+  mount();
+  const check = await screen.findByRole("button", { name: "Проверить сейчас" });
+  check.focus();
+  fireEvent.keyDown(check, { key: " " });
+  installed = version;
+  fireEvent.focus(window);
+  const restart = await screen.findByText("Перезапустить");
+  expect(check.isConnected).toBe(false);
+  fireEvent.keyUp(document.activeElement ?? document.body, { key: " " });
+  expect(calls("restart_app_update")).toHaveLength(0);
+  fireEvent.click(restart);
+  await waitFor(() =>
+    expect(calls("restart_app_update")).toEqual([
+      ["restart_app_update", { version }],
+    ]),
+  );
+});
+
+test("Check now can get a fresh offer after an unconfirmed install rolls back", async () => {
+  const fresh = { ...aptOffer, version: "1.2.4", deb: { ...apt, id: "next" } };
+  let rollback = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return rollback ? fresh : aptOffer;
+    if (
+      cmd === "installed_app_update" &&
+      !rollback &&
+      calls("install_app_update").length
+    )
+      throw "offline";
+    return null;
+  });
+  mount(undefined, true);
+  await click("Обновить");
+  await screen.findByText("Повторить");
+  rollback = true;
+  await click("Повторить");
+  expect(calls("check_app_update")).toHaveLength(1);
+  await click("Проверить сейчас");
+  await screen.findByText("Доступна Ummka 1.2.4 · APT");
+  expect(calls("install_app_update")).toHaveLength(1);
+  await click("Обновить");
+  expect(calls("install_app_update")[1]?.[1]).toEqual({
+    version: fresh.version,
+    deb: fresh.deb,
+  });
+});
+
+test("holding Space on confirmation Retry cannot start a new offer check", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "check_app_update") return null;
+    if (calls(cmd).length === 1) return aptOffer;
+    throw "offline";
+  });
+  mount();
+  await click("Обновить");
+  const retry = await screen.findByRole("button", { name: "Повторить" });
+  retry.focus();
+  fireEvent.keyDown(retry, { key: " " });
+  const tomorrow = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    await act(async () => {
+      fireEvent(document, new Event("visibilitychange"));
+    });
+  } finally {
+    tomorrow.mockRestore();
+  }
+  expect(retry.isConnected).toBe(false);
+  fireEvent.keyUp(document.activeElement ?? document.body, { key: " " });
+  expect(calls("check_app_update")).toHaveLength(2);
+  await click("Повторить");
+  await waitFor(() => expect(calls("check_app_update")).toHaveLength(3));
+});
