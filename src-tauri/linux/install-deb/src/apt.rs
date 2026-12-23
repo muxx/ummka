@@ -209,6 +209,8 @@ fn desktop_replaced(info: &str, running: &Version) -> bool {
 pub struct Client {
     pending: Option<Pending>,
     fallback: Option<Fallback>,
+    // Retiring a button during an outage does not retire the version APT offered.
+    last_apt: Option<(String, String)>,
     // A later outage must not turn a rejected package into a GitHub offer.
     trust_error: Option<&'static str>,
     // Only the signed APT index can pin a digest for the session.
@@ -318,11 +320,19 @@ impl Client {
         let stamp = stamp.ok_or("deb-changed")?;
         let Some(package) = result else {
             if !github {
+                self.last_apt = None;
                 self.trust_error = None;
             }
             return Ok(Check::Apt(None));
         };
         let version = package.version.clone();
+        if github
+            && let Some((setup, offered)) = &self.last_apt
+            && setup == &stamp
+            && offered != &version
+        {
+            return Err("deb-changed");
+        }
         if self
             .pinned
             .get(&version)
@@ -332,6 +342,7 @@ impl Client {
             return Err(INVALID_PACKAGE);
         }
         if !github {
+            self.last_apt = Some((stamp.clone(), version.clone()));
             self.pinned
                 .entry(version.clone())
                 .or_insert_with(|| package.sha256.clone());
@@ -1165,6 +1176,45 @@ mod tests {
                 client.query_with(true, files, || Ok(None)),
                 Ok(Check::Apt(None))
             );
+        });
+    }
+
+    #[test]
+    fn only_a_current_apt_offer_limits_the_github_version() {
+        with_setup(|files| {
+            let old = || {
+                Ok(Some(Offer {
+                    version: "1.0.9".into(),
+                    ..offer()
+                }))
+            };
+            let latest = || Ok(Some(offer()));
+            let offline = || Err("deb-index-unavailable");
+            let lookup = |client: &mut Client| {
+                assert_eq!(
+                    client.check_with(files, offline),
+                    Err("deb-index-unavailable")
+                );
+                client.query_with(true, files, latest)
+            };
+            // Cached system lists alone do not constitute an offer from the app.
+            let mut client = Client::default();
+            assert!(matches!(lookup(&mut client), Ok(Check::Apt(Some(_)))));
+            client.check_with(files, old).unwrap();
+            for _ in 0..2 {
+                assert_eq!(lookup(&mut client), Err("deb-changed"));
+                assert!(client.pending.is_none());
+            }
+            select(&mut client, files);
+            assert!(matches!(lookup(&mut client), Ok(Check::Apt(Some(_)))));
+            client.check_with(files, old).unwrap();
+            client.check_with(files, || Ok(None)).unwrap();
+            assert!(matches!(lookup(&mut client), Ok(Check::Apt(Some(_)))));
+            client.check_with(files, old).unwrap();
+            let replacement = std::path::Path::new(files[0]).with_extension("new");
+            std::fs::write(&replacement, "new").unwrap();
+            std::fs::rename(replacement, files[0]).unwrap();
+            assert!(matches!(lookup(&mut client), Ok(Check::Apt(Some(_)))));
         });
     }
 

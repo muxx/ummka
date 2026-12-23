@@ -73,7 +73,8 @@ fn json(parent: &Path, url: &str) -> Result<Value, Failure> {
     let mut bytes = Vec::new();
     download(parent, url, MAX_JSON)
         .map_err(|reason| match reason {
-            Failure::Missing | Failure::Network => Failure::ManifestUnavailable,
+            // apt-helper reports HTTP refusals such as 403 as a generic APT error.
+            Failure::Missing | Failure::Network | Failure::Apt => Failure::ManifestUnavailable,
             other => other,
         })?
         .read_to_end(&mut bytes)?;
