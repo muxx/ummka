@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -923,12 +924,15 @@ function UpdateProvider({
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [linux, phase, refreshInstalled]);
+  // A visibility event can arrive after a cancellation renders but before
+  // React replaces the previous timer. Read the current offer and phase.
+  const scheduledCheck = useEffectEvent(() => check("automatic"));
   useEffect(() => {
+    const due = () => !document.hidden && Date.now() - last.current >= day;
+    if (due()) void check("automatic");
     const tick = () => {
-      if (!document.hidden && Date.now() - last.current >= day)
-        void check("automatic");
+      if (due()) void scheduledCheck();
     };
-    tick();
     const timer = window.setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
     return () => {
