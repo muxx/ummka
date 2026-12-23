@@ -357,6 +357,7 @@ export function MediaDocument({
       key={String(raw)}
       className="media-doc-body"
       data-table={(format === "csv" && !raw) || undefined}
+      data-plain-document={format === "txt" || undefined}
       aria-label={language === "ru" ? "Содержимое файла" : "File contents"}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need a scroll target even when a document contains no links.
       tabIndex={0}

@@ -9,6 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { csvRows, MediaDocument } from "./MediaDocument.tsx";
 import { MediaDownloads, MediaSave } from "./MediaViewer.tsx";
+import { copyPublishedSelection } from "./published-selection-copy.ts";
 
 afterEach(cleanup);
 
@@ -50,6 +51,29 @@ test("large logs keep complete lines and exact whitespace across blocks", async 
     blocks.slice(0, -1).every((block) => block.textContent?.endsWith("\n")),
   ).toBe(true);
 });
+
+test.each([1, 250000])(
+  "copy keeps the final line feed across %i lines",
+  async (count) => {
+    const text = "x\n".repeat(count);
+    const region = await openPlain(text);
+    const range = document.createRange();
+    range.selectNodeContents(region);
+    const selection = document.getSelection();
+    if (!selection) throw Error("Missing document selection");
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const setData = vi.fn();
+    document.addEventListener("copy", copyPublishedSelection);
+    try {
+      fireEvent.copy(region, { clipboardData: { setData } });
+      expect(setData).toHaveBeenCalledWith("text/plain", text);
+    } finally {
+      selection.removeAllRanges();
+      document.removeEventListener("copy", copyPublishedSelection);
+    }
+  },
+);
 
 test("CSV preserves quoted newlines, delimiters, escaped quotes, empty cells and a BOM", () => {
   expect(csvRows('\uFEFFname,note,\r\n"one, two","a""b\nc",\r\n')).toEqual([

@@ -23,7 +23,7 @@ import {
   PublishedTableScreen,
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
-import { copyPublishedMentions } from "./published-mention-copy.ts";
+import { copyPublishedSelection } from "./published-selection-copy.ts";
 import { searchPostRanges } from "./search-post-highlight.ts";
 import "./workspace-dom.test-utils.ts";
 
@@ -96,9 +96,9 @@ function preview() {
   return screen.getByRole("table").closest(".post-table-preview");
 }
 
-beforeEach(() => document.addEventListener("copy", copyPublishedMentions));
+beforeEach(() => document.addEventListener("copy", copyPublishedSelection));
 afterEach(() => {
-  document.removeEventListener("copy", copyPublishedMentions);
+  document.removeEventListener("copy", copyPublishedSelection);
   cleanup();
   policy.observe.mockClear();
   vi.restoreAllMocks();
