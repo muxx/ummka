@@ -26,6 +26,8 @@ export async function checkDesktopBackground(
     } finally {
       await fixtureStep(`${stage}-restore`, async () => {
         await native.unminimize();
+        // AppKit focus is a no-op until the window is ordered on screen.
+        await native.show();
         await native.setFocus();
         await waitForNativeMinimize(native, false);
       });
