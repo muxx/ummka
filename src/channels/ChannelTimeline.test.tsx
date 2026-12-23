@@ -2917,6 +2917,18 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   view.rerender(show("edited"));
   grow(2);
   expect(pane.scrollTop).toBe(514);
+  // A React commit can also get ahead of scroll delivery.
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  pane.scrollTop -= 1;
+  const beforeEdit = pane.scrollTop;
+  view.rerender(show("taller"));
+  expect(pane.scrollTop).toBe(beforeEdit + 30);
+  grow(1);
+  expect(pane.scrollTop).toBe(beforeEdit + 30);
+  fireEvent.scroll(pane);
+  view.rerender(show("edited"));
+  expect(pane.scrollTop).toBe(beforeEdit);
   // Layout can sample a small drag twice before scroll is delivered.
   pane.scrollTop = height - 300;
   fireEvent.scroll(pane);

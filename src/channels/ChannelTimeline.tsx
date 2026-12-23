@@ -572,6 +572,14 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
+    // React can commit between a gesture and its scroll event. Use the same
+    // sampling as ResizeObserver before restoring the pre-commit anchor.
+    if (
+      this.readingPlace &&
+      isReadingVisible(pane) &&
+      !isTimelineScrollPosition(pane, this.readingPlace)
+    )
+      this.rememberReading(pane);
     const saved = this.readingPlace;
     // A row can grow before React appends a post and before ResizeObserver
     // sees the growth. Keep the link or live end unless the reader moved.
