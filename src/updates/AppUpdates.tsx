@@ -748,6 +748,7 @@ function UpdateProvider({
     },
     [installLinux, retireOffer],
   );
+  const cancelled = phase === "cancelled";
   const confirming = phase === "confirmInstall";
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
@@ -824,6 +825,15 @@ function UpdateProvider({
           return;
         }
         if (result?.readOnlyVolume) setPhase("moveApp");
+        else if (
+          cancelled &&
+          pendingCheck.current === "automatic" &&
+          nextDeb?.source === "apt" &&
+          deb?.source === "apt" &&
+          nextDeb.id === deb.id &&
+          result?.version === versionOffered
+        )
+          setPhase("cancelled");
         else
           setPhase(
             result ? (downloaded.current ? "ready" : "offer") : "current",
@@ -861,6 +871,7 @@ function UpdateProvider({
       }
     },
     [
+      cancelled,
       confirming,
       debMode,
       deb,

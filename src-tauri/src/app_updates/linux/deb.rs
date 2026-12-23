@@ -199,13 +199,11 @@ pub(in crate::app_updates) async fn check(
                     let archive = previous.filter(|_| unchanged).and_then(|p| p.archive);
                     (Candidate { update, archive }, unchanged, false)
                 }
-                Err(Error::Reqwest(e)) if e.is_connect() || e.is_timeout() => {
-                    let saved = previous
-                        .filter(|p| same_source && p.archive.is_some())
-                        .ok_or("deb-network")?;
-                    (saved, true, true)
-                }
-                Err(_) => return Err("deb-manifest"),
+                Err(error) => (
+                    cached_after_error(error, previous, same_source)?,
+                    true,
+                    true,
+                ),
             };
             s.current = old;
             let version = candidate.update.version.clone();
@@ -223,6 +221,52 @@ pub(in crate::app_updates) async fn check(
         .await?;
     *slot = candidate;
     Ok(response)
+}
+
+fn cached_after_error(
+    error: Error,
+    previous: Option<Candidate>,
+    same_source: bool,
+) -> Result<Candidate, &'static str> {
+    if !matches!(error,Error::Reqwest(ref e) if interrupted(e)) {
+        return Err("deb-manifest");
+    }
+    previous
+        .filter(|p| same_source && p.archive.is_some())
+        .ok_or("deb-network")
+}
+
+fn interrupted(error: &reqwest::Error) -> bool {
+    use std::{error::Error as _, io::ErrorKind};
+    if error.is_connect() || error.is_timeout() {
+        return true;
+    }
+    // reqwest reports both a broken transfer and malformed JSON as Decode.
+    // Only transport errors can preserve an already verified download.
+    if !error.is_body() && !error.is_decode() {
+        return false;
+    }
+    let mut cause = error.source();
+    while let Some(err) = cause {
+        if let Some(io) = err.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                ErrorKind::UnexpectedEof
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+            );
+        }
+        if err
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(|e| e.is_incomplete_message() || e.is_closed())
+        {
+            return true;
+        }
+        cause = err.source();
+    }
+    false
 }
 
 #[cfg(test)]
@@ -273,5 +317,78 @@ mod tests {
             action
         );
         assert!(serde_json::from_str::<Action>(r#"{"source":"github"}"#).is_err());
+    }
+    async fn manifest_error(length: usize) -> Error {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            for line in BufReader::new(&socket).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{{"
+            )
+            .unwrap();
+        });
+        let result = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/latest.json"))
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await;
+        worker.join().unwrap();
+        result.unwrap_err().into()
+    }
+
+    #[tokio::test]
+    async fn interrupted_manifest_keeps_only_the_same_verified_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let updater = crate::app_updates::tests::serve_update(
+            dir.path(),
+            "9.0.0".into(),
+            include_bytes!("../fixture/update.tar.gz").to_vec(),
+            include_str!("../fixture/update.tar.gz.sig").into(),
+            include_str!("../fixture/public.key"),
+        );
+        let update = updater.check().await.unwrap().unwrap();
+        let archive = Arc::new(update.download(|_, _| {}, || {}).await.unwrap());
+        let candidate = || {
+            Some(Candidate {
+                update: update.clone(),
+                archive: Some(archive.clone()),
+            })
+        };
+        let saved = cached_after_error(manifest_error(100).await, candidate(), true).unwrap();
+        assert!(Arc::ptr_eq(&archive, &saved.archive.unwrap()));
+        assert!(cached_after_error(manifest_error(100).await, candidate(), false).is_err());
+        assert!(
+            cached_after_error(
+                manifest_error(100).await,
+                Some(Candidate {
+                    update: update.clone(),
+                    archive: None
+                }),
+                true
+            )
+            .is_err()
+        );
+        // Exactly the same bytes with a complete transfer are malformed JSON.
+        assert!(matches!(
+            cached_after_error(manifest_error(1).await, candidate(), true),
+            Err("deb-manifest")
+        ));
     }
 }

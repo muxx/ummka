@@ -60,6 +60,7 @@ if (process.argv[4]) {
 }
 const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
 if (process.env.UMMKA_DEB_APT_UPDATES === "1") {
+    config.bundle.linux.deb.depends.push("pkexec");
     const profile = process.env.UMMKA_DEB_PROFILE;
     config.bundle.linux.deb.files = {
         "/usr/lib/Ummka/ummka-install-deb": profile + "/ummka-install-deb",
@@ -82,11 +83,17 @@ test "$(dpkg-deb -f "$package" Package)" = ummka
 test "$(dpkg-deb -f "$package" Version)" = "$version"
 test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
 dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka" -
+dependencies=$(dpkg-deb -f "$package" Depends)
+dependencies=$(printf '%s\n' "$dependencies" | tr ',' '\n' | awk '{print $1}')
 if [ "${UMMKA_DEB_APT_UPDATES:-}" = 1 ]; then
+    printf '%s\n' "$dependencies" | grep -Fxq pkexec
     helper=usr/lib/Ummka/ummka-install-deb
     dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" "$helper"
     test -x "$check/$helper"
     cmp "$profile/ummka-install-deb" "$check/$helper"
+elif printf '%s\n' "$dependencies" | grep -Fxq pkexec; then
+    echo 'Unexpected pkexec dependency in the ordinary DEB' >&2
+    exit 1
 fi
 # Compare every license and both native binaries with the verified build inputs.
 dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf usr/lib/Ummka/image

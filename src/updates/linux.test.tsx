@@ -1051,3 +1051,39 @@ test("dismissing the authorization prompt waits for another click", async () => 
   expect(calls("install_app_update")).toHaveLength(2);
   expect(calls("download_app_update")).toHaveLength(0);
 });
+
+test.each([true, false])(
+  "only an automatic check of the same APT offer preserves cancellation (Settings %s)",
+  async (settings) => {
+    let next = aptOffer;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return next;
+      if (cmd === "install_app_update") throw "deb-cancelled";
+      return null;
+    });
+    mount(undefined, settings);
+    await click("Обновить");
+    await screen.findByText("Обновление отменено");
+    const clock = vi.spyOn(Date, "now");
+    async function tomorrow() {
+      clock.mockReturnValue(Date.now() + 86400001);
+      await act(async () => {
+        fireEvent(document, new Event("visibilitychange"));
+      });
+    }
+    try {
+      await tomorrow();
+      expect(calls("check_app_update")).toHaveLength(2);
+      expect(screen.getByText("Обновление отменено")).toBeTruthy();
+      if (settings) await click("Проверить сейчас");
+      else {
+        next = { ...aptOffer, deb: { ...apt, id: "new" } };
+        await tomorrow();
+      }
+      await screen.findByText("Доступна Ummka 1.2.3 · APT");
+      expect(calls("install_app_update")).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
