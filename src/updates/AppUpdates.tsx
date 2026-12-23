@@ -788,6 +788,7 @@ function UpdateProvider({
   usePackageLock(waitingForLock, resume);
   const githubInstall =
     apt && (phase === "githubOffer" || phase === "deb-archive-offline");
+  const githubAction = githubInstall || phase === "deb-index-unavailable";
   const recovering =
     apt && !githubInstall && (phase === "cancelled" || isDebRefusal(phase));
   const confirming = phase === "confirmInstall";
@@ -825,8 +826,7 @@ function UpdateProvider({
       busy.current = true;
       revision.current++;
       pendingCheck.current = source;
-      if (manual || githubInstall || phase === "deb-index-unavailable")
-        setPhase(github ? "githubCheck" : "checking");
+      if (manual || githubAction) setPhase(github ? "githubCheck" : "checking");
       setRefreshing(true);
       let awaitingRead = confirming;
       try {
@@ -931,8 +931,7 @@ function UpdateProvider({
     [
       waitingForLock,
       recovering,
-      githubInstall,
-      phase,
+      githubAction,
       confirming,
       debMode,
       deb,
