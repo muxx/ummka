@@ -1235,8 +1235,10 @@ function ThreadContent({
   // A second device can read the reply while leaving its mention.
   // Restart the pending check even though the last reply ID stayed the same.
   const readTarget = replyToRead
-    ? pendingEnd && endReceipt.kind === "mention"
-      ? `mention:${replyToRead.id}`
+    ? pendingEnd &&
+      replyToRead.createAt === endReceipt.at &&
+      endReceipt.readAt > endReceipt.at
+      ? `${endReceipt.kind}:${endReceipt.readAt}:${replyToRead.id}`
       : replyToRead.id
     : "entry";
   const readFailed = canMark && failedTarget === readTarget;

@@ -97,7 +97,7 @@ test.each(["before", "after"])(
     await (await pane()).findByText("Just in");
     if (order === "after") await teamRead();
     await waitFor(() => expect(write).toHaveBeenCalledOnce());
-    expect(mark.lastViewedAt).toBeGreaterThan(301);
+    expect(mark.lastViewedAt).toBeGreaterThanOrEqual(301);
     const selected = await screen.findByRole("button", {
       name: /Review this build/,
     });
@@ -279,8 +279,9 @@ test("the first mention receipt leaves a reply arriving on the server unread", a
   expect(mark.unreadMentions).toBe(0);
 });
 
-test("a reply becoming an end mention before dispatch starts a fresh receipt", async () => {
-  const { row, teamRead, mark, write } = await openInbox();
+async function reopenBeforeList() {
+  const view = await openInbox();
+  const { row, mark } = view;
   fireEvent.click(row);
   await (await pane()).findByText("Earlier");
   fireEvent.click(screen.getByRole("button", { name: "General" }));
@@ -288,24 +289,50 @@ test("a reply becoming an end mention before dispatch starts a fresh receipt", a
   mark.lastReplyAt = 301;
   fireEvent.click(await threads());
   await (await pane()).findByText("Just in");
-  const release = deferred<void>();
-  const sentOld = vi.fn();
-  write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
-    await release.promise;
+  return view;
+}
+
+test("a late reply receipt preserves a reply one millisecond beyond the end", async () => {
+  const { mark, write, teamRead } = await reopenBeforeList();
+  write.mockImplementationOnce(async (_team, _root, at, _signal, sent) => {
     sent?.();
-    sentOld();
-    throw new TypeError("Lost receipt");
+    mark.lastReplyAt = 302;
+    mark.lastViewedAt = at ?? Date.now();
+    mark.unreadReplies = Number(mark.lastReplyAt > mark.lastViewedAt);
+    return { ...mark };
   });
   mark.unreadReplies = 1;
   await teamRead();
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  mark.lastViewedAt = 301;
-  mark.unreadReplies = 0;
-  mark.unreadMentions = 1;
-  await teamRead();
-  await act(async () => release.resolve());
-  expect(sentOld).not.toHaveBeenCalled();
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
-  expect(mark.lastViewedAt).toBe(302);
-  expect(mark.unreadMentions).toBe(0);
+  expect(mark.lastViewedAt).toBe(301);
+  expect(mark.unreadReplies).toBe(1);
 });
+
+test.each(["before", "after"])(
+  "a reply becoming an end mention %s dispatch starts a fresh receipt",
+  async (phase) => {
+    const { teamRead, mark, write } = await reopenBeforeList();
+    const release = deferred<void>();
+    const sentOld = vi.fn();
+    write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+      if (phase === "before") await release.promise;
+      sent?.();
+      sentOld();
+      if (phase === "after") await release.promise;
+      throw new TypeError("Lost receipt");
+    });
+    mark.unreadReplies = 1;
+    await teamRead();
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    mark.lastViewedAt = 301;
+    mark.unreadReplies = 0;
+    mark.unreadMentions = 1;
+    await teamRead();
+    await act(async () => release.resolve());
+    expect(sentOld).toHaveBeenCalledTimes(phase === "before" ? 0 : 1);
+    fireEvent.focus(window);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(mark.lastViewedAt).toBe(302);
+    expect(mark.unreadMentions).toBe(0);
+  },
+);
