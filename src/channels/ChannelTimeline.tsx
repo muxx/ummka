@@ -540,20 +540,35 @@ class TimelineScroller extends Component<ScrollProps> {
       );
       return;
     }
-    // A gesture can stop just inside the two-pixel rounding tolerance.
-    // Follow again only when it reaches the actual end, in either direction.
-    const previous = this.readingPlace;
-    const manual = scrolled
-      ? isTimelineAtEnd(pane) &&
-        pane.scrollTop <
-          (clampedTimelineOffset(pane, pane.scrollHeight) ??
-            pane.scrollHeight - pane.clientHeight)
-      : previous?.manual &&
-        (previous.top === pane.scrollTop ||
-          this.lastCorrection?.top === pane.scrollTop);
+    const manual = this.holdManualPosition(pane, scrolled);
     this.readingPlace = manual
       ? { ...this.measureReading(pane, true), manual: true }
       : this.measureReading(pane);
+  }
+
+  private holdManualPosition(pane: HTMLElement, scrolled: boolean) {
+    const previous = this.readingPlace;
+    // ResizeObserver can see the gesture before scroll. Leave its direction
+    // pending for edge paging and ignore browser clamps after a shrink.
+    if (!scrolled) {
+      if (
+        previous?.top === pane.scrollTop ||
+        this.lastCorrection?.top === pane.scrollTop
+      )
+        return previous?.manual;
+      if (
+        !pendingTimelineMovement(pane) ||
+        isTimelineRangeClamp(pane, previous)
+      )
+        return false;
+    }
+    // A gesture can stop just inside the two-pixel rounding tolerance.
+    return (
+      isTimelineAtEnd(pane) &&
+      pane.scrollTop <
+        (clampedTimelineOffset(pane, pane.scrollHeight) ??
+          pane.scrollHeight - pane.clientHeight)
+    );
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {

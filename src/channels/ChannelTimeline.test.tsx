@@ -2897,6 +2897,17 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   view.rerender(show("edited"));
   grow(2);
   expect(pane.scrollTop).toBe(514);
+  // Layout can sample a small drag twice before scroll is delivered.
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  pane.scrollTop -= 1;
+  const beforeScroll = pane.scrollTop;
+  grow(0.4);
+  grow(0.6);
+  expect(pane.scrollTop).toBe(beforeScroll);
+  fireEvent.scroll(pane);
+  grow(1);
+  expect(pane.scrollTop).toBe(beforeScroll);
   // Turning back towards the end is different from reaching it.
   pane.scrollTop = height - 300;
   fireEvent.scroll(pane);
