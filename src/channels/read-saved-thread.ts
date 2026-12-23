@@ -455,14 +455,18 @@ export function threadHistoryAccount(
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
       function lookup(): ThreadWindowQuery["position"] | undefined {
-        // The reading position can belong to a separate earlier fragment.
-        // Only the linked window supplies the continuation through this gap.
-        if (!keepPlace || linkedCursor || snapshot.kind !== "ready") return;
+        if (
+          !keepPlace ||
+          (linkedCursor && emptyTail) ||
+          snapshot.kind !== "ready"
+        )
+          return;
         const place = currentPlace?.();
         if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
           return;
         if (place.atEnd) {
           if (
+            !linkedCursor &&
             (keepPlace === "openingUnread" || snapshot.down.kind === "local") &&
             !checkedLatest &&
             snapshot.down.kind !== "end"
@@ -485,7 +489,19 @@ export function threadHistoryAccount(
         );
         if (!id) return;
         const anchor = snapshot.replies.findIndex((row) => row.id === id);
-        if (anchor < 0) return { kind: "around", postId: id };
+        if (anchor < 0) {
+          if (!linkedCursor) return { kind: "around", postId: id };
+          // The anchor can be in a separate fragment above a gap. Only
+          // expand through the verified page's own local edge. One adjacent
+          // slice recovers rows displaced by this page without scanning history.
+          if (
+            snapshot.up.kind === "local" &&
+            !invalidated.has(snapshot.up.cursor.id) &&
+            snapshot.replies.length <= localThreadWindowLimit
+          )
+            return { kind: "before", cursor: snapshot.up.cursor };
+          return;
+        }
         // One projection can be shorter than the visible range. Follow only
         // confirmed local continuations, without replacing the anchor.
         if (
