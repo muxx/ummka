@@ -1,4 +1,10 @@
-import { createContext, useEffect, useEffectEvent, useState } from "react";
+import {
+  createContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   type ChannelProfile,
   isDeactivated,
@@ -37,60 +43,87 @@ export function useThreadPeople(
     checked && checked.scope === scope && checked.account === account
       ? checked.members
       : undefined;
-  const returned = rows ? [...rows.users, ...rows.outOfChannel] : [];
-  const known = new Set(returned.map((row) => row.id));
-  // An omitted row on the next keystroke must not undo an explicit
-  // deactivation or move a non-member into the channel from cached history.
-  const excluded =
-    rows && authors
-      ? [...rows.users.filter(isDeactivated), ...rows.outOfChannel]
-          .filter((p) => ready?.get(p.id) !== false)
-          .map((p) => p.id)
-          .join(",")
-      : "";
-  const missing = authors
-    ? [...authors.values()]
-        .filter(
-          (p) => !known.has(p.id) && !ready?.has(p.id) && !isDeactivated(p),
-        )
-        .map((p) => p.id)
-        .sort()
-        .join(",")
-    : "";
   const channelId = thread?.channelId;
   const issue = useEffectEvent(onIssue);
+  const checks = useRef<{
+    controller: AbortController;
+    requested: Set<string>;
+  }>(null);
   useEffect(() => {
-    if (!channelId || !scope || !account?.readThreadMemberIds) {
-      setChecked(undefined);
-      return;
-    }
-    if (excluded) {
-      const members = new Map(ready);
-      for (const id of excluded.split(",")) members.set(id, false);
-      setChecked({ account, scope, members });
-      return;
-    }
-    if (!missing) return;
-    const request = new AbortController();
-    const { signal } = request;
-    const batch = missing.split(",");
-    const publish = (confirmed: Set<string>) => {
-      if (signal.aborted) return;
-      const members = new Map(ready);
-      for (const id of batch) members.set(id, confirmed.has(id));
-      setChecked({ account, scope, members });
+    setChecked(undefined);
+    if (!account?.readThreadMemberIds || !scope || !channelId) return;
+    const controller = new AbortController();
+    checks.current = { controller, requested: new Set() };
+    return () => {
+      checks.current = null;
+      controller.abort();
     };
-    void account
-      .readThreadMemberIds(channelId, batch, signal)
-      .then(publish, (error) => {
+  }, [account, scope, channelId]);
+
+  // Refinements may return part of a pending batch. Keep the remaining
+  // checks alive until this account, thread or open list changes.
+  useEffect(() => {
+    const current = checks.current;
+    if (
+      !current ||
+      !channelId ||
+      !scope ||
+      !account?.readThreadMemberIds ||
+      !rows ||
+      !authors
+    )
+      return;
+    const {
+      controller: { signal },
+      requested,
+    } = current;
+    const returned = [...rows.users, ...rows.outOfChannel];
+    const known = new Set(returned.map((row) => row.id));
+    const excluded = [...rows.users.filter(isDeactivated), ...rows.outOfChannel]
+      .filter((p) => ready?.get(p.id) !== false)
+      .map((p) => p.id);
+    function record(ids: string[], confirmed?: Set<string>) {
+      if (signal.aborted || !account || !scope) return;
+      setChecked((previous) => {
+        const members = new Map(
+          previous?.scope === scope && previous.account === account
+            ? previous.members
+            : undefined,
+        );
+        for (const id of ids) {
+          // A late membership reply cannot undo an explicit exclusion.
+          if (members.get(id) !== false)
+            members.set(id, confirmed?.has(id) ?? false);
+        }
+        return { account, scope, members };
+      });
+    }
+    if (excluded.length) record(excluded);
+    const batch: string[] = [];
+    for (const p of authors.values()) {
+      if (
+        known.has(p.id) ||
+        requested.has(p.id) ||
+        ready?.has(p.id) ||
+        isDeactivated(p)
+      )
+        continue;
+      requested.add(p.id);
+      batch.push(p.id);
+    }
+    if (!batch.length) return;
+    void account.readThreadMemberIds(channelId, batch, signal).then(
+      (members) => record(batch, members),
+      (error) => {
         if (signal.aborted) return;
         const problem = workspaceFailure(error, "network");
         if (problem === "session" || problem === "unauthorized") issue(problem);
-        publish(new Set());
-      });
-    return () => request.abort();
-  }, [account, excluded, missing, scope, ready, channelId]);
+        record(batch);
+      },
+    );
+  }, [account, scope, channelId, authors, rows, ready]);
   if (!authors || !rows) return { people: rows };
+  const returned = [...rows.users, ...rows.outOfChannel];
   const rank = new Map(ids.map((id, i) => [id, i]));
   const extra: MentionPerson[] = [];
   if (ready) {

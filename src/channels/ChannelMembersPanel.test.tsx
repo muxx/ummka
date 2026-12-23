@@ -1131,13 +1131,14 @@ test("sorts administrators first across loaded pages and in name search", async 
     .mockResolvedValueOnce({ members: [ada, admin], nextPage: null })
     .mockResolvedValueOnce({ members: [amy, ada, admin], nextPage: null });
   render(<ChannelMembersPanel {...props} />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Show more members" }),
-  );
+  const more = await screen.findByRole("button", { name: "Show more members" });
+  more.focus();
+  fireEvent.click(more);
   const order = () => screen.getAllByText(/^@/).map((row) => row.textContent);
   await waitFor(() =>
     expect(order()).toEqual(["@zoe", "@ada", "@lin", "@amy"]),
   );
+  expect(document.activeElement).toBe(screen.getByText("@zoe").closest("li"));
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "example" },
   });

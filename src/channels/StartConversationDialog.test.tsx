@@ -11,8 +11,10 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import "./workspace-dom.test-utils.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import type { WorkspaceRead } from "./workspace-data.ts";
 
 afterEach(() => {
@@ -709,3 +711,40 @@ test("deselecting a pinned recipient keeps focus on its checkbox under Recent", 
     screen.getByRole("button", { name: /person-1\s*@person-1/ }),
   );
 });
+
+test("quick switch describes unread deactivated history with both labels", async () => {
+  const { props, history } = recentSetup();
+  history.totalMsgCount = history.totalMsgCountRoot = 1;
+  const source = {
+    ...props,
+    connection: { readSavedProfiles: async () => props.visible },
+    serverUrl: "https://chat.example.test",
+    teamName: "demo",
+    snapshot: props.directory.value,
+    preferences: workspacePreferences(own.id, [], {}, {}),
+    recent: new Set([history.id]),
+    unavailable: "No channel list",
+  };
+  render(<QuickSwitch source={source} />);
+  fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+  const row = await screen.findByRole("option", {
+    name: "person-30",
+    description: /Deactivated.*Unread messages/,
+  });
+  expect(row.textContent).toContain("Deactivated");
+  expect(row.textContent).toContain("Unread messages");
+});
+
+function QuickSwitch({
+  source,
+}: {
+  source: Parameters<typeof useWorkspaceQuickSwitch>[0];
+}) {
+  const finder = useWorkspaceQuickSwitch(source, vi.fn(), vi.fn());
+  return (
+    <>
+      {finder.trigger}
+      {finder.dialog}
+    </>
+  );
+}

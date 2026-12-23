@@ -14,10 +14,7 @@ import {
 } from "../build-platform.ts";
 import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import {
-  indexChannelProfiles,
-  isDeactivated,
-} from "../mattermost/channel-profiles.ts";
+import { indexChannelProfiles } from "../mattermost/channel-profiles.ts";
 import { parseChannelsLink } from "../mattermost/channels-link.ts";
 import {
   conversationTitleMatch,
@@ -369,14 +366,12 @@ function QuickSwitchDialog({
           )}
           {rows.map((row) => {
             const range = conversationTitleMatch(row.title, query);
-            const detail =
-              row.profile && isDeactivated(row.profile)
-                ? text.deactivated
-                : row.archived
-                  ? text.archived
-                  : row.unread
-                    ? text.unread
-                    : "";
+            const detail = [
+              row.deactivated && text.deactivated,
+              row.archived ? text.archived : row.unread && text.unread,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             const category = categoryTitles.get(row.id);
             const description = `${list}-${row.id}`;
             const person =

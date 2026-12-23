@@ -54,6 +54,7 @@ export function useChannelListControls<Row>({
   const [retrying, setRetrying] = useState(false);
   const keepFocus = useRef<{
     index: number;
+    previous?: Set<string>;
     removal?: { ids: string[]; index: number };
   } | null>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -61,7 +62,10 @@ export function useChannelListControls<Row>({
   const noticeHeading = useRef<HTMLHeadingElement>(null);
   function more(page: number, button: HTMLButtonElement) {
     if (button === document.activeElement)
-      keepFocus.current = { index: page === before ? 0 : rows.length };
+      keepFocus.current = {
+        index: page === before ? 0 : rows.length,
+        previous: new Set(rows.map(reading.id)),
+      };
     reading.more(page);
   }
   const first = useNextPageButton(
@@ -133,7 +137,15 @@ export function useChannelListControls<Row>({
         return;
       }
     }
-    const preferred = state.request.kind === "first" ? search?.current : null;
+    // A globally sorted page can insert new rows before every existing row.
+    const previous = pending.previous;
+    const added =
+      previous && cards
+        ? Array.from(cards).find(
+            (row) => !previous.has(row.dataset.channelListRow ?? ""),
+          )
+        : undefined;
+    const preferred = state.request.kind === "first" ? search?.current : added;
     const target =
       status === "failed"
         ? warm
@@ -151,6 +163,7 @@ export function useChannelListControls<Row>({
         ) ?? (target.hasAttribute("tabindex") ? target : heading.current))
       : target;
     focusTarget?.focus({ preventScroll: true });
+    if (pane && added && focusTarget) revealChannelListItem(pane, focusTarget);
   }, [
     first,
     followedId,
@@ -182,6 +195,7 @@ export function useChannelListControls<Row>({
     const removalIndex = removalId ? ids.indexOf(removalId) : -1;
     keepFocus.current = {
       index: edge && !above ? rows.length : 0,
+      previous: edge ? new Set(rows.map(reading.id)) : undefined,
       removal: removalIndex >= 0 ? { ids, index: removalIndex } : undefined,
     };
     setRetrying(true);

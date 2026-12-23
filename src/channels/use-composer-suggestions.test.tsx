@@ -1651,3 +1651,53 @@ test.each([true, false])(
     expect(member).not.toHaveBeenCalled();
   },
 );
+
+test("refining keeps in-flight membership checks and closing cancels pending IDs", async () => {
+  const maria = person(18, "maria");
+  const base = source([], []);
+  base.account.readMentionPeople
+    .mockResolvedValueOnce({ users: [], outOfChannel: [] })
+    .mockResolvedValueOnce({ users: [maria], outOfChannel: [] });
+  const member = vi.fn<NonNullable<Account["readThreadMemberIds"]>>();
+  let finish!: (ids: Set<string>) => void;
+  member.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const mentions = {
+    ...base,
+    account: { ...base.account, readThreadMemberIds: member },
+  };
+  const authors = [channelProfile(mallory), channelProfile(maria)];
+  render(
+    <ThreadMentionAuthors
+      value={{
+        id: "root",
+        channelId: id(1),
+        people: () => new Map(authors.map((p) => [p.id, p])),
+      }}
+    >
+      <Editor mentions={mentions} />
+    </ThreadMentionAuthors>,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await waitFor(() => expect(member).toHaveBeenCalledOnce());
+  const signal = member.mock.calls[0][2];
+  typeAt(field, "@ma");
+  await screen.findByText("@maria");
+  expect(signal.aborted).toBe(false);
+  expect(member).toHaveBeenCalledOnce();
+  await act(async () => finish(new Set([mallory.id, maria.id])));
+  await screen.findByText("@mallory");
+  expect(screen.getAllByText("@maria")).toHaveLength(1);
+  typeAt(field, "");
+  typeAt(field, "@m");
+  await waitFor(() => expect(member).toHaveBeenCalledTimes(2));
+  const next = member.mock.calls[1][2];
+  typeAt(field, "");
+  expect(next.aborted).toBe(true);
+});

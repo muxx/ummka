@@ -288,6 +288,7 @@ export function useChannelListPages<Row>({
 
   return {
     state,
+    id,
     rows,
     before,
     next,
