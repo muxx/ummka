@@ -1150,15 +1150,22 @@ test.each(["deb-space", "deb-network", "deb-authorization"])(
       if (cmd === "install_app_update") throw failure;
       return null;
     });
-    render(updateSurfaces("en", true));
-    await click("Update");
-    await screen.findByRole("link", { name: "Update instructions" });
-    expect(screen.queryByText(/GitHub|Restart/)).toBeNull();
-    expect(calls("install_app_update")).toHaveLength(1);
-    await click("Retry");
-    await screen.findByText("Retry");
-    expect(calls("install_app_update")).toHaveLength(2);
-    expect(calls("check_app_update")).toHaveLength(1);
+    for (const settings of [false, true]) {
+      vi.mocked(invoke).mockClear();
+      const view = render(updateSurfaces("en", settings));
+      await click("Update");
+      await screen.findByRole("link", { name: "Update instructions" });
+      expect(screen.queryByText(/GitHub|Restart/)).toBeNull();
+      expect(calls("install_app_update")).toHaveLength(1);
+      await click("Retry");
+      await screen.findByText("Retry");
+      expect(calls("install_app_update").map(([, args]) => args)).toEqual([
+        { version, deb: apt, progress: expect.anything() },
+        { version, deb: apt, progress: expect.anything() },
+      ]);
+      expect(calls("check_app_update")).toHaveLength(1);
+      view.unmount();
+    }
   },
 );
 

@@ -34,7 +34,8 @@ perl -Mstrict -MIO::Socket::INET -e '
             print $client "HTTP/1.0 503 Service Unavailable\r\n\r\n";
             next;
         }
-        if (-e "/tmp/index-429" && $name eq "apt/dists/ummka-stable/InRelease") {
+        if ((-e "/tmp/index-429" && $name eq "apt/dists/ummka-stable/InRelease") ||
+            (-e "/tmp/archive-429" && $name =~ m{^apt/pool/.*[.]deb$})) {
             print $client "HTTP/1.0 429 Too Many Requests\r\n\r\n";
             next;
         }
@@ -518,6 +519,9 @@ touch /tmp/index-429
 check network
 UMMKA_APT_PROBE=index-unavailable probe
 rm /tmp/index-429
+touch /tmp/archive-429
+UMMKA_APT_PROBE=archive-rate-limited probe
+rm /tmp/archive-429
 head -c 128 "/fixtures/second/$release" > "$release"
 check key
 UMMKA_APT_PROBE=unsigned-index probe

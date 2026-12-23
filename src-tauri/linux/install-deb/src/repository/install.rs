@@ -419,13 +419,6 @@ pub(super) fn refresh_index(mut command: Command) -> Result<(), Failure> {
             Failure::InvalidSignature => return Err(Failure::InvalidSignature),
             Failure::Space => space = true,
             Failure::Network => network = true,
-            _ if line
-                .strip_prefix("E: Failed to fetch ")
-                .and_then(|fetch| fetch.split_whitespace().nth(1))
-                == Some("429") =>
-            {
-                network = true
-            }
             _ if line.starts_with("E: Some index files failed to download.") => (),
             _ => other = true,
         }
@@ -541,7 +534,7 @@ fn apt_reason(line: &str) -> Failure {
         let detail = fetch.split_once(' ').map_or("", |(_, s)| s.trim_start());
         if detail.starts_with("404 ") {
             Failure::Missing
-        } else if ["500 ", "502 ", "503 ", "504 "]
+        } else if ["429 ", "500 ", "502 ", "503 ", "504 "]
             .iter()
             .any(|s| detail.starts_with(s))
             || [

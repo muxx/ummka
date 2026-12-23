@@ -75,6 +75,7 @@ fn distinguishes_dependency_and_package_downloads() {
     let uri = "https://repo.example/ummka.deb";
     for (status, reason) in [
         ("404 Not Found", Failure::Missing),
+        ("429 Too Many Requests", Failure::Network),
         ("503 Unavailable", Failure::Network),
     ] {
         let error = format!("E: Failed to fetch {uri}  {status}\n");
@@ -365,6 +366,7 @@ fn inside_offline_container() {
         "pending" | "late-pending" => Err(Failure::Interrupted),
         "wrong-key" | "unsigned-index" => Err(Failure::InvalidSignature),
         "index-unavailable" => Err(Failure::IndexUnavailable),
+        "archive-rate-limited" => Err(Failure::Network),
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
