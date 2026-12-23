@@ -14,7 +14,7 @@ import { withVisibleTestWindow } from "./visible-window.ts";
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
 const plainId = "l".repeat(26);
-const plainText = "# Build\n\n  **draft**\t<test> " + "x".repeat(256);
+const plainText = `# Build\n\n  **draft**\t<test> ${"x".repeat(256)}\n${"Check passed\n".repeat(120)}`;
 const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
@@ -372,6 +372,19 @@ export async function checkAttachmentWidth() {
       throw Error(
         "Plain text must wrap literally using Markdown body typography",
       );
+    const body = within(reader).getByRole("region", { name: "File contents" });
+    const title = within(reader).getByRole("heading", { name: "Build.log" });
+    const top = title.getBoundingClientRect().top;
+    body.scrollTop = body.scrollHeight;
+    if (
+      body.scrollTop <= 0 ||
+      top < 0 ||
+      title.getBoundingClientRect().top !== top ||
+      reader.getBoundingClientRect().bottom > window.innerHeight + 1 ||
+      text.getBoundingClientRect().bottom >
+        body.getBoundingClientRect().bottom + 1
+    )
+      throw Error("Long logs must scroll to the end under a fixed header");
     flushSync(() =>
       fireEvent.click(within(reader).getByRole("button", { name: "Close" })),
     );

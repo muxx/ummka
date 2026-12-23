@@ -66,15 +66,19 @@
   }
 }
 
-.window-dialog.media-viewer:is([open], [data-preparing]) {
+.window-dialog.media-viewer[open],
+.window-dialog.media-viewer[data-preparing] {
   box-sizing: border-box;
   position: fixed;
-  inset: var(--window-dialog-viewport-top, 0px) 0 auto;
+  top: var(--window-dialog-viewport-top, 0px);
+  right: 0;
+  bottom: auto;
+  left: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
   max-width: 100%;
-  height: 100vh;
+  height: var(--app-viewport-height, 100vh);
   max-height: none;
   margin: 0;
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
@@ -86,9 +90,9 @@
   background: var(--canvas);
   color: var(--text);
 }
-@supports (height: 100dvh) {
-  .window-dialog.media-viewer:is([open], [data-preparing]) {
-    height: 100dvh;
+@supports not (padding: env(safe-area-inset-top)) {
+  .window-dialog.media-viewer {
+    padding: 0;
   }
 }
 .window-dialog.media-gallery[open] {
