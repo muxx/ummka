@@ -73,44 +73,43 @@ fn the_dpkg_list_must_include_the_exact_protected_archive_path() {
 #[test]
 fn distinguishes_dependency_and_package_downloads() {
     let uri = "https://repo.example/ummka.deb";
-    let proxy = |response: &str| format!("Invalid response from proxy: HTTP/{response}");
-    for (status, reason) in [
-        ("404 Not Found", Failure::Missing),
-        (
-            "Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
-            Failure::Network,
-        ),
-        (
-            "Certificate verification failed: The certificate is NOT trusted. Could not handshake: Error in the certificate verification.",
-            Failure::Apt,
-        ),
-        ("408 Request Timeout", Failure::Network),
-        (
-            "SSL connection failed: error:0A000086:SSL routines::certificate verify failed",
-            Failure::Apt,
-        ),
-        (&proxy("1.1 408 Request Timeout"), Failure::Network),
-        (&proxy("1.0 429 Too Many Requests"), Failure::Network),
-        (&proxy("1.1 503 Service Unavailable"), Failure::Network),
-        (
-            &proxy("1.1 407 Proxy Authentication Required"),
-            Failure::Apt,
-        ),
-        (&proxy("1.1 404 Not Found"), Failure::Apt),
-        (&proxy("1.1 403 Forbidden 503"), Failure::Apt),
-        ("429 Too Many Requests", Failure::Network),
-        ("503 Unavailable", Failure::Network),
-    ] {
+    let check = |status: &str, reason, refresh| {
         let error = format!("E: Failed to fetch {uri}  {status}\n");
         assert_eq!(
             read_apt_errors(error.as_bytes(), Some(uri)).unwrap(),
             reason
         );
+        assert_refresh(error.trim_end(), refresh);
         let both = format!("{error}E: Failed to fetch {uri}.dep  {status}\n");
         assert_eq!(
             read_apt_errors(both.as_bytes(), Some(uri)).unwrap(),
             Failure::Dependencies
         );
+    };
+    check("404 Not Found", Failure::Missing, Failure::Apt);
+    for status in [
+        "Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
+        "408 Request Timeout",
+        "Reading from proxy failed - read (104: Connection reset by peer)",
+        "Writing to proxy failed - write (32: Broken pipe)",
+        "Error reading from server - read (104: Connection reset by peer)",
+        "Invalid response from proxy: HTTP/1.1 408 Request Timeout",
+        "Invalid response from proxy: HTTP/1.0 429 Too Many Requests",
+        "Invalid response from proxy: HTTP/1.1 503 Service Unavailable",
+        "429 Too Many Requests",
+        "503 Unavailable",
+        "Writing to proxy failed - write (104: Connection reset by peer)",
+    ] {
+        check(status, Failure::Network, Failure::IndexUnavailable);
+    }
+    for status in [
+        "Certificate verification failed: The certificate is NOT trusted. Could not handshake: Error in the certificate verification.",
+        "SSL connection failed: error:0A000086:SSL routines::certificate verify failed",
+        "Invalid response from proxy: HTTP/1.1 407 Proxy Authentication Required",
+        "Invalid response from proxy: HTTP/1.1 404 Not Found",
+        "Invalid response from proxy: HTTP/1.1 403 Forbidden 503",
+    ] {
+        check(status, Failure::Apt, Failure::Apt);
     }
 }
 
@@ -425,22 +424,6 @@ fn inside_offline_container() {
 fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
     for (lines, expected) in [
         (
-            "E: Failed to fetch index  Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
-            Failure::IndexUnavailable,
-        ),
-        (
-            "E: Failed to fetch index  Certificate verification failed: The certificate is NOT trusted. Could not handshake: Error in the certificate verification.",
-            Failure::Apt,
-        ),
-        (
-            "E: Failed to fetch index  408 Request Timeout",
-            Failure::IndexUnavailable,
-        ),
-        (
-            "E: Failed to fetch index  429 Too Many Requests",
-            Failure::IndexUnavailable,
-        ),
-        (
             "E: Write error - write (28: No space left on device)\nE: Some index files failed to download.",
             Failure::Space,
         ),
@@ -484,8 +467,12 @@ W: other error",
             Failure::InvalidSignature,
         ),
     ] {
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", r#"echo "$1" >&2; exit 100"#, "test", lines]);
-        assert_eq!(refresh_index(command), Err(expected));
+        assert_refresh(lines, expected);
     }
+}
+
+fn assert_refresh(lines: &str, expected: Failure) {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", r#"echo "$1" >&2; exit 100"#, "test", lines]);
+    assert_eq!(refresh_index(command), Err(expected), "{lines}");
 }

@@ -15,8 +15,8 @@ import { debInstallerBusy } from "./client";
 
 export const debMessages = {
   "deb-invalid": {
-    ru: "Не удалось проверить подпись или истёк срок действия данных репозитория. Обновление остановлено.",
-    en: "Signature verification failed or repository metadata expired. Update stopped.",
+    ru: "Обновление остановлено. Проверьте подпись, контрольную сумму и срок действия данных репозитория.",
+    en: "Update stopped. Check the signature, checksum and repository metadata expiry.",
   },
   "deb-identity": {
     ru: "Источник или версия пакета не совпадают. Обновление остановлено.",
@@ -217,8 +217,8 @@ export function InstallationGuide({
                 </p>
                 <p>
                   {ru
-                    ? "Если пакет не найден, обновите списки пакетов командой sudo apt update и повторите попытку. При ошибке подписи проверьте источник и ключ. Если срок действия данных истёк, проверьте дату и время и попросите администратора обновить репозиторий."
-                    : "If the package is missing, run sudo apt update and retry. For a signature error, check the source and key. If metadata expired, check your clock and ask the administrator to refresh the repository."}
+                    ? "Если пакет не найден, обновите списки пакетов командой sudo apt update и повторите попытку. При ошибке подписи проверьте источник и ключ. Если срок действия данных истёк, проверьте дату и время. Если контрольная сумма не совпадает, повторите проверку после синхронизации репозитория. Если ошибка повторится, обратитесь к администратору репозитория."
+                    : "If the package is missing, run sudo apt update and retry. For a signature error, check the source and key. If metadata expired, check your clock. For a checksum mismatch, retry after the repository finishes syncing. If the error persists, contact the repository administrator."}
                 </p>
                 <p>
                   {ru

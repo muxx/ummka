@@ -23,6 +23,11 @@ perl -Mstrict -MIO::Socket::INET -e '
         my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
                          -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
         if ($req =~ m{^CONNECT 127[.]0[.]0[.]1:443 HTTP/}) {
+            if (-e "/tmp/http-reset") {
+                $client->sockopt(SO_LINGER, pack("ii", 1, 0)) or die;
+                print $client "HTTP/1.1 2";
+                next;
+            }
             if (-e "/tmp/drop-handshake") {
                 print $client "HTTP/1.1 200 Connection established\r\n\r\n";
                 # Read the first TLS record, then drop the connection.
@@ -541,7 +546,7 @@ source_file=/etc/apt/sources.list.d/ummka.sources
 mv "$source_file" /tmp/direct.sources
 cp apt/ummka.sources "$source_file"
 echo 'Acquire::https::Proxy "http://127.0.0.1:17829/";' > /etc/apt/apt.conf.d/99proxy
-for code in 408 429 503; do
+for code in 408 429 503 reset; do
     touch "/tmp/http-$code"
     check network
     UMMKA_APT_PROBE=proxy-archive probe
