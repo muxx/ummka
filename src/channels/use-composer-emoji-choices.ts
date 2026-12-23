@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
+import { isMattermostEmojiName } from "../mattermost/model-fields.ts";
 import type { StandardEmojiTone } from "../mattermost/standard-emoji-picker.ts";
 import type { ComposerEmojiAccount } from "./ComposerEmojiPicker.tsx";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
@@ -31,16 +32,27 @@ function rankMatches(
   recent: readonly RecentEmoji[],
   server: Snapshot,
   own: readonly string[],
+  reaction: boolean,
 ) {
   const term = query.toLowerCase();
-  const choices: (EmojiChoice & { rank: number; order: number })[] = [];
-  function add(reference: RecentEmoji, match: string, glyph?: string) {
+  type Ranked = EmojiChoice & { rank: number; order: number };
+  const choices = new Map<string, Ranked>();
+  function add(
+    reference: RecentEmoji,
+    match: string,
+    family: string,
+    glyph?: string,
+  ) {
+    const canonical =
+      reference.kind === "standard"
+        ? local.findStandardEmoji(reference.name)?.primaryName
+        : undefined;
     const index = recent.findIndex((item) =>
       reference.kind === "custom"
         ? item.kind === "custom" && item.id === reference.id
-        : item.kind === "standard" && item.name === reference.name,
+        : item.kind === "standard" && item.name === canonical,
     );
-    choices.push({
+    const candidate = {
       reference,
       glyph,
       alias: reference.name.toLowerCase().includes(term) ? undefined : match,
@@ -52,34 +64,48 @@ function rankMatches(
             ? 2
             : 3,
       order: index < 0 ? recent.length : index,
-    });
+    };
+    const previous = choices.get(family);
+    if (
+      !previous ||
+      candidate.rank < previous.rank ||
+      (candidate.rank === previous.rank && candidate.order < previous.order)
+    )
+      choices.set(family, candidate);
   }
-  const seen = new Set<string>();
-  const variant = /_(?:medium_)?(?:light|medium|dark)_skin_tone$/;
+  // A pair can carry one tone per person. When the base matches, apply
+  // the saved tone. Otherwise rank all variants matching the explicit fragment.
+  const variant = /(?:_(?:medium_)?(?:light|medium|dark)_skin_tone)+$/;
   const matches = local.searchStandardEmoji(term);
-  const matchingNames = own.length
-    ? new Set(matches.map((row) => row.primaryName))
-    : undefined;
+  const matchingNames = new Set(matches.map((row) => row.primaryName));
   for (const { primaryName, aliases, match } of matches) {
     if (primaryName.startsWith("skin-tone-")) continue;
     const base = primaryName.replace(variant, "");
-    if (seen.has(base)) continue;
+    if (primaryName !== base && matchingNames.has(base)) continue;
     const exact = own.find((name) => {
       const owned = local.findStandardEmoji(name)?.primaryName;
       return (
         owned &&
-        owned.replace(variant, "") === base &&
-        (matchingNames?.has(base) || matchingNames?.has(owned))
+        (owned === primaryName ||
+          (primaryName === base && owned.replace(variant, "") === base))
       );
     });
     const selected = exact
       ? local.findStandardEmoji(exact)
       : local.standardEmojiForTone(primaryName, tone);
     if (!selected?.glyph) continue;
-    seen.add(base);
+    let name = exact ?? selected.primaryName;
+    if (reaction && !isMattermostEmojiName(name)) {
+      const shorter =
+        selected.primaryName === primaryName &&
+        aliases.find(isMattermostEmojiName);
+      if (!shorter) continue;
+      name = shorter;
+    }
     add(
-      { kind: "standard", name: exact ?? selected.primaryName },
+      { kind: "standard", name },
       aliases.includes(term) ? term : match,
+      base,
       selected.glyph,
     );
   }
@@ -92,19 +118,18 @@ function rankMatches(
       if (
         !name.includes(term) ||
         local.findStandardEmoji(item.name) ||
-        seen.has(item.name) ||
+        choices.has(item.name) ||
         seenIds.has(item.id) ||
         server.browse.missing?.has(item.id)
       )
         continue;
       seenIds.add(item.id);
-      seen.add(item.name);
-      add(item, name);
+      add(item, name, item.name);
     }
   }
   // For a shared "thumb" prefix keep the positive choice first, as in Mattermost.
   const label = (item: EmojiChoice) => item.alias ?? item.reference.name;
-  return choices.sort(
+  return [...choices.values()].sort(
     (a, b) =>
       a.rank - b.rank ||
       a.order - b.order ||
@@ -123,6 +148,7 @@ export function useComposerEmojiChoices(
   term: string | undefined,
   online: boolean,
   own: readonly string[],
+  reaction: boolean,
 ) {
   const active = term ? account : undefined;
   const local = useStandardEmojiCatalog(Boolean(active));
@@ -167,9 +193,10 @@ export function useComposerEmojiChoices(
             recent ?? empty,
             server,
             own,
+            reaction,
           )
         : [],
-    [local, term, tone, recent, server, own],
+    [local, term, tone, recent, server, own, reaction],
   );
   const pending = Boolean(
     active &&

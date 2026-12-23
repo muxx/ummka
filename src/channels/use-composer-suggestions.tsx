@@ -323,15 +323,20 @@ export function useComposerSuggestions({
         : null,
     [eligible, emojiAccount, commandText, terms],
   );
+  const reaction = emojiTerm?.from === 1 && /^[+-]:/.test(beforeCaret);
   const own = useMemo(
     () =>
-      emojiTerm?.from === 1 && beforeCaret.startsWith("-:")
-        ? (ownReactions?.() ?? [])
-        : [],
-    [emojiTerm, beforeCaret, ownReactions],
+      reaction && beforeCaret.startsWith("-:") ? (ownReactions?.() ?? []) : [],
+    [reaction, beforeCaret, ownReactions],
   );
   const { choices: emojiChoices, pending: emojiPending } =
-    useComposerEmojiChoices(emojiAccount, emojiTerm?.term, online, own);
+    useComposerEmojiChoices(
+      emojiAccount,
+      emojiTerm?.term,
+      online,
+      own,
+      reaction,
+    );
   const emojiOptions = useMemo(
     () =>
       emojiTerm
@@ -644,16 +649,21 @@ export function useComposerSuggestions({
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = selected >= 0 ? optionId(selected) : undefined;
   // A signed response can insert sections above the current keyboard choice.
-  const layout = options
-    .map(
-      (option) =>
-        option.channel?.section ?? option.mention?.section ?? "command",
-    )
-    .join("|");
+  // Emoji results can reorder a flat list while the user is scrolling.
+  // Reveal on keyboard selection changes, independent of the row index.
+  const revealKey = active?.emoji ? activeKey : activeId;
+  const layout = active?.emoji
+    ? "emoji"
+    : options
+        .map(
+          (option) =>
+            option.channel?.section ?? option.mention?.section ?? "command",
+        )
+        .join("|");
   useLayoutEffect(() => {
-    if (!eligible || !layout) return;
+    if (!eligible || !layout || !revealKey) return;
     const list = popup.current;
-    const row = activeId && list?.ownerDocument.getElementById(activeId);
+    const row = list?.querySelector('[role="option"][aria-selected="true"]');
     if (!list || !row) return;
     const reveal = () => {
       const viewport = list.getBoundingClientRect();
@@ -672,7 +682,7 @@ export function useComposerSuggestions({
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [activeId, eligible, layout]);
+  }, [revealKey, eligible, layout]);
   const missingText = missing ? copy[language].missing(missing) : "";
 
   function retain(next: Input | null) {

@@ -19,6 +19,7 @@ import {
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
 import type { ComposerEmojiAccount } from "./ComposerEmojiPicker.tsx";
+import { resolveComposerSubmission } from "./composer-submission.ts";
 import * as channelIcons from "./DirectoryChannelIcon.tsx";
 import {
   ThreadMentionAuthors,
@@ -2327,4 +2328,82 @@ test("focused caret interaction reopens a shortcode after blur or Escape without
   fireEvent.keyDown(field, { key: "Enter" });
   expect(field.value).toBe("До :tada: ");
   expect(options()).toHaveLength(0);
+});
+
+test("emoji tone families use recency for partial variants and collapse both people's tones", async () => {
+  const account = emojiSource();
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "clap_medium_skin_tone" },
+  ]);
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":clap_medium");
+  await waitFor(() => expect(labels()).toEqual([":clap_medium_skin_tone:"]));
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":clap_medium_skin_tone: ");
+  typeAt(field, ":people_holding_hands");
+  expect(options()).toHaveLength(1);
+  typeAt(field, ":people_holding_hands_light_skin_tone_dark");
+  expect(labels()).toEqual([
+    ":people_holding_hands_light_skin_tone_dark_skin_tone:",
+  ]);
+});
+
+test("quick reaction codes fit the submit limit using a short alias when available", async () => {
+  render(<Editor emojiAccount={emojiSource()} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "+:man_and_woman_holding_hands_light_skin_tone_medium_l");
+  await screen.findByRole("option");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(
+    await resolveComposerSubmission(
+      { message: field.value, hasAttachments: false, scheduled: false },
+      { readCustomEmoji: vi.fn() },
+    ),
+  ).toEqual({
+    kind: "reaction",
+    action: "add",
+    emoji: "couple_light_skin_tone_medium_light_skin_tone",
+  });
+  const long =
+    "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+  typeAt(field, "-:" + long);
+  expect(options()).toHaveLength(0);
+  typeAt(field, ":" + long);
+  expect(labels()).toEqual([":" + long + ":"]);
+});
+
+test("late emoji results preserve manual scrolling until keyboard navigation resumes", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  type Answer = Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>;
+  let resolve!: (answer: Answer) => void;
+  account.searchCustomEmoji.mockReturnValueOnce(
+    new Promise<Answer>((done) => {
+      resolve = done;
+    }),
+  );
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":ho");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  const list = screen.getByRole("listbox");
+  const active = screen.getByRole("option", { selected: true });
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
+  active.getBoundingClientRect = () => new DOMRect(0, -230, 390, 38);
+  list.scrollTop = 330;
+  fireEvent.scroll(list);
+  await act(async () => resolve({ kind: "ready", emoji: [serverEmoji("ho")] }));
+  expect(screen.getByRole("option", { selected: true })).toBe(active);
+  expect(list.scrollTop).toBe(330);
+  const custom = screen.getByRole("option", { name: ":ho:" });
+  custom.getBoundingClientRect = () => new DOMRect(0, -230, 390, 38);
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(screen.getByRole("option", { selected: true })).toBe(custom);
+  expect(list.scrollTop).toBe(0);
 });
