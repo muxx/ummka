@@ -387,8 +387,7 @@ export function threadHistoryAccount(
           });
       }
       const signed = page;
-      const emptyLinkedTail =
-        linkedCursor && !signed.next && !signed.replies.length;
+      const emptyTail = !signed.next && !signed.replies.length;
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       const pagingPosition = query.cursor && {
@@ -400,10 +399,7 @@ export function threadHistoryAccount(
         // before the signed page is projected through SQLite.
         if (verifyTail && signed.next)
           return { kind: "around", postId: signed.next.id };
-        if (
-          verifyTail ||
-          (query.direction === "down" && !signed.next && !signed.replies.length)
-        )
+        if (verifyTail || (query.direction === "down" && emptyTail))
           return { kind: "latest" };
         if (pagingPosition) return pagingPosition;
         if (query.fromCreateAt)
@@ -574,10 +570,12 @@ export function threadHistoryAccount(
         // Check for lost access or a concurrent join before keeping the gap.
         const cursor = query.cursor;
         if (
-          emptyLinkedTail &&
+          linkedCursor &&
           cursor &&
-          snapshot.kind === "ready" &&
-          !snapshot.replies.some((row) => row.id === cursor.id)
+          (snapshot.kind === "missing" ||
+            (emptyTail &&
+              snapshot.kind === "ready" &&
+              !snapshot.replies.some((row) => row.id === cursor.id)))
         ) {
           const linked = await readWindow({
             kind: "around",
@@ -585,6 +583,10 @@ export function threadHistoryAccount(
           });
           signal?.throwIfAborted();
           if (linked.kind === "missing") {
+            // A newer partial write can supersede this page without
+            // establishing any latest window. Retry the original cursor once.
+            if (snapshot.kind === "missing")
+              throw new PostObservationSuperseded();
             // A restricted backward scan can return no rows with a newer
             // edge of "end". Only a complete empty window proves no replies.
             const last = snapshot.replies.at(-1);

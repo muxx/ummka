@@ -2131,6 +2131,7 @@ const disjointTails = [
   "pending",
   "newer",
   "racing",
+  "noLatest",
   "restrictedDown",
   "restrictedUp",
 ] as const;
@@ -2247,6 +2248,7 @@ async function openLinkedReply(
       return options.denyLinkedReply && (stale !== "racing" || verifying)
         ? { kind: "unavailable", reason: "reply" }
         : { kind: "missing" };
+    if (stale === "noLatest") return { kind: "missing" };
     if (stale === "newer" || stale === "racing")
       return {
         kind: "ready",
