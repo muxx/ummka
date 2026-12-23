@@ -90,6 +90,10 @@ perl -Mstrict -MIO::Socket::INET -e '
         open my $in, "<", $name or die;
         local $/;
         my $body=<$in>;
+        if ($name =~ m{^apt/dists/.*/binary-amd64/}) {
+            $body .= "x" if -e "/tmp/index-size";
+            substr($body, 0, 1) ^= "x" if -e "/tmp/index-hash";
+        }
         print $client "HTTP/1.0 200 OK\r\nContent-Length: ".length($body)."\r\n\r\n", $body;
     }
 ' >/tmp/requests &
@@ -561,15 +565,21 @@ check network
 UMMKA_APT_PROBE=proxy-archive probe
 rm /tmp/drop-handshake /etc/apt/apt.conf.d/99proxy
 mv /tmp/direct.sources "$source_file"
+for fault in size hash; do
+    touch "/tmp/index-$fault"
+    check key
+    UMMKA_APT_PROBE=invalid-index probe
+    rm "/tmp/index-$fault"
+done
 head -c 128 "/fixtures/second/$release" > "$release"
 check key
-UMMKA_APT_PROBE=unsigned-index probe
+UMMKA_APT_PROBE=invalid-index probe
 cp "/fixtures/second/$release" "$release"
 # Serve only an unsigned Release, with previously valid system lists.
 mv "$release" /tmp/InRelease
 mv apt/dists/ummka-stable/Release.gpg /tmp/Release.gpg
 check key
-UMMKA_APT_PROBE=unsigned-index probe
+UMMKA_APT_PROBE=invalid-index probe
 mv /tmp/InRelease "$release"
 mv /tmp/Release.gpg apt/dists/ummka-stable/Release.gpg
 # Neither signed indexes nor packages may redirect to a different host.

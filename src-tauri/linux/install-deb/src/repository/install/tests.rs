@@ -400,7 +400,7 @@ fn inside_offline_container() {
     }
     let expected = match mode.as_str() {
         "pending" | "late-pending" => Err(Failure::Interrupted),
-        "wrong-key" | "unsigned-index" => Err(Failure::InvalidSignature),
+        "wrong-key" | "invalid-index" => Err(Failure::InvalidSignature),
         "index-unavailable" => Err(Failure::IndexUnavailable),
         "archive-unavailable" => Err(Failure::Network),
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
@@ -423,53 +423,34 @@ fn inside_offline_container() {
 
 #[test]
 fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
-    for (lines, expected) in [
-        (
-            "E: Write error - write (28: No space left on device)\nE: Some index files failed to download.",
-            Failure::Space,
-        ),
-        (
-            "E: No space left on device\nE: The repository is not signed.",
-            Failure::InvalidSignature,
-        ),
-        (
-            "E: No space left on device\nE: The repository 'test InRelease' is not signed.",
-            Failure::Space,
-        ),
-        (
-            "E: Failed to fetch index  Clearsigned file isn't valid, got 'NOSPLIT'",
-            Failure::InvalidSignature,
-        ),
-        (
-            "W: GPG error
-E: The repository is not signed.",
-            Failure::InvalidSignature,
-        ),
-        (
-            "E: Failed to fetch index  503 Service Unavailable
-E: The repository is not signed.",
-            Failure::InvalidSignature,
-        ),
-        (
-            "E: Failed to fetch index  503 Service Unavailable
-W: other error",
-            Failure::Apt,
-        ),
-        (
-            "E: Failed to fetch index  503 Service Unavailable",
-            Failure::IndexUnavailable,
-        ),
-        (
-            "E: Failed to fetch index  503 Service Unavailable\nE: The repository 'test InRelease' is not signed.",
-            Failure::IndexUnavailable,
-        ),
-        (
-            "E: The repository 'test InRelease' is not signed.",
-            Failure::InvalidSignature,
-        ),
+    for lines in [
+        "E: No space left on device\nE: The repository is not signed.",
+        "E: Failed to fetch index  Clearsigned file isn't valid, got 'NOSPLIT'",
+        "W: GPG error\nE: The repository is not signed.",
+        "E: Failed to fetch index  503 Service Unavailable\nE: The repository is not signed.",
+        "E: The repository 'test InRelease' is not signed.",
+        "E: Failed to fetch index  Hash Sum mismatch",
+        "E: Failed to fetch index  File has unexpected size (101 != 100). Mirror sync in progress?",
+        "E: Release file for test is not valid yet (invalid for another 1h).",
     ] {
-        assert_refresh(lines, expected);
+        assert_refresh(lines, Failure::InvalidSignature);
     }
+    assert_refresh(
+        "E: Write error - write (28: No space left on device)\nE: Some index files failed to download.",
+        Failure::Space,
+    );
+    assert_refresh(
+        "E: No space left on device\nE: The repository 'test InRelease' is not signed.",
+        Failure::Space,
+    );
+    assert_refresh(
+        "E: Failed to fetch index  503 Service Unavailable\nW: other error",
+        Failure::Apt,
+    );
+    assert_refresh(
+        "E: Failed to fetch index  503 Service Unavailable\nE: The repository 'test InRelease' is not signed.",
+        Failure::IndexUnavailable,
+    );
 }
 
 fn assert_refresh(lines: &str, expected: Failure) {

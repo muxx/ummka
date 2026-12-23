@@ -482,6 +482,8 @@ fn read_apt_errors(mut stderr: impl BufRead, approved: Option<&str>) -> io::Resu
 
 fn apt_reason(line: &str) -> Failure {
     if line.contains("Hash Sum mismatch")
+        || line.contains("File has unexpected size")
+        || line.contains("is not valid yet")
         || line.contains("not signed")
         || line.contains("is expired")
         || line.contains("signatures couldn't be verified")
