@@ -90,6 +90,7 @@ fn distinguishes_dependency_and_package_downloads() {
     for status in [
         "Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
         "408 Request Timeout",
+        "Reading from proxy failed - select (115: Operation now in progress)",
         "Reading from proxy failed - read (104: Connection reset by peer)",
         "Writing to proxy failed - write (32: Broken pipe)",
         "Error reading from server - read (104: Connection reset by peer)",

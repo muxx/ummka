@@ -23,6 +23,8 @@ perl -Mstrict -MIO::Socket::INET -e '
         my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
                          -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
         if ($req =~ m{^CONNECT 127[.]0[.]0[.]1:443 HTTP/}) {
+            # Withhold the CONNECT reply until the client times out.
+            if (-e "/tmp/http-timeout") { read($client, my $ignored, 1); next }
             if (-e "/tmp/http-reset") {
                 $client->sockopt(SO_LINGER, pack("ii", 1, 0)) or die;
                 print $client "HTTP/1.1 2";
@@ -541,12 +543,13 @@ for code in 408 429 503 partial; do
     UMMKA_APT_PROBE=archive-unavailable probe
     rm /tmp/archive-error "/tmp/http-$code"
 done
-# Use the loopback server as a CONNECT proxy. Reject CONNECT or disconnect during the handshake.
+# Use the loopback server as a CONNECT proxy.
 source_file=/etc/apt/sources.list.d/ummka.sources
 mv "$source_file" /tmp/direct.sources
 cp apt/ummka.sources "$source_file"
 echo 'Acquire::https::Proxy "http://127.0.0.1:17829/";' > /etc/apt/apt.conf.d/99proxy
-for code in 408 429 503 reset; do
+echo 'Acquire::https::127.0.0.1::Timeout "2";' >> /etc/apt/apt.conf.d/99proxy
+for code in 408 429 503 reset timeout; do
     touch "/tmp/http-$code"
     check network
     UMMKA_APT_PROBE=proxy-archive probe
