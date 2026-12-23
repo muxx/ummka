@@ -118,11 +118,18 @@
   border: 0;
   background: var(--divider);
 }
+.published-post code,
+.invitation-link-block code,
+.post-literal[data-diff] {
+  /* Android 7 WebView drops the font shorthand with these variables. */
+  font-family: var(--published-code-family);
+  font-size: calc(var(--published-body-size) * var(--published-code-scale));
+  line-height: 1.5;
+  font-weight: normal;
+  font-style: normal;
+}
 :is(.published-post, .invitation-link-block) code {
   white-space: break-spaces;
-  font:
-    calc(var(--published-body-size) * var(--published-code-scale)) / 1.5
-    var(--published-code-family);
   padding: 0.04em 0.26em;
   border: 1px solid var(--divider);
   border-radius: 4px;

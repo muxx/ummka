@@ -14,6 +14,8 @@ import { withVisibleTestWindow } from "./visible-window.ts";
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
 const plainId = "l".repeat(26);
+const patchId = "d".repeat(26);
+const patchText = `--- a/x\n+++ b/x\n@@ -1 +1 @@\n-<old>\n+\t${"x".repeat(256)}\n`;
 const checks = "Check passed for this build\n".repeat(60);
 const plainText = `# Build\n\n  **draft**\t<test> ${"x".repeat(256)}\n${checks}Reading position\n${checks}`;
 const name = "longfilename".repeat(32) + ".md";
@@ -25,6 +27,7 @@ const connection = {
   canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
     if (file === plainId) return plainText;
+    if (file === patchId) return patchText;
     return file === fileId
       ? "---\nstate: ready\n---\n# Sample document\n\n1. Parent\n\n   - Child\n\n2. Next"
       : "Name,State\nOne,Ready";
@@ -76,7 +79,13 @@ function Fixture() {
               messageSource: null,
               hashtags: "",
               attachments: {
-                fileIds: [fileId, "i".repeat(26), "t".repeat(26), plainId],
+                fileIds: [
+                  fileId,
+                  "i".repeat(26),
+                  "t".repeat(26),
+                  plainId,
+                  patchId,
+                ],
                 files: [
                   { id: fileId, name, size: 0 },
                   {
@@ -86,6 +95,7 @@ function Fixture() {
                   },
                   { id: "t".repeat(26), name: "Metrics.csv" },
                   { id: plainId, name: "Build.log" },
+                  { id: patchId, name: "Update.patch" },
                 ],
               },
             },
@@ -439,6 +449,36 @@ async function checkAttachmentLayout() {
     }
     flushSync(() =>
       fireEvent.click(within(reader).getByRole("button", { name: "Close" })),
+    );
+    flushSync(() =>
+      fireEvent.click(
+        within(host).getByRole("button", {
+          name: /Open attachment Update.patch/,
+        }),
+      ),
+    );
+    const patch = await within(document.body).findByRole("dialog", {
+      name: "Update.patch",
+    });
+    const removed = await within(patch).findByText("-<old>", {
+      selector: ".syntax-value",
+    });
+    const added = patch.querySelector(".syntax-string");
+    const diff = removed.closest(".post-literal");
+    if (
+      !diff ||
+      !added ||
+      diff.textContent !== patchText ||
+      getComputedStyle(added).color === getComputedStyle(removed).color ||
+      !getComputedStyle(diff).fontFamily.includes("monospace") ||
+      diff.scrollWidth > diff.clientWidth + 1 ||
+      patch.querySelector(".media-modes")
+    )
+      throw Error(
+        "The patch must keep its text, wrap long lines and distinguish changes",
+      );
+    flushSync(() =>
+      fireEvent.click(within(patch).getByRole("button", { name: "Close" })),
     );
     flushSync(() =>
       fireEvent.click(

@@ -117,20 +117,23 @@ function mediaType(file: PublishedFile) {
   return file.mimeType?.split(";")[0].trim().toLowerCase();
 }
 
-export type TextFormat = "md" | "csv" | "txt";
+export type TextFormat = "md" | "csv" | "txt" | "diff";
 
 function textFormat(file: PublishedFile): TextFormat | undefined {
   if (file.archived) return;
   const ext = fileExtension(file);
   if (ext === "md" || ext === "csv") return ext;
   const type = mediaType(file);
-  if (ext === "txt" || ext === "text" || ext === "log") {
+  const diff = ext === "patch" || ext === "diff";
+  if (diff || ext === "txt" || ext === "text" || ext === "log") {
     if (
       !type ||
       type === "application/octet-stream" ||
-      type.startsWith("text/")
+      type.startsWith("text/") ||
+      (diff &&
+        (type === "application/x-diff" || type === "application/x-patch"))
     )
-      return "txt";
+      return diff ? "diff" : "txt";
     return;
   }
   if (!ext && type === "text/plain") return "txt";

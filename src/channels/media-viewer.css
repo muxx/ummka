@@ -304,6 +304,11 @@
   --post-list-indent: 1.4em;
   margin: 0.4em 0 0.8em;
 }
+/* Keep a change marker with the start of a long token on narrow screens. */
+.post-literal[data-diff] .syntax-string,
+.post-literal[data-diff] .syntax-value {
+  word-break: break-all;
+}
 .media-paper pre,
 .media-paper .post-literal {
   tab-size: 4;

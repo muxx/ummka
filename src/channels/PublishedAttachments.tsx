@@ -659,7 +659,7 @@ export function AttachmentPreview({
     };
   }, [immersiveVideo]);
   const hasSource = kind === "md" || kind === "csv";
-  const format = hasSource || kind === "txt" ? kind : undefined;
+  const format = pdf || picture || kind === "video" ? undefined : kind;
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
   const saveFile = window.connection.saveMessageFile;
