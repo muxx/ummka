@@ -454,12 +454,16 @@ export function threadHistoryAccount(
       }
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
+      const link = linkedCursor ? query.cursor : undefined;
+      function disjointTail(window: SavedThread) {
+        return (
+          !!link &&
+          emptyTail &&
+          !window.replies.some((row) => row.id === link.id)
+        );
+      }
       function lookup(): ThreadWindowQuery["position"] | undefined {
-        if (
-          !keepPlace ||
-          (linkedCursor && emptyTail) ||
-          snapshot.kind !== "ready"
-        )
+        if (!keepPlace || snapshot.kind !== "ready" || disjointTail(snapshot))
           return;
         const place = currentPlace?.();
         if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
@@ -584,18 +588,14 @@ export function threadHistoryAccount(
         signal?.throwIfAborted();
         // An empty page after a permalink cannot join a disjoint interval.
         // Check for lost access or a concurrent join before keeping the gap.
-        const cursor = query.cursor;
         if (
-          linkedCursor &&
-          cursor &&
+          link &&
           (snapshot.kind === "missing" ||
-            (emptyTail &&
-              snapshot.kind === "ready" &&
-              !snapshot.replies.some((row) => row.id === cursor.id)))
+            (snapshot.kind === "ready" && disjointTail(snapshot)))
         ) {
           const linked = await readWindow({
             kind: "around",
-            postId: cursor.id,
+            postId: link.id,
           });
           signal?.throwIfAborted();
           if (linked.kind === "missing") {
@@ -609,7 +609,7 @@ export function threadHistoryAccount(
             const endedBeforeLink =
               snapshot.down.kind === "end" &&
               (last
-                ? compareReplies(last, cursor) < 0
+                ? compareReplies(last, link) < 0
                 : snapshot.up.kind === "end");
             return {
               ...signed,
@@ -618,7 +618,7 @@ export function threadHistoryAccount(
                 pendingLinkedTail: {
                   status: "ready",
                   pendingTail: true,
-                  cursor,
+                  cursor: link,
                 },
               }),
               recheckAccess,
@@ -626,6 +626,8 @@ export function threadHistoryAccount(
             };
           }
           snapshot = linked;
+          if (linked.kind === "ready" && !disjointTail(linked))
+            return project();
         }
         // A newer page can remove the member used to locate this interval.
         // Acquire a fresh page before trusting its continuation or its end.

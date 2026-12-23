@@ -647,71 +647,72 @@ const scope = {
   collapsedThreads: true,
 };
 
-test("a local older edge retains a visible reply clipped by linked verification", async () => {
-  const rows = numberedReplies(121);
-  const linked = rows[119];
-  const readThreadWindow = vi.fn<WorkspaceConnection["readThreadWindow"]>(
-    async ({ position }) => {
-      if (position.kind === "before")
+test.each(["empty", "nonempty"])(
+  "a local older edge retains a visible reply clipped by linked verification (%s)",
+  async (page) => {
+    const rows = numberedReplies(121);
+    const linked = rows[119];
+    const readThreadWindow = vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => {
+        if (position.kind === "before")
+          return {
+            kind: "ready",
+            root,
+            replies: [rows[0]],
+            up: { kind: "end" },
+            down: { kind: "local", cursor: rows[0] },
+          };
         return {
           kind: "ready",
           root,
-          replies: [rows[0]],
-          up: { kind: "end" },
-          down: { kind: "local", cursor: rows[0] },
+          replies: rows.slice(1),
+          up: { kind: "local", cursor: rows[1] },
+          down: { kind: "end" },
         };
-      return {
-        kind: "ready",
-        root,
-        replies: rows.slice(1),
-        up: { kind: "local", cursor: rows[1] },
-        down: { kind: "end" },
-      };
-    },
-  );
-  const reader = threadHistoryAccount(
-    {
-      lifetime: new AbortController().signal,
-      readSavedProfiles: vi.fn(),
-      completeThreadHistory: vi.fn(async () => {}),
-      prepareOpeningPosts: vi.fn(),
-      readThreadWindow,
-      readThreadPage: vi.fn().mockResolvedValue({
-        kind: "page",
-        root,
-        replies: [rows[120]],
-        next: null,
-      }),
-    },
-    "t".repeat(26),
-  );
-  reader.observeReadingPlace(() => ({
-    top: 0,
-    id: rows[0].id,
-    atEnd: false,
-    visibleCount: 3,
-    visibleThrough: rows[2],
-  }));
-  const result = await reader.readThreadPage(
-    {
-      ...scope,
-      direction: "down",
-      cursor: { id: linked.id, createAt: linked.createAt },
-      linkedCursor: true,
-    },
-    undefined,
-    true,
-  );
-  if (result.kind !== "page") throw Error("Missing page");
-  expect(result.stored?.replies.map((row) => row.id)).toEqual(
-    rows.map((row) => row.id),
-  );
-  expect(readThreadWindow.mock.calls.map(([q]) => q.position.kind)).toEqual([
-    "around",
-    "before",
-    "around",
-  ]);
-});
+      },
+    );
+    const reader = threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        readSavedProfiles: vi.fn(),
+        completeThreadHistory: vi.fn(async () => {}),
+        prepareOpeningPosts: vi.fn(),
+        readThreadWindow,
+        readThreadPage: vi.fn().mockResolvedValue({
+          kind: "page",
+          root,
+          replies: page === "empty" ? [] : [rows[120]],
+          next: null,
+        }),
+      },
+      "t".repeat(26),
+    );
+    reader.observeReadingPlace(() => ({
+      top: 0,
+      id: rows[0].id,
+      atEnd: false,
+      visibleCount: 3,
+      visibleThrough: rows[2],
+    }));
+    const result = await reader.readThreadPage(
+      {
+        ...scope,
+        direction: "down",
+        cursor: { id: linked.id, createAt: linked.createAt },
+        linkedCursor: true,
+      },
+      undefined,
+      true,
+    );
+    if (result.kind !== "page") throw Error("Missing page");
+    expect(result.stored?.replies.map((row) => row.id)).toEqual(
+      rows.map((row) => row.id),
+    );
+    expect(readThreadWindow.mock.calls.map(([q]) => q.position.kind)).toEqual(
+      page === "empty" ? ["latest", "before"] : ["around", "before", "around"],
+    );
+  },
+);
 
 test.each(["detached", "connected", "joined during preparation"] as const)(
   "a signed event prepares the new root and only connected replies (%s)",
