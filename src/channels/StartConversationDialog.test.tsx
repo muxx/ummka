@@ -786,3 +786,70 @@ test("loads an uncached deactivated DM peer for history without granting recipie
   expect(props.choose).toHaveBeenCalledWith(history);
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });
+
+test.each([false, true])(
+  "a late peer deactivation leaves only history, already selected %s",
+  async (selected) => {
+    const { props, history } = recentSetup();
+    const pending = deferred<ReturnType<typeof person>[]>();
+    const peer = { ...person(30), updateAt: 10 };
+    const account = {
+      ...props.account,
+      readSavedProfiles: vi
+        .fn()
+        .mockResolvedValue({ profiles: {}, usernames: {} }),
+      refreshSavedProfiles: vi.fn().mockReturnValue(pending.promise),
+    };
+    vi.mocked(account.readConversationRecipients).mockResolvedValue({
+      profiles: [peer, peers[0]],
+      nextPage: null,
+    });
+    const directory = {
+      ...props.directory,
+      value: {
+        selectedChannel: null,
+        data: { channels: [history], categories: [] },
+      },
+    };
+    render(
+      <StartConversationDialog
+        {...props}
+        visible={undefined}
+        account={account}
+        directory={directory}
+      />,
+    );
+    const checkbox = await screen.findByRole("checkbox", { name: /person-30/ });
+    checkbox.focus();
+    if (selected) fireEvent.click(checkbox);
+    expect(submit().getAttribute("aria-disabled")).toBe(String(!selected));
+    await act(async () => pending.resolve([{ ...peer, deleteAt: 42 }]));
+    expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+    const button = screen.getByRole("button", {
+      name: /person-30.*Deactivated/,
+    });
+    expect(submit().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(submit());
+    expect(account.openRecipientConversation).not.toHaveBeenCalled();
+    expect(props.choose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+    expect(tick("person-1")).toBeTruthy();
+    fireEvent.click(button);
+    expect(props.choose).toHaveBeenCalledWith(history);
+  },
+);
+
+test("a reactivated recipient with a newer update is selectable despite old deactivated history", async () => {
+  const { props } = recentSetup();
+  vi.mocked(props.account.readConversationRecipients).mockResolvedValue({
+    profiles: [{ ...person(30), updateAt: 45 }],
+    nextPage: null,
+  });
+  render(<StartConversationDialog {...props} />);
+  const checkbox = await screen.findByRole("checkbox", { name: /person-30/ });
+  fireEvent.click(checkbox);
+  expect(submit().getAttribute("aria-disabled")).toBe("false");
+  expect(
+    screen.queryByRole("button", { name: /person-30.*Deactivated/ }),
+  ).toBeNull();
+});
