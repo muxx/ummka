@@ -2710,8 +2710,17 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.observeUnread();
   }
 
+  private get positionedByLink() {
+    return (
+      !!this.linkPositionedEnd &&
+      this.linkPositionedEnd === this.props.state.replies.at(-1)?.id
+    );
+  }
   getUnreadReadingPosition() {
-    return unreadViewportPosition(this.pane.current, "thread");
+    const position = unreadViewportPosition(this.pane.current, "thread");
+    return position === "following" && this.positionedByLink
+      ? "away"
+      : position;
   }
 
   private observeUnread = () => {
@@ -3070,8 +3079,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     return (
       pane &&
-      (!this.linkPositionedEnd ||
-        this.linkPositionedEnd !== this.props.state.replies.at(-1)?.id) &&
+      !this.positionedByLink &&
       this.withinReceiptDistance &&
       withinThreadReceiptDistance(pane) &&
       this.isReadingAtEnd()

@@ -1236,6 +1236,10 @@ export function ChannelsWorkspace({
     sessionIssue,
   );
   const { cancelPreparation } = inbox;
+  const beginInboxNavigation = useCallback(() => {
+    cancelPreparation();
+    publishedReading?.interrupt();
+  }, [cancelPreparation, publishedReading]);
   const cancelCollectionOpen = collections.cancelPreparation;
   const claimVisibleSource = useCallback(() => {
     cancelCollectionOpen();
@@ -3636,13 +3640,14 @@ export function ChannelsWorkspace({
   keepSourceForDialog(dialogOpen, ownPublished.form);
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
-    if (settings && !readingBlocked)
-      readingReturn?.back(
-        settings.collapsedThreads,
-        inbox.visible && selection && eventThread.current
-          ? { ...eventThread.current, teamId: team.id }
-          : undefined,
-      );
+    if (!settings || readingBlocked) return;
+    if (inbox.visible && selection) beginInboxNavigation();
+    readingReturn?.back(
+      settings.collapsedThreads,
+      inbox.visible && selection && eventThread.current
+        ? { ...eventThread.current, teamId: team.id }
+        : undefined,
+    );
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
   const back = workspaceBack({
@@ -3780,7 +3785,7 @@ export function ChannelsWorkspace({
           : null;
         // A mounted target can bypass message navigation. Interrupt the old
         // return before capturing the signal for this link.
-        if (origin?.inbox && origin.rootId) publishedReading.interrupt();
+        if (origin?.inbox && origin.rootId) beginInboxNavigation();
         const reading = origin
           ? publishedReading.capture(origin, { serverUrl, userId })
           : undefined;
@@ -3797,6 +3802,7 @@ export function ChannelsWorkspace({
   }, [
     publishedLinks,
     publishedReading,
+    beginInboxNavigation,
     chosen,
     team.id,
     threadRootId,
@@ -5157,7 +5163,7 @@ export function ChannelsWorkspace({
                     }
                     eventReader={eventThread}
                     onJumpToLatest={
-                      selection ? publishedReading?.interrupt : undefined
+                      selection ? beginInboxNavigation : undefined
                     }
                     historyByChannel={channelHistoryAccess}
                     liveUnread={threadUnread}

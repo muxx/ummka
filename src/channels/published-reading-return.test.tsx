@@ -39,6 +39,7 @@ import {
   getCurrentAccountId,
   openAccountRestConnection,
 } from "../mattermost/native-rest.ts";
+import * as unreadModule from "./live-unread.ts";
 import {
   design,
   home,
@@ -49,7 +50,6 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
-
 import { readingCollection } from "./published-reading-history.ts";
 
 test.each([
@@ -1738,32 +1738,48 @@ test("a repeated click during account lookup still follows the link once", async
   expect(observedReadingHistory().hasPrevious()).toBe(false);
 });
 
-test("canceling a pending discussion change preserves the current return", async () => {
-  const { account, link, row, field } = await openLinkedDiscussion(
-    true,
-    "switch",
-  );
-  fireEvent.click(link);
-  await waitForPublishedReceipt(reply.id);
-  const held = deferred();
-  let pending: AbortSignal | undefined;
-  account.readThreadWindow.mockImplementationOnce(async (_query, options) => {
-    pending = options?.signal;
-    await held.promise;
-    return { kind: "missing" };
-  });
-  fireEvent.click(screen.getByRole("button", { name: /Another discussion/ }));
-  await waitFor(() => expect(pending).toBeDefined());
-  fireEvent.click(row);
-  await act(async () => held.resolve());
-  expect(pending?.aborted).toBe(true);
-  expect(field.isConnected).toBe(true);
-  expect(observedReadingHistory().hasPrevious()).toBe(true);
-  fireEvent.click(await readingBack());
-  await waitFor(() => expect(document.activeElement).toBe(link));
-});
+test.each(["row", "link", "back"])(
+  "canceling a pending discussion change with a %s preserves the current return",
+  async (action) => {
+    const { account, link, row, field } = await openLinkedDiscussion(
+      true,
+      "switch",
+    );
+    if (action !== "link") {
+      fireEvent.click(link);
+      await waitForPublishedReceipt(reply.id);
+    }
+    const held = deferred();
+    let pending: AbortSignal | undefined;
+    account.readThreadWindow.mockImplementationOnce(async (_query, options) => {
+      pending = options?.signal;
+      await held.promise;
+      return { kind: "missing" };
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Another discussion/ }));
+    await waitFor(() => expect(pending).toBeDefined());
+    if (action === "link") {
+      fireEvent.click(link);
+      await waitForPublishedReceipt(reply.id);
+    } else if (action === "back") {
+      fireEvent.click(await readingBack());
+      await waitFor(() => expect(document.activeElement).toBe(link));
+    } else fireEvent.click(row);
+    await act(async () => held.resolve());
+    expect(pending?.aborted).toBe(true);
+    expect(field.isConnected).toBe(true);
+    if (action === "back") {
+      expect(observedReadingHistory().hasPrevious()).toBe(false);
+      return;
+    }
+    expect(observedReadingHistory().hasPrevious()).toBe(true);
+    fireEvent.click(await readingBack());
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  },
+);
 
 test("a link to the last reply leaves its mention unread until the reader scrolls", async () => {
+  const trackers = vi.spyOn(unreadModule, "createLiveUnread");
   const { account, source, row, link } = await openLinkedDiscussion(
     true,
     "mention",
@@ -1779,7 +1795,20 @@ test("a link to the last reply leaves its mention unread until the reader scroll
   target.getBoundingClientRect = () =>
     new DOMRect(0, 550 - feed.scrollTop, 400, 40);
   feed.scrollTop = 150;
+  const index = trackers.mock.calls.map(([id]) => id).lastIndexOf(root.id);
+  const unread = trackers.mock.results[index].value;
+  act(() =>
+    unread.record(
+      { kind: "recovered-page" },
+      [source],
+      [reply],
+      user,
+      "away",
+      true,
+    ),
+  );
   fireEvent.scroll(feed);
+  expect(unread.getSnapshot().fresh.has(source.id)).toBe(true);
   expect(row.querySelector(".inbox-mention-count")?.textContent).toBe("1");
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("link", { name: "Last" }));
@@ -1787,6 +1816,7 @@ test("a link to the last reply leaves its mention unread until the reader scroll
   expect(feed.scrollTop).toBe(400);
   await act(async () => fireEvent.scroll(feed));
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(unread.getSnapshot().fresh.has(source.id)).toBe(true);
   feed.scrollTop = 180;
   fireEvent.scroll(feed);
   feed.scrollTop = 400;
@@ -1794,6 +1824,7 @@ test("a link to the last reply leaves its mention unread until the reader scroll
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
   );
+  expect(unread.getSnapshot().fresh.has(source.id)).toBe(false);
   await expect(
     account.markFollowedThreadRead.mock.results[0].value,
   ).resolves.toMatchObject({ lastViewedAt: 451 });
