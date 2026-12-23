@@ -13,6 +13,8 @@ import { withVisibleTestWindow } from "./visible-window.ts";
 
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
+const plainId = "l".repeat(26);
+const plainText = "# Build\n\n  **draft**\t<test> " + "x".repeat(256);
 const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
@@ -21,6 +23,7 @@ const connection = {
   canInferPublishedImagePreview: true,
   canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
+    if (file === plainId) return plainText;
     return file === fileId
       ? "---\nstate: ready\n---\n# Sample document\n\n1. Parent\n\n   - Child\n\n2. Next"
       : "Name,State\nOne,Ready";
@@ -72,7 +75,7 @@ function Fixture() {
               messageSource: null,
               hashtags: "",
               attachments: {
-                fileIds: [fileId, "i".repeat(26), "t".repeat(26)],
+                fileIds: [fileId, "i".repeat(26), "t".repeat(26), plainId],
                 files: [
                   { id: fileId, name, size: 0 },
                   {
@@ -81,6 +84,7 @@ function Fixture() {
                     hasPreviewImage: true,
                   },
                   { id: "t".repeat(26), name: "Metrics.csv" },
+                  { id: plainId, name: "Build.log" },
                 ],
               },
             },
@@ -329,8 +333,43 @@ export async function checkAttachmentWidth() {
     }
     if (dialog.scrollWidth > dialog.clientWidth + 1)
       throw Error("Long file name overflowed the document viewer");
+    const typography = (node: Element) => {
+      const style = getComputedStyle(node);
+      return [
+        style.fontFamily,
+        style.fontSize,
+        style.lineHeight,
+        style.color,
+      ].join(" ");
+    };
+    const markdownStyle = typography(next);
     flushSync(() =>
       fireEvent.click(within(dialog).getByRole("button", { name: "Close" })),
+    );
+    const log = within(host).getByRole("button", {
+      name: /Open attachment Build.log/,
+    });
+    flushSync(() => fireEvent.click(log));
+    const reader = await within(document.body).findByRole("dialog", {
+      name: "Build.log",
+    });
+    const text = await within(reader).findByText(plainText, {
+      normalizer: (value) => value,
+    });
+    const paper = text.closest(".media-paper");
+    if (
+      !paper ||
+      paper.scrollWidth > paper.clientWidth + 1 ||
+      typography(text) !== markdownStyle ||
+      getComputedStyle(text).whiteSpace !== "pre-wrap" ||
+      text.childElementCount ||
+      reader.querySelector(".media-modes")
+    )
+      throw Error(
+        "Plain text must wrap literally using Markdown body typography",
+      );
+    flushSync(() =>
+      fireEvent.click(within(reader).getByRole("button", { name: "Close" })),
     );
     flushSync(() =>
       fireEvent.click(

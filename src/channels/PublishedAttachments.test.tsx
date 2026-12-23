@@ -16,6 +16,7 @@ import {
   test,
   vi,
 } from "vitest";
+import textDocuments from "../../contracts/mattermost/fixtures/text-documents.json";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
@@ -36,7 +37,7 @@ import {
 } from "./PublishedAttachments.tsx";
 import type { PdfDocument } from "./pdf-layout.ts";
 import { pdfViewportFixture } from "./pdf-viewport.test-utils.ts";
-import type { PublishedFile } from "./post-attachment-cards.ts";
+import { filePreview, type PublishedFile } from "./post-attachment-cards.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import "./workspace-dom.test-utils.ts";
 
@@ -195,6 +196,52 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+test.each(textDocuments)(
+  "text preview for $name with $mimeType and extension $extension",
+  ({ format, ...file }) => {
+    const host = {
+      canReadImagePreviews: false,
+      draftImageFormats: [],
+      canInferPublishedImagePreview: false,
+      canReadPdf: false,
+      readMessageDocument: vi.fn(),
+    };
+    expect(filePreview({ id: a, ...file }, host)).toBe(format ?? undefined);
+    expect(
+      filePreview({ id: a, ...file, archived: true }, host),
+    ).toBeUndefined();
+  },
+);
+
+test("plain text opens literally from the timeline and keeps download separate", async () => {
+  const text = "# Notes\n\n  **draft**\t<a> @team :wave: https://example.org";
+  const file = { id: a, name: "notes.txt" };
+  const save = vi.fn().mockResolvedValue(undefined);
+  setup([message({ files: [file] })], "en", false, {
+    ...readerFixture(async () => true).connection,
+    readMessageDocument: vi
+      .fn()
+      .mockResolvedValue("\uFEFF" + text.replaceAll("\n", "\r\n")),
+    saveMessageFile: save,
+  });
+  const tile = screen.getByRole("button", {
+    name: /Open attachment notes.txt/,
+  });
+  fireEvent.click(tile);
+  const dialog = screen.getByRole("dialog", { name: file.name });
+  const contents = within(dialog).getByRole("region", {
+    name: "File contents",
+  });
+  await waitFor(() => expect(contents.textContent).toBe(text));
+  expect(contents.querySelector(".published-post")?.childElementCount).toBe(0);
+  expect(dialog.querySelector(".media-modes")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(tile));
+  fireEvent.click(screen.getByRole("button", { name: "Download notes.txt" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
 });
 
 test("renders only server-observed cards, orders by identity, and restores the chosen duplicate offline", async () => {
@@ -1296,40 +1343,47 @@ test("a file list stays usable until both the signed read and document contents 
   fixture.unmount();
 });
 
-test("a failed document read offers retry at the file and only opens after the retry succeeds", async () => {
-  const file = { id: a, name: "notes.md", extension: "md" };
-  const readMessageDocument = vi
-    .fn()
-    .mockRejectedValueOnce(Error("read interrupted"))
-    .mockResolvedValueOnce("Second read");
-  render(
-    <FilesPanel
-      online
-      read={async () => ({ file, postId: b })}
-      connection={{
-        readPostFiles: vi.fn(),
-        canReadImagePreviews: true,
-        draftImageFormats: pictureFormats,
-        canInferPublishedImagePreview: true,
-        canReadPdf: true,
-        openCachedPdf: vi.fn(),
-        observeOriginal: vi.fn(),
-        readMessageDocument,
-      }}
-    />,
-  );
-  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
-  const message = await screen.findByRole("alert");
-  const status = message.closest<HTMLElement>("[data-file-open-error]");
-  if (!status) throw Error("Missing file error row");
-  expect(status.textContent).toContain("Couldn’t load the preview.");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(within(status).getByRole("button", { name: "Try again" }));
-  expect(
-    await within(await screen.findByRole("dialog")).findByText("Second read"),
-  ).toBeTruthy();
-  expect(readMessageDocument).toHaveBeenCalledTimes(2);
-});
+test.each(["md", "log"])(
+  "a failed %s read offers download and retry at the file",
+  async (extension) => {
+    const file = { id: a, name: `notes.${extension}`, extension };
+    const readMessageDocument = vi
+      .fn()
+      .mockRejectedValueOnce(Error("read interrupted"))
+      .mockResolvedValueOnce("Second read");
+    render(
+      <FilesPanel
+        online
+        read={async () => ({ file, postId: b })}
+        connection={{
+          readPostFiles: vi.fn(),
+          canReadImagePreviews: true,
+          draftImageFormats: pictureFormats,
+          canInferPublishedImagePreview: true,
+          canReadPdf: true,
+          openCachedPdf: vi.fn(),
+          observeOriginal: vi.fn(),
+          readMessageDocument,
+          saveMessageFile: vi.fn(),
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+    const message = await screen.findByRole("alert");
+    const status = message.closest<HTMLElement>("[data-file-open-error]");
+    if (!status) throw Error("Missing file error row");
+    expect(status.textContent).toContain("Couldn’t load the preview.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      within(status).getByRole("button", { name: `Download ${file.name}` }),
+    ).toBeTruthy();
+    fireEvent.click(within(status).getByRole("button", { name: "Try again" }));
+    expect(
+      await within(await screen.findByRole("dialog")).findByText("Second read"),
+    ).toBeTruthy();
+    expect(readMessageDocument).toHaveBeenCalledTimes(2);
+  },
+);
 
 test.each(["Escape", "Close"])(
   "a damaged PDF keeps its native save action and restores focus after %s",
@@ -2321,7 +2375,7 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
       saveMessageFile: save,
     });
     fixture.readPostFiles.mockResolvedValue([
-      { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
+      { id: a, name: "notes.zip", mimeType: "application/zip", size: 5 },
     ]);
     fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());

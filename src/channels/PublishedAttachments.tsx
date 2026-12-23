@@ -31,6 +31,7 @@ import {
   MediaDownloads,
   MediaHeader,
   MediaMark,
+  MediaModes,
   MediaSave,
 } from "./MediaViewer.tsx";
 import {
@@ -657,7 +658,8 @@ export function AttachmentPreview({
       void setBars(false).catch(console.error);
     };
   }, [immersiveVideo]);
-  const format = kind === "md" || kind === "csv" ? kind : undefined;
+  const hasSource = kind === "md" || kind === "csv";
+  const format = hasSource || kind === "txt" ? kind : undefined;
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
   const saveFile = window.connection.saveMessageFile;
@@ -991,7 +993,7 @@ export function AttachmentPreview({
                 : text.retry}
             </button>
           )}
-        {opening === "failed" && (video || picture) && save && (
+        {opening === "failed" && (video || picture || format) && save && (
           <MediaSave name={name} language={language} save={save} />
         )}
         {jump}
@@ -1043,23 +1045,41 @@ export function AttachmentPreview({
         else window.close(selection.row);
       }}
     >
+      {!pdf && (
+        <MediaHeader
+          actions={headerActions}
+          name={name}
+          heading={heading}
+          language={language}
+          close={() => window.close(selection.row)}
+          closeRef={focusNewClose}
+          save={save}
+        >
+          {step && (
+            <small className="media-counter" aria-live="polite">
+              {step.index + 1} / {step.count}
+            </small>
+          )}
+          {hasSource && (
+            <MediaModes
+              label={
+                kind === "csv"
+                  ? language === "ru"
+                    ? "Таблица"
+                    : "Table"
+                  : language === "ru"
+                    ? "Документ"
+                    : "Document"
+              }
+              sourceLabel={language === "ru" ? "Исходник" : "Source"}
+              source={raw}
+              onChange={setRaw}
+            />
+          )}
+        </MediaHeader>
+      )}
       {picture || video ? (
         <>
-          <MediaHeader
-            actions={headerActions}
-            name={name}
-            heading={heading}
-            language={language}
-            close={() => window.close(selection.row)}
-            closeRef={focusNewClose}
-            save={save}
-          >
-            {step && (
-              <small className="media-counter" aria-live="polite">
-                {step.index + 1} / {step.count}
-              </small>
-            )}
-          </MediaHeader>
           {video && window.connection.openMessageVideo ? (
             <>
               <VideoPreview
@@ -1105,54 +1125,19 @@ export function AttachmentPreview({
           )}
         </>
       ) : format && readDocument ? (
-        <>
-          <MediaHeader
-            actions={headerActions}
-            hasModes
-            heading={heading}
-            name={name}
-            language={language}
-            close={() => window.close(selection.row)}
-            closeRef={focusNewClose}
-            save={save}
-          >
-            <div className="media-modes">
-              <button
-                type="button"
-                aria-pressed={!raw}
-                onClick={() => setRaw(false)}
-              >
-                {format === "csv"
-                  ? language === "ru"
-                    ? "Таблица"
-                    : "Table"
-                  : language === "ru"
-                    ? "Документ"
-                    : "Document"}
-              </button>
-              <button
-                type="button"
-                aria-pressed={raw}
-                onClick={() => setRaw(true)}
-              >
-                {language === "ru" ? "Исходник" : "Source"}
-              </button>
-            </div>
-          </MediaHeader>
-          <MediaDocument
-            name={name}
-            onPresent={onPresent}
-            signedDescriptor={!known}
-            workspace={workspace}
-            read={readDocument}
-            postId={resolvedPost}
-            fileId={file.id}
-            online={online && !heldDescriptor}
-            language={language}
-            raw={raw}
-            format={format}
-          />
-        </>
+        <MediaDocument
+          name={name}
+          onPresent={onPresent}
+          signedDescriptor={!known}
+          workspace={workspace}
+          read={readDocument}
+          postId={resolvedPost}
+          fileId={file.id}
+          online={online && !heldDescriptor}
+          language={language}
+          raw={raw}
+          format={format}
+        />
       ) : pdf ? (
         <PdfReader
           inlineStatusRef={setInlineStatus}

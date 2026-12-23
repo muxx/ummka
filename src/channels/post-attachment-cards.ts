@@ -113,17 +113,34 @@ export function isPicture(
   );
 }
 
-function textFormat(file: PublishedFile) {
+function mediaType(file: PublishedFile) {
+  return file.mimeType?.split(";")[0].trim().toLowerCase();
+}
+
+export type TextFormat = "md" | "csv" | "txt";
+
+function textFormat(file: PublishedFile): TextFormat | undefined {
   if (file.archived) return;
   const ext = fileExtension(file);
   if (ext === "md" || ext === "csv") return ext;
-  if (file.mimeType === "text/markdown") return "md";
-  if (file.mimeType === "text/csv") return "csv";
+  const type = mediaType(file);
+  if (ext === "txt" || ext === "text" || ext === "log") {
+    if (
+      !type ||
+      type === "application/octet-stream" ||
+      type.startsWith("text/")
+    )
+      return "txt";
+    return;
+  }
+  if (!ext && type === "text/plain") return "txt";
+  if (type === "text/markdown") return "md";
+  if (type === "text/csv") return "csv";
 }
 
 export function videoMime(file: PublishedFile) {
   if (file.archived) return;
-  const type = file.mimeType?.split(";")[0].trim().toLowerCase();
+  const type = mediaType(file);
   if (type && type !== "application/octet-stream") {
     if (type === "video/x-m4v") return "video/mp4";
     return ["video/mp4", "video/quicktime", "video/webm", "video/ogg"].includes(

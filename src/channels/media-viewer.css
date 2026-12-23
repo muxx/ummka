@@ -299,10 +299,12 @@
   --post-list-indent: 1.4em;
   margin: 0.4em 0 0.8em;
 }
+.media-paper :is(pre, .post-literal) {
+  tab-size: 4;
+}
 .media-paper pre {
   margin: 0;
   white-space: pre;
-  tab-size: 4;
   font:
     13px / 1.6 ui-monospace,
     monospace;
@@ -329,7 +331,7 @@
   .media-header {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .media-header[data-modes] .media-modes {
+  .media-header > .media-modes {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: center;

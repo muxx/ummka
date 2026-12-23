@@ -82,7 +82,7 @@ impl Fixture {
         self.store_post(
             1,
             Some(ROOT),
-            json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"table.csv"}]}),
+            json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"reply.txt"}]}),
         )
         .await;
     }
@@ -134,7 +134,13 @@ async fn utf8_text_obeys_the_byte_limit_for_any_source() {
 }
 
 #[tokio::test]
-async fn local_markdown_is_read_through_its_draft_preview_until_closed() {
+async fn local_documents_are_read_through_their_draft_preview_until_closed() {
+    for name in ["notes.md", "notes.txt"] {
+        check_local_document(name).await;
+    }
+}
+
+async fn check_local_document(name: &str) {
     let f = Fixture::new(
         "https://media.example.test",
         NativeHttp::with_policy(|builder| builder).unwrap(),
@@ -145,7 +151,7 @@ async fn local_markdown_is_read_through_its_draft_preview_until_closed() {
     let bytes = b"# Draft";
     let source = SelectedDocument::from_pasted_image(
         DocumentInfo {
-            name: "notes.md".into(),
+            name: name.into(),
             size: Some(bytes.len() as u64),
             mime_type: None,
         },

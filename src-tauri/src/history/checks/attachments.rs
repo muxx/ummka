@@ -39,6 +39,25 @@ fn allowed() -> Value {
 }
 
 #[test]
+fn text_document_access_matches_the_viewer() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../contracts/mattermost/fixtures/text-documents.json"
+    ))
+    .unwrap();
+    for file in cases {
+        assert_eq!(
+            crate::history::text_document(
+                file["mimeType"].as_str(),
+                file["extension"].as_str(),
+                file["name"].as_str(),
+            ),
+            file["format"].is_string(),
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn legacy_text_attachment_requires_its_own_signed_descriptor() {
     for (fields, expected) in [
         (json!({"fileIds":[FILE]}), None),

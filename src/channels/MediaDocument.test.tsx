@@ -1,7 +1,39 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { csvRows, MediaDocument } from "./MediaDocument.tsx";
 import { MediaDownloads, MediaSave } from "./MediaViewer.tsx";
+
+afterEach(cleanup);
+
+test.each([
+  ["", "File is empty"],
+  ["\uFEFF", "File is empty"],
+  ["  \t\n", "  \t\n"],
+])(
+  "plain text distinguishes empty files from whitespace: %j",
+  async (text, expected) => {
+    render(
+      <MediaDocument
+        read={async () => text}
+        fileId="f"
+        postId="p"
+        format="txt"
+        language="en"
+        online
+        raw={false}
+      />,
+    );
+    const region = screen.getByRole("region");
+    await waitFor(() => expect(region.textContent).toBe(expected));
+  },
+);
 
 test("CSV preserves quoted newlines, delimiters, escaped quotes, empty cells and a BOM", () => {
   expect(csvRows('\uFEFFname,note,\r\n"one, two","a""b\nc",\r\n')).toEqual([

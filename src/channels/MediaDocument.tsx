@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import type { TextFormat } from "./post-attachment-cards.ts";
 
 function csvDelimiter(text: string) {
   const separators = [",", ";", "\t"];
@@ -122,6 +123,21 @@ function Csv({ text, language }: { text: string; language: EntryLanguage }) {
   );
 }
 
+function PlainText({
+  text,
+  language,
+}: {
+  text: string;
+  language: EntryLanguage;
+}) {
+  const content = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  return content ? (
+    <div className="published-post post-literal">{content}</div>
+  ) : (
+    <p role="status">{language === "ru" ? "Файл пуст" : "File is empty"}</p>
+  );
+}
+
 function MarkdownSource({ text }: { text: string }) {
   const tokens = useMemo(
     () =>
@@ -224,7 +240,7 @@ export function MediaDocument({
   workspace?: number;
   online: boolean;
   language: EntryLanguage;
-  format: "md" | "csv";
+  format: TextFormat;
   raw: boolean;
 }) {
   const obtain = workspace === undefined && online;
@@ -281,6 +297,8 @@ export function MediaDocument({
               ? "Предпросмотр недоступен."
               : "Preview unavailable."}
           </p>
+        ) : format === "txt" ? (
+          <PlainText text={result.text} language={language} />
         ) : raw ? (
           format === "md" ? (
             <MarkdownSource text={result.text} />
