@@ -48,6 +48,7 @@ import {
 } from "./emoji-palette-results.ts";
 import type { EmojiInsertion } from "./use-composer-tools.ts";
 import { useImageAddress } from "./use-image-address.ts";
+import { useStandardEmojiCatalog } from "./use-standard-emoji-catalog.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 export type ComposerEmojiAccount = EmojiCatalogAccount &
@@ -194,9 +195,6 @@ export function ServerEmojiFace({
   );
 }
 
-type StandardCatalog = typeof import("../mattermost/standard-emoji.ts") &
-  typeof import("../mattermost/standard-emoji-picker.ts");
-let standardCatalog: StandardCatalog | undefined;
 type CellKey = { group: string; key: string };
 const emptyEntries: readonly never[] = [];
 const navigationKeys = new Set([
@@ -273,9 +271,7 @@ export function ComposerEmojiPicker({
   }>(undefined);
   const results = useMemo(() => openEmojiPaletteResults(account), [account]);
   const server = useSyncExternalStore(results.subscribe, results.getSnapshot);
-  const [local, setLocal] = useState<StandardCatalog | "failed" | undefined>(
-    standardCatalog,
-  );
+  const local = useStandardEmojiCatalog();
   const history = composerEmojiHistory(account);
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const toneStore = composerEmojiTone(account);
@@ -403,26 +399,6 @@ export function ComposerEmojiPicker({
     else if (!composing) void results.search(term);
     return results.cancelSearch;
   }, [results, term, composing]);
-
-  useEffect(() => {
-    if (local) return;
-    let live = true;
-    void Promise.all([
-      import("../mattermost/standard-emoji.ts"),
-      import("../mattermost/standard-emoji-picker.ts"),
-    ]).then(
-      ([directory, picker]) => {
-        standardCatalog ??= { ...directory, ...picker };
-        if (live) setLocal(standardCatalog);
-      },
-      () => {
-        if (live) setLocal("failed");
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [local]);
 
   useLayoutEffect(() => {
     const scroller = list.current;

@@ -332,6 +332,30 @@ export async function checkComposerMentionPicker(
     });
   }
   field.focus();
+  flushSync(() => fireEvent.input(field, { target: { value: "Ready :tad" } }));
+  const emoji = await within(host).findByRole(
+    "option",
+    { name: ":tada:" },
+    { timeout: 8000 },
+  );
+  if (
+    emoji.getAttribute("aria-selected") !== "true" ||
+    !emoji.textContent?.includes("🎉")
+  )
+    throw Error("The emoji prefix should select the matching glyph first");
+  flushSync(() => {
+    if (isAndroid) fireEvent.click(emoji);
+    else fireEvent.keyDown(field, { key: "Enter" });
+  });
+  await waitFor(() => {
+    if (
+      field.value !== "Ready :tada: " ||
+      document.activeElement !== field ||
+      field.selectionStart !== field.value.length
+    )
+      throw Error("Emoji completion lost focus, submitted or moved the caret");
+  });
+  field.focus();
   flushSync(() =>
     fireEvent.input(field, { target: { value: "See ~fixture-room" } }),
   );
