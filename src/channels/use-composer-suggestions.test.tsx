@@ -2214,9 +2214,11 @@ test("plain text emoticons skip emoji lookups except in a quick reaction", async
   expect(account.searchCustomEmoji).not.toHaveBeenCalled();
   typeAt(field, "+:-D");
   await waitFor(() =>
-    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+    expect(account.searchCustomEmoji.mock.calls.map(([term]) => term)).toEqual([
+      "-D",
+      "-d",
+    ]),
   );
-  expect(account.searchCustomEmoji.mock.calls[0][0]).toBe("-D");
 });
 
 test("a removal completes the matching owned tone even when a sibling sorts first", async () => {
@@ -2290,9 +2292,11 @@ test("the first emoji search preserves the typed case and distinct server spelli
   field.focus();
   typeAt(field, ":Team_wa");
   await waitFor(() =>
-    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+    expect(account.searchCustomEmoji.mock.calls.map(([term]) => term)).toEqual([
+      "Team_wa",
+      "team_wa",
+    ]),
   );
-  expect(account.searchCustomEmoji.mock.calls[0][0]).toBe("Team_wa");
   await screen.findByRole("option", { name: ":Team_wave:" });
   typeAt(field, ":_wave");
   await screen.findByRole("option", { name: ":team_wave:" });
@@ -2406,4 +2410,58 @@ test("late emoji results preserve manual scrolling until keyboard navigation res
   fireEvent.keyDown(field, { key: "ArrowUp" });
   expect(screen.getByRole("option", { selected: true })).toBe(custom);
   expect(list.scrollTop).toBe(0);
+});
+
+test("minus emoji prefers the typed spelling among multiple owned aliases", async () => {
+  render(
+    <Editor
+      emojiAccount={emojiSource()}
+      online={false}
+      ownReactions={() => ["+1", "thumbsup"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  for (const [fragment, emoji] of [
+    ["thumbsup", "thumbsup"],
+    ["thu", "thumbsup"],
+    ["+1", "+1"],
+  ]) {
+    typeAt(field, "-:" + fragment);
+    await screen.findByRole("option", { selected: true });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(
+      await resolveComposerSubmission(
+        { message: field.value, hasAttachments: false, scheduled: false },
+        { readCustomEmoji: vi.fn() },
+      ),
+    ).toEqual({ kind: "reaction", action: "remove", emoji });
+  }
+});
+
+test("uppercase emoji queries also find uncached lowercase names and cancel both searches", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.searchCustomEmoji.mockImplementation(async (term) => ({
+    kind: "ready",
+    emoji: term === "team_wa" ? [serverEmoji("team_wave")] : [],
+  }));
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":TEAM_WA");
+  await screen.findByRole("option", { name: ":team_wave:" });
+  expect(account.searchCustomEmoji.mock.calls.map(([term]) => term)).toEqual([
+    "TEAM_WA",
+    "team_wa",
+  ]);
+  account.searchCustomEmoji.mockImplementation(() => new Promise(() => {}));
+  typeAt(field, ":TeAm_X");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(4),
+  );
+  typeAt(field, ":tad");
+  for (const [, signal] of account.searchCustomEmoji.mock.calls.slice(2))
+    expect(signal?.aborted).toBe(true);
+  expect(labels()).not.toContain(":team_wave:");
 });

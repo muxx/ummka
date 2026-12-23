@@ -31,10 +31,16 @@ function rankMatches(
   tone: StandardEmojiTone,
   recent: readonly RecentEmoji[],
   server: Snapshot,
+  lowercase: Snapshot | undefined,
   own: readonly string[],
   reaction: boolean,
 ) {
   const term = query.toLowerCase();
+  function strength(name: string) {
+    if (name === term) return 0;
+    if (name.startsWith(term)) return 1;
+    return name.includes(term) ? 2 : 3;
+  }
   type Ranked = EmojiChoice & { rank: number; order: number };
   const choices = new Map<string, Ranked>();
   function add(
@@ -57,12 +63,8 @@ function rankMatches(
       glyph,
       alias: reference.name.toLowerCase().includes(term) ? undefined : match,
       rank: own.includes(reference.name)
-        ? 0
-        : match === term
-          ? 1
-          : match.startsWith(term)
-            ? 2
-            : 3,
+        ? strength(reference.name.toLowerCase())
+        : 4 + strength(match),
       order: index < 0 ? recent.length : index,
     };
     const previous = choices.get(family);
@@ -82,19 +84,24 @@ function rankMatches(
     if (primaryName.startsWith("skin-tone-")) continue;
     const base = primaryName.replace(variant, "");
     if (primaryName !== base && matchingNames.has(base)) continue;
-    const exact = own.find((name) => {
-      const owned = local.findStandardEmoji(name)?.primaryName;
-      return (
-        owned &&
-        (owned === primaryName ||
-          (primaryName === base && owned.replace(variant, "") === base))
-      );
-    });
-    const selected = exact
-      ? local.findStandardEmoji(exact)
-      : local.standardEmojiForTone(primaryName, tone);
+    const matched = aliases.includes(term) ? term : match;
+    // Mattermost stores reactions by the original name. Several owned
+    // aliases can map to the same glyph, even on a single post.
+    for (const name of own) {
+      const owned = local.findStandardEmoji(name);
+      if (
+        owned?.glyph &&
+        isMattermostEmojiName(name) &&
+        (owned.primaryName === primaryName ||
+          (primaryName === base &&
+            owned.primaryName.replace(variant, "") === base))
+      ) {
+        add({ kind: "standard", name }, matched, base, owned.glyph);
+      }
+    }
+    const selected = local.standardEmojiForTone(primaryName, tone);
     if (!selected?.glyph) continue;
-    let name = exact ?? selected.primaryName;
+    let name = selected.primaryName;
     if (reaction && !isMattermostEmojiName(name)) {
       const shorter =
         selected.primaryName === primaryName &&
@@ -102,17 +109,19 @@ function rankMatches(
       if (!shorter) continue;
       name = shorter;
     }
-    add(
-      { kind: "standard", name },
-      aliases.includes(term) ? term : match,
-      base,
-      selected.glyph,
-    );
+    add({ kind: "standard", name }, matched, base, selected.glyph);
   }
-  if (!server.denied) {
+  if (!server.denied && !lowercase?.denied) {
     const remote = server.search.term === query ? server.search.entries : [];
+    const fallback =
+      lowercase?.search.term === term ? lowercase.search.entries : [];
     const seenIds = new Set<string>();
-    for (const item of [...remote, ...server.browse.entries, ...recent]) {
+    for (const item of [
+      ...remote,
+      ...fallback,
+      ...server.browse.entries,
+      ...recent,
+    ]) {
       if (item.kind !== "custom") continue;
       const name = item.name.toLowerCase();
       if (
@@ -162,27 +171,19 @@ export function useComposerEmojiChoices(
     tones?.subscribe ?? inactive,
     tones?.getSnapshot ?? none,
   );
-  const results = useMemo(
-    () => active && openEmojiPaletteResults(active),
-    [active],
-  );
-  const server = useSyncExternalStore(
-    results?.subscribe ?? inactive,
-    results?.getSnapshot ?? none,
-  );
   useEffect(() => {
     void history?.refresh();
     void tones?.refresh();
-    return results?.close;
-  }, [history, tones, results]);
-  useEffect(() => {
-    if (!results || !term || !online || server?.denied) return;
-    const timer = window.setTimeout(() => void results.search(term), 150);
-    return () => {
-      window.clearTimeout(timer);
-      results.clearSearch();
-    };
-  }, [results, term, online, server?.denied]);
+  }, [history, tones]);
+  // The signed lookup is case-sensitive. Preserve the typed spelling and
+  // also cover lowercase names as Web does, sharing the same account catalog.
+  const folded = term?.toLowerCase();
+  const server = useEmojiSearch(active, term, online);
+  const lowercase = useEmojiSearch(
+    active,
+    folded !== term ? folded : undefined,
+    online,
+  );
   const choices = useMemo(
     () =>
       local && local !== "failed" && term && server
@@ -192,19 +193,54 @@ export function useComposerEmojiChoices(
             tone ?? "default",
             recent ?? empty,
             server,
+            lowercase,
             own,
             reaction,
           )
         : [],
-    [local, term, tone, recent, server, own, reaction],
+    [local, term, tone, recent, server, lowercase, own, reaction],
   );
   const pending = Boolean(
     active &&
-      server &&
       (local === undefined ||
         (online &&
-          !server.denied &&
-          (server.search.term !== term || server.search.phase === "loading"))),
+          (searchPending(server, term) || searchPending(lowercase, folded)))),
   );
   return { choices, pending };
+}
+
+function searchPending(server: Snapshot | undefined, term: string | undefined) {
+  return (
+    server &&
+    !server.denied &&
+    (server.search.term !== term || server.search.phase === "loading")
+  );
+}
+
+function useEmojiSearch(
+  account: ComposerEmojiAccount | undefined,
+  term: string | undefined,
+  online: boolean,
+) {
+  const active = term ? account : undefined;
+  const results = useMemo(
+    () => active && openEmojiPaletteResults(active),
+    [active],
+  );
+  const server = useSyncExternalStore(
+    results?.subscribe ?? inactive,
+    results?.getSnapshot ?? none,
+  );
+  useEffect(() => {
+    return results?.close;
+  }, [results]);
+  useEffect(() => {
+    if (!results || !term || !online || server?.denied) return;
+    const timer = window.setTimeout(() => void results.search(term), 150);
+    return () => {
+      window.clearTimeout(timer);
+      results.clearSearch();
+    };
+  }, [results, term, online, server?.denied]);
+  return server;
 }
