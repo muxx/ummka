@@ -2135,6 +2135,7 @@ async function openLinkedReply(
     shortAppend?: boolean;
     largePage?: boolean;
     savedContext?: true | "partial";
+    staleTail?: "missing" | "denied";
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2207,20 +2208,27 @@ async function openLinkedReply(
       ? { kind: "remote" as const, cursor }
       : { kind: "end" as const };
   };
-  account.readThreadWindow.mockImplementation(async () => ({
-    kind: "ready",
-    root: post,
-    replies: [
-      ...(up ? olderRows : []),
-      incoming,
-      ...((continuation && down) || live ? [later] : []),
-    ].map((r) => ({
-      ...r,
-      messageSource: null,
-    })),
-    up: boundary(up, older),
-    down: boundary(down, continuation),
-  }));
+  account.readThreadWindow.mockImplementation(async ({ position }) => {
+    const stale = options.staleTail && down && !up;
+    if (stale && position.kind === "around")
+      return options.staleTail === "denied"
+        ? { kind: "unavailable", reason: "reply" }
+        : { kind: "missing" };
+    return {
+      kind: "ready",
+      root: post,
+      replies: [
+        ...(up || stale ? olderRows : []),
+        ...(stale ? [] : [incoming]),
+        ...((continuation && down) || live ? [later] : []),
+      ].map((r) => ({
+        ...r,
+        messageSource: null,
+      })),
+      up: boundary(up || !!stale, older),
+      down: boundary(down, continuation),
+    };
+  });
   account.readThreadPage.mockImplementation(async ({ direction, cursor }) => {
     if (!cursor)
       return {
@@ -2590,6 +2598,37 @@ test.each([
     else expect(feed.scrollTop).toBe(72);
   },
 );
+
+test("a refusal while checking an older tail removes the linked reply", async () => {
+  const { feed, settle } = await openLinkedReply({
+    savedContext: true,
+    staleTail: "denied",
+  });
+  await settle("down");
+  expect(within(feed).queryByText(reply.message)).toBeNull();
+  await settle("up");
+  expect(within(feed).queryByText(reply.message)).toBeNull();
+});
+
+test("an older local tail cannot displace the linked last reply while the gap closes", async () => {
+  const { feed, row, editor, settle } = await openLinkedReply({
+    savedContext: true,
+    staleTail: "missing",
+  });
+  act(() => editor.focus());
+  const checkFrame = (gap: boolean) => {
+    expect(within(feed).getByText(reply.message).closest("article")).toBe(row);
+    expect(row.hasAttribute("data-post-arrival")).toBe(true);
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    expect(!!feed.querySelector('[data-thread-edge="up"]')).toBe(gap);
+    expect(document.activeElement).toBe(editor);
+  };
+  checkFrame(true);
+  await settle("down");
+  checkFrame(true);
+  await settle("up");
+  checkFrame(false);
+});
 
 test.each(["up", "down"] as const)(
   "a disjoint saved page precedes the linked reply until history joins (%s first)",

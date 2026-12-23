@@ -66,7 +66,10 @@ export type ThreadPage =
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
-export type ThreadViewPageRequest = ThreadPageRequest & { verifyTail?: true };
+export type ThreadViewPageRequest = ThreadPageRequest & {
+  verifyTail?: true;
+  linkedCursor?: true;
+};
 type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
@@ -1102,7 +1105,14 @@ export function openThreadReplyWindow(
           ? { cursor: cursors[direction] }
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
-      const request = query;
+      const request =
+        kind === "initial" &&
+        direction === "down" &&
+        focus &&
+        !storedTarget &&
+        query.cursor?.id === focus.id
+          ? { ...query, linkedCursor: true as const }
+          : query;
       const keepPlace =
         kind === "initial" &&
         openingAtUnread &&

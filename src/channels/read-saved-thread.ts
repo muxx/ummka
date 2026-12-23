@@ -365,7 +365,7 @@ export function threadHistoryAccount(
       };
     },
     async readThreadPage(
-      { verifyTail, ...query }: ThreadViewPageRequest,
+      { verifyTail, linkedCursor, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
       keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
@@ -566,6 +566,35 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
+        // An empty page after a permalink confirms the end, not a join with
+        // an older saved interval. Check the target itself for access or a
+        // concurrent join before keeping the two intervals separate.
+        const cursor = query.cursor;
+        if (
+          linkedCursor &&
+          cursor &&
+          !signed.next &&
+          !signed.replies.length &&
+          snapshot.kind === "ready" &&
+          snapshot.down.kind === "end" &&
+          snapshot.replies.every(
+            (row) => row.id !== cursor.id && compareReplies(row, cursor) < 0,
+          )
+        ) {
+          const linked = await readWindow({
+            kind: "around",
+            postId: cursor.id,
+          });
+          signal?.throwIfAborted();
+          if (linked.kind === "missing")
+            return {
+              ...signed,
+              signedReplyIds,
+              recheckAccess,
+              root: { ...signed.root, storedBody: snapshot.root },
+            };
+          snapshot = linked;
+        }
         // A newer page can remove the member used to locate this interval.
         // Acquire a fresh page before trusting its continuation or its end.
         if (
