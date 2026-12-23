@@ -2882,6 +2882,17 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
       {} as ResizeObserver,
     );
   };
+  // At 125% with 2x density, the old end and a one-pixel gesture
+  // both round to 500. Neither resize has delivered scroll yet.
+  grow(0.4);
+  expect(pane.scrollTop).toBeCloseTo(500.4);
+  pane.scrollTop = 500;
+  grow(0);
+  grow(0.4);
+  expect(pane.scrollTop).toBe(500);
+  fireEvent.scroll(pane);
+  grow(-0.8);
+  fireEvent.scroll(pane);
   // A shrink can bring the end close to a stationary reader.
   pane.scrollTop -= 3;
   fireEvent.scroll(pane);

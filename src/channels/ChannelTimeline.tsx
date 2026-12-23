@@ -547,20 +547,19 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private holdManualPosition(pane: HTMLElement, scrolled: boolean) {
+    // Focus can reveal the link before its placement frame. Reader input
+    // cancels centering and owns the position from then on.
+    if (this.centering.pending) return false;
     const previous = this.readingPlace;
-    // ResizeObserver can see the gesture before scroll. Leave its direction
-    // pending for edge paging and ignore browser clamps after a shrink.
+    // ResizeObserver can see the gesture before scroll. Two offsets can
+    // round to the same CSSOM maximum. Only a true range clamp is automatic.
     if (!scrolled) {
       if (
         previous?.top === pane.scrollTop ||
         this.lastCorrection?.top === pane.scrollTop
       )
         return previous?.manual;
-      if (
-        !pendingTimelineMovement(pane) ||
-        isTimelineRangeClamp(pane, previous)
-      )
-        return false;
+      if (!previous || isTimelineRangeClamp(pane, previous)) return false;
     }
     // Remember the gesture even far from the end. Shrinking content
     // can later put this same position inside the rounding tolerance.
@@ -580,7 +579,7 @@ class TimelineScroller extends Component<ScrollProps> {
       saved &&
       isReadingVisible(pane) &&
       isTimelineScrollPosition(pane, saved) &&
-      (saved.manual ||
+      ((saved.manual && !this.centering.pending) ||
         (this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
         (!historical && saved.place === null))
     )
