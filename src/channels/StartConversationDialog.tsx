@@ -82,6 +82,8 @@ export function StartConversationDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLElement>(null);
+  const composing = useRef(false);
+  const focusedRecipient = useRef<HTMLInputElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const retryRoster = useRef<HTMLButtonElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
@@ -211,6 +213,20 @@ export function StartConversationDialog({
         ?.focus();
   }, [state, blocked]);
 
+  // A checkbox can move between People and Recent when its pin is removed
+  // or saved conversations arrive. React remounts it under the new parent.
+  useLayoutEffect(() => {
+    const input = focusedRecipient.current;
+    if (!input || input.isConnected) return;
+    focusedRecipient.current = null;
+    if (!blocked && document.activeElement === document.body)
+      scroll.current
+        ?.querySelector<HTMLInputElement>(
+          `[data-recipient="${input.dataset.recipient}"]`,
+        )
+        ?.focus();
+  });
+
   function close(room?: Room) {
     if (closed.current) return;
     closed.current = true;
@@ -311,6 +327,9 @@ export function StartConversationDialog({
         type="checkbox"
         id={`${statusId}-select-${person.id}`}
         data-recipient={person.id}
+        onFocus={(event) => {
+          focusedRecipient.current = event.currentTarget;
+        }}
         checked={selected.has(person.id)}
         aria-label={
           (chat ? text.select + " " : "") + name + (self ? " " + text.you : "")
@@ -339,6 +358,12 @@ export function StartConversationDialog({
     );
   }
   function navigate(event: KeyboardEvent) {
+    if (
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      composing.current
+    )
+      return;
     const { key, target } = event;
     if (
       key === "Enter" &&
@@ -487,6 +512,15 @@ export function StartConversationDialog({
           </svg>
           <input
             ref={field}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onBlur={() => {
+              composing.current = false;
+            }}
             onKeyDown={navigate}
             type="search"
             aria-label={text.field}

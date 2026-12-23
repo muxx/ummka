@@ -476,7 +476,7 @@ test("keeps the selection offline and reports an expired session through the acc
   );
 });
 
-test("selects a local result before remote eligibility and keeps the server order on subsequent pages", async () => {
+test("selects a local result before remote eligibility and sorts by login on subsequent pages", async () => {
   const p = setup();
   const later = deferred<{ profiles: typeof peers; nextPage: null }>();
   vi.mocked(p.account.readConversationRecipients).mockImplementation(
@@ -501,7 +501,7 @@ test("selects a local result before remote eligibility and keeps the server orde
   expect(local.checked).toBe(true);
   expect(screen.queryByRole("checkbox", { name: "person-2" })).toBeNull();
   await act(async () =>
-    later.resolve({ profiles: [peers[1], peers[2]], nextPage: null }),
+    later.resolve({ profiles: [peers[2], peers[1]], nextPage: null }),
   );
   expect(
     screen
@@ -666,4 +666,46 @@ test("selection prevents opening history, clearing it allows opening a matching 
   fireEvent.click(await screen.findByRole("button", { name: /Group message/ }));
   expect(props.choose).toHaveBeenCalledWith(group);
   expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test("leaves composing arrow keys in the search field even with recent results", async () => {
+  const { props } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  await screen.findByRole("checkbox", { name: "Select person-1" });
+  const field = screen.getByRole("searchbox");
+  field.focus();
+  for (const event of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(fireEvent.keyDown(field, { key: "ArrowDown", ...event })).toBe(true);
+    expect(document.activeElement).toBe(field);
+  }
+  fireEvent.compositionStart(field);
+  expect(fireEvent.keyDown(field, { key: "ArrowDown" })).toBe(true);
+  fireEvent.compositionEnd(field);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(document.activeElement).not.toBe(field);
+});
+
+test("deselecting a pinned recipient keeps focus on its checkbox under Recent", async () => {
+  const { props } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Select person-1" }),
+  );
+  const field = screen.getByRole("searchbox");
+  fireEvent.change(field, { target: { value: "person-2" } });
+  await screen.findByRole("checkbox", { name: "person-2" });
+  fireEvent.change(field, { target: { value: "" } });
+  await screen.findByRole("checkbox", { name: "person-2" });
+  const pinned = tick("person-1");
+  pinned.focus();
+  fireEvent.keyDown(pinned, { key: "Enter" });
+  const recent = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Select person-1",
+  });
+  expect(recent.checked).toBe(false);
+  expect(document.activeElement).toBe(recent);
+  fireEvent.keyDown(recent, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /person-1\s*@person-1/ }),
+  );
 });

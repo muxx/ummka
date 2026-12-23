@@ -44,7 +44,7 @@ export function useThreadPeople(
   const excluded =
     rows && authors
       ? [...rows.users.filter(isDeactivated), ...rows.outOfChannel]
-          .filter((p) => authors.has(p.id) && ready?.get(p.id) !== false)
+          .filter((p) => ready?.get(p.id) !== false)
           .map((p) => p.id)
           .join(",")
       : "";

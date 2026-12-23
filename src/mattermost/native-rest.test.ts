@@ -3441,6 +3441,7 @@ test("opens a native account by installation and user ID", async () => {
     "readTeamMemberState",
     "readTeamProfile",
     "readTeamSidebar",
+    "readThreadMemberIds",
     "readThreadPage",
     "readThreadWindow",
     "readVisibleProfiles",

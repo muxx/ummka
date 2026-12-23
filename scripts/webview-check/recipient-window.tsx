@@ -106,7 +106,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
       .getAllByRole("checkbox")
       .map((entry) => entry.getAttribute("aria-label"));
     if (
-      order.indexOf("remote") + 1 !== order.indexOf("north") ||
+      order.indexOf("north") + 1 !== order.indexOf("remote") ||
       !local.checked ||
       document.activeElement !== local
     )

@@ -1606,41 +1606,48 @@ test("thread checks missing people once and keeps the selected user when an auth
   expect(screen.queryByText("@mallory")).toBeNull();
 });
 
-test("refining a thread mention cannot restore a deactivated user or a non-member from history", async () => {
-  const base = source([], []);
-  const alina = person(22, "alina");
-  const read = base.account.readMentionPeople;
-  read.mockResolvedValueOnce({
-    users: [{ ...alice, deleteAt: 2 }],
-    outOfChannel: [alina],
-  });
-  const member = vi
-    .fn<NonNullable<Account["readThreadMemberIds"]>>()
-    .mockResolvedValue(new Set([alice.id, alina.id]));
-  const mentions = {
-    ...base,
-    account: { ...base.account, readThreadMemberIds: member },
-  };
-  const authors = [channelProfile(alice), channelProfile(alina)];
-  render(
-    <ThreadMentionAuthors
-      value={{
-        id: "root",
-        channelId: id(1),
-        people: () => new Map(authors.map((p) => [p.id, p])),
-      }}
-    >
-      <Editor mentions={mentions} />
-    </ThreadMentionAuthors>,
-  );
-  const field = input();
-  field.focus();
-  typeAt(field, "@a");
-  await screen.findByText("@alina");
-  expect(screen.queryByText("@alice")).toBeNull();
-  typeAt(field, "@al");
-  await waitFor(() => expect(read.mock.lastCall?.[2]).toBe("al"));
-  await waitFor(() => expect(screen.queryByText("@alina")).toBeNull());
-  expect(screen.queryByText("@alice")).toBeNull();
-  expect(member).not.toHaveBeenCalled();
-});
+test.each([true, false])(
+  "refining a thread mention cannot restore a deactivated user or a non-member (delayed profiles: %s)",
+  async (delayed) => {
+    const base = source([], []);
+    const alina = person(22, "alina");
+    const read = base.account.readMentionPeople;
+    read.mockResolvedValueOnce({
+      users: [{ ...alice, deleteAt: 2 }],
+      outOfChannel: [alina],
+    });
+    const member = vi
+      .fn<NonNullable<Account["readThreadMemberIds"]>>()
+      .mockResolvedValue(new Set([alice.id, alina.id]));
+    const mentions = {
+      ...base,
+      account: { ...base.account, readThreadMemberIds: member },
+    };
+    const authors = [channelProfile(alice), channelProfile(alina)];
+    const editor = (loaded: boolean) => (
+      <ThreadMentionAuthors
+        value={{
+          id: "root",
+          channelId: id(1),
+          people: () => new Map((loaded ? authors : []).map((p) => [p.id, p])),
+        }}
+      >
+        <Editor mentions={mentions} />
+      </ThreadMentionAuthors>
+    );
+    const view = render(editor(!delayed));
+    const field = input();
+    field.focus();
+    typeAt(field, "@a");
+    await screen.findByText("@alina");
+    expect(screen.queryByText("@alice")).toBeNull();
+    typeAt(field, "@al");
+    await waitFor(() => expect(read.mock.lastCall?.[2]).toBe("al"));
+    await waitFor(() => expect(screen.queryByText("@alina")).toBeNull());
+    expect(screen.queryByText("@alice")).toBeNull();
+    if (delayed) view.rerender(editor(true));
+    await act(async () => {});
+    expect(screen.queryByText("@alice")).toBeNull();
+    expect(member).not.toHaveBeenCalled();
+  },
+);
