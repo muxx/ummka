@@ -1,5 +1,4 @@
 import type { RefObject } from "react";
-import { isAndroid, isMobile } from "../build-platform.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
@@ -237,23 +236,21 @@ export function isTimelineAtEnd(pane: HTMLElement) {
   return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
 }
 
-// The native inverted list compares its offset in Android pixels or iOS points.
+// Only new arrivals use the wider gap. Keep it in the same CSS pixels as
+// the message rows, independent of screen density and WebView zoom.
 export function isWithinFollowDistance(pane: HTMLElement) {
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-  const density = isAndroid ? window.devicePixelRatio : 1;
-  const scale = density * (pane.currentCSSZoom ?? 1);
-  const limit = isMobile ? 60 / scale : 10;
+  const limit = 40;
   if (Math.abs(distance - limit) > scrollRangeRounding(pane))
     return distance <= limit;
   // Only the cutoff needs the engine's exact maximum. The real pane stays put.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
   const exact = maximum === undefined ? distance : maximum - pane.scrollTop;
-  if (isAndroid) return Math.round(exact * scale) <= 60;
   // CSSOM can expose two float32 offsets whose subtraction crosses the inclusive
   // cutoff. Allow their rounding error, bounded below one physical scroll step.
   const rounding = Math.min(
     (Math.abs(pane.scrollTop) + Math.abs(maximum ?? pane.scrollTop)) * 2 ** -24,
-    0.5 / (window.devicePixelRatio * (pane.currentCSSZoom ?? 1)),
+    0.5 / timelinePixelScale(pane),
   );
   return exact <= limit + rounding;
 }

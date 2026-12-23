@@ -9,11 +9,7 @@ import {
   restoreTimelineAnchor,
 } from "./timeline-viewport.ts";
 
-const platform = vi.hoisted(() => ({ isAndroid: false, isMobile: false }));
-vi.mock("../build-platform.ts", () => platform);
 afterEach(() => {
-  platform.isMobile = false;
-  platform.isAndroid = false;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -51,11 +47,11 @@ test.each([1, 1.25, 4])(
   },
 );
 
-test.each([0, 6, 9, 10, 20, 80])(
-  "desktop follow and read at %i CSS pixels",
+test.each([0, 2, 6, 8, 9, 10, 20, 39, 40, 41, 80])(
+  "follow and read at %i CSS pixels",
   (distance) => {
     const pane = viewport(distance);
-    expect(isWithinFollowDistance(pane)).toBe(distance <= 10);
+    expect(isWithinFollowDistance(pane)).toBe(distance <= 40);
     expect(measureTimeline(pane, true).atBottom).toBe(distance <= 2);
     expect(measureTimeline(pane).atBottom).toBe(distance <= 2);
     expect(unreadViewportPosition(pane, "channel")).toBe(
@@ -68,30 +64,20 @@ test.each([0, 6, 9, 10, 20, 80])(
 );
 
 test.each([1, 2.625, 3])(
-  "Android compares physical pixels at density %i",
+  "follow distance stays in CSS pixels at density %i",
   (density) => {
-    platform.isAndroid = platform.isMobile = true;
     vi.stubGlobal("devicePixelRatio", density);
-    for (const zoom of [1, 1.25]) {
-      expect(isWithinFollowDistance(viewport(59 / density / zoom, zoom))).toBe(
-        true,
-      );
-      expect(isWithinFollowDistance(viewport(61 / density / zoom, zoom))).toBe(
-        false,
-      );
+    for (const zoom of [0.8, 0.9, 1, 1.1, 1.25, 4]) {
+      const step = 1 / (density * zoom);
+      expect(isWithinFollowDistance(viewport(40 - step, zoom))).toBe(true);
+      expect(isWithinFollowDistance(viewport(40, zoom))).toBe(true);
+      expect(isWithinFollowDistance(viewport(40 + step, zoom))).toBe(false);
     }
   },
 );
 
-test("iOS compares points independently of the Retina scale", () => {
-  platform.isMobile = true;
-  vi.stubGlobal("devicePixelRatio", 3);
-  expect(isWithinFollowDistance(viewport(60))).toBe(true);
-  expect(isWithinFollowDistance(viewport(61))).toBe(false);
-});
-
 test("only an appended tail can use the visual tolerance", () => {
-  const pane = viewport(9);
+  const pane = viewport(40);
   const a = { id: "a", createAt: 1 },
     b = { id: "b", createAt: 2 },
     c = { id: "c", createAt: 1 };
@@ -118,7 +104,7 @@ test("only an appended tail can use the visual tolerance", () => {
     expect(appendedMessagePosition(pane, before, after)).toBeUndefined();
 });
 
-test("desktop includes exactly fifteen physical pixels at 150% display scale", () => {
+test("the cutoff includes exactly sixty physical pixels at 150% display scale", () => {
   vi.stubGlobal("devicePixelRatio", 1.5);
   const pane = document.createElement("section");
   Object.defineProperties(pane, {
@@ -128,9 +114,9 @@ test("desktop includes exactly fifteen physical pixels at 150% display scale", (
   vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(
     512.6666870117188,
   );
-  pane.scrollTop = 502.6666564941406;
+  pane.scrollTop = 472.6666564941406;
   expect(isWithinFollowDistance(pane)).toBe(true);
-  pane.scrollTop = 502;
+  pane.scrollTop = 472;
   expect(isWithinFollowDistance(pane)).toBe(false);
 });
 

@@ -2553,8 +2553,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         last &&
         (this.userNavigated ||
           (this.props.measureLinkedEnd && pane.clientHeight > 0)) &&
-        // At high zoom a few CSS pixels can exceed Android's physical
-        // follow distance. A receipt must not pull the reader back down.
+        // A temporary range clamp must not turn a saved reading
+        // position into an end receipt.
         this.lastViewport?.withinFollowDistance !== false &&
         isLatestThreadWindow(state, this.lastReplyAt) &&
         this.isReadingAtEnd()
