@@ -6,7 +6,7 @@ People spend hours reading Channels. Make a conversation easy to scan, comfortab
 
 ## Layout and type
 
-- On desktop, scale the entire WebView with the device's interface zoom. Keep 100% at the system default and reserve space for native window controls in points. At 125% a 400-point window leaves 320 CSS pixels. Keep controls reachable at this width. While a PDF is open, zoom commands belong to the document.
+- On desktop, scale the entire WebView with the device's [interface zoom](#checking-interface-scale). Keep 100% at the system default and reserve space for native window controls in points. At 125% a 400-point window leaves 320 CSS pixels. Keep controls reachable at this width. While a PDF is open, zoom commands belong to the document.
 
 - When editing a message in place, reveal the form in its own timeline before typing, clear of the sticky date and the jump button. Prioritize the field and the line with the caret. In a timeline shorter than 9rem, let the date scroll with the posts and hide the jump while the inline editor has focus. Account for the opening keyboard, then respect the reader’s own scrolling.
 - On desktop, keep channels on the left, the conversation in the center and the open thread on the right. When less than 760 CSS pixels remain after navigation, the open thread replaces the conversation or thread list. Keep the navigation visible and put Back beside the thread heading. On a phone, give the conversation and the thread their own screens. Back returns to the message or list row that opened the thread.
@@ -146,6 +146,12 @@ Underline inline links on hover and keyboard focus. A link distinguished by colo
 
 Use the same populated channel in both appearances. Include Cyrillic and Latin text, a long message, a link, code, an attachment and a thread. Follow a link, read the neighboring messages, open the replies and return. Repeat with the keyboard, larger text, reduced motion, a narrow viewport and the narrowest column the panes allow. Change appearance midway and check that reading can continue from the same line.
 
+### Checking interface scale
+
+- Desktop supports [80%, 90%, 100%, 110% and 125%](../src/desktop/zoom.ts). For changes to layout, focus, hit targets or scrolling, exercise the affected path at 100% and 125%. For a change to shared sizing or zoom itself, cover all five steps. Use the app's zoom control for native checks. Record any simulated scale separately.
+- Check long labels, wrapping, keyboard focus and pointer targets at the narrowest affected width. At 125%, include a 400-point desktop window when checking the compact layout. Keep the primary action and focused text reachable. Change zoom with the view open, then reset it and check the reading position.
+- On Android, repeat the affected path with default and enlarged system text. Check the touch targets and the focused field with the keyboard open. A narrower viewport, higher pixel density and larger text exercise different behavior.
+- For scrolling and motion, check intermediate frames at fractional zoom. Test a reader at the end and one who scrolls away, reverses direction and stops one physical pixel short. Update a neighboring row during the transition. Keep the selected message or manual reading anchor stable. A reader following the end should reach the actual limit even when rounded CSS heights stay unchanged. Cover these cases with regression tests when changing scroll calculations.
 
 ## macOS notifications
 
