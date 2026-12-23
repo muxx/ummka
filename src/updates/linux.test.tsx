@@ -1394,12 +1394,23 @@ test.each(["startup", "manual", "install"])(
                 ? /signature, file size, checksum and repository metadata validity/
                 : /подпись, размер, контрольную сумму и срок действия/
               : settings
-                ? /server is unavailable/
-                : /сервер APT недоступен/,
+                ? /Can’t reach the APT repository/
+                : /Сервер APT недоступен/,
         );
-        expect(screen.queryByText(/GitHub/)).toBeNull();
+        if (failure !== "deb-index-unavailable")
+          expect(screen.queryByText(/GitHub/)).toBeNull();
         const before = calls("check_app_update").length;
-        await click(signature ? check : settings ? "Retry" : "Повторить");
+        await click(
+          failure === "deb-index-unavailable"
+            ? settings
+              ? "Check GitHub"
+              : "Проверить на GitHub"
+            : signature
+              ? check
+              : settings
+                ? "Retry"
+                : "Повторить",
+        );
         const reuse = space && stage === "install";
         await waitFor(() =>
           expect(calls("check_app_update")).toHaveLength(
@@ -1414,3 +1425,178 @@ test.each(["startup", "manual", "install"])(
       }
   },
 );
+for (const settings of [false, true]) {
+  test.each(["ru", "en"] as const)(
+    `GitHub lookup, consent and restart in %s (settings=${settings})`,
+    async (language) => {
+      const ru = language === "ru";
+      let installed = false;
+      vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+        if (cmd === "installed_app_update" && installed) return version;
+        if (cmd === "check_app_update") {
+          if (!args) throw "deb-index-unavailable";
+          expect(args).toEqual({ github: true });
+          return aptOffer;
+        }
+        if (cmd === "install_app_update") installed = true;
+        return null;
+      });
+      render(updateSurfaces(language, settings));
+      await click(ru ? "Проверить на GitHub" : "Check GitHub");
+      await screen.findByText(
+        ru
+          ? "На GitHub доступна Ummka 1.2.3"
+          : "Ummka 1.2.3 is available on GitHub",
+      );
+      expect(calls("check_app_update")).toHaveLength(2);
+      expect(calls("install_app_update")).toHaveLength(0);
+      await click(ru ? "Обновить с GitHub" : "Update from GitHub");
+      await screen.findByText(ru ? "Перезапустить" : "Restart");
+      expect(calls("install_app_update").map(([, args]) => args)).toEqual([
+        { version, deb: apt, github: true, progress: expect.anything() },
+      ]);
+      expect(calls("download_app_update")).toHaveLength(0);
+    },
+  );
+
+  test.each(["deb-archive-offline", "deb-index-unavailable"])(
+    `interrupted GitHub transfer after %s checks APT again (settings=${settings})`,
+    async (error) => {
+      vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+        if (cmd === "check_app_update") return aptOffer;
+        if (cmd === "install_app_update")
+          throw (args as { github?: boolean }).github ? "deb-network" : error;
+        return null;
+      });
+      render(updateSurfaces("en", settings));
+      await click("Update");
+      if (error === "deb-index-unavailable") await click("Check GitHub");
+      await click("Update from GitHub");
+      expect(calls("install_app_update").map(([, args]) => args)).toEqual([
+        { version, deb: apt, progress: expect.anything() },
+        { version, deb: apt, github: true, progress: expect.anything() },
+      ]);
+      await click("Retry");
+      await screen.findByText("Update");
+      expect(calls("check_app_update")).toHaveLength(
+        error === "deb-index-unavailable" ? 3 : 2,
+      );
+      expect(calls("check_app_update").at(-1)?.[1]).toBeUndefined();
+      expect(calls("install_app_update")).toHaveLength(2);
+      expect(screen.queryByText(/GitHub|Restart/)).toBeNull();
+    },
+  );
+}
+
+test("a hidden card stays hidden until the GitHub installation starts", async () => {
+  let finish = () => {};
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "check_app_update") {
+      if (!args) throw "deb-index-unavailable";
+      return aptOffer;
+    }
+    if (cmd === "install_app_update")
+      return new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    return null;
+  });
+  const view = render(updateSurfaces("en", false));
+  await screen.findByText("Check GitHub");
+  await click("Hide until the next check");
+  view.rerender(updateSurfaces("en", true));
+  await click("Check GitHub");
+  await screen.findByText("Update from GitHub");
+  view.rerender(updateSurfaces("en", false));
+  expect(screen.queryByText(/GitHub/)).toBeNull();
+  view.rerender(updateSurfaces("en", true));
+  await click("Update from GitHub");
+  view.rerender(updateSurfaces("en", false));
+  expect(
+    screen
+      .getByRole("button", { name: "Update" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  await act(async () => finish());
+});
+
+test.each(["deb-changed", "deb-cancelled", "deb-invalid"])(
+  "GitHub installation ends on %s and never repeats automatically",
+  async (reason) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update")
+        throw calls(cmd).length === 1 ? "deb-archive-offline" : reason;
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await click("Обновить с GitHub");
+    if (reason !== "deb-changed")
+      await click(
+        reason === "deb-cancelled" ? "Повторить" : "Проверить сейчас",
+      );
+    await screen.findByText("Обновить");
+    expect(calls("install_app_update")).toHaveLength(2);
+    expect(calls("check_app_update")).toHaveLength(2);
+    expect(screen.queryByText(/GitHub/)).toBeNull();
+  },
+);
+
+test("a daily APT check retires GitHub but cannot interrupt a manual lookup", async () => {
+  let finish = () => {};
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== "check_app_update") return null;
+    if (args)
+      return new Promise((resolve) => {
+        finish = () => resolve(aptOffer);
+      });
+    if (calls(cmd).length === 1) throw "deb-index-unavailable";
+    return aptOffer;
+  });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    mount();
+    await screen.findByText("Проверить на GitHub");
+    clock.mockReturnValue(now + 86399000);
+    await click("Проверить на GitHub");
+    await screen.findByText(/Проверяем обновления на GitHub/);
+    clock.mockReturnValue(now + 86401000);
+    await act(async () => {
+      fireEvent(document, new Event("visibilitychange"));
+      finish();
+    });
+    await screen.findByText("Обновить с GitHub");
+    expect(calls("check_app_update")).toHaveLength(2);
+    clock.mockReturnValue(now + 2 * 86400000);
+    await act(async () => {
+      fireEvent(document, new Event("visibilitychange"));
+    });
+    await screen.findByText("Обновить");
+    expect(calls("check_app_update")).toHaveLength(3);
+    expect(calls("check_app_update")[2]?.[1]).toBeUndefined();
+    expect(calls("install_app_update")).toHaveLength(0);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("if APT recovers during GitHub lookup, the user confirms a new APT offer", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== "check_app_update") return null;
+    if (calls(cmd).length === 1) throw "deb-index-unavailable";
+    if (args) throw "deb-changed";
+    return aptOffer;
+  });
+  mount();
+  await click("Проверить на GitHub");
+  await screen.findByText("Доступна Ummka 1.2.3 · APT");
+  expect(calls("check_app_update").map(([, args]) => args)).toEqual([
+    undefined,
+    { github: true },
+    undefined,
+  ]);
+  expect(calls("install_app_update")).toHaveLength(0);
+  expect(screen.queryByText(/GitHub/)).toBeNull();
+});

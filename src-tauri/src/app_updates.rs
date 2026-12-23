@@ -100,6 +100,7 @@ fn update_client(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 
 #[tauri::command]
 pub async fn check_app_update<R: Runtime>(
+    github: Option<bool>,
     app: AppHandle<R>,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<Offer>, String> {
@@ -118,8 +119,12 @@ pub async fn check_app_update<R: Runtime>(
             &mut slot,
             app.package_info().version.clone(),
             builder,
+            github.unwrap_or_default(),
         )
         .await;
+    }
+    if github == Some(true) {
+        return Err("deb-changed".into());
     }
     let update = builder
         .configure_client(update_client)

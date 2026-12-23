@@ -83,6 +83,7 @@ impl Session {
         &mut self,
         action: &Action,
         version: &str,
+        github: bool,
         progress: Channel<&'static str>,
     ) -> Result<(), &'static str> {
         let available = self.validate(action, version)?;
@@ -91,6 +92,7 @@ impl Session {
                 version: version.into(),
                 id: available.id.clone(),
             },
+            github,
             |stage| {
                 let _ = progress.send(match stage {
                     Stage::Checking => "checking",
@@ -100,7 +102,7 @@ impl Session {
                 });
             },
         );
-        if matches!(result, Ok(()) | Err("deb-held" | CONFIRM_INSTALL)) {
+        if github || matches!(result, Ok(()) | Err("deb-held" | CONFIRM_INSTALL)) {
             self.current = None;
         }
         result
@@ -153,11 +155,12 @@ pub(in crate::app_updates) async fn check(
     slot: &mut Option<Candidate>,
     running: Version,
     builder: UpdaterBuilder,
+    github: bool,
 ) -> Result<Option<Offer>, String> {
     let previous = slot.take();
     let source = pending
-        .with_deb(|s| {
-            let result = s.client.check();
+        .with_deb(move |s| {
+            let result = s.client.check(github);
             if result.is_err() {
                 s.current = None;
             }
@@ -355,7 +358,7 @@ mod tests {
         let next = session.issue(package("2"), false, true);
         assert_ne!(action, next);
         assert_eq!(
-            session.install(&action, "1.2.3", Channel::new(|_| panic!())),
+            session.install(&action, "1.2.3", false, Channel::new(|_| panic!())),
             Err(CHANGED)
         );
         let github = session.issue(package("2"), true, true);

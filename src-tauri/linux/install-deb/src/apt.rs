@@ -208,8 +208,17 @@ fn desktop_replaced(info: &str, running: &Version) -> bool {
 #[derive(Default)]
 pub struct Client {
     pending: Option<Pending>,
+    fallback: Option<Fallback>,
+    // A later outage must not turn a rejected package into a GitHub offer.
+    trust_error: Option<&'static str>,
     // Keep the first digest even when a failed check invalidates the button.
     pinned: BTreeMap<String, String>,
+}
+
+// Scoped to one failed APT request. The desktop GitHub installer is separate.
+enum Fallback {
+    Lookup(String),
+    Download,
 }
 
 enum Pending {
@@ -244,17 +253,35 @@ fn next_id() -> String {
 impl Client {
     /// Called only for DEB builds with APT support enabled. The ordinary
     /// updater continues to handle AppImage and builds without that opt-in.
-    pub fn check(&mut self) -> Result<Check, &'static str> {
-        self.check_with(FILES, || check(&mut Command::new(HELPER)))
+    pub fn check(&mut self, github: bool) -> Result<Check, &'static str> {
+        self.query_with(github, FILES, || check(&mut Command::new(HELPER), github))
     }
 
+    #[cfg(test)]
     fn check_with(
         &mut self,
         files: [&str; 3],
         query: impl FnOnce() -> Result<Option<Offer>, &'static str>,
     ) -> Result<Check, &'static str> {
+        self.query_with(false, files, query)
+    }
+
+    fn query_with(
+        &mut self,
+        github: bool,
+        files: [&str; 3],
+        query: impl FnOnce() -> Result<Option<Offer>, &'static str>,
+    ) -> Result<Check, &'static str> {
         let previous = self.pending.take();
         let before = Setup::read(files);
+        let fallback = self.fallback.take();
+        if github
+            && !matches!(&fallback, Some(Fallback::Lookup(expected)) if before.stamp().as_ref() == Some(expected))
+        {
+            return Err("deb-changed");
+        }
+        // Never reuse an action across a source change, even for the same digest.
+        let previous = previous.filter(|_| fallback.is_none());
         if before.disconnected() {
             // The manifest request can fail offline. Keep the downloaded
             // archive actionable unless a check observed a source change.
@@ -270,12 +297,22 @@ impl Client {
             return Err("deb-changed");
         }
         let stamp = before.stamp();
+        if !github && result == Err("deb-index-unavailable") {
+            if let Some(reason) = self.trust_error {
+                return Err(reason);
+            }
+            self.fallback = Some(Fallback::Lookup(stamp.ok_or("deb-changed")?));
+            return Err("deb-index-unavailable");
+        }
         if result == Err("deb-network")
             && let Some(Pending::Apt { stamp: old, .. }) = &previous
             && stamp.as_ref() == Some(old)
         {
             self.pending = previous;
             return Err("deb-network");
+        }
+        if let Err(reason @ (super::INVALID_SIGNATURE | INVALID_PACKAGE)) = result {
+            self.trust_error = Some(reason);
         }
         let result = result?;
         let stamp = stamp.ok_or("deb-changed")?;
@@ -288,8 +325,10 @@ impl Client {
             .entry(version.clone())
             .or_insert_with(|| package.sha256.clone());
         if *digest != package.sha256 {
+            self.trust_error = Some(INVALID_PACKAGE);
             return Err(INVALID_PACKAGE);
         }
+        self.trust_error = None;
         // Preserve the button across identical automatic checks. A different
         // setup must require a new action even for the same package.
         let id = match previous {
@@ -300,6 +339,9 @@ impl Client {
             }) if old == package && setup == stamp => id,
             _ => next_id(),
         };
+        if github {
+            self.fallback = Some(Fallback::Download);
+        }
         self.pending = Some(Pending::Apt {
             package,
             stamp,
@@ -352,15 +394,17 @@ impl Client {
     pub fn install(
         &mut self,
         action: &Available,
+        github: bool,
         progress: impl FnMut(Stage),
     ) -> Result<(), &'static str> {
-        self.install_with(action, FILES, installed_status, |package, stamp| {
+        self.apply_with(github, action, FILES, installed_status, |package, stamp| {
             let mut command = Command::new("/usr/bin/pkexec");
             command.args(["--disable-internal-agent", HELPER, "--apt"]);
-            run(command, package, stamp, progress)
+            run(command, package, stamp, github, progress)
         })
     }
 
+    #[cfg(test)]
     fn install_with(
         &mut self,
         action: &Available,
@@ -368,23 +412,39 @@ impl Client {
         current: impl FnOnce() -> Result<String, Failure>,
         apply: impl FnOnce(&Offer, &str) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        let Some(Pending::Apt { package, stamp, id }) = &self.pending else {
+        self.apply_with(false, action, files, current, apply)
+    }
+
+    fn apply_with(
+        &mut self,
+        github: bool,
+        action: &Available,
+        files: [&str; 3],
+        current: impl FnOnce() -> Result<String, Failure>,
+        apply: impl FnOnce(&Offer, &str) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let pending = self.pending.take();
+        let Some(Pending::Apt { package, stamp, id }) = &pending else {
+            self.pending = pending;
             return Err("deb-changed");
         };
-        if action.version != package.version || action.id != *id {
+        if action.version != package.version
+            || action.id != *id
+            || github != matches!(self.fallback, Some(Fallback::Download))
+        {
+            self.pending = pending;
             return Err("deb-changed");
         }
         // A system upgrade can finish after the card appeared. The helper
         // checks again after authorization for changes during the prompt.
+        self.fallback = None;
         let current = current();
         if Setup::read(files).stamp().as_ref() != Some(stamp) {
-            self.pending = None;
             return Err("deb-changed");
         }
         let current = current.map_err(|reason| message(reason as i32))?;
         let version = configured_version(&current).map_err(|reason| message(reason as i32))?;
         if version >= Version::parse(&package.version).map_err(|_| INVALID_PACKAGE)? {
-            self.pending = None;
             return Ok(());
         }
         // A hold consumes the action whether detected here or by the helper.
@@ -394,22 +454,34 @@ impl Client {
         if !matches!(result, Ok(()) | Err(CONFIRM_INSTALL))
             && Setup::read(files).stamp().as_ref() != Some(stamp)
         {
-            self.pending = None;
             return Err("deb-changed");
         }
-        if !matches!(
-            result,
-            Err("deb-cancelled" | "deb-busy" | "deb-authorization" | "deb-network" | "deb-space")
-        ) {
-            self.pending = None;
+        if let Err(reason @ (super::INVALID_SIGNATURE | INVALID_PACKAGE)) = result {
+            self.trust_error = Some(reason);
+        }
+        if !github {
+            match result {
+                Err("deb-archive-offline") => {
+                    self.fallback = Some(Fallback::Download);
+                    self.pending = pending;
+                }
+                Err("deb-index-unavailable") => {
+                    self.fallback = Some(Fallback::Lookup(stamp.clone()))
+                }
+                Err(
+                    "deb-network" | "deb-cancelled" | "deb-busy" | "deb-authorization"
+                    | "deb-space",
+                ) => self.pending = pending,
+                _ => {}
+            }
         }
         result
     }
 }
 
-fn check(command: &mut Command) -> Result<Option<Offer>, &'static str> {
+fn check(command: &mut Command, github: bool) -> Result<Option<Offer>, &'static str> {
     let output = command
-        .arg("--check")
+        .arg(if github { "--check-github" } else { "--check" })
         .stdin(Stdio::null())
         .output()
         .map_err(|_| "deb-unconfigured")?;
@@ -438,6 +510,7 @@ fn run(
     mut command: Command,
     offer: &Offer,
     stamp: &str,
+    github: bool,
     mut progress: impl FnMut(Stage),
 ) -> Result<(), &'static str> {
     let mut child = command
@@ -447,13 +520,16 @@ fn run(
         .map_err(|_| "deb-authorization")?;
     let sent = writeln!(
         child.stdin.take().expect("piped stdin"),
-        "{} {} {stamp}",
+        "{}{} {} {stamp}",
+        if github { "github " } else { "" },
         offer.version,
         offer.sha256
     );
+    let mut archive_unavailable = false;
     let mut applied = false;
     for line in BufReader::new(child.stdout.take().expect("piped stdout")).lines() {
         match line.as_deref() {
+            Ok("archive-unavailable") if !github => archive_unavailable = true,
             Ok("checking") => progress(Stage::Checking),
             Ok("downloading") => progress(Stage::Downloading),
             Ok("installing") => progress(Stage::Installing),
@@ -469,7 +545,10 @@ fn run(
     match child.wait() {
         Ok(result) if result.success() && sent.is_ok() => Ok(()),
         _ if applied => Err(CONFIRM_INSTALL),
-        Ok(result) => Err(message(result.code().unwrap_or_default())),
+        Ok(result) => match message(result.code().unwrap_or_default()) {
+            "deb-network" | "deb-missing" if archive_unavailable => Err("deb-archive-offline"),
+            reason => Err(reason),
+        },
         Err(_) => Err("deb-unknown"),
     }
 }
@@ -743,7 +822,7 @@ mod tests {
                     }
                     let mut command = Command::new("/bin/sh");
                     command.args(["-c", "read -r request; echo verifying; exit 80"]);
-                    run(command, offer, stamp, |stage| {
+                    run(command, offer, stamp, false, |stage| {
                         assert_eq!(stage, Stage::Verifying)
                     })
                 });
@@ -952,6 +1031,7 @@ mod tests {
                     ])
                     .env("response", response)
                     .env("code", code.to_string()),
+                false,
             )
         };
         let line = format!("1.0.10 {}", offer().sha256);
@@ -986,6 +1066,146 @@ mod tests {
     }
 
     #[test]
+    fn only_a_recorded_archive_failure_allows_one_explicit_retry() {
+        for (code, error) in [(70, "deb-network"), (72, "deb-missing"), (78, "deb-held")] {
+            for marked in [false, true] {
+                with_setup(|files| {
+                    let mut client = Client::default();
+                    let action = select(&mut client, files);
+                    assert_eq!(
+                        client.apply_with(true, &action, files, previous, |_, _| panic!()),
+                        Err("deb-changed")
+                    );
+                    let result = client.install_with(&action, files, previous, |package, stamp| {
+                        let mut command = Command::new("/bin/sh");
+                        let marker = if marked {
+                            "echo archive-unavailable;"
+                        } else {
+                            ""
+                        };
+                        command.args(["-c", &format!("read -r request; {marker} exit {code}")]);
+                        run(command, package, stamp, false, |_| panic!())
+                    });
+                    if marked && code != 78 {
+                        assert_eq!(result, Err("deb-archive-offline"));
+                        assert_eq!(
+                            client.install_with(&action, files, previous, |_, _| panic!()),
+                            Err("deb-changed")
+                        );
+                        assert_eq!(client.apply_with(true,&action,files,previous,|package,stamp|{
+                            assert_eq!(package,&offer());
+                            let mut command=Command::new("/bin/sh");
+                            command.env("expected",format!("github {} {} {stamp}", package.version,package.sha256))
+                                .args(["-c", r#"read -r record; test "$record" = "$expected" || exit 1; exit 126"#]);
+                            run(command,package,stamp,true,|_|panic!())
+                        }), Err("deb-cancelled"));
+                    } else {
+                        assert_eq!(result, Err(error));
+                    }
+                    assert_eq!(
+                        client.apply_with(true, &action, files, previous, |_, _| panic!()),
+                        Err("deb-changed")
+                    );
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_transport_failure_cannot_override_a_signature_error() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let action = select(&mut client, files);
+            let offline = || Err("deb-index-unavailable");
+            assert_eq!(
+                client.install_with(&action, files, previous, |_, _| Err(INVALID_SIGNATURE)),
+                Err(INVALID_SIGNATURE)
+            );
+            assert_eq!(
+                client.check_with(files, || Err("deb-held")),
+                Err("deb-held")
+            );
+            assert_eq!(client.check_with(files, offline), Err(INVALID_SIGNATURE));
+            assert_eq!(
+                client.query_with(true, files, || panic!()),
+                Err("deb-changed")
+            );
+            select(&mut client, files);
+            assert_eq!(
+                client.check_with(files, offline),
+                Err("deb-index-unavailable")
+            );
+        });
+    }
+
+    #[test]
+    fn github_lookup_requires_an_unchanged_offline_setup_and_the_same_digest() {
+        with_setup(|files| {
+            let mut client = Client::default();
+            let original = select(&mut client, files);
+            let offline = || Err("deb-index-unavailable");
+            let lookup = || Ok(Some(offer()));
+            assert_eq!(
+                client.query_with(true, files, || panic!()),
+                Err("deb-changed")
+            );
+            assert_eq!(
+                client.check_with(files, offline),
+                Err("deb-index-unavailable")
+            );
+            std::fs::write(files[0], "new").unwrap();
+            assert_eq!(
+                client.query_with(true, files, || panic!()),
+                Err("deb-changed")
+            );
+            assert_eq!(
+                client.check_with(files, offline),
+                Err("deb-index-unavailable")
+            );
+            assert_eq!(
+                client.query_with(true, files, || Ok(Some(Offer {
+                    sha256: "b".repeat(64),
+                    ..offer()
+                }))),
+                Err(INVALID_PACKAGE)
+            );
+            assert_eq!(
+                client.query_with(true, files, || panic!()),
+                Err("deb-changed")
+            );
+            assert_eq!(client.check_with(files, offline), Err(INVALID_PACKAGE));
+            assert_eq!(
+                client.query_with(true, files, || panic!()),
+                Err("deb-changed")
+            );
+            let normal = select(&mut client, files);
+            assert_eq!(
+                client.install_with(&normal, files, previous, |_, _| Err(
+                    "deb-index-unavailable"
+                )),
+                Err("deb-index-unavailable")
+            );
+            let Check::Apt(Some(one_shot)) = client.query_with(true, files, lookup).unwrap() else {
+                panic!()
+            };
+            assert_ne!(one_shot, original);
+            assert_eq!(
+                client.install_with(&one_shot, files, previous, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            let fresh = select(&mut client, files);
+            assert_ne!(one_shot, fresh);
+            assert_eq!(
+                client.apply_with(true, &one_shot, files, previous, |_, _| panic!()),
+                Err("deb-changed")
+            );
+            client
+                .install_with(&fresh, files, previous, |_, _| Ok(()))
+                .unwrap();
+        });
+    }
+
+    #[test]
     fn progress_and_failures_are_distinct_from_the_authorization_prompt() {
         let offer = Offer::parse(&format!("1.0.10 {}", "a".repeat(64))).unwrap();
         let mut stages = Vec::new();
@@ -996,7 +1216,7 @@ mod tests {
             test "$v" = 1.0.10 && test "$sha" = "$expected_hash" && test "$stamp" = expected || exit 1
             printf '%s\n' checking downloading installing verifying"#,
         ]);
-        run(command, &offer, "expected", |s| stages.push(s)).unwrap();
+        run(command, &offer, "expected", false, |s| stages.push(s)).unwrap();
         use Stage::*;
         assert_eq!(stages, [Checking, Downloading, Installing, Verifying]);
         for (code, expected) in [
@@ -1011,7 +1231,7 @@ mod tests {
             let mut command = Command::new("/bin/sh");
             command.args(["-c", &format!("exit {code}")]);
             assert_eq!(
-                run(command, &offer, "expected", |_| panic!()),
+                run(command, &offer, "expected", false, |_| panic!()),
                 Err(expected)
             );
         }
