@@ -534,7 +534,7 @@ fn apt_reason(line: &str) -> Failure {
         let detail = fetch.split_once(' ').map_or("", |(_, s)| s.trim_start());
         if detail.starts_with("404 ") {
             Failure::Missing
-        } else if ["429 ", "500 ", "502 ", "503 ", "504 "]
+        } else if ["408 ", "429 ", "500 ", "502 ", "503 ", "504 "]
             .iter()
             .any(|s| detail.starts_with(s))
             || [

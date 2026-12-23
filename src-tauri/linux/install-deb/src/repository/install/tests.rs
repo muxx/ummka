@@ -75,6 +75,7 @@ fn distinguishes_dependency_and_package_downloads() {
     let uri = "https://repo.example/ummka.deb";
     for (status, reason) in [
         ("404 Not Found", Failure::Missing),
+        ("408 Request Timeout", Failure::Network),
         ("429 Too Many Requests", Failure::Network),
         ("503 Unavailable", Failure::Network),
     ] {
@@ -366,7 +367,7 @@ fn inside_offline_container() {
         "pending" | "late-pending" => Err(Failure::Interrupted),
         "wrong-key" | "unsigned-index" => Err(Failure::InvalidSignature),
         "index-unavailable" => Err(Failure::IndexUnavailable),
-        "archive-rate-limited" => Err(Failure::Network),
+        "archive-unavailable" => Err(Failure::Network),
         "repinned" | "foreign" | "other-cache" => Err(Failure::Conflict),
         "replaced" | "mismatch" => Err(Failure::InvalidPackage),
         "busy" | "archive-busy" => Err(Failure::Busy),
@@ -388,6 +389,10 @@ fn inside_offline_container() {
 #[test]
 fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
     for (lines, expected) in [
+        (
+            "E: Failed to fetch index  408 Request Timeout",
+            Failure::IndexUnavailable,
+        ),
         (
             "E: Failed to fetch index  429 Too Many Requests",
             Failure::IndexUnavailable,

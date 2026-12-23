@@ -30,13 +30,12 @@ perl -Mstrict -MIO::Socket::INET -e '
             close $client;
             next;
         }
-        if (-e "/tmp/index-503" && $name eq "apt/dists/ummka-stable/InRelease") {
-            print $client "HTTP/1.0 503 Service Unavailable\r\n\r\n";
-            next;
-        }
-        if ((-e "/tmp/index-429" && $name eq "apt/dists/ummka-stable/InRelease") ||
-            (-e "/tmp/archive-429" && $name =~ m{^apt/pool/.*[.]deb$})) {
-            print $client "HTTP/1.0 429 Too Many Requests\r\n\r\n";
+        my $kind = $name eq "apt/dists/ummka-stable/InRelease" ? "index" :
+            $name =~ m{^apt/pool/.*[.]deb$} ? "archive" : "";
+        if ($kind && -e "/tmp/$kind-error") {
+            my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
+                         -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
+            print $client "HTTP/1.0 $error\r\n\r\n";
             next;
         }
         # Apply the hold after the initial dpkg query and before the reply.
@@ -511,17 +510,14 @@ test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 touch /tmp/index-unavailable
 check network
 rm /tmp/index-unavailable
-touch /tmp/index-503
-check network
-UMMKA_APT_PROBE=index-unavailable probe
-rm /tmp/index-503
-touch /tmp/index-429
-check network
-UMMKA_APT_PROBE=index-unavailable probe
-rm /tmp/index-429
-touch /tmp/archive-429
-UMMKA_APT_PROBE=archive-rate-limited probe
-rm /tmp/archive-429
+for code in 408 429 503; do
+    touch "/tmp/http-$code" /tmp/index-error
+    check network
+    UMMKA_APT_PROBE=index-unavailable probe
+    mv /tmp/index-error /tmp/archive-error
+    UMMKA_APT_PROBE=archive-unavailable probe
+    rm /tmp/archive-error "/tmp/http-$code"
+done
 head -c 128 "/fixtures/second/$release" > "$release"
 check key
 UMMKA_APT_PROBE=unsigned-index probe
