@@ -533,7 +533,7 @@ export function UpdateNotice({
     >
       <div
         className="update-card-body"
-        data-action={Boolean(notice?.action) || undefined}
+        data-action={Boolean(notice?.action || notice?.guide) || undefined}
       >
         {measuring && <p aria-hidden="true">{notice?.text}</p>}
         <p role="status" hidden={measuring}>

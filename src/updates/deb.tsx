@@ -63,7 +63,6 @@ export function InstallationGuide({
         : "Update instructions";
   return (
     <>
-      <br />
       <a
         href={`#${id}`}
         aria-haspopup="dialog"

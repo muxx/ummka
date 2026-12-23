@@ -192,9 +192,7 @@
 .app-update-card[data-deb] .update-card-body {
   padding-bottom: var(--corner);
 }
-.app-update-card[data-deb]
-  .update-card-body:not(:has(button:not(.update-dismiss, [hidden])))
-  p {
+.app-update-card[data-deb] .update-card-body:not([data-action]) p {
   min-height: 0;
   padding-bottom: calc(var(--hit) / 2 - 9px);
 }
@@ -203,9 +201,12 @@
 }
 
 .update-guide {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
   color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  padding-block: calc(var(--hit, 32px) / 2 - 9px);
+  overflow-wrap: anywhere;
 }
 
 .update-help {
@@ -252,6 +253,9 @@
   cursor: pointer;
 }
 @media (any-pointer: coarse) {
+  .settings-updates .update-guide {
+    --hit: 46px;
+  }
   .update-help .secondary-action {
     min-height: 46px;
   }
