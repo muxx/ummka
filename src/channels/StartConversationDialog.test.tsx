@@ -929,12 +929,10 @@ test("a partial workspace profile cannot reactivate a saved deactivated peer", a
   const peer = peers[0];
   const account = {
     ...props.account,
-    readSavedProfiles: vi
-      .fn()
-      .mockResolvedValue({
-        profiles: { [peer.id]: { ...peer, deleteAt: 42 } },
-        usernames: {},
-      }),
+    readSavedProfiles: vi.fn().mockResolvedValue({
+      profiles: { [peer.id]: { ...peer, deleteAt: 42 } },
+      usernames: {},
+    }),
   };
   const visible = {
     profiles: { [peer.id]: { ...peer, deleteAt: null, updateAt: 55 } },
