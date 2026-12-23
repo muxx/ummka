@@ -23,6 +23,13 @@ perl -Mstrict -MIO::Socket::INET -e '
         my $error = -e "/tmp/http-408" ? "408 Request Timeout" :
                          -e "/tmp/http-429" ? "429 Too Many Requests" : "503 Service Unavailable";
         if ($req =~ m{^CONNECT 127[.]0[.]0[.]1:443 HTTP/}) {
+            if (-e "/tmp/drop-handshake") {
+                print $client "HTTP/1.1 200 Connection established\r\n\r\n";
+                # Read the first TLS record, then drop the connection.
+                read($client, my $header, 5) == 5 or die;
+                read($client, my $body, unpack("x3n", $header));
+                next;
+            }
             print $client "HTTP/1.1 $error\r\nConnection: close\r\n\r\n";
             next;
         }
@@ -522,7 +529,7 @@ for code in 408 429 503; do
     UMMKA_APT_PROBE=archive-unavailable probe
     rm /tmp/archive-error "/tmp/http-$code"
 done
-# Use the loopback server as a CONNECT proxy. Reject before TLS starts.
+# Use the loopback server as a CONNECT proxy. Reject CONNECT or disconnect during the handshake.
 source_file=/etc/apt/sources.list.d/ummka.sources
 mv "$source_file" /tmp/direct.sources
 cp apt/ummka.sources "$source_file"
@@ -533,7 +540,11 @@ for code in 408 429 503; do
     UMMKA_APT_PROBE=proxy-archive probe
     rm "/tmp/http-$code"
 done
-rm /etc/apt/apt.conf.d/99proxy
+echo 'Acquire::https::CaInfo "/fixtures/root.pem";' >> /etc/apt/apt.conf.d/99proxy
+touch /tmp/drop-handshake
+check network
+UMMKA_APT_PROBE=proxy-archive probe
+rm /tmp/drop-handshake /etc/apt/apt.conf.d/99proxy
 mv /tmp/direct.sources "$source_file"
 head -c 128 "/fixtures/second/$release" > "$release"
 check key

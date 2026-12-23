@@ -553,6 +553,8 @@ fn apt_reason(line: &str) -> Failure {
                 "Unable to connect",
                 "Connection timed out",
                 "Connection failed",
+                "Could not handshake: The TLS connection was non-properly terminated.",
+                "SSL connection failed: error:0A000126:SSL routines::unexpected eof while reading",
                 "Network is unreachable",
             ]
             .iter()

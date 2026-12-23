@@ -67,7 +67,7 @@ For both callers, an explicit signature failure (including truncated signed data
 
 During download, HTTP 408, 429 and 503 for the selected Ummka archive return `deb-network`. Retry uses the same checked offer. For a dependency URL, return `deb-dependencies` and check for a new offer instead.
 
-Repeat the temporary HTTP failures through a local CONNECT proxy configured with `Acquire::https::Proxy`. A 408, 429 or 503 in the proxy status line must have the same retry behavior as a direct response. A proxy authentication refusal or proxy 404 must not be interpreted as a temporary transfer failure or a missing Ummka package.
+Repeat the temporary HTTP failures through a local CONNECT proxy configured with `Acquire::https::Proxy`. A 408, 429 or 503 in the proxy status line must have the same retry behavior as a direct response. A proxy authentication refusal or proxy 404 must not be interpreted as a temporary transfer failure or a missing Ummka package. Close the tunnel after the first TLS record. Retry must recheck the index or repeat installation with the selected offer, depending on which transfer failed. Certificate verification failures must remain separate.
 
 After `deb-busy`, `deb_installer_busy` checks kernel locks without elevated privileges. Use the archive directory selected by APT and both dpkg locks (`lock-frontend` and `lock`) beside the configured `Dir::State::status` and under `/var/lib/dpkg`. A status symlink can refer to the same database while APT uses a different lock directory. If the paths or lock state cannot be verified, report that the user should try later. The probe never authorizes or installs a package.
 

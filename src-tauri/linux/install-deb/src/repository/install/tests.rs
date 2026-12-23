@@ -75,7 +75,19 @@ fn distinguishes_dependency_and_package_downloads() {
     let uri = "https://repo.example/ummka.deb";
     for (status, reason) in [
         ("404 Not Found", Failure::Missing),
+        (
+            "Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
+            Failure::Network,
+        ),
+        (
+            "Certificate verification failed: The certificate is NOT trusted. Could not handshake: Error in the certificate verification.",
+            Failure::Apt,
+        ),
         ("408 Request Timeout", Failure::Network),
+        (
+            "SSL connection failed: error:0A000086:SSL routines::certificate verify failed",
+            Failure::Apt,
+        ),
         (
             "Invalid response from proxy: HTTP/1.1 408 Request Timeout",
             Failure::Network,
@@ -426,6 +438,14 @@ fn inside_offline_container() {
 #[test]
 fn refresh_preserves_signature_failures_even_after_other_diagnostics() {
     for (lines, expected) in [
+        (
+            "E: Failed to fetch index  Could not handshake: The TLS connection was non-properly terminated. [IP: 127.0.0.1 443]",
+            Failure::IndexUnavailable,
+        ),
+        (
+            "E: Failed to fetch index  Certificate verification failed: The certificate is NOT trusted. Could not handshake: Error in the certificate verification.",
+            Failure::Apt,
+        ),
         (
             "E: Failed to fetch index  408 Request Timeout",
             Failure::IndexUnavailable,
