@@ -2126,6 +2126,14 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
+const disjointTails = [
+  "older",
+  "pending",
+  "newer",
+  "restrictedDown",
+  "restrictedUp",
+] as const;
+
 async function openLinkedReply(
   options: {
     more?: "up" | "down";
@@ -2135,7 +2143,7 @@ async function openLinkedReply(
     shortAppend?: boolean;
     largePage?: boolean;
     savedContext?: true | "partial";
-    staleTail?: "older" | "pending" | "newer" | "restricted";
+    staleTail?: (typeof disjointTails)[number];
     denyLinkedReply?: boolean;
   } = {},
 ) {
@@ -2224,16 +2232,18 @@ async function openLinkedReply(
         up: { kind: "remote", cursor: later },
         down: { kind: "end" },
       };
-    if (stale === "pending" || stale === "restricted")
+    if (stale && stale !== "older")
       return {
         kind: "ready",
         root: post,
         replies: [],
-        up: { kind: "end" },
+        up: stale === "restrictedUp" ? { kind: "restricted" } : { kind: "end" },
         down:
           stale === "pending"
             ? { kind: "pendingTail", cursor: null }
-            : { kind: "restricted" },
+            : stale === "restrictedDown"
+              ? { kind: "restricted" }
+              : { kind: "end" },
       };
     return {
       kind: "ready",
@@ -2632,7 +2642,6 @@ test.each([
   },
 );
 
-const disjointTails = ["older", "pending", "newer", "restricted"] as const;
 test.each(disjointTails)(
   "a refusal while checking a disjoint tail removes the linked reply (%s)",
   async (staleTail) => {

@@ -582,16 +582,19 @@ export function threadHistoryAccount(
             postId: cursor.id,
           });
           signal?.throwIfAborted();
-          if (linked.kind === "missing")
+          if (linked.kind === "missing") {
+            // A restricted backward scan can return no rows with a newer
+            // edge of "end". Only a complete empty window proves no replies.
+            const last = snapshot.replies.at(-1);
+            const endedBeforeLink =
+              snapshot.down.kind === "end" &&
+              (last
+                ? compareReplies(last, cursor) < 0
+                : snapshot.up.kind === "end");
             return {
               ...signed,
               signedReplyIds,
-              // A newer page can win the race with this empty response.
-              // Verify from the linked reply without crossing the gap.
-              ...((snapshot.down.kind !== "end" ||
-                snapshot.replies.some(
-                  (row) => compareReplies(row, cursor) > 0,
-                )) && {
+              ...(!endedBeforeLink && {
                 pendingLinkedTail: {
                   status: "ready",
                   pendingTail: true,
@@ -601,6 +604,7 @@ export function threadHistoryAccount(
               recheckAccess,
               root: { ...signed.root, storedBody: snapshot.root },
             };
+          }
           snapshot = linked;
         }
         // A newer page can remove the member used to locate this interval.
