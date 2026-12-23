@@ -383,6 +383,20 @@ export function threadHistoryAccount(
           return { kind: "unavailable" as const, reason: "reply" as const };
         snapshot = await read(position);
         signal.throwIfAborted();
+        // Another observation may have superseded a page. A remote
+        // continuation still at the requested cursor has not advanced.
+        if (!start && snapshot.kind === "ready") {
+          for (const [index, edge] of [snapshot.up, snapshot.down].entries()) {
+            const page = pages[index];
+            if (
+              edge.kind === "remote" &&
+              edge.cursor.id === target.id &&
+              page.kind === "page" &&
+              page.replies.length
+            )
+              return { kind: "missing" as const };
+          }
+        }
       }
       if (snapshot.kind !== "ready") return snapshot;
       const prepared = await prepareThreadWindow(

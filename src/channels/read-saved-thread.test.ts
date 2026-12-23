@@ -1903,7 +1903,7 @@ test.each([
   },
 );
 
-test.each(["ready", "denied", "cancelled", "failed"])(
+test.each(["ready", "denied", "cancelled", "failed", "superseded"])(
   "a missing linked reply waits for both sides of the committed window (%s)",
   async (outcome) => {
     const attempt = new AbortController();
@@ -1949,7 +1949,17 @@ test.each(["ready", "denied", "cancelled", "failed"])(
               messageSource: undefined,
               deleteAt: 0,
             },
-            replies: [],
+            replies:
+              outcome === "superseded" && direction === "down"
+                ? [
+                    {
+                      ...source,
+                      rootId: root.id,
+                      messageSource: undefined,
+                      deleteAt: 0,
+                    },
+                  ]
+                : [],
             next: null,
           };
         },
