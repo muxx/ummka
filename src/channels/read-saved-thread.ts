@@ -387,6 +387,8 @@ export function threadHistoryAccount(
           });
       }
       const signed = page;
+      const emptyLinkedTail =
+        linkedCursor && !signed.next && !signed.replies.length;
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       const pagingPosition = query.cursor && {
@@ -457,7 +459,7 @@ export function threadHistoryAccount(
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
       function lookup(): ThreadWindowQuery["position"] | undefined {
-        if (!keepPlace || snapshot.kind !== "ready") return;
+        if (!keepPlace || emptyLinkedTail || snapshot.kind !== "ready") return;
         const place = currentPlace?.();
         if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
           return;
@@ -566,17 +568,15 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
-        // An empty page after a permalink confirms the end, not a join with
-        // an older saved interval. Check the target itself for access or a
-        // concurrent join before keeping the two intervals separate.
+        // An empty page after a permalink cannot join an older interval.
+        // Check for lost access or a concurrent join before keeping the gap.
         const cursor = query.cursor;
         if (
-          linkedCursor &&
+          emptyLinkedTail &&
           cursor &&
-          !signed.next &&
-          !signed.replies.length &&
           snapshot.kind === "ready" &&
-          snapshot.down.kind === "end" &&
+          (snapshot.down.kind === "end" ||
+            snapshot.down.kind === "pendingTail") &&
           snapshot.replies.every(
             (row) => row.id !== cursor.id && compareReplies(row, cursor) < 0,
           )
@@ -590,6 +590,14 @@ export function threadHistoryAccount(
             return {
               ...signed,
               signedReplyIds,
+              // Verify from the linked reply, never across the older gap.
+              ...(snapshot.down.kind === "pendingTail" && {
+                pendingLinkedTail: {
+                  status: "ready",
+                  pendingTail: true,
+                  cursor,
+                },
+              }),
               recheckAccess,
               root: { ...signed.root, storedBody: snapshot.root },
             };

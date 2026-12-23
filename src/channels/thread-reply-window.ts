@@ -59,6 +59,7 @@ type SavedRefusal = Extract<
 export type ThreadPage =
   | (NativeThreadPage & {
       stored?: StoredThreadSeed;
+      pendingLinkedTail?: RetainedEdge;
       signedReplyIds?: ReadonlySet<string>;
       continuation?: Cursor;
       recheckAccess?: () => Promise<ThreadPage>;
@@ -1106,7 +1107,7 @@ export function openThreadReplyWindow(
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
       const request =
-        kind === "initial" &&
+        (kind === "initial" || savedEdge?.pendingTail) &&
         direction === "down" &&
         focus &&
         !storedTarget &&
@@ -1173,8 +1174,10 @@ export function openThreadReplyWindow(
       }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
-      setLocalEdge(direction);
-      cursors[direction] = visible.page.next ?? undefined;
+      const { pendingLinkedTail } = visible.page;
+      setLocalEdge(direction, pendingLinkedTail);
+      cursors[direction] =
+        pendingLinkedTail?.cursor ?? visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
       const next: ReplyWindow = {
         ...state,
@@ -1188,13 +1191,15 @@ export function openThreadReplyWindow(
         isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
         root: observedRoot,
         replies,
-        [direction]: { status: visible.page.next ? "ready" : "end" },
+        [direction]: {
+          status: pendingLinkedTail || visible.page.next ? "ready" : "end",
+        },
         ...(visible.page.stored &&
           storedView(visible.page.stored, direction, observedRoot, replies)),
       };
       // A newer reply observation can outlive an empty page that was already
       // in flight. Check again with a request dispatched after that observation.
-      const tail = visible.page.stored?.down;
+      const tail = pendingLinkedTail ?? visible.page.stored?.down;
       if (
         direction === "down" &&
         savedEdge?.pendingTail &&
