@@ -485,7 +485,6 @@ function AccountTimezoneSelect({
   const listStatusId = useId();
   const listFailed = online && zones === null;
   const listLoading = online && zones === undefined && !!value;
-  const showListStatus = listFailed || listLoading;
   return (
     <>
       <WindowSelect
@@ -509,7 +508,7 @@ function AccountTimezoneSelect({
               : "The account time zone hasn’t loaded"
             : undefined
         }
-        describedBy={showListStatus ? listStatusId : offlineId}
+        describedBy={listFailed || listLoading ? listStatusId : offlineId}
         onChange={(selection) => {
           if (!value || !online || !selection) return;
           actions.run({
@@ -526,9 +525,7 @@ function AccountTimezoneSelect({
         }}
       />
       <div
-        className={
-          showListStatus ? "settings-result" : "workspace-announcement"
-        }
+        className={listFailed ? "settings-result" : "workspace-announcement"}
       >
         <span id={listStatusId} role="status" aria-live="polite">
           {listLoading &&

@@ -666,6 +666,7 @@ test("the time zone list retries separately, searches server choices and keeps a
     name: "Time zone Madrid",
   });
   const loading = await dialog.findByText("Loading time zones…");
+  expect(loading.closest(".workspace-announcement")).toBeTruthy();
   expect(picker.getAttribute("aria-disabled")).toBe("true");
   expect(picker.getAttribute("aria-describedby")).toBe(loading.id);
   catalog.resolve();
@@ -674,6 +675,7 @@ test("the time zone list retries separately, searches server choices and keeps a
   );
   expect(announcements).toContain(error);
   expect(error).toBe(loading);
+  expect(error.closest(".settings-result")).toBeTruthy();
   expect(error.getAttribute("aria-live")).toBe("polite");
   expect(picker.getAttribute("aria-describedby")).toBe(error.id);
   expect(picker.getAttribute("aria-disabled")).toBe("true");
