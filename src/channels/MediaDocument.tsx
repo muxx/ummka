@@ -212,6 +212,64 @@ function MarkdownDocument({
   );
 }
 
+// Keep a character at the reading edge, even when the lines above it rewrap.
+function keepReadingPosition(paper: HTMLElement | null) {
+  const body = paper?.parentElement;
+  if (!paper || !body) return;
+  let anchor: { range: Range; top: number } | undefined;
+  let atEnd = false;
+  let height = 0;
+  const remember = () => {
+    // The browser can clamp the scroll offset before reporting a resize.
+    if ((anchor || atEnd) && height !== paper.offsetHeight) return;
+    height = paper.offsetHeight;
+    anchor = undefined;
+    atEnd =
+      body.scrollTop > 0 &&
+      body.scrollHeight - body.clientHeight - body.scrollTop <= 1;
+    if (body.scrollTop <= 0 || atEnd) return;
+    const content = paper.querySelector(".published-post");
+    if (!content) return;
+    const top = body.getBoundingClientRect().top;
+    const range = document.caretRangeFromPoint?.(
+      content.getBoundingClientRect().left + 1,
+      top + 8,
+    );
+    if (
+      !range ||
+      !(range.startContainer instanceof Text) ||
+      !paper.contains(range.startContainer)
+    )
+      return;
+    if (range.startOffset < range.startContainer.length)
+      range.setEnd(range.startContainer, range.startOffset + 1);
+    anchor = { range, top: range.getBoundingClientRect().top - top };
+  };
+  const restore = () => {
+    height = paper.offsetHeight;
+    if (atEnd) body.scrollTop = body.scrollHeight;
+    else if (anchor && paper.contains(anchor.range.startContainer))
+      body.scrollTop +=
+        anchor.range.getBoundingClientRect().top -
+        body.getBoundingClientRect().top -
+        anchor.top;
+  };
+  const observer =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(restore)
+      : undefined;
+  if (observer) {
+    observer.observe(paper);
+    observer.observe(body);
+  } else window.addEventListener("resize", restore);
+  body.addEventListener("scroll", remember);
+  return () => {
+    body.removeEventListener("scroll", remember);
+    observer?.disconnect();
+    window.removeEventListener("resize", restore);
+  };
+}
+
 export function MediaDocument({
   name,
   read,
@@ -286,7 +344,10 @@ export function MediaDocument({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need a scroll target even when a document contains no links.
       tabIndex={0}
     >
-      <article className="media-paper">
+      <article
+        className="media-paper"
+        ref={!raw && format !== "csv" ? keepReadingPosition : undefined}
+      >
         {!result ? (
           <p role="status">
             {language === "ru" ? "Загружаем файл…" : "Loading file…"}

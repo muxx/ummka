@@ -14,7 +14,8 @@ import { withVisibleTestWindow } from "./visible-window.ts";
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
 const plainId = "l".repeat(26);
-const plainText = `# Build\n\n  **draft**\t<test> ${"x".repeat(256)}\n${"Check passed\n".repeat(120)}`;
+const checks = "Check passed for this build\n".repeat(60);
+const plainText = `# Build\n\n  **draft**\t<test> ${"x".repeat(256)}\n${checks}Reading position\n${checks}`;
 const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
@@ -258,8 +259,12 @@ async function checkSavedPhotoLayout() {
     host.remove();
   }
 }
-export async function checkAttachmentWidth() {
-  await withVisibleTestWindow(checkSavedPhotoLayout);
+export function checkAttachmentWidth() {
+  return withVisibleTestWindow(checkAttachmentLayout);
+}
+
+async function checkAttachmentLayout() {
+  await checkSavedPhotoLayout();
   const host = document.createElement("div");
   host.style.width = "320px";
   host.style.height = "260px";
@@ -374,6 +379,28 @@ export async function checkAttachmentWidth() {
       );
     const body = within(reader).getByRole("region", { name: "File contents" });
     const title = within(reader).getByRole("heading", { name: "Build.log" });
+    const line = document.createRange();
+    const offset = plainText.indexOf("Reading position");
+    line.setStart(text.firstChild as Text, offset);
+    line.setEnd(text.firstChild as Text, offset + 1);
+    const lineTop = () =>
+      line.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const reflow = async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    };
+    await reflow();
+    body.focus({ preventScroll: true });
+    body.scrollTop += lineTop() - 3;
+    await reflow();
+    for (const width of ["10ch", ""]) {
+      text.style.maxWidth = width;
+      await reflow();
+      if (Math.abs(lineTop() - 3) > 3 || document.activeElement !== body)
+        throw Error(
+          `Reflow to ${width || "full width"} moved the focused log line to ${lineTop()}px (scroll ${body.scrollTop}, focus ${document.activeElement === body})`,
+        );
+    }
     const top = title.getBoundingClientRect().top;
     body.scrollTop = body.scrollHeight;
     if (
