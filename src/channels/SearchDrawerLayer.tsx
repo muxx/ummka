@@ -203,8 +203,10 @@ export function SearchDrawerLayer({
       if (composer) observer.observe(composer);
       if (channelHead) observer.observe(channelHead);
       if (channelBody) observer.observe(channelBody);
+      base?.removeAttribute("data-behind-search");
       base = current;
       if (base) {
+        base.setAttribute("data-behind-search", "");
         observer.observe(base);
         if (surface === "thread")
           mounting.observe(base, { childList: true, subtree: true });
@@ -217,6 +219,7 @@ export function SearchDrawerLayer({
     panes.addEventListener("pointerdown", outside, true);
     panes.addEventListener("focusin", outside);
     return () => {
+      base?.removeAttribute("data-behind-search");
       mounting.disconnect();
       observer.disconnect();
       if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);

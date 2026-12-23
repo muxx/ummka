@@ -203,6 +203,16 @@ For signed writes that use `mutationFailure` to tell a confirmed refusal from an
 
 A successful Mattermost ID batch can omit a restricted profile. The native batch writer commits the returned profiles. When reconciling data for a mounted profile, check an omitted ID through the ordered exact-profile lookup. A confirmed refusal withdraws the profile data. A failed request leaves visibility unknown.
 
+A mention may show an unambiguous, accessible SQLite label while its first username lookup is pending. The label alone cannot open a card. The account reuses signed matches and eligible omissions for six hours on access or resume. An SQLite reread does not extend that window. Explicit access changes, refusals and profile events take precedence.
+
+Check mention recovery on a channel and a thread.
+
+- Hold the SQLite read on resume. A name learned only from an earlier local read stays passive until confirmed. At 320, 360 and 390 px, compare a multiword name on startup, after confirmation, offline and on resume. The label and surrounding text must wrap identically.
+- Disconnect and resume within six hours. A group omitted from the username batch should need no new lookup. Check again after six hours. Hold a new pane’s SQLite response while going offline and verify that the permitted name stays visible until an access change.
+- End a sentence with `@vera.`. Looking up Vera by ID cannot rule out a new owner of `vera.`. After a gap, hold the longer spelling’s lookup. The shorter profile must wait. Repeat with a new owner and with a newer refusal while the ID response is pending. Neither response should enable the shorter profile.
+- Replace the queue during an ID read and again after the card is ready. Test both `@vera` and `@vera.`. The details and actions must wait for checks started after the latest gap. Repeat with a failed read while offline and verify automatic recovery on resume. Revoke directory access and check that the open card loses its actions immediately.
+- Repeat before the event reader starts. The card can use its own signed omission if ownership and the gap are unchanged. The same pane can keep the punctuated label offline while the action is unavailable. Other views cannot inherit that local decision.
+
 To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contract`. It selects operations from the pinned Mattermost 10.10.1 sources, applies the verified history corrections, compares the generated files and tests requests against a local HTTP server. The native connection checks each request against `contracts/mattermost/operations.json`. The verified document is written to `artifacts/mattermost-v10.10.1.openapi.json`. When updating the contract, run `make generate-bindings` with rsync installed and review the generated changes. [History corrections](../scripts/contract/history-corrections.ts)
 
 When extending the TypeScript workspace server policy, either declare the stored field in the Rust policy or keep it in the live account overlay. Test the `store_workspace_policy` payload and `readWorkspaceSettings` after signed refreshes that enable and disable the setting.

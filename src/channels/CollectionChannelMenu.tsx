@@ -384,10 +384,14 @@ export function CollectionChannelMenu({
     const menu = popover.current;
     const anchor = titleLabel.current;
     if (!menu || !anchor) return;
-    return observeAnchoredMenu(menu, () => ({
-      element: anchor,
-      align: "left",
-    }));
+    return observeAnchoredMenu(
+      menu,
+      () => ({
+        element: anchor,
+        align: "left",
+      }),
+      { background: menu.closest(".channels-conversation") },
+    );
   }, [showDialog, menuOpen, compact]);
   useLayoutEffect(() => {
     if (!menuOpen) return;

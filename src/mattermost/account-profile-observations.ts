@@ -67,6 +67,7 @@ export type OwnProfileEditReceipt = ReturnType<typeof beginOwnProfileEdit>;
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
 const retainedProfiles = 384;
+const mentionCheckInterval = 6 * 60 * 60 * 1000;
 type Source = "saved" | "server" | "exact";
 export type ProfileVisibility = {
   grantedThrough: string;
@@ -181,10 +182,58 @@ export function createWarmAuthorProfiles() {
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
     verified?: boolean;
+    // A changed SQLite lookup can precede both the profile body and the
+    // transaction receipt. It cannot grant an action on its own.
+    savedOnly?: boolean;
+    check?: {
+      at: number;
+      order: number;
+      id: string | null;
+      ownership?: bigint;
+    };
   };
   const mentionOwners = new Map<string, Binding>();
   let observingMentions = false;
   let interrupted = false;
+  let lastGap = 0;
+  // Only a new network observation starts a window. An echo from
+  // SQLite can replay the same lookup every time the visible posts change.
+  function mentionCheck(
+    previous: Binding["check"],
+    order: number,
+    id: string | null,
+    ownership?: bigint,
+  ) {
+    return previous && previous.order >= order
+      ? previous
+      : { at: Date.now(), order, id, ownership };
+  }
+  function freshMention(name: string) {
+    const check = mentionOwners.get(name)?.check;
+    if (!check) return false;
+    const age = Date.now() - check.at;
+    return age >= 0 && age < mentionCheckInterval;
+  }
+  function markMentionGap() {
+    lastGap = ++observationOrder;
+    changed();
+  }
+  function acceptsOmission(
+    name: string,
+    omission: { order: number; ownership?: bigint } | undefined,
+  ) {
+    const binding = mentionOwners.get(name);
+    return Boolean(
+      binding &&
+        omission &&
+        omission.order >= binding.order &&
+        omission.ownership === (binding.claimFloor ?? 0n) &&
+        !binding.ambiguous &&
+        !binding.id &&
+        !binding.refused &&
+        (!binding.lookup?.id || binding.lookup.id === binding.retiredId),
+    );
+  }
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function isMentionVisible(name: string) {
     return [...visibleNames.values()].some((names) => names.has(name));
@@ -500,6 +549,7 @@ export function createWarmAuthorProfiles() {
         profile: undefined,
         id: undefined,
         invalidated: true,
+        check: undefined,
         omission: undefined,
         matchedId: undefined,
       });
@@ -662,6 +712,7 @@ export function createWarmAuthorProfiles() {
         lookup?: Binding["lookup"];
         order: number;
         verified: boolean;
+        savedOnly: boolean;
         omitted: boolean;
         retiredId?: string;
         blocksGroup: boolean;
@@ -684,25 +735,20 @@ export function createWarmAuthorProfiles() {
             binding.claimFloor === undefined;
           const profile = lookupOnly ? undefined : (binding.profile ?? null);
           const verified = !!profile && !!binding.verified;
+          const savedOnly = !verified && !!binding.savedOnly;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
           const withholdsAlias =
             !profile &&
             Boolean(binding.refused || binding.invalidated || blocksGroup);
           const ownershipRevision = binding.claimFloor ?? 0n;
-          const omitted = Boolean(
-            binding.omission &&
-              binding.omission.order >= binding.order &&
-              binding.omission.ownership === ownershipRevision &&
-              !blocksGroup &&
-              !binding.refused &&
-              (!binding.lookup?.id || binding.lookup.id === binding.retiredId),
-          );
+          const omitted = acceptsOmission(name, binding.omission);
           next.set(
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
               previous.verified === verified &&
+              previous.savedOnly === savedOnly &&
               previous.omitted === omitted &&
               previous.retiredId === binding.retiredId &&
               previous.blocksGroup === blocksGroup &&
@@ -714,6 +760,7 @@ export function createWarmAuthorProfiles() {
                   lookup: binding.lookup,
                   order: binding.order,
                   verified,
+                  savedOnly,
                   omitted,
                   retiredId: binding.retiredId,
                   blocksGroup,
@@ -730,13 +777,53 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
-    observesMentions: () => observingMentions && !closed,
+    freshMention,
+    acceptsOmission,
+    mentionGap: () => lastGap,
+    markMentionGap,
+    mentionConflicts(name: string, id: string) {
+      const owner = mentionOwners.get(name);
+      return Boolean(
+        owner?.refused ||
+          owner?.invalidated ||
+          owner?.ambiguous ||
+          (owner?.id && owner.id !== id) ||
+          (owner?.matchedId && owner.matchedId !== id),
+      );
+    },
+    currentMentionCheck(name: string, id: string | null) {
+      const owner = mentionOwners.get(name);
+      return (
+        (owner?.id ?? null) === id &&
+        owner?.check?.id === id &&
+        owner.check.order > lastGap &&
+        (id !== null || acceptsOmission(name, owner.check))
+      );
+    },
+    needsMentionConfirmation(name: string, id: string | null) {
+      return !this.currentMentionCheck(name, id) || !freshMention(name);
+    },
+    retireMention(name: string, id: string) {
+      const current = mentionOwners.get(name);
+      if (closed || (current?.id && current.id !== id)) return;
+      invalidateNames(new Set([name]));
+    },
+    observesMentions: () => (observingMentions || interrupted) && !closed,
     // A view can detach between connection loss and recovery. Each reader
     // and socket pair shares a single interruption across view lifetimes.
     mentionConnectionChanged(available: boolean) {
       const reconnect = interrupted && available;
       interrupted = !available;
-      if (reconnect) this.invalidateMentions();
+      if (!available) markMentionGap();
+      if (!reconnect || closed) return;
+      // Recheck expired visible names in the background. A transport gap
+      // alone is no evidence that a known owner lost access.
+      const due = new Set<string>();
+      for (const visible of visibleNames.values())
+        for (const name of visible) if (!freshMention(name)) due.add(name);
+      if (due.size)
+        for (const observer of profileObservers)
+          observer.mentionsInvalidated?.(due);
     },
     setMentionReader(active: boolean) {
       observingMentions = active;
@@ -805,23 +892,23 @@ export function createWarmAuthorProfiles() {
           if (!userId || name === username) names.add(name);
       invalidateNames(names);
     },
-    clearWarmMentionProfiles() {
-      let removed = false;
-      for (const [name, binding] of mentionOwners) {
+    demoteMentionProfiles() {
+      let updated = false;
+      for (const binding of mentionOwners.values()) {
         if (binding.omission) {
           binding.omission = undefined;
-          removed = true;
+          updated = true;
         }
-        if (binding.profile) {
-          // A disconnect ends the signed lookup cycle. SQLite's ordered
-          // username binding still applies to aliases held by open windows.
-          if (binding.lookup)
-            mentionOwners.set(name, { order: 0, lookup: binding.lookup });
-          else mentionOwners.delete(name);
-          removed = true;
+        // Even before the first reader callback, retain an accessible label
+        // while the pane awaits SQLite. Require a new lookup for its action.
+        if (binding.profile && (binding.verified || !binding.savedOnly)) {
+          binding.savedOnly = true;
+          binding.verified = false;
+          binding.check = undefined;
+          updated = true;
         }
       }
-      if (removed) changed();
+      if (updated) changed();
     },
     observeSavedNames(
       names: readonly string[],
@@ -847,8 +934,16 @@ export function createWarmAuthorProfiles() {
             !binding.invalidated &&
             changedOwner &&
             reconcileOwner(name, id, revision, "saved")
-          )
+          ) {
+            const owner = mentionOwners.get(name);
+            const row = rows.get(id);
+            if (owner?.id === id)
+              owner.savedOnly =
+                !row?.profile ||
+                row.source === "saved" ||
+                row.profile.username !== name;
             updated = true;
+          }
         } else if (
           (contested || (changedOwner && (!binding.id || binding.profile))) &&
           withholdName(binding, revision, contested)
@@ -888,8 +983,14 @@ export function createWarmAuthorProfiles() {
           return;
         if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
-        if (previous?.profile === profile && previous.order === signedOrder) {
+        if (
+          previous?.profile === profile &&
+          !previous.savedOnly &&
+          previous.order === signedOrder
+        ) {
           previous.claimFloor = revision;
+          if (matched)
+            previous.check = mentionCheck(previous.check, order, profile.id);
           if (matched && !previous.verified) {
             previous.verified = true;
             changed();
@@ -901,6 +1002,10 @@ export function createWarmAuthorProfiles() {
       mentionOwners.set(name, {
         lookup: previous?.lookup,
         order: signedOrder,
+        check:
+          matched && profile
+            ? mentionCheck(previous?.check, order, profile.id)
+            : previous?.check,
         id: profile?.id,
         profile,
         verified:
@@ -976,6 +1081,8 @@ export function createWarmAuthorProfiles() {
             }
             if (order < binding.order || order < (binding.omission?.order ?? 0))
               continue;
+            const ownership = id === null ? omissionRevision(name) : undefined;
+            binding.check = mentionCheck(binding.check, order, id, ownership);
             if (id !== null) {
               binding.order = order;
               binding.matchedId = id;
@@ -984,7 +1091,6 @@ export function createWarmAuthorProfiles() {
                 added = true;
               }
             } else {
-              const ownership = omissionRevision(name);
               if (observingMentions && ownership !== undefined) {
                 binding.omission = { order, ownership };
                 added = true;
@@ -1069,6 +1175,13 @@ export function createWarmAuthorProfiles() {
                 )
               )
                 replaced = true;
+              const owner = mentionOwners.get(name);
+              if (owner?.id === id && owner.savedOnly) {
+                owner.savedOnly = false;
+                replaced = true;
+              }
+              if (confirmed && owner?.id === id)
+                owner.check = mentionCheck(owner.check, readOrder, id);
             } else if (
               snapshot &&
               withholdName(snapshot.binding, revision, ambiguous, withdrawnId)
@@ -1343,6 +1456,20 @@ export function createWarmAuthorProfiles() {
               for (const [name, binding] of mentionOwners) {
                 if (binding.id === id) {
                   const value = next?.profile;
+                  // A delayed exact read can confirm the same object already
+                  // returned by SQLite, even without a new ownership receipt.
+                  if (
+                    binding.savedOnly &&
+                    value?.username === name &&
+                    lane === "server" &&
+                    binding.lookup?.id === id &&
+                    (!aliasReceipt ||
+                      !Object.hasOwn(aliasReceipt, name) ||
+                      aliasReceipt[name] === id)
+                  ) {
+                    binding.savedOnly = false;
+                    replaced = true;
+                  }
                   if (
                     value?.username === name &&
                     ((binding.lookup && binding.lookup.id !== id) ||

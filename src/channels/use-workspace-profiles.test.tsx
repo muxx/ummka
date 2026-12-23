@@ -1175,6 +1175,31 @@ test("a late signed username result cannot appear under another account", async 
   );
 });
 
+test("a standalone group keeps its signed omission across a brief interruption", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  connection.readSavedProfiles.mockResolvedValue(empty);
+  const query = { ids: [], usernames: [], mentions: ["ops"] };
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(connection, query, online, sessionIssue),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.unmatchedMentions?.has("ops")).toBe(true),
+  );
+  view.rerender(false);
+  await act(async () => {});
+  expect(view.result.current.unmatchedMentions).toBeUndefined();
+  view.rerender(true);
+  await act(async () => {});
+  expect(view.result.current.unmatchedMentions?.has("ops")).toBe(true);
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+  act(() => authors.invalidateMissingMentions());
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+});
+
 test("group discovery waits for the signed username batch after reconnecting", async () => {
   const connection = account();
   connection.readSavedProfiles.mockResolvedValue(empty);
@@ -1479,6 +1504,187 @@ test("reads the newest complete snapshot across online and offline cycles", asyn
   view.rerender(false);
   await waitFor(() => expect(view.result.current.profiles[row.id]).toBe(later));
   expect(connection.profileReads).toHaveBeenCalledTimes(2);
+});
+
+test.each([true, false])(
+  "a shared signed name stays visible offline while this pane waits for SQLite, until access changes (reader started %s)",
+  async (started) => {
+    const connection = account();
+    const authors = accountProfilesFor(connection.lifetime);
+    if (started) authors.setMentionReader(true);
+    authors.rememberMention(
+      member.username,
+      authors.nextMentionOrder(),
+      member,
+      true,
+    );
+    const held = deferred<SavedProfiles>();
+    connection.readSavedProfiles.mockReturnValue(held.promise);
+    const view = renderHook(
+      (online: boolean) =>
+        useWorkspaceProfiles(
+          connection,
+          { ids: [], usernames: [], mentions: ["member"] },
+          online,
+          sessionIssue,
+        ),
+      { initialProps: true },
+    );
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id);
+    if (started) {
+      authors.setMentionReader(false);
+      authors.mentionConnectionChanged(false);
+    }
+    view.rerender(false);
+    expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+    expect(view.result.current.savedMentions?.get("member")).toBe(member);
+    act(() => authors.invalidateMentions(member.id));
+    expect(view.result.current.savedMentions).toBeUndefined();
+    await act(async () => held.resolve(rows));
+    expect(view.result.current.savedMentions).toBeUndefined();
+    expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+  },
+);
+
+test("a changed SQLite owner stays passive on the first frame back online", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  const saved = { ...member, nameObservation: "4", updateAt: 32 };
+  const lookup = {
+    usernames: rows.usernames,
+    profiles: { [member.id]: saved },
+    ownershipRevision: "5",
+  };
+  connection.readSavedProfiles.mockImplementationOnce(async ({ usernames }) => {
+    authors.observeSavedNames(usernames, {}, [], 1n);
+    authors.observeSavedNames(usernames, lookup.usernames, [], 5n);
+    const read = authors.begin(null);
+    read.publish([member.id], () => saved, "saved");
+    read.stop();
+    return lookup;
+  });
+  const held = deferred<SavedProfiles>();
+  connection.readSavedProfiles.mockReturnValue(held.promise);
+  connection.profileReads.mockResolvedValue([saved]);
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: ["member"] },
+        online,
+        sessionIssue,
+      ),
+    { initialProps: false },
+  );
+  const owner = authors.selectMentionOwners(new Set(["member"]));
+  await waitFor(() => expect(owner().get("member")?.profile).toEqual(saved));
+  expect(owner().get("member")?.verified).toBe(false);
+  view.rerender(true);
+  expect(view.result.current.mentionUsernames).toEqual({});
+  expect(view.result.current.savedMentions?.get("member")).toEqual(saved);
+  await act(async () => held.resolve(lookup));
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+});
+
+test("a saved ownership observation supplies only a label and respects an immediate access change", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  const saved = { ...member, nameObservation: "4", updateAt: 32 };
+  const lookup = {
+    usernames: rows.usernames,
+    profiles: { [member.id]: saved },
+    ownershipRevision: "5",
+  };
+  connection.readSavedProfiles.mockImplementation(async ({ usernames }) => {
+    authors.observeSavedNames(usernames, lookup.usernames, [], 5n);
+    const read = authors.begin(null);
+    read.publish([member.id], () => saved, "saved");
+    read.stop();
+    return lookup;
+  });
+  const held = deferred<(typeof member)[]>();
+  connection.profileReads.mockReturnValue(held.promise);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: ["member"] },
+      true,
+      sessionIssue,
+    ),
+  );
+  await waitFor(() =>
+    expect(view.result.current.savedMentions?.get("member")).toEqual(saved),
+  );
+  expect(view.result.current.mentionUsernames).toEqual({});
+  act(() => authors.invalidateMentions(member.id));
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(view.result.current.savedMentions).toBeUndefined();
+  await act(async () => held.resolve([]));
+  expect(view.result.current.savedMentions).toBeUndefined();
+  expect(view.result.current.mentionUsernames).toEqual({});
+});
+
+test("only expired visible names refresh on resume and SQLite echoes never extend their lifetime", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  const sixHours = 6 * 60 * 60 * 1000;
+  const held = deferred<(typeof member)[]>();
+  try {
+    clock.mockReturnValue(start);
+    connection.readSavedProfiles.mockImplementation(async () => ({
+      ...rows,
+      usernames: { member: member.id, peer: peer.id },
+    }));
+    connection.profileReads
+      .mockResolvedValueOnce([member])
+      .mockResolvedValueOnce([peer])
+      .mockReturnValue(held.promise);
+    const view = renderHook(
+      (mentions: string[]) =>
+        useWorkspaceProfiles(
+          connection,
+          { ids: [], usernames: [], mentions },
+          true,
+          sessionIssue,
+        ),
+      { initialProps: ["member", "member."] },
+    );
+    await waitFor(() =>
+      expect(view.result.current.unmatchedMentions?.has("member.")).toBe(true),
+    );
+    clock.mockReturnValue(start + sixHours - 1);
+    view.rerender(["member", "member.", "peer"]);
+    await waitFor(() =>
+      expect(view.result.current.mentionUsernames?.peer).toBe(peer.id),
+    );
+    const resume = () =>
+      act(async () => {
+        authors.mentionConnectionChanged(false);
+        authors.mentionConnectionChanged(true);
+      });
+    await resume();
+    expect(
+      connection.profileReads.mock.calls.map(([q]) => q.usernames),
+    ).toEqual([["member", "member."], ["peer"]]);
+    clock.mockReturnValue(start + sixHours);
+    await resume();
+    expect(
+      connection.profileReads.mock.calls.map(([q]) => q.usernames),
+    ).toEqual([["member", "member."], ["peer"], ["member", "member."]]);
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id);
+    expect(view.result.current.unmatchedMentions?.has("member.")).toBe(true);
+    await act(async () => held.resolve([member]));
+    await resume();
+    expect(connection.profileReads).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+    await act(async () => held.resolve([]));
+  }
 });
 
 test("a warm sidebar alias stays visible while the same mention waits for signed authority", async () => {

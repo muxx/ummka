@@ -7,6 +7,9 @@ import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
 import { checkPostLists, listSample } from "../post-lists.ts";
 import { checkScrollbarColors } from "../scrollbar-colors.ts";
 import { checkSingleThreadHeader } from "../single-thread-header.tsx";
+import { checkChannelMenu } from "./channel-menu.tsx";
+import { checkOverlayScrollbars } from "./overlay-scrollbars.ts";
+import { checkSearchScrollbars } from "./search-scrollbars.tsx";
 
 async function check() {
   // WebKitGTK can run the module before the bundled stylesheet loads.
@@ -15,6 +18,7 @@ async function check() {
       window.addEventListener("load", () => ready(), { once: true }),
     );
   }
+  if (window.innerWidth <= 740) return checkSearchScrollbars(true);
   const host = document.getElementById("root");
   if (!host) throw Error("Missing Channels mount");
   const root = createRoot(host);
@@ -53,6 +57,9 @@ async function check() {
     ),
   );
   checkScrollbarColors(host);
+  await checkOverlayScrollbars();
+  await checkSearchScrollbars(false);
+  await checkChannelMenu();
   const nested = host.querySelector(
     ".channel-field-text .post-loose-list > li > ul",
   );

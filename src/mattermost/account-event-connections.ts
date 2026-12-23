@@ -398,7 +398,7 @@ function shareAccountEvents(
           if (change.kind === "membership" || change.kind === "teamDeparture")
             detachedProfiles()?.invalidateDirectory(change);
           else if (change.kind === "policyChanged" && change.freshQueue)
-            detachedProfiles()?.invalidateMentions();
+            detachedProfiles()?.markMentionGap();
           if (!signal.aborted) listener.audience?.(account, change);
           view?.[3]?.(change);
         },

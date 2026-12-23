@@ -3430,6 +3430,7 @@ export function ChannelsWorkspace({
     register: mentions.register,
     unmatched,
     groupChannel: chosen ?? undefined,
+    savedPerson: (name) => authorsByName.savedMentions?.get(name),
     person: (name) =>
       authorsByName.profiles[authorsByName.mentionUsernames?.[name] ?? ""],
     group: (name, room) =>
