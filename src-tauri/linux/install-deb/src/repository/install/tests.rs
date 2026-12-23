@@ -227,6 +227,7 @@ fn only_the_requested_upgrade_reaches_the_offline_install_pass() {
         "repo.example.org",
         Path::new("/var/tmp/private cache"),
         "--no-download",
+        None,
     );
     let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
     for arg in [
@@ -275,6 +276,13 @@ fn inside_offline_container() {
     assert!(Path::new("/.dockerenv").exists());
     assert!(rustix::process::geteuid().is_root());
     let mode = std::env::var("UMMKA_APT_PROBE").unwrap();
+    if mode == "github-space" {
+        assert_eq!(
+            github::archive(Path::new("/small-cache"), "1.0.11"),
+            Err(Failure::Space)
+        );
+        return;
+    }
     if mode == "proxy-archive" {
         let uri = "https://127.0.0.1/apt/pool/main/ummka_1.0.10_amd64.deb";
         let mut command = system_command("/usr/lib/apt/apt-helper");
@@ -301,7 +309,7 @@ fn inside_offline_container() {
         panic!("competing transaction timed out");
     }
 
-    let key = if mode == "wrong-key" {
+    let key = if matches!(mode.as_str(), "wrong-key" | "github-wrong-key") {
         ummka_install_deb::signature::release_key()
     } else {
         fs::read_to_string("/fixtures/public.key").unwrap()
@@ -323,6 +331,11 @@ fn inside_offline_container() {
         "1.0.10"
     };
     let request = format!("{version} {digest} {}\n", setup_stamp().unwrap());
+    let request = if mode.starts_with("github-") {
+        format!("github {request}")
+    } else {
+        request
+    };
     if matches!(mode.as_str(), "missing-dependency" | "dep-404" | "broken") {
         // Check the status returned to pkexec, including the URI planning pass.
         let code = crate::run(["--apt".into()].into_iter(), request.as_bytes());
@@ -339,6 +352,13 @@ fn inside_offline_container() {
     }
     let run = || {
         update(request.as_bytes(), key.trim(), |stage| {
+            if mode == "github-late-pin" && stage == "staging" {
+                fs::write(
+                    "/etc/apt/preferences.d/00-admin.pref",
+                    "Package: ummka:amd64\nPin: version 1.0.9\nPin-Priority: 1001\n",
+                )
+                .unwrap();
+            }
             if matches!(
                 (stage, mode.as_str()),
                 ("policy", "external-policy")
@@ -399,6 +419,12 @@ fn inside_offline_container() {
         return;
     }
     let expected = match mode.as_str() {
+        "github-wrong-key" | "github-corrupt" | "github-invalid" => Err(Failure::InvalidSignature),
+        "github-held" => Err(Failure::Held),
+        "github-changed" | "github-no-failure" => Err(Failure::Changed),
+        "archive-missing" => Err(Failure::Missing),
+        "github-pinned" | "github-late-pin" => Err(Failure::Conflict),
+        "github-install" => Ok(()),
         "pending" | "late-pending" => Err(Failure::Interrupted),
         "wrong-key" | "invalid-index" => Err(Failure::InvalidSignature),
         "index-unavailable" => Err(Failure::IndexUnavailable),

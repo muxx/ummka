@@ -97,6 +97,8 @@ package() {
     dpkg-deb --root-owner-group -b "$dest" "$dest.deb" > /dev/null
     node_modules/.bin/tauri signer sign -f "$work/test.key" -p '' --app-version "$version" "$dest.deb" >/dev/null
 }
+package ummka 1.0.8
+cp "$work/ummka-1.0.8.deb" "$fixtures/standalone.deb"
 package ummka 1.0.9
 package ummka 1.0.10
 package ummka-apt-dep 1.0.0
@@ -157,5 +159,5 @@ for fixture in extra distro foreign; do (
 xz -c </dev/null > "$fixtures/empty.xz"
 for image in "${images[@]}"; do
     docker run --rm --pull=never --network none --platform linux/amd64 \
-      -v "$fixtures:/fixtures:ro" -i "$image" bash -seu < scripts/check-linux-apt-client.sh
+      --tmpfs /small-cache:rw,size=64k,mode=755 -v "$fixtures:/fixtures:ro" -i "$image" bash -seu < scripts/check-linux-apt-client.sh
 done
