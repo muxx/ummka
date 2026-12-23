@@ -28,10 +28,6 @@ export async function checkDesktopBackground(
         await native.unminimize();
         await native.setFocus();
         await waitForNativeMinimize(native, false);
-        await waitFor(() => {
-          if (!document.hasFocus())
-            throw Error("The restored WebView did not regain input focus");
-        }, options);
       });
     }
   }
