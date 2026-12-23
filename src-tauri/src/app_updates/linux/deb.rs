@@ -243,7 +243,8 @@ fn interrupted(error: &reqwest::Error) -> bool {
     }
     // reqwest reports both a broken transfer and malformed JSON as Decode.
     // Only transport errors can preserve an already verified download.
-    if !error.is_body() && !error.is_decode() {
+    // A disconnect before the complete headers is a request error.
+    if !error.is_request() && !error.is_body() && !error.is_decode() {
         return false;
     }
     let mut cause = error.source();
@@ -318,7 +319,10 @@ mod tests {
         );
         assert!(serde_json::from_str::<Action>(r#"{"source":"github"}"#).is_err());
     }
-    async fn manifest_error(length: usize) -> Error {
+    const TRUNCATED_BODY: &str = "Content-Length: 100\r\n\r\n{";
+    const TRUNCATED_HEADERS: &str = "Content-Len";
+
+    async fn manifest_error(response: &'static str) -> Error {
         use std::{
             io::{BufRead, BufReader, Write},
             net::TcpListener,
@@ -332,23 +336,20 @@ mod tests {
                     break;
                 }
             }
-            write!(
-                socket,
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{{"
-            )
-            .unwrap();
+            write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\n{response}").unwrap();
         });
-        let result = reqwest::Client::builder()
+        let response = reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .unwrap()
             .get(format!("http://{addr}/latest.json"))
             .send()
-            .await
-            .unwrap()
-            .json::<serde_json::Value>()
             .await;
+        let result = match response {
+            Ok(response) => response.json::<serde_json::Value>().await,
+            Err(error) => Err(error),
+        };
         worker.join().unwrap();
         result.unwrap_err().into()
     }
@@ -371,23 +372,32 @@ mod tests {
                 archive: Some(archive.clone()),
             })
         };
-        let saved = cached_after_error(manifest_error(100).await, candidate(), true).unwrap();
-        assert!(Arc::ptr_eq(&archive, &saved.archive.unwrap()));
-        assert!(cached_after_error(manifest_error(100).await, candidate(), false).is_err());
-        assert!(
-            cached_after_error(
-                manifest_error(100).await,
-                Some(Candidate {
-                    update: update.clone(),
-                    archive: None
-                }),
-                true
-            )
-            .is_err()
-        );
+        for response in [TRUNCATED_HEADERS, TRUNCATED_BODY] {
+            let saved =
+                cached_after_error(manifest_error(response).await, candidate(), true).unwrap();
+            assert!(Arc::ptr_eq(&archive, &saved.archive.unwrap()));
+            assert!(
+                cached_after_error(manifest_error(response).await, candidate(), false).is_err()
+            );
+            assert!(
+                cached_after_error(
+                    manifest_error(response).await,
+                    Some(Candidate {
+                        update: update.clone(),
+                        archive: None
+                    }),
+                    true
+                )
+                .is_err()
+            );
+        }
         // Exactly the same bytes with a complete transfer are malformed JSON.
         assert!(matches!(
-            cached_after_error(manifest_error(1).await, candidate(), true),
+            cached_after_error(
+                manifest_error("Content-Length: 1\r\n\r\n{").await,
+                candidate(),
+                true
+            ),
             Err("deb-manifest")
         ));
     }

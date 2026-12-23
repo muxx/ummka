@@ -127,8 +127,8 @@ fn require_install(info: &str) -> Result<(), Failure> {
     }
 }
 
-// Opening a verified file leaves installation policy to the desktop installer.
-// The APT helper always uses installed(), which rejects held packages.
+// A configured external upgrade can require a restart even on hold.
+// Check installation policy separately before offering another update.
 fn configured_version(info: &str) -> Result<Version, Failure> {
     let version = info
         .split_once(' ')
@@ -250,13 +250,28 @@ impl Client {
 
     /// Check again before downloading from GitHub and before opening the DEB.
     pub fn guard_github(&mut self, id: &str, running: &Version) -> Result<(), &'static str> {
-        self.guard_with(id, FILES)?;
-        let current = installed_status();
-        self.guard_with(id, FILES)?;
+        self.guard_github_with(id, running, FILES, installed_status)
+    }
+
+    fn guard_github_with(
+        &mut self,
+        id: &str,
+        running: &Version,
+        files: [&str; 3],
+        status: impl FnOnce() -> Result<String, Failure>,
+    ) -> Result<(), &'static str> {
+        self.guard_with(id, files)?;
+        let current = status();
+        self.guard_with(id, files)?;
         let current = current.map_err(|reason| message(reason as i32))?;
         if desktop_replaced(&current, running) {
             self.pending = None;
             return Err("deb-changed");
+        }
+        // A hold can be set after download. Lifting it requires a fresh offer.
+        if let Err(reason) = require_install(&current) {
+            self.pending = None;
+            return Err(message(reason as i32));
         }
         Ok(())
     }
@@ -554,6 +569,40 @@ mod tests {
             panic!()
         };
         id
+    }
+
+    #[test]
+    fn github_hold_blocks_an_offer_and_retires_a_downloaded_action() {
+        with_setup(|files| {
+            for file in files {
+                std::fs::remove_file(file).unwrap();
+            }
+            let running = Version::new(1, 0, 9);
+            let held = || Ok("hold ok installed amd64 1.0.9".to_owned());
+            let mut client = Client::default();
+            let first = github(&mut client, files);
+            assert_eq!(
+                client.guard_github_with(&first, &running, files, held),
+                Err("deb-held")
+            );
+            let download = github(&mut client, files);
+            assert_ne!(first, download);
+            client
+                .guard_github_with(&download, &running, files, previous)
+                .unwrap();
+            assert_eq!(
+                client.guard_github_with(&download, &running, files, held),
+                Err("deb-held")
+            );
+            assert_eq!(
+                client.guard_github_with(&download, &running, files, previous),
+                Err("deb-changed")
+            );
+            let fresh = github(&mut client, files);
+            client
+                .guard_github_with(&fresh, &running, files, previous)
+                .unwrap();
+        });
     }
 
     #[test]

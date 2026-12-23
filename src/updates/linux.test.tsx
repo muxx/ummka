@@ -795,26 +795,32 @@ test.each(["same", "changed", "unknown"])(
   },
 );
 
-test.each([true, false])(
-  "a hold added after checking retires Update (Settings %s)",
-  async (settings) => {
+test.each([
+  [true, aptOffer, "Обновить"],
+  [false, aptOffer, "Обновить"],
+  [true, archive, "Установить"],
+  [false, archive, "Установить"],
+] as const)(
+  "a hold retires the action (Settings %s, offer %j)",
+  async (settings, offer, action) => {
     vi.mocked(invoke).mockImplementation(async (cmd) => {
-      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "check_app_update") return offer;
       if (cmd === "install_app_update") throw "deb-held";
       return null;
     });
     mount(undefined, settings);
-    await click("Обновить");
+    await click(action);
     const link = await screen.findByRole("link", {
       name: "Инструкция по обновлению",
     });
     expect(guideFor(link, "ru")?.textContent).toContain("оставьте блокировку");
-    expect(screen.queryByText("Обновить")).toBeNull();
+    expect(screen.queryByText(action)).toBeNull();
     expect(screen.queryByText("Повторить")).toBeNull();
+    expect(calls("download_app_update")).toHaveLength(0);
     expect(calls("install_app_update")).toHaveLength(1);
     if (settings) {
       await click("Проверить сейчас");
-      await screen.findByText("Обновить");
+      await screen.findByText(action);
     }
   },
 );
