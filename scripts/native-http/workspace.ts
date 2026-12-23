@@ -646,6 +646,36 @@ export async function respondToWorkspace(
       : "composer-emoji-image";
   }
   if (
+    systemLinks &&
+    visible &&
+    path === `users/me/preferences/group_channel_show/name/${systemGroup.id}`
+  ) {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    const visit = "system-group-visibility";
+    return visible.groupOpenedAt
+      ? json(
+          {
+            user_id: member,
+            category: "group_channel_show",
+            name: systemGroup.id,
+            value: "true",
+          },
+          visit,
+        )
+      : json(
+          {
+            id: "app.preference.get.app_error",
+            message: "Fixture preference could not be read",
+            status_code: 400,
+          },
+          visit,
+          400,
+        );
+  }
+  if (
     visible &&
     path === "users/me/preferences" &&
     (req.method === "PUT" ||

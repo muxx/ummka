@@ -35,6 +35,7 @@ import {
   dockSnapshotVisits,
   releaseThreadTotalsVisit,
   respondToWorkspace,
+  type WorkspaceFixtureState,
 } from "./workspace.ts";
 
 test("the signed WebView fixture distinguishes ID omission from exact refusal", async (t) => {
@@ -190,13 +191,14 @@ test("the compact subscription read belongs to the accepted thread reply", async
 test("the native system-link fixture binds the signed named channel and its exact reply", async (t) => {
   const visits: string[] = [];
   const userId = "f".repeat(26);
+  const visible: WorkspaceFixtureState = {};
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "", "http://localhost");
     try {
       const visit =
         (await respondToWorkspace(req, res, url, userId, false, {
           systemLinks: true,
-          visible: {},
+          visible,
           groups: [
             {
               ...systemGroup,
@@ -322,6 +324,33 @@ test("the native system-link fixture binds the signed named channel and its exac
   ];
   for (const headers of refusedHeaders)
     assert.equal((await fetch(nameRoute, { headers })).status, 400);
+
+  const preferences = `${basePath}/api/v4/users/me/preferences`;
+  const visibility = `${preferences}/group_channel_show/name/${systemGroup.id}`;
+  const headers = { Authorization: "Bearer fixture-system-post" };
+  const missing = await fetch(visibility, { headers });
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).id, "app.preference.get.app_error");
+  const shown = {
+    user_id: userId,
+    category: "group_channel_show",
+    name: systemGroup.id,
+    value: "true",
+  };
+  const opened = await fetch(preferences, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify([
+      shown,
+      { ...shown, category: "channel_open_time", value: "123" },
+    ]),
+  });
+  assert.equal(opened.status, 200);
+  const confirmed = await fetch(visibility, { headers });
+  assert.equal(confirmed.status, 200);
+  assert.deepEqual(await confirmed.json(), shown);
+  for (const headers of refusedHeaders)
+    assert.equal((await fetch(visibility, { headers })).status, 400);
 });
 
 test("the inbox window serves signed memberships and the created channel’s history", async (t) => {
