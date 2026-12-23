@@ -1,5 +1,12 @@
 export const startConversationCopy = {
   en: {
+    recent: "Recent",
+    chats: "Conversations",
+    people: "People",
+    groupChat: "Group message",
+    deactivated: "Deactivated",
+    clearSelection: "Clear selection to open",
+    select: "Select",
     menu: "Direct message actions",
     action: "Write a message",
     title: "New direct message",
@@ -58,6 +65,13 @@ export const startConversationCopy = {
       "Conversation created. Couldn’t refresh the sidebar to open it.",
   },
   ru: {
+    recent: "Недавние",
+    chats: "Беседы",
+    people: "Люди",
+    groupChat: "Групповая беседа",
+    deactivated: "Деактивирован",
+    clearSelection: "Снимите выбор, чтобы открыть",
+    select: "Выбрать",
     menu: "Действия с личными сообщениями",
     action: "Написать сообщение",
     title: "Новое личное сообщение",

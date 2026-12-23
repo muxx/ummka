@@ -141,6 +141,7 @@ import {
   type ChannelMemberQuery,
   readChannelMemberCandidates,
   readChannelMemberDirectory,
+  readThreadMemberIds,
 } from "./channel-member-directory.ts";
 import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import {
@@ -3299,6 +3300,12 @@ export async function openAccountRestConnection(
             ({ profiles }) => profiles,
             active,
           ),
+        signal,
+      );
+    },
+    readThreadMemberIds(channelId: string, ids: string[], signal: AbortSignal) {
+      return runAccountRequest(
+        (active) => readThreadMemberIds(config, channelId, ids, active),
         signal,
       );
     },

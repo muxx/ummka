@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  isDeactivated,
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
@@ -135,7 +136,14 @@ export function SearchFilterField({
             id: person.id,
             value: person.username,
             label,
-            detail: "@" + person.username,
+            detail:
+              "@" +
+              person.username +
+              (isDeactivated(person)
+                ? language === "ru"
+                  ? " · Деактивирован"
+                  : " · Deactivated"
+                : ""),
             icon: (
               <ProfileAvatar
                 profile={{

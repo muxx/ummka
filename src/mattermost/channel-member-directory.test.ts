@@ -3,6 +3,7 @@ import { Configuration } from "../../vendor/mattermost/index.js";
 import {
   readChannelMemberCandidates,
   readChannelMemberDirectory,
+  readThreadMemberIds,
 } from "./channel-member-directory.ts";
 
 const channel = "c".repeat(26);
@@ -237,4 +238,38 @@ test("rejects a stale team ID before browsing or searching candidates", async ()
     `/api-base/api/v4/channels/${channel}`,
     `/api-base/api/v4/channels/${channel}`,
   ]);
+});
+
+test.each([
+  { kind: "page", page: 0 },
+  { kind: "search", term: "person" },
+] as const)("omits deactivated channel members for $kind", async (query) => {
+  const { api } = config(
+    [{ ...profile(1), delete_at: 13 }, profile(2)],
+    [membership(1), membership(2)],
+  );
+  expect(
+    (await readChannelMemberDirectory(api, channel, query)).members.map(
+      (m) => m.profile.id,
+    ),
+  ).toEqual([id(2)]);
+});
+
+test("checks thread authors in bounded batches and only accepts confirmed members", async () => {
+  const { api, fetchApi } = config([], []);
+  fetchApi
+    .mockResolvedValueOnce(Response.json([membership(1)]))
+    .mockResolvedValueOnce(Response.json([membership(101)]));
+  const ids = Array.from({ length: 101 }, (_, i) => id(i + 1));
+  const signal = new AbortController().signal;
+  expect(await readThreadMemberIds(api, channel, ids, signal)).toEqual(
+    new Set([id(1), id(101)]),
+  );
+  expect(
+    fetchApi.mock.calls.map(([, init]) => JSON.parse(String(init?.body))),
+  ).toEqual([ids.slice(0, 100), ids.slice(100)]);
+  const invalid = config([], [membership(3)]);
+  await expect(
+    readThreadMemberIds(invalid.api, channel, [id(2)], signal),
+  ).rejects.toThrow("Invalid Mattermost channel member");
 });

@@ -781,3 +781,29 @@ test("a fresh autocomplete result rechecks status visibility after a refusal", a
     await account.close();
   }
 });
+
+test("keeps a deactivated author available to history search", async () => {
+  fixture(() => ({
+    body: { users: [{ id: inside, username: "former", delete_at: 7 }] },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  expect(await account.readSearchAuthors(team, "for")).toMatchObject([
+    { id: inside, deleteAt: 7 },
+  ]);
+  await account.close();
+});
+
+test("keeps explicit activation time on a mention row", async () => {
+  fixture(() => ({
+    body: {
+      users: [{ id: inside, username: "vera", delete_at: 0, update_at: 43 }],
+    },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    const result = await account.readMentionPeople(team, channel, "ve");
+    expect(result.users[0]).toMatchObject({ deleteAt: 0, updateAt: 43 });
+  } finally {
+    await account.close();
+  }
+});

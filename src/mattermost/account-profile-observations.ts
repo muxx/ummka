@@ -2,7 +2,12 @@ import type {
   ChannelEventNotice,
   MembershipAudienceChange,
 } from "./account-channel-events.ts";
-import type { ChannelProfile } from "./channel-profiles.ts";
+import {
+  type ActivityObservation,
+  type ChannelProfile,
+  newestActivity,
+  type ProfileActivity,
+} from "./channel-profiles.ts";
 import type {
   CustomUserStatus,
   CustomUserStatusObservation,
@@ -163,6 +168,24 @@ function statusRevision(person: StatusPerson | null | undefined) {
 
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
+  // Directory pages can establish activity without granting profile access.
+  // Never retain their names or create a visible profile from these facts.
+  let activity = new Map<string, ProfileActivity>();
+  function rememberActivity(people: Iterable<ActivityObservation>) {
+    let next: Map<string, ProfileActivity> | undefined;
+    for (const { id, deleteAt, updateAt } of people) {
+      if (typeof deleteAt !== "number" || (!deleteAt && !updateAt)) continue;
+      const prior = (next ?? activity).get(id);
+      if (prior?.deleteAt === deleteAt && prior.updateAt === updateAt) continue;
+      const candidate = { deleteAt, updateAt };
+      if (newestActivity(prior, candidate) === prior) continue;
+      next ??= new Map(activity);
+      next.set(id, candidate);
+    }
+    if (!next) return false;
+    activity = next;
+    return true;
+  }
   const statusChanges = new Map<string, CustomUserStatusObservation>();
   const statusViews = new Map<string, number>();
   // An ID without a profile retains an exact claim across an ID refusal.
@@ -561,6 +584,10 @@ export function createWarmAuthorProfiles() {
   }
 
   return {
+    activity: (): ReadonlyMap<string, ProfileActivity> => activity,
+    observeActivity(people: readonly ActivityObservation[]) {
+      if (!closed && rememberActivity(people)) changed();
+    },
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
     isDenied: (id: string) => closed || rows.get(id)?.profile === null,
@@ -1546,8 +1573,18 @@ export function createWarmAuthorProfiles() {
               if (lane !== "saved" || !found) earlier.partial.delete(id);
             }
           }
+          const updated = rememberActivity(
+            Array.from(applied.keys()).flatMap((id) => {
+              const profile = rows.get(id)?.profile;
+              // Ordinary active authors already have a profile. Only track
+              // changes to directory observations and known deactivations.
+              return profile && (profile.deleteAt || activity.has(id))
+                ? [profile]
+                : [];
+            }),
+          );
           const evicted = trim();
-          if (replaced || evicted) changed();
+          if (replaced || evicted || updated) changed();
         },
         stop() {
           pending.ownEdits?.clear();
@@ -1562,6 +1599,7 @@ export function createWarmAuthorProfiles() {
       for (const pending of reads) pending.ownEdits?.clear();
       reads.clear();
       rows.clear();
+      activity = new Map();
       statusChanges.clear();
       statusViews.clear();
       peopleReads.clear();

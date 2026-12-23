@@ -7,12 +7,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import "./workspace-dom.test-utils.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { readConversationRecipients } from "../mattermost/conversation-recipients.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import type { WorkspaceRead } from "./workspace-data.ts";
 
 afterEach(() => {
@@ -141,6 +144,7 @@ test("waits for a complete roster, retries only the read and keeps selected peer
     .mockResolvedValue({ kind: "G", profiles: [peers[0], second] });
   vi.mocked(p.account.readConversationRecipients).mockResolvedValue({
     profiles: [own, peers[2]],
+    activity: [second],
     nextPage: null,
   });
   render(<StartConversationDialog {...p} />);
@@ -476,7 +480,7 @@ test("keeps the selection offline and reports an expired session through the acc
   );
 });
 
-test("selects a local result before remote eligibility and keeps the server order on subsequent pages", async () => {
+test("selects a local result before remote eligibility and sorts by login on subsequent pages", async () => {
   const p = setup();
   const later = deferred<{ profiles: typeof peers; nextPage: null }>();
   vi.mocked(p.account.readConversationRecipients).mockImplementation(
@@ -501,7 +505,7 @@ test("selects a local result before remote eligibility and keeps the server orde
   expect(local.checked).toBe(true);
   expect(screen.queryByRole("checkbox", { name: "person-2" })).toBeNull();
   await act(async () =>
-    later.resolve({ profiles: [peers[1], peers[2]], nextPage: null }),
+    later.resolve({ profiles: [peers[2], peers[1]], nextPage: null }),
   );
   expect(
     screen
@@ -576,4 +580,478 @@ test("ignores a superseded search's partial and final recipients", async () => {
   ).toEqual(["person-2"]);
   view.unmount();
   expect(reads.mock.calls.at(-1)?.[2]?.aborted).toBe(true);
+});
+
+function recentSetup() {
+  const props = setup();
+  const former = { ...person(30), deleteAt: 1 };
+  const active = peers[0];
+  const direct = (p: typeof active, n: number) => ({
+    ...room(p.id, "D", own.id + "__" + p.id),
+    lastPostAt: n,
+  });
+  const group = {
+    ...room("g".repeat(26), "G", "private-group"),
+    displayName: "person-1, person-2",
+    lastPostAt: 22,
+  };
+  const history = direct(former, 30);
+  const profiles = [
+    active,
+    former,
+    ...Array.from({ length: 21 }, (_, i) => person(i + 40)),
+  ];
+  const channels = [
+    direct(active, 21),
+    group,
+    history,
+    direct(peers[1], 0),
+    ...profiles.slice(2).map((p, i) => direct(p, 20 - i)),
+  ];
+  const visible = {
+    profiles: Object.fromEntries(profiles.map((p) => [p.id, p])),
+    usernames: {},
+  };
+  return {
+    props: {
+      ...props,
+      visible,
+      directory: {
+        ...props.directory,
+        value: { selectedChannel: null, data: { categories: [], channels } },
+      },
+    },
+    history,
+    group,
+  };
+}
+test("recent chats use last post time and allow opening deactivated history without creating a conversation", async () => {
+  const { props, history } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  const first = await screen.findByRole("button", {
+    name: /person-30.*Deactivated/,
+  });
+  await screen.findByRole("checkbox", { name: "Select person-1" });
+  const buttons = screen.getAllByRole("button").filter((b) => b.closest("li"));
+  expect(buttons).toHaveLength(20);
+  expect(buttons.slice(0, 3).map((b) => b.textContent)).toEqual([
+    expect.stringContaining("person-30"),
+    expect.stringContaining("Group message"),
+    expect.stringContaining("person-1"),
+  ]);
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  expect(screen.getAllByRole("checkbox", { name: /person-1$/ })).toHaveLength(
+    1,
+  );
+  expect(tick("person-2")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.click(first);
+  expect(props.choose).toHaveBeenCalledWith(history);
+  expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
+});
+test("selection prevents opening history, clearing it allows opening a matching group", async () => {
+  const { props, group } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  const check = await screen.findByRole("checkbox", {
+    name: "Select person-1",
+  });
+  fireEvent.keyDown(check, { key: "Enter" });
+  expect((check as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(
+    screen.getAllByRole("button", { name: /Clear selection/ })[0],
+  );
+  expect(props.choose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /person-1\s*@person-1/ }));
+  expect((check as HTMLInputElement).checked).toBe(false);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "@person-2" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Group message/ }));
+  expect(props.choose).toHaveBeenCalledWith(group);
+  expect(props.account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test("leaves composing arrow keys in the search field even with recent results", async () => {
+  const { props } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  await screen.findByRole("checkbox", { name: "Select person-1" });
+  const field = screen.getByRole("searchbox");
+  field.focus();
+  for (const event of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(fireEvent.keyDown(field, { key: "ArrowDown", ...event })).toBe(true);
+    expect(document.activeElement).toBe(field);
+  }
+  fireEvent.compositionStart(field);
+  expect(fireEvent.keyDown(field, { key: "ArrowDown" })).toBe(true);
+  fireEvent.compositionEnd(field);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(document.activeElement).not.toBe(field);
+});
+
+test("deselecting a pinned recipient keeps focus on its checkbox under Recent", async () => {
+  const { props } = recentSetup();
+  render(<StartConversationDialog {...props} />);
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Select person-1" }),
+  );
+  const field = screen.getByRole("searchbox");
+  fireEvent.change(field, { target: { value: "person-2" } });
+  await screen.findByRole("checkbox", { name: "person-2" });
+  fireEvent.change(field, { target: { value: "" } });
+  await screen.findByRole("checkbox", { name: "person-2" });
+  const pinned = tick("person-1");
+  pinned.focus();
+  fireEvent.keyDown(pinned, { key: "Enter" });
+  const recent = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Select person-1",
+  });
+  expect(recent.checked).toBe(false);
+  expect(document.activeElement).toBe(recent);
+  fireEvent.keyDown(recent, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /person-1\s*@person-1/ }),
+  );
+});
+
+test("quick switch describes unread deactivated history with both labels", async () => {
+  const { props, history } = recentSetup();
+  history.totalMsgCount = history.totalMsgCountRoot = 1;
+  const source = {
+    ...props,
+    connection: { readSavedProfiles: async () => props.visible },
+    serverUrl: "https://chat.example.test",
+    teamName: "demo",
+    snapshot: props.directory.value,
+    preferences: workspacePreferences(own.id, [], {}, {}),
+    recent: new Set([history.id]),
+    unavailable: "No channel list",
+  };
+  render(<QuickSwitch source={source} />);
+  fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+  const row = await screen.findByRole("option", {
+    name: "person-30",
+    description: /Deactivated.*Unread messages/,
+  });
+  expect(row.textContent).toContain("Deactivated");
+  expect(row.textContent).toContain("Unread messages");
+});
+
+function QuickSwitch({
+  source,
+}: {
+  source: Parameters<typeof useWorkspaceQuickSwitch>[0];
+}) {
+  const finder = useWorkspaceQuickSwitch(source, vi.fn(), vi.fn());
+  return (
+    <>
+      {finder.trigger}
+      {finder.dialog}
+    </>
+  );
+}
+
+test("loads an uncached deactivated DM peer for history without granting recipient eligibility", async () => {
+  const { props, history } = recentSetup();
+  const peer = { ...person(30), deleteAt: 42 };
+  const saved = { profiles: {}, usernames: {} };
+  const refreshSavedProfiles = vi.fn().mockResolvedValue([peer]);
+  const account = {
+    ...props.account,
+    readSavedProfiles: vi.fn().mockResolvedValue(saved),
+    refreshSavedProfiles,
+  };
+  const directory = {
+    ...props.directory,
+    value: {
+      selectedChannel: null,
+      data: { channels: [history], categories: [] },
+    },
+  };
+  render(
+    <StartConversationDialog
+      {...props}
+      account={account}
+      visible={saved}
+      directory={directory}
+    />,
+  );
+  const historyButton = await screen.findByRole("button", {
+    name: /person-30.*Deactivated/,
+  });
+  expect(refreshSavedProfiles).toHaveBeenCalledExactlyOnceWith(
+    { ids: [peer.id], usernames: [] },
+    expect.any(AbortSignal),
+  );
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  fireEvent.click(historyButton);
+  expect(props.choose).toHaveBeenCalledWith(history);
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  "a late peer deactivation leaves only history, already selected %s",
+  async (selected) => {
+    const { props, history } = recentSetup();
+    const pending = deferred<ReturnType<typeof person>[]>();
+    const peer = { ...person(30), updateAt: 10 };
+    const account = {
+      ...props.account,
+      readSavedProfiles: vi
+        .fn()
+        .mockResolvedValue({ profiles: {}, usernames: {} }),
+      refreshSavedProfiles: vi.fn().mockReturnValue(pending.promise),
+    };
+    vi.mocked(account.readConversationRecipients).mockResolvedValue({
+      profiles: [peer, peers[0]],
+      nextPage: null,
+    });
+    const directory = {
+      ...props.directory,
+      value: {
+        selectedChannel: null,
+        data: { channels: [history], categories: [] },
+      },
+    };
+    render(
+      <StartConversationDialog
+        {...props}
+        visible={undefined}
+        account={account}
+        directory={directory}
+      />,
+    );
+    const checkbox = await screen.findByRole("checkbox", { name: /person-30/ });
+    checkbox.focus();
+    if (selected) fireEvent.click(checkbox);
+    expect(submit().getAttribute("aria-disabled")).toBe(String(!selected));
+    await act(async () => pending.resolve([{ ...peer, deleteAt: 42 }]));
+    expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+    const button = screen.getByRole("button", {
+      name: /person-30.*Deactivated/,
+    });
+    expect(submit().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(submit());
+    expect(account.openRecipientConversation).not.toHaveBeenCalled();
+    expect(props.choose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+    expect(tick("person-1")).toBeTruthy();
+    fireEvent.click(button);
+    expect(props.choose).toHaveBeenCalledWith(history);
+  },
+);
+
+test("a reactivated recipient with a newer update is selectable despite old deactivated history", async () => {
+  const { props } = recentSetup();
+  vi.mocked(props.account.readConversationRecipients).mockResolvedValue({
+    profiles: [{ ...person(30), updateAt: 45 }],
+    nextPage: null,
+  });
+  render(<StartConversationDialog {...props} />);
+  const checkbox = await screen.findByRole("checkbox", { name: /person-30/ });
+  fireEvent.click(checkbox);
+  expect(submit().getAttribute("aria-disabled")).toBe("false");
+  expect(
+    screen.queryByRole("button", { name: /person-30.*Deactivated/ }),
+  ).toBeNull();
+});
+
+test("live workspace deactivation overrides an older saved peer while the picker stays open", async () => {
+  const { props } = recentSetup();
+  const active = { ...peers[0], updateAt: 10 };
+  const saved = { profiles: { [active.id]: active }, usernames: {} };
+  const account = {
+    ...props.account,
+    readSavedProfiles: vi.fn().mockResolvedValue(saved),
+  };
+  const view = render(
+    <StartConversationDialog {...props} visible={saved} account={account} />,
+  );
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Select person-1" }),
+  );
+  const visible = {
+    profiles: { [active.id]: { ...active, deleteAt: 44 } },
+    usernames: {},
+  };
+  view.rerender(
+    <StartConversationDialog {...props} visible={visible} account={account} />,
+  );
+  expect(screen.queryByRole("checkbox", { name: /person-1$/ })).toBeNull();
+  expect(submit().getAttribute("aria-disabled")).toBe("true");
+  expect(
+    screen.getByRole("button", { name: /person-1.*Deactivated/ }),
+  ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "directory deactivation clears selection only on explicit evidence, returned %s",
+  async (explicit) => {
+    const props = setup();
+    const row = (i: number, delete_at = 0) => ({
+      id: person(i).id,
+      username: "person-" + i,
+      delete_at,
+    });
+    const fetchApi = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([row(1), row(2)]))
+      .mockResolvedValueOnce(
+        Response.json(explicit ? [row(1, 34), row(2)] : [row(2)]),
+      );
+    const config = new Configuration({
+      basePath: "https://example.test",
+      fetchApi,
+    });
+    props.account.readConversationRecipients = (team, query, signal, early) =>
+      readConversationRecipients(
+        config,
+        own.id,
+        team,
+        query,
+        async () => ({ dmRecipientScope: "team" }),
+        signal,
+        early,
+      );
+    render(<StartConversationDialog {...props} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "person-1" }));
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "person" },
+    });
+    await screen.findByRole("checkbox", { name: "person-2" });
+    expect(screen.queryByRole("checkbox", { name: "person-1" })).toBeNull();
+    expect(submit().getAttribute("aria-disabled")).toBe(String(explicit));
+  },
+);
+
+test("a partial workspace profile cannot reactivate a saved deactivated peer", async () => {
+  const { props } = recentSetup();
+  const peer = peers[0];
+  const account = {
+    ...props.account,
+    readSavedProfiles: vi.fn().mockResolvedValue({
+      profiles: { [peer.id]: { ...peer, deleteAt: 42 } },
+      usernames: {},
+    }),
+  };
+  const visible = {
+    profiles: { [peer.id]: { ...peer, deleteAt: null, updateAt: 55 } },
+    usernames: {},
+  };
+  render(
+    <StartConversationDialog {...props} account={account} visible={visible} />,
+  );
+  await screen.findByRole("checkbox", { name: "person-2" });
+  expect(screen.queryByRole("checkbox", { name: /person-1$/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /person-1.*Deactivated/ }),
+  ).toBeTruthy();
+});
+
+test("a confirmed reactivation survives a search that omits the peer without making them eligible", async () => {
+  const { props } = recentSetup();
+  const active = { ...person(30), updateAt: 50 };
+  vi.mocked(props.account.readConversationRecipients)
+    .mockResolvedValueOnce({ profiles: [active], nextPage: null })
+    .mockResolvedValue({ profiles: [peers[0]], nextPage: null });
+  render(<StartConversationDialog {...props} />);
+  await screen.findByRole("checkbox", { name: /person-30/ });
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "person-30" },
+  });
+  await screen.findByRole("checkbox", { name: /person-1$/ });
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /person-30/ }).textContent,
+  ).not.toContain("Deactivated");
+});
+test("group expansion drops a newly deactivated selection but preserves the roster", async () => {
+  const props = groupSetup();
+  const view = render(<StartConversationDialog {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "person-3" }));
+  const visible = {
+    profiles: Object.fromEntries(
+      [peers[0], peers[2]].map((p) => [p.id, { ...p, deleteAt: 38 }]),
+    ),
+    usernames: {},
+  };
+  view.rerender(<StartConversationDialog {...props} visible={visible} />);
+  expect(screen.queryByRole("checkbox", { name: "person-3" })).toBeNull();
+  expect(tick("person-1").checked).toBe(true);
+  expect(screen.getByText("Same people · this conversation")).toBeTruthy();
+});
+
+test("remote reactivation changes history without granting DM eligibility", async () => {
+  const { props } = recentSetup();
+  const fetchApi = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json([
+      {
+        id: person(30).id,
+        username: "person-30",
+        delete_at: 0,
+        update_at: 50,
+        remote_id: "r".repeat(26),
+      },
+      { id: peers[0].id, username: peers[0].username, delete_at: 0 },
+    ]),
+  );
+  const config = new Configuration({
+    basePath: "https://example.test",
+    fetchApi,
+  });
+  props.account.readConversationRecipients = (team, query, signal, early) =>
+    readConversationRecipients(
+      config,
+      own.id,
+      team,
+      query,
+      async () => ({ dmRecipientScope: "team", sharedChannelDMs: false }),
+      signal,
+      early,
+    );
+  render(<StartConversationDialog {...props} />);
+  await screen.findByRole("checkbox", { name: /person-1$/ });
+  expect(screen.queryByRole("checkbox", { name: /person-30/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /person-30/ }).textContent,
+  ).not.toContain("Deactivated");
+});
+
+test("Quick Switch indexes a renamed partial profile while retaining confirmed activity", async () => {
+  const { props, history } = recentSetup();
+  const renamed = {
+    ...person(30),
+    username: "current-login",
+    deleteAt: null,
+    updateAt: 50,
+  };
+  const saved = { ...person(30), deleteAt: 42, updateAt: 42 };
+  const source = {
+    ...props,
+    visible: { profiles: { [renamed.id]: renamed }, usernames: {} },
+    connection: {
+      readSavedProfiles: async () => ({
+        profiles: { [saved.id]: saved },
+        usernames: {},
+      }),
+    },
+    serverUrl: "https://chat.example.test",
+    teamName: "demo",
+    snapshot: props.directory.value,
+    preferences: workspacePreferences(own.id, [], {}, {}),
+    recent: new Set([history.id]),
+    unavailable: "No channel list",
+  };
+  render(<QuickSwitch source={source} />);
+  fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "current-login" },
+  });
+  expect(
+    screen.getByRole("option", {
+      name: "current-login",
+      description: /Deactivated/,
+    }),
+  ).toBeTruthy();
 });

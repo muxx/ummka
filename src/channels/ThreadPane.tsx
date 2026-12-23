@@ -90,6 +90,10 @@ import {
   type ThreadVisitPlace,
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import {
+  ThreadMentionAuthors,
+  threadAuthors,
+} from "./thread-mention-authors.ts";
 import { compareReplies } from "./thread-page-policy.ts";
 import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
@@ -1754,7 +1758,7 @@ function ThreadContent({
       </div>
     );
   }
-  return (
+  const content = (
     <PublishedMentionChannel
       channelId={post.channelId}
       enabled={!inaccessible && !deletedRoot}
@@ -2034,6 +2038,31 @@ function ThreadContent({
           ))}
       </div>
     </PublishedMentionChannel>
+  );
+  return (
+    <ThreadMentionAuthors
+      value={
+        inaccessible || deletedRoot
+          ? null
+          : {
+              id: reader.rootId,
+              channelId: post.channelId,
+              people: () =>
+                threadAuthors(
+                  [...(root ? [root] : []), ...context, ...state.replies],
+                  userId,
+                  (id) => {
+                    const profile = resolve(id)?.profile;
+                    return profile && "username" in profile
+                      ? profile
+                      : undefined;
+                  },
+                ),
+            }
+      }
+    >
+      {content}
+    </ThreadMentionAuthors>
   );
 }
 

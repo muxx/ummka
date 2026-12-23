@@ -1606,7 +1606,7 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   };
   account.readSearchAuthors.mockResolvedValue([
     person,
-    { ...person, id: "b".repeat(26), username: "anya" },
+    { ...person, id: "b".repeat(26), username: "anya", deleteAt: 12 },
   ]);
   render(<Window account={account} />);
   const { input, form } = await open();
@@ -1620,6 +1620,7 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
   expect(input.value).toBe("from:");
   const selected = screen.getByRole("option", { name: /anya/ });
+  expect(selected.textContent).toContain("Деактивирован");
   selected.scrollIntoView = vi.fn();
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(selected.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });

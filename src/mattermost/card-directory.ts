@@ -67,13 +67,27 @@ export async function readCardDirectory(
   const page = query.page ?? 0;
   if (!Number.isSafeInteger(page) || page < 0 || (name && page !== 0))
     throw new TypeError("Invalid card directory page.");
-  const { profiles, nextPage } = await readActiveProfiles(
+  let result = await readActiveProfiles(
     config,
     undefined,
     name ? { term: name } : { page },
     signal,
   );
+  // A page hidden in full has no row to trigger the next scroll.
+  const skipped = new Set<string>();
+  while (!result.profiles.length && result.nextPage !== null) {
+    if (!result.lastId || skipped.has(result.lastId))
+      throw TypeError("Repeated Mattermost directory page.");
+    skipped.add(result.lastId);
+    result = await readActiveProfiles(
+      config,
+      undefined,
+      { page: result.nextPage },
+      signal,
+    );
+  }
   signal.throwIfAborted();
+  const { profiles, nextPage } = result;
   return {
     nextPage,
     items: profiles.map((profile) => ({

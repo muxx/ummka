@@ -91,7 +91,7 @@ test("rereads the account scope and advances only full pages", async () => {
 test("rejects stale identities and invalid query inputs", async () => {
   const invalidBatches = [
     [user(1), user(1)],
-    [{ ...user(1), delete_at: 4 }],
+    [user(1), { ...user(1), delete_at: 4 }],
     [{ ...user(1), delete_at: undefined }],
     Array.from({ length: 101 }, (_, i) => user(i)),
   ];
@@ -157,4 +157,24 @@ test("cancels before dispatch when scope arrives late and discards a late respon
     ).rejects.toBe("left team");
     expect(fetchApi).toHaveBeenCalledTimes(stage === "scope" ? 0 : 1);
   }
+});
+
+test("mixed search skips inactive rows without shifting remote restrictions", async () => {
+  const fetchApi = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      user(2),
+      { ...user(3), delete_at: 5 },
+      { ...user(4), remote_id: id(7) },
+      user(5),
+    ]),
+  );
+  const result = await readConversationRecipients(
+    new Configuration({ basePath, fetchApi }),
+    id(1),
+    team,
+    { kind: "search", term: "member" },
+    async () => ({ dmRecipientScope: "team" }),
+  );
+  expect(result.profiles.map((p) => p.id)).toEqual([id(2), id(5)]);
+  expect(result.activity?.map((p) => p.id)).toEqual([id(3)]);
 });

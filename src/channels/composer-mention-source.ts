@@ -7,9 +7,10 @@ import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
 export function composerMentionSource(
   {
     connection,
+    userId,
     team,
     policy,
-  }: Pick<TeamWorkspace, "connection" | "team" | "policy">,
+  }: Pick<TeamWorkspace, "connection" | "userId" | "team" | "policy">,
   channel: TeamSidebar["data"]["channels"][number],
   permission: ReturnType<typeof savedChannelPermissions>,
   joined: TeamSidebar["data"]["channels"],
@@ -18,6 +19,7 @@ export function composerMentionSource(
   const personal = channel.kind === "D" || channel.kind === "G";
   return {
     teamId: team.id,
+    userId,
     account: connection,
     channel: { id: channel.id, groupConstrained: channel.groupConstrained },
     team: personal

@@ -151,6 +151,8 @@ dialog.quick-switch-dialog {
   font-weight: 620;
 }
 .quick-switch-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
   margin-top: 2px;
   color: var(--muted);
   font-size: 0.76rem;
