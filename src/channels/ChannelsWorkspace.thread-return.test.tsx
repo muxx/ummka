@@ -25,14 +25,16 @@ const threads = () => screen.findByRole("button", { name: /^Threads/ });
 const pane = async () =>
   within(await screen.findByRole("complementary", { name: "Thread" }));
 
-async function openInbox(mentions = 0, unread = 0) {
+async function openInbox(mentions = 0, unread = 0, queuedRecovery = false) {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
     function (this: HTMLElement) {
       return this.matches(".thread-feed") ? 300 : 0;
     },
   );
-  const { account, teamRead } = liveWorkspace();
+  const { account, teamRead } = liveWorkspace(true, false, undefined, {
+    queuedRecovery,
+  });
   const post = inboxRow(account);
   const first = {
     ...reply,
@@ -493,5 +495,60 @@ test.each(["reply", "mention"])(
     );
     expect(write).toHaveBeenCalledTimes(2);
     expect(thread.queryByRole("button", { name: "Try again" })).toBeNull();
+  },
+);
+
+test.each(["scroll", "blur"])(
+  "a lost mention stays pending after %s during the queued membership check",
+  async (change) => {
+    const { row, mark, write, account, focus } = await openInbox(1, 0, true);
+    const release = deferred<void>();
+    const queued = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.matches(".thread-feed") ? 700 : 0;
+      },
+    );
+    write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+      sent?.();
+      account.readFollowedThreadState
+        .mockResolvedValueOnce({ ...mark, following: true })
+        .mockImplementationOnce(async () => {
+          queued();
+          await release.promise;
+          return { ...mark, following: true };
+        });
+      throw new TypeError("Lost receipt");
+    });
+    fireEvent.click(row);
+    const thread = await pane();
+    const feed = (await thread.findByText("Earlier")).closest<HTMLElement>(
+      ".thread-feed",
+    );
+    if (!feed) throw Error("Missing feed");
+    fireEvent.focus(window);
+    await waitFor(() => expect(queued).toHaveBeenCalledOnce());
+    if (change === "scroll") {
+      feed.scrollTop = 100;
+      fireEvent.scroll(feed);
+    } else {
+      focus.mockReturnValue(false);
+      fireEvent.blur(window);
+    }
+    await act(async () => release.resolve());
+    expect(write).toHaveBeenCalledOnce();
+    expect(row.querySelector(".inbox-mention-count")?.textContent).toBe("1");
+    const check = { name: "Check read status" };
+    expect(thread.getByRole("button", check)).toBeTruthy();
+    if (change === "scroll") {
+      feed.scrollTop = 400;
+      fireEvent.scroll(feed);
+    } else {
+      focus.mockReturnValue(true);
+      fireEvent.focus(window);
+    }
+    await waitFor(() => expect(mark.lastViewedAt).toBe(203));
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(thread.queryByRole("button", check)).toBeNull();
   },
 );

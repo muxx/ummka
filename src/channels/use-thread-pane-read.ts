@@ -380,8 +380,13 @@ export function useThreadPaneRead(
       }
       if (confirmingEnd && !stillCurrent())
         throw new DOMException("Thread end superseded", "AbortError");
-      if (recovery && !sameUnreadBoundary(recovery, membership))
-        return membership;
+      if (recovery) {
+        if (!sameUnreadBoundary(recovery, membership)) return membership;
+        // An unchanged end mention has zero unread replies. Only the
+        // recovery window can authorize a retry. Losing visibility must
+        // leave it pending, not confirm the unchanged membership.
+        if (recovery.recovery?.endMention) return;
+      }
       const window = readWindow();
       if (
         window.readAt !== undefined &&
@@ -401,7 +406,7 @@ export function useThreadPaneRead(
         hasEndMention(membership) &&
         window.atEnd &&
         window.readAt === undefined &&
-        (recovery?.recovery?.endMention || confirmingEnd?.kind === "mention") &&
+        confirmingEnd?.kind === "mention" &&
         membership.lastReplyAt === window.through;
       if (
         !endMention &&
@@ -542,7 +547,12 @@ export function useThreadPaneRead(
           inbox.observeMissingMembership(rootId);
           return;
         }
-        const mark = accept(answer, true);
+        // An unchanged mention is still pending. Reconciling it as a
+        // completed read starts a totals request that can invalidate the
+        // queued membership check before the retry is prepared.
+        const pendingMention =
+          attempt?.recovery?.endMention && sameUnreadBoundary(attempt, answer);
+        const mark = accept(answer, !pendingMention);
         if (!mark) return;
         if (
           manual?.status === "unknown" &&
