@@ -103,6 +103,7 @@ export function threadHistoryFixture(
   read: Mock<WorkspaceConnection["readThreadPage"]>,
   subscribe: WorkspaceConnection["subscribeToChannelHistory"],
   deletedRoots?: ReadonlyMap<string, string>,
+  channelRows: readonly LocalPost[] = [],
 ): WorkspaceConnection["readThreadWindow"] {
   const committed = new Map<
     string,
@@ -223,6 +224,24 @@ export function threadHistoryFixture(
         hi,
         ids: new Set(page.replies.map((r) => r.id)),
       };
+      // Like SQLite, include a visible fromPost that the server excludes.
+      const cursor = request.cursor;
+      if (cursor && !hidden.has(cursor.id)) {
+        const saved = channelRows.find(
+          (row) =>
+            row.id === cursor.id &&
+            row.createAt === cursor.createAt &&
+            row.channelId === request.channelId &&
+            row.rootId === request.rootId,
+        );
+        if (saved) {
+          thread.replies.set(
+            saved.id,
+            save(thread.replies.get(saved.id), saved),
+          );
+          span.ids.add(saved.id);
+        }
+      }
       const spans: Span[] = [];
       for (const prev of thread.spans) {
         if (cmp(prev.hi, lo) < 0 || cmp(prev.lo, hi) > 0) {

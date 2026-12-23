@@ -230,6 +230,24 @@
 .timeline-post-tools:empty {
   display: none;
 }
+/* On touch layouts the controls participate in header wrapping. */
+@media (pointer: coarse) {
+  .timeline-post:not([data-has-post-menu])
+    .timeline-post-tools[data-reply-slot] {
+    display: flex;
+  }
+  .timeline-post-tools[data-reply-slot]::before {
+    content: "";
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 740px) and (pointer: coarse) {
+  .timeline-post[data-has-post-menu]
+    .timeline-post-tools[data-reply-slot]::before {
+    display: none;
+  }
+}
 .timeline-post-tools
   button:is(
     :hover,

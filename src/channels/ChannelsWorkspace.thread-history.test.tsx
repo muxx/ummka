@@ -2126,6 +2126,16 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
+const disjointTails = [
+  "older",
+  "pending",
+  "newer",
+  "racing",
+  "noLatest",
+  "restrictedDown",
+  "restrictedUp",
+] as const;
+
 async function openLinkedReply(
   options: {
     more?: "up" | "down";
@@ -2135,6 +2145,9 @@ async function openLinkedReply(
     shortAppend?: boolean;
     largePage?: boolean;
     savedContext?: true | "partial";
+    staleTail?: (typeof disjointTails)[number];
+    denyLinkedReply?: boolean;
+    readingEarlier?: boolean;
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2207,20 +2220,71 @@ async function openLinkedReply(
       ? { kind: "remote" as const, cursor }
       : { kind: "end" as const };
   };
-  account.readThreadWindow.mockImplementation(async () => ({
-    kind: "ready",
-    root: post,
-    replies: [
-      ...(up ? olderRows : []),
-      incoming,
-      ...((continuation && down) || live ? [later] : []),
-    ].map((r) => ({
-      ...r,
-      messageSource: null,
-    })),
-    up: boundary(up, older),
-    down: boundary(down, continuation),
-  }));
+  const tail = deferred<void>();
+  const retry = deferred<void>();
+  let verifying = false;
+  account.readThreadWindow.mockImplementation(async ({ position }) => {
+    if (options.readingEarlier && live && !up) {
+      if (position.kind === "around" && position.postId === earlier.id)
+        return {
+          kind: "ready",
+          root: post,
+          replies: [{ ...earlier, messageSource: null }],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      if (position.kind === "around" && position.postId === incoming.id)
+        return { kind: "missing" };
+      return {
+        kind: "ready",
+        root: post,
+        replies: [{ ...later, messageSource: null }],
+        up: { kind: "remote", cursor: incoming },
+        down: { kind: "end" },
+      };
+    }
+    const stale = down && !up && !live && options.staleTail;
+    if (stale && position.kind === "around" && position.postId === incoming.id)
+      return options.denyLinkedReply && (stale !== "racing" || verifying)
+        ? { kind: "unavailable", reason: "reply" }
+        : { kind: "missing" };
+    if (stale === "noLatest") return { kind: "missing" };
+    if (stale === "newer" || stale === "racing")
+      return {
+        kind: "ready",
+        root: post,
+        replies: [{ ...later, messageSource: null }],
+        up: { kind: "remote", cursor: later },
+        down: { kind: "end" },
+      };
+    if (stale && stale !== "older")
+      return {
+        kind: "ready",
+        root: post,
+        replies: [],
+        up: stale === "restrictedUp" ? { kind: "restricted" } : { kind: "end" },
+        down:
+          stale === "pending"
+            ? { kind: "pendingTail", cursor: null }
+            : stale === "restrictedDown"
+              ? { kind: "restricted" }
+              : { kind: "end" },
+      };
+    return {
+      kind: "ready",
+      root: post,
+      replies: [
+        ...(up || stale ? olderRows : []),
+        ...(stale ? [] : [incoming]),
+        ...((continuation && down) || live ? [later] : []),
+      ].map((r) => ({
+        ...r,
+        messageSource: null,
+      })),
+      up: boundary(up || !!stale, older),
+      down: boundary(down, continuation),
+    };
+  });
   account.readThreadPage.mockImplementation(async ({ direction, cursor }) => {
     if (!cursor)
       return {
@@ -2229,6 +2293,27 @@ async function openLinkedReply(
         replies: live ? [incoming, later] : [incoming],
       };
     await gates[direction].promise;
+    if (
+      direction === "down" &&
+      down &&
+      options.staleTail &&
+      options.staleTail !== "older"
+    ) {
+      if (cursor.id !== incoming.id)
+        throw Error("Verification crossed the gap");
+      await tail.promise;
+      if (options.staleTail === "racing" && !verifying) {
+        verifying = true;
+        return {
+          ...page,
+          root: { ...root, message: post.message, isFollowing: true },
+          replies: [later],
+          next: null,
+        };
+      }
+      if (verifying) await retry.promise;
+      live = true;
+    }
     if (direction === "up") up = true;
     else down = true;
     return {
@@ -2295,6 +2380,8 @@ async function openLinkedReply(
     row,
     editor,
     start,
+    verifyTail: () => act(async () => tail.resolve()),
+    retryTail: () => act(async () => retry.resolve()),
     settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
     async failNewer() {
       await act(async () =>
@@ -2588,6 +2675,85 @@ test.each([
     )
       expect(row.getBoundingClientRect().top).toBe(440);
     else expect(feed.scrollTop).toBe(72);
+  },
+);
+
+test("verification while reading the older fragment keeps both sides of the gap", async () => {
+  const { feed, row, settle, verifyTail } = await openLinkedReply({
+    savedContext: true,
+    staleTail: "newer",
+    readingEarlier: true,
+  });
+  await settle("down");
+  const earlier = within(feed).getByText("Earlier reply").closest("article");
+  if (!earlier) throw Error("Missing earlier article");
+  earlier.getBoundingClientRect = () =>
+    new DOMRect(0, 100 - feed.scrollTop, 400, 80);
+  fireEvent.wheel(feed, { deltaY: -100 });
+  feed.scrollTop = 70;
+  fireEvent.scroll(feed);
+  await verifyTail();
+  expect(within(feed).getByText("Later reply")).toBeTruthy();
+  expect(row.isConnected).toBe(true);
+  expect(earlier.isConnected).toBe(true);
+  expect(feed.querySelector('[data-thread-edge="up"]')).toBeTruthy();
+  await settle("up");
+  expect(feed.querySelector('[data-thread-edge="up"]')).toBeNull();
+});
+
+test.each(disjointTails)(
+  "a refusal while checking a disjoint tail removes the linked reply (%s)",
+  async (staleTail) => {
+    const { feed, settle, verifyTail } = await openLinkedReply({
+      savedContext: true,
+      staleTail,
+      denyLinkedReply: true,
+    });
+    await settle("down");
+    if (staleTail === "racing") {
+      expect(within(feed).getByText(reply.message)).toBeTruthy();
+      await verifyTail();
+    }
+    expect(within(feed).queryByText(reply.message)).toBeNull();
+    await settle("up");
+    expect(within(feed).queryByText(reply.message)).toBeNull();
+  },
+);
+
+test.each(disjointTails)(
+  "a disjoint local tail cannot displace the linked last reply while the gap closes (%s)",
+  async (staleTail) => {
+    const { feed, row, editor, settle, verifyTail, retryTail } =
+      await openLinkedReply({
+        savedContext: true,
+        staleTail,
+      });
+    act(() => editor.focus());
+    const checkFrame = (gap: boolean) => {
+      expect(within(feed).getByText(reply.message).closest("article")).toBe(
+        row,
+      );
+      expect(row.hasAttribute("data-post-arrival")).toBe(true);
+      expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+      expect(!!feed.querySelector('[data-thread-edge="up"]')).toBe(gap);
+      expect(document.activeElement).toBe(editor);
+    };
+    checkFrame(true);
+    await settle("down");
+    checkFrame(true);
+    if (staleTail !== "older") {
+      expect(within(feed).queryByText("Later reply")).toBeNull();
+      await verifyTail();
+      if (staleTail === "racing") {
+        checkFrame(true);
+        expect(within(feed).queryByText("Later reply")).toBeNull();
+        await retryTail();
+      }
+      expect(within(feed).getByText("Later reply")).toBeTruthy();
+      checkFrame(true);
+    }
+    await settle("up");
+    checkFrame(false);
   },
 );
 

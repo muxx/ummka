@@ -647,6 +647,82 @@ const scope = {
   collapsedThreads: true,
 };
 
+test.each([
+  ["empty", 121],
+  ["nonempty", 121],
+  ["empty", 301],
+  ["nonempty", 301],
+] as const)(
+  "a local older edge retains a visible reply clipped by linked verification (%s, %i replies)",
+  async (page, count) => {
+    const rows = numberedReplies(count);
+    const linked = rows[count - 2];
+    const readThreadWindow = vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => {
+        const end =
+          position.kind === "before"
+            ? rows.findIndex((row) => row.id === position.cursor.id)
+            : count;
+        const start = Math.max(0, end - 120);
+        return {
+          kind: "ready",
+          root,
+          replies: rows.slice(start, end),
+          up: start ? { kind: "local", cursor: rows[start] } : { kind: "end" },
+          down:
+            end === count
+              ? { kind: "end" }
+              : { kind: "local", cursor: rows[end - 1] },
+        };
+      },
+    );
+    const reader = threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        readSavedProfiles: vi.fn(),
+        completeThreadHistory: vi.fn(async () => {}),
+        prepareOpeningPosts: vi.fn(),
+        readThreadWindow,
+        readThreadPage: vi.fn().mockResolvedValue({
+          kind: "page",
+          root,
+          replies: page === "empty" ? [] : [rows[count - 1]],
+          next: null,
+        }),
+      },
+      "t".repeat(26),
+    );
+    reader.observeReadingPlace(() => ({
+      top: 0,
+      id: rows[0].id,
+      atEnd: false,
+      visibleCount: 3,
+      visibleFrom: rows[0],
+      visibleThrough: rows[2],
+    }));
+    const result = await reader.readThreadPage(
+      {
+        ...scope,
+        direction: "down",
+        cursor: { id: linked.id, createAt: linked.createAt },
+        linkedCursor: true,
+      },
+      undefined,
+      true,
+    );
+    if (result.kind !== "page") throw Error("Missing page");
+    expect(result.stored?.replies.map((row) => row.id)).toEqual(
+      rows.map((row) => row.id),
+    );
+    expect(readThreadWindow.mock.calls.map(([q]) => q.position.kind)).toEqual([
+      page === "empty" ? "latest" : "around",
+      "before",
+      ...(count > 240 ? ["before"] : []),
+      ...(page === "empty" ? [] : ["around"]),
+    ]);
+  },
+);
+
 test.each(["detached", "connected", "joined during preparation"] as const)(
   "a signed event prepares the new root and only connected replies (%s)",
   async (mode) => {

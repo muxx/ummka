@@ -64,10 +64,12 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
+import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   focusOutsideTimelinePost,
   isReadingVisible,
+  isTimelineAtEnd,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
   measureTimeline,
@@ -419,7 +421,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
   private readingPlace?: ReadingSnapshot &
-    ReturnType<typeof recordTimelineScroll>;
+    ReturnType<typeof recordTimelineScroll> & { manual?: boolean };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -472,7 +474,6 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private restoreContentLayout(pane: HTMLElement) {
     const reading = this.readingPlace;
-    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
     if (
       !reading ||
       !pane.clientHeight ||
@@ -484,7 +485,8 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       reading.place?.anchors.length ||
       (!reading.place &&
-        end - pane.scrollTop > 2 &&
+        // CSSOM rounds the scroll range. Let the browser clamp to the
+        // true end even when a resize only adds a fraction of a CSS pixel.
         this.props.page?.newer.kind === "end" &&
         !this.props.historical &&
         !edgeLoading(this.props.edgeReads))
@@ -526,23 +528,58 @@ class TimelineScroller extends Component<ScrollProps> {
     };
   }
 
-  private rememberReading(pane: HTMLElement) {
+  private rememberReading(pane: HTMLElement, scrolled = false) {
     if (!pane.clientHeight || this.viewportChanged()) return;
-    if (
-      this.lastCorrection?.clamped &&
-      this.lastCorrection.top === pane.scrollTop &&
-      this.readingPlace?.place
-    ) {
+    // Returning to a previously clamped offset after a gesture is a new position.
+    if (this.lastCorrection?.top !== pane.scrollTop)
+      this.lastCorrection = undefined;
+    if (this.lastCorrection?.clamped && this.readingPlace?.place) {
       Object.assign(
         this.readingPlace,
         recordTimelineScroll(pane, this.readingPlace.withinFollowDistance),
       );
       return;
     }
-    this.readingPlace = this.measureReading(pane);
+    const manual = this.holdManualPosition(pane, scrolled);
+    this.readingPlace = manual
+      ? { ...this.measureReading(pane, true), manual: true }
+      : this.measureReading(pane);
+  }
+
+  private holdManualPosition(pane: HTMLElement, scrolled: boolean) {
+    // Focus can reveal the link before its placement frame. Reader input
+    // cancels centering and owns the position from then on.
+    if (this.centering.pending) return false;
+    const previous = this.readingPlace;
+    // ResizeObserver can see the gesture before scroll. Two offsets can
+    // round to the same CSSOM maximum. Only a true range clamp is automatic.
+    if (!scrolled) {
+      if (
+        previous?.top === pane.scrollTop ||
+        this.lastCorrection?.top === pane.scrollTop
+      )
+        return previous?.manual;
+      if (!previous || isTimelineRangeClamp(pane, previous)) return false;
+    }
+    // Remember the gesture even far from the end. Shrinking content
+    // can later put this same position inside the rounding tolerance.
+    return (
+      !isTimelineAtEnd(pane) ||
+      pane.scrollTop <
+        (clampedTimelineOffset(pane, pane.scrollHeight) ??
+          pane.scrollHeight - pane.clientHeight)
+    );
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
+    // React can commit between a gesture and its scroll event. Use the same
+    // sampling as ResizeObserver before restoring the pre-commit anchor.
+    if (
+      this.readingPlace &&
+      isReadingVisible(pane) &&
+      !isTimelineScrollPosition(pane, this.readingPlace)
+    )
+      this.rememberReading(pane);
     const saved = this.readingPlace;
     // A row can grow before React appends a post and before ResizeObserver
     // sees the growth. Keep the link or live end unless the reader moved.
@@ -550,7 +587,8 @@ class TimelineScroller extends Component<ScrollProps> {
       saved &&
       isReadingVisible(pane) &&
       isTimelineScrollPosition(pane, saved) &&
-      ((this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
+      ((saved.manual && !this.centering.pending) ||
+        (this.linkedPost && saved.place?.anchors[0]?.id === this.linkedPost) ||
         (!historical && saved.place === null))
     )
       return saved;
@@ -933,7 +971,7 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             }
             this.handleReaderMovement(pane, movement);
-            if (previous !== top) this.rememberReading(pane);
+            if (previous !== top || movement) this.rememberReading(pane, true);
             this.observeUnread();
           }}
           aria-label={this.props.label}

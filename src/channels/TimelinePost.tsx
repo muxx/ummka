@@ -149,6 +149,46 @@ type ThreadSummary = NonNullable<LocalPost["threadSummary"]>;
 
 export { formatReplyCount } from "./reply-count.ts";
 
+function useReplyCountReveal(
+  postElement: RefObject<HTMLElement | null>,
+  id: string | null,
+  visible: boolean,
+) {
+  const awaitingCount = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const reveal = id && awaitingCount.current === id && visible;
+    awaitingCount.current = visible ? null : id;
+    if (
+      !reveal ||
+      !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches
+    )
+      return;
+    const button = postElement.current?.querySelector<HTMLElement>(
+      ".timeline-thread-count",
+    );
+    const viewport = button
+      ?.closest(".timeline-scroll")
+      ?.getBoundingClientRect();
+    if (!button || !viewport) return;
+    const bounds = button.getBoundingClientRect();
+    if (
+      bounds.bottom <= viewport.top ||
+      bounds.top >= viewport.bottom + bounds.height
+    )
+      return;
+    // Grow the row by its actual (possibly wrapped) height. The timeline's
+    // resize observer keeps the reading position through each layout.
+    const animation = button.animate?.(
+      [
+        { marginTop: `-${button.offsetHeight}px`, clipPath: "inset(100% 0 0)" },
+        { marginTop: getComputedStyle(button).marginTop, clipPath: "inset(0)" },
+      ],
+      { duration: 180, easing: "ease-out" },
+    );
+    return () => animation?.cancel();
+  }, [id, visible, postElement]);
+}
+
 function ReplyCount({
   summary,
   locale,
@@ -629,6 +669,21 @@ const TimelinePostRow = memo(function TimelinePostRow({
   const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const postElement = useRef<HTMLElement>(null);
+  const summary =
+    !post.outgoing && !post.rootId && (collapsedThreads || system)
+      ? post.threadSummary
+      : undefined;
+  const showCount = Boolean(summary && summary.replyCount > 0);
+  const knownDiscussion =
+    system && !post.outgoing && !summary && post.hasSavedEventReply;
+  const showDiscussion = showCount || knownDiscussion;
+  useReplyCountReveal(
+    postElement,
+    !inThread && !placeholder && !post.outgoing && !post.rootId && onOpenThread
+      ? post.id
+      : null,
+    Boolean(showDiscussion),
+  );
   const createdAt = placeholder ? undefined : post.createAt;
   const { today, dayKey, date } = (hasMenu && !post.outgoing && menuDate) || {};
   const stamp = useMemo(() => {
@@ -687,10 +742,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
     post.outgoing.state.kind !== "sending" &&
     post.outgoing.state.kind !== "delivered";
   const priority = post.outgoing ? undefined : post.displayPriority;
-  const summary =
-    !post.outgoing && !post.rootId && (collapsedThreads || system)
-      ? post.threadSummary
-      : undefined;
   const eventPost =
     system &&
     !post.outgoing &&
@@ -708,10 +759,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
       {!continuation && sending}
     </PostTimestamp>
   );
-  const showCount = Boolean(summary && summary.replyCount > 0);
-  const knownDiscussion =
-    system && !post.outgoing && !summary && post.hasSavedEventReply;
-  const showDiscussion = showCount || knownDiscussion;
   const open =
     !post.outgoing &&
     (!system || showDiscussion) &&
@@ -719,10 +766,10 @@ const TimelinePostRow = memo(function TimelinePostRow({
     onOpenThread
       ? () => onOpenThread(post)
       : undefined;
-  // Reserve the same width before and after the canonical post gains its buttons.
-  const toolbarButtons =
-    Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
-    (hasMenu ? (isMobile ? 1 : 2) : 0);
+  // Keep the author line at the same width when the reply action moves
+  // below the message. Otherwise a wrapped name can lose a line mid-reveal.
+  const replySlot = Boolean(post.outgoing ? onOpenThread : open && !system);
+  const toolbarButtons = Number(replySlot) + (hasMenu ? (isMobile ? 1 : 2) : 0);
   const attachments = !post.outgoing && post.attachments;
   const hasAttachments =
     attachments &&
@@ -849,7 +896,10 @@ const TimelinePostRow = memo(function TimelinePostRow({
             </span>
           )}
           {!post.outgoing && (
-            <div className="timeline-post-tools">
+            <div
+              className="timeline-post-tools"
+              data-reply-slot={(replySlot && showDiscussion) || undefined}
+            >
               {open && !showDiscussion && (
                 <button
                   type="button"
