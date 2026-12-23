@@ -486,10 +486,11 @@ export function openThreadReplyWindow(
     | "archived"
     | "limited"
     | undefined;
+  const restricted = (post: Pick<LocalPost, "id" | "createAt">) =>
+    (post.createAt <= cutoff && !confirmedBelowCutoff.has(post.id)) ||
+    withheld.has(post.id);
   const hasAccess = (post: Pick<LocalPost, "id" | "createAt">) =>
-    (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
-    !withheld.has(post.id) &&
-    !awaitingBody.has(post.id);
+    !restricted(post) && !awaitingBody.has(post.id);
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     hasAccess(post) && !deleted.has(post.id);
 
@@ -1595,10 +1596,16 @@ export function openThreadReplyWindow(
     if (
       target &&
       (target.channelId !== channelId ||
-        (target.rootId ?? target.id) !== rootId ||
-        !canShow(target))
+        (target.rootId ?? target.id) !== rootId)
     )
       return false;
+    // A changed access revision invalidates the window. Only a confirmed
+    // restriction or deletion of this target rules out retrying the link.
+    const rejectedJump = () =>
+      target && (deleted.has(target.id) || restricted(target))
+        ? ("unavailable" as const)
+        : false;
+    if (target && !canShow(target)) return rejectedJump();
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1610,7 +1617,7 @@ export function openThreadReplyWindow(
         const revision = accessRevision;
         const local = await account.readJumpWindow?.(scope, signal, target);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return false;
+        if (revision !== accessRevision) return rejectedJump();
         if (local?.kind === "unavailable") {
           if (local.reason !== "reply")
             stop(local.reason === "deleted" ? "deleted" : "forbidden");
@@ -1647,7 +1654,7 @@ export function openThreadReplyWindow(
         }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return false;
+        if (revision !== accessRevision) return rejectedJump();
       } else {
         // Inbox and saved history can both lag by several pages. Only a
         // cursorless request reaches the newest page in one jump.
@@ -1709,8 +1716,9 @@ export function openThreadReplyWindow(
       });
       return true;
     } catch (error) {
-      if (!signal.aborted) stopOnReadRefusal(error);
-      return false;
+      if (signal.aborted) return false;
+      stopOnReadRefusal(error);
+      return rejectedJump();
     }
   }
   if (removedRoot) stop("deleted");

@@ -1507,10 +1507,12 @@ test("the return bar keeps the linked reply centered at 125% until manual scroll
   expect(pane.scrollTop).toBeCloseTo(420);
 });
 
-test.each(["denied", "retry"])(
+test.each(["denied", "retry", "deleted", "restricted", "other deletion"])(
   "a missing linked reply distinguishes a confirmed denial from a temporary failure (%s)",
   async (mode) => {
     const { account, field, link, earlier } = await openLinkedDiscussion(false);
+    const started = deferred();
+    const held = deferred();
     const old = account.readThreadWindow.getMockImplementation();
     account.readThreadWindow.mockImplementation(async (query, options) => {
       if (
@@ -1518,13 +1520,46 @@ test.each(["denied", "retry"])(
         query.position.postId === earlier.id
       ) {
         if (mode === "retry") throw new Error("storage");
-        return { kind: "unavailable", reason: "reply" };
+        if (mode === "denied") return { kind: "unavailable", reason: "reply" };
+        started.resolve();
+        await held.promise;
+        if (mode === "deleted") return { kind: "unavailable", reason: "reply" };
+        return {
+          kind: "ready",
+          root,
+          replies: [earlier],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
       }
       if (!old) throw Error("Missing history fixture");
       return old(query, options);
     });
     fireEvent.click(link);
-    if (mode === "retry")
+    if (mode !== "retry" && mode !== "denied") {
+      await started.promise;
+      await act(async () => {
+        if (mode === "restricted")
+          account.notifyChannelHistoryChanged(
+            design,
+            undefined,
+            [],
+            undefined,
+            undefined,
+            [{ kind: "body", postId: earlier.id }],
+          );
+        else
+          account.notifyChannelHistoryChanged(design, undefined, [
+            {
+              kind: "remove",
+              channelId: design,
+              id: mode === "deleted" ? earlier.id : "x".repeat(26),
+            },
+          ]);
+        held.resolve();
+      });
+    }
+    if (mode === "retry" || mode === "other deletion")
       await screen.findByRole("button", { name: "Try again" });
     else {
       await screen.findByText("This message is unavailable.");
