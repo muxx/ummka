@@ -14,8 +14,8 @@ import {
   type ThreadOpeningMark,
   type ThreadReadingPlace,
 } from "./thread-inbox.ts";
+import { compareReplies, linkedReplyFallback } from "./thread-page-policy.ts";
 import {
-  compareReplies,
   type ThreadPage,
   type ThreadViewPageRequest,
   threadHistorySeed,
@@ -456,15 +456,12 @@ export function threadHistoryAccount(
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
       const link = linkedCursor ? query.cursor : undefined;
-      function disjointTail(window: SavedThread) {
-        return (
-          !!link &&
-          emptyTail &&
-          !window.replies.some((row) => row.id === link.id)
-        );
-      }
       function lookup(): ThreadWindowQuery["position"] | undefined {
-        if (!keepPlace || snapshot.kind !== "ready" || disjointTail(snapshot))
+        if (
+          !keepPlace ||
+          snapshot.kind !== "ready" ||
+          linkedReplyFallback(snapshot, link, emptyTail)
+        )
           return;
         const place = currentPlace?.();
         if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
@@ -587,47 +584,29 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
-        // An empty page after a permalink cannot join a disjoint interval.
-        // Check for lost access or a concurrent join before keeping the gap.
-        if (
-          link &&
-          (snapshot.kind === "missing" ||
-            (snapshot.kind === "ready" && disjointTail(snapshot)))
-        ) {
+        const fallback = linkedReplyFallback(snapshot, link, emptyTail);
+        if (fallback) {
           const linked = await readWindow({
             kind: "around",
-            postId: link.id,
+            postId: fallback.link.id,
           });
           signal?.throwIfAborted();
           if (linked.kind === "missing") {
-            // A newer partial write can supersede this page without
-            // establishing any latest window. Retry the original cursor once.
-            if (snapshot.kind === "missing")
+            if (fallback.kind === "retry")
               throw new PostObservationSuperseded();
-            // A restricted backward scan can return no rows with a newer
-            // edge of "end". Only a complete empty window proves no replies.
-            const last = snapshot.replies.at(-1);
-            const endedBeforeLink =
-              snapshot.down.kind === "end" &&
-              (last
-                ? compareReplies(last, link) < 0
-                : snapshot.up.kind === "end");
             return {
               ...signed,
               signedReplyIds,
-              ...(!endedBeforeLink && {
-                pendingLinkedTail: {
-                  status: "ready",
-                  pendingTail: true,
-                  cursor: link,
-                },
-              }),
+              ...(fallback.verify && { verifyLinkedFrom: fallback.link }),
               recheckAccess,
-              root: { ...signed.root, storedBody: snapshot.root },
+              root: { ...signed.root, storedBody: fallback.root },
             };
           }
           snapshot = linked;
-          if (linked.kind === "ready" && !disjointTail(linked))
+          if (
+            linked.kind === "ready" &&
+            !linkedReplyFallback(linked, link, emptyTail)
+          )
             return project();
         }
         // A newer page can remove the member used to locate this interval.

@@ -90,9 +90,9 @@ import {
   type ThreadVisitPlace,
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import { compareReplies } from "./thread-page-policy.ts";
 import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
-  compareReplies,
   isLatestThreadWindow,
   knownThreadEnd,
   openThreadReplyWindow,
