@@ -25,6 +25,8 @@ pub mod linux;
 pub struct PendingUpdate {
     candidate: Mutex<Option<Candidate>>,
     #[cfg(target_os = "linux")]
+    deb: linux::deb::Shared,
+    #[cfg(target_os = "linux")]
     installers: std::sync::Mutex<linux::Installers>,
 }
 
@@ -41,6 +43,12 @@ pub struct Offer {
     read_only_volume: bool,
     #[cfg(target_os = "linux")]
     app_image: bool,
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deb: Option<linux::deb::Action>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cached: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -97,17 +105,28 @@ pub async fn check_app_update<R: Runtime>(
     } else {
         "linux-x86_64"
     });
-    let update = builder
-        .configure_client(|client| {
-            client
-                .connect_timeout(Duration::from_secs(15))
-                .read_timeout(Duration::from_secs(30))
-        })
-        .build()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?;
+    let manifest = async move {
+        builder
+            .configure_client(|client| {
+                client
+                    .connect_timeout(Duration::from_secs(15))
+                    .read_timeout(Duration::from_secs(30))
+            })
+            .build()?
+            .check()
+            .await
+    };
+    #[cfg(target_os = "linux")]
+    if linux::deb::enabled() {
+        return linux::deb::check(
+            &pending,
+            &mut slot,
+            app.package_info().version.clone(),
+            manifest,
+        )
+        .await;
+    }
+    let update = manifest.await.map_err(|e| e.to_string())?;
     *slot = update.map(|update| {
         let archive = slot
             .take()
@@ -129,6 +148,10 @@ pub async fn check_app_update<R: Runtime>(
         read_only_volume: false,
         #[cfg(target_os = "linux")]
         app_image: linux::appimage::active(),
+        #[cfg(target_os = "linux")]
+        deb: None,
+        #[cfg(target_os = "linux")]
+        cached: false,
         #[cfg(target_os = "macos")]
         read_only_volume: read_only_volume(&executable).map_err(|e| e.to_string())?,
     }))
@@ -142,12 +165,47 @@ fn read_only_volume(executable: &std::path::Path) -> rustix::io::Result<bool> {
         .contains(StatVfsMountFlags::RDONLY))
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn download_app_update<R: Runtime>(
+    app: AppHandle<R>,
+    pending: State<'_, PendingUpdate>,
+    version: String,
+    deb: Option<linux::deb::Action>,
+) -> Result<(), String> {
+    let mut slot = pending.candidate.lock().await;
+    if !linux::deb::enabled() {
+        return download(&mut slot, version).await;
+    }
+    let running = app.package_info().version.clone();
+    pending
+        .guard_download(deb.clone(), version.clone(), running.clone())
+        .await?;
+    if slot
+        .as_ref()
+        .is_some_and(|c| c.update.version == version && c.archive.is_some())
+    {
+        return Ok(());
+    }
+    let result = download(&mut slot, version.clone()).await;
+    if let Err(error) = pending.guard_download(deb, version, running).await {
+        *slot = None;
+        return Err(error);
+    }
+    result
+}
+
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn download_app_update(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
     let mut slot = pending.candidate.lock().await;
+    download(&mut slot, version).await
+}
+
+async fn download(slot: &mut Option<Candidate>, version: String) -> Result<(), String> {
     let candidate = slot
         .as_mut()
         .filter(|c| c.update.version == version)

@@ -16,7 +16,12 @@ import {
   UpdateSettings,
 } from "./AppUpdates";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    constructor(public onmessage: (stage: string) => void) {}
+  },
+}));
 vi.mock("../build-platform", () => ({
   targetPlatform: "linux",
   isAndroid: false,
@@ -491,7 +496,10 @@ test.each(["ru", "en"] as const)(
     );
     expect(calls("restart_app_update")).toHaveLength(0);
     expect(calls("install_app_update")).toEqual([
-      ["install_app_update", { version, deb: next }],
+      [
+        "install_app_update",
+        { version, deb: next, progress: expect.anything() },
+      ],
     ]);
     expect(calls("download_app_update")).toHaveLength(0);
   },
@@ -528,7 +536,14 @@ test.each(["download", "install", "update"])(
     expect([
       ...calls("download_app_update"),
       ...calls("install_app_update"),
-    ]).toEqual([[command, { version, deb: fromApt ? apt : github }]]);
+    ]).toEqual([
+      [
+        command,
+        fromApt
+          ? { version, deb: apt, progress: expect.anything() }
+          : { version, deb: github },
+      ],
+    ]);
   },
 );
 
@@ -934,6 +949,7 @@ test("Check now can get a fresh offer after an unconfirmed install rolls back", 
   expect(calls("install_app_update")[1]?.[1]).toEqual({
     version: fresh.version,
     deb: fresh.deb,
+    progress: expect.anything(),
   });
 });
 
@@ -961,4 +977,77 @@ test("holding Space on confirmation Retry cannot start a new offer check", async
   expect(calls("check_app_update")).toHaveLength(2);
   await click("Повторить");
   await waitFor(() => expect(calls("check_app_update")).toHaveLength(3));
+});
+
+test.each(["ru", "en"] as const)(
+  "one APT operation follows the user between Settings and the card in %s",
+  async (language) => {
+    const ru = language === "ru";
+    let finish!: () => void;
+    let installed = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "installed_app_update") return installed ? version : null;
+      if (cmd === "install_app_update")
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+    });
+    const { rerender } = render(updateSurfaces(language, true));
+    const update = ru ? "Обновить" : "Update";
+    await click(update);
+    await screen.findByText(
+      ru
+        ? "Подтвердите обновление в системном окне"
+        : "Confirm the update in the system dialog",
+    );
+    const { progress } = (calls("install_app_update")[0]?.[1] ?? {}) as {
+      progress: { onmessage: (s: string) => void };
+    };
+    for (const [stage, rus, eng] of [
+      ["checking", "Проверяем пакеты…", "Checking packages…"],
+      ["downloading", "Загружаем Ummka 1.2.3…", "Downloading Ummka 1.2.3…"],
+      ["installing", "Идёт установка…", "Installing update…"],
+      ["verifying", "Проверяем установку…", "Verifying installation…"],
+    ] as const) {
+      act(() => progress.onmessage(stage));
+      for (const settings of [false, true]) {
+        rerender(updateSurfaces(language, settings));
+        expect(await screen.findByText(ru ? rus : eng)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: update }));
+        if (settings)
+          fireEvent.click(
+            screen.getByRole("button", {
+              name: ru ? "Проверить сейчас" : "Check now",
+            }),
+          );
+      }
+    }
+    expect(calls("check_app_update")).toHaveLength(1);
+    expect(calls("install_app_update")).toHaveLength(1);
+    expect(calls("download_app_update")).toHaveLength(0);
+    installed = true;
+    await act(async () => finish());
+    act(() => progress.onmessage("downloading"));
+    expect(
+      await screen.findByRole("button", {
+        name: ru ? "Перезапустить" : "Restart",
+      }),
+    ).toBeTruthy();
+  },
+);
+
+test("dismissing the authorization prompt waits for another click", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return aptOffer;
+    if (cmd === "install_app_update") throw "deb-cancelled";
+    return null;
+  });
+  mount();
+  await click("Обновить");
+  await screen.findByText("Обновление отменено");
+  expect(calls("install_app_update")).toHaveLength(1);
+  await click("Обновить");
+  expect(calls("install_app_update")).toHaveLength(2);
+  expect(calls("download_app_update")).toHaveLength(0);
 });
