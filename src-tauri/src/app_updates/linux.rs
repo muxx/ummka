@@ -186,6 +186,54 @@ fn launch_installer(path: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+// APT lock files persist after APT exits and often cannot be opened by the
+// desktop user. Compare their device/inode with active kernel locks instead.
+// This is only a hint for Retry. APT still acquires its own locks on every run.
+fn locks_busy(paths: &[&str]) -> Option<bool> {
+    use rustix::fs::{major, minor};
+    use std::{fs, os::unix::fs::MetadataExt};
+    let mut keys = Vec::new();
+    for path in paths {
+        let meta = match fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        keys.push(format!(
+            "{:02x}:{:02x}:{}",
+            major(meta.dev()),
+            minor(meta.dev()),
+            meta.ino()
+        ));
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    let locks = fs::read_to_string("/proc/locks").ok()?;
+    Some(
+        locks
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(5))
+            .any(|key| keys.iter().any(|k| k == key)),
+    )
+}
+
+#[tauri::command]
+pub async fn deb_installer_busy() -> Option<bool> {
+    tauri::async_runtime::spawn_blocking(|| {
+        locks_busy(&[
+            "/run/ummka-apt.lock",
+            "/var/lib/dpkg/lock-frontend",
+            "/var/lib/dpkg/lock",
+            "/var/cache/apt/archives/lock",
+            "/var/lib/apt/lists/lock",
+        ])
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[tauri::command]
 pub async fn restart_app_update<R: Runtime>(
     app: AppHandle<R>,

@@ -152,6 +152,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "macos")]
             app_updates::install_app_update,
             #[cfg(target_os = "linux")]
+            app_updates::linux::deb_installer_busy,
+            #[cfg(target_os = "linux")]
             app_updates::linux::installed_app_update,
             #[cfg(target_os = "linux")]
             app_updates::linux::install_app_update,

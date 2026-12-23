@@ -1,22 +1,86 @@
-import { type RefObject, useId, useLayoutEffect, useRef } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import { guardButtonActivation } from "../controls/button-activation";
 import { useFocusOnRemoval } from "../controls/use-focus-on-removal";
 import { WindowDialog } from "../controls/WindowDialog";
 import type { EntryLanguage } from "../entry/language";
 
+import { debInstallerBusy } from "./client";
+
 export const debMessages = {
+  "deb-invalid": {
+    ru: "Не удалось проверить подпись. Обновление остановлено.",
+    en: "Signature verification failed. Update stopped.",
+  },
+  "deb-identity": {
+    ru: "Источник или версия пакета не совпадают. Обновление остановлено.",
+    en: "Package source or version mismatch. Update stopped.",
+  },
   "deb-permissions": {
     ru: "Попросите администратора проверить права доступа к файлам и папкам APT.",
     en: "Ask an administrator to check permissions on APT files and folders.",
+  },
+  "deb-unknown": {
+    ru: "Не удалось подтвердить установку. Проверьте версию в системе.",
+    en: "Couldn’t confirm installation. Check the installed version.",
+  },
+  "deb-authorization": {
+    ru: "Не удалось получить права. Обновите Ummka через терминал или повторите попытку.",
+    en: "Couldn’t get permission. Update Ummka in a terminal or try again.",
+  },
+  "deb-dependencies": {
+    ru: "Не хватает нужных версий системных пакетов. Обновите систему.",
+    en: "Required packages are missing. Update your system.",
+  },
+  "deb-space": {
+    ru: "Освободите место на диске и повторите попытку.",
+    en: "Free up disk space and try again.",
+  },
+  "deb-network": {
+    ru: "Не удалось скачать пакеты. Проверьте подключение к интернету.",
+    en: "Couldn’t download packages. Check your internet connection.",
+  },
+  "deb-missing": {
+    ru: "Пакет не найден. Обновите списки пакетов в APT.",
+    en: "Package not found. Refresh the APT package lists.",
+  },
+  "deb-interrupted": {
+    ru: "Предыдущая установка прервалась. Завершите настройку пакетов.",
+    en: "A previous installation was interrupted. Finish configuring packages.",
+  },
+  "deb-conflict": {
+    ru: "Для обновления потребуется удалить пакеты или понизить их версии.",
+    en: "This update would remove or downgrade packages.",
+  },
+  "deb-wait": {
+    ru: "Менеджер пакетов занят. Повторите попытку позже.",
+    en: "The package manager is busy. Try again later.",
+  },
+  "deb-apt": {
+    ru: "APT не смог обновить Ummka. Проверьте причину в терминале.",
+    en: "APT couldn’t update Ummka. Check the error in a terminal.",
+  },
+  "deb-held": {
+    ru: "Обновления Ummka заблокированы в APT.",
+    en: "Ummka is on hold in APT.",
   },
   "deb-unconfigured": {
     ru: "Настройка APT для Ummka не завершена.",
     en: "Ummka’s APT setup is incomplete.",
   },
-  "deb-held": {
-    ru: "Обновления Ummka заблокированы в APT.",
-    en: "Ummka is on hold in APT.",
+  "deb-busy": {
+    ru: "Другая программа обновляет пакеты. Дождитесь её завершения.",
+    en: "Another app is updating packages. Wait for it to finish.",
+  },
+  "deb-free": {
+    ru: "Теперь можно повторить обновление.",
+    en: "You can retry the update now.",
   },
 };
 
@@ -25,6 +89,37 @@ export function isDebRefusal(
   value: unknown,
 ): value is keyof typeof debMessages {
   return typeof value === "string" && refusals.includes(value);
+}
+
+// Only poll after APT reports a lock. A successful check enables Retry;
+// it never starts another privileged operation.
+export function usePackageLock(
+  waiting: boolean,
+  resume: (phase: "deb-free" | "deb-wait") => void,
+) {
+  useEffect(() => {
+    if (!waiting) return;
+    let stopped = false;
+    let checking = false;
+    let timer: number | undefined;
+    async function check() {
+      window.clearTimeout(timer);
+      if (checking || document.hidden) return;
+      checking = true;
+      const busy = await debInstallerBusy().catch(() => null);
+      checking = false;
+      if (stopped) return;
+      if (busy) timer = window.setTimeout(check, 2500);
+      else resume(busy === false ? "deb-free" : "deb-wait");
+    }
+    void check();
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [waiting, resume]);
 }
 
 export type DebGuide = "connect" | "recover";
@@ -111,6 +206,16 @@ export function InstallationGuide({
               </>
             ) : (
               <>
+                <p>
+                  {ru
+                    ? "Проверьте подключение и свободное место. Закройте другие менеджеры пакетов после завершения их работы."
+                    : "Check your connection and free disk space. Let other package managers finish before closing them."}
+                </p>
+                <p>
+                  {ru
+                    ? "Обновите списки пакетов командой sudo apt update. Если APT сообщает об ошибке подписи, источника или зависимостей, обратитесь к администратору."
+                    : "Refresh the package lists with sudo apt update. If APT reports a signature, source or dependency error, contact your administrator."}
+                </p>
                 <p>
                   {ru
                     ? "Если обновления Ummka заблокированы в APT, оставьте блокировку в силе. Обратитесь к администратору, который её установил."

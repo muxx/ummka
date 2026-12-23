@@ -95,3 +95,17 @@ fn open_test_deb() {
     }
     assert_eq!(default_handler(), "org.kde.ark.desktop");
 }
+
+#[test]
+fn retry_checks_the_lock_and_not_the_presence_of_the_file() {
+    let lock = tempfile::NamedTempFile::new().unwrap();
+    let other = tempfile::NamedTempFile::new().unwrap();
+    let files = [lock.path().to_str().unwrap()];
+    assert_eq!(locks_busy(&files), Some(false));
+    lock.as_file().lock().unwrap();
+    assert_eq!(locks_busy(&files), Some(true));
+    assert_eq!(locks_busy(&[other.path().to_str().unwrap()]), Some(false));
+    lock.as_file().unlock().unwrap();
+    assert_eq!(locks_busy(&files), Some(false));
+    assert_eq!(locks_busy(&["/missing/apt-lock"]), None);
+}

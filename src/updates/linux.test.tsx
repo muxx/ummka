@@ -1108,3 +1108,135 @@ test.each([true, false])(
     }
   },
 );
+
+test.each([
+  ["deb-invalid", "подпись"],
+  ["deb-identity", "Источник или версия"],
+  ["deb-unknown", "подтвердить установку"],
+  ["deb-conflict", "удалить пакеты"],
+  ["deb-interrupted", "Предыдущая установка"],
+  ["deb-dependencies", "системных пакетов"],
+  ["deb-missing", "Пакет не найден"],
+  ["deb-apt", "Проверьте причину"],
+] as const)(
+  "after %s a new check must precede another installation",
+  async (failure, message) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw failure;
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await screen.findByText(new RegExp(message));
+    await screen.findByRole("link", { name: "Инструкция по обновлению" });
+    expect(screen.queryByText(/GitHub|Перезапустить/)).toBeNull();
+    await click(
+      ["deb-invalid", "deb-identity", "deb-unknown"].includes(failure)
+        ? "Проверить сейчас"
+        : "Повторить",
+    );
+    await screen.findByText("Обновить");
+    expect(calls("check_app_update")).toHaveLength(2);
+    expect(calls("install_app_update")).toHaveLength(1);
+  },
+);
+
+test.each(["deb-space", "deb-network", "deb-authorization"])(
+  "retry after %s needs a user action",
+  async (failure) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw failure;
+      return null;
+    });
+    render(updateSurfaces("en", true));
+    await click("Update");
+    await screen.findByRole("link", { name: "Update instructions" });
+    expect(screen.queryByText(/GitHub|Restart/)).toBeNull();
+    expect(calls("install_app_update")).toHaveLength(1);
+    await click("Retry");
+    await screen.findByText("Retry");
+    expect(calls("install_app_update")).toHaveLength(2);
+    expect(calls("check_app_update")).toHaveLength(1);
+  },
+);
+
+test.each([true, false, null])(
+  "a busy package manager never retries by itself (lock %s)",
+  async (locked) => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update") return aptOffer;
+      if (cmd === "install_app_update") throw "deb-busy";
+      if (cmd === "deb_installer_busy") return locked;
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await screen.findByText(
+      locked === null
+        ? /Менеджер пакетов занят/
+        : locked
+          ? /Другая программа/
+          : /Теперь можно повторить/,
+    );
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    expect(calls("install_app_update")).toHaveLength(1);
+    fireEvent.click(retry);
+    expect(calls("install_app_update")).toHaveLength(locked ? 1 : 2);
+  },
+);
+
+test("late lock results cannot replace an external upgrade", async () => {
+  let finish!: (value: boolean) => void;
+  let installed = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update") return aptOffer;
+    if (cmd === "installed_app_update" && installed) return version;
+    if (cmd === "install_app_update") throw "deb-busy";
+    if (cmd === "deb_installer_busy")
+      return new Promise<boolean>((resolve) => {
+        finish = resolve;
+      });
+    return null;
+  });
+  mount();
+  await click("Обновить");
+  await screen.findByText(/Другая программа/);
+  installed = true;
+  fireEvent.focus(window);
+  await screen.findByText("Перезапустить");
+  await act(async () => finish(false));
+  expect(screen.getByText("Перезапустить")).toBeTruthy();
+  expect(calls("install_app_update")).toHaveLength(1);
+});
+
+test("daily check keeps recovery only for the same APT action", async () => {
+  const clock = vi.spyOn(Date, "now");
+  try {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update")
+        return calls(cmd).length < 3
+          ? aptOffer
+          : { ...aptOffer, deb: { ...apt, id: "new" } };
+      if (cmd === "install_app_update") throw "deb-space";
+      return null;
+    });
+    mount();
+    await click("Обновить");
+    await screen.findByText(/Освободите место/);
+    async function day() {
+      clock.mockReturnValue(Date.now() + 86400000);
+      await act(async () => {
+        fireEvent(document, new Event("visibilitychange"));
+      });
+    }
+    await day();
+    expect(screen.getByText(/Освободите место/)).toBeTruthy();
+    await day();
+    await screen.findByText("Обновить");
+    expect(calls("install_app_update")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});

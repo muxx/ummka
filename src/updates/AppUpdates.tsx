@@ -40,6 +40,7 @@ import {
   debMessages,
   InstallationGuide,
   isDebRefusal,
+  usePackageLock,
 } from "./deb";
 import {
   setUpdateStatistics,
@@ -748,7 +749,11 @@ function UpdateProvider({
     },
     [installLinux, retireOffer],
   );
-  const cancelled = phase === "cancelled";
+  const resume = useCallback((next: "deb-free" | "deb-wait") => {
+    setPhase((current) => (current === "deb-busy" ? next : current));
+  }, []);
+  usePackageLock(apt && phase === "deb-busy", resume);
+  const recovering = apt && (phase === "cancelled" || isDebRefusal(phase));
   const confirming = phase === "confirmInstall";
   const check = useCallback(
     async (source: CheckSource, replacement = false) => {
@@ -826,15 +831,15 @@ function UpdateProvider({
         }
         if (result?.readOnlyVolume) setPhase("moveApp");
         else if (
-          cancelled &&
-          pendingCheck.current === "automatic" &&
-          nextDeb?.source === "apt" &&
-          deb?.source === "apt" &&
-          nextDeb.id === deb.id &&
-          result?.version === versionOffered
+          !(
+            recovering &&
+            pendingCheck.current === "automatic" &&
+            nextDeb?.source === "apt" &&
+            deb?.source === "apt" &&
+            nextDeb.id === deb.id &&
+            result?.version === versionOffered
+          )
         )
-          setPhase("cancelled");
-        else
           setPhase(
             result ? (downloaded.current ? "ready" : "offer") : "current",
           );
@@ -871,7 +876,7 @@ function UpdateProvider({
       }
     },
     [
-      cancelled,
+      recovering,
       confirming,
       debMode,
       deb,
@@ -944,6 +949,14 @@ function UpdateProvider({
         await installLinux(versionOffered, deb);
       } catch (error) {
         if (deb && error === "deb-changed") changed = true;
+        else if (
+          apt &&
+          (error === "deb-network" ||
+            error === "deb-authorization" ||
+            error === "deb-space" ||
+            error === "deb-busy")
+        )
+          setPhase(error);
         else if (deb && isDebRefusal(error)) retireOffer(error);
         else if (apt && error === "deb-cancelled") setPhase("cancelled");
         else setPhase("failedInstall");
@@ -991,9 +1004,31 @@ function UpdateProvider({
     if (isDebRefusal(phase)) {
       const guide = phase === "deb-unconfigured" ? "connect" : "recover";
       const text = debMessages[phase][language];
-      return phase === "deb-permissions" && surface === "card"
-        ? { text, guide, action: w.menu, run: () => void check(surface) }
-        : { text, guide };
+      switch (phase) {
+        case "deb-unconfigured":
+        case "deb-held":
+          return { text, guide };
+        case "deb-permissions":
+        case "deb-invalid":
+        case "deb-identity":
+        case "deb-unknown":
+          return surface === "card"
+            ? { text, guide, action: w.menu, run: () => void check(surface) }
+            : { text, guide };
+        case "deb-busy":
+          if (apt) return { text, action: w.retry };
+          break;
+        case "deb-free":
+          if (apt) return { text, action: w.retry, run: install };
+          break;
+      }
+      // Only a transient install error retains a live APT action.
+      return {
+        text,
+        guide,
+        action: w.retry,
+        run: apt ? install : () => void check(surface),
+      };
     }
     switch (phase) {
       case null:
