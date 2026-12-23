@@ -5263,15 +5263,17 @@ export function ChannelsWorkspace({
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}
               threadOpen={Boolean(inbox.selection)}
-              choose={(row, offset, onOpen) => {
-                if (selection && selection.id !== row.id)
-                  publishedReading?.clear();
-                return inbox.choose(
+              choose={(row, offset, onOpen) =>
+                inbox.choose(
                   row,
                   compact && !inbox.selectedId ? undefined : offset,
-                  onOpen,
-                );
-              }}
+                  () => {
+                    if (selection && selection.id !== row.id)
+                      publishedReading?.clear();
+                    onOpen?.();
+                  },
+                )
+              }
               place={inbox.returnPlace}
               finishListReturn={inbox.finishListReturn}
               didRestoreViewport={inbox.didRestoreViewport}

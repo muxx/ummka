@@ -794,7 +794,8 @@ export function useSystemPermalink(
       if (
         previous?.source?.origin === source.origin &&
         previous.source.href === source.href &&
-        previous.source.kind === source.kind
+        previous.source.kind === source.kind &&
+        !previous.source.reading?.signal.aborted
       )
         return;
       if (previous && current.current === previous)

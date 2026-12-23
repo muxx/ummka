@@ -1264,7 +1264,10 @@ test.each([
   },
 );
 
-async function openLinkedDiscussion(loaded = true) {
+async function openLinkedDiscussion(
+  loaded = true,
+  variant?: "mention" | "switch",
+) {
   const { account } = boot();
   const source = {
     ...reply,
@@ -1273,24 +1276,53 @@ async function openLinkedDiscussion(loaded = true) {
     updateAt: 450,
     message: `[Earlier](${href(reply.id)}) [Self](${href("v".repeat(26))})`,
   };
-  const earlier = { ...reply, message: `[Root](${href(root.id)})` };
+  const earlier = {
+    ...reply,
+    message: `[Root](${href(root.id)}) [Last](${href(source.id)})`,
+  };
   const rows = [earlier, source];
+  const mark = {
+    id: root.id,
+    lastReplyAt: 450,
+    lastViewedAt: 450,
+    unreadReplies: 0,
+    unreadMentions: variant === "mention" ? 1 : 0,
+  };
+  const item = {
+    ...mark,
+    post: root,
+    participantIds: [],
+    replyCount: 2,
+    isUrgent: false,
+  };
+  const next = { ...root, id: "b".repeat(26), message: "Another discussion" };
   account.readFollowedThreads.mockResolvedValue({
-    items: [
-      {
-        id: root.id,
-        post: root,
-        participantIds: [],
-        replyCount: 2,
-        lastReplyAt: 450,
-        lastViewedAt: 450,
-        unreadReplies: 0,
-        unreadMentions: 0,
-        isUrgent: false,
-      },
-    ],
+    items:
+      variant === "switch"
+        ? [item, { ...item, id: next.id, post: next }]
+        : [item],
     nextBefore: null,
   });
+  if (variant === "mention") {
+    source.userId = otherUser;
+    account.readFollowedThreadState.mockResolvedValue({
+      ...mark,
+      following: true,
+    });
+    account.markFollowedThreadRead.mockImplementation(
+      async (_team, _id, at, signal, sent, check) => {
+        const observed = signal && (await check?.(signal, false));
+        if (observed) return observed;
+        const timestamp = typeof at === "function" ? at() : at;
+        sent?.();
+        return {
+          ...mark,
+          lastViewedAt: timestamp ?? Date.now(),
+          unreadMentions: 0,
+        };
+      },
+    );
+  }
   account.readThreadPage.mockResolvedValue({
     kind: "page",
     root: {
@@ -1679,3 +1711,83 @@ test.each(["saved start", "remote start", "latest", "return"])(
     expect(observedReadingHistory().getSnapshot()?.postId).toBe(earlier.id);
   },
 );
+
+test("a repeated click during account lookup still follows the link once", async () => {
+  const { link } = await openLinkedDiscussion();
+  const entered = deferred(),
+    held = deferred();
+  vi.mocked(getCurrentAccountId).mockImplementationOnce(async () => {
+    entered.resolve();
+    await held.promise;
+    return user;
+  });
+  fireEvent.click(link);
+  await entered.promise;
+  fireEvent.click(link);
+  await act(async () => held.resolve());
+  await waitForPublishedReceipt(reply.id);
+  fireEvent.click(await readingBack());
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(observedReadingHistory().hasPrevious()).toBe(false);
+});
+
+test("canceling a pending discussion change preserves the current return", async () => {
+  const { account, link, row, field } = await openLinkedDiscussion(
+    true,
+    "switch",
+  );
+  fireEvent.click(link);
+  await waitForPublishedReceipt(reply.id);
+  const held = deferred();
+  let pending: AbortSignal | undefined;
+  account.readThreadWindow.mockImplementationOnce(async (_query, options) => {
+    pending = options?.signal;
+    await held.promise;
+    return { kind: "missing" };
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Another discussion/ }));
+  await waitFor(() => expect(pending).toBeDefined());
+  fireEvent.click(row);
+  await act(async () => held.resolve());
+  expect(pending?.aborted).toBe(true);
+  expect(field.isConnected).toBe(true);
+  expect(observedReadingHistory().hasPrevious()).toBe(true);
+  fireEvent.click(await readingBack());
+  await waitFor(() => expect(document.activeElement).toBe(link));
+});
+
+test("a link to the last reply leaves its mention unread until the reader scrolls", async () => {
+  const { account, source, row, link } = await openLinkedDiscussion(
+    true,
+    "mention",
+  );
+  const feed = screen.getByRole("region", { name: "Replies" });
+  const target = link.closest("article");
+  if (!target) throw Error("Missing last reply");
+  Object.defineProperties(feed, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: 700 },
+  });
+  feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+  target.getBoundingClientRect = () =>
+    new DOMRect(0, 550 - feed.scrollTop, 400, 40);
+  feed.scrollTop = 150;
+  fireEvent.scroll(feed);
+  expect(row.querySelector(".inbox-mention-count")?.textContent).toBe("1");
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("link", { name: "Last" }));
+  await waitForPublishedReceipt(source.id);
+  expect(feed.scrollTop).toBe(400);
+  await act(async () => fireEvent.scroll(feed));
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  feed.scrollTop = 180;
+  fireEvent.scroll(feed);
+  feed.scrollTop = 400;
+  fireEvent.scroll(feed);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  await expect(
+    account.markFollowedThreadRead.mock.results[0].value,
+  ).resolves.toMatchObject({ lastViewedAt: 451 });
+});

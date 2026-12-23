@@ -2502,6 +2502,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private lastViewport?: ReturnType<typeof recordTimelineScroll>;
 
   private withinReceiptDistance = true;
+  // A link may clamp the feed to its end without a reading gesture.
+  // Resume normal receipt checks on reader input or a new last reply.
+  private linkPositionedEnd?: string;
   private followOnReturn = false;
 
   private rememberPlace = () => {
@@ -2626,6 +2629,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     signal: AbortSignal,
     landed: (notice?: PublishedLinkLanding) => void,
   ) {
+    this.linkPositionedEnd = this.props.state.replies.at(-1)?.id;
     this.centering.cancel();
     this.clearArrival?.();
     this.positionOpeningReply = false;
@@ -2643,6 +2647,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   private markUserScroll = () => {
+    this.linkPositionedEnd = undefined;
     this.props.releaseOlder?.();
     this.centering.cancel();
     if (this.openingLink) {
@@ -2829,6 +2834,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (!pane || !this.props.focusedId) return;
     const row = this.postRow(pane, this.props.focusedId);
     if (!row) return;
+    if (typeof this.props.arrivalRequest === "object")
+      this.linkPositionedEnd = this.props.state.replies.at(-1)?.id;
     this.clearArrival?.();
     row.focus({ preventScroll: true });
     this.centering.schedule(pane, row, () => {
@@ -3060,6 +3067,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     return (
       pane &&
+      (!this.linkPositionedEnd ||
+        this.linkPositionedEnd !== this.props.state.replies.at(-1)?.id) &&
       this.withinReceiptDistance &&
       withinThreadReceiptDistance(pane) &&
       this.isReadingAtEnd()
