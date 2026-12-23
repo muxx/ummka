@@ -14,8 +14,8 @@ import {
   type ThreadOpeningMark,
   type ThreadReadingPlace,
 } from "./thread-inbox.ts";
+import { compareReplies, linkedReplyFallback } from "./thread-page-policy.ts";
 import {
-  compareReplies,
   type ThreadPage,
   type ThreadViewPageRequest,
   threadHistorySeed,
@@ -325,6 +325,7 @@ export function threadHistoryAccount(
   let filling = false;
   type ProjectionPlace = ThreadReadingPlace & {
     visibleCount?: number;
+    visibleFrom?: Pick<LocalPost, "id" | "createAt">;
     visibleThrough?: Pick<LocalPost, "id" | "createAt">;
   };
   let currentPlace: (() => ProjectionPlace | null | undefined) | undefined;
@@ -365,7 +366,7 @@ export function threadHistoryAccount(
       };
     },
     async readThreadPage(
-      { verifyTail, ...query }: ThreadViewPageRequest,
+      { verifyTail, linkedCursor, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
       keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
@@ -387,6 +388,7 @@ export function threadHistoryAccount(
           });
       }
       const signed = page;
+      const emptyTail = !signed.next && !signed.replies.length;
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       const pagingPosition = query.cursor && {
@@ -398,10 +400,7 @@ export function threadHistoryAccount(
         // before the signed page is projected through SQLite.
         if (verifyTail && signed.next)
           return { kind: "around", postId: signed.next.id };
-        if (
-          verifyTail ||
-          (query.direction === "down" && !signed.next && !signed.replies.length)
-        )
+        if (verifyTail || (query.direction === "down" && emptyTail))
           return { kind: "latest" };
         if (pagingPosition) return pagingPosition;
         if (query.fromCreateAt)
@@ -456,13 +455,20 @@ export function threadHistoryAccount(
       }
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
+      const link = linkedCursor ? query.cursor : undefined;
       function lookup(): ThreadWindowQuery["position"] | undefined {
-        if (!keepPlace || snapshot.kind !== "ready") return;
+        if (
+          !keepPlace ||
+          snapshot.kind !== "ready" ||
+          linkedReplyFallback(snapshot, link, emptyTail)
+        )
+          return;
         const place = currentPlace?.();
         if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
           return;
         if (place.atEnd) {
           if (
+            !linkedCursor &&
             (keepPlace === "openingUnread" || snapshot.down.kind === "local") &&
             !checkedLatest &&
             snapshot.down.kind !== "end"
@@ -485,7 +491,19 @@ export function threadHistoryAccount(
         );
         if (!id) return;
         const anchor = snapshot.replies.findIndex((row) => row.id === id);
-        if (anchor < 0) return { kind: "around", postId: id };
+        if (anchor < 0) {
+          if (!linkedCursor) return { kind: "around", postId: id };
+          // Follow only connected local slices, stopping at the first
+          // visible reply even when it has since been deleted.
+          if (
+            place.visibleFrom &&
+            snapshot.up.kind === "local" &&
+            !invalidated.has(snapshot.up.cursor.id) &&
+            compareReplies(snapshot.up.cursor, place.visibleFrom) > 0
+          )
+            return { kind: "before", cursor: snapshot.up.cursor };
+          return;
+        }
         // One projection can be shorter than the visible range. Follow only
         // confirmed local continuations, without replacing the anchor.
         if (
@@ -566,6 +584,31 @@ export function threadHistoryAccount(
           next = lookup();
         }
         signal?.throwIfAborted();
+        const fallback = linkedReplyFallback(snapshot, link, emptyTail);
+        if (fallback) {
+          const linked = await readWindow({
+            kind: "around",
+            postId: fallback.link.id,
+          });
+          signal?.throwIfAborted();
+          if (linked.kind === "missing") {
+            if (fallback.kind === "retry")
+              throw new PostObservationSuperseded();
+            return {
+              ...signed,
+              signedReplyIds,
+              ...(fallback.verify && { verifyLinkedFrom: fallback.link }),
+              recheckAccess,
+              root: { ...signed.root, storedBody: fallback.root },
+            };
+          }
+          snapshot = linked;
+          if (
+            linked.kind === "ready" &&
+            !linkedReplyFallback(linked, link, emptyTail)
+          )
+            return project();
+        }
         // A newer page can remove the member used to locate this interval.
         // Acquire a fresh page before trusting its continuation or its end.
         if (
@@ -592,7 +635,9 @@ export function threadHistoryAccount(
           throw new Error("Committed thread window is no longer available.");
         if (continuation && middle?.id !== continuation.id) {
           const access = await readWindow(
-            { kind: "aroundCursor", cursor: continuation },
+            linkedCursor
+              ? { kind: "around", postId: continuation.id }
+              : { kind: "aroundCursor", cursor: continuation },
             1,
           );
           signal?.throwIfAborted();

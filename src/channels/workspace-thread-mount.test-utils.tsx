@@ -619,6 +619,7 @@ export function mount(
         readThreadPage,
         changes.subscribe,
         options.deletedRoots,
+        rows,
       ),
     ),
     setThreadFollowing: vi

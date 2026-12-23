@@ -34,7 +34,10 @@ import type {
   ThreadWindowEdge,
 } from "../mattermost/local-history.ts";
 import { localThreadWindowLimit } from "../mattermost/local-history.ts";
-import { retryPostObservation } from "../mattermost/message-anchors.ts";
+import {
+  PostObservationSuperseded,
+  retryPostObservation,
+} from "../mattermost/message-anchors.ts";
 import {
   isMattermostId,
   isMattermostTime,
@@ -42,6 +45,7 @@ import {
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
+import { compareReplies, linkedReplyPlacement } from "./thread-page-policy.ts";
 import { timelinePreparation } from "./timeline-paging.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
@@ -59,6 +63,7 @@ type SavedRefusal = Extract<
 export type ThreadPage =
   | (NativeThreadPage & {
       stored?: StoredThreadSeed;
+      verifyLinkedFrom?: Cursor;
       signedReplyIds?: ReadonlySet<string>;
       continuation?: Cursor;
       recheckAccess?: () => Promise<ThreadPage>;
@@ -66,7 +71,10 @@ export type ThreadPage =
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
-export type ThreadViewPageRequest = ThreadPageRequest & { verifyTail?: true };
+export type ThreadViewPageRequest = ThreadPageRequest & {
+  verifyTail?: true;
+  linkedCursor?: true;
+};
 type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
@@ -265,13 +273,6 @@ function visibleRow(
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,
   };
-}
-
-export function compareReplies(
-  a: Pick<LocalPost, "id" | "createAt">,
-  b: Pick<LocalPost, "id" | "createAt">,
-) {
-  return a.createAt - b.createAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 type RestoredThread = {
@@ -516,6 +517,21 @@ export function openThreadReplyWindow(
       signal,
     );
   }
+  // Only the connected replies establish how far a linked check may read.
+  // An earlier fragment above a gap has its own independent window.
+  const observe = account.observeReadingPlace;
+  const observeReadingPlace: Account["observeReadingPlace"] =
+    !observe || !focus || storedTarget
+      ? observe
+      : (read) =>
+          observe(() => {
+            const place = read();
+            if (!place?.id || place.atEnd) return place;
+            return {
+              ...place,
+              visibleFrom: state.replies.find((row) => row.id === place.id),
+            };
+          });
   function publish(next: ReplyWindow) {
     if (next.earlier) {
       const first = next.replies[0];
@@ -897,13 +913,8 @@ export function openThreadReplyWindow(
     if (
       focus &&
       canShow(focus) &&
-      !replies.some((row) => row.id === focus.id) &&
-      state.replies.some((row) => row.id === focus.id) &&
-      (seed.up.cursor?.id === focus.id ||
-        seed.down.cursor?.id === focus.id ||
-        (replies[0] &&
-          compareReplies(replies[0], focus) < 0 &&
-          compareReplies(replies[replies.length - 1], focus) > 0))
+      linkedReplyPlacement(seed, replies, focus) === "retain" &&
+      state.replies.some((row) => row.id === focus.id)
     ) {
       replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
@@ -1102,7 +1113,14 @@ export function openThreadReplyWindow(
           ? { cursor: cursors[direction] }
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
-      const request = query;
+      const request =
+        (kind === "initial" || savedEdge?.pendingTail) &&
+        direction === "down" &&
+        focus &&
+        !storedTarget &&
+        query.cursor?.id === focus.id
+          ? { ...query, linkedCursor: true as const }
+          : query;
       const keepPlace =
         kind === "initial" &&
         openingAtUnread &&
@@ -1113,7 +1131,25 @@ export function openThreadReplyWindow(
         const revision = accessRevision;
         const page = await account.readThreadPage(request, signal, keepPlace);
         signal.throwIfAborted();
-        return prepareVisiblePage(page, direction, signal, revision);
+        const result = await prepareVisiblePage(
+          page,
+          direction,
+          signal,
+          revision,
+        );
+        // A newer interval can supersede the signed page during a tail check.
+        // Retry from the link before replacing its still-visible article.
+        const stored = result?.page.stored;
+        if (
+          request.linkedCursor &&
+          stored &&
+          focus &&
+          canShow(focus) &&
+          linkedReplyPlacement(stored, stored.replies, focus, canShow) ===
+            "disjoint"
+        )
+          throw new PostObservationSuperseded();
+        return result;
       }, signal);
       if (!visible || !acceptsContinuation(visible.page, direction)) {
         if (!signal.aborted) finish(direction);
@@ -1163,8 +1199,14 @@ export function openThreadReplyWindow(
       }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
-      setLocalEdge(direction);
-      cursors[direction] = visible.page.next ?? undefined;
+      const { verifyLinkedFrom } = visible.page;
+      const pendingLinkedTail: RetainedEdge | undefined = verifyLinkedFrom && {
+        status: "ready",
+        pendingTail: true,
+        cursor: verifyLinkedFrom,
+      };
+      setLocalEdge(direction, pendingLinkedTail);
+      cursors[direction] = verifyLinkedFrom ?? visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
       const next: ReplyWindow = {
         ...state,
@@ -1178,13 +1220,15 @@ export function openThreadReplyWindow(
         isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
         root: observedRoot,
         replies,
-        [direction]: { status: visible.page.next ? "ready" : "end" },
+        [direction]: {
+          status: pendingLinkedTail || visible.page.next ? "ready" : "end",
+        },
         ...(visible.page.stored &&
           storedView(visible.page.stored, direction, observedRoot, replies)),
       };
       // A newer reply observation can outlive an empty page that was already
       // in flight. Check again with a request dispatched after that observation.
-      const tail = visible.page.stored?.down;
+      const tail = pendingLinkedTail ?? visible.page.stored?.down;
       if (
         direction === "down" &&
         savedEdge?.pendingTail &&
@@ -2044,7 +2088,7 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
-    observeReadingPlace: account.observeReadingPlace,
+    observeReadingPlace,
     watchReplyPages(observer: ReplyPageObserver) {
       observeReplyPage = observer;
       return () => {

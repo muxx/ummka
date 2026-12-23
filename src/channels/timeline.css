@@ -306,6 +306,8 @@
   cursor: pointer;
 }
 .timeline-post-body .timeline-thread-count {
+  display: flex;
+  width: fit-content;
   flex-wrap: wrap;
   gap: 7px;
   max-width: 100%;

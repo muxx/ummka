@@ -905,6 +905,7 @@ test.each(["up", "down"] as const)(
         ...scope,
         direction,
         cursor: cursor(focus),
+        ...(direction === "down" && { linkedCursor: true }),
       })),
     );
     const a = local("a", 100),

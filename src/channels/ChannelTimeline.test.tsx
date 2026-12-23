@@ -2757,6 +2757,234 @@ test("scroll keys on message links and buttons page the channel without activati
   ]);
 });
 
+test.each(["visible", "above", "reduced motion"])(
+  "only a late, visible channel reply count unfolds (%s)",
+  (scenario) => {
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    const original = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches:
+          scenario !== "reduced motion" &&
+          query === "(prefers-reduced-motion: no-preference)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("timeline-thread-count"))
+          return new DOMRect(0, scenario === "above" ? -120 : 70, 120, 63);
+        return new DOMRect(0, 0, 390, 400);
+      });
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        63,
+      );
+      const open = vi.fn();
+      const counted = (id: string, count: number) => ({
+        ...post(id, id === "last" ? 20 : 10),
+        threadSummary: {
+          replyCount: count,
+          lastReplyAt: 20,
+          participantIds: [],
+        },
+      });
+      const timeline = (count: number) => (
+        <ChannelTimeline
+          {...base}
+          collapsedThreads
+          author={() => ({ name: "Alexandra September-Hamilton" })}
+          onOpenThread={open}
+          page={page(counted("last", 1), counted("earlier", count))}
+        />
+      );
+      const view = render(timeline(0));
+      const row = screen.getByText("earlier").closest("article");
+      const reserved = row?.dataset.toolbarButtons;
+      expect(reserved).toBe("1");
+      expect(animate).not.toHaveBeenCalled();
+      view.rerender(timeline(2));
+      expect(row?.dataset.toolbarButtons).toBe(reserved);
+      view.rerender(timeline(3));
+      if (scenario === "visible")
+        expect(animate).toHaveBeenCalledExactlyOnceWith(
+          [expect.objectContaining({ marginTop: "-63px" }), expect.anything()],
+          expect.objectContaining({ duration: 180 }),
+        );
+      else expect(animate).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /3 replies/ }));
+      expect(open).toHaveBeenCalledWith(counted("earlier", 3));
+    } finally {
+      if (original)
+        Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  },
+);
+
+test("a gradual reveal keeps the channel at its end through the last pixel until a scroll", () => {
+  const observers = observeTimelineSizes();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 300),
+  );
+  const show = (message: string) => (
+    <ChannelTimeline
+      {...base}
+      page={page({ ...post("last", 20), message }, post("earlier", 10))}
+    />
+  );
+  const view = render(show("last"));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const row = within(pane).getAllByRole("article")[0];
+  const resize = observers.get(row);
+  if (!resize) throw Error("missing post observer");
+  let height = 800;
+  const shift = () => (pane.textContent?.includes("taller") ? 30 : 0);
+  Object.defineProperty(row, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 550 + shift() - pane.scrollTop, 390, 40),
+  });
+
+  Object.defineProperties(pane, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => Math.round(height + shift()) },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, height + shift() - 300);
+      },
+    },
+  });
+  let top = 500;
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+    (_el, requested) => Math.min(requested, height + shift() - 300),
+  );
+  fireEvent.scroll(pane);
+  const grow = (pixels: number) => {
+    height += pixels;
+    resize(
+      [
+        {
+          target: row,
+          contentRect: new DOMRect(0, 0, 300, height),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+  };
+  // At 125% with 2x density, the old end and a one-pixel gesture
+  // both round to 500. Neither resize has delivered scroll yet.
+  grow(0.4);
+  expect(pane.scrollTop).toBeCloseTo(500.4);
+  pane.scrollTop = 500;
+  grow(0);
+  grow(0.4);
+  expect(pane.scrollTop).toBe(500);
+  fireEvent.scroll(pane);
+  grow(-0.8);
+  fireEvent.scroll(pane);
+  // A shrink can bring the end close to a stationary reader.
+  pane.scrollTop -= 3;
+  fireEvent.scroll(pane);
+  grow(-2);
+  grow(1);
+  expect(pane.scrollTop).toBe(497);
+  grow(1);
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  for (const pixels of [5, 4, 3, 2, 1]) {
+    grow(pixels);
+    expect(pane.scrollTop).toBe(height - 300);
+  }
+  pane.scrollTop -= 1;
+  fireEvent.scroll(pane);
+  view.rerender(show("edited"));
+  expect(pane.scrollTop).toBe(514);
+  view.rerender(show("taller"));
+  expect(pane.scrollTop).toBe(544);
+  grow(1);
+  expect(pane.scrollTop).toBe(544);
+  view.rerender(show("edited"));
+  grow(2);
+  expect(pane.scrollTop).toBe(514);
+  // A React commit can also get ahead of scroll delivery.
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  pane.scrollTop -= 1;
+  const beforeEdit = pane.scrollTop;
+  view.rerender(show("taller"));
+  expect(pane.scrollTop).toBe(beforeEdit + 30);
+  grow(1);
+  expect(pane.scrollTop).toBe(beforeEdit + 30);
+  fireEvent.scroll(pane);
+  view.rerender(show("edited"));
+  expect(pane.scrollTop).toBe(beforeEdit);
+  // Layout can sample a small drag twice before scroll is delivered.
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  pane.scrollTop -= 1;
+  const beforeScroll = pane.scrollTop;
+  grow(0.4);
+  grow(0.6);
+  expect(pane.scrollTop).toBe(beforeScroll);
+  fireEvent.scroll(pane);
+  grow(1);
+  expect(pane.scrollTop).toBe(beforeScroll);
+  // Turning back towards the end is different from reaching it.
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  pane.scrollTop -= 2;
+  fireEvent.scroll(pane);
+  pane.scrollTop += 1;
+  fireEvent.scroll(pane);
+  const stopped = pane.scrollTop;
+  grow(1);
+  expect(pane.scrollTop).toBe(stopped);
+  grow(2);
+  expect(pane.scrollTop).toBe(stopped);
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  grow(1);
+  expect(pane.scrollTop).toBe(height - 300);
+  // A shorter page can clamp the anchor. Scrolling away and back to that
+  // same offset should resume following the end.
+  pane.scrollTop -= 1;
+  fireEvent.scroll(pane);
+  top = height - 300 - 8;
+  grow(-8);
+  pane.scrollTop -= 8;
+  fireEvent.scroll(pane);
+  pane.scrollTop = height - 300;
+  fireEvent.scroll(pane);
+  grow(2);
+  expect(pane.scrollTop).toBe(height - 300);
+  // At 125% zoom the last physical pixel can fit inside the rounded range.
+  grow(0.6);
+  grow(0.8);
+  expect(pane.scrollTop).toBeCloseTo(height - 300);
+  pane.scrollTop -= 0.4;
+  fireEvent.scroll(pane);
+  const fractional = pane.scrollTop;
+  grow(0);
+  view.rerender(show("edited again"));
+  grow(0.8);
+  expect(pane.scrollTop).toBeCloseTo(fractional);
+  pane.scrollTop -= 90;
+  const dragging = pane.scrollTop;
+  grow(2);
+  expect(pane.scrollTop).toBe(dragging);
+});
+
 function observeTimelineSizes() {
   const observers = new Map<Element, ResizeObserverCallback>();
   vi.stubGlobal(
