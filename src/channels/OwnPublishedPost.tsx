@@ -616,6 +616,7 @@ export function OwnPostInlineEditor({
   }, [files, language, tools.previewRef]);
   const previewing = tools.preview && !unavailable;
   const suggestions = useComposerSuggestions({
+    emojiAccount: actions.emojiAccount,
     mentions: actions.mentions(post),
     edited: true,
     location: { channelId: post.channelId, rootId: post.rootId ?? undefined },

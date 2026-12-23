@@ -5444,6 +5444,10 @@ export function webviewServers(
         "composer-emoji-catalog",
         "composer-emoji-search",
       );
+      // Choosing a local match before the debounce elapses cancels remote lookup.
+      const emojiQueries = count(visits, "composer-emoji-tad");
+      assert(emojiQueries <= 1);
+      if (emojiQueries) expected.push("composer-emoji-tad");
       // Each uncached original checks the Android export policy.
       if (platform === "android")
         expected.push("live-config/client", "live-config/client");

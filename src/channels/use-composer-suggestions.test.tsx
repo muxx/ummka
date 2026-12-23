@@ -18,6 +18,8 @@ import {
   mentionableText,
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
+import type { ComposerEmojiAccount } from "./ComposerEmojiPicker.tsx";
+import { resolveComposerSubmission } from "./composer-submission.ts";
 import * as channelIcons from "./DirectoryChannelIcon.tsx";
 import {
   ThreadMentionAuthors,
@@ -28,7 +30,7 @@ import {
   type ComposerMentionSource,
   useComposerSuggestions,
 } from "./use-composer-suggestions.tsx";
-import "./workspace-dom.test-utils.ts";
+import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
 
@@ -124,14 +126,20 @@ function channelSource() {
 function Editor({
   mentions,
   commands,
+  emojiAccount,
+  ownReactions,
   edited,
+  hasAttachments,
   complete,
   online = true,
   sessionIssue = () => {},
 }: {
   mentions?: ComposerMentionSource;
   commands?: ComposerCommandSource;
+  emojiAccount?: ComposerEmojiAccount;
+  ownReactions?: () => string[];
   edited?: boolean;
+  hasAttachments?: boolean;
   complete?: (text: string) => void;
   online?: boolean;
   sessionIssue?: (issue: "session" | "unauthorized") => void;
@@ -140,8 +148,17 @@ function Editor({
   const [message, setMessage] = useState("");
   const suggestions = useComposerSuggestions({
     commands,
+    emojiAccount,
+    ownReactions:
+      ownReactions &&
+      (() => ({
+        subscribe: () => () => {},
+        snapshot: () => null,
+        names: ownReactions,
+      })),
     mentions,
     edited,
+    hasAttachments,
     location: { channelId: id(1) },
     field,
     language: "ru",
@@ -1944,4 +1961,690 @@ test("partial autocomplete cannot reverse a confirmed deactivation before a newe
   expect(screen.queryByText("@mallory")).toBeNull();
   typeAt(field, "@mal");
   await screen.findByText("@mallory");
+});
+
+function emojiSource() {
+  const account = {
+    readSavedComposerPreferences: vi
+      .fn<ComposerEmojiAccount["readSavedComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "1F3FD",
+      }),
+    refreshComposerPreferences:
+      vi.fn<ComposerEmojiAccount["refreshComposerPreferences"]>(),
+    updateEmojiTonePreference:
+      vi.fn<ComposerEmojiAccount["updateEmojiTonePreference"]>(),
+    readRecentEmoji: vi
+      .fn<ComposerEmojiAccount["readRecentEmoji"]>()
+      .mockResolvedValue([]),
+    rememberRecentEmoji: vi
+      .fn<ComposerEmojiAccount["rememberRecentEmoji"]>()
+      .mockResolvedValue(),
+    readCustomEmojiPage: vi.fn<ComposerEmojiAccount["readCustomEmojiPage"]>(),
+    searchCustomEmoji: vi
+      .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    lifetime: new AbortController().signal,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi
+        .fn<ComposerEmojiAccount["imageSources"]["acquire"]>()
+        .mockRejectedValue(Error("Unavailable")),
+    },
+  } satisfies ComposerEmojiAccount;
+  return account;
+}
+
+function serverEmoji(name: string, n = 1) {
+  return {
+    id: id(n),
+    name,
+    creatorId: id(100),
+    createAt: 1,
+    updateAt: 1,
+    deleteAt: 0,
+  };
+}
+
+test("emoji completion ignores prose, code, short names, IME and completed codes", async () => {
+  const account = emojiSource();
+  render(<Editor emojiAccount={account} mentions={channelSource()} />);
+  const field = input();
+  field.focus();
+  for (const value of [
+    ":",
+    ":D",
+    ":a",
+    "12:30",
+    "x:tad",
+    "\\:tad",
+    "https://example.org/:tad",
+    ":tada:",
+    "~~~\n:tad",
+  ]) {
+    typeAt(field, value);
+    expect(options()).toHaveLength(0);
+  }
+  typeAt(field, "`a :tad`", 7);
+  fireEvent.compositionStart(field);
+  typeAt(field, "~design :tad");
+  await settle();
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  expect(options()).toHaveLength(0);
+  fireEvent.compositionEnd(field);
+  const first = await screen.findByRole("option", { name: ":tada:" });
+  expect(first.textContent).toBe("🎉:tada:");
+  expect(field.getAttribute("aria-activedescendant")).toBe(first.id);
+  fireEvent.keyDown(field, { key: "Escape" });
+  await settle();
+  expect(field.value).toBe("~design :tad");
+  expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
+  expect(account.readCustomEmojiPage).not.toHaveBeenCalled();
+});
+
+test("emoji insertion in the inline editor consumes only a closing colon and reuses a space", async () => {
+  const account = emojiSource();
+  render(<Editor emojiAccount={account} edited online={false} />);
+  const field = input();
+  field.focus();
+  for (const [suffix, after] of [
+    ["", " "],
+    [" text", " text"],
+    [":!", "!"],
+    [", OK", ", OK"],
+    ["\ntext", "\ntext"],
+    [":wave:", " :wave:"],
+  ]) {
+    fireEvent.change(field, {
+      target: { value: "До :TAD" + suffix, selectionStart: 7, selectionEnd: 7 },
+    });
+    await screen.findByRole("option", { name: ":tada:" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("До :tada:" + after);
+    expect(field.selectionStart).toBe(after.startsWith(" ") ? 10 : 9);
+    expect(field).toBe(document.activeElement);
+    expect(options()).toHaveLength(0);
+  }
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledTimes(6),
+  );
+  expect(account.rememberRecentEmoji).toHaveBeenCalledWith({
+    kind: "standard",
+    name: "tada",
+  });
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+});
+
+test("a removal completes the original reaction alias and tone, ordinary insertion uses the saved tone", async () => {
+  const account = emojiSource();
+  render(
+    <Editor
+      emojiAccount={account}
+      ownReactions={() => ["thumbsup_light_skin_tone", "clap"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, ":thumbsup");
+  const toned = await screen.findByRole("option", {
+    name: /^:\+1_medium_skin_tone:/,
+  });
+  expect(toned.textContent).toContain("👍🏽");
+  expect(toned.textContent).toContain(":thumbsup:");
+  expect(options()).toHaveLength(1);
+  typeAt(field, "+:clap_light");
+  fireEvent.click(
+    await screen.findByRole("option", { name: ":clap_light_skin_tone:" }),
+  );
+  expect(field.value).toBe("+:clap_light_skin_tone: ");
+  typeAt(field, "-:thu");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:thumbsup_light_skin_tone: ");
+  typeAt(field, "-:cl");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap: ");
+  typeAt(field, "-:clap: text :clap");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap: text :clap_medium_skin_tone: ");
+});
+
+test("remote emoji preserve navigation, drop duplicates, cancel stale reads and remember the server id", async () => {
+  const account = emojiSource();
+  type Answer = Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>;
+  observePageMarkers();
+  let resolve!: (answer: Answer) => void;
+  const slow = new Promise<Answer>((done) => {
+    resolve = done;
+  });
+  account.searchCustomEmoji.mockReturnValueOnce(slow).mockResolvedValueOnce({
+    kind: "ready",
+    emoji: [serverEmoji("tadpole"), serverEmoji("tada", 2)],
+  });
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Hello :aur");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  const [term, signal] = account.searchCustomEmoji.mock.calls[0];
+  expect(term).toBe("aur");
+  typeAt(field, "Hello :tad");
+  await screen.findByRole("option", { name: ":tada:" });
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    resolve({ kind: "ready", emoji: [serverEmoji("aurora")] }),
+  );
+  const custom = await screen.findByRole("option", { name: ":tadpole:" });
+  expect(labels()).toEqual([":tada:", ":tadpole:", ":stadium:"]);
+  expect(options()[2].getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(custom);
+  expect(field.value).toBe("Hello :tadpole: ");
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledWith({
+      kind: "custom",
+      id: id(1),
+      name: "tadpole",
+    }),
+  );
+  expect(account.readCustomEmojiPage).not.toHaveBeenCalled();
+});
+
+test("recent server emoji are available offline, but retire on denial and never cross accounts", async () => {
+  observePageMarkers();
+  const first = emojiSource();
+  const second = emojiSource();
+  first.readRecentEmoji.mockResolvedValue([
+    { kind: "custom", id: id(2), name: "aurora" },
+  ]);
+  first.searchCustomEmoji.mockResolvedValue({ kind: "disabled" });
+  const view = render(<Editor emojiAccount={first} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":auror");
+  await screen.findByRole("option", { name: ":aurora:" });
+  expect(first.searchCustomEmoji).not.toHaveBeenCalled();
+  view.rerender(<Editor emojiAccount={second} online={false} />);
+  expect(options()).toHaveLength(0);
+  view.rerender(<Editor emojiAccount={first} />);
+  await screen.findByRole("option", { name: ":aurora:" });
+  await waitFor(() => expect(first.searchCustomEmoji).toHaveBeenCalledOnce());
+  await waitFor(() => expect(options()).toHaveLength(0));
+  typeAt(field, ":tad");
+  await screen.findByRole("option", { name: ":tada:" });
+  fireEvent.keyDown(field, { key: "Tab" });
+  expect(field.value).toBe(":tad");
+  expect(options()).toHaveLength(0);
+});
+
+test("Escape cancels emoji debounce and pending custom-only searches before the inline edit", async () => {
+  const account = emojiSource();
+  type Answer = Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>;
+  let resolve!: (answer: Answer) => void;
+  account.searchCustomEmoji.mockReturnValueOnce(
+    new Promise<Answer>((done) => {
+      resolve = done;
+    }),
+  );
+  render(<Editor emojiAccount={account} edited />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":auror_x");
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+  await settle();
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  typeAt(field, ":auror_xy");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  const signal = account.searchCustomEmoji.mock.calls[0][1];
+  expect(options()).toHaveLength(0);
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    resolve({ kind: "ready", emoji: [serverEmoji("auror_xyz")] }),
+  );
+  expect(options()).toHaveLength(0);
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+  typeAt(field, ":auror_xyz");
+  await settle();
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+});
+
+test("plain text emoticons skip emoji lookups except in a quick reaction", async () => {
+  const account = emojiSource();
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Ready :-D");
+  await settle();
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  typeAt(field, "+:-D");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji.mock.calls.map(([term]) => term)).toEqual([
+      "-D",
+      "-d",
+    ]),
+  );
+});
+
+test("a removal completes the matching owned tone even when a sibling sorts first", async () => {
+  render(
+    <Editor
+      emojiAccount={emojiSource()}
+      ownReactions={() => ["clap_medium_skin_tone"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "-:clap_medium");
+  await screen.findByRole("option");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap_medium_skin_tone: ");
+});
+
+test("an exact standard alias outranks a recent custom prefix", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "custom", id: id(2), name: "thinking_custom" },
+  ]);
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":thinking");
+  await screen.findByRole("option", { name: ":thinking_custom:" });
+  expect(labels()[0]).toBe(":thinking_face:");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":thinking_face: ");
+});
+
+test("custom emoji match case-insensitively and keep spelling and ID offline and online", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  const item = { kind: "custom", id: id(2), name: "Team_Wave" } as const;
+  account.readRecentEmoji.mockResolvedValue([item]);
+  account.searchCustomEmoji.mockResolvedValue({
+    kind: "ready",
+    emoji: [serverEmoji("Team_Wa")],
+  });
+  const view = render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":Team_Wa");
+  await screen.findByRole("option", { name: ":Team_Wave:" });
+  expect(account.searchCustomEmoji).not.toHaveBeenCalled();
+  view.rerender(<Editor emojiAccount={account} />);
+  await screen.findByRole("option", { name: ":Team_Wa:" });
+  expect(labels()).toEqual([":Team_Wa:", ":Team_Wave:"]);
+  const row = options()[1];
+  expect(fireEvent.mouseDown(row)).toBe(false);
+  fireEvent.click(row);
+  expect(field.value).toBe(":Team_Wave: ");
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledWith(item),
+  );
+});
+
+test("the first emoji search preserves the typed case and distinct server spellings", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  const all = [serverEmoji("Team_wave"), serverEmoji("team_wave", 2)];
+  account.searchCustomEmoji.mockImplementation(async (term) => ({
+    kind: "ready",
+    emoji: all.filter((item) => item.name.includes(term)),
+  }));
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":Team_wa");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji.mock.calls.map(([term]) => term)).toEqual([
+      "Team_wa",
+      "team_wa",
+    ]),
+  );
+  await screen.findByRole("option", { name: ":Team_wave:" });
+  typeAt(field, ":_wave");
+  await screen.findByRole("option", { name: ":team_wave:" });
+  expect(labels()).toContain(":Team_wave:");
+  fireEvent.click(screen.getByRole("option", { name: ":team_wave:" }));
+  expect(field.value).toBe(":team_wave: ");
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledWith({
+      kind: "custom",
+      id: id(2),
+      name: "team_wave",
+    }),
+  );
+});
+
+test("focused caret interaction reopens a shortcode after blur or Escape without reopening on Escape keyup", async () => {
+  const account = emojiSource();
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "До :tad");
+  await screen.findByRole("option", { name: ":tada:" });
+  act(() => field.blur());
+  expect(options()).toHaveLength(0);
+  field.focus();
+  fireEvent.click(field);
+  expect(labels()[0]).toBe(":tada:");
+  fireEvent.keyDown(field, { key: "Escape" });
+  fireEvent.keyUp(field, { key: "Escape" });
+  expect(options()).toHaveLength(0);
+  fireEvent.keyUp(field, { key: "End" });
+  expect(labels()[0]).toBe(":tada:");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("До :tada: ");
+  expect(options()).toHaveLength(0);
+});
+
+test("emoji tone families use recency for partial variants and collapse both people's tones", async () => {
+  const account = emojiSource();
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "clap_medium_skin_tone" },
+  ]);
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":clap_medium");
+  await waitFor(() => expect(labels()).toEqual([":clap_medium_skin_tone:"]));
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":clap_medium_skin_tone: ");
+  typeAt(field, ":people_holding_hands");
+  expect(options()).toHaveLength(1);
+  typeAt(field, ":people_holding_hands_light_skin_tone_dark");
+  expect(labels()).toEqual([
+    ":people_holding_hands_light_skin_tone_dark_skin_tone:",
+  ]);
+});
+
+test("quick reaction codes fit the submit limit using a short alias when available", async () => {
+  render(<Editor emojiAccount={emojiSource()} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "+:man_and_woman_holding_hands_light_skin_tone_medium_l");
+  await screen.findByRole("option");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(
+    await resolveComposerSubmission(
+      { message: field.value, hasAttachments: false, scheduled: false },
+      { readCustomEmoji: vi.fn() },
+    ),
+  ).toEqual({
+    kind: "reaction",
+    action: "add",
+    emoji: "couple_light_skin_tone_medium_light_skin_tone",
+  });
+  const long =
+    "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+  typeAt(field, "-:" + long);
+  expect(options()).toHaveLength(0);
+  typeAt(field, ":" + long);
+  expect(labels()).toEqual([":" + long + ":"]);
+});
+
+test("late emoji results preserve manual scrolling until keyboard navigation resumes", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  type Answer = Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>;
+  let resolve!: (answer: Answer) => void;
+  account.searchCustomEmoji.mockReturnValueOnce(
+    new Promise<Answer>((done) => {
+      resolve = done;
+    }),
+  );
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":ho");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(1),
+  );
+  const list = screen.getByRole("listbox");
+  const active = screen.getByRole("option", { selected: true });
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
+  active.getBoundingClientRect = () => new DOMRect(0, -230, 390, 38);
+  list.scrollTop = 330;
+  fireEvent.scroll(list);
+  await act(async () => resolve({ kind: "ready", emoji: [serverEmoji("ho")] }));
+  expect(screen.getByRole("option", { selected: true })).toBe(active);
+  expect(list.scrollTop).toBe(330);
+  const custom = screen.getByRole("option", { name: ":ho:" });
+  custom.getBoundingClientRect = () => new DOMRect(0, -230, 390, 38);
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(screen.getByRole("option", { selected: true })).toBe(custom);
+  expect(list.scrollTop).toBe(0);
+});
+
+test("minus emoji prefers the typed spelling among multiple owned aliases", async () => {
+  render(
+    <Editor
+      emojiAccount={emojiSource()}
+      online={false}
+      ownReactions={() => ["+1", "thumbsup"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  for (const [fragment, emoji] of [
+    ["thumbsup", "thumbsup"],
+    ["thu", "thumbsup"],
+    ["+1", "+1"],
+  ]) {
+    typeAt(field, "-:" + fragment);
+    await screen.findByRole("option", { selected: true });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(
+      await resolveComposerSubmission(
+        { message: field.value, hasAttachments: false, scheduled: false },
+        { readCustomEmoji: vi.fn() },
+      ),
+    ).toEqual({ kind: "reaction", action: "remove", emoji });
+  }
+});
+
+test("uppercase emoji queries also find uncached lowercase names and cancel both searches", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.searchCustomEmoji.mockImplementation(async (term) => ({
+    kind: "ready",
+    emoji: term === "team_wa" ? [serverEmoji("team_wave")] : [],
+  }));
+  render(<Editor emojiAccount={account} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":TEAM_WA");
+  await screen.findByRole("option", { name: ":team_wave:" });
+  expect(account.searchCustomEmoji.mock.calls.map(([term]) => term)).toEqual([
+    "TEAM_WA",
+    "team_wa",
+  ]);
+  account.searchCustomEmoji.mockImplementation(() => new Promise(() => {}));
+  typeAt(field, ":TeAm_X");
+  await waitFor(() =>
+    expect(account.searchCustomEmoji).toHaveBeenCalledTimes(4),
+  );
+  typeAt(field, ":tad");
+  for (const [, signal] of account.searchCustomEmoji.mock.calls.slice(2))
+    expect(signal?.aborted).toBe(true);
+  expect(labels()).not.toContain(":team_wave:");
+});
+
+test("the first emoji completion waits for the saved tone without submitting an unfinished code", async () => {
+  const account = emojiSource();
+  type Saved = Awaited<
+    ReturnType<ComposerEmojiAccount["readSavedComposerPreferences"]>
+  >;
+  let finish!: (value: Saved) => void;
+  account.readSavedComposerPreferences.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        finish = done;
+      }),
+  );
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":clap");
+  await settle();
+  expect(options()).toHaveLength(0);
+  expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false);
+  expect(field.value).toBe(":clap");
+  await act(async () =>
+    finish({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+      emojiTone: "1F3FD",
+    }),
+  );
+  await screen.findByRole("option", { name: ":clap_medium_skin_tone:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":clap_medium_skin_tone: ");
+});
+
+test("emoji choices remain available after an unavailable or absent local tone", async () => {
+  const account = emojiSource();
+  account.readSavedComposerPreferences
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+    });
+  render(<Editor emojiAccount={account} online={false} />);
+  const field = input();
+  field.focus();
+  for (const prefix of [":clap", ":cla"]) {
+    typeAt(field, prefix);
+    await screen.findByRole("option", { name: ":clap:" });
+    fireEvent.keyDown(field, { key: "Escape" });
+  }
+});
+
+test("minus emoji prefers an exact case-sensitive custom name over a more recent spelling", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "custom", id: id(2), name: "team_wave" },
+    { kind: "custom", id: id(3), name: "Team_wave" },
+  ]);
+  render(
+    <Editor
+      emojiAccount={account}
+      online={false}
+      ownReactions={() => ["team_wave", "Team_wave"]}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "-:Team_wave");
+  await screen.findByRole("option", { name: ":Team_wave:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:Team_wave: ");
+  expect(
+    await resolveComposerSubmission(
+      { message: field.value, hasAttachments: false, scheduled: false },
+      {
+        readCustomEmoji: vi.fn().mockResolvedValue({
+          kind: "found",
+          emoji: serverEmoji("Team_wave", 3),
+        }),
+      },
+    ),
+  ).toEqual({ kind: "reaction", action: "remove", emoji: "Team_wave" });
+});
+
+test.each([false, true])(
+  "a late exact emoji removal overrides only an automatic choice (navigated %s)",
+  async (navigated) => {
+    observePageMarkers();
+    const account = emojiSource();
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "custom", id: id(2), name: "team_wave" },
+      { kind: "custom", id: id(4), name: "team_wave_more" },
+    ]);
+    type Answer = Awaited<
+      ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>
+    >;
+    let finish!: (value: Answer) => void;
+    const delayed = new Promise<Answer>((done) => {
+      finish = done;
+    });
+    account.searchCustomEmoji.mockImplementation(async (term) =>
+      term === "Team_wave" ? delayed : { kind: "ready", emoji: [] },
+    );
+    render(
+      <Editor
+        emojiAccount={account}
+        ownReactions={() => ["team_wave", "Team_wave"]}
+      />,
+    );
+    const field = input();
+    field.focus();
+    typeAt(field, "-:Team_wave");
+    await screen.findByRole("option", { name: ":team_wave:", selected: true });
+    if (navigated) {
+      fireEvent.keyDown(field, { key: "ArrowDown" });
+      fireEvent.keyDown(field, { key: "ArrowUp" });
+    }
+    await waitFor(() =>
+      expect(account.searchCustomEmoji).toHaveBeenCalledTimes(2),
+    );
+    await act(async () =>
+      finish({ kind: "ready", emoji: [serverEmoji("Team_wave", 3)] }),
+    );
+    expect(labels()[0]).toBe(":Team_wave:");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(navigated ? "-:team_wave: " : "-:Team_wave: ");
+  },
+);
+
+test.each([{ edited: true }, { hasAttachments: true }])(
+  "signed emoji codes keep their full text names in messages %j",
+  async (props) => {
+    render(<Editor emojiAccount={emojiSource()} {...props} online={false} />);
+    const field = input();
+    field.focus();
+    const long =
+      "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+    for (const sign of ["+", "-"]) {
+      typeAt(field, sign + ":" + long);
+      await screen.findByRole("option", { name: ":" + long + ":" });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(field.value).toBe(sign + ":" + long + ": ");
+    }
+  },
+);
+
+test("late unowned emoji matches leave the selected removal intact", async () => {
+  observePageMarkers();
+  const account = emojiSource();
+  account.searchCustomEmoji.mockResolvedValue({
+    kind: "ready",
+    emoji: [serverEmoji("tad")],
+  });
+  render(<Editor emojiAccount={account} ownReactions={() => []} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "-:tad");
+  await screen.findByRole("option", { name: ":tada:", selected: true });
+  await screen.findByRole("option", { name: ":tad:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:tada: ");
+});
+
+test("vertical caret navigation reopens emoji suggestions in a focused multiline draft", async () => {
+  render(<Editor emojiAccount={emojiSource()} online={false} />);
+  const field = input();
+  field.focus();
+  typeAt(field, ":tad\nready");
+  act(() => field.blur());
+  field.focus();
+  field.setSelectionRange(4, 4);
+  fireEvent.keyUp(field, { key: "ArrowUp" });
+  await screen.findByRole("option", { name: ":tada:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(":tada:\nready");
 });

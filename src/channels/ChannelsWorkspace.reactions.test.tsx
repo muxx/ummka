@@ -1987,3 +1987,114 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   );
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
+
+test("minus emoji suggestions use the latest loaded reaction in their own conversation", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "clap_dark_skin_tone"),
+      fixtureReaction(reply.id, "clap_light_skin_tone"),
+    ],
+  });
+  const channel = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  channel.focus();
+  fireEvent.change(channel, { target: { value: "-:clap" } });
+  const first = await screen.findByRole("option", {
+    name: ":clap_dark_skin_tone:",
+  });
+  fireEvent.click(first);
+  expect(channel.value).toBe("-:clap_dark_skin_tone: ");
+  const article = (await screen.findByText(root.message)).closest("article");
+  if (!article) throw Error("Missing channel root");
+  fireEvent.click(within(article).getByRole("button", { name: /Open thread/ }));
+  const thread = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  thread.focus();
+  fireEvent.change(thread, { target: { value: "-:clap" } });
+  await screen.findByRole("option", { name: ":clap_light_skin_tone:" });
+  fireEvent.keyDown(thread, { key: "Enter" });
+  expect(thread.value).toBe("-:clap_light_skin_tone: ");
+  expect(channel.value).toBe("-:clap_dark_skin_tone: ");
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
+test("minus emoji follows the acknowledged badge while the list refresh fails", async () => {
+  const name = "clap_dark_skin_tone";
+  const peer = fixtureReaction(root.id, name, foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+  const added = deferred<Reaction>();
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockReturnValue(added.promise);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction clap_dark_skin_tone, 1/,
+  });
+  fireEvent.click(badge);
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  field.focus();
+  fireEvent.change(field, { target: { value: "-:clap" } });
+  await screen.findByRole("option", { name: ":clap:" });
+  await act(async () => added.resolve(fixtureReaction(root.id, name)));
+  await screen.findByRole("button", { name: "Check" });
+  expect(badge.getAttribute("aria-pressed")).toBe("true");
+  await screen.findByRole("option", { name: ":clap_dark_skin_tone:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:clap_dark_skin_tone: ");
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
+test("minus emoji uses the target custom badge spelling before the catalog has been opened", async () => {
+  const name = "Team_Wave";
+  const intersections = observePageMarkers();
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, name)],
+  });
+  account.readCustomEmoji.mockImplementation(async (requested) =>
+    requested === name
+      ? {
+          kind: "found",
+          emoji: {
+            id: "e".repeat(26),
+            name,
+            creatorId: foreign,
+            createAt: 1,
+            updateAt: 1,
+            deleteAt: 0,
+          },
+        }
+      : { kind: "missing" },
+  );
+  const badge = await screen.findByRole("button", {
+    name: /^Reaction Team_Wave, 1/,
+  });
+  expect(badge.getAttribute("aria-pressed")).toBe("true");
+  const face = badge.querySelector(".post-reaction-face");
+  if (!face) throw Error("Missing reaction face");
+  await waitFor(() => expect(intersections.has(face)).toBe(true));
+  await act(async () => intersections.get(face)?.());
+  await waitFor(() => expect(account.readCustomEmoji).toHaveBeenCalledOnce());
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  field.focus();
+  fireEvent.change(field, { target: { value: "-:team_wa" } });
+  await waitFor(() => expect(account.searchCustomEmoji).toHaveBeenCalledOnce());
+  await screen.findByRole("option", { name: ":Team_Wave:" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("-:Team_Wave: ");
+  expect(account.readCustomEmoji).toHaveBeenCalledOnce();
+  expect(account.readCustomEmojiPage).not.toHaveBeenCalled();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});

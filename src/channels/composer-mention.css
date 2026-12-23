@@ -102,3 +102,30 @@
     grid-column: 2;
   }
 }
+
+.draft-command-popup.composer-emoji-options {
+  max-height: min(320px, 42dvh, var(--draft-command-space, 42dvh));
+}
+.composer-emoji-options .composer-mention__option {
+  min-block-size: 36px;
+  padding-block: 7px;
+  grid-template-columns: 24px minmax(0, max-content) minmax(0, 1fr);
+}
+.composer-emoji-option-face {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  font-size: 20px;
+  line-height: 1;
+}
+.composer-emoji-option-face .composer-emoji-image,
+.composer-emoji-option-face img {
+  inline-size: 24px;
+  block-size: 24px;
+}
+@media (any-pointer: coarse), (max-width: 740px) {
+  .composer-emoji-options .composer-mention__option {
+    min-block-size: 44px;
+  }
+}
