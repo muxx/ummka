@@ -231,6 +231,26 @@ function MarkdownDocument({
   );
 }
 
+// WebKit can return a caret on the preceding line at the left edge.
+// Check the actual glyph before using it as a scroll anchor.
+function readingCharacter(range: Range, node: Text, y: number) {
+  const measure = (offset: number) => {
+    range.setStart(node, offset);
+    range.setEnd(node, offset + 1);
+    return range.getBoundingClientRect();
+  };
+  const rect = measure(Math.min(range.startOffset, node.length - 1));
+  if (rect.top <= y && y <= rect.bottom) return rect.top;
+  let low = 0;
+  let high = node.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (measure(mid).bottom < y) low = mid + 1;
+    else high = mid;
+  }
+  return measure(low).top;
+}
+
 // Keep a character at the reading edge, even when the lines above it rewrap.
 function keepReadingPosition(paper: HTMLElement | null) {
   const body = paper?.parentElement;
@@ -248,19 +268,22 @@ function keepReadingPosition(paper: HTMLElement | null) {
     const content = paper.querySelector(".published-post");
     if (!content) return;
     const top = body.getBoundingClientRect().top;
+    const y = top + 10;
     const range = document.caretRangeFromPoint?.(
-      content.getBoundingClientRect().left + 1,
-      top + 8,
+      content.getBoundingClientRect().left + 2,
+      y,
     );
     if (
       !range ||
       !(range.startContainer instanceof Text) ||
+      !range.startContainer.length ||
       !paper.contains(range.startContainer)
     )
       return;
-    if (range.startOffset < range.startContainer.length)
-      range.setEnd(range.startContainer, range.startOffset + 1);
-    anchor = { range, top: range.getBoundingClientRect().top - top };
+    anchor = {
+      range,
+      top: readingCharacter(range, range.startContainer, y) - top,
+    };
   };
   const restore = () => {
     height = paper.offsetHeight;
