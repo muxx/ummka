@@ -1584,7 +1584,7 @@ export function openThreadReplyWindow(
   async function jump(
     attempt: AbortSignal,
     destination:
-      | { target: LocalPost }
+      | { target: LocalPost; beforePublish?: (lastId?: string) => void }
       | { online: boolean; readMembershipAt?: () => number | undefined },
   ) {
     const target = "target" in destination ? destination.target : undefined;
@@ -1696,6 +1696,9 @@ export function openThreadReplyWindow(
         (empty || signed.replies.some((row) => row.id === end?.id))
           ? { membershipAt, replyId: end?.id }
           : undefined;
+      // Subscribers may measure receipts synchronously during publish,
+      // before the caller can position the destination.
+      if ("target" in destination) destination.beforePublish?.(end?.id);
       publish({
         ...state,
         ...view,
@@ -2074,8 +2077,11 @@ export function openThreadReplyWindow(
       trackRead(jump(attempt, { online, readMembershipAt })).then(
         (result) => result === true,
       ),
-    jumpToPost: (target: LocalPost, attempt: AbortSignal) =>
-      trackRead(jump(attempt, { target })),
+    jumpToPost: (
+      target: LocalPost,
+      attempt: AbortSignal,
+      beforePublish?: (lastId?: string) => void,
+    ) => trackRead(jump(attempt, { target, beforePublish })),
     verifyEnd() {
       if (
         requests.down ||

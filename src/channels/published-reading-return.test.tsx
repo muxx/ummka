@@ -1791,3 +1791,67 @@ test("a link to the last reply leaves its mention unread until the reader scroll
     account.markFollowedThreadRead.mock.results[0].value,
   ).resolves.toMatchObject({ lastViewedAt: 451 });
 });
+
+test.each(["link", "back"])(
+  "a saved window replacement by %s preserves an unread end mention",
+  async (action) => {
+    const { account, source, earlier, link, row } = await openLinkedDiscussion(
+      false,
+      "mention",
+    );
+    const old = account.readThreadWindow.getMockImplementation();
+    account.readThreadWindow.mockImplementation(async (query, options) => {
+      if (query.position.kind === "around") {
+        const first = query.position.postId === earlier.id;
+        return {
+          kind: "ready",
+          root,
+          replies: [first ? earlier : source],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      }
+      if (!old) throw Error("Missing history fixture");
+      return old(query, options);
+    });
+    fireEvent.click(link);
+    await waitForPublishedReceipt(earlier.id);
+    const feed = screen.getByRole("region", { name: "Replies" });
+    let height = 300;
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (n) => {
+          top = Math.min(Math.max(0, n), height - 300);
+        },
+      },
+    });
+    let top = 0;
+    feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    expect(link.isConnected).toBe(false);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    if (action === "link") {
+      fireEvent.click(screen.getByRole("link", { name: "Last" }));
+      await waitForPublishedReceipt(source.id);
+    } else {
+      fireEvent.click(await readingBack());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("link", { name: "Earlier" }),
+        ),
+      );
+    }
+    expect(row.querySelector(".inbox-mention-count")?.textContent).toBe("1");
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    height = 700;
+    feed.scrollTop = 160;
+    fireEvent.scroll(feed);
+    feed.scrollTop = 400;
+    fireEvent.scroll(feed);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+  },
+);

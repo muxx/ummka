@@ -896,7 +896,11 @@ export function useMessageNavigation(
       }
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
-          const loaded = await local.reader.jumpToPost(post, signal);
+          const loaded = await local.reader.jumpToPost(
+            post,
+            signal,
+            feed.holdLinkEnd,
+          );
           if (signal.aborted) return;
           if (loaded === "unavailable") return unavailable();
           if (!loaded) {

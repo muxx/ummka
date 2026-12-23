@@ -53,7 +53,11 @@ export function captureInboxLink(
       ) {
         const target = root ?? post;
         if (!target) return false;
-        const loaded = await reader.jumpToPost(target, signal);
+        const loaded = await reader.jumpToPost(
+          target,
+          signal,
+          session.feed?.current?.holdLinkEnd,
+        );
         if (signal.aborted || active.current !== session) {
           request.dismiss();
           return true;

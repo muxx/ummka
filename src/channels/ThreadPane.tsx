@@ -223,7 +223,7 @@ export type OpenThreadSession = {
   showLink?: (id: string) => void;
   feed?: RefObject<Pick<
     ThreadFeed,
-    "beginLink" | "restoreLink" | "hasRoot"
+    "beginLink" | "restoreLink" | "hasRoot" | "holdLinkEnd"
   > | null>;
   reader: Reader;
   following?: ReturnType<typeof openThreadFollowControl>;
@@ -2505,6 +2505,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   // A link may clamp the feed to its end without a reading gesture.
   // Resume normal receipt checks on reader input or a new last reply.
   private linkPositionedEnd?: string;
+  holdLinkEnd = (lastId?: string) => {
+    this.linkPositionedEnd = lastId;
+  };
   private followOnReturn = false;
 
   private rememberPlace = () => {
@@ -2629,7 +2632,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     signal: AbortSignal,
     landed: (notice?: PublishedLinkLanding) => void,
   ) {
-    this.linkPositionedEnd = this.props.state.replies.at(-1)?.id;
+    this.holdLinkEnd(this.props.state.replies.at(-1)?.id);
     this.centering.cancel();
     this.clearArrival?.();
     this.positionOpeningReply = false;
@@ -2835,7 +2838,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const row = this.postRow(pane, this.props.focusedId);
     if (!row) return;
     if (typeof this.props.arrivalRequest === "object")
-      this.linkPositionedEnd = this.props.state.replies.at(-1)?.id;
+      this.holdLinkEnd(this.props.state.replies.at(-1)?.id);
     this.clearArrival?.();
     row.focus({ preventScroll: true });
     this.centering.schedule(pane, row, () => {
