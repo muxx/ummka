@@ -482,9 +482,9 @@ function AccountTimezoneSelect({
         : cities,
     [cities, openedAt],
   );
-  const listStatusId = useId();
+  const statusId = useId();
   const listFailed = online && zones === null;
-  const listLoading = online && zones === undefined && !!value;
+  const loading = online && !readFailed && !listFailed && (!value || !zones);
   return (
     <>
       <WindowSelect
@@ -501,14 +501,7 @@ function AccountTimezoneSelect({
           back: ru ? "Назад" : "Back",
         }}
         disabled={!value || !online || !zones || !!actions.blocked([key])}
-        disabledReason={
-          !value && online && !readFailed
-            ? ru
-              ? "Пояс аккаунта ещё не загружен"
-              : "The account time zone hasn’t loaded"
-            : undefined
-        }
-        describedBy={listFailed || listLoading ? listStatusId : offlineId}
+        describedBy={listFailed || loading ? statusId : offlineId}
         onChange={(selection) => {
           if (!value || !online || !selection) return;
           actions.run({
@@ -527,9 +520,8 @@ function AccountTimezoneSelect({
       <div
         className={listFailed ? "settings-result" : "workspace-announcement"}
       >
-        <span id={listStatusId} role="status" aria-live="polite">
-          {listLoading &&
-            (ru ? "Загружаем список часовых поясов…" : "Loading time zones…")}
+        <span id={statusId} role="status" aria-live="polite">
+          {loading && (ru ? "Загружаем часовой пояс…" : "Loading time zone…")}
           {listFailed &&
             (ru
               ? "Не удалось загрузить список часовых поясов."
