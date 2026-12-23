@@ -1391,8 +1391,8 @@ test.each(["startup", "manual", "install"])(
               : /Освободите место/
             : signature
               ? settings
-                ? /Signature verification failed/
-                : /проверить подпись/
+                ? /Signature verification failed or repository metadata expired/
+                : /проверить подпись или истёк срок/
               : settings
                 ? /server is unavailable/
                 : /сервер APT недоступен/,

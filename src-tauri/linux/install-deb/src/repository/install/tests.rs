@@ -73,6 +73,7 @@ fn the_dpkg_list_must_include_the_exact_protected_archive_path() {
 #[test]
 fn distinguishes_dependency_and_package_downloads() {
     let uri = "https://repo.example/ummka.deb";
+    let proxy = |response: &str| format!("Invalid response from proxy: HTTP/{response}");
     for (status, reason) in [
         ("404 Not Found", Failure::Missing),
         (
@@ -88,30 +89,15 @@ fn distinguishes_dependency_and_package_downloads() {
             "SSL connection failed: error:0A000086:SSL routines::certificate verify failed",
             Failure::Apt,
         ),
+        (&proxy("1.1 408 Request Timeout"), Failure::Network),
+        (&proxy("1.0 429 Too Many Requests"), Failure::Network),
+        (&proxy("1.1 503 Service Unavailable"), Failure::Network),
         (
-            "Invalid response from proxy: HTTP/1.1 408 Request Timeout",
-            Failure::Network,
-        ),
-        (
-            "Invalid response from proxy: HTTP/1.0 429 Too Many Requests",
-            Failure::Network,
-        ),
-        (
-            "Invalid response from proxy: HTTP/1.1 503 Service Unavailable",
-            Failure::Network,
-        ),
-        (
-            "Invalid response from proxy: HTTP/1.1 407 Proxy Authentication Required",
+            &proxy("1.1 407 Proxy Authentication Required"),
             Failure::Apt,
         ),
-        (
-            "Invalid response from proxy: HTTP/1.1 404 Not Found",
-            Failure::Apt,
-        ),
-        (
-            "Invalid response from proxy: HTTP/1.1 403 Forbidden 503",
-            Failure::Apt,
-        ),
+        (&proxy("1.1 404 Not Found"), Failure::Apt),
+        (&proxy("1.1 403 Forbidden 503"), Failure::Apt),
         ("429 Too Many Requests", Failure::Network),
         ("503 Unavailable", Failure::Network),
     ] {

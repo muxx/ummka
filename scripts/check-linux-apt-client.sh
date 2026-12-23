@@ -46,7 +46,14 @@ perl -Mstrict -MIO::Socket::INET -e '
         my $kind = $name eq "apt/dists/ummka-stable/InRelease" ? "index" :
             $name =~ m{^apt/pool/.*[.]deb$} ? "archive" : "";
         if ($kind && -e "/tmp/$kind-error") {
-            print $client "HTTP/1.0 $error\r\n\r\n";
+            if (-e "/tmp/http-partial") {
+                open my $part, "<", $name or die;
+                my $size = -s $part;
+                read($part, my $prefix, int($size / 2));
+                print $client "HTTP/1.1 200 OK\r\nContent-Length: $size\r\n\r\n", $prefix;
+            } else {
+                print $client "HTTP/1.0 $error\r\n\r\n";
+            }
             next;
         }
         # Apply the hold after the initial dpkg query and before the reply.
@@ -521,7 +528,7 @@ test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 touch /tmp/index-unavailable
 check network
 rm /tmp/index-unavailable
-for code in 408 429 503; do
+for code in 408 429 503 partial; do
     touch "/tmp/http-$code" /tmp/index-error
     check network
     UMMKA_APT_PROBE=index-unavailable probe
