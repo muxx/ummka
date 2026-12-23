@@ -484,7 +484,9 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       reading.place?.anchors.length ||
       (!reading.place &&
-        end - pane.scrollTop > 2 &&
+        // A gradual reveal may grow by less than the rounding tolerance
+        // on its final frames. Keep following those changes through the end.
+        (end > reading.maxTop || end - pane.scrollTop > 2) &&
         this.props.page?.newer.kind === "end" &&
         !this.props.historical &&
         !edgeLoading(this.props.edgeReads))

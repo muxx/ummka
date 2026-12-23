@@ -2757,6 +2757,126 @@ test("scroll keys on message links and buttons page the channel without activati
   ]);
 });
 
+test.each(["visible", "above", "reduced motion"])(
+  "only a late, visible channel reply count unfolds (%s)",
+  (scenario) => {
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    const original = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches:
+          scenario !== "reduced motion" &&
+          query === "(prefers-reduced-motion: no-preference)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("timeline-thread-count"))
+          return new DOMRect(0, scenario === "above" ? -120 : 70, 120, 63);
+        return new DOMRect(0, 0, 390, 400);
+      });
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        63,
+      );
+      const open = vi.fn();
+      const counted = (id: string, count: number) => ({
+        ...post(id, id === "last" ? 20 : 10),
+        threadSummary: {
+          replyCount: count,
+          lastReplyAt: 20,
+          participantIds: [],
+        },
+      });
+      const timeline = (count: number) => (
+        <ChannelTimeline
+          {...base}
+          collapsedThreads
+          onOpenThread={open}
+          page={page(counted("last", 1), counted("earlier", count))}
+        />
+      );
+      const view = render(timeline(0));
+      expect(animate).not.toHaveBeenCalled();
+      view.rerender(timeline(2));
+      view.rerender(timeline(3));
+      if (scenario === "visible")
+        expect(animate).toHaveBeenCalledExactlyOnceWith(
+          [expect.objectContaining({ marginTop: "-63px" }), expect.anything()],
+          expect.objectContaining({ duration: 180 }),
+        );
+      else expect(animate).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /3 replies/ }));
+      expect(open).toHaveBeenCalledWith(counted("earlier", 3));
+    } finally {
+      if (original)
+        Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  },
+);
+
+test("a gradual reveal keeps the channel at its end through the last pixel until a scroll", () => {
+  const observers = observeTimelineSizes();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 300),
+  );
+  render(
+    <ChannelTimeline
+      {...base}
+      page={page(post("last", 20), post("earlier", 10))}
+    />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const row = within(pane).getAllByRole("article")[0];
+  const resize = observers.get(row);
+  if (!resize) throw Error("missing post observer");
+  let height = 800;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => height },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, height - 300);
+      },
+    },
+  });
+  let top = 500;
+  fireEvent.scroll(pane);
+  const grow = (pixels: number) => {
+    height += pixels;
+    resize(
+      [
+        {
+          target: row,
+          contentRect: new DOMRect(0, 0, 300, height),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+  };
+  for (const pixels of [5, 4, 3, 2, 1]) {
+    grow(pixels);
+    expect(pane.scrollTop).toBe(height - 300);
+  }
+  pane.scrollTop -= 90;
+  grow(2);
+  expect(pane.scrollTop).toBe(425);
+});
+
 function observeTimelineSizes() {
   const observers = new Map<Element, ResizeObserverCallback>();
   vi.stubGlobal(
