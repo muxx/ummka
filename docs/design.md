@@ -73,7 +73,7 @@ Review the real entry point in Android, iPhone and narrow desktop prototype mode
 
 ## Interaction and motion
 
-- Resolve keyboard shortcuts against the commands available in the focused control before using the physical key. Preserve native editing commands in text fields. Test the same chord in the editor and on a workspace button, including layouts that put a different letter on that key.
+- Resolve keyboard shortcuts against the commands available in the focused control before using the physical key. Preserve native editing commands in text fields. Match the character first, then use `KeyboardEvent.code` for another alphabet or a symbol produced by a modifier. Leave IME composition and AltGr to the system. Test the same chord in the editor and on a workspace button with Latin and non-Latin layouts and a remapped layout such as Dvorak. Check the [native layout](build-from-source.md#webview-compatibility) when the OS translates the keys. Keep the desktop shortcut list in Settings in sync with the active platform and account preferences.
 
 - When a workspace action accepts a new destination, cancel the pending navigation before starting the next read. Use the same handler for pointer and keyboard actions. Cover native Back and system links too. Test overlapping reads by completing the older one first and checking that the newer destination keeps focus and its return route.
 - Keep Search and collection navigation controls in the visible reading pane. When a thread replaces the channel on desktop or tablet, put the controls above the thread. Resize across the split in both directions with a reply open, step between results and return to the selected row.

@@ -107,7 +107,6 @@ type Overlay = (Source & { key: object }) &
   (
     | {
         kind: "palette";
-        anchor: HTMLButtonElement;
         keyboard: boolean;
         issue?: string;
         waiting?: boolean;

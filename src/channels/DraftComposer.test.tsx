@@ -499,6 +499,108 @@ test("opens and closes preview across keyboard layouts", async () => {
   expect([input.selectionStart, input.selectionEnd]).toEqual([2, 6]);
 });
 
+const primary = {
+  metaKey: platform.usesCommandKey,
+  ctrlKey: !platform.usesCommandKey,
+};
+const withAlt = { ...primary, altKey: true };
+const style = { shiftKey: true, altKey: true };
+test.each([
+  ["с", "KeyC", withAlt, "План", "`План`"],
+  ["c", "KeyI", withAlt, "Dvorak", "`Dvorak`"],
+  ["ç", "KeyC", withAlt, "a\nb", "\n```\na\nb\n```\n"],
+  ["с", "KeyC", withAlt, "", "``"],
+  ["л", "KeyK", withAlt, "", "[Текст ссылки](https://)"],
+  ["Ч", "KeyX", style, "тест", "~~тест~~"],
+  ["&", "Digit7", style, "a\nb", "1. a\n2. b"],
+  ["∞", "Digit8", style, "a\nb", "- a\n- b"],
+  ["(", "Digit9", style, "a\nb", "> a\n> b"],
+] as const)(
+  "composer shortcut %s on %s formats %s without the toolbar",
+  async (key, code, modifiers, text, expected) => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    input.focus();
+    fireEvent.change(input, { target: { value: text } });
+    input.setSelectionRange(0, text.length, "backward");
+    const event = { key, code, ...modifiers };
+    expect(fireEvent.keyDown(input, event)).toBe(false);
+    fireEvent.keyDown(input, { ...event, repeat: true });
+    expect(input.value).toBe(expected);
+    expect(document.activeElement).toBe(input);
+    if (code === "KeyC" || code === "KeyI") {
+      expect(input.selectionStart).toBe(text.includes("\n") ? 5 : 1);
+      expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(
+        text,
+      );
+      if (text) expect(input.selectionDirection).toBe("backward");
+    }
+    expect(connection.submitDraft).not.toHaveBeenCalled();
+  },
+);
+test("composer shortcuts protect fenced code, composition and native commands", async () => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  const text = "```ts\nconst x = 1;\n```";
+  fireEvent.change(input, { target: { value: text } });
+  input.setSelectionRange(6, 11);
+  for (const chord of [
+    { ...primary, key: "b", code: "KeyB" },
+    { ...withAlt, key: "с", code: "KeyC" },
+    { ...style, key: "Ч", code: "KeyX" },
+    { ...primary, key: "k", code: "KeyK" },
+  ])
+    expect(fireEvent.keyDown(input, chord)).toBe(false);
+  expect(input.value).toBe(text);
+  input.select();
+  for (const extra of [
+    { isComposing: true },
+    { keyCode: 229 },
+    { modifierAltGraph: true },
+    { shiftKey: true },
+    { metaKey: true, ctrlKey: true },
+    { altKey: false },
+  ])
+    expect(
+      fireEvent.keyDown(input, {
+        ...withAlt,
+        key: "c",
+        code: "KeyC",
+        ...extra,
+      }),
+    ).toBe(true);
+  expect(input.value).toBe(text);
+});
+test.each([
+  { ...withAlt, key: "Dead" },
+  { ...primary, shiftKey: true, key: "У" },
+])(
+  "composer shortcut opens the emoji picker and cancels back into the selection ($key)",
+  async (chord) => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    input.focus();
+    fireEvent.change(input, { target: { value: "План" } });
+    input.setSelectionRange(1, 3, "backward");
+    fireEvent.keyDown(input, { ...chord, code: "KeyE" });
+    const picker = await screen.findByRole("dialog", {
+      name: "Вставить эмодзи",
+    });
+    expect(document.activeElement).toBe(within(picker).getByRole("combobox"));
+    fireEvent(picker, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]).toEqual([1, 3, "backward"]);
+    expect(input.value).toBe("План");
+  },
+);
+
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();
   rows.set("A/", { message: "🎉 первая\nвторая", revision: "1" });
@@ -526,7 +628,9 @@ test("format and preview return the source selection without saving or submittin
     message.selectionEnd,
     message.selectionDirection,
   ]).toEqual([2, 4, "backward"]);
-  fireEvent.click(screen.getByRole("button", { name: "Форматирование" }));
+  fireEvent.keyDown(message, { ...withAlt, key: "е", code: "KeyT" });
+  expect(document.activeElement).toBe(message);
+  expect(message.selectionDirection).toBe("backward");
   message.setSelectionRange(8, message.value.length, "forward");
   fireEvent.click(
     await screen.findByRole("button", { name: "Нумерованный список" }),

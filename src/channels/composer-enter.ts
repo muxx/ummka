@@ -26,6 +26,12 @@ type EnterDecision =
   | { kind: "ignore" }
   | { kind: "submit"; message: string };
 
+export function inComposerCodeBlock(message: string, caret: number) {
+  // The WebApp counts line-start fences before the caret, including a language tag.
+  const fences = message.slice(0, caret).match(/^```/gm);
+  return Boolean(fences && fences.length % 2 === 1);
+}
+
 export function composerEnter(event: ComposerKey, field: Field): EnterDecision {
   const { message, caret, preferences, millisecondsSinceChannelSwitch } = field;
   if (
@@ -50,9 +56,7 @@ export function composerEnter(event: ComposerKey, field: Field): EnterDecision {
   const modified = event.ctrlKey || event.metaKey;
   if (preferences.sendOnCtrlEnter && !modified) return { kind: "native" };
   if (preferences.sendOnCtrlEnter || preferences.codeBlockOnCtrlEnter) {
-    // The WebApp counts line-start fences before the caret, including a language tag.
-    const fences = message.slice(0, caret).match(/^```/gm);
-    if (fences && fences.length % 2 === 1) {
+    if (inComposerCodeBlock(message, caret)) {
       if (!modified) return { kind: "native" };
       const lines = message.split("\n").filter((line) => line.trim() !== "");
       if (lines.length > 1 && !lines.at(-1)?.includes("```"))

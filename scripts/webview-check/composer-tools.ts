@@ -54,6 +54,26 @@ export async function checkComposerTools({
         "Shrinking the reply changed its layout or the channel draft",
       );
   });
+  const sample = "one\ntwo";
+  flushSync(() => fireEvent.input(reply, { target: { value: sample } }));
+  reply.focus({ preventScroll: true });
+  reply.setSelectionRange(0, sample.length, "backward");
+  flushSync(() =>
+    fireEvent.keyDown(reply, {
+      key: "с",
+      code: "KeyC",
+      altKey: true,
+      metaKey: usesCommandKey,
+      ctrlKey: !usesCommandKey,
+    }),
+  );
+  if (
+    reply.value.trim() !== "```\none\ntwo\n```" ||
+    reply.value.slice(reply.selectionStart, reply.selectionEnd) !== sample ||
+    channel.value !== neighbor
+  )
+    throw Error("Multiline code changed the wrong draft or lost its selection");
+  flushSync(() => fireEvent.input(reply, { target: { value: start } }));
   const selected = start.slice(0, 6);
   const marked = `**${selected}**${start.slice(6)}`;
   reply.focus({ preventScroll: true });

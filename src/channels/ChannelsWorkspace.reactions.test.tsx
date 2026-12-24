@@ -16,7 +16,7 @@ import {
 import { Profiler, type ReactNode } from "react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
-import { isMobile } from "../build-platform.ts";
+import { isMobile, usesCommandKey } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import * as actions from "./PublishedPostActions.tsx";
 import * as panels from "./PublishedPostReactions.tsx";
@@ -2097,4 +2097,59 @@ test("minus emoji uses the target custom badge spelling before the catalog has b
   expect(account.readCustomEmoji).toHaveBeenCalledOnce();
   expect(account.readCustomEmojiPage).not.toHaveBeenCalled();
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
+test("composer shortcuts open the latest thread and react to its reply without altering either draft", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+  });
+  account.addOwnReaction.mockResolvedValue(fixtureReaction(reply.id, "eyes"));
+  const channel = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  await screen.findByText(root.message);
+  channel.focus();
+  const up = { key: "ArrowUp", shiftKey: true };
+  fireEvent.change(channel, { target: { value: "draft" } });
+  expect(fireEvent.keyDown(channel, up)).toBe(true);
+  fireEvent.change(channel, { target: { value: "" } });
+  fireEvent.keyDown(channel, up);
+  const thread = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  await screen.findByText(reply.message);
+  channel.focus();
+  fireEvent.keyDown(channel, up);
+  expect(document.activeElement).toBe(thread);
+  expect(fireEvent.keyDown(thread, up)).toBe(true);
+  const react = {
+    key: "/",
+    code: "Backslash",
+    shiftKey: true,
+    metaKey: usesCommandKey,
+    ctrlKey: !usesCommandKey,
+  };
+  fireEvent.change(thread, { target: { value: ":tad" } });
+  await screen.findByRole("option", { name: ":tada:" });
+  fireEvent.keyDown(thread, react);
+  expect(screen.queryByRole("dialog", { name: "Add reaction" })).toBeNull();
+  fireEvent.keyDown(thread, { key: "Escape" });
+  fireEvent.change(thread, { target: { value: "reply draft" } });
+  fireEvent.keyDown(thread, react);
+  const palette = await screen.findByRole("dialog", { name: "Add reaction" });
+  fireEvent.change(within(palette).getByRole("combobox"), {
+    target: { value: "eyes" },
+  });
+  fireEvent.click(
+    await within(palette).findByRole("gridcell", { name: "eyes" }),
+  );
+  await waitFor(() =>
+    expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      reply.id,
+      "eyes",
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(thread.value).toBe("reply draft");
+  expect(channel.value).toBe("");
 });

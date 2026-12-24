@@ -163,6 +163,15 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   });
   expect(field.value).toBe(root.message);
   expect(document.activeElement).toBe(field);
+  field.select();
+  fireEvent.keyDown(field, {
+    ...workspaceCommandModifier(),
+    altKey: true,
+    key: "с",
+    code: "KeyC",
+  });
+  expect(field.value).toBe("`" + root.message + "`");
+  expect((draft as HTMLTextAreaElement).value).toBe("Ordinary draft");
   fireEvent.change(field, { target: { value: "Updated in this window" } });
   const form = field.closest("form");
   if (!form) throw Error("Missing inline editor");
@@ -1768,7 +1777,11 @@ test
     });
     expect(document.activeElement).toBe(attach);
     expect(field.value).toBe("Keep typing here");
-    fireEvent.click(attach);
+    field.focus();
+    field.setSelectionRange(2, 7, "backward");
+    fireEvent.keyDown(field, { key: "г", code: "KeyU", ctrlKey: true });
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 7]);
     await waitFor(() =>
       expect(attach.getAttribute("aria-disabled")).toBe("true"),
     );

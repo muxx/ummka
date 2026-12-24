@@ -897,9 +897,14 @@ switch (ARGV[1]) {
                 (n) => n === field && text() === "**Keep Caption**",
                 "Russian bold on the intact selection after Neo 2 Enter",
               );
+              key("ctrl+alt+54"); // Physical C, Cyrillic с.
+              waitFor(
+                (n) => n === field && text() === "**`Keep Caption`**",
+                "Russian inline code on the same selection",
+              );
               key("ctrl+shift+55"); // Physical V, Cyrillic М.
               waitFor(
-                (n) => n === field && text() === "**Caption**",
+                (n) => n === field && text() === "**`Caption`**",
                 "plain paste over the selected words with the Russian layout",
               );
               if (imageCount() !== 2)

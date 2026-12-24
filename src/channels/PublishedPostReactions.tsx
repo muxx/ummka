@@ -84,7 +84,7 @@ const unavailableAccess = {
   uniqueLimit: undefined,
 } as const;
 
-function supportsReactions(post: Post) {
+export function supportsReactions(post: Post) {
   return !post.type.startsWith("system_") && post.type !== "burn_on_read";
 }
 

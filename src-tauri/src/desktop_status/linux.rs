@@ -19,10 +19,10 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
             let layers = ModifierType::MOD3_MASK | ModifierType::MOD5_MASK;
             if event.state().intersects(layers) {
                 // WebKitGTK drops Neo 2 and AltGr modifiers from the DOM.
-                // Pass the translated key without a physical B, I, K, P or V
+                // Keep the translated symbol but suppress physical shortcut
                 // fallback. The copy has no position and passes through once.
                 if event.state().contains(ModifierType::CONTROL_MASK)
-                    && matches!(event.hardware_keycode(), 56 | 31 | 45 | 33 | KEY_V)
+                    && event.hardware_keycode() != 0
                 {
                     let mut translated = event.clone();
                     translated.as_mut().hardware_keycode = 0;

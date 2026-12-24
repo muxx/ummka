@@ -8,10 +8,28 @@ export function shortcutKey(
   scope: "composer" | "workspace",
 ) {
   const key = event.key.toLowerCase();
+  if (scope === "composer") {
+    if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      if (["x", "7", "8", "9"].includes(key)) return key;
+      if (/^Digit[789]$/.test(event.code)) return event.code.slice(5);
+    }
+    if (hasPrimaryShortcutModifier(event)) {
+      if (
+        !event.shiftKey &&
+        (event.altKey ? ["c", "k", "e", "t", "p"].includes(key) : key === "u")
+      )
+        return key;
+      if (!event.altKey && event.shiftKey) {
+        if (["e", "v", "z"].includes(key)) return key;
+        if (key === "|" || key === "\\" || event.code === "Backslash")
+          return "\\";
+      }
+    }
+  }
   if (!/^Key[A-Z]$/.test(event.code)) return key;
   if (!event.altKey && !event.shiftKey) {
     if (scope === "composer" && (key === "b" || key === "i")) return key;
-    if (key === "k") return key;
+    if (key === "k" || key === "/" || key === ",") return key;
     const target = event.target;
     if (
       editingKeys.has(key) &&
@@ -33,5 +51,34 @@ export function shortcutKey(
 }
 
 export function hasPreviewModifiers(event: KeyboardEvent) {
-  return (event.metaKey && event.shiftKey) || (event.ctrlKey && event.altKey);
+  return (
+    event.ctrlKey !== event.metaKey &&
+    ((event.metaKey && event.shiftKey && !event.altKey) ||
+      ((event.ctrlKey || hasPrimaryShortcutModifier(event)) &&
+        event.altKey &&
+        !event.shiftKey))
+  );
+}
+
+// Punctuation can move to another physical key (e.g. comma on M).
+// Keep Latin letters on remapped layouts available for their own commands.
+export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
+  return (
+    event.key === key ||
+    (event.code === (key === "," ? "Comma" : "Slash") &&
+      !/^\p{Script=Latin}$/u.test(event.key))
+  );
+}
+
+export function isShortcutHelp(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    hasPrimaryShortcutModifier(event) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.getModifierState("AltGraph") &&
+    punctuationKey(event, "/")
+  );
 }

@@ -1707,6 +1707,13 @@ test("the Settings shortcut returns focus to the composer and keeps the draft", 
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   expect(document.activeElement).toBe(editor);
   expect(editor.value).toBe("Continue editing");
+  fireEvent.keyDown(editor, {
+    key: "б",
+    code: "Comma",
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+  });
+  await screen.findByRole("dialog", { name: "Settings" });
 });
 
 test.skipIf(isMobile)(
@@ -1752,5 +1759,43 @@ test.skipIf(isMobile)(
     } finally {
       localStorage.removeItem("ummka.spellcheck");
     }
+  },
+);
+
+test.skipIf(isMobile)(
+  "composer shortcuts open localized help directly and restore the draft",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    publishedConversation("Help");
+    await openSyntheticDesign();
+    const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Design…",
+    });
+    input.focus();
+    fireEvent.change(input, { target: { value: "draft" } });
+    input.select();
+    const key = {
+      code: "Slash",
+      key: ".",
+      ctrlKey: !usesMacOSOverlay,
+      metaKey: usesMacOSOverlay,
+    };
+    expect(fireEvent.keyDown(input, { ...key, modifierAltGraph: true })).toBe(
+      true,
+    );
+    fireEvent.keyDown(input, key);
+    const label = await screen.findByText("Code (block for multiple lines)");
+    expect(label.nextElementSibling?.textContent).toBe(
+      usesMacOSOverlay ? "⌘ ⌥ C" : "Ctrl Alt C",
+    );
+    expect(
+      screen.getByText("Attach a file").nextElementSibling?.textContent,
+    ).toBe(usesMacOSOverlay ? "⌘ U" : "Ctrl U");
+    fireEvent.keyDown(label, key);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("draft");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
   },
 );
