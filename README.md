@@ -19,7 +19,7 @@ Currently **in alpha**.
 - Open Mattermost links directly in the app
 - Customizable light and dark themes
 - Reply to a message or quote part of it in your reply
-- Preview images, plain text, logs, CSV files, Markdown, and PDFs
+- Preview images, plain text, logs, highlighted patches and diffs, CSV files, Markdown, and PDFs
 - Open Mermaid diagrams in messages and Markdown files
 
 Ummka supports buttons and menus in classic Mattermost attachments. Client-side plugins, interactive dialogs (including those opened by slash commands), and MM Blocks are outside the project scope.

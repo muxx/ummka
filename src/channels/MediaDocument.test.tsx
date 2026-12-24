@@ -13,13 +13,13 @@ import { copyPublishedSelection } from "./published-selection-copy.ts";
 
 afterEach(cleanup);
 
-async function openPlain(text: string) {
+async function openPlain(text: string, format: "txt" | "diff" = "txt") {
   render(
     <MediaDocument
       read={async () => text}
       fileId="f"
       postId="p"
-      format="txt"
+      format={format}
       language="en"
       online
       raw={false}
@@ -41,6 +41,46 @@ test.each([
   },
 );
 
+test("patches use the diff grammar, without interpreting HTML or Markdown", async () => {
+  const lines = [
+    "diff --git a/a b/a",
+    "--- a/a",
+    "+++ b/a",
+    "@@ -1 +1 @@",
+    "-<img src=x>",
+    "+\t**new** :wave:",
+    " unchanged",
+    "",
+  ];
+  const region = await openPlain("\uFEFF" + lines.join("\r\n"), "diff");
+  expect(region.textContent).toBe(lines.join("\n"));
+  expect(region.querySelector("img, strong, a")).toBeNull();
+  expect(
+    Array.from(
+      region.querySelectorAll(".syntax-comment"),
+      (node) => node.textContent,
+    ),
+  ).toEqual(lines.slice(0, 3));
+  expect(region.querySelector(".syntax-keyword")?.textContent).toBe(lines[3]);
+  expect(region.querySelector(".syntax-value")?.textContent).toBe(lines[4]);
+  expect(region.querySelector(".syntax-string")?.textContent).toBe(lines[5]);
+});
+
+test("a patch longer than one code block keeps highlighting through the last line", async () => {
+  const text = "-before\n" + " context\n".repeat(3000) + "+after\n";
+  const region = await openPlain(text, "diff");
+  expect(region.textContent).toBe(text);
+  expect(region.querySelector(".syntax-value")?.textContent).toBe("-before");
+  expect(region.querySelector(".syntax-string")?.textContent).toBe("+after");
+});
+
+test("a dense patch stays readable without creating a span per change", async () => {
+  const text = "+\n-\n".repeat(131072);
+  const region = await openPlain(text, "diff");
+  expect(region.textContent).toBe(text);
+  expect(region.querySelector("span")).toBeNull();
+});
+
 test("large logs keep complete lines and exact whitespace across blocks", async () => {
   const text = `${"x\n".repeat(250000)}\n${"a".repeat(8192)}\n\t<end>`;
   const region = await openPlain(text);
@@ -52,11 +92,14 @@ test("large logs keep complete lines and exact whitespace across blocks", async 
   ).toBe(true);
 });
 
-test.each([1, 250000])(
-  "copy keeps the final line feed across %i lines",
-  async (count) => {
-    const text = "x\n".repeat(count);
-    const region = await openPlain(text);
+test.each([
+  ["txt", "x\n"],
+  ["txt", "x\n".repeat(250000)],
+  ["diff", "-old\n+new\n".repeat(500)],
+] as const)(
+  "copy keeps the final line feed for %s (case %#)",
+  async (format, text) => {
+    const region = await openPlain(text, format);
     const range = document.createRange();
     range.selectNodeContents(region);
     const selection = document.getSelection();

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { CodeSyntax } from "./CodeSyntax.tsx";
 import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import type { TextFormat } from "./post-attachment-cards.ts";
@@ -126,14 +127,20 @@ function Csv({ text, language }: { text: string; language: EntryLanguage }) {
 
 // Hit testing a single text node can scan every line on each scroll. Keep
 // complete lines together so copying and wrapping preserve the file contents.
-function plainBlocks(text: string) {
+function plainBlocks(text: string, diff: boolean) {
+  if (!text) return null;
+  // Even within 512 KiB, alternating "+"/"-" lines can create 262,144 spans.
+  const maxLines = 32 * 1024;
+  const highlight = diff && text.split("\n", maxLines + 1).length <= maxLines;
+  const render = (block: string) =>
+    highlight ? <CodeSyntax language="diff" text={block} /> : block;
   const blocks = [];
   let start = 0;
   while (start < text.length) {
     const next = text.indexOf("\n", start + 4096) + 1;
     const end = next || text.length;
-    if (!start && end === text.length) return text;
-    blocks.push(<div key={start}>{text.slice(start, end)}</div>);
+    if (!start && end === text.length) return render(text);
+    blocks.push(<div key={start}>{render(text.slice(start, end))}</div>);
     start = end;
   }
   return blocks;
@@ -142,16 +149,21 @@ function plainBlocks(text: string) {
 function PlainText({
   text,
   language,
+  diff,
 }: {
   text: string;
   language: EntryLanguage;
+  diff: boolean;
 }) {
   const content = useMemo(
-    () => plainBlocks(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")),
-    [text],
+    () =>
+      plainBlocks(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), diff),
+    [text, diff],
   );
-  return content.length ? (
-    <div className="published-post post-literal">{content}</div>
+  return content ? (
+    <div className="published-post post-literal" data-diff={diff || undefined}>
+      {content}
+    </div>
   ) : (
     <p role="status">{language === "ru" ? "Файл пуст" : "File is empty"}</p>
   );
@@ -327,6 +339,7 @@ export function MediaDocument({
   format: TextFormat;
   raw: boolean;
 }) {
+  const literal = format === "txt" || format === "diff";
   const obtain = workspace === undefined && online;
   const [result, setResult] = useState<
     { fileId: string; text: string } | { error: true }
@@ -366,7 +379,7 @@ export function MediaDocument({
       key={String(raw)}
       className="media-doc-body"
       data-table={(format === "csv" && !raw) || undefined}
-      data-plain-document={format === "txt" || undefined}
+      data-plain-document={literal || undefined}
       aria-label={language === "ru" ? "Содержимое файла" : "File contents"}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need a scroll target even when a document contains no links.
       tabIndex={0}
@@ -385,8 +398,12 @@ export function MediaDocument({
               ? "Предпросмотр недоступен."
               : "Preview unavailable."}
           </p>
-        ) : format === "txt" ? (
-          <PlainText text={result.text} language={language} />
+        ) : literal ? (
+          <PlainText
+            text={result.text}
+            language={language}
+            diff={format === "diff"}
+          />
         ) : raw ? (
           format === "md" ? (
             <MarkdownSource text={result.text} />

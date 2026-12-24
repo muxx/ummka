@@ -1,4 +1,28 @@
 [
+  { "name": "invite.PATCH", "format": "diff" },
+  { "name": "invite.Diff", "mimeType": "text/plain", "format": "diff" },
+  { "name": "invite.patch", "mimeType": "text/x-patch", "format": "diff" },
+  {
+    "name": "invite.diff",
+    "mimeType": "application/octet-stream",
+    "format": "diff"
+  },
+  {
+    "name": "invite",
+    "extension": " DIFF ",
+    "mimeType": " Text/X-Diff ; charset=utf-8",
+    "format": "diff"
+  },
+  { "name": "invite.diff", "mimeType": "application/x-diff", "format": "diff" },
+  {
+    "name": "invite.patch",
+    "mimeType": "application/x-patch",
+    "format": "diff"
+  },
+  { "name": "invite.patch", "mimeType": "image/png", "format": null },
+  { "name": "invite.diff", "mimeType": "application/pdf", "format": null },
+  { "name": "notes.txt", "mimeType": "text/x-diff", "format": "txt" },
+  { "name": "notes.txt", "mimeType": "application/x-patch", "format": null },
   { "name": "notes.TXT", "format": "txt" },
   { "name": "empty.text", "mimeType": "text/plain", "format": "txt" },
   {

@@ -138,7 +138,7 @@ async fn utf8_text_obeys_the_byte_limit_for_any_source() {
 
 #[tokio::test]
 async fn local_documents_are_read_through_their_draft_preview_until_closed() {
-    for name in ["notes.md", "notes.txt"] {
+    for name in ["notes.md", "notes.txt", "changes.patch"] {
         check_local_document(name).await;
     }
 }
