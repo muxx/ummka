@@ -44,17 +44,26 @@ assert.doesNotMatch(JSON.stringify(release), /linux-apt|UMMKA_APT_/);
 assert.deepEqual(apt.needs, ["publish", "linux-apt"]);
 for (const condition of [
   "vars.UMMKA_APT_ENABLED == 'true'",
-  "needs.publish.outputs.created == 'true'",
+  "needs.publish.outputs.created_attempt == github.run_attempt",
   "needs.linux-apt.result == 'success'",
-  "needs.linux-apt.outputs.published != 'true'",
   "needs.linux-apt.outputs.verified != ''",
 ]) {
   assert.ok(apt.if.split(" && ").includes(condition));
 }
-assert.doesNotMatch(apt.if, /\|\||always\(/);
+// Attempt 2 can create the first release before linux-apt looks it up.
+// Both the recovered DEB and the candidate are eligible on that attempt.
+// A copied publish output from attempt 1 must not trigger another deployment.
+assert.doesNotMatch(apt.if, /\|\||always\(|published/);
+assert.match(
+  release.outputs.created_attempt,
+  /^\$\{\{ steps\.release\.outputs\.created_attempt \}\}$/,
+);
 for (const step of release.steps.slice(-3))
   assert.equal(step.if, "steps.existing.outputs.published != 'true'");
-assert.match(release.steps.at(-1).run, /gh release create[\s\S]+created=true/);
+assert.match(
+  release.steps.at(-1).run,
+  /gh release create[\s\S]+created_attempt=\$GITHUB_RUN_ATTEMPT/,
+);
 
 const retry = parse(
   readFileSync(".github/workflows/retry-linux-apt.yml", "utf8"),
