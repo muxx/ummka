@@ -346,7 +346,11 @@ export function useWorkspaceThreadInbox(
     inbox?.pause();
     setPaused(true);
   }
-  function resume(post: LocalPost, place: ThreadInboxPlace) {
+  function resume(
+    post: LocalPost,
+    place: ThreadInboxPlace,
+    retained?: ThreadVisitPlace,
+  ) {
     if (!inbox || inbox.isRootUnavailable(post.id)) return false;
     if (selection?.id !== post.id) {
       parkCurrent.current?.capture();
@@ -372,7 +376,10 @@ export function useWorkspaceThreadInbox(
       ...(prior && { row: prior.row }),
       post,
       confirmedRoot: post,
-      parked: inbox.readingPlace(post.channelId, post.id) ?? prior?.parked,
+      parked:
+        retained ??
+        inbox.readingPlace(post.channelId, post.id) ??
+        prior?.parked,
       restoreFocus: true,
       issue: null,
     });
@@ -833,6 +840,10 @@ export function useWorkspaceThreadInbox(
     localRead,
     finishOpening,
     registerWindow,
+    captureWindow(channelId: string, rootId: string) {
+      if (parkCurrent.current?.id === rootId) parkCurrent.current.capture();
+      return windows?.readingPlace(channelId, rootId);
+    },
     confirmFollowing,
     hideRoot,
     removeOpenedRoot,

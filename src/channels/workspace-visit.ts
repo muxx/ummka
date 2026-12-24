@@ -1,3 +1,5 @@
+import { conversationShown } from "./conversation-close-selection.ts";
+import type { ThreadInboxPlace, ThreadVisitPlace } from "./thread-inbox.ts";
 import type { TimelinePlace } from "./timeline-viewport.ts";
 import type {
   ChannelInfoEntry,
@@ -12,7 +14,10 @@ export type WorkspaceSurface =
 export type WorkspaceVisit = {
   surface?: WorkspaceSurface;
   coveredBy?: WorkspaceSection;
+  userId: string;
   teamId: string;
+  thread?: ThreadVisitPlace;
+  inbox?: { channelId: string; list: ThreadInboxPlace };
   channelId: string;
   reading: TimelinePlace | null;
   focusId?: string;
@@ -30,10 +35,20 @@ export async function readVisit(
   const sidebar = await connection.readTeamSidebar(teamId);
   signal.throwIfAborted();
   if (!sidebar) return { kind: "failed" } as const;
-  if (!sidebar.data.channels.some((room) => room.id === channelId))
-    return { kind: "unavailable" } as const;
+  const threadChannel = visit.inbox?.channelId ?? channelId;
+  for (const id of new Set([channelId, threadChannel])) {
+    const room = sidebar.data.channels.find((room) => room.id === id);
+    if (!room) return { kind: "unavailable" } as const;
+    if (room.kind !== "D" && room.kind !== "G") continue;
+    const settings = await connection.readWorkspaceSettings();
+    signal.throwIfAborted();
+    if (!settings.preferences && !settings.conversationVisibility)
+      return { kind: "failed" } as const;
+    if (!conversationShown(room, visit.userId, settings))
+      return { kind: "unavailable" } as const;
+  }
   const root = rootId
-    ? await connection.readSavedPost(channelId, rootId)
+    ? await connection.readSavedPost(threadChannel, rootId)
     : null;
   signal.throwIfAborted();
   const anchors = reading?.anchors
@@ -44,7 +59,10 @@ export async function readVisit(
     sidebar,
     anchors,
     root:
-      root && root.channelId === channelId && root.id === rootId && !root.rootId
+      root &&
+      root.channelId === threadChannel &&
+      root.id === rootId &&
+      !root.rootId
         ? root
         : null,
   } as const;

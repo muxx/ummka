@@ -39,6 +39,12 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
         if (match !== undefined) return match;
       }
     },
+    discardWhile(matches: (place: Place) => boolean) {
+      const length = entries.length;
+      while (entries.length && matches(entries[entries.length - 1]))
+        entries.pop();
+      if (entries.length !== length) publish();
+    },
     capture(place: Place) {
       const { signal } = active;
       const start = revision;

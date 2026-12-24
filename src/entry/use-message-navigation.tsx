@@ -57,7 +57,7 @@ import type { SystemPostRequest } from "./use-system-permalink";
 type SystemOrigin = { request: SystemPostRequest; chooseTeam: () => void };
 type Source = Parameters<typeof openPostNavigation>[1] & {
   onAccepted?: () => void;
-  fromDialog?: boolean;
+  fromDialog?: "switcher" | "files";
   result?: {
     refuse?: (reason: ResultStepFailure) => void;
     arrow?: -1 | 1;
@@ -106,6 +106,8 @@ type Position = {
   choosingChannel?: boolean;
   visit?: {
     surface?: WorkspaceVisit["surface"];
+    thread?: WorkspaceVisit["thread"];
+    inbox?: WorkspaceVisit["inbox"];
     reading: TimelinePlace | null;
     focusId?: string;
     restore?: Extract<TimelineRequest, { kind: "restore" }>;
@@ -777,7 +779,7 @@ export function useMessageNavigation(
         !system?.request.published &&
         !source.result &&
         !saved &&
-        !(source.kind === "post" && source.fromDialog)
+        source.fromDialog !== "files"
           ? publishedReading?.leave(undefined, {
               teamId: team.id,
               channelId: target.channelId,
@@ -957,6 +959,8 @@ export function useMessageNavigation(
                 membership: "",
                 visit: {
                   surface: origin.surface,
+                  thread: origin.thread,
+                  inbox: origin.inbox,
                   reading: origin.reading,
                   focusId: origin.focusId,
                   root,

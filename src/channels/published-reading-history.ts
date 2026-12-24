@@ -436,8 +436,8 @@ export function createPublishedReadingHistory(account: Account) {
     leave(
       coveredBy?: WorkspaceVisit["coveredBy"],
       address?: { teamId: string; channelId: string; postId?: string },
+      visit = source?.(),
     ) {
-      const visit = source?.();
       if (
         !visit ||
         (address &&
@@ -475,6 +475,17 @@ export function createPublishedReadingHistory(account: Account) {
     },
     interrupt: history.interrupt,
     clear: history.clear,
+    leaveInboxThread() {
+      history.interrupt();
+      history.discardWhile(
+        (origin) => "link" in origin && Boolean(origin.inbox),
+      );
+    },
+    closeSection(section: WorkspaceVisit["coveredBy"]) {
+      history.discardWhile(
+        (origin) => "coveredBy" in origin && origin.coveredBy === section,
+      );
+    },
     hasPrevious: () => Boolean(getSnapshot()),
     close: history.close,
     async prepareReturn(

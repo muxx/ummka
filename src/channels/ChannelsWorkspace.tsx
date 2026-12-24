@@ -333,7 +333,11 @@ import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import { workspaceResultOpening } from "./workspace-result-opening.ts";
-import type { WorkspaceSection, WorkspaceSurface } from "./workspace-visit.ts";
+import type {
+  WorkspaceSection,
+  WorkspaceSurface,
+  WorkspaceVisit,
+} from "./workspace-visit.ts";
 import "./workspace.css";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
@@ -720,7 +724,9 @@ export function ChannelsWorkspace({
       : null);
   const sidebarReturn =
     sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
+  const drawerSource = useRef<WorkspaceVisit | undefined>(undefined);
   function openChannelDrawer(opener: HTMLButtonElement) {
+    drawerSource.current = visitSource();
     rememberChannelReading();
     setPage({ opener, covering: contentPage });
   }
@@ -738,6 +744,7 @@ export function ChannelsWorkspace({
   const [channelThread, setThread] = useState<{
     post: LocalPost;
     opening?: ThreadOpeningResult;
+    retained?: WorkspaceVisit["thread"];
   } | null>(null);
   const thread = channelThread?.post ?? null;
   const requestedPosition =
@@ -934,8 +941,8 @@ export function ChannelsWorkspace({
       setDirectoryOpen(false);
       setPage("conversation");
       if (channelRequest) {
-        const post = position?.visit?.root;
-        setThread(post ? { post } : null);
+        const post = !position?.visit?.inbox && position?.visit?.root;
+        setThread(post ? { post, retained: position?.visit?.thread } : null);
         if (post) setClosedRequest(channelRequest.requestId);
       }
     }
@@ -1735,6 +1742,10 @@ export function ChannelsWorkspace({
     draftField,
     closeRoute,
   });
+  const pendingVisit = useRef<{
+    id: string;
+    source: WorkspaceVisit | undefined;
+  } | null>(null);
   function choose(
     id: string,
     returning = false,
@@ -1766,6 +1777,7 @@ export function ChannelsWorkspace({
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
+    const source = returning ? undefined : visitSource();
     let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
@@ -1785,14 +1797,25 @@ export function ChannelsWorkspace({
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
       if (!returning && (switchingChannel || currentSection))
-        recordVisit = publishedReading?.leave()?.shown;
+        recordVisit = publishedReading?.leave(
+          undefined,
+          {
+            teamId: team.id,
+            channelId: id,
+          },
+          source,
+        )?.shown;
+      pendingVisit.current = !returning && !retained ? { id, source } : null;
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
-      onAccepted: () => recordVisit?.(),
+      onSettled: (accepted) => {
+        pendingVisit.current = null;
+        if (accepted) recordVisit?.();
+      },
       leaveSource: returning ? undefined : leaveSource,
     });
   }
@@ -1990,7 +2013,7 @@ export function ChannelsWorkspace({
       !position
     ) {
       dismissPanels();
-      collections.close();
+      closeCollection();
       return;
     }
     return collections.open(source, opener, () => {
@@ -2117,7 +2140,7 @@ export function ChannelsWorkspace({
         {
           kind: "post",
           id,
-          fromDialog: true,
+          fromDialog: "switcher",
           onAccepted: () => {
             search.leaveResults();
             collections.close(false);
@@ -2438,7 +2461,7 @@ export function ChannelsWorkspace({
     fileReading.current = readChannelPlace();
     info.setFileOrigin({ postId, button });
     void workspace.messages.open(
-      { kind: "post", id: postId, fromDialog: true },
+      { kind: "post", id: postId, fromDialog: "files" },
       controller.signal,
       button,
     );
@@ -2452,6 +2475,8 @@ export function ChannelsWorkspace({
     info.back();
   }
   function closeCollection() {
+    if (collections.view?.kind === "all")
+      publishedReading?.closeSection("saved");
     if (pinsFromInfo) {
       collections.close(false);
       info.close();
@@ -2594,7 +2619,7 @@ export function ChannelsWorkspace({
     setPage,
   ]);
   function closeInboxThread() {
-    publishedReading?.clear();
+    publishedReading?.leaveInboxThread();
     position?.readingReturn?.thread?.close();
     setClosedRequest(position?.request.requestId ?? null);
     inbox.closeThread();
@@ -3004,6 +3029,13 @@ export function ChannelsWorkspace({
   }
   const visitSource = useCommittedCallback(() => {
     if (!chosen || historyDenied || resolving) return;
+    if (pendingVisit.current?.id === chosen) return pendingVisit.current.source;
+    if (
+      compact &&
+      page === "navigation" &&
+      drawerSource.current?.channelId === chosen
+    )
+      return drawerSource.current;
     const surface: WorkspaceSurface | undefined =
       currentSection ??
       (infoOpen && infoChannel.stage !== "pins"
@@ -3011,13 +3043,26 @@ export function ChannelsWorkspace({
         : undefined);
     const pane = timeline.viewport.current;
     const focusId = focusRequest?.post.id ?? position?.visit?.focusId;
+    const list = selection?.post && inboxList.current;
+    const rootId = list
+      ? selection?.id
+      : activeThread?.rootId || activeThread?.id;
+    const threadChannel =
+      list && selection?.post ? selection.post.channelId : chosen;
     return {
+      userId,
       teamId: team.id,
+      inbox: list ? { channelId: threadChannel, list } : undefined,
+      thread: rootId ? inbox.captureWindow(threadChannel, rootId) : undefined,
       channelId: chosen,
       focusId,
       surface,
-      reading: pane ? measureTimeline(pane, timeline.latest && !focusId) : null,
-      rootId: activeThread?.rootId || activeThread?.id,
+      reading: inbox.visible
+        ? (inboxMain.current?.reading ?? null)
+        : pane
+          ? measureTimeline(pane, timeline.latest && !focusId)
+          : null,
+      rootId,
     };
   });
   useLayoutEffect(
@@ -3043,8 +3088,16 @@ export function ChannelsWorkspace({
     try {
       if (surface === "directory") showDirectory(null);
       else if (surface === "drafts") showDrafts();
-      else if (surface === "inbox") showInbox();
-      else if (surface === "saved" && savedButton.current)
+      else if (surface === "inbox") {
+        if (
+          visit.inbox &&
+          visit.root &&
+          inbox.resume(visit.root, visit.inbox.list, visit.thread)
+        ) {
+          inboxList.current = visit.inbox.list;
+          inboxMain.current = { channelId: channel.id, reading: visit.reading };
+        } else showInbox();
+      } else if (surface === "saved" && savedButton.current)
         showCollection({ kind: "all" }, savedButton.current);
       else if (
         typeof surface === "object" &&
@@ -3214,10 +3267,12 @@ export function ChannelsWorkspace({
   }
   function leaveDraftList() {
     if (cancelDraftChoice.current?.()) return;
+    publishedReading?.closeSection("drafts");
     dismissDrafts();
     if (compact || !chosen) setPage("navigation");
   }
   function leaveDirectory() {
+    publishedReading?.closeSection("directory");
     restoreDirectoryFocus.current = true;
     setDirectoryOpen(false);
     if (compact || !chosen) setPage("navigation");
@@ -3802,8 +3857,7 @@ export function ChannelsWorkspace({
           run: collectionNavigation.back,
         }
       : null,
-    collectionList:
-      collections.view && !position ? () => collections.close() : null,
+    collectionList: collections.view && !position ? closeCollection : null,
     thread: inbox.pendingChannelRoot
       ? cancelPreparation
       : activeThread || pendingReply
@@ -5078,6 +5132,7 @@ export function ChannelsWorkspace({
             openChannelDrawer(opener);
             return;
           }
+          drawerSource.current = visitSource();
           if (draftVisible) {
             cancelDraftChoice.current?.();
             setPage("navigation");
@@ -5210,7 +5265,11 @@ export function ChannelsWorkspace({
                     readingWindow={
                       inbox.windows
                         ? {
-                            retained: selection?.parked,
+                            retained: selection
+                              ? selection.parked
+                              : panePost === thread
+                                ? channelThread?.retained
+                                : undefined,
                             take: selection
                               ? undefined
                               : inbox.windows.readingPlace,
@@ -5390,7 +5449,7 @@ export function ChannelsWorkspace({
                   compact && !inbox.selectedId ? undefined : offset,
                   () => {
                     if (selection && selection.id !== row.id)
-                      publishedReading?.clear();
+                      publishedReading?.leaveInboxThread();
                     onOpen?.();
                   },
                 )
