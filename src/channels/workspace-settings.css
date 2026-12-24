@@ -396,15 +396,20 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   column-gap: 18px;
+  padding-top: 4px;
+}
+.workspace-settings__body[data-compact] .settings-shortcuts {
+  padding-top: 12px;
 }
 .workspace-settings__panel .settings-shortcuts > .settings-group {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  gap: 4px normal;
+  gap: 12px normal;
   padding-inline: 8px;
 }
 .settings-shortcuts > .settings-group + .settings-group {
-  padding-top: 16px;
+  margin-top: 20px;
+  padding-top: 24px;
 }
 .settings-shortcuts .settings-group > * {
   grid-column: 1 / -1;
