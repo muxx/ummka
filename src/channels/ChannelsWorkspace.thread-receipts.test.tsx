@@ -873,8 +873,10 @@ test("a manual scroll near the end respects the thread receipt cutoff at high zo
       outgoingTail={false}
       placeOpeningAtEnd={false}
       newOpeningUnread={false}
+      canPageRemote
       waitingForMark={false}
       openingAtUnread={false}
+      checkingSavedUnread={false}
     >
       <div className="thread-reply">
         <article data-post-id={reply.id}>{reply.message}</article>

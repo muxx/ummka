@@ -102,6 +102,7 @@ import {
 import { compareReplies } from "./thread-page-policy.ts";
 import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
+  firstUnreadReply,
   isLatestThreadWindow,
   knownThreadEnd,
   openThreadReplyWindow,
@@ -1401,7 +1402,9 @@ function ThreadContent({
   const confirmedRoot = inboxWindow?.confirmedRoot;
   const hasAvailableRoot = !inboxWindow || Boolean(confirmedRoot);
   const mayOpen = !waitingForMark && hasAvailableRoot;
-  useEffect(() => {
+  // Claim the opening cursors before either edge's passive effect runs.
+  // The actual reads are asynchronous and can finish in either order.
+  useLayoutEffect(() => {
     let active = true;
     if (online && mayOpen) {
       if (confirmedRoot) reader.confirmRoot(confirmedRoot);
@@ -1573,12 +1576,27 @@ function ThreadContent({
             : text.viewCheckedRead;
   }
   const waitingForEarlierUnread = position?.kind === "pending";
+  // The target may be beyond the last saved reply even when the cached
+  // window reports an end and its forward check runs in the background.
+  const unreadBeyondSaved =
+    openingBoundary !== undefined &&
+    reader.hasStoredWindow &&
+    !reader.hasReadPage() &&
+    state.replies.length > 0 &&
+    (position?.kind === "none" ||
+      (position?.kind === "pending" && position.beyondSaved === true));
   const openingPreview =
     waitingForEarlierUnread &&
+    boundary !== undefined &&
     !post.rootId &&
     state.down.status === "loading" &&
     state.up.status !== "loading"
-      ? boundary
+      ? {
+          postId: firstUnreadReply(state.replies, {
+            lastViewedAt: boundary,
+            userId,
+          })?.id,
+        }
       : undefined;
   const firstUnread =
     manual?.postId ??
@@ -1776,6 +1794,7 @@ function ThreadContent({
           resolve,
         )
       : null;
+  const canPageRemote = online && mayOpen;
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
@@ -1792,6 +1811,7 @@ function ThreadContent({
       hold={openingPreview !== undefined}
       edge={state.up}
       online={online && !waitingForMark}
+      canPageRemote={canPageRemote}
       locale={locale}
     />
   );
@@ -1807,6 +1827,7 @@ function ThreadContent({
         direction="down"
         edge={state.down}
         online={online && !waitingForMark}
+        canPageRemote={canPageRemote}
         locale={locale}
         gap={outgoing.afterGap.length > 0}
       />,
@@ -1893,13 +1914,20 @@ function ThreadContent({
           arrivalRequest={inboxLink ?? arrivalRequest}
           firstUnread={firstUnread}
           placeOpeningAtEnd={
-            openingBoundary === undefined &&
-            reader.opensAtEnd &&
-            (reader.hasStoredWindow || reader.hasReadPage())
+            unreadBeyondSaved ||
+            (openingBoundary === undefined &&
+              reader.opensAtEnd &&
+              (reader.hasStoredWindow || reader.hasReadPage()))
           }
           newOpeningUnread={newOpeningUnread}
+          canPageRemote={canPageRemote}
           waitingForMark={checkingOpeningMark}
           openingAtUnread={openingBoundary !== undefined}
+          checkingSavedUnread={
+            openingBoundary !== undefined &&
+            reader.hasStoredWindow &&
+            refreshed !== reader
+          }
           liveUnread={liveUnread}
           retainedPlace={
             post.rootId || retained?.place.pendingUnread
@@ -2215,6 +2243,7 @@ function ThreadEdge({
   direction,
   edge,
   online,
+  canPageRemote,
   locale,
   gap = false,
   hold = false,
@@ -2224,6 +2253,7 @@ function ThreadEdge({
   direction: Direction;
   edge: WindowState[Direction];
   online: boolean;
+  canPageRemote: boolean;
   locale: EntryLanguage;
   gap?: boolean;
 }) {
@@ -2244,8 +2274,8 @@ function ThreadEdge({
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
   useEffect(() => {
-    if (online && pendingTail !== undefined) void reader.more("down");
-  }, [online, pendingTail, reader]);
+    if (canPageRemote && pendingTail !== undefined) void reader.more("down");
+  }, [canPageRemote, pendingTail, reader]);
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
@@ -2257,7 +2287,7 @@ function ThreadEdge({
     if (
       hold ||
       pendingTail !== undefined ||
-      (!online && !local) ||
+      (!canPageRemote && !local) ||
       edge.status !== "ready" ||
       !target
     )
@@ -2290,7 +2320,7 @@ function ThreadEdge({
       observer.disconnect();
     };
   }, [
-    online,
+    canPageRemote,
     local,
     capacity,
     edge.status,
@@ -2346,7 +2376,9 @@ function ThreadEdge({
       action={
         failed ||
         (gap && local) ||
-        ((gap || (manual && !local)) && online && edge.status === "ready")
+        ((gap || (manual && !local)) &&
+          canPageRemote &&
+          edge.status === "ready")
           ? {
               label: text.more,
               busy: edge.status === "loading",
@@ -2370,7 +2402,7 @@ type FeedProps = {
   locale: EntryLanguage;
   measureEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
-  openingPreview?: number;
+  openingPreview?: { postId?: string };
   releaseOlder?: () => void;
   membershipAt?: number;
   outgoingTail: boolean;
@@ -2383,8 +2415,10 @@ type FeedProps = {
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
   newOpeningUnread: boolean;
+  canPageRemote: boolean;
   waitingForMark: boolean;
   openingAtUnread: boolean;
+  checkingSavedUnread: boolean;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
@@ -2802,11 +2836,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // committing the unread divider or a receipt until the forward page arrives.
     const { openingPreview, state } = this.props;
     if (openingPreview !== undefined && state.replies.length) {
-      const first = state.replies.find((row) => row.createAt > openingPreview);
       const target =
-        first &&
+        openingPreview.postId &&
         pane.querySelector<HTMLElement>(
-          `[data-post-id="${CSS.escape(first.id)}"]`,
+          `[data-post-id="${CSS.escape(openingPreview.postId)}"]`,
         );
       if (target)
         positionTimelineTarget(
@@ -2818,7 +2851,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       return;
     }
     if (!this.props.placeOpeningAtEnd) return;
-    this.positionOpeningReply = this.props.waitingForMark;
+    this.positionOpeningReply =
+      this.props.waitingForMark || this.props.openingAtUnread;
     setTimelineScrollTop(pane, pane.scrollHeight);
   }
 
@@ -2929,9 +2963,22 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             targetPlatform === "darwin" ? this.followOnReturn : undefined,
           )
         : undefined;
-    const reading = append ? { ...place, atEnd: append === "end" } : place;
-    // A page can include an already committed tail before its live event.
-    const arrival = this.props.state.newReply;
+    const arrival =
+      this.props.state.newReply?.id !== previous.state.newReply?.id
+        ? this.props.state.newReply
+        : undefined;
+    // The verified page may still end at the old reply while SQLite
+    // already includes the next one. Both belong to the same opening.
+    // A scroll during verification selects a new anchor even inside the
+    // normal follow distance for live arrivals.
+    const keepUnread =
+      previous.checkingSavedUnread &&
+      (this.placedUnread || this.userNavigated) &&
+      (arrival?.source === "reopened" || (!arrival && append === "end"));
+    const reading =
+      keepUnread || append
+        ? { ...place, atEnd: !keepUnread && append === "end" }
+        : place;
     // Losing DOM focus is not a reading decision. A reader composing
     // at the verified end still follows incoming replies.
     const composing =
@@ -2939,13 +2986,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       pane.closest(".thread-window")?.contains(focused);
     const keepLink = !!this.openingLink && !composing;
     const followsReply =
+      !keepUnread &&
       !keepLink &&
-      (append === "end" ||
-        Boolean(
-          arrival &&
-            arrival.id !== previous.state.newReply?.id &&
-            reading.atEnd,
-        ));
+      (append === "end" || Boolean(arrival && reading.atEnd));
     // Keep an explicitly focused post in view before following the tail.
     // A verified append can follow the tail while composing.
     const { focusedId } = previous;
@@ -3155,7 +3198,14 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {
     if (followEnd) {
       this.lastCorrection = undefined;
-      if (pane.scrollTop < pane.scrollHeight - pane.clientHeight)
+      // The receipt tolerance does not grant permission to erase a small
+      // manual offset on a refresh with the same scroll range.
+      const end = pane.scrollHeight - pane.clientHeight;
+      const unchanged =
+        this.userNavigated &&
+        this.lastViewport?.top === pane.scrollTop &&
+        this.lastViewport.maxTop === end;
+      if (!unchanged && pane.scrollTop < end)
         setTimelineScrollTop(pane, pane.scrollHeight);
       return;
     }
@@ -3373,7 +3423,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
                   pane,
                   this.props.reader,
                   movement < 0 ? "up" : "down",
-                  this.props.online && !this.props.waitingForMark,
+                  this.props.canPageRemote && !this.props.waitingForMark,
                 );
             }
             if (this.lastViewport?.top !== pane.scrollTop) {
