@@ -57,6 +57,7 @@ type SystemOrigin = { request: SystemPostRequest; chooseTeam: () => void };
 type Source = Parameters<typeof openPostNavigation>[1] & {
   onAccepted?: () => void;
   fromDialog?: "switcher" | "files";
+  fromActivity?: boolean;
   result?: {
     refuse?: (reason: ResultStepFailure) => void;
     arrow?: -1 | 1;
@@ -778,6 +779,7 @@ export function useMessageNavigation(
       const leaving =
         !system?.request.published &&
         !source.result &&
+        !source.fromActivity &&
         !saved &&
         source.fromDialog !== "files"
           ? publishedReading?.leave(undefined, {

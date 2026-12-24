@@ -400,6 +400,15 @@ export function createPublishedReadingHistory(account: Account) {
     PublishedReadingOrigin | WorkspaceVisit
   >();
   let source: (() => WorkspaceVisit | undefined) | undefined;
+  function sectionOpener(section: WorkspaceVisit["coveredBy"]) {
+    // Explicitly leaving a section also dismisses any info panel it replaced.
+    return (origin: PublishedReadingOrigin | WorkspaceVisit) => {
+      if (!("coveredBy" in origin) || origin.coveredBy !== section)
+        return false;
+      if (typeof origin.surface === "object") section = "info";
+      return true;
+    };
+  }
   function getSnapshot() {
     const place = history.getSnapshot();
     return place && "link" in place ? place : undefined;
@@ -433,6 +442,14 @@ export function createPublishedReadingHistory(account: Account) {
         return;
       return history.capture({ ...visit, coveredBy });
     },
+    changeBehindCollection(visit: WorkspaceVisit) {
+      // The visible list owns one local close above the newly chosen channel.
+      // Replace its old opener only once the channel write has succeeded.
+      return history.capture(
+        { ...visit, surface: undefined, saved: undefined },
+        sectionOpener("saved"),
+      );
+    },
     beginVisit(caller: AbortSignal) {
       const step = history.beginReturn(caller);
       if (step && !("link" in step.origin))
@@ -456,13 +473,7 @@ export function createPublishedReadingHistory(account: Account) {
       );
     },
     closeSection(section: WorkspaceVisit["coveredBy"]) {
-      // An explicit close also dismisses the info panel this section replaced.
-      history.discardWhile((origin) => {
-        if (!("coveredBy" in origin) || origin.coveredBy !== section)
-          return false;
-        if (typeof origin.surface === "object") section = "info";
-        return true;
-      });
+      history.discardWhile(sectionOpener(section));
     },
     hasPrevious: () => Boolean(getSnapshot()),
     close: history.close,

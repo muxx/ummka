@@ -19,6 +19,12 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     returning = undefined;
     for (const listener of listeners) listener();
   }
+  function discard(matches: (place: Place) => boolean) {
+    const length = entries.length;
+    while (entries.length && matches(entries[entries.length - 1]))
+      entries.pop();
+    return entries.length !== length;
+  }
   function reset() {
     entries.length = 0;
     publish();
@@ -33,18 +39,16 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     getSnapshot: () => entries.at(-1),
     hasPrevious: () => entries.length > 0,
     discardWhile(matches: (place: Place) => boolean) {
-      const length = entries.length;
-      while (entries.length && matches(entries[entries.length - 1]))
-        entries.pop();
-      if (entries.length !== length) publish();
+      if (discard(matches)) publish();
     },
-    capture(place: Place) {
+    capture(place: Place, replace?: (place: Place) => boolean) {
       const { signal } = active;
       const start = revision;
       return {
         signal,
         shown() {
           if (signal.aborted || start !== revision) return;
+          if (replace) discard(replace);
           entries.push(place);
           if (entries.length > 40) entries.shift();
           publish();

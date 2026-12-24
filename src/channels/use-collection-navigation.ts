@@ -51,7 +51,7 @@ export function useCollectionNavigation({
 
   function openPost(id: string, control: HTMLElement) {
     void collections.activate(id, (signal) =>
-      messages.open({ kind: "post", id }, signal, control),
+      messages.open({ kind: "post", id, fromActivity: true }, signal, control),
     );
   }
   function step(delta: -1 | 1, control: HTMLElement) {

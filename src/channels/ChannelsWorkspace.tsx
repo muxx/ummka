@@ -1791,6 +1791,9 @@ export function ChannelsWorkspace({
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
     const source = returning ? undefined : visitSource();
+    const workspaceCollection =
+      !position && collections.view && collections.view.kind !== "pins";
+    const keepCollection = workspaceCollection && !compact;
     let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
@@ -1801,7 +1804,8 @@ export function ChannelsWorkspace({
       info.onChannelChoice(id, returning);
       setDirectoryOpen(false);
       if (!returning) {
-        collections.close(false);
+        if (keepCollection) collections.abort();
+        else collections.close(false);
         if (!retained && !keepCurrentReading)
           restoreConversation(id, main?.channelId === id ? main.reading : null);
       }
@@ -1809,13 +1813,15 @@ export function ChannelsWorkspace({
       if (!returning && (position || search.panel)) search.dismiss();
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
-      if (!returning && (source?.channelId !== id || currentSection))
+      if (!returning && workspaceCollection && source) {
+        if (source.channelId !== id)
+          recordVisit = publishedReading?.changeBehindCollection(source).shown;
+        else if (compact && currentSection === "saved")
+          recordVisit = () => publishedReading?.closeSection("saved");
+      } else if (!returning && (source?.channelId !== id || currentSection))
         recordVisit = publishedReading?.leave(
           undefined,
-          {
-            teamId: team.id,
-            channelId: id,
-          },
+          { teamId: team.id, channelId: id },
           source,
         )?.shown;
       pendingVisit.current = !returning && !retained ? { id, source } : null;
@@ -1827,7 +1833,11 @@ export function ChannelsWorkspace({
       afterSaved: quick?.afterSaved,
       onSettled: (accepted) => {
         pendingVisit.current = null;
-        if (accepted) recordVisit?.();
+        if (accepted) {
+          if (switchingChannel && keepCollection)
+            collectionReading.current = null;
+          recordVisit?.();
+        }
       },
       leaveSource: returning ? undefined : leaveSource,
     });
@@ -2031,6 +2041,10 @@ export function ChannelsWorkspace({
     }
     return collections.open(source, opener, () => {
       if (source.kind === "all") enterSection("saved");
+      else if (collections.view?.kind === "all")
+        publishedReading?.closeSection("saved");
+      else if (infoOpen && source.kind !== "pins")
+        publishedReading?.closeSection("info");
       dismissPanels();
       if (drawerOpener) setPage("conversation");
       if (search.back) search.dismiss();
