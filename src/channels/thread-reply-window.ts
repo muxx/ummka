@@ -283,6 +283,16 @@ type RestoredThread = {
 
 type ReadBoundary = { lastViewedAt: number; userId: string };
 
+export function firstUnreadReply(
+  replies: readonly LocalPost[],
+  boundary: ReadBoundary,
+) {
+  return replies.find(
+    (row) =>
+      row.createAt > boundary.lastViewedAt && row.userId !== boundary.userId,
+  );
+}
+
 function boundaryEdges(time: number) {
   return {
     up: { status: time > 0 ? "ready" : "end" },
@@ -1738,10 +1748,7 @@ export function openThreadReplyWindow(
         state.replies[0].createAt > boundary.lastViewedAt)
     )
       return { kind: "pending" as const };
-    const first = state.replies.find(
-      (row) =>
-        row.createAt > boundary.lastViewedAt && row.userId !== boundary.userId,
-    );
+    const first = firstUnreadReply(state.replies, boundary);
     // A covered mark with only the reader's own replies after it has
     // the same preview as a mark at the very end of the saved window.
     const pending =

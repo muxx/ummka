@@ -102,6 +102,7 @@ import {
 import { compareReplies } from "./thread-page-policy.ts";
 import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
+  firstUnreadReply,
   isLatestThreadWindow,
   knownThreadEnd,
   openThreadReplyWindow,
@@ -1584,10 +1585,16 @@ function ThreadContent({
       (position?.kind === "pending" && position.beyondSaved === true));
   const openingPreview =
     waitingForEarlierUnread &&
+    boundary !== undefined &&
     !post.rootId &&
     state.down.status === "loading" &&
     state.up.status !== "loading"
-      ? boundary
+      ? {
+          postId: firstUnreadReply(state.replies, {
+            lastViewedAt: boundary,
+            userId,
+          })?.id,
+        }
       : undefined;
   const firstUnread =
     manual?.postId ??
@@ -2391,7 +2398,7 @@ type FeedProps = {
   locale: EntryLanguage;
   measureEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
-  openingPreview?: number;
+  openingPreview?: { postId?: string };
   releaseOlder?: () => void;
   membershipAt?: number;
   outgoingTail: boolean;
@@ -2824,11 +2831,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // committing the unread divider or a receipt until the forward page arrives.
     const { openingPreview, state } = this.props;
     if (openingPreview !== undefined && state.replies.length) {
-      const first = state.replies.find((row) => row.createAt > openingPreview);
       const target =
-        first &&
+        openingPreview.postId &&
         pane.querySelector<HTMLElement>(
-          `[data-post-id="${CSS.escape(first.id)}"]`,
+          `[data-post-id="${CSS.escape(openingPreview.postId)}"]`,
         );
       if (target)
         positionTimelineTarget(

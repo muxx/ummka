@@ -22,7 +22,11 @@ import {
 async function openSavedThread(
   entry: "inbox" | "channel",
   history: "earlier" | "pending" | "old end" | "covered" | "covered pending",
-  options: { ownLast?: boolean; rootGate?: Promise<void> } = {},
+  options: {
+    ownLast?: boolean;
+    rootGate?: Promise<void>;
+    older?: Promise<void>;
+  } = {},
 ) {
   const account = mount(true, true);
   const earlier = history === "earlier";
@@ -92,7 +96,8 @@ async function openSavedThread(
   }));
   account.readThreadPage.mockImplementation(
     async ({ direction, cursor, fromCreateAt }) => {
-      if (!options.rootGate || direction === "down") await pending.promise;
+      if (direction === "up" && options.older) await options.older;
+      else if (!options.rootGate || direction === "down") await pending.promise;
       if (direction === "down") received = true;
       const bound = cursor?.createAt ?? fromCreateAt;
       const rows = [...saved, next].filter(
@@ -197,13 +202,20 @@ test("a visible older edge cannot start a forward read before root confirmation"
 test.each([
   { entry: "inbox", history: "old end", ownLast: true },
   { entry: "channel", history: "pending", ownLast: true },
+  { entry: "channel", history: "pending", ownLast: true, olderFirst: true },
   { entry: "inbox", history: "old end", scroll: true },
   { entry: "inbox", history: "old end" },
   { entry: "inbox", history: "pending" },
   { entry: "channel", history: "pending" },
 ] as const)(
   "shows the last saved reply while the unread reply is missing %j",
-  async ({ entry, history, scroll = false, ownLast = false }) => {
+  async ({
+    entry,
+    history,
+    scroll = false,
+    ownLast = false,
+    olderFirst = false,
+  }) => {
     const height = vi
       .spyOn(Element.prototype, "scrollHeight", "get")
       .mockImplementation(function (this: Element) {
@@ -215,14 +227,26 @@ test.each([
         return this.matches(".thread-feed") ? 300 : 0;
       });
     try {
+      const older = olderFirst ? deferred<void>() : undefined;
       const { account, pane, pending, next } = await openSavedThread(
         entry,
         history,
-        { ownLast },
+        { ownLast, older: older?.promise },
       );
       await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
       const feed = pane.getByLabelText("Replies");
       expect(feed.scrollTop).toBe(1200);
+      if (older) {
+        expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+        // The start of a long final reply is above the viewport.
+        const last = pane.getByText("Saved reply 8").closest("article");
+        if (!last) throw new Error("Missing saved reply");
+        vi.spyOn(last, "getBoundingClientRect").mockReturnValue(
+          new DOMRect(0, -126, 400, 426),
+        );
+        await act(async () => older.resolve());
+        expect(feed.scrollTop).toBe(1200);
+      }
       if (scroll) {
         fireEvent.wheel(feed, { deltaY: -150 });
         feed.scrollTop = 710;
