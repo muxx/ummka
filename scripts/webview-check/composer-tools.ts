@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { isAndroid, usesCommandKey } from "../../src/build-platform.ts";
@@ -81,10 +82,15 @@ export async function checkComposerTools({
   if (sendBold) {
     const pressed: string[] = [];
     function observe(event: KeyboardEvent) {
-      if (event.isTrusted && event.target === reply)
-        pressed.push(
-          (event.ctrlKey ? "Ctrl+" : "") + event.code + "/" + event.key,
-        );
+      if (!event.isTrusted || event.target !== reply) return;
+      pressed.push(
+        (event.ctrlKey ? "Ctrl+" : "") + event.code + "/" + event.key,
+      );
+      if (event.code === "KeyB")
+        void invoke("trace_webview_check", {
+          step: "composer-bold-key",
+          finished: true,
+        });
     }
     window.addEventListener("keydown", observe, true);
     try {

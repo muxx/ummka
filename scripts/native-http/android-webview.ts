@@ -245,12 +245,16 @@ export async function launchWebview(
         await select(russian);
         // Android's input keycombination omits scan codes. Advertising Q (16)
         // makes Android apply an alphabetic layout to Ctrl (29) and B (48).
+        // Keep the keyboard connected until WebView has translated KeyB.
+        // A disconnected device falls back to the English virtual key map.
         await adb(
           "shell",
-          `echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[16,29,48]}]}
+          `{ echo '{"id":1,"command":"register","name":"Ummka keyboard","vid":123,"pid":123,"bus":"usb","configuration":[{"type":100,"data":[1]},{"type":101,"data":[16,29,48]}]}
 {"id":1,"command":"delay","duration":300}
 {"id":1,"command":"inject","events":[1,29,1,0,0,0,1,48,1,0,0,0,1,48,0,0,0,0,1,29,0,0,0,0]}
-{"id":1,"command":"delay","duration":100}' | uinput -`,
+{"id":1,"command":"delay","duration":100}'
+timeout 5 logcat --pid=${pid} -m 1 -e 'UMMKA_WEBVIEW_STEP completed composer-bold-key' -s RustStdoutStderr:I >/dev/null
+} | uinput -`,
         );
       } finally {
         await adb("shell", "settings", "put", ...languages, latin);
