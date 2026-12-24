@@ -888,6 +888,8 @@ switch (ARGV[1]) {
               // Ctrl+AltGr+B produces a quotation mark, not a bold command.
               key("ctrl+108+56");
               layout("de", "neo");
+              // Neo level 3 maps S to slash. It must not open shortcut help.
+              key("ctrl+66+39");
               // Right Alt maps physical V to Enter. The selection must survive
               // Ctrl+Shift+Enter so the next command wraps the original caption.
               key("ctrl+shift+108+55");
@@ -897,9 +899,14 @@ switch (ARGV[1]) {
                 (n) => n === field && text() === "**Keep Caption**",
                 "Russian bold on the intact selection after Neo 2 Enter",
               );
+              key("ctrl+alt+54"); // Physical C, Cyrillic с.
+              waitFor(
+                (n) => n === field && text() === "**`Keep Caption`**",
+                "Russian inline code on the same selection",
+              );
               key("ctrl+shift+55"); // Physical V, Cyrillic М.
               waitFor(
-                (n) => n === field && text() === "**Caption**",
+                (n) => n === field && text() === "**`Caption`**",
                 "plain paste over the selected words with the Russian layout",
               );
               if (imageCount() !== 2)

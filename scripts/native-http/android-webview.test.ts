@@ -218,6 +218,7 @@ for (const initial of ["-921088104", "-1"]) {
         return "mCurrentSubtype=android.view.inputmethod.InputMethodSubtype@c9194f98";
       }
       assert.match(args[1], /uinput -$/u);
+      assert.match(args[1], /logcat --pid=125 .*completed composer-bold-key/u);
       assert.equal(languages, `'${latin};-921088104;1983547218'`);
       assert.equal(selected, "1983547218");
       pressed = true;

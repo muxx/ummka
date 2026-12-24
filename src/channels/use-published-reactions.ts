@@ -107,7 +107,6 @@ type Overlay = (Source & { key: object }) &
   (
     | {
         kind: "palette";
-        anchor: HTMLButtonElement;
         keyboard: boolean;
         issue?: string;
         waiting?: boolean;
@@ -655,6 +654,11 @@ export function usePublishedReactions({
         | Omit<Overlay & { kind: "participants" }, "key">,
     ) => {
       if (!isCurrent(source.anchor)) return;
+      if (
+        source.kind === "palette" &&
+        owner.current?.operations.has(source.post.id)
+      )
+        return;
       setOverlay({ ...source, key: {}, presentation });
     },
   );

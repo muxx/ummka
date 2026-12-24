@@ -162,6 +162,8 @@ export function CollectionResultSteps({
       blocked ||
       event.defaultPrevented ||
       event.isComposing ||
+      event.keyCode === 229 ||
+      event.getModifierState("AltGraph") ||
       event.altKey ||
       event.code !== "KeyG" ||
       !hasPrimaryShortcutModifier(event) ||

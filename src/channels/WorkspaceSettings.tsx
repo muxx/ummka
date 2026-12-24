@@ -42,11 +42,13 @@ import {
   AccountPreferenceSettings,
   accountPreferenceNames,
 } from "./AccountPreferenceSettings";
+import { preserveComposerSelection } from "./composer-selection.ts";
 import { SidebarActionIcon } from "./SidebarActionMenu";
 import {
   changeConversationLimit,
   type SidebarCommandContext,
 } from "./SidebarCommands";
+import { isShortcutHelp } from "./shortcut-key.ts";
 import {
   useInlineAccountFeedback,
   workspaceFeedbackDuration,
@@ -112,6 +114,8 @@ const labels = {
 export default function WorkspaceSettings({
   language,
   compact: compactWindow,
+  showShortcuts,
+  composerKeys,
   returnFocus,
   opener,
   server,
@@ -125,6 +129,8 @@ export default function WorkspaceSettings({
 }: {
   language: EntryLanguage;
   compact: boolean;
+  showShortcuts?: boolean;
+  composerKeys: WorkspacePreferences["composerKeys"];
   returnFocus: HTMLElement | null;
   opener: RefObject<HTMLButtonElement | null>;
   server: ServerPolicy | null;
@@ -166,7 +172,7 @@ export default function WorkspaceSettings({
   const panel = useRef<HTMLElement>(null);
   const focusSection = () => panel.current?.focus({ preventScroll: true });
   const [active, select] = useState<Section | null>(
-    compact ? null : "notifications",
+    showShortcuts && !isMobile ? "shortcuts" : compact ? null : "notifications",
   );
   // Widening the section list opens Notifications. Keep it when narrowing again.
   if (!compact && !active) select("notifications");
@@ -213,12 +219,16 @@ export default function WorkspaceSettings({
   useLayoutEffect(() => {
     const node = dialog.current,
       button = opener.current;
+    const restoreSelection = preserveComposerSelection(returnFocus);
     node?.showModal();
     return () => {
       node?.close();
       if (returnFocus?.isConnected && returnFocus !== document.body) {
         returnFocus.focus({ preventScroll: true });
-        if (document.activeElement === returnFocus) return;
+        if (document.activeElement === returnFocus) {
+          restoreSelection?.();
+          return;
+        }
       }
       button?.focus({ preventScroll: true });
     };
@@ -245,6 +255,13 @@ export default function WorkspaceSettings({
       className="appearance-dialog workspace-settings modal-layout"
       ref={dialog}
       aria-labelledby={id}
+      onKeyDown={(event) => {
+        if (active !== "shortcuts" || !isShortcutHelp(event.nativeEvent))
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && !installing) close();
+      }}
       onFocus={(event) => {
         if (event.target === event.currentTarget) focusNavigation();
       }}
@@ -338,7 +355,7 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
-            tabIndex={-1}
+            tabIndex={active === "shortcuts" ? 0 : -1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
             aria-labelledby={compact ? id : id + active}
@@ -382,7 +399,7 @@ export default function WorkspaceSettings({
               />
             )}
             {active === "shortcuts" && (
-              <KeyboardShortcuts language={language} />
+              <KeyboardShortcuts language={language} keys={composerKeys} />
             )}
             {active === "security" && (
               <SecurityPage
@@ -510,39 +527,161 @@ export default function WorkspaceSettings({
   );
 }
 
-function KeyboardShortcuts({ language }: { language: EntryLanguage }) {
-  const ru = language === "ru",
-    mod = usesCommandKey ? "⌘" : "Ctrl";
+function KeyboardShortcuts({
+  language,
+  keys,
+}: {
+  language: EntryLanguage;
+  keys: WorkspacePreferences["composerKeys"];
+}) {
+  const ru = language === "ru";
+  const mod = usesCommandKey ? "⌘" : "Ctrl";
+  const alt = usesCommandKey ? "⌥" : "Alt";
   const labels = zoomLabels(ru);
-  const items = [
-    [ru ? "Открыть настройки" : "Open settings", mod + " ,"],
-    [labels["zoom-in"], mod + " +"],
-    [labels["zoom-out"], mod + " −"],
-    [labels["zoom-reset"], mod + " 0"],
-    [
-      ru ? "Искать в текущем канале" : "Search this channel",
-      "Shift " + mod + " F",
-    ],
-    [ru ? "Следующий результат поиска" : "Next search result", mod + " G"],
-    [
-      ru ? "Предыдущий результат поиска" : "Previous search result",
-      "Shift " + mod + " G",
-    ],
-    [ru ? "Полужирный" : "Bold", mod + " B"],
-    [ru ? "Курсив" : "Italic", mod + " I"],
-    [ru ? "Новая строка" : "New line", "Shift Enter"],
-  ];
+  function group(title: string, rows: [string, string | undefined][]) {
+    return (
+      <section className="settings-group">
+        <h4>{title}</h4>
+        <dl className="settings-shortcuts">
+          {rows.map(
+            ([action, key]) =>
+              key && (
+                <div key={action}>
+                  <dt>{action}</dt>
+                  <dd>
+                    <kbd>{key}</kbd>
+                  </dd>
+                </div>
+              ),
+          )}
+        </dl>
+      </section>
+    );
+  }
   return (
-    <dl className="settings-shortcuts">
-      {items.map(([action, key]) => (
-        <div key={action}>
-          <dt>{action}</dt>
-          <dd>
-            <kbd>{key}</kbd>
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      {group(ru ? "Поле сообщения" : "Message field", [
+        [
+          ru
+            ? "Код (несколько строк — блок)"
+            : "Code (block for multiple lines)",
+          `${mod} ${alt} C`,
+        ],
+        [ru ? "Полужирный" : "Bold", `${mod} B`],
+        [ru ? "Курсив" : "Italic", `${mod} I`],
+        [ru ? "Зачёркнутый" : "Strikethrough", `Shift ${alt} X`],
+        [ru ? "Вставить ссылку" : "Insert link", `${mod} ${alt} K`],
+        [
+          ru ? "Ссылка из выделенного текста" : "Link selected text",
+          `${mod} K`,
+        ],
+        [ru ? "Нумерованный список" : "Numbered list", `Shift ${alt} 7`],
+        [ru ? "Маркированный список" : "Bulleted list", `Shift ${alt} 8`],
+        [ru ? "Цитата" : "Quote", `Shift ${alt} 9`],
+        [ru ? "Панель форматирования" : "Formatting bar", `${mod} ${alt} T`],
+        [
+          ru ? "Предпросмотр" : "Preview",
+          usesCommandKey ? "Shift ⌘ P" : "Ctrl Alt P",
+        ],
+        [ru ? "Вставить эмодзи" : "Insert emoji", `${mod} ${alt} E`],
+        [ru ? "Прикрепить файл" : "Attach a file", `${mod} U`],
+      ])}
+      {group(ru ? "Отправка и подсказки" : "Sending and suggestions", [
+        [
+          ru ? "Отправить" : "Send",
+          keys && (keys.sendOnCtrlEnter ? mod + " Enter" : "Enter"),
+        ],
+        [
+          ru ? "Отправить из блока кода" : "Send from a code block",
+          keys?.codeBlockOnCtrlEnter && !keys.sendOnCtrlEnter
+            ? mod + " Enter"
+            : undefined,
+        ],
+        [ru ? "Новая строка" : "New line", "Shift Enter"],
+        [ru ? "Выбрать подсказку" : "Accept suggestion", "Enter"],
+        [
+          ru
+            ? "Закрыть подсказки или предпросмотр"
+            : "Dismiss suggestions or preview",
+          "Esc",
+        ],
+        [
+          ru ? "Реакция на последнее сообщение" : "React to the last message",
+          `${mod} Shift \\`,
+        ],
+      ])}
+      {group(ru ? "В пустом поле" : "In an empty message field", [
+        [
+          ru ? "Править своё последнее сообщение" : "Edit your last message",
+          "↑",
+        ],
+        [
+          ru ? "История отправленных сообщений" : "Sent message history",
+          `${mod} ↑ / ↓`,
+        ],
+        [
+          ru
+            ? "Ответить на последнее сообщение канала"
+            : "Reply to the last channel message",
+          "Shift ↑",
+        ],
+      ])}
+      {group(ru ? "Приложение" : "App", [
+        [ru ? "Сочетания клавиш" : "Keyboard shortcuts", `${mod} /`],
+        [ru ? "Открыть настройки" : "Open settings", `${mod} ,`],
+        [
+          ru
+            ? "Найти канал или личную переписку"
+            : "Find a channel or direct message",
+          `${mod} K`,
+        ],
+        [labels["zoom-in"], `${mod} +`],
+        [labels["zoom-out"], `${mod} −`],
+        [labels["zoom-reset"], `${mod} 0`],
+      ])}
+      {group(ru ? "Поиск" : "Search", [
+        [
+          ru ? "Искать в текущем канале" : "Search this channel",
+          `Shift ${mod} F`,
+        ],
+        [ru ? "Следующий результат поиска" : "Next search result", `${mod} G`],
+        [
+          ru ? "Предыдущий результат поиска" : "Previous search result",
+          `Shift ${mod} G`,
+        ],
+      ])}
+      {group(ru ? "Навигация" : "Navigation", [
+        [
+          ru
+            ? "Соседнее обсуждение в «Тредах»"
+            : "Adjacent discussion in Threads",
+          "↑ / ↓",
+        ],
+        [
+          ru
+            ? "Добавить канал к выбору или убрать"
+            : "Toggle channel selection",
+          `${mod} Enter`,
+        ],
+        [
+          ru ? "Выбрать каналы подряд" : "Select a range of channels",
+          "Shift Enter",
+        ],
+        [
+          ru ? "Начать перемещение канала" : "Start moving a channel",
+          ru ? "Пробел" : "Space",
+        ],
+        [ru ? "Переместить" : "Move", "↑ / ↓"],
+        [ru ? "Завершить перемещение" : "Finish moving", "Enter"],
+        [
+          ru
+            ? "Отменить перемещение или снять выбор"
+            : "Cancel move or clear selection",
+          "Esc",
+        ],
+        [ru ? "Переместить категорию" : "Move a category", `${alt} ↑ / ↓`],
+      ])}
+    </>
   );
 }
 

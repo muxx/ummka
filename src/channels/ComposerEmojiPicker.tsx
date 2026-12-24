@@ -220,7 +220,7 @@ export function ComposerEmojiPicker({
   title,
 }: {
   account: ComposerEmojiAccount;
-  anchor: HTMLButtonElement;
+  anchor: HTMLElement;
   keyboard: boolean;
   language: EntryLanguage;
   online: boolean;

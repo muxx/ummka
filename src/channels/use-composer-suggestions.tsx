@@ -996,6 +996,7 @@ export function useComposerSuggestions({
     select,
     composition,
     keyDown,
+    open: options.length > 0 || Boolean(hint || missing || notice),
     fieldProps: {
       onClick: (event: MouseEvent<HTMLTextAreaElement>) =>
         revisitShortcode(event.currentTarget),

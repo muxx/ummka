@@ -163,6 +163,15 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   });
   expect(field.value).toBe(root.message);
   expect(document.activeElement).toBe(field);
+  field.select();
+  fireEvent.keyDown(field, {
+    ...workspaceCommandModifier(),
+    altKey: true,
+    key: "с",
+    code: "KeyC",
+  });
+  expect(field.value).toBe("`" + root.message + "`");
+  expect((draft as HTMLTextAreaElement).value).toBe("Ordinary draft");
   fireEvent.change(field, { target: { value: "Updated in this window" } });
   const form = field.closest("form");
   if (!form) throw Error("Missing inline editor");
@@ -1768,7 +1777,21 @@ test
     });
     expect(document.activeElement).toBe(attach);
     expect(field.value).toBe("Keep typing here");
-    fireEvent.click(attach);
+    field.focus();
+    field.setSelectionRange(2, 7, "backward");
+    // Dvorak G is on physical U. Its U is on physical F.
+    expect(
+      fireEvent.keyDown(field, { key: "g", code: "KeyU", ctrlKey: true }),
+    ).toBe(true);
+    expect(choose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(field, {
+      ...(place === "thread"
+        ? { key: "u", code: "KeyF" }
+        : { key: "г", code: "KeyU" }),
+      ctrlKey: true,
+    });
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 7]);
     await waitFor(() =>
       expect(attach.getAttribute("aria-disabled")).toBe("true"),
     );
@@ -1892,3 +1915,30 @@ test("choosing an emoji edits only the inline field without saving the post", as
   expect(draft.value).toBe("Separate draft");
   expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
 });
+
+test.skipIf(isMobile)(
+  "shortcut help keeps the account send chord while server policy reloads",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const account = mount(true, true);
+    const input = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    input.focus();
+    fireEvent.keyDown(input, {
+      key: "/",
+      code: "Slash",
+      ctrlKey: !buildPlatform.usesCommandKey,
+      metaKey: buildPlatform.usesCommandKey,
+    });
+    const dialog = within(await screen.findByRole("dialog"));
+    const send = await dialog.findByText("Send");
+    expect(send.nextElementSibling?.textContent).toBe("Enter");
+    account.setServerPolicy({ status: "loading", value: null });
+    expect(dialog.getByText("Send").nextElementSibling?.textContent).toBe(
+      "Enter",
+    );
+  },
+);

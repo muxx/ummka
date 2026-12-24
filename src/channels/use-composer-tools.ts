@@ -10,11 +10,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { hasComposerImagePaste, targetPlatform } from "../build-platform.ts";
+import {
+  hasComposerImagePaste,
+  hasPrimaryShortcutModifier,
+  targetPlatform,
+} from "../build-platform.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { composerTextHistory } from "../mattermost/composer-text-history.ts";
 import type { ComposerEmojiHistoryAccount } from "./composer-emoji-history.ts";
+import { inComposerCodeBlock } from "./composer-enter.ts";
 import {
   type ComposerFormat,
   type ComposerSelection,
@@ -99,6 +104,7 @@ export function useComposerTools({
     useComposerFormatting(formattingKey);
   const [source] = useState(() => Symbol());
   const formattingStatusId = useId();
+  const attachButton = useRef<HTMLButtonElement>(null);
   const formattingButton = useRef<HTMLButtonElement>(null);
   const formattingRow = useCallback((row: HTMLFieldSetElement | null) => {
     if (!row) return;
@@ -131,7 +137,7 @@ export function useComposerTools({
   const [preview, setPreview] = useState(false);
   const closePreview = useCallback(() => setPreview(false), []);
   const [emoji, setEmoji] = useState<{
-    anchor: HTMLButtonElement;
+    anchor: HTMLButtonElement | HTMLTextAreaElement;
     keyboard: boolean;
     account: ComposerEmojiHistoryAccount;
     input: HTMLTextAreaElement;
@@ -174,10 +180,10 @@ export function useComposerTools({
     }
     focus.current = null;
   });
-  function toggleFormatting(button: HTMLButtonElement) {
+  function toggleFormatting(button?: HTMLButtonElement) {
     if (disabled || preview || formattingBlocked) return;
     remember();
-    button.focus({ preventScroll: true });
+    button?.focus({ preventScroll: true });
     void preferences?.toggle(formattingKey, source, online);
   }
   function verifyFormatting(button: HTMLButtonElement) {
@@ -229,7 +235,10 @@ export function useComposerTools({
       ),
     );
   }
-  function openEmoji(anchor: HTMLButtonElement, keyboard: boolean) {
+  function openEmoji(
+    anchor: HTMLButtonElement | HTMLTextAreaElement,
+    keyboard: boolean,
+  ) {
     const input = field.current;
     if (
       disabled ||
@@ -248,7 +257,10 @@ export function useComposerTools({
     if (!availableEmoji) return false;
     setEmoji(null);
     if (!choice) {
-      focus.current = availableEmoji.anchor;
+      focus.current =
+        availableEmoji.anchor instanceof HTMLTextAreaElement
+          ? "field"
+          : availableEmoji.anchor;
       return false;
     }
     focus.current = "field";
@@ -437,24 +449,51 @@ export function useComposerTools({
       input === event.target &&
       !disabled &&
       !preview &&
-      !input.readOnly &&
-      modifier &&
-      !event.altKey &&
-      !event.shiftKey
+      !input.readOnly
     ) {
-      if (key === "b" || key === "i") {
+      const primary = hasPrimaryShortcutModifier(event);
+      const plain = modifier && !event.altKey && !event.shiftKey;
+      const alt = primary && event.altKey && !event.shiftKey;
+      const shift = primary && event.shiftKey && !event.altKey;
+      const style = !modifier && event.altKey && event.shiftKey;
+      const { selectionStart: start, selectionEnd: end } = input;
+      let action: ComposerFormat | "emoji" | "toolbar" | "file" | undefined;
+      if (plain && key === "b") action = "bold";
+      if (plain && key === "i") action = "italic";
+      if (plain && primary && key === "u") action = "file";
+      if (key === "k" && (alt || (plain && start !== end))) action = "link";
+      if (alt && key === "c")
+        action = input.value.slice(start, end).includes("\n")
+          ? "codeBlock"
+          : "code";
+      if (alt && key === "t") action = "toolbar";
+      if ((alt || shift) && key === "e") action = "emoji";
+      if (style && key === "x") action = "strike";
+      if (style && key === "7") action = "ordered";
+      if (style && key === "8") action = "list";
+      if (style && key === "9") action = "quote";
+      if (action) {
         event.preventDefault();
         event.stopPropagation();
-        format(key === "b" ? "bold" : "italic");
+        if (event.repeat) return;
+        if (action === "file") {
+          const button = attachButton.current;
+          button?.click();
+          // The picker normally returns to its opener on cancel.
+          if (button && document.activeElement === button)
+            input.focus({ preventScroll: true });
+        } else if (!inComposerCodeBlock(input.value, start)) {
+          if (action === "toolbar") toggleFormatting();
+          else if (action === "emoji") openEmoji(input, true);
+          else format(action);
+        }
         return;
       }
-      if (key === "k" && input.selectionStart !== input.selectionEnd) {
-        event.preventDefault();
-        event.stopPropagation();
-        format("link");
-        return;
-      }
-      if (historyAccount && (key === "arrowup" || key === "arrowdown")) {
+      if (
+        plain &&
+        historyAccount &&
+        (key === "arrowup" || key === "arrowdown")
+      ) {
         const previous = history.current;
 
         const browsing =
@@ -484,7 +523,7 @@ export function useComposerTools({
     }
     if (key === "p" && hasPreviewModifiers(event.nativeEvent)) {
       event.preventDefault();
-      togglePreview();
+      if (!event.repeat) togglePreview();
     } else if (preview && modifier && event.key === "Enter") {
       event.preventDefault();
       if (!disabled && !event.repeat) submit();
@@ -503,6 +542,7 @@ export function useComposerTools({
     formattingUnknown: snapshot.hidden === null,
     formattingAttempt: snapshot.attempt,
     formattingStatusId,
+    attachButton,
     formattingButton,
     formattingRow,
     formattingResult:
