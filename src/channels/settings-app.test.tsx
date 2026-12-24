@@ -1840,5 +1840,18 @@ test.skipIf(isMobile)(
       french,
     );
     expect(document.activeElement).toBe(input);
+    input.setSelectionRange(1, 4, "backward");
+    fireEvent.keyDown(input, key);
+    const dialog = await screen.findByRole("dialog");
+    input.setSelectionRange(0, 0);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Close" }),
+    );
+    expect([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]).toEqual([1, 4, "backward"]);
+    expect(document.activeElement).toBe(input);
   },
 );

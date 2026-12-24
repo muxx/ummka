@@ -1576,8 +1576,21 @@ test("a lost first badge write pauses a queued name until an explicit read succe
   fireEvent.click(view.getByRole("button", { name: /^Reaction eyes, 2\b/ }));
   fireEvent.click(view.getByRole("button", { name: /^Reaction \+1, 1\b/ }));
   await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
+  const input = screen.getByRole("textbox", { name: "Message #General…" });
+  const react = () =>
+    fireEvent.keyDown(input, {
+      key: "|",
+      code: "Backslash",
+      ctrlKey: !usesCommandKey,
+      metaKey: usesCommandKey,
+      shiftKey: true,
+    });
+  react();
+  expect(screen.queryByRole("dialog", { name: "Add reaction" })).toBeNull();
   await act(async () => write.reject(new TypeError("lost response")));
   const check = await view.findByRole("button", { name: "Check" });
+  react();
+  expect(screen.queryByRole("dialog", { name: "Add reaction" })).toBeNull();
   expect(
     view
       .getByRole("button", { name: /^Reaction eyes, 2\b/ })
@@ -1604,6 +1617,8 @@ test("a lost first badge write pauses a queued name until an explicit read succe
       name: "+1",
     }),
   );
+  react();
+  await screen.findByRole("dialog", { name: "Add reaction" });
 });
 
 test("a confirmed badge write survives a failed exact read until a later durable publication", async () => {

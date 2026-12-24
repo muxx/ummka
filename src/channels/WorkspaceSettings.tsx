@@ -216,12 +216,31 @@ export default function WorkspaceSettings({
   useLayoutEffect(() => {
     const node = dialog.current,
       button = opener.current;
+    // A pointer click on Close can collapse the blurred draft's selection.
+    const selection =
+      returnFocus instanceof HTMLTextAreaElement
+        ? {
+            field: returnFocus,
+            value: returnFocus.value,
+            start: returnFocus.selectionStart,
+            end: returnFocus.selectionEnd,
+            direction: returnFocus.selectionDirection,
+          }
+        : null;
     node?.showModal();
     return () => {
       node?.close();
       if (returnFocus?.isConnected && returnFocus !== document.body) {
         returnFocus.focus({ preventScroll: true });
-        if (document.activeElement === returnFocus) return;
+        if (document.activeElement === returnFocus) {
+          if (selection && selection.field.value === selection.value)
+            selection.field.setSelectionRange(
+              selection.start,
+              selection.end,
+              selection.direction,
+            );
+          return;
+        }
       }
       button?.focus({ preventScroll: true });
     };
