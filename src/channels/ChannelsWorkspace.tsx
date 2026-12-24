@@ -3987,17 +3987,24 @@ export function ChannelsWorkspace({
           if (opener) openChannelDrawer(opener);
         }
       : null;
-  const nativeAction = globalAction ?? openDrawer;
+  const savedBlocked = !online || workspace.messages.dialogOpen;
+  function runBack() {
+    cancelCollectionOpen();
+    (globalAction ?? openDrawer)?.();
+  }
+  const runGlobal =
+    globalAction && !(globalAction === returnToSaved && savedBlocked)
+      ? runBack
+      : null;
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
     back.escape,
-    collections.preparingReactions
-      ? () => {
-          cancelCollectionOpen();
-          nativeAction?.();
-        }
-      : nativeAction,
-    globalAction,
+    globalAction
+      ? runGlobal
+      : openDrawer || collections.preparingReactions
+        ? runBack
+        : null,
+    runGlobal,
   );
   useLinkDestination({
     host,
@@ -4311,7 +4318,13 @@ export function ChannelsWorkspace({
   const globalBack = (!compact || globalAction) && (
     <GlobalBack
       language={language}
-      source={reading ? readingLabel : undefined}
+      source={
+        reading
+          ? readingLabel
+          : visibleSearchPanel && !search.dialog && globalAction === search.back
+            ? searchCopy[language].collapseResults
+            : undefined
+      }
       link={reading && Boolean(readingReturn?.previous)}
       label={
         globalAction === filesBack?.run
@@ -4322,7 +4335,7 @@ export function ChannelsWorkspace({
       }
       notice={reading ? readingReturn?.notice : undefined}
       blocked={overlayOpen || (reading && (readingBlocked || !settings))}
-      run={globalAction}
+      run={runGlobal}
     />
   );
   const readingStatus = (
@@ -5049,7 +5062,7 @@ export function ChannelsWorkspace({
                           sequence: (previous?.sequence ?? 0) + 1,
                         }))
                       }
-                      blocked={!online || workspace.messages.dialogOpen}
+                      blocked={savedBlocked}
                       back={returnToSaved}
                       end={endCollection}
                     >

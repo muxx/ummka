@@ -948,3 +948,58 @@ test.each(["Mentions", "Reactions", "Saved messages"])(
     );
   },
 );
+
+test("Back announces the search collapse and then the original visit", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await search();
+  await clickButton("Back: collapse search results");
+  await screen.findByRole("button", { name: /^Back: .*Home/ });
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test
+  .skipIf(!isAndroid && !isDesktop)
+  .each(isAndroid ? ["system"] : ["keyboard", "mouse"])(
+  "%s Back cancels a preparing Reactions list before changing channels",
+  async (input) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    await openDesign();
+    const read = deferred();
+    const change = deferred();
+    account.readReceivedReactions.mockImplementationOnce(async () => {
+      await read.promise;
+      return { membership: "0", items: [], next: null };
+    });
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!select) throw Error("Missing picker");
+    account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+      await change.promise;
+      return select(...args);
+    });
+    await clickButton("Reactions to my messages");
+    await waitFor(() =>
+      expect(account.readReceivedReactions).toHaveBeenCalled(),
+    );
+    if (input === "system") act(() => nativeBack?.());
+    else if (input === "mouse") fireEvent.mouseUp(window, { button: 3 });
+    else
+      fireEvent.keyDown(
+        window,
+        usesCommandKey
+          ? { metaKey: true, key: "[", code: "BracketLeft" }
+          : { altKey: true, key: "ArrowLeft" },
+      );
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home),
+    );
+    await act(async () => read.resolve());
+    await act(async () => change.resolve());
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    expect(
+      screen.queryByRole("complementary", { name: "Reactions" }),
+    ).toBeNull();
+  },
+);
