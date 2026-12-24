@@ -70,10 +70,13 @@ export function useChannelSelection(
   const [choiceFailed, setChoiceFailed] = useState<{
     exclude?: string;
   } | null>(null);
+  // Overlapping choices can render before SQLite acknowledges the first one.
+  const collectionChoice = useRef<{ committed: typeof selected } | null>(null);
   const choice = useRef(0);
   const invalidateChoice = useCallback(() => {
     choicePreparation.current?.abort();
     choicePreparation.current = null;
+    collectionChoice.current = null;
     return ++choice.current;
   }, []);
   const active = useRef<{ connection: typeof connection; teamId: string }>(
@@ -149,7 +152,11 @@ export function useChannelSelection(
     } = {},
   ) {
     const { channelId, editKey, retry } = readSource();
+    const sequence = keepCollection
+      ? (collectionChoice.current ?? { committed: selected })
+      : null;
     const version = invalidateChoice();
+    collectionChoice.current = sequence;
     const owner = active.current;
     const isCurrent = captureChoice();
     const deferredSwitch =
@@ -219,12 +226,15 @@ export function useChannelSelection(
         }
         return false;
       }
+      if (sequence && accepted) sequence.committed = { id, focus: false };
       if (accepted && active.current === owner) afterSaved?.();
       if (isCurrent()) {
+        collectionChoice.current = null;
         const ownsPage =
           deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
-          if (!deferredSwitch) setSelected(keepCollection ? selected : null);
+          if (!deferredSwitch || sequence)
+            setSelected(sequence?.committed ?? null);
           setChoiceFailed(outcome ? { exclude: id } : {});
           if (outcome) retry();
         } else if (selectOnCommit) {

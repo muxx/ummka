@@ -1128,6 +1128,60 @@ test("rejecting a choice behind Saved leaves the panel opener unchanged", async 
   expect(command().visit?.channelId).toBe(home);
 });
 
+test.each([false, true])(
+  "a rejected second choice behind Saved restores the last committed channel (first accepted: %s)",
+  async (accepted) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    const read = account.readTeamSidebar.getMockImplementation();
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!read || !select) throw Error("No sidebar");
+    account.readTeamSidebar.mockImplementation(async (...args) => {
+      const sidebar = await read(...args);
+      const third = sidebar?.data.channels.find((c) => c.id === other);
+      if (third)
+        Object.assign(third, {
+          lastViewedAt: 1,
+          mentionCount: 1,
+          mentionCountRoot: 1,
+        });
+      return sidebar;
+    });
+    await openDesign();
+    await clickButton("Saved messages");
+    const panel = await screen.findByRole("complementary", {
+      name: "Saved messages",
+    });
+    const pending = deferred();
+    account.selectSidebarChannel
+      .mockImplementationOnce(async (...args) => {
+        await pending.promise;
+        return accepted ? select(...args) : null;
+      })
+      .mockResolvedValueOnce(null);
+    await clickButton(/^(# )?Third channel/);
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+        winter,
+        other,
+      ),
+    );
+    await clickButton(/^(# )?Home$/);
+    await act(async () => pending.resolve());
+    await screen.findByText("Couldn’t save the selected channel.");
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+      accepted ? other : design,
+    );
+    expect(panel.isConnected).toBe(true);
+    expect(
+      screen.getByRole("textbox", {
+        name: accepted ? "Message #Third channel…" : "Message #Design…",
+      }),
+    ).toBeTruthy();
+  },
+);
+
 async function quickThird() {
   fireEvent.keyDown(document, {
     code: "KeyK",
@@ -1147,15 +1201,37 @@ test.each([1180, 390])(
   "quick choice behind Saved at %i px returns to the previous conversation",
   async (width) => {
     resizeWorkspace(width);
-    boot();
+    publishedConversation("Source");
     await openDesign();
+    const post = (await screen.findByText(root.message)).closest<HTMLElement>(
+      "[data-post-id]",
+    );
+    const feed = post?.closest<HTMLElement>(".timeline-scroll");
+    if (!feed || !post) throw Error("Missing timeline");
+    let visible = true;
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => (visible ? 200 : 0) },
+      scrollHeight: { get: () => (visible ? 1400 : 0) },
+      scrollTop: { get: () => (visible ? 500 : 0), set: () => {} },
+    });
+    feed.getBoundingClientRect = () =>
+      visible ? new DOMRect(0, 0, 320, 200) : new DOMRect();
+    post.getBoundingClientRect = () =>
+      visible ? new DOMRect(0, 12, 320, 42) : new DOMRect();
     await clickButton("Saved messages");
     const panel = await screen.findByRole("complementary", {
       name: "Saved messages",
     });
+    visible = width === 1180;
     await quickThird();
     await screen.findByRole("textbox", { name: "Message #Third channel…" });
     await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    expect(command().visit?.reading?.top).toBe(500);
+    expect(command().visit?.reading?.anchors).toContainEqual({
+      id: root.id,
+      offset: 12,
+      published: true,
+    });
     const goBack = () => {
       if (isAndroid) act(() => nativeBack?.());
       else

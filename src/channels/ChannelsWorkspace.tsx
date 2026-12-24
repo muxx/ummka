@@ -1346,7 +1346,10 @@ export function ChannelsWorkspace({
     if (inboxWasVisible.current && !inbox.model) setPage("navigation");
     inboxWasVisible.current = inbox.visible;
   }, [inbox.visible, inbox.model, setPage]);
-  const collectionReading = useRef<TimelinePlace | null>(null);
+  const collectionReading = useRef<{
+    channelId: string | null;
+    reading: TimelinePlace | null;
+  } | null>(null);
   const appliedSavedReturn =
     useRef<TeamWorkspace["messages"]["savedReturn"]>(null);
   const waitingChannel = useRef<number | null>(null);
@@ -1376,7 +1379,10 @@ export function ChannelsWorkspace({
       chooseChannel(place.channelId, (accepted) => {
         if (!accepted) return;
         restoreConversation(place.channelId, place.reading);
-        collectionReading.current = place.reading;
+        collectionReading.current = {
+          channelId: place.channelId,
+          reading: place.reading,
+        };
       });
     collections.open({ kind: "all", returnRow: place }, savedButton.current);
   });
@@ -2076,7 +2082,10 @@ export function ChannelsWorkspace({
       if (search.back) search.dismiss();
       workspace.messages.clear();
       setDirectoryOpen(false);
-      collectionReading.current = readChannelPlace();
+      collectionReading.current = {
+        channelId: chosen,
+        reading: readChannelPlace(),
+      };
     });
   }
   function rememberChannelReading() {
@@ -2100,8 +2109,11 @@ export function ChannelsWorkspace({
   }
   function readChannelPlace() {
     const pane = timeline.viewport.current;
-    return !position && pane?.clientHeight
-      ? measureTimeline(pane, timeline.latest)
+    if (position) return null;
+    if (pane?.clientHeight) return measureTimeline(pane, timeline.latest);
+    return workspaceCollection &&
+      collectionReading.current?.channelId === chosen
+      ? collectionReading.current.reading
       : null;
   }
   const collectionNavigation = useCollectionNavigation({
@@ -3141,9 +3153,11 @@ export function ChannelsWorkspace({
             threadMain.current?.channelId === chosen &&
             !pane?.clientHeight
           ? threadMain.current.reading
-          : pane
-            ? measureTimeline(pane, timeline.latest && !focusId)
-            : null,
+          : workspaceCollection && !pane?.clientHeight
+            ? readChannelPlace()
+            : pane
+              ? measureTimeline(pane, timeline.latest && !focusId)
+              : null,
       rootId,
     };
   });
@@ -3414,7 +3428,6 @@ export function ChannelsWorkspace({
     channelTitle,
     teamName,
     readChannelPlace,
-    collectionReading,
   });
   const labels = conversationLabels(
     channel,
@@ -4958,7 +4971,10 @@ export function ChannelsWorkspace({
               openMembers={() => info.show("members")}
               openPins={() => {
                 info.show("pins");
-                collectionReading.current = readChannelPlace();
+                collectionReading.current = {
+                  channelId: chosen,
+                  reading: readChannelPlace(),
+                };
                 collections.open(
                   { kind: "pins", channelId: channel.id },
                   infoChannel.opener,

@@ -1,4 +1,3 @@
-import type { RefObject } from "react";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
@@ -14,7 +13,6 @@ export function workspaceResultOpening({
   channelTitle,
   teamName,
   readChannelPlace,
-  collectionReading,
 }: {
   workspace: TeamWorkspace;
   collections: ReturnType<typeof useWorkspaceCollections>;
@@ -23,7 +21,6 @@ export function workspaceResultOpening({
   channelTitle: string;
   teamName: string;
   readChannelPlace: () => TimelinePlace | null;
-  collectionReading: RefObject<TimelinePlace | null>;
 }) {
   const { browser } = workspace.messages;
 
@@ -118,10 +115,7 @@ export function workspaceResultOpening({
           : view.kind === "mentions"
             ? collections.mentionState?.nextPage != null
             : view.kind === "all" && collections.state?.continuation !== "none",
-      reading:
-        view.kind === "pins"
-          ? null
-          : (readChannelPlace() ?? collectionReading.current),
+      reading: view.kind === "pins" ? null : readChannelPlace(),
     };
     collections.rememberRow(from);
     if (view.kind === "mentions" || view.kind === "reactions") {
