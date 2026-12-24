@@ -2969,11 +2969,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         : undefined;
     // The verified page may still end at the old reply while SQLite
     // already includes the next one. Both belong to the same opening.
+    // A scroll during verification selects a new anchor even inside the
+    // normal follow distance for live arrivals.
     const keepUnread =
-      this.placedUnread &&
-      this.positionOpeningReply &&
-      (arrival?.source === "reopened" ||
-        (previous.checkingSavedUnread && !arrival && append === "end"));
+      previous.checkingSavedUnread &&
+      (this.placedUnread || this.userNavigated) &&
+      (arrival?.source === "reopened" || (!arrival && append === "end"));
     const reading =
       keepUnread || append
         ? { ...place, atEnd: !keepUnread && append === "end" }

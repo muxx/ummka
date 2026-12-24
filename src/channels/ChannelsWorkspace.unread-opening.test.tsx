@@ -324,14 +324,15 @@ test.each([
   },
 );
 
-test.each([
-  { entry: "inbox", newerLocalTail: false },
-  { entry: "channel", newerLocalTail: false },
-  { entry: "inbox", newerLocalTail: true },
-  { entry: "channel", newerLocalTail: true },
-] as const)(
+test.each(
+  (["inbox", "channel"] as const).flatMap((entry) =>
+    [false, true].flatMap((newerLocalTail) =>
+      [false, true].map((scroll) => ({ entry, newerLocalTail, scroll })),
+    ),
+  ),
+)(
   "a long reply discovered during saved end verification keeps the first unread visible %j",
-  async ({ entry, newerLocalTail }) => {
+  async ({ entry, newerLocalTail, scroll }) => {
     const { account, pane, pending, next } = await openSavedThread(
       entry,
       "old end",
@@ -341,8 +342,15 @@ test.each([
     const feed = pane.getByLabelText("Replies");
     const marker = pane.getByRole("separator", { name: "Unread replies" });
     Object.defineProperty(feed, "scrollHeight", {
-      get: () => (feed.textContent?.includes(next.message) ? 1000 : 0),
+      get: () =>
+        feed.textContent?.includes(next.message) ? 2000 : scroll ? 1200 : 0,
     });
+    if (scroll) {
+      Object.defineProperty(feed, "clientHeight", { value: 300 });
+      fireEvent.wheel(feed, { deltaY: -30 });
+      feed.scrollTop = 870;
+      fireEvent.scroll(feed);
+    }
     const top = feed.scrollTop;
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     await act(async () => pending.resolve());
