@@ -1,6 +1,6 @@
 // One history per window and signed-in connection. A visit belongs to the
 // screen we leave, but only becomes a step once its destination is shown.
-export function createReadingHistory<Place>() {
+export function createReadingHistory<Place extends NonNullable<unknown>>() {
   const entries: Place[] = [];
   const listeners = new Set<() => void>();
   let active = new AbortController();

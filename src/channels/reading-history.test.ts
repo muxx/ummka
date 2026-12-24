@@ -86,3 +86,9 @@ test("cancellation preserves the step, closing the window retires it", () => {
   history.capture("closed").shown();
   expect(history.hasPrevious()).toBe(false);
 });
+
+test("the empty snapshot cannot be recorded as a visit", () => {
+  // @ts-expect-error Undefined denotes the absence of an entry.
+  const history = createReadingHistory<string | undefined>();
+  expect(history.getSnapshot()).toBeUndefined();
+});
