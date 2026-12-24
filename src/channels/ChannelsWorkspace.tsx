@@ -2054,6 +2054,8 @@ export function ChannelsWorkspace({
         publishedReading?.closeSection("saved");
       else if (infoOpen && source.kind !== "pins")
         publishedReading?.closeSection("info");
+      else if (inbox.visible && source.kind !== "pins")
+        publishedReading?.closeSection("inbox");
       dismissPanels();
       if (drawerOpener) setPage("conversation");
       if (search.back) search.dismiss();
@@ -2093,6 +2095,7 @@ export function ChannelsWorkspace({
     position,
     online,
     onRestore(source) {
+      if (currentActivity && source) publishedReading?.closeSection("activity");
       restoreConversation(source?.channelId ?? null, source?.reading ?? null);
       if (pinsFromInfo && search.panel) search.dismiss();
       if (source?.channelId) choose(source.channelId, true);

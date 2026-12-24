@@ -401,11 +401,15 @@ export function createPublishedReadingHistory(account: Account) {
   >();
   let source: (() => WorkspaceVisit | undefined) | undefined;
   function sectionOpener(section: WorkspaceVisit["coveredBy"]) {
-    // Explicitly leaving a section also dismisses any info panel it replaced.
+    // Dismiss the replaced panel together with its own opener.
+    const top = history.getSnapshot();
     return (origin: PublishedReadingOrigin | WorkspaceVisit) => {
       if (!("coveredBy" in origin) || origin.coveredBy !== section)
         return false;
+      if (section === "activity") return origin === top;
       if (typeof origin.surface === "object") section = "info";
+      else if (section === "saved" && origin.surface === "inbox")
+        section = "inbox";
       return true;
     };
   }

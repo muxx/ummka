@@ -1241,7 +1241,7 @@ test("closing Saved while the selection is pending preserves the channel visit",
   expect(command().visit?.channelId).toBe(home);
 });
 
-test.each(["Reactions", "Mentions"])(
+test.each(["Reactions", "Mentions", "Saved messages"])(
   "standalone %s docks over a channel chosen from Threads",
   async (name) => {
     resizeWorkspace(1180);
@@ -1259,7 +1259,8 @@ test.each(["Reactions", "Mentions"])(
     await screen.findByRole("tab", { name: /^Unread/ });
     await clickButton(name === "Reactions" ? "Reactions to my messages" : name);
     const panel = await screen.findByRole("complementary", { name });
-    expect(panel.hasAttribute("data-standalone")).toBe(true);
+    if (name !== "Saved messages")
+      expect(panel.hasAttribute("data-standalone")).toBe(true);
     const rows = panel.querySelector<HTMLElement>(".collection-rows");
     if (!rows) throw Error("Missing scroller");
     rows.scrollTop = 117;
@@ -1270,5 +1271,30 @@ test.each(["Reactions", "Mentions"])(
     expect(screen.getByRole("complementary", { name })).toBe(panel);
     expect(panel.querySelector(".collection-rows")).toBe(rows);
     expect(rows.scrollTop).toBe(117);
+    await clickButton(/^Back$/);
+    await clickButton("Back: # Design");
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    await screen.findByRole("button", { name: "Back: # Home" });
   },
 );
+
+test("a later choice retains the original conversation after leaving a reaction row", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [{ at: 100, post: { ...root, message: "Read reaction" } }],
+    next: null,
+  });
+  await openDesign();
+  await room("Third channel");
+  await clickButton("Reactions to my messages");
+  await clickButton(/Read reaction/);
+  await screen.findByRole("button", { name: "Back to reactions" });
+  await room("Home");
+  await clickButton("Back: # Design");
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  await clickButton("Back: # Third channel");
+  await screen.findByRole("textbox", { name: "Message #Third channel…" });
+  expect(command().visit?.channelId).toBe(design);
+});
