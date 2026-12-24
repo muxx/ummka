@@ -779,7 +779,8 @@ export function useMessageNavigation(
       const leaving =
         !system?.request.published &&
         !source.result &&
-        !source.fromActivity &&
+        // The row navigator only survives inside its team-keyed workspace.
+        (!source.fromActivity || team.id !== sourceDirectory.selectedTeam) &&
         !saved &&
         source.fromDialog !== "files"
           ? publishedReading?.leave(undefined, {

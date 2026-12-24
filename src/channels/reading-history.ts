@@ -5,6 +5,7 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
   const listeners = new Set<() => void>();
   let active = new AbortController();
   let revision = 0;
+  let discardedAt = -1;
   let returning: AbortController | undefined;
   function interrupt() {
     const previous = active;
@@ -39,16 +40,30 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     getSnapshot: () => entries.at(-1),
     hasPrevious: () => entries.length > 0,
     discardWhile(matches: (place: Place) => boolean) {
-      if (discard(matches)) publish();
+      if (discard(matches)) {
+        discardedAt = revision;
+        publish();
+      }
     },
     capture(place: Place, replace?: (place: Place) => boolean) {
       const { signal } = active;
       const start = revision;
+      const opener = entries.at(-1);
       return {
         signal,
         shown() {
-          if (signal.aborted || start !== revision) return;
-          if (replace) discard(replace);
+          if (signal.aborted) return;
+          if (start === revision) {
+            if (replace) discard(replace);
+          } else if (
+            // Closing the exact list being replaced can race its channel write.
+            // Any other change, including Back or a second choice, wins.
+            start !== discardedAt ||
+            revision !== start + 1 ||
+            opener === undefined ||
+            !replace?.(opener)
+          )
+            return;
           entries.push(place);
           if (entries.length > 40) entries.shift();
           publish();

@@ -681,10 +681,16 @@ export function ChannelsWorkspace({
     useState<ReturnType<typeof workspaceWidthClass>>("compact");
   const compact = widthClass === "compact";
   const currentActivity = collections.activity;
+  const [dockedActivity, setDockedActivity] = useState<number>();
+  const standaloneActivity = Boolean(
+    currentActivity?.standalone && currentActivity.key !== dockedActivity,
+  );
   function showActivity(tab: ActivityTab, opener: HTMLButtonElement) {
-    const standalone =
-      currentActivity?.standalone ??
-      (inbox.visible ? !inbox.selection : !chosen);
+    const standalone = currentActivity
+      ? standaloneActivity
+      : inbox.visible
+        ? !inbox.selection
+        : !chosen;
     if (tab === "reactions")
       return showCollection(
         { kind: "reactions", teamId: team.id, standalone },
@@ -1834,8 +1840,11 @@ export function ChannelsWorkspace({
       onSettled: (accepted) => {
         pendingVisit.current = null;
         if (accepted) {
-          if (switchingChannel && keepCollection)
-            collectionReading.current = null;
+          if (keepCollection) {
+            if (currentActivity?.standalone)
+              setDockedActivity(currentActivity.key);
+            if (switchingChannel) collectionReading.current = null;
+          }
           recordVisit?.();
         }
       },
@@ -4456,9 +4465,7 @@ export function ChannelsWorkspace({
         onConversationVisibilityChange={setConversationVisible}
         saveDrafts={saveUpdateDrafts}
         language={language}
-        standalonePanel={Boolean(
-          currentActivity?.standalone && !mentionPolicyChanged,
-        )}
+        standalonePanel={standaloneActivity && !mentionPolicyChanged}
         labels={{
           navigation: text.nav,
           account: text.account,
@@ -4961,7 +4968,7 @@ export function ChannelsWorkspace({
               state={collections.reactionState}
               model={collections.view.model}
               team={team.displayName || team.name}
-              standalone={collections.view.standalone}
+              standalone={standaloneActivity}
               language={language}
               online={online}
               author={author}
@@ -4995,7 +5002,7 @@ export function ChannelsWorkspace({
               language={language}
               team={team.displayName || team.name}
               online={online}
-              standalone={collections.view.standalone}
+              standalone={standaloneActivity}
               authorName={(id) => author(id)?.name}
               authorProfile={(id) => profiles.byId.get(id)}
               channelName={(id) => {
