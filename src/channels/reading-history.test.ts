@@ -1,0 +1,88 @@
+import { expect, test, vi } from "vitest";
+import { createReadingHistory } from "./reading-history.ts";
+
+const caller = () => new AbortController().signal;
+
+test("each visit keeps its own reading place and a new choice after Back branches there", () => {
+  const history = createReadingHistory<{ channel: string; top: number }>();
+  const first = { channel: "releases", top: 50 };
+  const second = { channel: "releases", top: 300 };
+  history.capture(first).shown();
+  history.capture({ channel: "town", top: 0 }).shown();
+  history.capture(second).shown();
+  expect(history.getSnapshot()).toBe(second);
+  expect(
+    history.first((place) =>
+      place.channel === "releases" ? place.top : undefined,
+    ),
+  ).toBe(50);
+  expect(history.beginReturn(caller())?.commit()).toBe(true);
+  expect(history.getSnapshot()?.channel).toBe("town");
+  const branch = { channel: "dm", top: 11 };
+  history.capture(branch).shown();
+  expect(history.beginReturn(caller())?.origin).toBe(branch);
+  history.beginReturn(caller())?.commit();
+  history.beginReturn(caller())?.commit();
+  expect(history.getSnapshot()).toBe(first);
+});
+
+test("only the latest 40 confirmed visits can be returned to", () => {
+  const history = createReadingHistory<number>();
+  for (let i = 0; i < 55; i++) history.capture(i).shown();
+  for (let i = 54; i >= 15; i--) {
+    expect(history.getSnapshot()).toBe(i);
+    expect(history.beginReturn(caller())?.commit()).toBe(true);
+  }
+  expect(history.hasPrevious()).toBe(false);
+  expect(history.beginReturn(caller())).toBeUndefined();
+});
+
+test("a stale presentation cannot create a step or notify the window", () => {
+  const history = createReadingHistory<string>();
+  const changed = vi.fn();
+  const unsubscribe = history.subscribe(changed);
+  const old = history.capture("old");
+  const next = history.capture("new");
+  expect(history.hasPrevious()).toBe(false);
+  next.shown();
+  next.shown();
+  old.shown();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(history.getSnapshot()).toBe("new");
+  unsubscribe();
+  history.clear();
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test("a return that missed a round trip cannot consume the same place", () => {
+  const history = createReadingHistory<string>();
+  history.capture("same").shown();
+  const stale = history.beginReturn(caller());
+  history.capture("same").shown();
+  history.beginReturn(caller())?.commit();
+  expect(stale?.commit()).toBe(false);
+  const retry = history.beginReturn(caller());
+  expect(retry?.commit()).toBe(true);
+  expect(retry?.commit()).toBe(false);
+});
+
+test("cancellation preserves the step, closing the window retires it", () => {
+  const history = createReadingHistory<string>();
+  history.capture("source").shown();
+  const controller = new AbortController();
+  const pending = history.beginReturn(controller.signal);
+  controller.abort();
+  expect(pending?.commit()).toBe(false);
+  const attempt = history.beginReturn(caller());
+  const leaving = history.capture("late");
+  history.interrupt();
+  expect(attempt?.signal.aborted).toBe(true);
+  leaving.shown();
+  expect(history.getSnapshot()).toBe("source");
+  const last = history.capture("last");
+  history.close();
+  last.shown();
+  history.clear();
+  history.capture("closed").shown();
+  expect(history.hasPrevious()).toBe(false);
+});

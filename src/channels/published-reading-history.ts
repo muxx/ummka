@@ -13,6 +13,7 @@ import type {
 } from "./published-post-document.ts";
 import type { integrationCardFields } from "./published-post-summary.ts";
 import { isReadingLinkExpanded } from "./reading-disclosure.ts";
+import { createReadingHistory } from "./reading-history.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type {
@@ -413,73 +414,36 @@ export function savedReadingSource(origin: PublishedReadingOrigin) {
 }
 
 export function createPublishedReadingHistory(account: Account) {
-  const entries: { origin: PublishedReadingOrigin }[] = [];
-  const listeners = new Set<() => void>();
-  let active = new AbortController();
-  let closed = false;
-  function interrupt() {
-    const previous = active;
-    if (!closed) active = new AbortController();
-    previous.abort();
-  }
-  function publish() {
-    for (const listener of listeners) listener();
-  }
-  function clear() {
-    interrupt();
-    entries.length = 0;
-    publish();
-  }
+  const history = createReadingHistory<PublishedReadingOrigin>();
   return {
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => entries.at(-1)?.origin,
-    savedSource: () =>
-      entries.map(({ origin }) => savedReadingSource(origin)).find(Boolean),
+    subscribe: history.subscribe,
+    getSnapshot: history.getSnapshot,
+    savedSource: () => history.first(savedReadingSource),
     capture(
       origin: PublishedReadingOrigin,
       owner: Pick<PublishedReadingProposal, "serverUrl" | "userId">,
     ): PublishedReadingProposal {
-      const { signal } = active;
-      let committed = false;
       return {
         ...owner,
         sourceTeam: origin.teamId,
-        signal,
-        shown() {
-          if (committed || signal.aborted) return;
-          committed = true;
-          entries.push({ origin });
-          publish();
-        },
+        ...history.capture(origin),
       };
     },
-    interrupt,
-    clear,
-    hasPrevious: () => entries.length > 0,
-    close() {
-      closed = true;
-      clear();
-    },
+    interrupt: history.interrupt,
+    clear: history.clear,
+    hasPrevious: history.hasPrevious,
+    close: history.close,
     async prepareReturn(
       caller: AbortSignal,
       mounted?: { root: LocalPost; post?: LocalPost },
     ) {
-      const entry = entries.at(-1);
-      if (!entry) return { kind: "empty" } as const;
-      const { origin } = entry;
-      const signal = AbortSignal.any([caller, active.signal]);
-      const current = () => !signal.aborted && entries.at(-1) === entry;
-      const unavailable = () => {
-        if (!current()) return { kind: "cancelled" } as const;
-        entries.pop();
-        publish();
-        return { kind: "unavailable" } as const;
-      };
+      const step = history.beginReturn(caller);
+      if (!step) return { kind: "empty" } as const;
+      const { origin, signal, current, commit } = step;
+      const unavailable = () =>
+        commit()
+          ? ({ kind: "unavailable" } as const)
+          : ({ kind: "cancelled" } as const);
       try {
         const target = mounted?.post
           ? ({
@@ -524,12 +488,7 @@ export function createPublishedReadingHistory(account: Account) {
           post: target.post,
           threadRoot,
           signal,
-          commit() {
-            if (!current()) return false;
-            entries.pop();
-            publish();
-            return true;
-          },
+          commit,
         } as const;
       } catch (error) {
         if (!current() || error instanceof PostObservationSuperseded)
