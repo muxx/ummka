@@ -13,6 +13,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Profiler, type ReactNode } from "react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
@@ -2150,6 +2151,16 @@ test("composer shortcuts open the latest thread and react to its reply without a
   expect(screen.queryByRole("dialog", { name: "Add reaction" })).toBeNull();
   fireEvent.keyDown(thread, { key: "Escape" });
   fireEvent.change(thread, { target: { value: "reply draft" } });
+  thread.setSelectionRange(1, 5, "backward");
+  fireEvent.keyDown(thread, react);
+  const picker = await screen.findByRole("dialog", { name: "Add reaction" });
+  thread.setSelectionRange(0, 0);
+  await userEvent.click(within(picker).getByRole("button", { name: "Close" }));
+  expect([
+    thread.selectionStart,
+    thread.selectionEnd,
+    thread.selectionDirection,
+  ]).toEqual([1, 5, "backward"]);
   fireEvent.keyDown(thread, react);
   const palette = await screen.findByRole("dialog", { name: "Add reaction" });
   fireEvent.change(within(palette).getByRole("combobox"), {
