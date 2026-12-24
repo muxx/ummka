@@ -16,7 +16,9 @@ import {
 } from "./DirectoryJoinDialog.tsx";
 import {
   DirectoryPosition,
+  type DirectoryVisit,
   directoryFocusFallback,
+  useDirectoryStart,
 } from "./DirectoryPosition.tsx";
 import {
   DirectoryChannelRow,
@@ -51,11 +53,13 @@ export function AvailableChannels({
   sessionIssue,
   selectedTab,
   visible,
+  initial,
   scroll,
   createAction,
 }: DirectoryProps & {
   selectedTab: boolean;
   visible: boolean;
+  initial?: DirectoryVisit;
   scroll: RefObject<HTMLDivElement | null>;
   createAction?: ReactNode;
 }) {
@@ -64,7 +68,7 @@ export function AvailableChannels({
     common = workspaceCopy[language];
   const [accessLost, setAccessLost] = useState(false);
   const [model, setModel] = useState<Model | null>(null),
-    [input, setInput] = useState("");
+    [input, setInput] = useState(initial?.filter ?? "");
   const [selected, setSelected] = useState<DirectoryChannel | null>(null);
   const region = useRef<HTMLElement>(null),
     filter = useRef<HTMLInputElement>(null),
@@ -438,6 +442,7 @@ export function AvailableChannels({
       )}
     </section>
   );
+  useDirectoryStart(scroll, initial, active, rows);
   return (
     <DirectoryPosition
       key={selectedTab ? "available" : "inactive"}

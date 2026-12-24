@@ -278,13 +278,21 @@ test.each(["published", "system"] as const)(
       await waitFor(() =>
         expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]),
       );
+    if (kind === "system") {
+      expect(observedReadingHistory().currentPlace()).toMatchObject({
+        channelId: design,
+        focusId: reply.id,
+        rootId: root.id,
+      });
+      return;
+    }
     const ready = await readingBack();
     expect(ready.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(ready);
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("link", {
-          name: kind === "published" ? "Continue to the root" : "Start reading",
+          name: "Continue to the root",
         }),
       ),
     );

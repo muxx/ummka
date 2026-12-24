@@ -135,11 +135,13 @@ export function useChannelSelection(
     {
       focusOnCommit = () => true,
       afterSaved,
+      onSettled,
       leaveSource,
       prepareRetained,
     }: {
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
+      onSettled?: (accepted: boolean) => void;
       leaveSource?: () => void;
       prepareRetained?: (signal: AbortSignal) => Promise<void>;
     } = {},
@@ -227,6 +229,7 @@ export function useChannelSelection(
           setSelected({ id, focus: focusOnCommit(), switchRequest });
         }
         if (ownsPage) setPage(accepted ? "conversation" : deferredSwitch.from);
+        onSettled?.(accepted);
         outcome?.(accepted);
       }
       return accepted;

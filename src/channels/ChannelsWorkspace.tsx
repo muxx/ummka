@@ -89,6 +89,7 @@ import {
   CollectionReturnBar,
   CollectionReturnButton,
 } from "./CollectionReturnBar.tsx";
+import { collectionReadingPlace } from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
 import {
   ConversationTimeline,
@@ -126,6 +127,10 @@ import { composerMentionSource } from "./composer-mention-source.ts";
 import { prepareCloseSelection } from "./conversation-close-selection.ts";
 import { conversationLabels, roomHeading } from "./conversation-labels.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
+import {
+  captureDirectoryVisit,
+  type DirectoryVisit,
+} from "./DirectoryPosition.tsx";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
@@ -216,7 +221,7 @@ import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { threadSubscriptionFeedbackKey } from "./ThreadActions.tsx";
-import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
+import { inboxListPlace, ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import {
   type OpenThreadSession,
   ReplyOpening,
@@ -335,6 +340,11 @@ import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import { workspaceResultOpening } from "./workspace-result-opening.ts";
+import type {
+  WorkspaceSection,
+  WorkspaceSurface,
+  WorkspaceVisit,
+} from "./workspace-visit.ts";
 import "./workspace.css";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
@@ -479,6 +489,7 @@ export function ChannelsWorkspace({
     showConversation: () => setPage("conversation"),
     closeEditor: () => closeThread(),
     leaveSource() {
+      enterSection("drafts");
       rememberChannelReading();
       search.dismiss();
       workspace.messages.clear();
@@ -581,6 +592,10 @@ export function ChannelsWorkspace({
   const directoryScope = JSON.stringify([connection.rid, team.id]);
   const restoreDirectoryFocus = useRef(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [directoryStart, setDirectoryStart] = useState<{
+    request: number;
+    place: DirectoryVisit;
+  }>();
   useLayoutEffect(() => {
     if (
       !accountOverlay &&
@@ -607,7 +622,9 @@ export function ChannelsWorkspace({
   }, [directoryOpen]);
   const [channelMenuOpen, setChannelMenuOpen] = useState<ChannelMenu>(null);
   const focusAfterClose = useRef<HTMLButtonElement | null>(null);
-  const info = useChannelInfoNavigation(focusAfterClose);
+  const info = useChannelInfoNavigation(focusAfterClose, () =>
+    publishedReading?.closeSection("info"),
+  );
   const infoChannel = info.panel;
   const fileNavigation = useRef<AbortController | null>(null);
   const fileReading = useRef<TimelinePlace | null>(null);
@@ -722,7 +739,14 @@ export function ChannelsWorkspace({
       : null);
   const sidebarReturn =
     sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
+  const drawerSource = useRef<WorkspaceVisit | undefined>(undefined);
+  const threadMain = useRef<{
+    channelId: string;
+    reading: TimelinePlace | null;
+  }>(null);
   function openChannelDrawer(opener: HTMLButtonElement) {
+    workspace.messages.cancelPending();
+    drawerSource.current = visitSource();
     rememberChannelReading();
     setPage({ opener, covering: contentPage });
   }
@@ -740,6 +764,7 @@ export function ChannelsWorkspace({
   const [channelThread, setThread] = useState<{
     post: LocalPost;
     opening?: ThreadOpeningResult;
+    retained?: WorkspaceVisit["thread"];
   } | null>(null);
   const thread = channelThread?.post ?? null;
   const requestedPosition =
@@ -1378,7 +1403,9 @@ export function ChannelsWorkspace({
     settings?.collapsedThreads ?? null,
     online,
     sessionIssue,
-    (!readingInbox ? position?.request : undefined) ?? restoration?.request,
+    position?.visit?.restore ??
+      (!readingInbox ? position?.request : undefined) ??
+      restoration?.request,
     chosen ? channelHistoryAccess.get(chosen) : undefined,
     previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
     channelActive && !directoryDenied,
@@ -1731,6 +1758,10 @@ export function ChannelsWorkspace({
     draftField,
     closeRoute,
   });
+  const pendingVisit = useRef<{
+    id: string;
+    source: WorkspaceVisit | undefined;
+  } | null>(null);
   function choose(
     id: string,
     returning = false,
@@ -1762,6 +1793,8 @@ export function ChannelsWorkspace({
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
+    const source = returning ? undefined : visitSource();
+    let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
       channelLink?.stop("paused");
@@ -1779,12 +1812,26 @@ export function ChannelsWorkspace({
       if (!returning && (position || search.panel)) search.dismiss();
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
+      if (!returning && (source?.channelId !== id || currentSection))
+        recordVisit = publishedReading?.leave(
+          undefined,
+          {
+            teamId: team.id,
+            channelId: id,
+          },
+          source,
+        )?.shown;
+      pendingVisit.current = !returning && !retained ? { id, source } : null;
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
+      onSettled: (accepted) => {
+        pendingVisit.current = null;
+        if (accepted) recordVisit?.();
+      },
       leaveSource: returning ? undefined : leaveSource,
     });
   }
@@ -1982,10 +2029,11 @@ export function ChannelsWorkspace({
       !position
     ) {
       dismissPanels();
-      collections.close();
+      closeCollection();
       return;
     }
     return collections.open(source, opener, () => {
+      if (source.kind === "all") enterSection("saved");
       dismissPanels();
       if (drawerOpener) setPage("conversation");
       if (search.back) search.dismiss();
@@ -2108,7 +2156,7 @@ export function ChannelsWorkspace({
         {
           kind: "post",
           id,
-          fromDialog: true,
+          fromDialog: "switcher",
           onAccepted: () => {
             search.leaveResults();
             collections.close(false);
@@ -2126,6 +2174,7 @@ export function ChannelsWorkspace({
     setPage("conversation");
     restoreDirectoryControl.current = focus;
     if (directoryOpen) return;
+    enterSection("directory");
     dismissDrafts();
     if (position && chosen) setSelected({ id: chosen, focus: true });
     search.dismiss();
@@ -2413,6 +2462,8 @@ export function ChannelsWorkspace({
   ) {
     if (!channel || !infoAvailable || (stage === "files" && !allowChannelFiles))
       return;
+    workspace.messages.cancelPending();
+    if (!infoOpen) publishedReading?.leave("info")?.shown();
     if (!position) {
       collections.close(false);
       search.dismiss();
@@ -2428,7 +2479,7 @@ export function ChannelsWorkspace({
     fileReading.current = readChannelPlace();
     info.setFileOrigin({ postId, button });
     void workspace.messages.open(
-      { kind: "post", id: postId, fromDialog: true },
+      { kind: "post", id: postId, fromDialog: "files" },
       controller.signal,
       button,
     );
@@ -2442,6 +2493,8 @@ export function ChannelsWorkspace({
     info.back();
   }
   function closeCollection() {
+    if (collections.view?.kind === "all")
+      publishedReading?.closeSection("saved");
     if (pinsFromInfo) {
       collections.close(false);
       info.close();
@@ -2494,6 +2547,26 @@ export function ChannelsWorkspace({
       ? focusRequest.post
       : undefined;
   const paneId = selection?.id ?? activeThread?.id ?? pendingReply?.id;
+  function showInbox() {
+    if (inbox.visible) {
+      setPage("conversation");
+      return;
+    }
+    if (
+      !inbox.show(() => {
+        enterSection("inbox");
+        dismissDrafts();
+        search.dismiss();
+        workspace.messages.clear();
+        collections.close(false);
+        setDirectoryOpen(false);
+        closeThread();
+        rememberInboxChannel();
+        setPage("conversation");
+      })
+    )
+      inboxList.current = undefined;
+  }
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
@@ -2513,23 +2586,7 @@ export function ChannelsWorkspace({
             aria-current={inbox.visible ? "page" : undefined}
             onClick={() => {
               claimVisibleSource();
-              if (inbox.visible) {
-                setPage("conversation");
-                return;
-              }
-              if (
-                !inbox.show(() => {
-                  dismissDrafts();
-                  search.dismiss();
-                  workspace.messages.clear();
-                  collections.close(false);
-                  setDirectoryOpen(false);
-                  closeThread();
-                  rememberInboxChannel();
-                  setPage("conversation");
-                })
-              )
-                inboxList.current = undefined;
+              showInbox();
             }}
           >
             <ThreadMark />
@@ -2579,8 +2636,12 @@ export function ChannelsWorkspace({
     page,
     setPage,
   ]);
+  function dismissThread() {
+    publishedReading?.closeSection("thread");
+    closeThread();
+  }
   function closeInboxThread() {
-    publishedReading?.clear();
+    publishedReading?.leaveInboxThread();
     position?.readingReturn?.thread?.close();
     setClosedRequest(position?.request.requestId ?? null);
     inbox.closeThread();
@@ -2643,7 +2704,9 @@ export function ChannelsWorkspace({
   });
   const canReturnToResults = Boolean(traversal);
   const manualThread =
-    activeThread && closedRequest === position?.request.requestId;
+    activeThread &&
+    closedRequest === position?.request.requestId &&
+    !(position?.visit?.root && position.visit.focusId);
   const visit = useWorkspaceEventVisit({
     workspace,
     timeline,
@@ -2973,6 +3036,183 @@ export function ChannelsWorkspace({
     },
   });
 
+  const currentSection: WorkspaceSection | undefined = directoryOpen
+    ? "directory"
+    : draftVisible
+      ? "drafts"
+      : inbox.visible
+        ? "inbox"
+        : collections.view?.kind === "all" && !position
+          ? "saved"
+          : undefined;
+  const restoringSection = useRef(false);
+  function enterSection(next: WorkspaceSection) {
+    if (!restoringSection.current) publishedReading?.leave(next)?.shown();
+  }
+  const visitSource = useCommittedCallback(() => {
+    if ((!chosen && !currentSection) || historyDenied || resolving) return;
+    if (pendingVisit.current?.id === chosen) return pendingVisit.current.source;
+    if (
+      compact &&
+      page === "navigation" &&
+      drawerSource.current?.channelId === chosen
+    )
+      return drawerSource.current;
+    const surface: WorkspaceSurface | undefined =
+      currentSection ??
+      (infoOpen && infoChannel.stage !== "pins"
+        ? { stage: infoChannel.stage, direct: infoChannel.direct }
+        : undefined);
+    const pane = timeline.viewport.current;
+    const focusId = focusRequest?.post.id ?? position?.visit?.focusId;
+    const savedList =
+      surface === "saved" &&
+      host.current?.querySelector<HTMLElement>(".collection-rows");
+    const list =
+      inbox.visible && inbox.state
+        ? (compact && selection?.post && inboxList.current) ||
+          inboxListPlace(
+            host.current?.querySelector(".inbox-scroll"),
+            inbox.state,
+          )
+        : undefined;
+    const rootId = list
+      ? selection?.post?.id
+      : activeThread?.rootId || activeThread?.id;
+    const threadChannel =
+      list && selection?.post ? selection.post.channelId : chosen;
+    return {
+      userId,
+      teamId: team.id,
+      directory: directoryOpen
+        ? captureDirectoryVisit(host.current)
+        : undefined,
+      inbox:
+        list && threadChannel ? { channelId: threadChannel, list } : undefined,
+      thread:
+        rootId && threadChannel
+          ? inbox.captureWindow(threadChannel, rootId)
+          : undefined,
+      channelId: chosen,
+      focusId,
+      surface,
+      saved: savedList ? collectionReadingPlace(savedList) : undefined,
+      reading: inbox.visible
+        ? (inboxMain.current?.reading ?? null)
+        : rootId &&
+            threadMain.current?.channelId === chosen &&
+            !pane?.clientHeight
+          ? threadMain.current.reading
+          : pane
+            ? measureTimeline(pane, timeline.latest && !focusId)
+            : null,
+      rootId,
+    };
+  });
+  useLayoutEffect(
+    () => publishedReading?.registerSource(visitSource),
+    [publishedReading, visitSource],
+  );
+  const restoredSurface = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const visit = position?.visit;
+    if (
+      !visit ||
+      restoredSurface.current === position.request.requestId ||
+      chosen !== channelRequest?.channelId
+    )
+      return;
+    const surface = visit.surface;
+    if (!settings || (surface === "inbox" && !inbox.model)) return;
+    if (
+      visit.directory?.available &&
+      !roles.state.value &&
+      roles.state.status === "loading"
+    )
+      return;
+    if (
+      typeof surface === "object" &&
+      (inbox.visible || draftVisible || directoryOpen)
+    ) {
+      dismissDrafts();
+      return;
+    }
+    if (visit.root && !visit.inbox) {
+      threadMain.current = {
+        channelId: visit.root.channelId,
+        reading: visit.reading,
+      };
+      setThread({ post: visit.root, retained: visit.thread });
+      setClosedRequest(position.request.requestId);
+    }
+    restoredSurface.current = position.request.requestId;
+    dismissDrafts();
+    collections.close(false);
+    restoringSection.current = true;
+    try {
+      if (surface === "directory") {
+        if (visit.directory)
+          setDirectoryStart({
+            request: position.request.requestId,
+            place: visit.directory,
+          });
+        showDirectory(null);
+      } else if (surface === "drafts") showDrafts();
+      else if (surface === "inbox") {
+        if (
+          visit.inbox &&
+          inbox.resume(visit.root, visit.inbox.list, visit.thread)
+        ) {
+          inboxList.current = visit.inbox.list;
+          inboxMain.current = { channelId: chosen, reading: visit.reading };
+        } else showInbox();
+      } else if (surface === "saved" && savedButton.current)
+        showCollection(
+          { kind: "all", place: visit.saved },
+          savedButton.current,
+        );
+      else if (
+        typeof surface === "object" &&
+        channel &&
+        infoAvailable &&
+        infoButton.current &&
+        (surface.stage !== "files" || allowChannelFiles)
+      )
+        info.open(
+          channel.id,
+          infoButton.current,
+          surface.stage,
+          surface.direct,
+          position.request.requestId,
+        );
+    } finally {
+      restoringSection.current = false;
+    }
+  });
+  const focusedVisit = useRef<number | undefined>(undefined);
+  function focusVisit(threadReady = false) {
+    const visit = position?.visit;
+    if (
+      !visit ||
+      visit.surface ||
+      (visit.root ? !threadReady : !timeline.page) ||
+      focusedVisit.current === position.request.requestId
+    )
+      return;
+    const post =
+      visit.focusId &&
+      host.current?.querySelector<HTMLElement>(
+        `[data-post-id="${CSS.escape(visit.focusId)}"]`,
+      );
+    if (post) post.focus({ preventScroll: true });
+    else if (!visit.root) focusConversation();
+    else if (visit.focusId)
+      host.current
+        ?.querySelector<HTMLElement>(".thread-feed")
+        ?.focus({ preventScroll: true });
+    focusedVisit.current = position.request.requestId;
+  }
+  useLayoutEffect(() => focusVisit());
   const readingBackVisible =
     page === "conversation" &&
     !directoryOpen &&
@@ -3105,10 +3345,12 @@ export function ChannelsWorkspace({
   }
   function leaveDraftList() {
     if (cancelDraftChoice.current?.()) return;
+    publishedReading?.closeSection("drafts");
     dismissDrafts();
     if (compact || !chosen) setPage("navigation");
   }
   function leaveDirectory() {
+    publishedReading?.closeSection("directory");
     restoreDirectoryFocus.current = true;
     setDirectoryOpen(false);
     if (compact || !chosen) setPage("navigation");
@@ -3706,12 +3948,11 @@ export function ChannelsWorkspace({
           run: collectionNavigation.back,
         }
       : null,
-    collectionList:
-      collections.view && !position ? () => collections.close() : null,
+    collectionList: collections.view && !position ? closeCollection : null,
     thread: inbox.pendingChannelRoot
       ? cancelPreparation
       : activeThread || pendingReply
-        ? closeThread
+        ? dismissThread
         : null,
     openDrawer:
       isAndroid &&
@@ -3778,8 +4019,10 @@ export function ChannelsWorkspace({
             Boolean(timeline.focus.focusedReply),
             anchor,
           ) === "visible"
-        )
+        ) {
+          position?.onShown?.();
           request.shown(request.target.postId);
+        }
         const origin = scene?.contains(anchor)
           ? capturePublishedReadingOrigin(anchor, {
               teamId: team.id,
@@ -4085,6 +4328,18 @@ export function ChannelsWorkspace({
       channelLink?.stop("paused");
       position?.system?.showPendingActions();
       publishedReading?.interrupt();
+      if (!activeThread) {
+        const source = visitSource();
+        if (source?.channelId)
+          threadMain.current = {
+            channelId: source.channelId,
+            reading: source.reading,
+          };
+        if (source)
+          publishedReading
+            ?.leave("thread", undefined, { ...source, focusId: post.id })
+            ?.shown();
+      }
       setClosedRequest(position?.request.requestId ?? null);
       collections.close(false);
       info.discard();
@@ -5003,6 +5258,7 @@ export function ChannelsWorkspace({
             openChannelDrawer(opener);
             return;
           }
+          drawerSource.current = visitSource();
           if (draftVisible) {
             cancelDraftChoice.current?.();
             setPage("navigation");
@@ -5079,7 +5335,7 @@ export function ChannelsWorkspace({
                     ? returnToDrafts
                     : selection
                       ? closeInboxThread
-                      : closeThread,
+                      : dismissThread,
                 replyRef:
                   selection || panePost?.rootId || isMobile
                     ? undefined
@@ -5135,7 +5391,11 @@ export function ChannelsWorkspace({
                     readingWindow={
                       inbox.windows
                         ? {
-                            retained: selection?.parked,
+                            retained: selection
+                              ? selection.parked
+                              : panePost === thread
+                                ? channelThread?.retained
+                                : undefined,
                             take: selection
                               ? undefined
                               : inbox.windows.readingPlace,
@@ -5181,7 +5441,9 @@ export function ChannelsWorkspace({
                         ? () => inbox.finishOpening(selection.id)
                         : position?.system
                           ? () => setConfirmedThread(position.system)
-                          : undefined
+                          : position?.visit?.root
+                            ? () => focusVisit(true)
+                            : undefined
                     }
                     onUnavailable={
                       selection
@@ -5315,7 +5577,7 @@ export function ChannelsWorkspace({
                   compact && !inbox.selectedId ? undefined : offset,
                   () => {
                     if (selection && selection.id !== row.id)
-                      publishedReading?.clear();
+                      publishedReading?.leaveInboxThread();
                     onOpen?.();
                   },
                 )
@@ -5352,7 +5614,8 @@ export function ChannelsWorkspace({
         )}
         <ConversationRoute hidden={!directoryOpen}>
           <TeamChannelDirectory
-            key={directoryScope}
+            key={`${directoryScope}:${directoryStart?.request ?? ""}`}
+            initial={directoryStart?.place}
             ref={directoryReturn}
             visible={directoryOpen}
             account={connection}
@@ -5472,12 +5735,17 @@ export function ChannelsWorkspace({
               sessionIssue={sessionIssue}
               page={timeline.page}
               restoredPosition={
-                restoration?.place && timeline.page
+                position?.visit?.reading && timeline.page
                   ? {
-                      requestId: restoration.request.requestId,
-                      place: restoration.place,
+                      requestId: position.request.requestId,
+                      place: position.visit.reading,
                     }
-                  : undefined
+                  : restoration?.place && timeline.page
+                    ? {
+                        requestId: restoration.request.requestId,
+                        place: restoration.place,
+                      }
+                    : undefined
               }
               inaccessibleBefore={timeline.firstInaccessiblePostTime}
               waitingMessage={

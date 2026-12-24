@@ -346,9 +346,13 @@ export function useWorkspaceThreadInbox(
     inbox?.pause();
     setPaused(true);
   }
-  function resume(post: LocalPost, place: ThreadInboxPlace) {
-    if (!inbox || inbox.isRootUnavailable(post.id)) return false;
-    if (selection?.id !== post.id) {
+  function resume(
+    post: LocalPost | null,
+    place: ThreadInboxPlace,
+    retained?: ThreadVisitPlace,
+  ) {
+    if (!inbox || (post && inbox.isRootUnavailable(post.id))) return false;
+    if (selection?.id !== post?.id) {
       parkCurrent.current?.capture();
       parkCurrent.current = null;
       cancelOpening();
@@ -357,13 +361,18 @@ export function useWorkspaceThreadInbox(
     if (
       !visible ||
       paused ||
-      selection?.id !== post.id ||
+      selection?.id !== post?.id ||
       inbox.getSnapshot().tab !== place.tab
     ) {
-      inbox.select(post.id);
+      inbox.select(post?.id ?? null);
       setVisible(true);
       visited.current = true;
       void inbox.show(place.tab);
+    }
+    if (!post) {
+      setSelection(null);
+      setPaused(false);
+      return true;
     }
     // The point read verified the thread. The list may exclude it after it was read.
     const prior = visible && selection?.id === post.id ? selection : null;
@@ -372,7 +381,10 @@ export function useWorkspaceThreadInbox(
       ...(prior && { row: prior.row }),
       post,
       confirmedRoot: post,
-      parked: inbox.readingPlace(post.channelId, post.id) ?? prior?.parked,
+      parked:
+        retained ??
+        inbox.readingPlace(post.channelId, post.id) ??
+        prior?.parked,
       restoreFocus: true,
       issue: null,
     });
@@ -833,6 +845,10 @@ export function useWorkspaceThreadInbox(
     localRead,
     finishOpening,
     registerWindow,
+    captureWindow(channelId: string, rootId: string) {
+      if (parkCurrent.current?.id === rootId) parkCurrent.current.capture();
+      return windows?.readingPlace(channelId, rootId);
+    },
     confirmFollowing,
     hideRoot,
     removeOpenedRoot,

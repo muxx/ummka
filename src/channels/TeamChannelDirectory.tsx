@@ -13,7 +13,11 @@ import { AvailableChannels } from "./AvailableChannels.tsx";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
 import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
-import { directoryFocusFallback, directoryRow } from "./DirectoryPosition.tsx";
+import {
+  type DirectoryVisit,
+  directoryFocusFallback,
+  directoryRow,
+} from "./DirectoryPosition.tsx";
 import { directoryCopy } from "./DirectorySurface.tsx";
 import { JoinedChannelDirectory } from "./JoinedChannelDirectory.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -46,6 +50,7 @@ export function TeamChannelDirectory({
   canBrowse,
   creation,
   visible = true,
+  initial,
   ref,
   ...props
 }: DirectoryProps & {
@@ -57,6 +62,7 @@ export function TeamChannelDirectory({
     choose: (id: string) => void;
   };
   visible?: boolean;
+  initial?: DirectoryVisit;
   ref?: Ref<(focus: DirectoryFocus) => boolean>;
 }) {
   const id = useId(),
@@ -65,8 +71,11 @@ export function TeamChannelDirectory({
     joinedScroll = useRef<HTMLDivElement>(null),
     availableScroll = useRef<HTMLDivElement>(null),
     lastFocus = useRef<DirectoryControl>(null);
-  const [tab, setTab] = useState<"joined" | "available">("joined"),
-    [started, setStarted] = useState(false);
+  const [start, setStart] = useState(initial);
+  const [tab, setTab] = useState<"joined" | "available">(
+      initial?.available && canBrowse ? "available" : "joined",
+    ),
+    [started, setStarted] = useState(Boolean(initial?.available && canBrowse));
   const [createOpen, setCreateOpen] = useState(false);
   const [createRevoked, setCreateRevoked] = useState(false);
   const createButton = useRef<HTMLButtonElement>(null);
@@ -172,6 +181,7 @@ export function TeamChannelDirectory({
     else lastFocus.current = { kind: "content" };
   }
   function select(next: "joined" | "available") {
+    if (tab !== next) setStart(undefined);
     if (next === "available") setStarted(true);
     setTab(next);
   }
@@ -219,6 +229,7 @@ export function TeamChannelDirectory({
       retry={props.refresh}
       headingVisible={!eligible}
       scroll={joinedScroll}
+      initial={start?.available ? undefined : start}
       visible={visible && !available}
       createAction={!available && createAction}
     />
@@ -291,6 +302,7 @@ export function TeamChannelDirectory({
       </div>
       <div
         hidden={!available}
+        data-available=""
         ref={availableScroll}
         role="tabpanel"
         aria-labelledby={`${id}available`}
@@ -303,6 +315,7 @@ export function TeamChannelDirectory({
             selectedTab={available}
             visible={visible}
             scroll={availableScroll}
+            initial={start?.available ? start : undefined}
             createAction={available && createAction}
           />
         )}

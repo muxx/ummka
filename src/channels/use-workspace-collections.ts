@@ -36,7 +36,7 @@ type RestoredRow = {
   openingOrder?: readonly string[];
 };
 type Source =
-  | { kind: "all"; returnRow?: RestoredRow }
+  | { kind: "all"; returnRow?: RestoredRow; place?: CollectionReadingPlace }
   | { kind: "pins"; channelId: string };
 type Mentions = {
   kind: "mentions";
@@ -384,6 +384,7 @@ export function useWorkspaceCollections(
       next = { ...owner, ...source, model: previousMentions.current.model };
     } else if (source.kind === "all") {
       saved.current ??= { model: openPostCollection(account, { kind: "all" }) };
+      if (source.place) saved.current.place = source.place;
       next = { ...owner, ...source, model: saved.current.model };
     } else {
       let remembered = pins.current.get(source.channelId);

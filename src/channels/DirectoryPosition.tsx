@@ -1,4 +1,10 @@
-import { Component, type ReactNode, type RefObject } from "react";
+import {
+  Component,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+} from "react";
 import { atListStart, firstVisibleRowIndex } from "./list-viewport.ts";
 
 type Rows = readonly { id: string }[];
@@ -15,6 +21,57 @@ type Position = {
   anchor?: { rows: Rows; index: number; offset: number };
 };
 type Snapshot = { place: Position; hadFocus: boolean };
+export type DirectoryVisit = {
+  available: boolean;
+  filter: string;
+  top: number;
+  anchor?: { id: string; offset: number };
+};
+
+export function captureDirectoryVisit(
+  host: HTMLElement | null,
+): DirectoryVisit | undefined {
+  const pane = host?.querySelector<HTMLElement>(
+    ".directory-scroll:not([hidden])",
+  );
+  if (!pane) return;
+  const first = firstRow(pane);
+  const id = first?.row.dataset.directoryId;
+  return {
+    available: pane.hasAttribute("data-available"),
+    filter:
+      pane.querySelector<HTMLInputElement>(".directory-filter")?.value ?? "",
+    top: pane.scrollTop,
+    anchor:
+      first && id && !atListStart(pane.scrollTop)
+        ? { id, offset: first.row.getBoundingClientRect().top - first.top }
+        : undefined,
+  };
+}
+
+// A new team workspace mounts the scroll container before its rows arrive.
+export function useDirectoryStart(
+  scroll: RefObject<HTMLDivElement | null>,
+  initial: DirectoryVisit | undefined,
+  visible: boolean,
+  rows: Rows,
+) {
+  const pending = useRef(initial);
+  useEffect(() => {
+    const pane = scroll.current;
+    const place = pending.current;
+    if (!pane || !visible || !place || !rows.length) return;
+    pending.current = undefined;
+    const point = place.anchor;
+    const row = point && directoryRow(pane, point.id);
+    pane.scrollTop = place.top;
+    if (row && point)
+      pane.scrollTop +=
+        row.getBoundingClientRect().top -
+        pane.getBoundingClientRect().top -
+        point.offset;
+  }, [scroll, visible, rows]);
+}
 
 export function directoryRow(pane: HTMLElement, id: string) {
   return pane.querySelector<HTMLElement>(

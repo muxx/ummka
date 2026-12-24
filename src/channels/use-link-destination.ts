@@ -104,7 +104,7 @@ export function useLinkDestination({
     if (!destinationId) return;
 
     const destinationPosition = (): LinkDestinationPosition => {
-      if (channelRequest) {
+      if (channelRequest?.channelId) {
         return timelineStatus === "ready" &&
           chosen === channelRequest.channelId &&
           (!compact || panes.dataset.page === "conversation") &&
@@ -141,6 +141,7 @@ export function useLinkDestination({
         if (inThread && confirmedThread !== request) return;
         if (position.reopenConversation && chosen)
           reopenLandedConversation(chosen);
+        position.onShown?.();
         request.shown(destinationId);
         return;
       }

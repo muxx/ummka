@@ -2,7 +2,22 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import type { SavedWorkspaceSettings } from "../mattermost/workspace-preferences.ts";
 import { firstTeamChannel } from "./channel-destination.ts";
+
+export function conversationShown(
+  room: TeamSidebar["data"]["channels"][number],
+  userId: string,
+  { preferences, conversationVisibility }: SavedWorkspaceSettings,
+) {
+  const peer = room.kind === "D" && directPartnerId(room.name, userId);
+  return peer
+    ? (conversationVisibility?.directShown[peer] ??
+        preferences?.directShown[peer])
+    : room.kind === "G" &&
+        (conversationVisibility?.groupShown[room.id] ??
+          preferences?.groupShown[room.id]);
+}
 
 type CloseContext = {
   id: string;
@@ -26,18 +41,9 @@ async function desktopCloseDestination(
   const settings = await connection.readWorkspaceSettings().catch(() => null);
   if (!settings || !current()) return null;
 
-  const { preferences, conversationVisibility } = settings;
-  const candidates: string[] = [];
-  for (const room of channels) {
-    const peer = room.kind === "D" && directPartnerId(room.name, userId);
-    const shown = peer
-      ? (conversationVisibility?.directShown[peer] ??
-        preferences?.directShown[peer])
-      : room.kind === "G" &&
-        (conversationVisibility?.groupShown[room.id] ??
-          preferences?.groupShown[room.id]);
-    if (shown) candidates.push(room.id);
-  }
+  const candidates = channels
+    .filter((room) => conversationShown(room, userId, settings))
+    .map((room) => room.id);
   if (!candidates.length) return null;
   return connection
     .firstReadableChannel(candidates, collapsedThreads)

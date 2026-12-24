@@ -5,6 +5,7 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
   const listeners = new Set<() => void>();
   let active = new AbortController();
   let revision = 0;
+  let returning: AbortController | undefined;
   function interrupt() {
     const previous = active;
     if (previous.signal.aborted) return;
@@ -13,6 +14,9 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
   }
   function publish() {
     revision++;
+    // A confirmed navigation invalidates a Back write already in the queue.
+    returning?.abort();
+    returning = undefined;
     for (const listener of listeners) listener();
   }
   function reset() {
@@ -28,11 +32,22 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     },
     getSnapshot: () => entries.at(-1),
     hasPrevious: () => entries.length > 0,
-    first<Result>(select: (place: Place) => Result | undefined) {
-      for (const place of entries) {
-        const match = select(place);
+    first<Result>(
+      select: (place: Place) => Result | undefined,
+      within: (place: Place) => boolean = () => true,
+    ) {
+      let start = entries.length;
+      while (start && within(entries[start - 1])) start--;
+      for (let i = start; i < entries.length; i++) {
+        const match = select(entries[i]);
         if (match !== undefined) return match;
       }
+    },
+    discardWhile(matches: (place: Place) => boolean) {
+      const length = entries.length;
+      while (entries.length && matches(entries[entries.length - 1]))
+        entries.pop();
+      if (entries.length !== length) publish();
     },
     capture(place: Place) {
       const { signal } = active;
@@ -50,7 +65,9 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     beginReturn(caller: AbortSignal) {
       const origin = entries.at(-1);
       if (origin === undefined) return;
-      const signal = AbortSignal.any([caller, active.signal]);
+      returning?.abort();
+      returning = new AbortController();
+      const signal = AbortSignal.any([caller, active.signal, returning.signal]);
       // A newer visit can have the same address, even the same object.
       const start = revision;
       const current = () => !signal.aborted && start === revision;
@@ -60,6 +77,7 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
         current,
         commit() {
           if (!current()) return false;
+          returning = undefined;
           entries.pop();
           publish();
           return true;

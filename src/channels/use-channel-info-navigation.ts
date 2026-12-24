@@ -15,12 +15,14 @@ type Panel = {
 
 export function useChannelInfoNavigation(
   focusAfterClose: RefObject<HTMLButtonElement | null>,
+  onClose: () => void,
 ) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const manageMembersBack = useRef<(() => void) | null>(null);
 
   // Only an explicit close restores focus. A new route owns its own focus.
   function close() {
+    onClose();
     focusAfterClose.current = panel?.opener ?? null;
     setPanel(null);
   }
@@ -47,7 +49,7 @@ export function useChannelInfoNavigation(
       id: string,
       opener: HTMLButtonElement,
       stage: ChannelInfoEntry,
-      direct: ChannelInfoSource,
+      direct: ChannelInfoSource | undefined,
       requestId?: number,
     ) {
       setPanel({
