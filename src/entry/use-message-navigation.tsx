@@ -91,7 +91,7 @@ type Position = {
     | (Extract<TimelineRequest, { kind: "latest" }> & {
         rid: number;
         teamId: string;
-        channelId: string;
+        channelId: string | null;
       });
   sidebar: TeamSidebar;
   membership: string;
@@ -107,6 +107,7 @@ type Position = {
   visit?: {
     surface?: WorkspaceVisit["surface"];
     saved?: WorkspaceVisit["saved"];
+    directory?: WorkspaceVisit["directory"];
     thread?: WorkspaceVisit["thread"];
     inbox?: WorkspaceVisit["inbox"];
     reading: TimelinePlace | null;
@@ -968,6 +969,7 @@ export function useMessageNavigation(
                 visit: {
                   surface: origin.surface,
                   saved: origin.saved,
+                  directory: origin.directory,
                   thread: origin.thread,
                   inbox: origin.inbox,
                   reading: origin.reading,

@@ -127,6 +127,10 @@ import { composerMentionSource } from "./composer-mention-source.ts";
 import { prepareCloseSelection } from "./conversation-close-selection.ts";
 import { conversationLabels, roomHeading } from "./conversation-labels.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
+import {
+  captureDirectoryVisit,
+  type DirectoryVisit,
+} from "./DirectoryPosition.tsx";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
@@ -588,6 +592,10 @@ export function ChannelsWorkspace({
   const directoryScope = JSON.stringify([connection.rid, team.id]);
   const restoreDirectoryFocus = useRef(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [directoryStart, setDirectoryStart] = useState<{
+    request: number;
+    place: DirectoryVisit;
+  }>();
   useLayoutEffect(() => {
     if (
       !accountOverlay &&
@@ -732,7 +740,12 @@ export function ChannelsWorkspace({
   const sidebarReturn =
     sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
   const drawerSource = useRef<WorkspaceVisit | undefined>(undefined);
+  const threadMain = useRef<{
+    channelId: string;
+    reading: TimelinePlace | null;
+  }>(null);
   function openChannelDrawer(opener: HTMLButtonElement) {
+    workspace.messages.cancelPending();
     drawerSource.current = visitSource();
     rememberChannelReading();
     setPage({ opener, covering: contentPage });
@@ -3037,7 +3050,7 @@ export function ChannelsWorkspace({
     if (!restoringSection.current) publishedReading?.leave(next)?.shown();
   }
   const visitSource = useCommittedCallback(() => {
-    if (!chosen || historyDenied || resolving) return;
+    if ((!chosen && !currentSection) || historyDenied || resolving) return;
     if (pendingVisit.current?.id === chosen) return pendingVisit.current.source;
     if (
       compact &&
@@ -3071,17 +3084,28 @@ export function ChannelsWorkspace({
     return {
       userId,
       teamId: team.id,
-      inbox: list ? { channelId: threadChannel, list } : undefined,
-      thread: rootId ? inbox.captureWindow(threadChannel, rootId) : undefined,
+      directory: directoryOpen
+        ? captureDirectoryVisit(host.current)
+        : undefined,
+      inbox:
+        list && threadChannel ? { channelId: threadChannel, list } : undefined,
+      thread:
+        rootId && threadChannel
+          ? inbox.captureWindow(threadChannel, rootId)
+          : undefined,
       channelId: chosen,
       focusId,
       surface,
       saved: savedList ? collectionReadingPlace(savedList) : undefined,
       reading: inbox.visible
         ? (inboxMain.current?.reading ?? null)
-        : pane
-          ? measureTimeline(pane, timeline.latest && !focusId)
-          : null,
+        : rootId &&
+            threadMain.current?.channelId === chosen &&
+            !pane?.clientHeight
+          ? threadMain.current.reading
+          : pane
+            ? measureTimeline(pane, timeline.latest && !focusId)
+            : null,
       rootId,
     };
   });
@@ -3095,12 +3119,17 @@ export function ChannelsWorkspace({
     if (
       !visit ||
       restoredSurface.current === position.request.requestId ||
-      !channel ||
-      channel.id !== channelRequest?.channelId
+      chosen !== channelRequest?.channelId
     )
       return;
     const surface = visit.surface;
     if (!settings || (surface === "inbox" && !inbox.model)) return;
+    if (
+      visit.directory?.available &&
+      !roles.state.value &&
+      roles.state.status === "loading"
+    )
+      return;
     if (
       typeof surface === "object" &&
       (inbox.visible || draftVisible || directoryOpen)
@@ -3109,6 +3138,10 @@ export function ChannelsWorkspace({
       return;
     }
     if (visit.root && !visit.inbox) {
+      threadMain.current = {
+        channelId: visit.root.channelId,
+        reading: visit.reading,
+      };
       setThread({ post: visit.root, retained: visit.thread });
       setClosedRequest(position.request.requestId);
     }
@@ -3117,15 +3150,21 @@ export function ChannelsWorkspace({
     collections.close(false);
     restoringSection.current = true;
     try {
-      if (surface === "directory") showDirectory(null);
-      else if (surface === "drafts") showDrafts();
+      if (surface === "directory") {
+        if (visit.directory)
+          setDirectoryStart({
+            request: position.request.requestId,
+            place: visit.directory,
+          });
+        showDirectory(null);
+      } else if (surface === "drafts") showDrafts();
       else if (surface === "inbox") {
         if (
           visit.inbox &&
           inbox.resume(visit.root, visit.inbox.list, visit.thread)
         ) {
           inboxList.current = visit.inbox.list;
-          inboxMain.current = { channelId: channel.id, reading: visit.reading };
+          inboxMain.current = { channelId: chosen, reading: visit.reading };
         } else showInbox();
       } else if (surface === "saved" && savedButton.current)
         showCollection(
@@ -3134,6 +3173,7 @@ export function ChannelsWorkspace({
         );
       else if (
         typeof surface === "object" &&
+        channel &&
         infoAvailable &&
         infoButton.current &&
         (surface.stage !== "files" || allowChannelFiles)
@@ -4290,6 +4330,11 @@ export function ChannelsWorkspace({
       publishedReading?.interrupt();
       if (!activeThread) {
         const source = visitSource();
+        if (source?.channelId)
+          threadMain.current = {
+            channelId: source.channelId,
+            reading: source.reading,
+          };
         if (source)
           publishedReading
             ?.leave("thread", undefined, { ...source, focusId: post.id })
@@ -5569,7 +5614,8 @@ export function ChannelsWorkspace({
         )}
         <ConversationRoute hidden={!directoryOpen}>
           <TeamChannelDirectory
-            key={directoryScope}
+            key={`${directoryScope}:${directoryStart?.request ?? ""}`}
+            initial={directoryStart?.place}
             ref={directoryReturn}
             visible={directoryOpen}
             account={connection}

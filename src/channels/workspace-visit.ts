@@ -1,5 +1,7 @@
 import type { CollectionReadingPlace } from "./CollectionScroll.tsx";
 import { conversationShown } from "./conversation-close-selection.ts";
+import type { DirectoryVisit } from "./DirectoryPosition.tsx";
+import { readSavedThread } from "./read-saved-thread.ts";
 import type { ThreadInboxPlace, ThreadVisitPlace } from "./thread-inbox.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import type { TimelinePlace } from "./timeline-viewport.ts";
@@ -21,7 +23,8 @@ export type WorkspaceVisit = {
   teamId: string;
   thread?: ThreadVisitPlace;
   inbox?: { channelId: string; list: ThreadInboxPlace };
-  channelId: string;
+  channelId: string | null;
+  directory?: DirectoryVisit;
   reading: TimelinePlace | null;
   focusId?: string;
   rootId?: string;
@@ -41,6 +44,7 @@ export async function readVisit(
   if (!sidebar) return { kind: "failed" } as const;
   const threadChannel = visit.inbox?.channelId ?? channelId;
   for (const id of new Set([channelId, threadChannel])) {
+    if (!id) continue;
     const room = sidebar.data.channels.find((room) => room.id === id);
     if (!room) return { kind: "unavailable" } as const;
     if (room.kind !== "D" && room.kind !== "G") continue;
@@ -51,14 +55,29 @@ export async function readVisit(
     if (!conversationShown(room, visit.userId, settings))
       return { kind: "unavailable" } as const;
   }
-  const root = rootId
-    ? await connection.readSavedPost(threadChannel, rootId)
-    : null;
+  const root =
+    rootId && threadChannel
+      ? await connection.readSavedPost(threadChannel, rootId)
+      : null;
   signal.throwIfAborted();
   const anchors = reading?.anchors
     .filter((anchor) => anchor.published)
     .map((anchor) => anchor.id);
-  if (offlineScope && anchors?.length) {
+  if (offlineScope && rootId && threadChannel) {
+    if (!root) return { kind: "offline" } as const;
+    const { snapshot } = await readSavedThread(
+      connection,
+      { teamId, channelId: threadChannel, rootId, ...offlineScope },
+      visit.thread?.place,
+      undefined,
+      undefined,
+      signal,
+      "prepare",
+    );
+    signal.throwIfAborted();
+    if (snapshot.kind !== "ready") return { kind: "offline" } as const;
+  }
+  if (offlineScope && channelId && anchors?.length) {
     const { page } = await readCommittedTimeline(
       connection,
       { channelId, ...offlineScope },

@@ -8,7 +8,11 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { DirectoryPosition } from "./DirectoryPosition.tsx";
+import {
+  DirectoryPosition,
+  type DirectoryVisit,
+  useDirectoryStart,
+} from "./DirectoryPosition.tsx";
 import {
   DirectoryChannelRow,
   DirectorySearch,
@@ -30,6 +34,7 @@ export function JoinedChannelDirectory({
   language,
   choose,
   retry,
+  initial,
   scroll,
   visible,
   createAction,
@@ -39,6 +44,7 @@ export function JoinedChannelDirectory({
   language: EntryLanguage;
   choose: (channelId: string) => void;
   retry: () => void;
+  initial?: DirectoryVisit;
   scroll: RefObject<HTMLDivElement | null>;
   visible: boolean;
   createAction?: ReactNode;
@@ -47,7 +53,7 @@ export function JoinedChannelDirectory({
     workspace = workspaceCopy[language];
   const heading = useId();
   const emptyHeading = useRef<HTMLHeadingElement>(null);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initial?.filter ?? "");
   const channels = state.value?.data.channels;
   const rows = useMemo(() => {
     return (channels ?? [])
@@ -168,6 +174,7 @@ export function JoinedChannelDirectory({
       )}
     </section>
   );
+  useDirectoryStart(scroll, initial, visible, matches);
   return (
     <DirectoryPosition
       scroll={scroll}
