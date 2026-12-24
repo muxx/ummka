@@ -67,7 +67,12 @@ pub(crate) fn text_document(
     let ext = file_extension(extension, name);
     match ext.as_str() {
         "md" | "csv" => true,
-        "txt" | "text" | "log" => {
+        "patch" | "diff"
+            if matches!(mime.as_str(), "application/x-diff" | "application/x-patch") =>
+        {
+            true
+        }
+        "txt" | "text" | "log" | "patch" | "diff" => {
             mime.is_empty() || mime == "application/octet-stream" || mime.starts_with("text/")
         }
         "" if mime == "text/plain" => true,

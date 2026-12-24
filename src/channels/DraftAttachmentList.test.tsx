@@ -529,6 +529,7 @@ test("a missing selected PDF asks for a new selection without fetching a server 
 test.each([
   { name: "notes.md", mimeType: "text/markdown" },
   { name: "notes.txt", mimeType: "text/plain" },
+  { name: "invite.patch", mimeType: "text/plain" },
 ])(
   "a draft $name opens the same reader before and after upload",
   async ({ name, mimeType }) => {

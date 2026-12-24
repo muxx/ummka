@@ -1642,6 +1642,29 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
 });
 
+test("Channel Files opens a diff as highlighted literal text without a mode switch", async () => {
+  const text = "@@ -1 +1 @@\n-previous\n+next\n";
+  const file = { id: a, name: "update.diff", mimeType: "text/x-diff" };
+  render(
+    <RefreshingFileList
+      rows={[file]}
+      pending={vi.fn()}
+      connection={{
+        ...readerFixture(async () => true).connection,
+        readPostFiles: vi.fn(),
+        readMessageDocument: vi.fn().mockResolvedValue(text),
+      }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment update.diff/ }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: file.name });
+  await within(dialog).findByText("+next", { selector: ".syntax-string" });
+  expect(within(dialog).getByRole("region").textContent).toBe(text);
+  expect(dialog.querySelector(".media-modes")).toBeNull();
+});
+
 test("Channel Files keeps an open signed document with a source post absent from local history", async () => {
   const file = { id: a, name: "guide.md", mimeType: "text/markdown" };
   const read = vi.fn().mockResolvedValue({ file, postId: b });
