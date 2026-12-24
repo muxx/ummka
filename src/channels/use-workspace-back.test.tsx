@@ -1,7 +1,11 @@
 import { listen } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid, usesCommandKey } from "../build-platform.ts";
+import {
+  isAndroid,
+  targetPlatform,
+  usesCommandKey,
+} from "../build-platform.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 
 let press: () => void;
@@ -64,8 +68,8 @@ test("Escape respects composition and events already handled in a field", () => 
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
-test.skipIf(!usesCommandKey)(
-  "AppKit Back uses the current modal state and ignores late releases",
+test.skipIf(!usesCommandKey && targetPlatform !== "linux")(
+  "Native mouse Back uses the current modal state and ignores late releases",
   async () => {
     const stop = vi.fn();
     vi.mocked(listen).mockResolvedValue(stop);

@@ -63,7 +63,7 @@ export function shortcutKey(
   if (!/^Key[A-Z]$/.test(event.code)) return key;
   if (!event.altKey && !event.shiftKey) {
     if (scope === "composer" && (key === "b" || key === "i")) return key;
-    if (key === "k" || key === "/" || key === ",") return key;
+    if (key === "k" || key === "/" || key === "," || key === "[") return key;
     const target = event.target;
     if (
       editingKeys.has(key) &&
@@ -96,7 +96,7 @@ export function hasPreviewModifiers(event: KeyboardEvent) {
 
 // Punctuation can move to another physical key (e.g. comma on M).
 // Keep Latin letters on remapped layouts available for their own commands.
-export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
+export function punctuationKey(event: KeyboardEvent, key: "," | "/" | "[") {
   if (strippedPosition(event)) return false;
   if (event.key === key) return true;
   if (event.shiftKey) return false;
@@ -109,7 +109,7 @@ export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
   )
     return true;
   return (
-    event.code === (key === "," ? "Comma" : "Slash") &&
+    event.code === { ",": "Comma", "/": "Slash", "[": "BracketLeft" }[key] &&
     nonLatinLetter(event.key)
   );
 }

@@ -487,6 +487,7 @@ export function ChannelsFrame({
     conversationFocus,
     showingPanel,
     singleThread,
+    compact,
     returnInThread,
   });
   const unavailableThread = thread?.unavailable;
@@ -530,6 +531,7 @@ export function ChannelsFrame({
       conversationFocus,
       showingPanel,
       singleThread,
+      compact,
       returnInThread,
     };
     // The results heading owns focus when search replaces a collection or channel details.
@@ -622,7 +624,8 @@ export function ChannelsFrame({
     const action = focused?.dataset.resultAction;
     const back = focused?.classList.contains("global-back");
     if (
-      (back || (action && old.returnInThread !== returnInThread)) &&
+      ((back && old.compact !== compact) ||
+        (action && old.returnInThread !== returnInThread)) &&
       focused &&
       old.openThread === openThread &&
       !focused.isConnected &&
@@ -670,6 +673,7 @@ export function ChannelsFrame({
     retainOpener,
     inboxSplit,
     singleThread,
+    compact,
     returnInThread,
   ]);
 

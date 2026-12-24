@@ -28,10 +28,18 @@
   inline-size: 18px;
   block-size: 18px;
 }
-.channels-frame[data-mobile] .channels-bar .global-back::before {
+.channels-frame[data-mobile] .channels-bar {
+  --bar-touch-size: 44px;
+}
+@media (any-pointer: coarse) {
+  .channels-bar {
+    --bar-touch-size: 44px;
+  }
+}
+.channels-bar .global-back::before {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: calc((100% - var(--bar-touch-size, 100%)) / 2);
 }
 .global-back:is(:disabled, [aria-disabled]) {
   opacity: 0.4;

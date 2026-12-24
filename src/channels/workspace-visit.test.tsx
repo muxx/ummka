@@ -236,7 +236,7 @@ test.skipIf(!isAndroid && !isDesktop)(
     await room("Third channel");
     await waitFor(() => expect(command().visit?.channelId).toBe(design));
     const key = usesCommandKey
-      ? { metaKey: true, code: "BracketLeft" }
+      ? { metaKey: true, key: "х", code: "BracketLeft" }
       : { altKey: true, key: "ArrowLeft" };
     fireEvent.keyDown(window, { ...key, isComposing: true });
     fireEvent.keyDown(window, { ...key, repeat: true });
@@ -872,3 +872,49 @@ test("a search result owns Back before an earlier link", async () => {
   await waitFor(() => expect(document.activeElement === row).toBe(true));
   expect(command().previous?.link.href).toBe(href(root.id));
 });
+
+test("conversation Back stays focused across header changes", async () => {
+  const resize = resizeWorkspace(1180);
+  boot();
+  await openSyntheticDesign();
+  const arrow = () => screen.getByRole("button", { name: /^Back: .*Home/ });
+  (await screen.findByRole("button", { name: /^Back: .*Home/ })).focus();
+  for (const width of [400, 1180]) {
+    resize(width);
+    await waitFor(() => expect(document.activeElement === arrow()).toBe(true));
+  }
+});
+
+test.skipIf(!usesCommandKey).each(["button", "composer"])(
+  "Command+[ uses the character or a non-Latin position in the %s",
+  async (control) => {
+    resizeWorkspace(1180);
+    boot();
+    await openSyntheticDesign();
+    await waitFor(() => expect(command().visit?.channelId).toBe(home));
+    await room("Third channel");
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    for (const [key, code, channel] of [
+      ["[", "Minus", "Design"],
+      ["х", "BracketLeft", "Home"],
+    ]) {
+      const field = await screen.findByRole("textbox", { name: /^Message #/ });
+      const target =
+        control === "composer"
+          ? field
+          : await screen.findByRole("button", { name: /^Back:/ });
+      target.focus();
+      expect(
+        fireEvent.keyDown(target, {
+          metaKey: true,
+          key: "x",
+          code: "BracketLeft",
+        }),
+      ).toBe(true);
+      expect(fireEvent.keyDown(target, { metaKey: true, key, code })).toBe(
+        false,
+      );
+      await screen.findByRole("textbox", { name: `Message #${channel}…` });
+    }
+  },
+);

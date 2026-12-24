@@ -9,6 +9,7 @@ import {
 } from "../build-platform.ts";
 import { openDialog } from "../controls/open-dialog.ts";
 import { useInstallingUpdate } from "../updates/AppUpdates.tsx";
+import { punctuationKey } from "./shortcut-key.ts";
 
 export function useWorkspaceBack(
   modal: boolean | { opener: HTMLElement; close: () => void },
@@ -46,9 +47,10 @@ export function useWorkspaceBack(
   const navigate = useEffectEvent(() => {
     if (!installing && !modal && !openDialog()) globalBack?.();
   });
-  const macBack = globalBack !== null && usesCommandKey;
+  const nativeMouse =
+    globalBack !== null && (usesCommandKey || targetPlatform === "linux");
   useEffect(() => {
-    if (!macBack) return;
+    if (!nativeMouse) return;
     let live = true;
     const stop = listen(
       "desktop-mouse-back",
@@ -61,7 +63,7 @@ export function useWorkspaceBack(
       live = false;
       void stop.then((unlisten) => unlisten?.());
     };
-  }, [macBack]);
+  }, [nativeMouse]);
   useEffect(() => {
     if (!active) return;
     let listening = true;
@@ -80,7 +82,7 @@ export function useWorkspaceBack(
       if (isAndroid || event.ctrlKey || event.shiftKey) return;
       const matches =
         usesCommandKey || targetPlatform === "ios"
-          ? event.metaKey && !event.altKey && event.code === "BracketLeft"
+          ? event.metaKey && !event.altKey && punctuationKey(event, "[")
           : event.altKey && !event.metaKey && event.key === "ArrowLeft";
       if (!matches) return;
       event.preventDefault();

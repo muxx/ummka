@@ -264,7 +264,11 @@ test.each(["published", "system"] as const)(
     await act(async () => {
       fireEvent.click(back);
       if (usesMacOSOverlay)
-        fireEvent.keyDown(window, { metaKey: true, code: "BracketLeft" });
+        fireEvent.keyDown(window, {
+          metaKey: true,
+          key: "[",
+          code: "BracketLeft",
+        });
       else if (process.env.TAURI_ENV_PLATFORM === "android") nativeBack?.();
       else fireEvent.keyDown(window, { altKey: true, key: "ArrowLeft" });
     });
