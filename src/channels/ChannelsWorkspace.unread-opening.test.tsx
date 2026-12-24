@@ -21,9 +21,10 @@ import {
 
 async function openSavedThread(
   entry: "inbox" | "channel",
-  history: "earlier" | "pending" | "old end" | "covered" | "covered pending",
+  history: "earlier" | "pending" | "old end" | "covered",
   options: {
     ownLast?: boolean;
+    twoUnread?: boolean;
     rootGate?: Promise<void>;
     older?: Promise<void>;
   } = {},
@@ -59,14 +60,14 @@ async function openSavedThread(
     message: "New reply",
   };
   if (options.ownLast) last.userId = userId;
-  const coveredPending = history === "covered pending";
+
   const mark = {
     ...inboxItem(parent),
     replyCount: 9,
-    unreadReplies: coveredPending ? 2 : 1,
+    unreadReplies: options.twoUnread ? 2 : 1,
     lastViewedAt: earlier
       ? 190
-      : options.ownLast || coveredPending
+      : options.ownLast || options.twoUnread
         ? saved[6].createAt
         : last.createAt,
     lastReplyAt: next.createAt,
@@ -80,13 +81,25 @@ async function openSavedThread(
     following: true,
   });
   const pending = deferred<void>();
+  const olderReply = {
+    ...saved[0],
+    id: "p".repeat(26),
+    message: "Earlier reply",
+    createAt: 199,
+    updateAt: 199,
+  };
+  let receivedOlder = false;
   let received = history === "covered";
   account.readThreadWindow.mockImplementation(async () => ({
     kind: "ready",
     root: parent,
-    replies: received ? [...saved, next] : saved,
+    replies: [
+      ...(receivedOlder ? [olderReply] : []),
+      ...saved,
+      ...(received ? [next] : []),
+    ],
     up:
-      earlier && !received
+      (earlier || options.rootGate) && !receivedOlder && !received
         ? { kind: "remote", cursor: saved[0] }
         : { kind: "end" },
     down:
@@ -105,7 +118,13 @@ async function openSavedThread(
           bound === undefined ||
           (direction === "up" ? row.createAt < bound : row.createAt > bound),
       );
-      if (direction === "up") rows.reverse();
+      if (direction === "up") {
+        rows.reverse();
+        if (options.rootGate && !earlier) {
+          rows.push(olderReply);
+          receivedOlder = true;
+        }
+      }
       return {
         kind: "page",
         root: {
@@ -159,45 +178,56 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
-test("a visible older edge cannot start a forward read before root confirmation", async () => {
-  const root = deferred<void>();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(private callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        if (target.getAttribute("data-thread-edge") !== "up") return;
-        this.callback(
-          [{ target, isIntersecting: true } as IntersectionObserverEntry],
-          this as unknown as IntersectionObserver,
+test.each(["earlier", "old end"] as const)(
+  "visible edges wait for cursor selection but not for each other (%s)",
+  async (history) => {
+    const root = deferred<void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          if (target.getAttribute("data-thread-edge") !== "up") return;
+          this.callback(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      const { account, mark, pending, pane, next } = await openSavedThread(
+        "inbox",
+        history,
+        { rootGate: root.promise },
+      );
+      expect(account.readPostAnchor).toHaveBeenCalled();
+      const forward = () =>
+        account.readThreadPage.mock.calls
+          .map(([q]) => q)
+          .filter((q) => q.direction === "down");
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      await act(async () => root.resolve());
+      if (history === "earlier") {
+        await waitFor(() =>
+          expect(forward()).toMatchObject([
+            { fromCreateAt: mark.lastViewedAt },
+          ]),
         );
+      } else {
+        await pane.findByText("Earlier reply");
+        expect(forward()).toMatchObject([{ cursor: { createAt: 206 } }]);
+        expect(pane.queryByText(next.message)).toBeNull();
       }
-      disconnect() {}
-    },
-  );
-  try {
-    const { account, mark, pending, pane, next } = await openSavedThread(
-      "inbox",
-      "earlier",
-      { rootGate: root.promise },
-    );
-    expect(account.readPostAnchor).toHaveBeenCalled();
-    const forward = () =>
-      account.readThreadPage.mock.calls
-        .map(([q]) => q)
-        .filter((q) => q.direction === "down");
-    expect(forward()).toEqual([]);
-    await act(async () => root.resolve());
-    await waitFor(() =>
-      expect(forward()).toMatchObject([{ fromCreateAt: mark.lastViewedAt }]),
-    );
-    expect(pane.queryByText(/Later replies/)).toBeNull();
-    await act(async () => pending.resolve());
-    await pane.findByText(next.message);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+      expect(pane.queryByText(/Later replies/)).toBeNull();
+      await act(async () => pending.resolve());
+      await pane.findByText(next.message);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test.each([
   { entry: "inbox", history: "old end", ownLast: true },
@@ -270,14 +300,15 @@ test.each([
 test.each([
   { entry: "inbox", history: "covered" },
   { entry: "channel", history: "covered" },
-  { entry: "inbox", history: "covered pending" },
-  { entry: "channel", history: "covered pending" },
+  { entry: "inbox", history: "pending" },
+  { entry: "channel", history: "pending" },
 ] as const)(
   "keeps the saved unread divider while checking the tail %j",
   async ({ entry, history }) => {
     const { account, pane, pending, next } = await openSavedThread(
       entry,
       history,
+      { twoUnread: history === "pending" },
     );
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
     expect(pane.getByText("Saved reply 8")).toBeTruthy();
@@ -286,6 +317,31 @@ test.each([
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     await act(async () => pending.resolve());
     await pane.findByText(next.message);
+    expect(pane.getByRole("separator", { name: "Unread replies" })).toBe(
+      marker,
+    );
+  },
+);
+
+test.each(["inbox", "channel"] as const)(
+  "a long reply discovered during saved end verification keeps the first unread visible from %s",
+  async (entry) => {
+    const { account, pane, pending, next } = await openSavedThread(
+      entry,
+      "old end",
+      { twoUnread: true },
+    );
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    const feed = pane.getByLabelText("Replies");
+    const marker = pane.getByRole("separator", { name: "Unread replies" });
+    Object.defineProperty(feed, "scrollHeight", {
+      get: () => (feed.textContent?.includes(next.message) ? 1000 : 0),
+    });
+    const top = feed.scrollTop;
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    await pane.findByText(next.message);
+    expect(feed.scrollTop).toBe(top);
     expect(pane.getByRole("separator", { name: "Unread replies" })).toBe(
       marker,
     );

@@ -1402,7 +1402,9 @@ function ThreadContent({
   const confirmedRoot = inboxWindow?.confirmedRoot;
   const hasAvailableRoot = !inboxWindow || Boolean(confirmedRoot);
   const mayOpen = !waitingForMark && hasAvailableRoot;
-  useEffect(() => {
+  // Claim the opening cursors before either edge's passive effect runs.
+  // The actual reads are asynchronous and can finish in either order.
+  useLayoutEffect(() => {
     let active = true;
     if (online && mayOpen) {
       if (confirmedRoot) reader.confirmRoot(confirmedRoot);
@@ -1792,10 +1794,7 @@ function ThreadContent({
           resolve,
         )
       : null;
-  // The opening owns both remote cursors until the root and read mark
-  // are confirmed. A visible older edge must not advance a saved tail.
-  const canPageRemote =
-    online && mayOpen && (reader.hasReadPage() || refreshed === reader);
+  const canPageRemote = online && mayOpen;
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
@@ -2958,9 +2957,18 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             targetPlatform === "darwin" ? this.followOnReturn : undefined,
           )
         : undefined;
-    const reading = append ? { ...place, atEnd: append === "end" } : place;
-    // A page can include an already committed tail before its live event.
     const arrival = this.props.state.newReply;
+    // A saved end can be stale. Keep the unread reply already on screen
+    // through this verification, then follow subsequent live arrivals as usual.
+    const keepUnread =
+      this.placedUnread &&
+      this.positionOpeningReply &&
+      arrival?.source === "reopened" &&
+      arrival.id !== previous.state.newReply?.id;
+    const reading =
+      keepUnread || append
+        ? { ...place, atEnd: !keepUnread && append === "end" }
+        : place;
     // Losing DOM focus is not a reading decision. A reader composing
     // at the verified end still follows incoming replies.
     const composing =
@@ -2968,6 +2976,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       pane.closest(".thread-window")?.contains(focused);
     const keepLink = !!this.openingLink && !composing;
     const followsReply =
+      !keepUnread &&
       !keepLink &&
       (append === "end" ||
         Boolean(
