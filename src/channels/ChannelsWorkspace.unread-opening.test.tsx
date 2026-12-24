@@ -21,7 +21,7 @@ import {
 
 async function openSavedThread(
   entry: "inbox" | "channel",
-  history: "earlier" | "pending" | "old end" | "covered",
+  history: "earlier" | "pending" | "old end" | "covered" | "covered pending",
   options: { ownLast?: boolean; rootGate?: Promise<void> } = {},
 ) {
   const account = mount(true, true);
@@ -55,13 +55,14 @@ async function openSavedThread(
     message: "New reply",
   };
   if (options.ownLast) last.userId = userId;
+  const coveredPending = history === "covered pending";
   const mark = {
     ...inboxItem(parent),
     replyCount: 9,
-    unreadReplies: 1,
+    unreadReplies: coveredPending ? 2 : 1,
     lastViewedAt: earlier
       ? 190
-      : options.ownLast
+      : options.ownLast || coveredPending
         ? saved[6].createAt
         : last.createAt,
     lastReplyAt: next.createAt,
@@ -242,18 +243,25 @@ test.each([
   },
 );
 
-test.each(["inbox", "channel"] as const)(
-  "keeps the saved unread divider while checking a complete thread from %s",
-  async (entry) => {
+test.each([
+  { entry: "inbox", history: "covered" },
+  { entry: "channel", history: "covered" },
+  { entry: "inbox", history: "covered pending" },
+  { entry: "channel", history: "covered pending" },
+] as const)(
+  "keeps the saved unread divider while checking the tail %j",
+  async ({ entry, history }) => {
     const { account, pane, pending, next } = await openSavedThread(
       entry,
-      "covered",
+      history,
     );
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
-    expect(pane.getByText(next.message)).toBeTruthy();
+    expect(pane.getByText("Saved reply 8")).toBeTruthy();
+    expect(Boolean(pane.queryByText(next.message))).toBe(history === "covered");
     const marker = pane.getByRole("separator", { name: "Unread replies" });
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     await act(async () => pending.resolve());
+    await pane.findByText(next.message);
     expect(pane.getByRole("separator", { name: "Unread replies" })).toBe(
       marker,
     );

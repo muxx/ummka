@@ -2185,7 +2185,7 @@ export function openThreadReplyWindow(
         opensAtEnd &&
         boundary &&
         retained &&
-        state.down.status === "end" &&
+        (state.down.status === "end" || localEdges.down?.pendingTail) &&
         getUnreadPosition(boundary)?.kind === "found"
       ) {
         unread = { ...boundary };
