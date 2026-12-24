@@ -283,6 +283,16 @@ type RestoredThread = {
 
 type ReadBoundary = { lastViewedAt: number; userId: string };
 
+export function firstUnreadReply(
+  replies: readonly LocalPost[],
+  boundary: ReadBoundary,
+) {
+  return replies.find(
+    (row) =>
+      row.createAt > boundary.lastViewedAt && row.userId !== boundary.userId,
+  );
+}
+
 function boundaryEdges(time: number) {
   return {
     up: { status: time > 0 ? "ready" : "end" },
@@ -1738,10 +1748,13 @@ export function openThreadReplyWindow(
         state.replies[0].createAt > boundary.lastViewedAt)
     )
       return { kind: "pending" as const };
-    const first = state.replies.find(
-      (row) =>
-        row.createAt > boundary.lastViewedAt && row.userId !== boundary.userId,
-    );
+    const first = firstUnreadReply(state.replies, boundary);
+    // A covered mark with only the reader's own replies after it has
+    // the same preview as a mark at the very end of the saved window.
+    const pending =
+      !first && parked && !readReplies
+        ? { kind: "pending" as const, beyondSaved: true }
+        : { kind: "pending" as const };
     // Restored replies can be visible beyond the contiguous signed page.
     if (
       (hasRestoredBodies || openingAtUnread) &&
@@ -1749,11 +1762,9 @@ export function openThreadReplyWindow(
       (!readForwardPage ||
         (first && cursors.down && compareReplies(first, cursors.down) > 0))
     )
-      return { kind: "pending" as const };
+      return pending;
     if (first) return { kind: "found" as const, postId: first.id };
-    return state.down.status === "end"
-      ? { kind: "none" as const }
-      : { kind: "pending" as const };
+    return state.down.status === "end" ? { kind: "none" as const } : pending;
   }
   return {
     channelId,
@@ -2172,6 +2183,21 @@ export function openThreadReplyWindow(
         state.up.status !== "end" &&
         (!state.replies.length ||
           state.replies[0].createAt > boundary.lastViewedAt);
+      // A membership check can supply the boundary after SQLite selected
+      // the latest window. Keep a covered divider through the usual tail
+      // verification, just as when the mark was available before selection.
+      if (
+        !opened &&
+        !readReplies &&
+        opensAtEnd &&
+        boundary &&
+        retained &&
+        (state.down.status === "end" || localEdges.down?.pendingTail) &&
+        getUnreadPosition(boundary)?.kind === "found"
+      ) {
+        unread = { ...boundary };
+        opensAtEnd = false;
+      }
       const startAtUnread =
         !opened &&
         !readReplies &&

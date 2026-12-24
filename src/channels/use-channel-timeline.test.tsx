@@ -6,10 +6,11 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "../mattermost/local-history.ts";
-import type {
-  ChannelHistoryAccess,
-  TimelineAccount,
-  TimelineRequest,
+import {
+  type ChannelHistoryAccess,
+  createTimelineReader,
+  type TimelineAccount,
+  type TimelineRequest,
 } from "./timeline-reader.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 
@@ -2740,6 +2741,67 @@ test.each([false, true])(
       newPeer ? [first, ...saved.posts] : saved.posts,
     );
     expect(view.result.current.initialUnreadId).toBe(newPeer ? first.id : null);
+  },
+);
+
+test.each([true, false])(
+  "a short channel publishes the unread row and its marker together without losing the end (cached: %s)",
+  async (cached) => {
+    const native = account();
+    const first = { ...newer, createAt: 101 };
+    const recent = end(root, old);
+    const complete = end(first, root, old);
+    const refresh = deferred<{ kind: "applied" }>();
+    let committed = cached;
+    native.readChannelWindow.mockImplementation(async (q) => {
+      if (q.kind === "unread") return committed ? complete : null;
+      if (q.kind === "latest") return recent;
+      throw Error("Unexpected channel read");
+    });
+    native.refreshChannelHistory.mockImplementation(async () => {
+      const result = await refresh.promise;
+      committed = true;
+      return result;
+    });
+    const reader = createTimelineReader(
+      native,
+      teamId,
+      channelId,
+      true,
+      undefined,
+      undefined,
+      { userId: "me", lastViewedAt: 100 },
+    );
+    const frames: [edge: string, last: string, unread: string | null][] = [];
+    const unsubscribe = reader.subscribe(() => {
+      const { page } = reader.getSnapshot();
+      if (page || frames.length)
+        frames.push([
+          page?.newer.kind ?? "missing",
+          page?.posts[0]?.id ?? "",
+          reader.initialUnreadId,
+        ]);
+    });
+    try {
+      reader.setVisible(true);
+      reader.setOnline(true);
+      await waitFor(() =>
+        expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+      );
+      const ready = ["end", first.id, first.id];
+      expect(frames[0]).toEqual(cached ? ready : ["end", root.id, null]);
+      refresh.resolve({ kind: "applied" });
+      await waitFor(() => expect(reader.getSnapshot().status).toBe("ready"));
+      expect(frames.at(-1)).toEqual(ready);
+      let arrived = cached;
+      for (const frame of frames) {
+        if (frame[1] === first.id) arrived = true;
+        expect(frame).toEqual(arrived ? ready : ["end", root.id, null]);
+      }
+    } finally {
+      unsubscribe();
+      reader.stop();
+    }
   },
 );
 
