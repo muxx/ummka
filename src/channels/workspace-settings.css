@@ -400,8 +400,11 @@
 .workspace-settings__panel .settings-shortcuts > .settings-group {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  gap: 8px normal;
+  gap: 4px normal;
   padding-inline: 8px;
+}
+.settings-shortcuts > .settings-group + .settings-group {
+  padding-top: 16px;
 }
 .settings-shortcuts .settings-group > * {
   grid-column: 1 / -1;
