@@ -931,7 +931,11 @@ export function ChannelsWorkspace({
     if (positionRequest) {
       setDirectoryOpen(false);
       setPage("conversation");
-      if (channelRequest) setThread(null);
+      if (channelRequest) {
+        const post = position?.visit?.root;
+        setThread(post ? { post } : null);
+        if (post) setClosedRequest(channelRequest.requestId);
+      }
     }
   }
   const storedSnapshot =
@@ -1374,7 +1378,9 @@ export function ChannelsWorkspace({
     settings?.collapsedThreads ?? null,
     online,
     sessionIssue,
-    (!readingInbox ? position?.request : undefined) ?? restoration?.request,
+    position?.visit?.restore ??
+      (!readingInbox ? position?.request : undefined) ??
+      restoration?.request,
     chosen ? channelHistoryAccess.get(chosen) : undefined,
     previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
     channelActive && !directoryDenied,
@@ -1758,6 +1764,7 @@ export function ChannelsWorkspace({
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
+    let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
       channelLink?.stop("paused");
@@ -1775,12 +1782,15 @@ export function ChannelsWorkspace({
       if (!returning && (position || search.panel)) search.dismiss();
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
+      if (!returning && switchingChannel)
+        recordVisit = publishedReading?.leave()?.shown;
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
+      onAccepted: () => recordVisit?.(),
       leaveSource: returning ? undefined : leaveSource,
     });
   }
@@ -2969,6 +2979,48 @@ export function ChannelsWorkspace({
     },
   });
 
+  const visitSource = useCommittedCallback(() => {
+    if (
+      !chosen ||
+      historyDenied ||
+      directoryOpen ||
+      draftVisible ||
+      inbox.visible ||
+      (collections.view && !position)
+    )
+      return;
+    const pane = timeline.viewport.current;
+    const focusId = focusRequest?.post.id;
+    return {
+      teamId: team.id,
+      channelId: chosen,
+      focusId,
+      reading: pane ? measureTimeline(pane, timeline.latest && !focusId) : null,
+      rootId: activeThread?.rootId || activeThread?.id,
+    };
+  });
+  useLayoutEffect(
+    () => publishedReading?.registerSource(visitSource),
+    [publishedReading, visitSource],
+  );
+  const focusedVisit = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const visit = position?.visit;
+    if (
+      !visit ||
+      !timeline.page ||
+      focusedVisit.current === position.request.requestId
+    )
+      return;
+    const post =
+      visit.focusId &&
+      host.current?.querySelector<HTMLElement>(
+        `[data-post-id="${CSS.escape(visit.focusId)}"]`,
+      );
+    if (post) post.focus({ preventScroll: true });
+    else if (!visit.root) focusConversation();
+    focusedVisit.current = position.request.requestId;
+  });
   const readingBackVisible =
     page === "conversation" &&
     !directoryOpen &&
@@ -5432,12 +5484,17 @@ export function ChannelsWorkspace({
               sessionIssue={sessionIssue}
               page={timeline.page}
               restoredPosition={
-                restoration?.place && timeline.page
+                position?.visit?.reading && timeline.page
                   ? {
-                      requestId: restoration.request.requestId,
-                      place: restoration.place,
+                      requestId: position.request.requestId,
+                      place: position.visit.reading,
                     }
-                  : undefined
+                  : restoration?.place && timeline.page
+                    ? {
+                        requestId: restoration.request.requestId,
+                        place: restoration.place,
+                      }
+                    : undefined
               }
               inaccessibleBefore={timeline.firstInaccessiblePostTime}
               waitingMessage={

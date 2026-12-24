@@ -21,6 +21,7 @@ import type {
   RowOrigin,
 } from "./use-workspace-collections.ts";
 import { workspaceFailure } from "./workspace-data.ts";
+import type { WorkspaceVisit } from "./workspace-visit.ts";
 
 export type PublishedReadingOrigin = {
   teamId: string;
@@ -414,11 +415,38 @@ export function savedReadingSource(origin: PublishedReadingOrigin) {
 }
 
 export function createPublishedReadingHistory(account: Account) {
-  const history = createReadingHistory<PublishedReadingOrigin>();
+  const history = createReadingHistory<
+    PublishedReadingOrigin | WorkspaceVisit
+  >();
+  let source: (() => WorkspaceVisit | undefined) | undefined;
+  function getSnapshot() {
+    const place = history.getSnapshot();
+    return place && "link" in place ? place : undefined;
+  }
   return {
     subscribe: history.subscribe,
-    getSnapshot: history.getSnapshot,
-    savedSource: () => history.first(savedReadingSource),
+    getSnapshot,
+    currentPlace: history.getSnapshot,
+    registerSource(read: () => WorkspaceVisit | undefined) {
+      source = read;
+      return () => {
+        if (source === read) source = undefined;
+      };
+    },
+    leave() {
+      const visit = source?.();
+      if (visit) return history.capture(visit);
+    },
+    beginVisit(caller: AbortSignal) {
+      const step = history.beginReturn(caller);
+      if (step && !("link" in step.origin))
+        return { ...step, origin: step.origin };
+    },
+    savedSource: () =>
+      history.first(
+        (place) => ("link" in place ? savedReadingSource(place) : undefined),
+        (place) => "link" in place,
+      ),
     capture(
       origin: PublishedReadingOrigin,
       owner: Pick<PublishedReadingProposal, "serverUrl" | "userId">,
@@ -431,14 +459,14 @@ export function createPublishedReadingHistory(account: Account) {
     },
     interrupt: history.interrupt,
     clear: history.clear,
-    hasPrevious: history.hasPrevious,
+    hasPrevious: () => Boolean(getSnapshot()),
     close: history.close,
     async prepareReturn(
       caller: AbortSignal,
       mounted?: { root: LocalPost; post?: LocalPost },
     ) {
       const step = history.beginReturn(caller);
-      if (!step) return { kind: "empty" } as const;
+      if (!step || !("link" in step.origin)) return { kind: "empty" } as const;
       const { origin, signal, current, commit } = step;
       const unavailable = () =>
         commit()
