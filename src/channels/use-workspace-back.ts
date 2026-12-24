@@ -1,4 +1,5 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent } from "react";
 import {
   isAndroid,
@@ -45,6 +46,22 @@ export function useWorkspaceBack(
   const navigate = useEffectEvent(() => {
     if (!installing && !modal && !openDialog()) globalBack?.();
   });
+  const macBack = globalBack !== null && usesCommandKey;
+  useEffect(() => {
+    if (!macBack) return;
+    let live = true;
+    const stop = listen(
+      "desktop-mouse-back",
+      () => {
+        if (live) navigate();
+      },
+      { target: { kind: "Webview", label: "main" } },
+    ).catch(() => undefined);
+    return () => {
+      live = false;
+      void stop.then((unlisten) => unlisten?.());
+    };
+  }, [macBack]);
   useEffect(() => {
     if (!active) return;
     let listening = true;

@@ -970,6 +970,15 @@ test("opens scoped files from channel info and returns from the message to the s
     name: "Back to channel files",
   });
   expect(back.classList.contains("global-back")).toBe(true);
+  if (!isAndroid) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Channel menu,/ }),
+    );
+    await screen.findByRole("menu", { name: "Channel menu" });
+    expect(back.getAttribute("aria-label")).toBe("Back");
+    fireEvent.click(back);
+    expect(back.getAttribute("aria-label")).toBe("Back to channel files");
+  }
   expect(document.querySelector(".collection-result-steps")).toBeNull();
   expect(
     screen.queryByRole("complementary", { name: "Channel files" }),

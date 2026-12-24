@@ -620,16 +620,19 @@ export function ChannelsFrame({
     if (!scene) return;
     const focused = lastFocus.current;
     const action = focused?.dataset.resultAction;
+    const back = focused?.classList.contains("global-back");
     if (
-      action &&
-      old.returnInThread !== returnInThread &&
+      (back || (action && old.returnInThread !== returnInThread)) &&
+      focused &&
       old.openThread === openThread &&
       !focused.isConnected &&
       document.activeElement === document.body
     ) {
       scene
         .querySelector<HTMLButtonElement>(
-          `button[data-result-action="${action}"]`,
+          back
+            ? "button.global-back"
+            : `button[data-result-action="${action}"]`,
         )
         ?.focus({ preventScroll: true });
     } else if (

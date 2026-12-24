@@ -3212,6 +3212,7 @@ export function ChannelsWorkspace({
   const readingBackVisible =
     page === "conversation" &&
     !directoryOpen &&
+    !canReturnToResults &&
     Boolean(readingReturn?.previous);
   const manageableChannel =
     channel &&
@@ -4290,9 +4291,11 @@ export function ChannelsWorkspace({
       source={reading ? readingLabel : undefined}
       link={reading && Boolean(readingReturn?.previous)}
       label={
-        reading
-          ? undefined
-          : (filesBack?.label ?? (draftAddress ? draftsText.back : undefined))
+        globalAction === filesBack?.run
+          ? filesBack.label
+          : globalAction === returnToDrafts
+            ? draftsText.back
+            : undefined
       }
       notice={reading ? readingReturn?.notice : undefined}
       blocked={overlayOpen || (reading && (readingBlocked || !settings))}

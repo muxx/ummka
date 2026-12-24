@@ -32,6 +32,7 @@ import {
   other,
   reply as response,
   root,
+  search,
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
@@ -840,4 +841,34 @@ test("the directory visit restores the Available tab and filter after the rows a
   await back();
   await screen.findByRole("tab", { ...available, selected: true });
   await waitFor(async () => expect((await list())?.scrollTop).toBe(135));
+});
+
+test("linked thread Back keeps focus between narrow and wide headers", async () => {
+  const resize = resizeWorkspace(1180);
+  publishedConversation(`[Open reply](${href(response.id)})`);
+  await openDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitForPublishedReceipt(response.id);
+  const arrow = () => screen.getByRole("button", { name: /^Back to link/ });
+  arrow().focus();
+  for (const width of [400, 1180]) {
+    resize(width);
+    await waitFor(() => expect(document.activeElement === arrow()).toBe(true));
+  }
+});
+
+test("a search result owns Back before an earlier link", async () => {
+  resizeWorkspace(1180);
+  publishedConversation(`[Open post](${href(root.id)})`);
+  await openDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open post" }));
+  await waitForPublishedReceipt(root.id);
+  const results = await search();
+  const hit = { name: "Search reply snippet" };
+  fireEvent.click(await results.findByRole("button", hit));
+  await screen.findByRole("button", { name: /^Back to results/ });
+  await clickButton(/^Back$/);
+  const row = await screen.findByRole("button", hit);
+  await waitFor(() => expect(document.activeElement === row).toBe(true));
+  expect(command().previous?.link.href).toBe(href(root.id));
 });
