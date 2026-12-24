@@ -1742,6 +1742,12 @@ export function openThreadReplyWindow(
       (row) =>
         row.createAt > boundary.lastViewedAt && row.userId !== boundary.userId,
     );
+    // A covered mark with only the reader's own replies after it has
+    // the same preview as a mark at the very end of the saved window.
+    const pending =
+      !first && parked && !readReplies
+        ? { kind: "pending" as const, beyondSaved: true }
+        : { kind: "pending" as const };
     // Restored replies can be visible beyond the contiguous signed page.
     if (
       (hasRestoredBodies || openingAtUnread) &&
@@ -1749,11 +1755,9 @@ export function openThreadReplyWindow(
       (!readForwardPage ||
         (first && cursors.down && compareReplies(first, cursors.down) > 0))
     )
-      return { kind: "pending" as const };
+      return pending;
     if (first) return { kind: "found" as const, postId: first.id };
-    return state.down.status === "end"
-      ? { kind: "none" as const }
-      : { kind: "pending" as const };
+    return state.down.status === "end" ? { kind: "none" as const } : pending;
   }
   return {
     channelId,

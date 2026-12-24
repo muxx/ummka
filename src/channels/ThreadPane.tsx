@@ -1575,13 +1575,13 @@ function ThreadContent({
   const waitingForEarlierUnread = position?.kind === "pending";
   // The target may be beyond the last saved reply even when the cached
   // window reports an end and its forward check runs in the background.
-  const savedEnd = state.replies.at(-1);
   const unreadBeyondSaved =
     openingBoundary !== undefined &&
     reader.hasStoredWindow &&
     !reader.hasReadPage() &&
-    savedEnd !== undefined &&
-    savedEnd.createAt <= openingBoundary;
+    state.replies.length > 0 &&
+    (position?.kind === "none" ||
+      (position?.kind === "pending" && position.beyondSaved === true));
   const openingPreview =
     waitingForEarlierUnread &&
     !post.rootId &&
@@ -1785,6 +1785,10 @@ function ThreadContent({
           resolve,
         )
       : null;
+  // The opening owns both remote cursors until the root and read mark
+  // are confirmed. A visible older edge must not advance a saved tail.
+  const canPageRemote =
+    online && mayOpen && (reader.hasReadPage() || refreshed === reader);
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
@@ -1801,6 +1805,7 @@ function ThreadContent({
       hold={openingPreview !== undefined}
       edge={state.up}
       online={online && !waitingForMark}
+      canPageRemote={canPageRemote}
       locale={locale}
     />
   );
@@ -1816,6 +1821,7 @@ function ThreadContent({
         direction="down"
         edge={state.down}
         online={online && !waitingForMark}
+        canPageRemote={canPageRemote}
         locale={locale}
         gap={outgoing.afterGap.length > 0}
       />,
@@ -1908,6 +1914,7 @@ function ThreadContent({
               (reader.hasStoredWindow || reader.hasReadPage()))
           }
           newOpeningUnread={newOpeningUnread}
+          canPageRemote={canPageRemote}
           waitingForMark={checkingOpeningMark}
           openingAtUnread={openingBoundary !== undefined}
           liveUnread={liveUnread}
@@ -2225,6 +2232,7 @@ function ThreadEdge({
   direction,
   edge,
   online,
+  canPageRemote,
   locale,
   gap = false,
   hold = false,
@@ -2234,6 +2242,7 @@ function ThreadEdge({
   direction: Direction;
   edge: WindowState[Direction];
   online: boolean;
+  canPageRemote: boolean;
   locale: EntryLanguage;
   gap?: boolean;
 }) {
@@ -2253,25 +2262,21 @@ function ThreadEdge({
   }, [reader, direction]);
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
-  // open() owns the first forward request. Its unread boundary can still
-  // replace the cached cursor while the root is being confirmed.
-  const readPage = reader.hasReadPage();
   useEffect(() => {
-    if (online && readPage && pendingTail !== undefined)
-      void reader.more("down");
-  }, [online, readPage, pendingTail, reader]);
+    if (canPageRemote && pendingTail !== undefined) void reader.more("down");
+  }, [canPageRemote, pendingTail, reader]);
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
     local &&
-    (!online || readPage) &&
+    (!online || reader.hasReadPage()) &&
     reader.getSnapshot()[direction === "up" ? "down" : "up"].status === "end";
   useEffect(() => {
     const target = marker.current;
     if (
       hold ||
       pendingTail !== undefined ||
-      (!online && !local) ||
+      (!canPageRemote && !local) ||
       edge.status !== "ready" ||
       !target
     )
@@ -2304,7 +2309,7 @@ function ThreadEdge({
       observer.disconnect();
     };
   }, [
-    online,
+    canPageRemote,
     local,
     capacity,
     edge.status,
@@ -2360,7 +2365,9 @@ function ThreadEdge({
       action={
         failed ||
         (gap && local) ||
-        ((gap || (manual && !local)) && online && edge.status === "ready")
+        ((gap || (manual && !local)) &&
+          canPageRemote &&
+          edge.status === "ready")
           ? {
               label: text.more,
               busy: edge.status === "loading",
@@ -2397,6 +2404,7 @@ type FeedProps = {
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
   newOpeningUnread: boolean;
+  canPageRemote: boolean;
   waitingForMark: boolean;
   openingAtUnread: boolean;
   liveUnread?: LiveUnread;
@@ -3388,7 +3396,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
                   pane,
                   this.props.reader,
                   movement < 0 ? "up" : "down",
-                  this.props.online && !this.props.waitingForMark,
+                  this.props.canPageRemote && !this.props.waitingForMark,
                 );
             }
             if (this.lastViewport?.top !== pane.scrollTop) {

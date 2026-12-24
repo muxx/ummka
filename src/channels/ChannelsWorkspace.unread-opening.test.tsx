@@ -11,6 +11,7 @@ import {
   inboxItem,
   localRoot,
   reply,
+  userId,
 } from "./workspace-thread.test-utils.ts";
 import {
   deferred,
@@ -21,10 +22,19 @@ import {
 async function openSavedThread(
   entry: "inbox" | "channel",
   history: "earlier" | "pending" | "old end" | "covered",
+  options: { ownLast?: boolean; rootGate?: Promise<void> } = {},
 ) {
   const account = mount(true, true);
   const earlier = history === "earlier";
   const parent = entry === "inbox" ? inboxRow(account) : localRoot();
+  if (options.rootGate) {
+    const lookup = account.readPostAnchor.getMockImplementation();
+    if (!lookup) throw new Error("Missing root lookup");
+    account.readPostAnchor.mockImplementation(async (...args) => {
+      await options.rootGate;
+      return lookup(...args);
+    });
+  }
   const saved = Array.from({ length: 8 }, (_, i) => ({
     ...reply,
     id: (i + 1).toString().padStart(26, "0"),
@@ -44,11 +54,16 @@ async function openSavedThread(
     updateAt: 208,
     message: "New reply",
   };
+  if (options.ownLast) last.userId = userId;
   const mark = {
     ...inboxItem(parent),
     replyCount: 9,
     unreadReplies: 1,
-    lastViewedAt: earlier ? 190 : last.createAt,
+    lastViewedAt: earlier
+      ? 190
+      : options.ownLast
+        ? saved[6].createAt
+        : last.createAt,
     lastReplyAt: next.createAt,
   };
   account.readFollowedThreads.mockResolvedValue({
@@ -76,7 +91,7 @@ async function openSavedThread(
   }));
   account.readThreadPage.mockImplementation(
     async ({ direction, cursor, fromCreateAt }) => {
-      await pending.promise;
+      if (!options.rootGate || direction === "down") await pending.promise;
       if (direction === "down") received = true;
       const bound = cursor?.createAt ?? fromCreateAt;
       const rows = [...saved, next].filter(
@@ -138,14 +153,56 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
+test("a visible older edge cannot start a forward read before root confirmation", async () => {
+  const root = deferred<void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        if (target.getAttribute("data-thread-edge") !== "up") return;
+        this.callback(
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+  try {
+    const { account, mark, pending, pane, next } = await openSavedThread(
+      "inbox",
+      "earlier",
+      { rootGate: root.promise },
+    );
+    expect(account.readPostAnchor).toHaveBeenCalled();
+    const forward = () =>
+      account.readThreadPage.mock.calls
+        .map(([q]) => q)
+        .filter((q) => q.direction === "down");
+    expect(forward()).toEqual([]);
+    await act(async () => root.resolve());
+    await waitFor(() =>
+      expect(forward()).toMatchObject([{ fromCreateAt: mark.lastViewedAt }]),
+    );
+    expect(pane.queryByText(/Later replies/)).toBeNull();
+    await act(async () => pending.resolve());
+    await pane.findByText(next.message);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test.each([
+  { entry: "inbox", history: "old end", ownLast: true },
+  { entry: "channel", history: "pending", ownLast: true },
   { entry: "inbox", history: "old end", scroll: true },
   { entry: "inbox", history: "old end" },
   { entry: "inbox", history: "pending" },
   { entry: "channel", history: "pending" },
 ] as const)(
   "shows the last saved reply while the unread reply is missing %j",
-  async ({ entry, history, scroll = false }) => {
+  async ({ entry, history, scroll = false, ownLast = false }) => {
     const height = vi
       .spyOn(Element.prototype, "scrollHeight", "get")
       .mockImplementation(function (this: Element) {
@@ -160,6 +217,7 @@ test.each([
       const { account, pane, pending, next } = await openSavedThread(
         entry,
         history,
+        { ownLast },
       );
       await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
       const feed = pane.getByLabelText("Replies");
