@@ -361,3 +361,22 @@ test.each(
     );
   },
 );
+
+test.each(["inbox", "channel"] as const)(
+  "unchanged end verification keeps a manual one-pixel offset from %s",
+  async (entry) => {
+    const { account, pane, pending } = await openSavedThread(entry, "covered");
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    const feed = pane.getByLabelText("Replies");
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 1200 },
+    });
+    fireEvent.wheel(feed, { deltaY: -1 });
+    feed.scrollTop = 899;
+    fireEvent.scroll(feed);
+    expect(feed.scrollTop).toBe(899);
+    await act(async () => pending.resolve());
+    expect(feed.scrollTop).toBe(899);
+  },
+);

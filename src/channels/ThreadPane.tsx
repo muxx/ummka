@@ -3198,7 +3198,14 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {
     if (followEnd) {
       this.lastCorrection = undefined;
-      if (pane.scrollTop < pane.scrollHeight - pane.clientHeight)
+      // The receipt tolerance does not grant permission to erase a small
+      // manual offset on a refresh with the same scroll range.
+      const end = pane.scrollHeight - pane.clientHeight;
+      const unchanged =
+        this.userNavigated &&
+        this.lastViewport?.top === pane.scrollTop &&
+        this.lastViewport.maxTop === end;
+      if (!unchanged && pane.scrollTop < end)
         setTimelineScrollTop(pane, pane.scrollHeight);
       return;
     }
