@@ -13,7 +13,7 @@ export type WorkspaceSurface =
   | { stage: ChannelInfoEntry; direct?: ChannelInfoSource };
 export type WorkspaceVisit = {
   surface?: WorkspaceSurface;
-  coveredBy?: WorkspaceSection;
+  coveredBy?: WorkspaceSection | "thread";
   userId: string;
   teamId: string;
   thread?: ThreadVisitPlace;

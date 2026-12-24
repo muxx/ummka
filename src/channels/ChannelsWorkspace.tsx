@@ -1792,7 +1792,7 @@ export function ChannelsWorkspace({
       if (!returning && (position || search.panel)) search.dismiss();
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
-      if (!returning && (switchingChannel || currentSection))
+      if (!returning && (source?.channelId !== id || currentSection))
         recordVisit = publishedReading?.leave(
           undefined,
           {
@@ -2614,6 +2614,10 @@ export function ChannelsWorkspace({
     page,
     setPage,
   ]);
+  function dismissThread() {
+    publishedReading?.closeSection("thread");
+    closeThread();
+  }
   function closeInboxThread() {
     publishedReading?.leaveInboxThread();
     position?.readingReturn?.thread?.close();
@@ -3041,7 +3045,7 @@ export function ChannelsWorkspace({
     const focusId = focusRequest?.post.id ?? position?.visit?.focusId;
     const list =
       inbox.visible && inbox.state
-        ? (selection?.post && inboxList.current) ||
+        ? (compact && selection?.post && inboxList.current) ||
           inboxListPlace(
             host.current?.querySelector(".inbox-scroll"),
             inbox.state,
@@ -3084,6 +3088,13 @@ export function ChannelsWorkspace({
       return;
     const surface = visit.surface;
     if (!settings || (surface === "inbox" && !inbox.model)) return;
+    if (
+      typeof surface === "object" &&
+      (inbox.visible || draftVisible || directoryOpen)
+    ) {
+      dismissDrafts();
+      return;
+    }
     if (visit.root && !visit.inbox) {
       setThread({ post: visit.root, retained: visit.thread });
       setClosedRequest(position.request.requestId);
@@ -3872,7 +3883,7 @@ export function ChannelsWorkspace({
     thread: inbox.pendingChannelRoot
       ? cancelPreparation
       : activeThread || pendingReply
-        ? closeThread
+        ? dismissThread
         : null,
     openDrawer:
       isAndroid &&
@@ -4225,6 +4236,7 @@ export function ChannelsWorkspace({
       channelLink?.stop("paused");
       position?.system?.showPendingActions();
       publishedReading?.interrupt();
+      if (!activeThread) publishedReading?.leave("thread")?.shown();
       setClosedRequest(position?.request.requestId ?? null);
       collections.close(false);
       info.discard();
@@ -5220,7 +5232,7 @@ export function ChannelsWorkspace({
                     ? returnToDrafts
                     : selection
                       ? closeInboxThread
-                      : closeThread,
+                      : dismissThread,
                 replyRef:
                   selection || panePost?.rootId || isMobile
                     ? undefined

@@ -240,22 +240,27 @@ async function switchTeam() {
   await clickButton("Summer");
 }
 
-test("an optimistic channel that never commits cannot replace the last accepted visit", async () => {
-  resizeWorkspace(1180);
-  const { account } = boot();
-  await openDesign();
-  const pending = deferred();
-  account.selectSidebarChannel.mockImplementationOnce(async () => {
-    await pending.promise;
-    return null;
-  });
-  await room("Home");
-  await room("Third channel");
-  await act(async () => pending.resolve());
-  await waitFor(() => expect(command().visit?.channelId).toBe(design));
-  await back();
-  expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(design);
-});
+test.each(["Home", "Third channel"])(
+  "a pending channel cannot replace the last accepted visit when choosing %s",
+  async (destination) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    await openDesign();
+    const pending = deferred();
+    account.selectSidebarChannel.mockImplementationOnce(async () => {
+      await pending.promise;
+      return null;
+    });
+    await room("Home");
+    await room(destination);
+    await act(async () => pending.resolve());
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    await back();
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+      design,
+    );
+  },
+);
 
 test("a pasted permalink keeps its source", async () => {
   resizeWorkspace(1180);
@@ -303,8 +308,12 @@ test("the selected discussion survives a team change and closing it retains earl
   await clickButton(/Published root/);
   const reply = { name: "Reply in thread…" };
   await screen.findByRole("textbox", reply);
+  fireEvent.click(await screen.findByRole("tab", { name: /^Unread/ }));
+  const list = await screen.findByRole("tabpanel");
+  list.scrollTop = 175;
   await switchTeam();
-  await waitFor(() => expect(command().visit?.inbox?.list.id).toBe(root.id));
+  await waitFor(() => expect(command().visit?.inbox?.list.tab).toBe("unread"));
+  expect(command().visit?.inbox?.list.position.top).toBe(175);
   await back();
   await screen.findByRole("textbox", reply);
   fireEvent.keyDown(window, { key: "Escape" });
@@ -335,12 +344,20 @@ test.each(["channel", "team"])(
     });
     feed.scrollTop = 185;
     fireEvent.scroll(feed);
+    screen.getByRole("textbox", { name: "Reply in thread…" }).focus();
     if (via === "team") await switchTeam();
     else await room("Third channel");
     await waitFor(() => expect(command().visit?.rootId).toBe(root.id));
     expect(command().visit?.thread?.place.top).toBe(185);
+    expect(command().visit?.thread?.place.focus).toEqual({ kind: "editor" });
     await back();
-    await screen.findByRole("textbox", { name: "Reply in thread…" });
+    const editor = await screen.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    expect(command().visit?.coveredBy).toBe("thread");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(command().visit?.channelId).toBe(home);
   },
 );
 
@@ -431,4 +448,15 @@ test("a reply receives focus after the restored thread has loaded", async () => 
   await screen.findByRole("textbox", { name: "Message #Design…" });
   await act(async () => pending.resolve());
   await waitForPublishedReceipt(response.id);
+});
+
+test("Back from Threads waits for Channel info to mount again", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await clickButton("Channel info");
+  await clickButton(/^Threads/);
+  await screen.findByRole("tab", { name: /^Unread/ });
+  await back();
+  await screen.findByRole("complementary", { name: "About this channel" });
 });

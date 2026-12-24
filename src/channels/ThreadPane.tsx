@@ -1534,7 +1534,9 @@ function ThreadContent({
   const contentRef = useRef<HTMLDivElement>(null);
   const wantedFocus = inboxWindow?.restoreFocus
     ? retained?.place.focus
-    : undefined;
+    : readyReader
+      ? readingWindow?.retained?.place.focus
+      : undefined;
   useLayoutEffect(() => {
     const field = contentRef.current;
     if (!field || !wantedFocus) return;
