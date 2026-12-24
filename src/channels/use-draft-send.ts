@@ -236,7 +236,9 @@ export function useDraftSend(
         answer.settlement === "saved");
     const result = draftActionFeedback(feedback, language);
     if (result) {
-      if (!inDraftRow || signal.aborted)
+      const announceOnly =
+        feedback.kind === "reaction" && feedback.answer.kind === "applied";
+      if (!announceOnly && (!inDraftRow || signal.aborted))
         personal?.add(editor.location, result, true, group);
       if (!signal.aborted) announce?.(result);
     }

@@ -1352,10 +1352,14 @@ test("Submitting a quick emoji in a thread reacts to its latest reply and clears
     expect(input.value).toBe(message);
     expect(rows.get(channelKey + root.id)).toEqual(unchanged);
     await act(async () => accept());
-    await within(
-      screen.getByRole("region", { name: "Conversation messages" }),
-    ).findByText("Added 👀.");
     await waitFor(() => expect(input.value).toBe(""));
+    expect(screen.getByText("Added :eyes:.").getAttribute("role")).toBe(
+      "status",
+    );
+    expect(
+      screen.getByRole("region", { name: "Conversation messages" })
+        .childElementCount,
+    ).toBe(0);
     expect(connection.readPostReactions).toHaveBeenCalledExactlyOnceWith(
       reply.id,
       expect.any(AbortSignal),
@@ -3216,8 +3220,43 @@ test.each(["Run anyway", "Cancel"])(
   },
 );
 
+test.each([
+  ["applied", "Removed :eyes:."],
+  ["appliedWithDraftError", "Reaction updated. Couldn’t clear the draft."],
+  ["permissionDenied", "You don’t have permission to change this reaction."],
+] as const)(
+  "removing a channel reaction only adds errors to the timeline (%s)",
+  async (kind, text) => {
+    const { connection } = storage();
+    const props = inputs(connection);
+    props.sendContext.route.mockResolvedValue({
+      kind: "reaction",
+      action: "remove",
+      emoji: "eyes",
+    });
+    props.sendContext.performOther.mockResolvedValue({
+      kind: "reaction",
+      emoji: "eyes",
+      answer: { kind, action: "remove" },
+    });
+    render(<DraftComposer {...props} online language="en" />);
+    fireEvent.change(await field(), { target: { value: "-:eyes:" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("status").some((node) => node.textContent === text),
+      ).toBe(true),
+    );
+    const history = screen.getByRole("region", {
+      name: "Conversation messages",
+    });
+    if (kind === "applied") expect(history.childElementCount).toBe(0);
+    else expect(within(history).getByText(text)).toBeTruthy();
+  },
+);
+
 test.each(["reaction", "unconfirmed"] as const)(
-  "a %s result stays visible if reading the draft fails in older history",
+  "a %s in older history shows draft read failures without a success notice",
   async (kind) => {
     const { connection, rows } = storage();
     const props = {
@@ -3262,12 +3301,10 @@ test.each(["reaction", "unconfirmed"] as const)(
       screen.getByRole("region", { name: "Conversation messages" }),
     );
     await history.findByText("Couldn’t read the saved draft on this device.");
-    expect(
-      history.getByText(
-        kind === "reaction" ? /Added/ : /command may have run/i,
-      ),
-    ).toBeTruthy();
-    if (kind === "unconfirmed") {
+    if (kind === "reaction") {
+      expect(history.queryByText(/Added/)).toBeNull();
+    } else {
+      expect(history.getByText(/command may have run/i)).toBeTruthy();
       expect(history.queryByRole("button", { name: "Run again" })).toBeNull();
       fireEvent(window, new Event("focus"));
       await history.findByRole("button", { name: "Run again" });
