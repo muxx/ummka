@@ -14,6 +14,7 @@ import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { CollectionMark } from "./PostCollectionPane.tsx";
+import type { ChannelInfoEntry } from "./use-channel-info-navigation.ts";
 import { type SectionValue, useInfoRead } from "./use-info-read.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./channel-information.css";
@@ -60,6 +61,18 @@ const labels = {
     defaults: "Follows your account settings",
   },
 };
+export function channelInfoStepLabel(
+  stage: ChannelInfoEntry,
+  language: EntryLanguage,
+) {
+  return {
+    overview: language === "ru" ? "Сведения" : labels[language].open,
+    members: labels[language].members,
+    files: filePanelCopy[language].title,
+    bookmarks: bookmarkCopy[language].title,
+  }[stage];
+}
+
 export function channelInformationTitle(language: EntryLanguage) {
   return labels[language].title;
 }

@@ -263,7 +263,7 @@ test("returning to a channel reopens Files at its original level and closing it 
   await screen.findByRole("complementary", { name: "Channel files" });
   await room("Third channel");
   await waitFor(() => expect(command().visit?.channelId).toBe(design));
-  await back();
+  await clickButton("Back: Channel files · # Design");
   await screen.findByRole("complementary", { name: "Channel files" });
   fireEvent.keyDown(window, { key: "Escape" });
   await screen.findByRole("complementary", { name: "About this channel" });
@@ -520,7 +520,7 @@ test("Back from Threads waits for Channel info to mount again", async () => {
   await clickButton("Channel info");
   await clickButton(/^Threads/);
   await screen.findByRole("tab", { name: /^Unread/ });
-  await clickButton(/^Back(:|$)/);
+  await clickButton("Back: Channel info · # Design");
   await screen.findByRole("complementary", { name: "About this channel" });
   await clickButton(/^Back$/);
   expect(command().visit?.channelId).toBe(home);

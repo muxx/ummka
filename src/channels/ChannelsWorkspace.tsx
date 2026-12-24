@@ -73,6 +73,7 @@ import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import {
   ChannelInformationButton,
   ChannelInformationPanel,
+  channelInfoStepLabel,
   HeaderMembersButton,
 } from "./ChannelInformationPanel.tsx";
 import { ChannelMembersPanel } from "./ChannelMembersPanel.tsx";
@@ -4281,10 +4282,28 @@ export function ChannelsWorkspace({
           (item) => item.id === readingSource.teamId,
         )
       : undefined;
-  const readingLabel = readingRoom
+  const readingContext = readingRoom
     ? (readingReturn?.previous?.label ??
       roomHeading(knownRoomName(readingRoom), readingRoom.kind))
     : sourceTeam?.displayName || sourceTeam?.name;
+  const surface = readingReturn?.visit?.surface;
+  const readingLabel = !surface
+    ? readingContext
+    : typeof surface === "object"
+      ? [channelInfoStepLabel(surface.stage, language), readingContext]
+          .filter(Boolean)
+          .join(" · ")
+      : [
+          {
+            inbox: inboxText.title,
+            drafts: draftsText.title,
+            directory: directoryTitle,
+            saved: collectionLabels.saved,
+          }[surface],
+          sourceTeam && readingContext,
+        ]
+          .filter(Boolean)
+          .join(" · ");
   const globalBack = (!compact || globalAction) && (
     <GlobalBack
       language={language}
