@@ -918,3 +918,33 @@ test.skipIf(!usesCommandKey).each(["button", "composer"])(
     }
   },
 );
+
+test.each(["Mentions", "Reactions", "Saved messages"])(
+  "%s closes before Back follows an older link",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = publishedConversation(`[Open post](${href(root.id)})`);
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        firstInaccessiblePostTime: 0,
+        nextPage: null,
+      }),
+    });
+    await openDesign();
+    const link = { name: "Open post" };
+    fireEvent.click(await screen.findByRole("link", link));
+    await waitForPublishedReceipt(root.id);
+    await clickButton(name === "Reactions" ? "Reactions to my messages" : name);
+    const panel = await screen.findByRole("complementary", { name });
+    await clickButton(/^Back(:|$)/);
+    await waitFor(() => expect(panel.isConnected).toBe(false));
+    await clickButton(/^Back to link/);
+    await waitFor(() =>
+      expect(document.activeElement === screen.getByRole("link", link)).toBe(
+        true,
+      ),
+    );
+  },
+);

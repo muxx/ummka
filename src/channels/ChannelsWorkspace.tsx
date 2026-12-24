@@ -3210,10 +3210,14 @@ export function ChannelsWorkspace({
     focusedVisit.current = position.request.requestId;
   }
   useLayoutEffect(() => focusVisit());
+  const collectionListOpen = collections.view && !position;
   const readingBackVisible =
     page === "conversation" &&
     !directoryOpen &&
     !canReturnToResults &&
+    !collectionListOpen &&
+    !savedSource &&
+    !collectionDestination &&
     Boolean(readingReturn?.previous);
   const manageableChannel =
     channel &&
@@ -3968,7 +3972,7 @@ export function ChannelsWorkspace({
           run: collectionNavigation.back,
         }
       : null,
-    collectionList: collections.view && !position ? closeCollection : null,
+    collectionList: collectionListOpen ? closeCollection : null,
     thread: inbox.pendingChannelRoot
       ? cancelPreparation
       : activeThread || pendingReply
