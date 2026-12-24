@@ -23,10 +23,15 @@ import { omittedProfileSample } from "./profile-batch-sample.ts";
 import { checkRowPermalink } from "./published-post-actions.ts";
 
 export function openChannelNavigation(element: HTMLElement, label: string) {
-  const back = within(element).queryByRole("button", {
-    name: label,
-  });
-  if (back) flushSync(() => fireEvent.click(back));
+  const ui = within(element);
+  const control =
+    ui.queryByRole("button", { name: label }) ??
+    ui.queryByRole("button", {
+      name: label === "Каналы" ? "Открыть каналы" : "Open channels",
+    });
+  if (control && control.getAttribute("aria-expanded") !== "true")
+    flushSync(() => fireEvent.click(control));
+  return control;
 }
 
 export async function checkFirstTeamChoice(

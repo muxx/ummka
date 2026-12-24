@@ -279,12 +279,11 @@ test.each(["published", "system"] as const)(
         expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]),
       );
     if (kind === "system") {
-      expect(observedReadingHistory().currentPlace()).toMatchObject({
-        channelId: design,
-        focusId: reply.id,
-        rootId: root.id,
+      const earlier = await screen.findByRole("button", {
+        name: /^Back: .*Design/,
       });
-      return;
+      fireEvent.click(earlier);
+      await screen.findByRole("link", { name: "Continue to the root" });
     }
     const ready = await readingBack();
     expect(ready.getAttribute("aria-disabled")).toBeNull();
@@ -292,7 +291,7 @@ test.each(["published", "system"] as const)(
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("link", {
-          name: "Continue to the root",
+          name: kind === "published" ? "Continue to the root" : "Start reading",
         }),
       ),
     );
@@ -508,7 +507,7 @@ test.each(["edited", "unavailable", "retry", "cancel"] as const)(
     } else {
       await waitFor(() => expect(delivered).toBeDefined());
       if (isMobile)
-        fireEvent.click(screen.getByRole("button", { name: "Channels" }));
+        fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
       fireEvent.click(screen.getByRole("button", { name: /^(# )?Home$/ }));
       expect(verificationSignal?.aborted).toBe(true);
       await act(async () => delivered?.());
@@ -523,7 +522,7 @@ test.each(["edited", "unavailable", "retry", "cancel"] as const)(
   },
 );
 
-test("direct Saved return restores the original row after a same-account team jump", async () => {
+test("Back follows links before Saved restores the original row after a same-account team jump", async () => {
   const { account, source } = publishedConversation(
     `[Open reply](${href(reply.id)})`,
     true,
@@ -561,6 +560,21 @@ test("direct Saved return restores the original row after a same-account team ju
     await screen.findByRole("link", { name: "Continue to the root" }),
   );
   await waitForPublishedReceipt(root.id);
+  expect(
+    screen.queryByRole("button", { name: "Back to saved messages" }),
+  ).toBeNull();
+  fireEvent.click(await readingBack());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Continue to the root" }),
+    ),
+  );
+  fireEvent.click(await readingBack());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Open reply" }),
+    ),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "Back to saved messages" }),
   );

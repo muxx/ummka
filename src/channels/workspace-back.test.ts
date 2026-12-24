@@ -8,7 +8,6 @@ const pins = () => {};
 const draft = () => {};
 const drawer = () => {};
 const edit = () => {};
-const openDrawer = () => {};
 const files = { label: "Channel files", run: () => {} };
 const pending = { label: "Cancel step", run: () => {} };
 const results = { label: "Results", run: () => {} };
@@ -18,7 +17,7 @@ const collection = { label: "Pinned posts", run: () => {} };
 test.each([
   [
     "visible search above a thread",
-    { search: { dialog: false, back: search }, thread },
+    { search: { back: search }, thread },
     search,
   ],
   ["drawer above an edit", { drawer, edit, reading }, drawer],
@@ -32,18 +31,18 @@ test.each([
   ],
   [
     "search dialog above reading history",
-    { search: { dialog: true, back: search }, reading },
+    { search: { back: search }, reading },
     search,
   ],
   [
     "inactive search still covers its thread",
-    { search: { dialog: false, back: null }, thread },
+    { search: { back: null }, thread },
     null,
   ],
 ] as const)("%s", (_, view, action) => {
   expect(workspaceBack(view)).toEqual({
     escape: action,
-    native: action,
+    global: action,
     button: undefined,
   });
 });
@@ -63,11 +62,11 @@ test.each([
     collection,
   ],
 ] as const)(
-  "%s shares the button with Escape and Android Back",
+  "%s shares the button with Escape and global Back",
   (_, view, button) => {
     expect(workspaceBack(view)).toEqual({
       escape: button.run,
-      native: button.run,
+      global: button.run,
       button,
     });
   },
@@ -75,21 +74,33 @@ test.each([
 
 test.each([
   ["reading over a thread", { reading, thread, results }, thread, reading],
-  ["reading without a thread", { reading, results, openDrawer }, null, reading],
+  ["reading without a thread", { reading, results }, null, reading],
   [
     "results list over reading history",
-    { search: { dialog: false, back: search }, reading },
+    { search: { back: search }, reading },
     search,
-    reading,
+    search,
   ],
-  ["compact channel", { openDrawer }, null, openDrawer],
+  ["ordinary visit", { visit: reading }, null, reading],
+  [
+    "manual thread over a link",
+    { manualThread: true, thread, reading },
+    thread,
+    thread,
+  ],
+  [
+    "search over a visit",
+    { search: { back: null }, visit: reading },
+    null,
+    null,
+  ],
   ["plain workspace", {}, null, null],
 ] as const)(
-  "%s distinguishes Escape and Android Back",
-  (_, view, onEscape, native) => {
+  "%s distinguishes Escape and global Back",
+  (_, view, onEscape, globalBack) => {
     expect(workspaceBack(view)).toEqual({
       escape: onEscape,
-      native,
+      global: globalBack,
       button: undefined,
     });
   },

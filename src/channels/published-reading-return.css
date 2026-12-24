@@ -1,37 +1,58 @@
-.published-reading-return,
+.global-back {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.channels-thread-head > .global-back {
+  margin-inline-start: 4px;
+}
+.global-back svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.channels-bar .global-back {
+  margin-inline: auto -8px;
+  inline-size: 32px;
+  block-size: 32px;
+}
+.channels-bar .global-back svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.channels-frame[data-mobile] .channels-bar .global-back::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.global-back:is(:disabled, [aria-disabled]) {
+  opacity: 0.4;
+  cursor: default;
+}
+.global-back:enabled:not([aria-disabled]):hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.global-back:enabled:not([aria-disabled]):active {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
 .collection-result-steps:has(> .published-reading-status) {
   flex-wrap: wrap;
 }
-.published-reading-return .published-reading-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.published-reading-back svg {
-  width: 15px;
-  height: 15px;
-}
-.published-reading-source {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-}
 .published-reading-status {
-  flex: 1 0 100%;
   color: var(--muted);
   padding: 2px 8px 4px;
 }
+.collection-result-steps > .published-reading-status {
+  flex: 1 0 100%;
+}
 .published-reading-status[data-retry] {
   color: var(--error);
-}
-@container (width <= 740px) {
-  .published-reading-return {
-    min-height: 49px;
-  }
-  .published-reading-return .collection-step-back {
-    min-height: 44px;
-  }
 }

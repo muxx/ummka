@@ -85,10 +85,6 @@ import {
   CollectionChannelMenu,
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
-import {
-  CollectionReturnBar,
-  CollectionReturnButton,
-} from "./CollectionReturnBar.tsx";
 import { collectionReadingPlace } from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
 import {
@@ -180,7 +176,7 @@ import {
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
 import {
-  PublishedReadingReturn,
+  GlobalBack,
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
 import { workspaceWidthClass } from "./pane-widths.ts";
@@ -3909,13 +3905,18 @@ export function ChannelsWorkspace({
     );
   }
   const traversalLabel = resultBackLabel(language, traversalSource?.kind);
+  // A list over the mounted timeline already owns its close and scroll restoration.
+  // Only rebuild the source if opening the section replaced another surface.
+  const sourceVisit = readingReturn?.visit;
+  const replacedSource =
+    sourceVisit?.surface ||
+    sourceVisit?.rootId ||
+    // A compact Directory opens from the navigation page. Its launcher owns focus.
+    (sourceVisit?.focusId && !(compact && directoryOpen));
   const back = workspaceBack({
     settings: settingsOpen ? () => setSettingsOpen(null) : null,
     menu: channelMenuOpen ? leaveChannelMenu : null,
-    search:
-      search.dialog || visibleSearchPanel
-        ? { dialog: Boolean(search.dialog), back: search.back }
-        : null,
+    search: search.dialog || visibleSearchPanel ? { back: search.back } : null,
     drawer: drawerOpener ? dismissDrawer : null,
     edit:
       ownPublished.form?.kind === "edit" ? () => ownPublished.close() : null,
@@ -3930,6 +3931,23 @@ export function ChannelsWorkspace({
         ? () => setPage("navigation")
         : null,
     reading: readingBackVisible ? backToReading : null,
+    section:
+      currentSection && !selection && page === "conversation"
+        ? replacedSource && sourceVisit?.coveredBy === currentSection
+          ? backToReading
+          : currentSection === "inbox" && chosen
+            ? () => {
+                publishedReading?.closeSection("inbox");
+                inbox.close();
+                setPage("conversation");
+                focusConversation();
+              }
+            : null
+        : null,
+    visit:
+      readingReturn?.visit && (!compact || page === "conversation")
+        ? backToReading
+        : null,
     pending:
       browser.attempt && !browser.attempt.failure
         ? { label: traversalLabel, run: browser.cancelPending }
@@ -3954,27 +3972,26 @@ export function ChannelsWorkspace({
       : activeThread || pendingReply
         ? dismissThread
         : null,
-    openDrawer:
-      isAndroid &&
-      compact &&
-      page === "conversation" &&
-      chosen &&
-      !inbox.visible
-        ? () => {
-            const opener = bearButton.current;
-            if (opener) openChannelDrawer(opener);
-          }
-        : null,
   });
+  const globalAction = back.global;
+  const openDrawer =
+    isAndroid && compact && page === "conversation" && chosen && !inbox.visible
+      ? () => {
+          const opener = bearButton.current;
+          if (opener) openChannelDrawer(opener);
+        }
+      : null;
+  const nativeAction = globalAction ?? openDrawer;
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
     back.escape,
     collections.preparingReactions
       ? () => {
           cancelCollectionOpen();
-          back.native?.();
+          nativeAction?.();
         }
-      : back.native,
+      : nativeAction,
+    globalAction,
   );
   useLinkDestination({
     host,
@@ -4251,70 +4268,50 @@ export function ChannelsWorkspace({
       />
     );
   }
-  const readingShown = Boolean(
-    (readingReturn?.previous || readingReturn?.notice) &&
-      !directoryOpen &&
-      page === "conversation",
-  );
-  const readingSource = readingReturn?.previous;
+  const reading = globalAction === backToReading;
+  const readingSource = readingReturn?.previous ?? readingReturn?.visit;
   const readingRoom = useSidebarChannel(
     channels,
     readingSource?.teamId === team.id ? readingSource.channelId : undefined,
   );
-  const readingLabel = readingRoom ? readingSource?.label : undefined;
-  const statusInCollection =
-    readingShown &&
-    !readingSource &&
-    (savedSource ||
-      (collectionOrigin &&
-        collectionDestination &&
-        collectionDestination.kind !== "pins"));
-  const collectionReadingStatus = statusInCollection && (
+  const sourceTeam =
+    readingSource && readingSource.teamId !== team.id
+      ? workspace.teamChoice.teams.find(
+          (item) => item.id === readingSource.teamId,
+        )
+      : undefined;
+  const readingLabel = readingRoom
+    ? (readingReturn?.previous?.label ??
+      roomHeading(knownRoomName(readingRoom), readingRoom.kind))
+    : sourceTeam?.displayName || sourceTeam?.name;
+  const globalBack = (!compact || globalAction) && (
+    <GlobalBack
+      language={language}
+      source={reading ? readingLabel : undefined}
+      link={reading && Boolean(readingReturn?.previous)}
+      label={
+        reading
+          ? undefined
+          : (filesBack?.label ?? (draftAddress ? draftsText.back : undefined))
+      }
+      notice={reading ? readingReturn?.notice : undefined}
+      blocked={overlayOpen || (reading && (readingBlocked || !settings))}
+      run={globalAction}
+    />
+  );
+  const readingStatus = (
     <PublishedReadingStatus
       notice={readingReturn?.notice}
       language={language}
     />
   );
-  const savedLinkReturn = readingSource && readingReturn?.saved;
-  const readingInThread = readingShown && Boolean(panePost);
-  const savedLinkButton = savedLinkReturn && (
-    <CollectionReturnButton
-      data-result-action="saved"
-      onClick={(event) => {
-        if (
-          savedLinkReturn.source.teamId === team.id &&
-          collections.view?.kind === "all" &&
-          collections.getOrigin()
-        )
-          collectionNavigation.restore(savedLinkReturn.postId);
-        else void workspace.messages.returnToSaved(event.currentTarget);
-      }}
-    >
-      {collectionLabels.savedBack}
-    </CollectionReturnButton>
-  );
-  const readingBar = (includeSaved: boolean) => (
-    <PublishedReadingReturn
-      previous={Boolean(readingSource)}
-      source={readingLabel}
-      notice={readingReturn?.notice}
-      language={language}
-      blocked={readingBlocked || !settings}
-      back={backToReading}
-    >
-      {includeSaved && savedLinkButton}
-    </PublishedReadingReturn>
-  );
-  const readingMainBar =
-    readingInThread && !compact && savedLinkButton ? (
-      <CollectionReturnBar>
-        <span className="collection-step-source" aria-hidden="true">
-          <CollectionMark kind="all" />
-          <span>{collectionLabels.saved}</span>
-        </span>
-        {savedLinkButton}
-      </CollectionReturnBar>
-    ) : null;
+  const statusInCollection =
+    !readingReturn?.previous &&
+    (savedSource ||
+      (collectionOrigin &&
+        collectionDestination &&
+        collectionDestination.kind !== "pins"));
+  const collectionReadingStatus = statusInCollection && readingStatus;
   async function saveUpdateDrafts(): Promise<"editing" | "files" | "ready"> {
     if (ownPublished.form?.kind === "edit") return "editing";
     await flushVisibleDrafts(connection);
@@ -4998,85 +4995,69 @@ export function ChannelsWorkspace({
             />
           ) : null
         }
-        threadReturn={
-          readingInThread && !statusInCollection ? readingBar : undefined
-        }
+        globalBack={globalBack}
+        readingInThread={Boolean(
+          (reading && readingReturn?.previous) || filesBack,
+        )}
         resultReturn={
-          draftSection?.kind === "editor" ? (
-            <CollectionReturnBar className="collection-result-steps--wide">
-              <CollectionReturnButton onClick={returnToDrafts}>
-                {draftsText.back}
-              </CollectionReturnButton>
-            </CollectionReturnBar>
-          ) : filesBack ? (
-            <CollectionReturnBar>
-              <CollectionReturnButton onClick={filesBack.run}>
-                {filesBack.label}
-              </CollectionReturnButton>
-            </CollectionReturnBar>
-          ) : readingShown && !statusInCollection ? (
-            readingInThread ? (
-              readingMainBar
-            ) : (
-              readingBar(true)
-            )
-          ) : (
-            position && (
-              <>
-                {position.membership && (
-                  <span className="search-membership" role="status">
-                    {position.membership}
-                  </span>
-                )}
-                {savedSource && (
-                  <CollectionResultSteps
-                    name={collectionLabels.saved}
-                    icon={<CollectionMark kind="all" />}
-                    backLabel={collectionLabels.savedBack}
-                    language={language}
-                    sourceTeam={savedSource.teamName}
-                    remind={() =>
-                      setSavedReminder((previous) => ({
-                        source: savedSource,
-                        sequence: (previous?.sequence ?? 0) + 1,
-                      }))
-                    }
-                    blocked={!online || workspace.messages.dialogOpen}
-                    back={returnToSaved}
-                    end={endCollection}
-                  >
-                    {collectionReadingStatus}
-                  </CollectionResultSteps>
-                )}
-                {traversal && traversalSource && (
-                  <ResultTraversalBar
-                    source={traversalSource}
-                    position={traversal}
-                    language={language}
-                    team={teamName}
-                    attempt={browser.attempt}
-                    open={resultOpening.step}
-                    blocked={resultStepBlocked}
-                    back={returnToResults}
-                    end={endTraversal}
-                  >
-                    {collectionReadingStatus}
-                  </ResultTraversalBar>
-                )}
-                {localCollection && (
-                  <LocalCollectionBar
-                    collection={localCollection}
-                    language={language}
-                    blocked={resultStepBlocked}
-                    back={collectionNavigation.back}
-                    end={endCollection}
-                  >
-                    {collectionReadingStatus}
-                  </LocalCollectionBar>
-                )}
-              </>
-            )
-          )
+          (readingReturn?.previous && readingBackVisible) ||
+          (readingReturn?.notice && !statusInCollection)
+            ? readingStatus
+            : position && (
+                <>
+                  {position.membership && (
+                    <span className="search-membership" role="status">
+                      {position.membership}
+                    </span>
+                  )}
+                  {savedSource && (
+                    <CollectionResultSteps
+                      name={collectionLabels.saved}
+                      icon={<CollectionMark kind="all" />}
+                      backLabel={collectionLabels.savedBack}
+                      language={language}
+                      sourceTeam={savedSource.teamName}
+                      remind={() =>
+                        setSavedReminder((previous) => ({
+                          source: savedSource,
+                          sequence: (previous?.sequence ?? 0) + 1,
+                        }))
+                      }
+                      blocked={!online || workspace.messages.dialogOpen}
+                      back={returnToSaved}
+                      end={endCollection}
+                    >
+                      {collectionReadingStatus}
+                    </CollectionResultSteps>
+                  )}
+                  {traversal && traversalSource && (
+                    <ResultTraversalBar
+                      source={traversalSource}
+                      position={traversal}
+                      language={language}
+                      team={teamName}
+                      attempt={browser.attempt}
+                      open={resultOpening.step}
+                      blocked={resultStepBlocked}
+                      back={returnToResults}
+                      end={endTraversal}
+                    >
+                      {collectionReadingStatus}
+                    </ResultTraversalBar>
+                  )}
+                  {localCollection && (
+                    <LocalCollectionBar
+                      collection={localCollection}
+                      language={language}
+                      blocked={resultStepBlocked}
+                      back={collectionNavigation.back}
+                      end={endCollection}
+                    >
+                      {collectionReadingStatus}
+                    </LocalCollectionBar>
+                  )}
+                </>
+              )
         }
         accountRef={accountButton}
         bearRef={bearButton}

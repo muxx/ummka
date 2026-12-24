@@ -11,11 +11,6 @@ test("each visit keeps its own reading place and a new choice after Back branche
   history.capture({ channel: "town", top: 0 }).shown();
   history.capture(second).shown();
   expect(history.getSnapshot()).toBe(second);
-  expect(
-    history.first((place) =>
-      place.channel === "releases" ? place.top : undefined,
-    ),
-  ).toBe(50);
   expect(history.beginReturn(caller())?.commit()).toBe(true);
   expect(history.getSnapshot()?.channel).toBe("town");
   const branch = { channel: "dm", top: 11 };
@@ -92,4 +87,16 @@ test("the empty snapshot cannot be recorded as a visit", () => {
   // @ts-expect-error Undefined denotes the absence of an entry.
   const history = createReadingHistory<string | undefined>();
   expect(history.getSnapshot()).toBeUndefined();
+});
+
+test("closing a thread drops only its own links and preserves earlier visits", () => {
+  const history = createReadingHistory<string>();
+  for (const step of ["inbox", "room", "inbox", "inbox"])
+    history.capture(step).shown();
+  const stale = history.beginReturn(caller());
+  history.discardWhile((place) => place === "inbox");
+  expect(stale?.commit()).toBe(false);
+  expect(history.getSnapshot()).toBe("room");
+  history.beginReturn(caller())?.commit();
+  expect(history.getSnapshot()).toBe("inbox");
 });

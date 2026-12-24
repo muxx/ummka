@@ -669,12 +669,13 @@ test.skipIf(!buildPlatform.targetPlatform).each(["header", "keyboard"])(
     );
     expect(adopt).not.toHaveBeenCalled();
     if (usesMacOSOverlay && !header) {
-      const buttons = document.querySelectorAll(
-        ".channels-conversation > .collection-result-steps button",
-      );
-      expect(Array.from(buttons, (button) => button.textContent)).toEqual([
-        "Back to drafts",
-      ]);
+      const back = screen.getByRole("button", { name: "Back to drafts" });
+      expect(back.closest(".channels-bar")).toBeTruthy();
+      expect(
+        document.querySelector(
+          ".channels-conversation > .collection-result-steps",
+        ),
+      ).toBeNull();
     }
     if (header) {
       const pane = screen.getByRole("complementary", { name: "Thread" });

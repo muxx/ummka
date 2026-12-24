@@ -119,7 +119,8 @@ type FrameProps = {
   informationButton?: ReactNode;
   conversationNotice?: ReactNode;
   resultReturn?: ReactNode;
-  threadReturn?: (single: boolean) => ReactNode;
+  globalBack?: ReactNode;
+  readingInThread?: boolean;
   composer?: ReactNode;
   draftRef?: RefObject<HTMLElement | null>;
   focusConversation?: () => boolean;
@@ -243,7 +244,8 @@ export function ChannelsFrame({
   informationButton,
   conversationNotice,
   resultReturn,
-  threadReturn,
+  globalBack,
+  readingInThread,
   composer,
   draftRef,
   focusConversation,
@@ -669,24 +671,27 @@ export function ChannelsFrame({
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
-  const threadClose = thread && (
-    <button
-      key="thread-close"
-      className="channels-icon-action pane-header-action thread-close"
-      type="button"
-      aria-label={threadCloseLabel}
-      onClick={threadBack ? () => threadBack.run() : thread.close}
-    >
-      <span className="thread-back-icon">
-        {singleThread ? (
-          <PaneActionIcon name="back" />
-        ) : (
-          <Chevron direction="back" />
-        )}
-      </span>
-      <PaneActionIcon name="close" className="thread-close-icon" />
-    </button>
-  );
+  const leadingThreadBack = compact && readingInThread;
+  const threadClose = leadingThreadBack
+    ? globalBack
+    : thread && (
+        <button
+          key="thread-close"
+          className="channels-icon-action pane-header-action thread-close"
+          type="button"
+          aria-label={threadCloseLabel}
+          onClick={threadBack ? () => threadBack.run() : thread.close}
+        >
+          <span className="thread-back-icon">
+            {singleThread ? (
+              <PaneActionIcon name="back" />
+            ) : (
+              <Chevron direction="back" />
+            )}
+          </span>
+          <PaneActionIcon name="close" className="thread-close-icon" />
+        </button>
+      );
   const spelling = useDeviceSpelling();
   return (
     <div
@@ -759,6 +764,7 @@ export function ChannelsFrame({
               height="24"
             />
           )}
+          {!compact && globalBack}
         </div>
         {searchTrigger}
         <div className="channels-bar-tools">
@@ -932,22 +938,25 @@ export function ChannelsFrame({
             }}
           >
             <header className="channels-pane-head">
-              <button
-                type="button"
-                className="channels-mobile-back channels-icon-action"
-                aria-label={conversationBack?.label ?? labels.navigation}
-                onClick={(event) =>
-                  conversationBack
-                    ? conversationBack.run()
-                    : onNavigation(event.currentTarget)
-                }
-              >
-                {conversationBack ? (
-                  <Chevron direction="back" />
-                ) : (
-                  <ChannelListIcon />
-                )}
-              </button>
+              {compact && visiblePage === "conversation" && globalBack}
+              {!(globalBack && (isMobile || conversationBack)) && (
+                <button
+                  type="button"
+                  className="channels-mobile-back channels-icon-action"
+                  aria-label={conversationBack?.label ?? labels.navigation}
+                  onClick={(event) =>
+                    conversationBack
+                      ? conversationBack.run()
+                      : onNavigation(event.currentTarget)
+                  }
+                >
+                  {conversationBack ? (
+                    <Chevron direction="back" />
+                  ) : (
+                    <ChannelListIcon />
+                  )}
+                </button>
+              )}
               {channelHeading ? (
                 channelHeading(headingId, heading)
               ) : (
@@ -1034,7 +1043,7 @@ export function ChannelsFrame({
           {!showingPanel && thread && (
             <aside className="channels-thread" aria-labelledby={threadId}>
               <header className="channels-pane-head channels-thread-head">
-                {singleThread && threadClose}
+                {(singleThread || leadingThreadBack) && threadClose}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
                     {!singleThread && <ThreadMark />}
@@ -1080,11 +1089,9 @@ export function ChannelsFrame({
                   />
                 )}
                 <PaneSizeToggle />
-                {!singleThread && threadClose}
+                {!singleThread && !leadingThreadBack && threadClose}
               </header>
-              {threadReturn
-                ? threadReturn(returnInThread)
-                : returnInThread && resultReturn}
+              {returnInThread && resultReturn}
               <div className="channels-pane-body">
                 <PublishedMentionProfiles
                   value={!compact || visiblePage === "thread" ? mentions : null}

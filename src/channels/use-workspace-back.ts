@@ -1,6 +1,11 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { useEffect, useEffectEvent } from "react";
-import { isAndroid } from "../build-platform.ts";
+import {
+  isAndroid,
+  isDesktop,
+  targetPlatform,
+  usesCommandKey,
+} from "../build-platform.ts";
 import { openDialog } from "../controls/open-dialog.ts";
 import { useInstallingUpdate } from "../updates/AppUpdates.tsx";
 
@@ -8,11 +13,13 @@ export function useWorkspaceBack(
   modal: boolean | { opener: HTMLElement; close: () => void },
   back: (() => void) | null,
   nativeBack = back,
+  globalBack: (() => void) | null = null,
 ) {
   const installing = useInstallingUpdate();
   const active =
     installing ||
     Boolean(modal) ||
+    globalBack !== null ||
     back !== null ||
     (isAndroid && nativeBack !== null);
   const handle = useEffectEvent((action: "escape" | "native") => {
@@ -35,6 +42,9 @@ export function useWorkspaceBack(
     run();
     return true;
   });
+  const navigate = useEffectEvent(() => {
+    if (!installing && !modal && !openDialog()) globalBack?.();
+  });
   useEffect(() => {
     if (!active) return;
     let listening = true;
@@ -43,19 +53,34 @@ export function useWorkspaceBack(
           if (listening) handle("native");
         })
       : undefined;
-    function handleEscape(event: KeyboardEvent) {
-      if (
-        event.key === "Escape" &&
-        !event.defaultPrevented &&
-        !event.isComposing &&
-        handle("escape")
-      )
-        event.preventDefault();
+    function handleKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
+        return;
+      if (event.key === "Escape") {
+        if (handle("escape")) event.preventDefault();
+        return;
+      }
+      if (isAndroid || event.ctrlKey || event.shiftKey) return;
+      const matches =
+        usesCommandKey || targetPlatform === "ios"
+          ? event.metaKey && !event.altKey && event.code === "BracketLeft"
+          : event.altKey && !event.metaKey && event.key === "ArrowLeft";
+      if (!matches) return;
+      event.preventDefault();
+      if (!event.repeat) navigate();
     }
-    window.addEventListener("keydown", handleEscape);
+    function handleMouse(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 3) return;
+      event.preventDefault();
+      navigate();
+    }
+    window.addEventListener("keydown", handleKey);
+    if (isDesktop) window.addEventListener("mouseup", handleMouse);
     return () => {
       listening = false;
-      window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("mouseup", handleMouse);
+
       void listener?.then((subscription) => subscription.unregister());
     };
   }, [active]);

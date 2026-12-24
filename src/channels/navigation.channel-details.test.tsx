@@ -969,9 +969,8 @@ test("opens scoped files from channel info and returns from the message to the s
   const back = await screen.findByRole("button", {
     name: "Back to channel files",
   });
-  const returnBar = back.closest<HTMLElement>(".collection-result-steps");
-  if (!returnBar) throw Error("Missing shared outcomes bar for Files");
-  expect(within(returnBar).getAllByRole("button")).toEqual([back]);
+  expect(back.classList.contains("global-back")).toBe(true);
+  expect(document.querySelector(".collection-result-steps")).toBeNull();
   expect(
     screen.queryByRole("complementary", { name: "Channel files" }),
   ).toBeNull();

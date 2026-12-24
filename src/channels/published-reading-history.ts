@@ -395,25 +395,6 @@ export type PublishedReadingProposal = {
   shown: () => void;
 };
 
-export function savedReadingSource(origin: PublishedReadingOrigin) {
-  const { collection } = origin;
-  if (collection?.kind === "saved-team") return collection;
-  if (collection?.kind !== "workspace" || collection.source.kind !== "all")
-    return;
-  const { row } = collection;
-  return {
-    postId: row.id,
-    source: {
-      teamId: origin.teamId,
-      channelId: row.channelId,
-      index: row.ids.indexOf(row.id),
-      scroll: row.scroll,
-      offset: row.offset,
-      reading: row.reading,
-    },
-  };
-}
-
 export function createPublishedReadingHistory(account: Account) {
   const history = createReadingHistory<
     PublishedReadingOrigin | WorkspaceVisit
@@ -457,11 +438,6 @@ export function createPublishedReadingHistory(account: Account) {
       if (step && !("link" in step.origin))
         return { ...step, origin: step.origin };
     },
-    savedSource: () =>
-      history.first(
-        (place) => ("link" in place ? savedReadingSource(place) : undefined),
-        (place) => "link" in place,
-      ),
     capture(
       origin: PublishedReadingOrigin,
       owner: Pick<PublishedReadingProposal, "serverUrl" | "userId">,
@@ -473,10 +449,6 @@ export function createPublishedReadingHistory(account: Account) {
       };
     },
     interrupt: history.interrupt,
-    returnToSaved() {
-      history.interrupt();
-      history.discardWhile((origin) => "link" in origin);
-    },
     leaveInboxThread() {
       history.interrupt();
       history.discardWhile(

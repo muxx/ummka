@@ -761,7 +761,9 @@ export async function checkOpenChannelEvents(
               );
             await control("navigate-begin");
             if (import.meta.env.UMMKA_PLATFORM === "android")
-              fireEvent.click(room.getByRole("button", { name: "Channels" }));
+              fireEvent.click(
+                room.getByRole("button", { name: "Open channels" }),
+              );
             fireEvent.click(
               await room.findByRole("button", { name: "Other room" }, options),
             );
@@ -801,7 +803,9 @@ export async function checkOpenChannelEvents(
                 "The old channel's signed update or unread episode reached the selected channel",
               );
             if (import.meta.env.UMMKA_PLATFORM === "android")
-              fireEvent.click(room.getByRole("button", { name: "Channels" }));
+              fireEvent.click(
+                room.getByRole("button", { name: "Open channels" }),
+              );
             fireEvent.click(
               await room.findByRole("button", { name: "Live room" }, options),
             );

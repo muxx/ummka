@@ -2,6 +2,7 @@ import {
   boot,
   deferred,
   href,
+  nativeBack,
   observedReadingHistory,
   openSyntheticDesign,
   publishedConversation,
@@ -18,7 +19,12 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import {
+  isAndroid,
+  isDesktop,
+  isMobile,
+  usesCommandKey,
+} from "../build-platform.ts";
 import { useMessageNavigation } from "../entry/use-message-navigation.tsx";
 import {
   design,
@@ -52,7 +58,8 @@ async function clickButton(name: string | RegExp) {
 async function room(name: string) {
   const button = () =>
     screen.queryByRole("button", { name: new RegExp(`^(# )?${name}$`) });
-  if (isMobile && !button()) await clickButton("Channels");
+  if (isMobile && !button())
+    await clickButton(isAndroid ? "Open channels" : "Channels");
   const choice = button();
   if (!choice) throw Error(`Missing ${name}`);
   fireEvent.click(choice);
@@ -185,13 +192,65 @@ test("a rejected ordinary channel selection does not add a visit", async () => {
   await openDesign();
   const before = command().visit;
   account.selectSidebarChannel.mockResolvedValueOnce(null);
-  if (isMobile) await clickButton("Channels");
+  if (isMobile) await clickButton(isAndroid ? "Open channels" : "Channels");
   await clickButton(/^(# )?Third channel$/);
   await waitFor(() =>
     expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
   );
   expect(command().visit).toBe(before);
 });
+
+test("the header returns one step, keeps Escape local and keeps the channels list reachable", async () => {
+  resizeWorkspace(isAndroid ? 390 : 1180);
+  boot();
+  await openSyntheticDesign();
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  const button = await screen.findByRole("button", { name: /^Back: .*Home/ });
+  expect(button.getAttribute("data-tooltip")).toBe(
+    isAndroid ? null : usesCommandKey ? "Back · ⌘ [" : "Back · Alt ←",
+  );
+  if (isAndroid)
+    expect(screen.getByRole("button", { name: "Open channels" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(command().visit?.channelId).toBe(home);
+  fireEvent.click(button);
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  await waitFor(() => expect(command().visit).toBeUndefined());
+  if (isAndroid) {
+    expect(screen.queryByRole("button", { name: /^Back:/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Channels" })).toBeTruthy();
+  } else
+    expect(screen.getByRole("button", { name: "Back" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+});
+
+test.skipIf(!isAndroid && !isDesktop)(
+  "keyboard, mouse and system Back share the accepted step",
+  async () => {
+    boot();
+    await openSyntheticDesign();
+    await waitFor(() => expect(command().visit?.channelId).toBe(home));
+    await room("Third channel");
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    const key = usesCommandKey
+      ? { metaKey: true, code: "BracketLeft" }
+      : { altKey: true, key: "ArrowLeft" };
+    fireEvent.keyDown(window, { ...key, isComposing: true });
+    fireEvent.keyDown(window, { ...key, repeat: true });
+    fireEvent.keyDown(window, { ...key, shiftKey: true });
+    expect(command().notice).toBeUndefined();
+    if (isAndroid) act(() => nativeBack?.());
+    else fireEvent.keyDown(window, key);
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    await waitFor(() => expect(command().visit?.channelId).toBe(home));
+    if (isAndroid) act(() => nativeBack?.());
+    else fireEvent.mouseUp(window, { button: 3 });
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    expect(command().visit).toBeUndefined();
+  },
+);
 
 test("returning to a channel reopens Files at its original level and closing it removes that step", async () => {
   resizeWorkspace(1180);
@@ -237,7 +296,7 @@ test.each(["back", "toggle", "escape"])(
 
 async function switchTeam() {
   if (isMobile && !screen.queryByRole("button", { name: /Team menu, Winter/i }))
-    await clickButton("Channels");
+    await clickButton(isAndroid ? "Open channels" : "Channels");
   await clickButton(/Team menu, Winter/i);
   await clickButton("Teams and servers");
   await clickButton("Summer");
@@ -379,7 +438,7 @@ test("opening a compact channel list captures anchors before the conversation is
   });
   feed.getBoundingClientRect = () => new DOMRect(0, 0, 320, 200);
   post.getBoundingClientRect = () => new DOMRect(0, 15, 320, 42);
-  await clickButton("Channels");
+  await clickButton(isAndroid ? "Open channels" : "Channels");
   feed.getBoundingClientRect = () => new DOMRect();
   await room("Home");
   await waitFor(() =>
@@ -460,8 +519,13 @@ test("Back from Threads waits for Channel info to mount again", async () => {
   await clickButton("Channel info");
   await clickButton(/^Threads/);
   await screen.findByRole("tab", { name: /^Unread/ });
-  await back();
+  await clickButton(/^Back(:|$)/);
   await screen.findByRole("complementary", { name: "About this channel" });
+  await clickButton(/^Back$/);
+  expect(command().visit?.channelId).toBe(home);
+  expect(
+    screen.getByRole("textbox", { name: "Message #Design…" }),
+  ).toBeTruthy();
 });
 
 test("opening info over a restored channel cancels a late Back", async () => {
@@ -514,8 +578,8 @@ test("Back from a manual thread focuses its opening row", async () => {
   });
   button.focus();
   fireEvent.click(button);
-  await screen.findByRole("textbox", { name: "Reply in thread…" });
-  await back();
+  (await screen.findByRole("textbox", { name: "Reply in thread…" })).focus();
+  await clickButton(/^Back(:|$)/);
   await waitFor(async () =>
     expect((await opener()).contains(document.activeElement)).toBe(true),
   );
@@ -681,7 +745,7 @@ test.skipIf(!isAndroid)(
     await waitFor(() =>
       expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home),
     );
-    await clickButton("Channels");
+    await clickButton("Open channels");
     await act(async () => pending.resolve());
     await waitFor(() =>
       expect(account.replaceSidebarSelection).toHaveBeenCalled(),

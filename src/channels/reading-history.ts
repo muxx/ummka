@@ -32,17 +32,6 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     },
     getSnapshot: () => entries.at(-1),
     hasPrevious: () => entries.length > 0,
-    first<Result>(
-      select: (place: Place) => Result | undefined,
-      within: (place: Place) => boolean = () => true,
-    ) {
-      let start = entries.length;
-      while (start && within(entries[start - 1])) start--;
-      for (let i = start; i < entries.length; i++) {
-        const match = select(entries[i]);
-        if (match !== undefined) return match;
-      }
-    },
     discardWhile(matches: (place: Place) => boolean) {
       const length = entries.length;
       while (entries.length && matches(entries[entries.length - 1]))
