@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The environment may have waited for approval while a tag was retested.
+      # A tag may have been retested while the Pages artifact was uploading.
       - name: Recheck the latest APT test for each prepared DEB
         env:
           GH_TOKEN: ${{ github.token }}

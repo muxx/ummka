@@ -134,7 +134,6 @@ jobs:
       contents: read
       attestations: read
     outputs:
-      published: ${{ steps.release.outputs.published }}
       verified: ${{ steps.candidate.outputs.verified }}
     # Keep offline checks on PRs that deliberately skip the desktop build.
     if: ${{ !cancelled() && (needs.linux.result == 'success' || (github.event_name == 'pull_request' && needs.linux.result == 'skipped')) }}
@@ -589,17 +588,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    # A failed tag must never enter the release history used to rebuild APT.
-    # Before APT activation the existing GitHub release gates still apply.
-    needs: [javascript, mattermost, linux, linux-appimage, appimage-container, macos, android, linux-apt]
-    if: >-
-      !cancelled() && github.ref_type == 'tag' &&
-      needs.linux-apt.outputs.published != 'true' &&
-      needs.javascript.result == 'success' && needs.mattermost.result == 'success' &&
-      needs.linux.result == 'success' && needs.linux-appimage.result == 'success' &&
-      needs.appimage-container.result == 'success' && needs.macos.result == 'success' &&
-      needs.android.result == 'success' &&
-      (vars.UMMKA_APT_ENABLED != 'true' || needs.linux-apt.result == 'success')
+    # APT can fail or finish later without holding up a GitHub release.
+    needs: [javascript, mattermost, linux, linux-appimage, appimage-container, macos, android]
+    if: github.ref_type == 'tag'
+    outputs:
+      created_attempt: ${{ steps.release.outputs.created_attempt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -630,18 +623,30 @@ jobs:
       - name: Verify the tested Debian package against the release tag
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-          APT_ENABLED: ${{ vars.UMMKA_APT_ENABLED }}
-          APT_VERIFIED: ${{ needs.linux-apt.outputs.verified }}
         run: |
           deb=linux/ummka-linux-candidate-amd64.deb
-          if [[ $APT_ENABLED == true ]]; then
-            test "$APT_VERIFIED" = "$GITHUB_RUN_ATTEMPT:$(sha256sum "$deb" | cut -d' ' -f1)"
-          fi
           test "$(dpkg-deb -f "$deb" Package)" = ummka
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           test "v$(dpkg-deb -f "$deb" Version)" = "$RELEASE_TAG"
           mv "$deb" downloads/ummka-linux-amd64.deb
+      - name: Keep the original assets on a full tag retry
+        id: existing
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          exists=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$RELEASE_TAG" '
+              [.[][] | select(.tag_name == $tag)] |
+              if length == 0 then false
+              elif length == 1 and .[0].draft == false and .[0].prerelease == false then true
+              else error("Expected one stable release for " + $tag) end')
+          [[ $exists == true || $exists == false ]]
+          echo "published=$exists" >> "$GITHUB_OUTPUT"
       - name: Attest the Linux package
+        if: steps.existing.outputs.published != 'true'
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -651,6 +656,7 @@ jobs:
             downloads/ummka-linux-amd64.AppImage.zsync
           create-storage-record: false
       - name: Verify provenance before publication
+        if: steps.existing.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
@@ -661,6 +667,8 @@ jobs:
               --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           done
       - name: Publish macOS, Android and Linux
+        id: release
+        if: steps.existing.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -678,9 +686,14 @@ jobs:
             '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig},"linux-x86_64-appimage":{url:$imageUrl,signature:$imageSig},"linux-x86_64":{url:$debUrl,signature:$debSig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
           gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk ummka-linux-amd64.deb ummka-linux-amd64.AppImage* "$archive" "$archive.sig" latest.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Ummka $RELEASE_TAG"
+          echo "created_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   publish-apt:
-    if: github.repository == 'muxx/ummka' && github.ref_type == 'tag' && vars.UMMKA_APT_ENABLED == 'true'
+    if: >-
+      github.repository == 'muxx/ummka' && github.ref_type == 'tag' &&
+      vars.UMMKA_APT_ENABLED == 'true' && needs.publish.outputs.created_attempt == github.run_attempt &&
+      needs.linux-apt.result == 'success' &&
+      needs.linux-apt.outputs.verified != ''
     needs: [publish, linux-apt]
     permissions:
       contents: read
