@@ -285,6 +285,7 @@ type QuickActions = {
 };
 
 export function ComposerAttachButton({
+  ref,
   label,
   describedBy,
   field,
@@ -292,6 +293,7 @@ export function ComposerAttachButton({
   unavailable,
   choose,
 }: {
+  ref: RefObject<HTMLButtonElement | null>;
   label: string;
   describedBy?: string;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -301,6 +303,7 @@ export function ComposerAttachButton({
 }) {
   return (
     <button
+      ref={ref}
       className="draft-attach"
       type="button"
       aria-label={label}

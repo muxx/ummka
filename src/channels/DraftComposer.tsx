@@ -14,7 +14,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
+import {
+  hasDocumentPicker,
+  hasPrimaryShortcutModifier,
+  isAndroid,
+  isMobile,
+} from "../build-platform.ts";
 import {
   firesTouchEvents,
   guardButtonActivation,
@@ -67,6 +72,7 @@ import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import type { QuoteDraft } from "./post-action-scope.ts";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import { SelectionReply } from "./SelectionReply.tsx";
+import { shortcutKey } from "./shortcut-key.ts";
 import { useComposerFileDrop } from "./use-composer-file-drop.ts";
 import { useComposerHeight } from "./use-composer-height.ts";
 import {
@@ -96,6 +102,7 @@ type FieldProps = {
   commands?: ComposerCommandSource;
   mentions?: ComposerMentionSource;
   ownReactions?: ComposerReactionSource;
+  onLastPost?: (action: "reply" | "react", field: HTMLTextAreaElement) => void;
   editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability
@@ -357,6 +364,7 @@ function DraftField({
     commands,
     mentions,
     editLast,
+    onLastPost,
     upload,
     selections,
     focusWhenReady = true,
@@ -1086,26 +1094,41 @@ function DraftField({
           value={state.message}
           onKeyDown={(event) => {
             if (suggestions.keyDown(event)) return;
+            if (event.getModifierState("AltGraph")) return;
+            const popupOpen =
+              suggestions.open ||
+              event.currentTarget.getAttribute("aria-expanded") === "true";
+            if (
+              event.shiftKey &&
+              !event.altKey &&
+              hasPrimaryShortcutModifier(event) &&
+              shortcutKey(event.nativeEvent, "composer") === "\\"
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat && !toolsDisabled && !popupOpen)
+                onLastPost?.("react", event.currentTarget);
+              return;
+            }
             if (
               event.key === "ArrowUp" &&
               !event.repeat &&
               !event.altKey &&
               !event.ctrlKey &&
               !event.metaKey &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing &&
-              !pending &&
-              !state.conflict &&
-              !sending.busy &&
+              !toolsDisabled &&
               !editor.getSnapshot().changingFiles &&
               !event.currentTarget.value &&
               !editor.getSnapshot().stored.adopted?.files.length &&
               !attachments?.snapshot().files.length &&
               !attachments?.snapshot().busy &&
               !attachments?.snapshot().syncFailed &&
-              event.currentTarget.getAttribute("aria-expanded") !== "true" &&
-              editLast?.(event.currentTarget)
+              !popupOpen
             ) {
+              if (event.shiftKey) {
+                if (editor.location.rootId || !onLastPost) return;
+                onLastPost("reply", event.currentTarget);
+              } else if (!editLast?.(event.currentTarget)) return;
               event.preventDefault();
               return;
             }
@@ -1270,6 +1293,7 @@ function DraftField({
               upload?.kind === "allowed" &&
               !files?.denied && (
                 <ComposerAttachButton
+                  ref={tools.attachButton}
                   label={fileCopy.attach}
                   describedBy={holdId}
                   field={fieldRef}

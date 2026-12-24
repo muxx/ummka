@@ -39,7 +39,7 @@ function editor(field: HTMLTextAreaElement) {
 
 async function choose(
   ui: ReturnType<typeof within>,
-  choice: "composerExisting" | "composerPair" | "composerReply" | "cancel",
+  choice: "composerExisting" | "composerReply" | "cancel",
 ) {
   const attach = await ui.findByRole("button", { name: "Attach a file" });
   await invoke("prepare_draft_picker_fixture", { choice });
@@ -476,7 +476,16 @@ export async function checkChannelFilePicker(
     }
     await checkSystemPaste(field, true);
 
-    await choose(ui, "composerPair");
+    await invoke("prepare_draft_picker_fixture", { choice: "composerPair" });
+    field.focus({ preventScroll: true });
+    flushSync(() =>
+      fireEvent.keyDown(field, {
+        key: "г",
+        code: "KeyU",
+        metaKey: usesMacOSOverlay,
+        ctrlKey: !usesMacOSOverlay,
+      }),
+    );
     await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));
     await list.findByRole("button", { name: "Remove composer-ready.png" });

@@ -167,6 +167,7 @@ import {
   acknowledgedReactionRows,
   ReactionFeedback,
   ReactionIcon,
+  supportsReactions,
 } from "./PublishedPostReactions.tsx";
 import {
   PublishedReaderWindow,
@@ -199,6 +200,7 @@ import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
+import { isShortcutHelp, punctuationKey } from "./shortcut-key.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import { threadTarget } from "./submit-channel-reaction.ts";
 import {
@@ -531,11 +533,13 @@ export function ChannelsWorkspace({
   const settingsButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState<{
+    shortcuts?: boolean;
     returnFocus: HTMLElement | null;
   } | null>(null);
-  const openSettingsFromFocus = useCallback(() => {
+  const openSettingsFromFocus = useCallback((shortcuts = false) => {
     const focused = document.activeElement;
     setSettingsOpen((current) => ({
+      shortcuts,
       returnFocus: current
         ? current.returnFocus
         : focused instanceof HTMLElement
@@ -3164,11 +3168,23 @@ export function ChannelsWorkspace({
       ? channel
       : null;
   const searchShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (openingDestination) return;
+    if (
+      !isMobile &&
+      isShortcutHelp(event) &&
+      !document.querySelector("dialog[open]")
+    ) {
+      event.preventDefault();
+      if (!event.repeat) openSettingsFromFocus(true);
+      return;
+    }
     if (
       !event.defaultPrevented &&
       !event.repeat &&
       !event.isComposing &&
-      event.key === "," &&
+      event.keyCode !== 229 &&
+      !event.getModifierState("AltGraph") &&
+      punctuationKey(event, ",") &&
       !event.altKey &&
       !event.shiftKey &&
       hasPrimaryShortcutModifier(event) &&
@@ -3182,6 +3198,7 @@ export function ChannelsWorkspace({
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
+      event.getModifierState("AltGraph") ||
       event.altKey ||
       (!event.shiftKey && !isDesktop) ||
       !hasPrimaryShortcutModifier(event) ||
@@ -3878,6 +3895,17 @@ export function ChannelsWorkspace({
         />
       );
     }
+    const latestPost = () => {
+      const state = reader?.getSnapshot();
+      const posts = state ? state.replies : timeline.page?.posts;
+      const id = rootId
+        ? state && threadTarget(state, target.id, rootId)
+        : timeline.latest && posts && latestReactionTarget(target.id, posts);
+      if (!id) return;
+      return state?.root?.id === id
+        ? state.root
+        : posts?.find((post) => post.id === id);
+    };
     return (
       <DraftComposer
         connection={connection}
@@ -3913,23 +3941,35 @@ export function ChannelsWorkspace({
         }}
         maxPostSize={policy.server.value?.maxPostSize}
         keys={userPreferences?.composerKeys}
+        onLastPost={(action, field) => {
+          const post = latestPost();
+          if (!post || dialogOpen || !supportsReactions(post)) return;
+          if (action === "reply") {
+            if (rootId) return;
+            if (
+              (activeThread?.rootId ?? activeThread?.id) ===
+              (post.rootId ?? post.id)
+            )
+              replyField.current?.focus({ preventScroll: true });
+            else openChannelThread(post);
+            return;
+          }
+          const access = publishedReactions.timeline.access(target.id);
+          if (!access || access.archived || access.add !== "allowed") return;
+          publishedReactions.open({
+            kind: "palette",
+            post,
+            surface: rootId ? "thread" : "channel",
+            anchor: field,
+            keyboard: true,
+          });
+        }}
         ownReactions={() => {
-          const state = reader?.getSnapshot();
-          const posts = state ? state.replies : timeline.page?.posts;
-          const id = rootId
-            ? state && threadTarget(state, target.id, rootId)
-            : timeline.latest &&
-              posts &&
-              latestReactionTarget(target.id, posts);
-          if (!id) return;
-          const row =
-            state?.root?.id === id
-              ? state.root
-              : posts?.find((post) => post.id === id);
+          const row = latestPost();
           if (!row) return;
           const access = publishedReactions.timeline.access(target.id);
           return {
-            ...publishedReactions.writes.row(id),
+            ...publishedReactions.writes.row(row.id),
             customEmojiId: publishedReactions.customEmojiId,
             names: (write) =>
               acknowledgedReactionRows(
@@ -5557,6 +5597,8 @@ export function ChannelsWorkspace({
           <WorkspaceSettings
             key={connection.rid}
             compact={compact}
+            showShortcuts={settingsOpen.shortcuts}
+            composerKeys={userPreferences?.composerKeys}
             returnFocus={settingsOpen.returnFocus}
             server={policy.server.value}
             saveDrafts={saveUpdateDrafts}

@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
+import { preserveComposerSelection } from "./composer-selection.ts";
 import "./composer-emoji-picker.css";
 
 export const ComposerEmojiModal = createContext<
@@ -229,6 +230,7 @@ export function EmojiPaletteDialog({
     // Set the native dialog's initial focus before opening. Focusing search
     // even briefly on a touch opening can summon the software keyboard.
     target?.setAttribute("autofocus", "");
+    const restoreSelection = preserveComposerSelection(anchor);
     anchor.focus({ preventScroll: true });
     register?.(modal);
     modal.showModal();
@@ -240,6 +242,7 @@ export function EmojiPaletteDialog({
     return () => {
       target?.removeAttribute("autofocus");
       modal.close();
+      restoreSelection?.();
       register?.(null);
       window.removeEventListener("resize", measure);
       viewport?.removeEventListener("resize", measure);

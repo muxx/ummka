@@ -341,7 +341,7 @@ test("formatting before a completed channel keeps subsequent prose out of search
   expect(input.value).toBe("See ~design-review ");
   fireEvent.change(input, { target: { value: "See ~design-review, next" } });
   input.setSelectionRange(0, 3);
-  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "b", code: "KeyB", ctrlKey: true });
   expect(input.value).toBe("**See** ~design-review, next");
   fireEvent.change(input, { target: { value: input.value + " steps" } });
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 250)));
@@ -365,7 +365,7 @@ test("formatting after a retained dash keeps it outside the channel address", as
   const prefix = "See ~design-review-";
   expect(input.value).toBe(prefix + "next");
   input.setSelectionRange(prefix.length, prefix.length + 1);
-  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "b", code: "KeyB", ctrlKey: true });
   expect(input.value).toBe(prefix + "**n**ext");
   const caret = prefix.length + 1;
   fireEvent.change(input, {
@@ -499,6 +499,175 @@ test("opens and closes preview across keyboard layouts", async () => {
   expect([input.selectionStart, input.selectionEnd]).toEqual([2, 6]);
 });
 
+const primary = {
+  metaKey: platform.usesCommandKey,
+  ctrlKey: !platform.usesCommandKey,
+};
+const withAlt = { ...primary, altKey: true };
+const style = { shiftKey: true, altKey: true };
+
+test("translated reaction keys preserve UK Shift+Tilde and AltGr", async () => {
+  const { connection } = storage();
+  const onLastPost = vi.fn();
+  render(
+    <DraftComposer {...inputs(connection)} onLastPost={onLastPost} online />,
+  );
+  const input = await field();
+  input.focus();
+  const chord = { ...primary, shiftKey: true };
+  expect(
+    fireEvent.keyDown(input, { ...chord, code: "Backslash", key: "~" }),
+  ).toBe(true);
+  expect(onLastPost).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { ...chord, code: "IntlBackslash", key: "|" });
+  expect(onLastPost).toHaveBeenCalledExactlyOnceWith("react", input);
+  onLastPost.mockClear();
+  // Ukrainian, German ISO and Kazakh Shift+Backslash.
+  for (const key of ["Ґ", "'", "/"]) {
+    const translated = { ...chord, code: "Backslash", key };
+    fireEvent.keyDown(input, { ...translated, modifierAltGraph: true });
+    expect(onLastPost).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, translated);
+    expect(onLastPost).toHaveBeenCalledExactlyOnceWith("react", input);
+    onLastPost.mockClear();
+  }
+});
+
+test("distinct Dvorak letters do not trigger commands by position", async () => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: "Dvorak" } });
+  input.select();
+  for (const [key, code] of [
+    ["j", "KeyC"],
+    [".", "KeyE"],
+    ["y", "KeyT"],
+  ])
+    expect(fireEvent.keyDown(input, { ...withAlt, key, code })).toBe(true);
+  expect(fireEvent.keyDown(input, { ...style, key: "Q", code: "KeyX" })).toBe(
+    true,
+  );
+  expect(input.value).toBe("Dvorak");
+});
+
+test.skipIf(platform.targetPlatform !== "linux")(
+  "stripped level-three keys cannot open a reaction or emoji picker",
+  async () => {
+    const { connection } = storage();
+    const onLastPost = vi.fn();
+    render(
+      <DraftComposer {...inputs(connection)} onLastPost={onLastPost} online />,
+    );
+    const input = await field();
+    input.focus();
+    for (const key of ["\\", "|", "E"]) {
+      expect(
+        fireEvent.keyDown(input, { ...primary, shiftKey: true, key, code: "" }),
+      ).toBe(true);
+    }
+    expect(onLastPost).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.each([
+  ["с", "KeyC", withAlt, "План", "`План`"],
+  ["c", "KeyI", withAlt, "Dvorak", "`Dvorak`"],
+  ["ç", "KeyC", withAlt, "a\nb", "\n```\na\nb\n```\n"],
+  ["с", "KeyC", withAlt, "", "``"],
+  ["л", "KeyK", withAlt, "", "[Текст ссылки](https://)"],
+  ["Ч", "KeyX", style, "тест", "~~тест~~"],
+  ["&", "Digit7", style, "a\nb", "1. a\n2. b"],
+  ["∞", "Digit8", style, "a\nb", "- a\n- b"],
+  ["(", "Digit9", style, "a\nb", "> a\n> b"],
+] as const)(
+  "composer shortcut %s on %s formats %s without the toolbar",
+  async (key, code, modifiers, text, expected) => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    input.focus();
+    fireEvent.change(input, { target: { value: text } });
+    input.setSelectionRange(0, text.length, "backward");
+    const event = { key, code, ...modifiers };
+    expect(fireEvent.keyDown(input, event)).toBe(false);
+    fireEvent.keyDown(input, { ...event, repeat: true });
+    expect(input.value).toBe(expected);
+    expect(document.activeElement).toBe(input);
+    if (code === "KeyC" || code === "KeyI") {
+      expect(input.selectionStart).toBe(text.includes("\n") ? 5 : 1);
+      expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(
+        text,
+      );
+      if (text) expect(input.selectionDirection).toBe("backward");
+    }
+    expect(connection.submitDraft).not.toHaveBeenCalled();
+  },
+);
+test("composer shortcuts protect fenced code, composition and native commands", async () => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  const text = "```ts\nconst x = 1;\n```";
+  fireEvent.change(input, { target: { value: text } });
+  input.setSelectionRange(6, 11);
+  for (const chord of [
+    { ...primary, key: "b", code: "KeyB" },
+    { ...withAlt, key: "с", code: "KeyC" },
+    { ...style, key: "Ч", code: "KeyX" },
+    { ...primary, key: "k", code: "KeyK" },
+  ])
+    expect(fireEvent.keyDown(input, chord)).toBe(false);
+  expect(input.value).toBe(text);
+  input.select();
+  for (const extra of [
+    { isComposing: true },
+    { keyCode: 229 },
+    { modifierAltGraph: true },
+    { shiftKey: true },
+    { metaKey: true, ctrlKey: true },
+    { altKey: false },
+  ])
+    expect(
+      fireEvent.keyDown(input, {
+        ...withAlt,
+        key: "c",
+        code: "KeyC",
+        ...extra,
+      }),
+    ).toBe(true);
+  expect(input.value).toBe(text);
+});
+test.each([
+  { ...withAlt, key: "Dead" },
+  { ...primary, shiftKey: true, key: "У" },
+])(
+  "composer shortcut opens the emoji picker and cancels back into the selection ($key)",
+  async (chord) => {
+    const { connection } = storage();
+    render(<DraftComposer {...inputs(connection)} online />);
+    const input = await field();
+    input.focus();
+    fireEvent.change(input, { target: { value: "План" } });
+    input.setSelectionRange(1, 3, "backward");
+    fireEvent.keyDown(input, { ...chord, code: "KeyE" });
+    const picker = await screen.findByRole("dialog", {
+      name: "Вставить эмодзи",
+    });
+    expect(document.activeElement).toBe(within(picker).getByRole("combobox"));
+    fireEvent(picker, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]).toEqual([1, 3, "backward"]);
+    expect(input.value).toBe("План");
+  },
+);
+
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();
   rows.set("A/", { message: "🎉 первая\nвторая", revision: "1" });
@@ -519,14 +688,16 @@ test("format and preview return the source selection without saving or submittin
   const message = await field();
   message.focus();
   message.setSelectionRange(0, 2, "backward");
-  fireEvent.keyDown(message, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(message, { key: "b", code: "KeyB", ctrlKey: true });
   expect(message.value).toBe("**🎉** первая\nвторая");
   expect([
     message.selectionStart,
     message.selectionEnd,
     message.selectionDirection,
   ]).toEqual([2, 4, "backward"]);
-  fireEvent.click(screen.getByRole("button", { name: "Форматирование" }));
+  fireEvent.keyDown(message, { ...withAlt, key: "е", code: "KeyT" });
+  expect(document.activeElement).toBe(message);
+  expect(message.selectionDirection).toBe("backward");
   message.setSelectionRange(8, message.value.length, "forward");
   fireEvent.click(
     await screen.findByRole("button", { name: "Нумерованный список" }),
@@ -2091,6 +2262,7 @@ test("free arguments use a described sample, and the saved example remains avail
   const props = {
     ...inputs(connection),
     online: true,
+    onLastPost: vi.fn(),
     commands: { teamId: "team", catalog: commandCatalog, read },
   };
   const view = render(<DraftComposer {...props} />);
@@ -2099,6 +2271,13 @@ test("free arguments use a described sample, and the saved example remains avail
   typeCommand(input, "/Me  MiX  ");
   const sample = await screen.findByText("/me [text]");
   expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(input, {
+    ...primary,
+    key: "|",
+    code: "Backslash",
+    shiftKey: true,
+  });
+  expect(props.onLastPost).not.toHaveBeenCalled();
   expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
     sample.parentElement?.id,
   );

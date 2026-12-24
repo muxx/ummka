@@ -866,6 +866,7 @@ export function OwnPostInlineEditor({
                 upload.kind === "allowed" &&
                 !fileView?.denied && (
                   <ComposerAttachButton
+                    ref={tools.attachButton}
                     label={fileText.attach}
                     field={field}
                     disabled={

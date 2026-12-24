@@ -20,7 +20,13 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  targetPlatform,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
+import { zoomKey } from "../desktop/zoom-key.ts";
 import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -1707,6 +1713,13 @@ test("the Settings shortcut returns focus to the composer and keeps the draft", 
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   expect(document.activeElement).toBe(editor);
   expect(editor.value).toBe("Continue editing");
+  fireEvent.keyDown(editor, {
+    key: "б",
+    code: "Comma",
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+  });
+  await screen.findByRole("dialog", { name: "Settings" });
 });
 
 test.skipIf(isMobile)(
@@ -1752,5 +1765,97 @@ test.skipIf(isMobile)(
     } finally {
       localStorage.removeItem("ummka.spellcheck");
     }
+  },
+);
+
+test.skipIf(isMobile)(
+  "composer shortcuts open localized help directly and restore the draft",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    publishedConversation("Help");
+    await openSyntheticDesign();
+    const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Design…",
+    });
+    input.focus();
+    fireEvent.change(input, { target: { value: "draft" } });
+    input.select();
+    const key = {
+      code: "Slash",
+      key: ".",
+      ctrlKey: !usesMacOSOverlay,
+      metaKey: usesMacOSOverlay,
+    };
+    expect(fireEvent.keyDown(input, { ...key, modifierAltGraph: true })).toBe(
+      true,
+    );
+    if (targetPlatform === "linux") {
+      // WebKitGTK drops the Neo modifier. GTK strips the physical position.
+      expect(fireEvent.keyDown(input, { ...key, code: "", key: "/" })).toBe(
+        true,
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    const minus = new KeyboardEvent("keydown", {
+      ...key,
+      key: "-",
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(input, minus);
+    expect(zoomKey(minus)).toBe("zoom-out");
+    // On AZERTY the physical Slash key is an exclamation mark.
+    expect(fireEvent.keyDown(input, { ...key, key: "!" })).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(input, key);
+    const label = await screen.findByText("Code (block for multiple lines)");
+    await userEvent.tab();
+    if (document.activeElement?.getAttribute("aria-label") === "Close")
+      await userEvent.tab();
+    expect(document.activeElement).toBe(
+      label.closest(".workspace-settings__panel"),
+    );
+    expect(label.nextElementSibling?.textContent).toBe(
+      usesMacOSOverlay ? "⌘ ⌥ C" : "Ctrl Alt C",
+    );
+    expect(
+      screen.getByText("Attach a file").nextElementSibling?.textContent,
+    ).toBe(usesMacOSOverlay ? "⌘ U" : "Ctrl U");
+    // German keyboards produce slash with Shift+7.
+    fireEvent.keyDown(label, {
+      ...key,
+      code: "Digit7",
+      key: "/",
+      shiftKey: true,
+    });
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("draft");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+    const french = { ...key, key: "/", code: "Period", shiftKey: true };
+    // Kazakh Shift+Backslash produces slash but is reserved for reactions.
+    const kazakh = { ...key, key: "№" };
+    for (const translated of [french, kazakh]) {
+      fireEvent.keyDown(input, translated);
+      fireEvent.keyDown(
+        await screen.findByText("Code (block for multiple lines)"),
+        translated,
+      );
+      expect(document.activeElement).toBe(input);
+    }
+    input.setSelectionRange(1, 4, "backward");
+    fireEvent.keyDown(input, key);
+    const dialog = await screen.findByRole("dialog");
+    input.setSelectionRange(0, 0);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Close" }),
+    );
+    expect([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]).toEqual([1, 4, "backward"]);
+    expect(document.activeElement).toBe(input);
   },
 );

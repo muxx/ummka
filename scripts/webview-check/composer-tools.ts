@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { isAndroid, usesCommandKey } from "../../src/build-platform.ts";
@@ -54,6 +55,26 @@ export async function checkComposerTools({
         "Shrinking the reply changed its layout or the channel draft",
       );
   });
+  const sample = "one\ntwo";
+  flushSync(() => fireEvent.input(reply, { target: { value: sample } }));
+  reply.focus({ preventScroll: true });
+  reply.setSelectionRange(0, sample.length, "backward");
+  flushSync(() =>
+    fireEvent.keyDown(reply, {
+      key: "с",
+      code: "KeyC",
+      altKey: true,
+      metaKey: usesCommandKey,
+      ctrlKey: !usesCommandKey,
+    }),
+  );
+  if (
+    reply.value.trim() !== "```\none\ntwo\n```" ||
+    reply.value.slice(reply.selectionStart, reply.selectionEnd) !== sample ||
+    channel.value !== neighbor
+  )
+    throw Error("Multiline code changed the wrong draft or lost its selection");
+  flushSync(() => fireEvent.input(reply, { target: { value: start } }));
   const selected = start.slice(0, 6);
   const marked = `**${selected}**${start.slice(6)}`;
   reply.focus({ preventScroll: true });
@@ -61,10 +82,15 @@ export async function checkComposerTools({
   if (sendBold) {
     const pressed: string[] = [];
     function observe(event: KeyboardEvent) {
-      if (event.isTrusted && event.target === reply)
-        pressed.push(
-          (event.ctrlKey ? "Ctrl+" : "") + event.code + "/" + event.key,
-        );
+      if (!event.isTrusted || event.target !== reply) return;
+      pressed.push(
+        (event.ctrlKey ? "Ctrl+" : "") + event.code + "/" + event.key,
+      );
+      if (event.code === "KeyB")
+        void invoke("trace_webview_check", {
+          step: "composer-bold-key",
+          finished: true,
+        });
     }
     window.addEventListener("keydown", observe, true);
     try {
