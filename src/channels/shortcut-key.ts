@@ -44,7 +44,10 @@ export function shortcutKey(
         event.shiftKey &&
         (key === "|" ||
           key === "\\" ||
-          (event.code === "Backslash" && (key === "/" || nonLatinLetter(key))))
+          // Shift+Backslash produces punctuation on German and Kazakh
+          // layouts or a local letter on Ukrainian. Keep UK tilde free.
+          (event.code === "Backslash" &&
+            (/^\p{Punctuation}$/u.test(key) || nonLatinLetter(key))))
       )
         return "\\";
     }
@@ -97,9 +100,14 @@ export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
   if (strippedPosition(event)) return false;
   if (event.key === key) return true;
   if (event.shiftKey) return false;
-  // Russian Slash produces a period. On German and French layouts
+  // Russian Slash produces a period, Kazakh a numero sign. On German and French layouts
   // keep minus (zoom) and exclamation available on that same key.
-  if (key === "/" && event.code === "Slash" && event.key === ".") return true;
+  if (
+    key === "/" &&
+    event.code === "Slash" &&
+    (event.key === "." || event.key === "№")
+  )
+    return true;
   return (
     event.code === (key === "," ? "Comma" : "Slash") &&
     nonLatinLetter(event.key)

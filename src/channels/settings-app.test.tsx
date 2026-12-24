@@ -1834,12 +1834,16 @@ test.skipIf(isMobile)(
     expect(input.value).toBe("draft");
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
     const french = { ...key, key: "/", code: "Period", shiftKey: true };
-    fireEvent.keyDown(input, french);
-    fireEvent.keyDown(
-      await screen.findByText("Code (block for multiple lines)"),
-      french,
-    );
-    expect(document.activeElement).toBe(input);
+    // Kazakh Shift+Backslash produces slash but is reserved for reactions.
+    const kazakh = { ...key, key: "№" };
+    for (const translated of [french, kazakh]) {
+      fireEvent.keyDown(input, translated);
+      fireEvent.keyDown(
+        await screen.findByText("Code (block for multiple lines)"),
+        translated,
+      );
+      expect(document.activeElement).toBe(input);
+    }
     input.setSelectionRange(1, 4, "backward");
     fireEvent.keyDown(input, key);
     const dialog = await screen.findByRole("dialog");
