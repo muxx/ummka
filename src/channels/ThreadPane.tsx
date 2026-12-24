@@ -1923,6 +1923,11 @@ function ThreadContent({
           canPageRemote={canPageRemote}
           waitingForMark={checkingOpeningMark}
           openingAtUnread={openingBoundary !== undefined}
+          checkingSavedUnread={
+            openingBoundary !== undefined &&
+            reader.hasStoredWindow &&
+            refreshed !== reader
+          }
           liveUnread={liveUnread}
           retainedPlace={
             post.rootId || retained?.place.pendingUnread
@@ -2413,6 +2418,7 @@ type FeedProps = {
   canPageRemote: boolean;
   waitingForMark: boolean;
   openingAtUnread: boolean;
+  checkingSavedUnread: boolean;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
@@ -2957,14 +2963,17 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             targetPlatform === "darwin" ? this.followOnReturn : undefined,
           )
         : undefined;
-    const arrival = this.props.state.newReply;
-    // A saved end can be stale. Keep the unread reply already on screen
-    // through this verification, then follow subsequent live arrivals as usual.
+    const arrival =
+      this.props.state.newReply?.id !== previous.state.newReply?.id
+        ? this.props.state.newReply
+        : undefined;
+    // The verified page may still end at the old reply while SQLite
+    // already includes the next one. Both belong to the same opening.
     const keepUnread =
       this.placedUnread &&
       this.positionOpeningReply &&
-      arrival?.source === "reopened" &&
-      arrival.id !== previous.state.newReply?.id;
+      (arrival?.source === "reopened" ||
+        (previous.checkingSavedUnread && !arrival && append === "end"));
     const reading =
       keepUnread || append
         ? { ...place, atEnd: !keepUnread && append === "end" }
@@ -2978,12 +2987,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const followsReply =
       !keepUnread &&
       !keepLink &&
-      (append === "end" ||
-        Boolean(
-          arrival &&
-            arrival.id !== previous.state.newReply?.id &&
-            reading.atEnd,
-        ));
+      (append === "end" || Boolean(arrival && reading.atEnd));
     // Keep an explicitly focused post in view before following the tail.
     // A verified append can follow the tail while composing.
     const { focusedId } = previous;

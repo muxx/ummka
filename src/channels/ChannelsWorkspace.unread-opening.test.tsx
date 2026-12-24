@@ -25,6 +25,7 @@ async function openSavedThread(
   options: {
     ownLast?: boolean;
     twoUnread?: boolean;
+    newerLocalTail?: boolean;
     rootGate?: Promise<void>;
     older?: Promise<void>;
   } = {},
@@ -113,7 +114,7 @@ async function openSavedThread(
       else if (!options.rootGate || direction === "down") await pending.promise;
       if (direction === "down") received = true;
       const bound = cursor?.createAt ?? fromCreateAt;
-      const rows = [...saved, next].filter(
+      const rows = (options.newerLocalTail ? saved : [...saved, next]).filter(
         (row) =>
           bound === undefined ||
           (direction === "up" ? row.createAt < bound : row.createAt > bound),
@@ -323,13 +324,18 @@ test.each([
   },
 );
 
-test.each(["inbox", "channel"] as const)(
-  "a long reply discovered during saved end verification keeps the first unread visible from %s",
-  async (entry) => {
+test.each([
+  { entry: "inbox", newerLocalTail: false },
+  { entry: "channel", newerLocalTail: false },
+  { entry: "inbox", newerLocalTail: true },
+  { entry: "channel", newerLocalTail: true },
+] as const)(
+  "a long reply discovered during saved end verification keeps the first unread visible %j",
+  async ({ entry, newerLocalTail }) => {
     const { account, pane, pending, next } = await openSavedThread(
       entry,
       "old end",
-      { twoUnread: true },
+      { twoUnread: true, newerLocalTail },
     );
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
     const feed = pane.getByLabelText("Replies");
