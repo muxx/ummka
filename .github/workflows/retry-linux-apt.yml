@@ -1,0 +1,52 @@
+name: Retry failed APT check
+on:
+  workflow_run:
+    workflows: ["Native host"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    # Only the protected default branch runs this job. Never check out a tag or PR here.
+    if: >-
+      github.repository == 'muxx/ummka' && vars.UMMKA_APT_ENABLED == 'true' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Retry only the original failed linux-apt job after release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          job=$(gh api --paginate --slurp "$run/attempts/1/jobs?per_page=100" |
+            jq -r --arg tag "$RELEASE_TAG" --arg sha "$COMMIT" --argjson run "$RUN_ID" '
+              [.[].jobs[] | select(.run_id == $run and .run_attempt == 1 and
+                .head_branch == $tag and .head_sha == $sha and .status == "completed")] |
+              select(any(.[]; .name == "publish" and .conclusion == "success")) |
+              map(select(.name == "linux-apt" and .conclusion == "failure")) |
+              select(length == 1) | .[0].id')
+          [[ -n $job ]] || exit 0
+          [[ $job =~ ^[0-9]+$ ]]
+          gh api "$repo/releases/tags/$RELEASE_TAG" |
+            jq -e --arg tag "$RELEASE_TAG" '.tag_name == $tag and .draft == false and .prerelease == false' >/dev/null
+          test "$(gh api "$repo/commits/$RELEASE_TAG" --jq .sha)" = "$COMMIT"
+          # A maintainer may already have started another attempt.
+          attempt=$(gh api "$run" --jq .run_attempt)
+          [[ $attempt == 1 ]] || exit 0
+          gh api --method POST "$repo/actions/jobs/$job/rerun"

@@ -31,11 +31,13 @@ For signing setup and platform checks, see [macOS](releasing-macos.md) and [Andr
 
 ### APT publication
 
-When APT publication is enabled, a failed `linux-apt` check on a new tag blocks the GitHub release for all platforms. After the release, Pages publishes the APT index separately. Every publication requires a passing test for each DEB, matched by version, SHA-256 and the latest CI attempt.
+A tag publishes the GitHub release once the regular platform checks pass. A failed `linux-apt` job can leave **Native host** red even though the release is available. Check `publish` and GitHub Releases before retrying. Never replace the tag or its assets to fix APT.
 
-1. In **Native host** for the exact tag and commit, open `publish-apt`. Save links to the successful signing step and Pages deployment. Follow [RFC 1169 for the first publication](https://github.com/muxx/ummka-docs/blob/d291517df34188e369f4f0ced08a19b429228a38/rfc/1169-p1-linux-apt-repository.md#первая-официальная-публикация).
-2. If either step failed, was cancelled or skipped, or lacks evidence, keep the release and tag. Check the live site first. If needed, [retest the published DEB and run the full Linux APT workflow from protected `master`](https://github.com/muxx/ummka-docs/blob/d291517df34188e369f4f0ced08a19b429228a38/rfc/1169-p1-linux-apt-repository.md#как-восстановить-публикацию). Verify the live signature, `Valid-Until`, DEB digest and client index.
-3. A scheduled or manual refresh can restore the site. Keep `UMMKA_DEB_APT_UPDATES` off until a successful tag run provides both links and the remaining activation checks in RFC 1169 pass.
+Before enabling `UMMKA_APT_ENABLED`, restrict both `apt-signing` and `github-pages` to protected `master` and trusted release tags (`v*`). Restrict who can update those refs. Use GitHub Actions as the Pages source, without required reviewers or wait timers in either environment. Keep the signing subkey in `apt-signing` only. Follow [RFC 1204 for the first publication](https://github.com/muxx/ummka-docs/blob/main/rfc/done/1204-linux-apt-repository.md#первая-официальная-публикация).
+
+1. A successful tag check and a newly created release trigger `publish-apt`. **Linux APT** also refreshes the seven-day index daily at 04:17 UTC. Both paths verify every DEB against the latest test attempt, tag, commit and SHA-256 before signing and again before deployment. Failed checks leave the previous index and its expiry unchanged.
+2. If the first `linux-apt` attempt fails but the release succeeds, **Retry failed APT check** requests one rerun of that job. It tests the published DEB. After success, the next daily refresh can publish it. For immediate recovery or a missed retry, [verify the result and run the full Linux APT workflow from protected master](https://github.com/muxx/ummka-docs/blob/main/rfc/done/1204-linux-apt-repository.md#как-восстановить-публикацию). A missing or failed test still blocks the entire index.
+3. Monitor failed runs and the live `Valid-Until`. After a deployment error check the live site before retrying. Keep `UMMKA_DEB_APT_UPDATES` off until a successful tag run provides signing and deployment evidence and the remaining activation checks in RFC 1204 pass.
 
 ## Frontend notices
 
