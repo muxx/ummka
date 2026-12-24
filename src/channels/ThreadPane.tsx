@@ -2243,14 +2243,18 @@ function ThreadEdge({
   }, [reader, direction]);
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
+  // open() owns the first forward request. Its unread boundary can still
+  // replace the cached cursor while the root is being confirmed.
+  const readPage = reader.hasReadPage();
   useEffect(() => {
-    if (online && pendingTail !== undefined) void reader.more("down");
-  }, [online, pendingTail, reader]);
+    if (online && readPage && pendingTail !== undefined)
+      void reader.more("down");
+  }, [online, readPage, pendingTail, reader]);
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
     local &&
-    (!online || reader.hasReadPage()) &&
+    (!online || readPage) &&
     reader.getSnapshot()[direction === "up" ? "down" : "up"].status === "end";
   useEffect(() => {
     const target = marker.current;
