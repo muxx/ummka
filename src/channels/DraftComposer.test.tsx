@@ -506,7 +506,7 @@ const primary = {
 const withAlt = { ...primary, altKey: true };
 const style = { shiftKey: true, altKey: true };
 
-test("UK ISO pipe opens reactions while Shift+Tilde leaves the draft focused", async () => {
+test("UK ISO pipe and Ukrainian Ґ open reactions while Shift+Tilde stays in the draft", async () => {
   const { connection } = storage();
   const onLastPost = vi.fn();
   render(
@@ -520,6 +520,12 @@ test("UK ISO pipe opens reactions while Shift+Tilde leaves the draft focused", a
   ).toBe(true);
   expect(onLastPost).not.toHaveBeenCalled();
   fireEvent.keyDown(input, { ...chord, code: "IntlBackslash", key: "|" });
+  expect(onLastPost).toHaveBeenCalledExactlyOnceWith("react", input);
+  onLastPost.mockClear();
+  const ukrainian = { ...chord, code: "Backslash", key: "Ґ" };
+  fireEvent.keyDown(input, { ...ukrainian, modifierAltGraph: true });
+  expect(onLastPost).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, ukrainian);
   expect(onLastPost).toHaveBeenCalledExactlyOnceWith("react", input);
 });
 

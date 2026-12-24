@@ -115,6 +115,7 @@ export default function WorkspaceSettings({
   language,
   compact: compactWindow,
   showShortcuts,
+  composerKeys,
   returnFocus,
   opener,
   server,
@@ -129,6 +130,7 @@ export default function WorkspaceSettings({
   language: EntryLanguage;
   compact: boolean;
   showShortcuts?: boolean;
+  composerKeys: WorkspacePreferences["composerKeys"];
   returnFocus: HTMLElement | null;
   opener: RefObject<HTMLButtonElement | null>;
   server: ServerPolicy | null;
@@ -397,10 +399,7 @@ export default function WorkspaceSettings({
               />
             )}
             {active === "shortcuts" && (
-              <KeyboardShortcuts
-                language={language}
-                keys={preferences?.composerKeys}
-              />
+              <KeyboardShortcuts language={language} keys={composerKeys} />
             )}
             {active === "security" && (
               <SecurityPage

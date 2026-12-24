@@ -5598,6 +5598,7 @@ export function ChannelsWorkspace({
             key={connection.rid}
             compact={compact}
             showShortcuts={settingsOpen.shortcuts}
+            composerKeys={userPreferences?.composerKeys}
             returnFocus={settingsOpen.returnFocus}
             server={policy.server.value}
             saveDrafts={saveUpdateDrafts}

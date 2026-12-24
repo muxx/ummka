@@ -1915,3 +1915,30 @@ test("choosing an emoji edits only the inline field without saving the post", as
   expect(draft.value).toBe("Separate draft");
   expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
 });
+
+test.skipIf(isMobile)(
+  "shortcut help keeps the account send chord while server policy reloads",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const account = mount(true, true);
+    const input = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    input.focus();
+    fireEvent.keyDown(input, {
+      key: "/",
+      code: "Slash",
+      ctrlKey: !buildPlatform.usesCommandKey,
+      metaKey: buildPlatform.usesCommandKey,
+    });
+    const dialog = within(await screen.findByRole("dialog"));
+    const send = await dialog.findByText("Send");
+    expect(send.nextElementSibling?.textContent).toBe("Enter");
+    account.setServerPolicy({ status: "loading", value: null });
+    expect(dialog.getByText("Send").nextElementSibling?.textContent).toBe(
+      "Enter",
+    );
+  },
+);

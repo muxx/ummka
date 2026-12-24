@@ -13,6 +13,10 @@ function strippedPosition(event: KeyboardEvent) {
   );
 }
 
+function nonLatinLetter(key: string) {
+  return /^\p{Letter}$/u.test(key) && !/^\p{Script=Latin}$/u.test(key);
+}
+
 // On Dvorak, physical B and I are X and C. Keep native editing commands.
 const editingKeys = new Set(["a", "c", "v", "x", "y", "z"]);
 
@@ -40,7 +44,7 @@ export function shortcutKey(
         event.shiftKey &&
         (key === "|" ||
           key === "\\" ||
-          (event.code === "Backslash" && key === "/"))
+          (event.code === "Backslash" && (key === "/" || nonLatinLetter(key))))
       )
         return "\\";
     }
@@ -98,8 +102,7 @@ export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
   if (key === "/" && event.code === "Slash" && event.key === ".") return true;
   return (
     event.code === (key === "," ? "Comma" : "Slash") &&
-    /^\p{Letter}$/u.test(event.key) &&
-    !/^\p{Script=Latin}$/u.test(event.key)
+    nonLatinLetter(event.key)
   );
 }
 
