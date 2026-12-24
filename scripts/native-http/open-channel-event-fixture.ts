@@ -1112,6 +1112,9 @@ export function openChannelEventFixture(
           post,
           isRoot ? { mentions: JSON.stringify([member]) } : {},
         );
+        console.log(
+          `Signed desktop background: ${op} queued at sequence ${seq}`,
+        );
       } else if (op === "background-root-edited") {
         assert(socket);
         assert.deepEqual(socketConnects, [0]);
@@ -1726,11 +1729,20 @@ export function openChannelEventFixture(
           replies.sort(compare);
           const count = Number(url.searchParams.get("perPage"));
           assert(count > 0);
+          const ids = replies.slice(0, count).map(({ id }) => id);
+          console.log(
+            "Signed desktop background: thread page",
+            JSON.stringify({
+              seq,
+              direction,
+              from,
+              count: ids.length,
+              hasNext: replies.length > count,
+              includesReply: ids.includes(reply),
+            }),
+          );
           return send({
-            ...list([
-              threadRoot,
-              ...replies.slice(0, count).map(({ id }) => id),
-            ]),
+            ...list([threadRoot, ...ids]),
             has_next: replies.length > count,
           });
         }

@@ -276,6 +276,7 @@ test("the minimized workspace serves the ordinary latest-first reply window", as
   await fixture.control("event-window-background");
   socket = await signedSocket(port, "/team/chat/background/api/v4");
   await fixture.control("event-window-background-root");
+  await fixture.control("event-window-background-root-edited");
   const scope = {
     channelId: "c".repeat(26),
     rootId: "a".repeat(26),
@@ -303,6 +304,17 @@ test("the minimized workspace serves the ordinary latest-first reply window", as
     [118],
   );
   assert.equal(down.next, null);
+
+  await fixture.control("event-window-background-baseline");
+  await fixture.control("event-window-background-reply");
+  const updated = await readThreadPage(api, { ...scope, direction: "up" });
+  assert.equal(updated.kind, "page");
+  assert.equal(updated.replies.length, 19);
+  assert.equal(updated.replies[0]?.id, "q".repeat(26));
+  assert.match(
+    updated.replies[0]?.message ?? "",
+    /^Reply received while minimized/u,
+  );
 });
 
 test("the foreground event fixture separates REST startup from the fresh socket sweep", async (t) => {
