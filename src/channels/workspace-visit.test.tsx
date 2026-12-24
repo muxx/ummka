@@ -1179,6 +1179,13 @@ test.each([false, true])(
         name: accepted ? "Message #Third channel…" : "Message #Design…",
       }),
     ).toBeTruthy();
+    await clickButton("Close collection");
+    expect(command().visit?.channelId).toBe(accepted ? design : home);
+    if (accepted) {
+      await clickButton("Back: # Design");
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+      expect(command().visit?.channelId).toBe(home);
+    }
   },
 );
 
@@ -1197,12 +1204,22 @@ async function quickThird() {
   fireEvent.click(await picker.findByRole("option", { name: /Third channel/ }));
 }
 
-test.each([1180, 390])(
-  "quick choice behind Saved at %i px returns to the previous conversation",
-  async (width) => {
-    resizeWorkspace(width);
+test.each([
+  [1180, 1180],
+  [390, 390],
+  [1180, 390],
+])(
+  "quick choice behind Saved at %i → %i px returns to the previous conversation",
+  async (initial, width) => {
+    const resize = resizeWorkspace(initial);
     publishedConversation("Source");
-    await openDesign();
+    if (initial !== width) {
+      await screen.findByRole("textbox", { name: "Message #Home…" });
+      await clickButton("Saved messages");
+      await screen.findByRole("complementary", { name: "Saved messages" });
+      await room("Design");
+      await waitFor(() => expect(command().visit?.surface).toBeUndefined());
+    } else await openDesign();
     const post = (await screen.findByText(root.message)).closest<HTMLElement>(
       "[data-post-id]",
     );
@@ -1218,7 +1235,10 @@ test.each([1180, 390])(
       visible ? new DOMRect(0, 0, 320, 200) : new DOMRect();
     post.getBoundingClientRect = () =>
       visible ? new DOMRect(0, 12, 320, 42) : new DOMRect();
-    await clickButton("Saved messages");
+    if (initial !== width) {
+      fireEvent.scroll(feed);
+      resize(width);
+    } else await clickButton("Saved messages");
     const panel = await screen.findByRole("complementary", {
       name: "Saved messages",
     });

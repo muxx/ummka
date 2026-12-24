@@ -1845,8 +1845,7 @@ export function ChannelsWorkspace({
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
       if (!returning && workspaceCollection && source) {
-        if (source.channelId !== id)
-          recordVisit = publishedReading?.changeBehindCollection(source).shown;
+        recordVisit = publishedReading?.changeBehindCollection(source).shown;
       } else if (!returning && (source?.channelId !== id || currentSection))
         recordVisit = publishedReading?.leave(
           undefined,
@@ -1861,13 +1860,16 @@ export function ChannelsWorkspace({
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
-      onSettled: (accepted) => {
+      onSettled: (committedId) => {
         pendingVisit.current = null;
-        if (accepted) {
-          recordVisit?.();
-          if (!returning && workspaceCollection)
-            settleCollection(workspaceCollection.key, switchingChannel);
-        }
+        if (!committedId) return;
+        if (!returning && workspaceCollection) {
+          const changed = source
+            ? source.channelId !== committedId
+            : switchingChannel;
+          if (changed) recordVisit?.();
+          settleCollection(workspaceCollection.key, changed);
+        } else recordVisit?.();
       },
       leaveSource: returning ? undefined : leaveSource,
     });
@@ -2082,11 +2084,14 @@ export function ChannelsWorkspace({
       if (search.back) search.dismiss();
       workspace.messages.clear();
       setDirectoryOpen(false);
-      collectionReading.current = {
-        channelId: chosen,
-        reading: readChannelPlace(),
-      };
+      rememberCollectionReading();
     });
+  }
+  function rememberCollectionReading() {
+    collectionReading.current = {
+      channelId: chosen,
+      reading: readChannelPlace(),
+    };
   }
   function rememberChannelReading() {
     if (chosen && !position && !directoryOpen)
@@ -4466,6 +4471,15 @@ export function ChannelsWorkspace({
       ref={host}
       className="workspace-window"
       data-width-class={widthClass}
+      onScrollCapture={(event) => {
+        if (
+          workspaceCollection &&
+          channelActive &&
+          event.target === timeline.viewport.current &&
+          timeline.viewport.current?.clientHeight
+        )
+          rememberCollectionReading();
+      }}
       onFocusCapture={retainResultControl}
       onInputCapture={cancelCollectionOpen}
       onKeyDownCapture={(event) => {
@@ -4971,10 +4985,7 @@ export function ChannelsWorkspace({
               openMembers={() => info.show("members")}
               openPins={() => {
                 info.show("pins");
-                collectionReading.current = {
-                  channelId: chosen,
-                  reading: readChannelPlace(),
-                };
+                rememberCollectionReading();
                 collections.open(
                   { kind: "pins", channelId: channel.id },
                   infoChannel.opener,

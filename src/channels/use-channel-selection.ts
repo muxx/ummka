@@ -71,7 +71,10 @@ export function useChannelSelection(
     exclude?: string;
   } | null>(null);
   // Overlapping choices can render before SQLite acknowledges the first one.
-  const collectionChoice = useRef<{ committed: typeof selected } | null>(null);
+  const collectionChoice = useRef<{
+    initial: typeof selected;
+    acknowledged?: string;
+  } | null>(null);
   const choice = useRef(0);
   const invalidateChoice = useCallback(() => {
     choicePreparation.current?.abort();
@@ -146,14 +149,14 @@ export function useChannelSelection(
       keepCollection?: boolean;
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
-      onSettled?: (accepted: boolean) => void;
+      onSettled?: (committedId?: string) => void;
       leaveSource?: () => void;
       prepareRetained?: (signal: AbortSignal) => Promise<void>;
     } = {},
   ) {
     const { channelId, editKey, retry } = readSource();
     const sequence = keepCollection
-      ? (collectionChoice.current ?? { committed: selected })
+      ? (collectionChoice.current ?? { initial: selected })
       : null;
     const version = invalidateChoice();
     collectionChoice.current = sequence;
@@ -226,7 +229,7 @@ export function useChannelSelection(
         }
         return false;
       }
-      if (sequence && accepted) sequence.committed = { id, focus: false };
+      if (sequence && accepted) sequence.acknowledged = id;
       if (accepted && active.current === owner) afterSaved?.();
       if (isCurrent()) {
         collectionChoice.current = null;
@@ -234,7 +237,11 @@ export function useChannelSelection(
           deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
           if (!deferredSwitch || sequence)
-            setSelected(sequence?.committed ?? null);
+            setSelected(
+              sequence?.acknowledged
+                ? { id: sequence.acknowledged, focus: false }
+                : (sequence?.initial ?? null),
+            );
           setChoiceFailed(outcome ? { exclude: id } : {});
           if (outcome) retry();
         } else if (selectOnCommit) {
@@ -243,7 +250,8 @@ export function useChannelSelection(
           setSelected({ id, focus: focusOnCommit(), switchRequest });
         }
         if (ownsPage) setPage(accepted ? "conversation" : deferredSwitch.from);
-        onSettled?.(accepted);
+        // The last successful write becomes visible only after a newer choice fails.
+        onSettled?.(accepted ? id : sequence?.acknowledged);
         outcome?.(accepted);
       }
       return accepted;
