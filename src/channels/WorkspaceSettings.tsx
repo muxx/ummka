@@ -542,7 +542,7 @@ function KeyboardShortcuts({
     return (
       <section className="settings-group">
         <h4>{title}</h4>
-        <dl className="settings-shortcuts">
+        <dl>
           {rows.map(
             ([action, key]) =>
               key && (
@@ -559,7 +559,7 @@ function KeyboardShortcuts({
     );
   }
   return (
-    <>
+    <div className="settings-shortcuts">
       {group(ru ? "Поле сообщения" : "Message field", [
         [
           ru
@@ -681,7 +681,7 @@ function KeyboardShortcuts({
         ],
         [ru ? "Переместить категорию" : "Move a category", `${alt} ↑ / ↓`],
       ])}
-    </>
+    </div>
   );
 }
 
