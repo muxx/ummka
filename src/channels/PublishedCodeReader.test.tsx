@@ -35,6 +35,13 @@ const environment = vi.hoisted(() => ({
   stop: vi.fn(),
 }));
 vi.mock("../build-platform.ts", () => ({
+  get isDesktop() {
+    return !environment.android;
+  },
+  get targetPlatform() {
+    return environment.android ? "android" : "linux";
+  },
+  usesCommandKey: false,
   get isAndroid() {
     return environment.android;
   },

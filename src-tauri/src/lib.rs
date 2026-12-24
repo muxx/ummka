@@ -41,9 +41,9 @@ mod linux_file_dialog;
 #[cfg(target_os = "linux")]
 mod linux_launch;
 #[cfg(target_os = "linux")]
-mod linux_profile;
+mod linux_mouse;
 #[cfg(target_os = "linux")]
-mod linux_wheel;
+mod linux_profile;
 mod system_presentation;
 mod update_statistics;
 #[cfg(any(feature = "webview-check", test))]
@@ -413,7 +413,13 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 .ok_or("missing main WebView")?;
             #[cfg(target_os = "linux")]
             {
-                main.with_webview(|native| linux_wheel::install(&native.inner()))?;
+                use tauri::{Emitter, EventTarget};
+                let handle = app.handle().clone();
+                main.with_webview(move |native| {
+                    linux_mouse::install(&native.inner(), move || {
+                        handle.emit_to(EventTarget::webview("main"), "desktop-mouse-back", ()).is_ok()
+                    });
+                })?;
                 device_document::picker::file_drop::linux::install(&main)?;
                 desktop_status::shortcuts(&main)?;
             }

@@ -651,6 +651,7 @@ function KeyboardShortcuts({
         ],
       ])}
       {group(ru ? "Навигация" : "Navigation", [
+        [ru ? "Назад" : "Back", usesCommandKey ? "⌘ [" : "Alt ←"],
         [
           ru
             ? "Соседнее обсуждение в «Тредах»"

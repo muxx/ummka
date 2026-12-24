@@ -119,7 +119,8 @@ type FrameProps = {
   informationButton?: ReactNode;
   conversationNotice?: ReactNode;
   resultReturn?: ReactNode;
-  threadReturn?: (single: boolean) => ReactNode;
+  globalBack?: ReactNode;
+  readingInThread?: boolean;
   composer?: ReactNode;
   draftRef?: RefObject<HTMLElement | null>;
   focusConversation?: () => boolean;
@@ -243,7 +244,8 @@ export function ChannelsFrame({
   informationButton,
   conversationNotice,
   resultReturn,
-  threadReturn,
+  globalBack,
+  readingInThread,
   composer,
   draftRef,
   focusConversation,
@@ -485,6 +487,7 @@ export function ChannelsFrame({
     conversationFocus,
     showingPanel,
     singleThread,
+    compact,
     returnInThread,
   });
   const unavailableThread = thread?.unavailable;
@@ -528,10 +531,35 @@ export function ChannelsFrame({
       conversationFocus,
       showingPanel,
       singleThread,
+      compact,
       returnInThread,
     };
     // The results heading owns focus when search replaces a collection or channel details.
-    if (searchOpen || (showingPanel && !drawerOpen)) return;
+    if (searchOpen) return;
+    if (showingPanel && !drawerOpen) {
+      // The window arrow unmounts, but a compact-only panel arrow is hidden by CSS.
+      const focused = lastFocus.current;
+      if (
+        old.showingPanel &&
+        old.compact !== compact &&
+        focused &&
+        (document.activeElement === document.body ||
+          document.activeElement === focused)
+      ) {
+        const panelBack = ".context-panel-header__back";
+        if (compact && focused.matches(".global-back"))
+          root.current
+            ?.querySelector<HTMLButtonElement>(
+              `.channels-panes > aside:not([hidden]) ${panelBack}`,
+            )
+            ?.focus({ preventScroll: true });
+        else if (!compact && focused.matches(`${panelBack}[data-compact-only]`))
+          root.current
+            ?.querySelector<HTMLButtonElement>(".channels-bar .global-back")
+            ?.focus({ preventScroll: true });
+      }
+      return;
+    }
     function focusNavigation() {
       const current = sidebar.current?.querySelector<HTMLElement>(
         '[aria-current="page"]',
@@ -618,16 +646,20 @@ export function ChannelsFrame({
     if (!scene) return;
     const focused = lastFocus.current;
     const action = focused?.dataset.resultAction;
+    const back = focused?.classList.contains("global-back");
     if (
-      action &&
-      old.returnInThread !== returnInThread &&
+      ((back && old.compact !== compact) ||
+        (action && old.returnInThread !== returnInThread)) &&
+      focused &&
       old.openThread === openThread &&
       !focused.isConnected &&
       document.activeElement === document.body
     ) {
       scene
         .querySelector<HTMLButtonElement>(
-          `button[data-result-action="${action}"]`,
+          back
+            ? "button.global-back"
+            : `button[data-result-action="${action}"]`,
         )
         ?.focus({ preventScroll: true });
     } else if (
@@ -665,28 +697,32 @@ export function ChannelsFrame({
     retainOpener,
     inboxSplit,
     singleThread,
+    compact,
     returnInThread,
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
-  const threadClose = thread && (
-    <button
-      key="thread-close"
-      className="channels-icon-action pane-header-action thread-close"
-      type="button"
-      aria-label={threadCloseLabel}
-      onClick={threadBack ? () => threadBack.run() : thread.close}
-    >
-      <span className="thread-back-icon">
-        {singleThread ? (
-          <PaneActionIcon name="back" />
-        ) : (
-          <Chevron direction="back" />
-        )}
-      </span>
-      <PaneActionIcon name="close" className="thread-close-icon" />
-    </button>
-  );
+  const leadingThreadBack = compact && readingInThread;
+  const threadClose = leadingThreadBack
+    ? globalBack
+    : thread && (
+        <button
+          key="thread-close"
+          className="channels-icon-action pane-header-action thread-close"
+          type="button"
+          aria-label={threadCloseLabel}
+          onClick={threadBack ? () => threadBack.run() : thread.close}
+        >
+          <span className="thread-back-icon">
+            {singleThread ? (
+              <PaneActionIcon name="back" />
+            ) : (
+              <Chevron direction="back" />
+            )}
+          </span>
+          <PaneActionIcon name="close" className="thread-close-icon" />
+        </button>
+      );
   const spelling = useDeviceSpelling();
   return (
     <div
@@ -759,6 +795,7 @@ export function ChannelsFrame({
               height="24"
             />
           )}
+          {!compact && globalBack}
         </div>
         {searchTrigger}
         <div className="channels-bar-tools">
@@ -932,22 +969,25 @@ export function ChannelsFrame({
             }}
           >
             <header className="channels-pane-head">
-              <button
-                type="button"
-                className="channels-mobile-back channels-icon-action"
-                aria-label={conversationBack?.label ?? labels.navigation}
-                onClick={(event) =>
-                  conversationBack
-                    ? conversationBack.run()
-                    : onNavigation(event.currentTarget)
-                }
-              >
-                {conversationBack ? (
-                  <Chevron direction="back" />
-                ) : (
-                  <ChannelListIcon />
-                )}
-              </button>
+              {compact && visiblePage === "conversation" && globalBack}
+              {!(globalBack && (isMobile || conversationBack)) && (
+                <button
+                  type="button"
+                  className="channels-mobile-back channels-icon-action"
+                  aria-label={conversationBack?.label ?? labels.navigation}
+                  onClick={(event) =>
+                    conversationBack
+                      ? conversationBack.run()
+                      : onNavigation(event.currentTarget)
+                  }
+                >
+                  {conversationBack ? (
+                    <Chevron direction="back" />
+                  ) : (
+                    <ChannelListIcon />
+                  )}
+                </button>
+              )}
               {channelHeading ? (
                 channelHeading(headingId, heading)
               ) : (
@@ -1034,7 +1074,7 @@ export function ChannelsFrame({
           {!showingPanel && thread && (
             <aside className="channels-thread" aria-labelledby={threadId}>
               <header className="channels-pane-head channels-thread-head">
-                {singleThread && threadClose}
+                {(singleThread || leadingThreadBack) && threadClose}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
                     {!singleThread && <ThreadMark />}
@@ -1080,11 +1120,9 @@ export function ChannelsFrame({
                   />
                 )}
                 <PaneSizeToggle />
-                {!singleThread && threadClose}
+                {!singleThread && !leadingThreadBack && threadClose}
               </header>
-              {threadReturn
-                ? threadReturn(returnInThread)
-                : returnInThread && resultReturn}
+              {returnInThread && resultReturn}
               <div className="channels-pane-body">
                 <PublishedMentionProfiles
                   value={!compact || visiblePage === "thread" ? mentions : null}

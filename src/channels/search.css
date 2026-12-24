@@ -67,21 +67,16 @@
   width: 28px;
   flex: none;
 }
-.channels-frame[data-mobile]
-  :is(.channels-search-trigger, .channels-search-clear) {
+.channels-bar :is(.channels-search-trigger, .channels-search-clear) {
   position: relative;
-  min-inline-size: 44px;
+  min-inline-size: var(--bar-touch-size, 0px);
 }
-.channels-frame[data-mobile] .channels-search-clear {
-  width: 44px;
-}
-.channels-frame[data-mobile]
-  :is(.channels-search-trigger, .channels-search-clear)::before {
+.channels-bar :is(.channels-search-trigger, .channels-search-clear)::before {
   content: "";
   position: absolute;
   inset-inline: 0;
   top: 50%;
-  height: 44px;
+  height: var(--bar-touch-size, 100%);
   translate: 0 -50%;
 }
 .channels-search-trigger span {

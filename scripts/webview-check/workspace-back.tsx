@@ -3,7 +3,10 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
-import { checkFirstTeamChoice } from "./account-team-window.tsx";
+import {
+  checkFirstTeamChoice,
+  openChannelNavigation,
+} from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
 import { checkChannelFavorite } from "./channel-favorite.ts";
 import { checkChannelNotificationsWindow } from "./channel-notifications-window.ts";
@@ -962,8 +965,7 @@ export async function verifyWorkspaceBack(
             );
         });
       });
-    const mobileNav = ui.queryByRole("button", { name: "Channels" });
-    if (mobileNav) flushSync(() => fireEvent.click(mobileNav));
+    const mobileNav = openChannelNavigation(host, "Channels");
     const directory = ui.getByRole("button", { name: /^Team menu,/ });
     flushSync(() => fireEvent.click(directory));
     flushSync(() =>
@@ -1033,8 +1035,7 @@ export async function verifyWorkspaceBack(
         throw Error("Reopening the channel from the directory lost its draft");
     });
     await fixtureStep("team-choice-native-back", async () => {
-      const nav = ui.queryByRole("button", { name: "Channels" });
-      if (nav) flushSync(() => fireEvent.click(nav));
+      const nav = openChannelNavigation(host, "Channels");
       const trigger = ui.getByRole("button", { name: /^Team menu,/ });
       flushSync(() => fireEvent.click(trigger));
       flushSync(() =>

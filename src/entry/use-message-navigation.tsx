@@ -20,7 +20,6 @@ import {
   createPublishedReadingHistory,
   type PublishedLinkLanding,
   type PublishedReadingOrigin,
-  type savedReadingSource,
 } from "../channels/published-reading-history.ts";
 import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
 import type { OpenThreadSession } from "../channels/ThreadPane.tsx";
@@ -221,7 +220,6 @@ export type MessageNavigation = {
   readingReturn?: {
     previous?: PublishedReadingOrigin;
     visit?: WorkspaceVisit;
-    saved?: ReturnType<typeof savedReadingSource>;
     notice?: ReadingNotice;
     back: (collapsedThreads: boolean, inbox?: ActiveInbox) => void;
     landed: (requestId: number, notice?: PublishedLinkLanding) => void;
@@ -1150,19 +1148,10 @@ export function useMessageNavigation(
       }
     }
   }
-  const savedReading = publishedReading?.savedSource();
-  const joinedSavedReading = directory?.teams.some(
-    ({ id }) => id === savedReading?.source.teamId,
-  )
-    ? savedReading
-    : undefined;
   async function returnToSaved(control: HTMLElement | null) {
-    const reading = joinedSavedReading;
-    const saved = position?.saved ?? reading?.source;
+    const saved = position?.saved;
     const savedPost =
-      position?.saved && position.request.kind === "focus"
-        ? position.request.post.id
-        : reading?.postId;
+      position?.request.kind === "focus" ? position.request.post.id : undefined;
     const fromTeam = directory?.selectedTeam;
     if (
       !saved ||
@@ -1263,8 +1252,7 @@ export function useMessageNavigation(
               index: saved.index,
             },
           });
-          if (position?.saved) publishedReading?.interrupt();
-          else publishedReading?.returnToSaved();
+          publishedReading?.interrupt();
           setReadingNotice(undefined);
           setPosition(null);
         },
@@ -1307,7 +1295,6 @@ export function useMessageNavigation(
             previousReading && !("link" in previousReading)
               ? previousReading
               : undefined,
-          saved: joinedSavedReading,
           notice: readingNotice,
           back: returnToReading,
           landed(requestId: number, notice?: PublishedLinkLanding) {

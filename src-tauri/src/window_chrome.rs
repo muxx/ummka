@@ -5,7 +5,7 @@ use objc2::{
     runtime::{AnyObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::{
-    NSApplication, NSResponder, NSView, NSWindow, NSWindowButton,
+    NSApplication, NSEvent, NSEventMask, NSResponder, NSView, NSWindow, NSWindowButton,
     NSWindowDidChangeOcclusionStateNotification, NSWindowDidEnterFullScreenNotification,
     NSWindowDidExitFullScreenNotification, NSWindowDidMoveNotification, NSWindowOcclusionState,
     NSWindowStyleMask, NSWindowWillCloseNotification, NSWindowWillEnterFullScreenNotification,
@@ -57,11 +57,16 @@ fn publish<R: Runtime>(app: &AppHandle<R>, next: Chrome) {
 
 type Observer = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 thread_local! {
+    static MOUSE_MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     static OBSERVERS: RefCell<Vec<Observer>> = const { RefCell::new(Vec::new()) };
     static FULLSCREEN_RESPONDER: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
 }
 
 fn remove_observers() {
+    if let Some(token) = MOUSE_MONITOR.with(|monitor| monitor.take()) {
+        // AppKit returned this token for our local event monitor.
+        unsafe { NSEvent::removeMonitor(&token) };
+    }
     FULLSCREEN_RESPONDER.with(|responder| responder.take());
     let center = NSNotificationCenter::defaultCenter();
     let observers = OBSERVERS.with(|observers| observers.take());
@@ -158,12 +163,37 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Err(tauri::Error::WindowNotFound);
     };
-    let _main = MainThreadMarker::new().expect("observe the window on the AppKit thread");
+    let mtm = MainThreadMarker::new().expect("observe the window on the AppKit thread");
     // Tauri owns this NSWindow, and only the main thread dereferences the pointer.
     let native = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
     if native.styleMask().contains(NSWindowStyleMask::FullScreen) {
         publish(app, fullscreen_chrome(native));
     }
+
+    // WebKit before Safari 26.4 does not expose auxiliary button numbers.
+    // Consume this release in AppKit so newer versions cannot deliver it twice.
+    let main = native as *const NSWindow;
+    let handle = app.clone();
+    let back = RcBlock::new(move |event: NonNull<NSEvent>| {
+        // The local monitor runs synchronously on the app's main thread.
+        let mouse = unsafe { event.as_ref() };
+        if mouse.buttonNumber() == 3
+            && mouse
+                .window(mtm)
+                .is_some_and(|owner| std::ptr::eq(&*owner, main))
+            && handle
+                .emit_to(EventTarget::webview("main"), "desktop-mouse-back", ())
+                .is_ok()
+        {
+            return std::ptr::null_mut();
+        }
+        event.as_ptr()
+    });
+    // The block returns the original live event or consumes it with null.
+    let token = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::OtherMouseUp, &back)
+    };
+    MOUSE_MONITOR.with(|monitor| monitor.replace(token));
 
     let center = NSNotificationCenter::defaultCenter();
     let queue = NSOperationQueue::mainQueue();

@@ -2,6 +2,7 @@ import {
   boot,
   deferred,
   href,
+  nativeBack,
   observedReadingHistory,
   openSyntheticDesign,
   publishedConversation,
@@ -18,7 +19,12 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import {
+  isAndroid,
+  isDesktop,
+  isMobile,
+  usesCommandKey,
+} from "../build-platform.ts";
 import { useMessageNavigation } from "../entry/use-message-navigation.tsx";
 import {
   design,
@@ -26,6 +32,7 @@ import {
   other,
   reply as response,
   root,
+  search,
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
@@ -52,7 +59,8 @@ async function clickButton(name: string | RegExp) {
 async function room(name: string) {
   const button = () =>
     screen.queryByRole("button", { name: new RegExp(`^(# )?${name}$`) });
-  if (isMobile && !button()) await clickButton("Channels");
+  if (isMobile && !button())
+    await clickButton(isAndroid ? "Open channels" : "Channels");
   const choice = button();
   if (!choice) throw Error(`Missing ${name}`);
   fireEvent.click(choice);
@@ -185,13 +193,65 @@ test("a rejected ordinary channel selection does not add a visit", async () => {
   await openDesign();
   const before = command().visit;
   account.selectSidebarChannel.mockResolvedValueOnce(null);
-  if (isMobile) await clickButton("Channels");
+  if (isMobile) await clickButton(isAndroid ? "Open channels" : "Channels");
   await clickButton(/^(# )?Third channel$/);
   await waitFor(() =>
     expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
   );
   expect(command().visit).toBe(before);
 });
+
+test("the header returns one step, keeps Escape local and keeps the channels list reachable", async () => {
+  resizeWorkspace(isAndroid ? 390 : 1180);
+  boot();
+  await openSyntheticDesign();
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  const button = await screen.findByRole("button", { name: /^Back: .*Home/ });
+  expect(button.getAttribute("data-tooltip")).toBe(
+    isAndroid ? null : usesCommandKey ? "Back · ⌘ [" : "Back · Alt ←",
+  );
+  if (isAndroid)
+    expect(screen.getByRole("button", { name: "Open channels" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(command().visit?.channelId).toBe(home);
+  fireEvent.click(button);
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  await waitFor(() => expect(command().visit).toBeUndefined());
+  if (isAndroid) {
+    expect(screen.queryByRole("button", { name: /^Back:/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Channels" })).toBeTruthy();
+  } else
+    expect(screen.getByRole("button", { name: "Back" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+});
+
+test.skipIf(!isAndroid && !isDesktop)(
+  "keyboard, mouse and system Back share the accepted step",
+  async () => {
+    boot();
+    await openSyntheticDesign();
+    await waitFor(() => expect(command().visit?.channelId).toBe(home));
+    await room("Third channel");
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    const key = usesCommandKey
+      ? { metaKey: true, key: "х", code: "BracketLeft" }
+      : { altKey: true, key: "ArrowLeft" };
+    fireEvent.keyDown(window, { ...key, isComposing: true });
+    fireEvent.keyDown(window, { ...key, repeat: true });
+    fireEvent.keyDown(window, { ...key, shiftKey: true });
+    expect(command().notice).toBeUndefined();
+    if (isAndroid) act(() => nativeBack?.());
+    else fireEvent.keyDown(window, key);
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    await waitFor(() => expect(command().visit?.channelId).toBe(home));
+    if (isAndroid) act(() => nativeBack?.());
+    else fireEvent.mouseUp(window, { button: 3 });
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    expect(command().visit).toBeUndefined();
+  },
+);
 
 test("returning to a channel reopens Files at its original level and closing it removes that step", async () => {
   resizeWorkspace(1180);
@@ -203,7 +263,7 @@ test("returning to a channel reopens Files at its original level and closing it 
   await screen.findByRole("complementary", { name: "Channel files" });
   await room("Third channel");
   await waitFor(() => expect(command().visit?.channelId).toBe(design));
-  await back();
+  await clickButton("Back: Channel files · # Design");
   await screen.findByRole("complementary", { name: "Channel files" });
   fireEvent.keyDown(window, { key: "Escape" });
   await screen.findByRole("complementary", { name: "About this channel" });
@@ -237,7 +297,7 @@ test.each(["back", "toggle", "escape"])(
 
 async function switchTeam() {
   if (isMobile && !screen.queryByRole("button", { name: /Team menu, Winter/i }))
-    await clickButton("Channels");
+    await clickButton(isAndroid ? "Open channels" : "Channels");
   await clickButton(/Team menu, Winter/i);
   await clickButton("Teams and servers");
   await clickButton("Summer");
@@ -379,7 +439,7 @@ test("opening a compact channel list captures anchors before the conversation is
   });
   feed.getBoundingClientRect = () => new DOMRect(0, 0, 320, 200);
   post.getBoundingClientRect = () => new DOMRect(0, 15, 320, 42);
-  await clickButton("Channels");
+  await clickButton(isAndroid ? "Open channels" : "Channels");
   feed.getBoundingClientRect = () => new DOMRect();
   await room("Home");
   await waitFor(() =>
@@ -453,6 +513,28 @@ test("a reply receives focus after the restored thread has loaded", async () => 
   await waitForPublishedReceipt(response.id);
 });
 
+test("Channel info hands focus between the window arrow and its compact Back", async () => {
+  const resize = resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await clickButton("Channel info");
+  const panel = await screen.findByRole("complementary", {
+    name: "About this channel",
+  });
+  const label = { name: "Back: # Design" };
+  screen.getByRole("button", label).focus();
+  resize(400);
+  const local = within(panel).getByRole("button", {
+    name: "Back to conversation",
+  });
+  await waitFor(() => expect(document.activeElement === local).toBe(true));
+  resize(1180);
+  const arrow = await screen.findByRole("button", label);
+  await waitFor(() => expect(document.activeElement === arrow).toBe(true));
+  fireEvent.click(arrow);
+  await screen.findByRole("button", { name: "Back: # Home" });
+});
+
 test("Back from Threads waits for Channel info to mount again", async () => {
   resizeWorkspace(1180);
   boot();
@@ -460,8 +542,13 @@ test("Back from Threads waits for Channel info to mount again", async () => {
   await clickButton("Channel info");
   await clickButton(/^Threads/);
   await screen.findByRole("tab", { name: /^Unread/ });
-  await back();
+  await clickButton("Back: Channel info · # Design");
   await screen.findByRole("complementary", { name: "About this channel" });
+  await clickButton("Back: # Design");
+  expect(command().visit?.channelId).toBe(home);
+  expect(
+    screen.getByRole("textbox", { name: "Message #Design…" }),
+  ).toBeTruthy();
 });
 
 test("opening info over a restored channel cancels a late Back", async () => {
@@ -514,8 +601,8 @@ test("Back from a manual thread focuses its opening row", async () => {
   });
   button.focus();
   fireEvent.click(button);
-  await screen.findByRole("textbox", { name: "Reply in thread…" });
-  await back();
+  (await screen.findByRole("textbox", { name: "Reply in thread…" })).focus();
+  await clickButton(/^Back(:|$)/);
   await waitFor(async () =>
     expect((await opener()).contains(document.activeElement)).toBe(true),
   );
@@ -681,7 +768,7 @@ test.skipIf(!isAndroid)(
     await waitFor(() =>
       expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home),
     );
-    await clickButton("Channels");
+    await clickButton("Open channels");
     await act(async () => pending.resolve());
     await waitFor(() =>
       expect(account.replaceSidebarSelection).toHaveBeenCalled(),
@@ -777,3 +864,164 @@ test("the directory visit restores the Available tab and filter after the rows a
   await screen.findByRole("tab", { ...available, selected: true });
   await waitFor(async () => expect((await list())?.scrollTop).toBe(135));
 });
+
+test("linked thread Back keeps focus between narrow and wide headers", async () => {
+  const resize = resizeWorkspace(1180);
+  publishedConversation(`[Open reply](${href(response.id)})`);
+  await openDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitForPublishedReceipt(response.id);
+  const arrow = () => screen.getByRole("button", { name: /^Back to link/ });
+  arrow().focus();
+  for (const width of [400, 1180]) {
+    resize(width);
+    await waitFor(() => expect(document.activeElement === arrow()).toBe(true));
+  }
+});
+
+test("a search result owns Back before an earlier link", async () => {
+  resizeWorkspace(1180);
+  publishedConversation(`[Open post](${href(root.id)})`);
+  await openDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open post" }));
+  await waitForPublishedReceipt(root.id);
+  const results = await search();
+  const hit = { name: "Search reply snippet" };
+  fireEvent.click(await results.findByRole("button", hit));
+  await screen.findByRole("button", { name: /^Back to results/ });
+  await clickButton(/^Back$/);
+  const row = await screen.findByRole("button", hit);
+  await waitFor(() => expect(document.activeElement === row).toBe(true));
+  expect(command().previous?.link.href).toBe(href(root.id));
+});
+
+test("conversation Back stays focused across header changes", async () => {
+  const resize = resizeWorkspace(1180);
+  boot();
+  await openSyntheticDesign();
+  const arrow = () => screen.getByRole("button", { name: /^Back: .*Home/ });
+  (await screen.findByRole("button", { name: /^Back: .*Home/ })).focus();
+  for (const width of [400, 1180]) {
+    resize(width);
+    await waitFor(() => expect(document.activeElement === arrow()).toBe(true));
+  }
+});
+
+test.skipIf(!usesCommandKey).each(["button", "composer"])(
+  "Command+[ uses the character or a non-Latin position in the %s",
+  async (control) => {
+    resizeWorkspace(1180);
+    boot();
+    await openSyntheticDesign();
+    await waitFor(() => expect(command().visit?.channelId).toBe(home));
+    await room("Third channel");
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    for (const [key, code, channel] of [
+      ["[", "Minus", "Design"],
+      ["х", "BracketLeft", "Home"],
+    ]) {
+      const field = await screen.findByRole("textbox", { name: /^Message #/ });
+      const target =
+        control === "composer"
+          ? field
+          : await screen.findByRole("button", { name: /^Back:/ });
+      target.focus();
+      expect(
+        fireEvent.keyDown(target, {
+          metaKey: true,
+          key: "x",
+          code: "BracketLeft",
+        }),
+      ).toBe(true);
+      expect(fireEvent.keyDown(target, { metaKey: true, key, code })).toBe(
+        false,
+      );
+      await screen.findByRole("textbox", { name: `Message #${channel}…` });
+    }
+  },
+);
+
+test.each(["Mentions", "Reactions", "Saved messages"])(
+  "%s closes before Back follows an older link",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = publishedConversation(`[Open post](${href(root.id)})`);
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        firstInaccessiblePostTime: 0,
+        nextPage: null,
+      }),
+    });
+    await openDesign();
+    const link = { name: "Open post" };
+    fireEvent.click(await screen.findByRole("link", link));
+    await waitForPublishedReceipt(root.id);
+    await clickButton(name === "Reactions" ? "Reactions to my messages" : name);
+    const panel = await screen.findByRole("complementary", { name });
+    await clickButton(/^Back(:|$)/);
+    await waitFor(() => expect(panel.isConnected).toBe(false));
+    await clickButton(/^Back to link/);
+    await waitFor(() =>
+      expect(document.activeElement === screen.getByRole("link", link)).toBe(
+        true,
+      ),
+    );
+  },
+);
+
+test("Back announces the search collapse and then the original visit", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await search();
+  await clickButton("Back: collapse search results");
+  await screen.findByRole("button", { name: /^Back: .*Home/ });
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test
+  .skipIf(!isAndroid && !isDesktop)
+  .each(isAndroid ? ["system"] : ["keyboard", "mouse"])(
+  "%s Back cancels a preparing Reactions list before changing channels",
+  async (input) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    await openDesign();
+    const read = deferred();
+    const change = deferred();
+    account.readReceivedReactions.mockImplementationOnce(async () => {
+      await read.promise;
+      return { membership: "0", items: [], next: null };
+    });
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!select) throw Error("Missing picker");
+    account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+      await change.promise;
+      return select(...args);
+    });
+    await clickButton("Reactions to my messages");
+    await waitFor(() =>
+      expect(account.readReceivedReactions).toHaveBeenCalled(),
+    );
+    if (input === "system") act(() => nativeBack?.());
+    else if (input === "mouse") fireEvent.mouseUp(window, { button: 3 });
+    else
+      fireEvent.keyDown(
+        window,
+        usesCommandKey
+          ? { metaKey: true, key: "[", code: "BracketLeft" }
+          : { altKey: true, key: "ArrowLeft" },
+      );
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home),
+    );
+    await act(async () => read.resolve());
+    await act(async () => change.resolve());
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    expect(
+      screen.queryByRole("complementary", { name: "Reactions" }),
+    ).toBeNull();
+  },
+);

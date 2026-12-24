@@ -4,7 +4,7 @@ type Button = { label: string; run: Action };
 interface WorkspaceBack {
   settings?: Action | null;
   menu?: Action | null;
-  search?: { dialog: boolean; back: Action | null } | null;
+  search?: { back: Action | null } | null;
   drawer?: Action | null;
   edit?: Action | null;
   drafts?: Action | null;
@@ -14,6 +14,8 @@ interface WorkspaceBack {
   pinsFromInfo?: Action | null;
   inboxThread?: Action | null;
   inboxList?: Action | null;
+  section?: Action | null;
+  visit?: Action | null;
   reading?: Action | null;
   pending?: Button | null;
   draft?: Action | null;
@@ -23,10 +25,9 @@ interface WorkspaceBack {
   collection?: Button | null;
   collectionList?: Action | null;
   thread?: Action | null;
-  openDrawer?: Action | null;
 }
 
-function escapeTarget(view: WorkspaceBack) {
+function target(view: WorkspaceBack, followHistory: boolean) {
   if (view.settings) return view.settings;
   if (view.menu) return view.menu;
   // A visible search owns this step even if it has no action.
@@ -34,12 +35,16 @@ function escapeTarget(view: WorkspaceBack) {
   const panel =
     view.drawer ??
     view.edit ??
+    (followHistory ? view.section : null) ??
     view.drafts ??
     view.directory ??
     view.info ??
     view.files;
   if (panel) return panel;
   if (view.pinsFromInfo && !view.collection) return view.pinsFromInfo;
+  // The target of a link can itself be a thread. Only a new manual thread covers it.
+  if (followHistory && !view.manualThread && view.reading && !view.pinsFromInfo)
+    return view.reading;
   if (view.inboxThread) return view.inboxThread;
   if (view.inboxList) return view.inboxList;
   // Escape can close a thread but never follows reading history.
@@ -53,30 +58,20 @@ function escapeTarget(view: WorkspaceBack) {
     view.collection ??
     view.collectionList ??
     view.thread ??
+    (followHistory ? view.visit : null) ??
     null
   );
 }
 
+function action(value: ReturnType<typeof target>) {
+  return typeof value === "function" ? value : (value?.run ?? null);
+}
+
 export function workspaceBack(view: WorkspaceBack) {
-  const target = escapeTarget(view);
-  const onEscape =
-    typeof target === "function" ? target : (target?.run ?? null);
-  const button = target && typeof target !== "function" ? target : undefined;
-  // Android may return to reading over a results list, but not a search dialog.
-  const reading =
-    !view.settings &&
-    !view.menu &&
-    !view.search?.dialog &&
-    !view.drawer &&
-    !view.edit &&
-    !view.files &&
-    !view.info &&
-    !view.pinsFromInfo
-      ? view.reading
-      : null;
+  const local = target(view, false);
   return {
-    escape: onEscape,
-    button,
-    native: reading ?? onEscape ?? view.openDrawer ?? null,
+    escape: action(local),
+    button: local && typeof local !== "function" ? local : undefined,
+    global: action(target(view, true)),
   };
 }

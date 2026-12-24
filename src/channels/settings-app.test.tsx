@@ -1823,6 +1823,10 @@ test.skipIf(isMobile)(
     expect(
       screen.getByText("Attach a file").nextElementSibling?.textContent,
     ).toBe(usesMacOSOverlay ? "⌘ U" : "Ctrl U");
+    expect(
+      screen.getByText("Back", { selector: "dt" }).nextElementSibling
+        ?.textContent,
+    ).toBe(usesMacOSOverlay ? "⌘ [" : "Alt ←");
     // German keyboards produce slash with Shift+7.
     fireEvent.keyDown(label, {
       ...key,

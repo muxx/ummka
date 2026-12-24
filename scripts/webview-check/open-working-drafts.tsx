@@ -13,6 +13,7 @@ import { createAccountDisplayLanguages } from "../../src/entry/account-display-l
 import { emptyTeamSettingsVerifications } from "../../src/entry/team-settings-verifications.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
+import { openChannelNavigation } from "./account-team-window.tsx";
 
 const team = "t".repeat(26);
 const otherTeam = "e".repeat(26);
@@ -135,14 +136,12 @@ export async function checkOpenWorkingDrafts(
   const click = (button: HTMLElement) =>
     flushSync(() => fireEvent.click(button));
   async function openDrafts() {
-    const back = ui.queryByRole("button", { name: "Channels" });
-    if (back) click(back);
+    openChannelNavigation(host, "Channels");
     click(await ui.findByRole("button", { name: /^Drafts/ }, options));
     return ui.findByRole("region", { name: "Drafts" }, options);
   }
   async function select(name: string) {
-    const back = ui.queryByRole("button", { name: "Channels" });
-    if (back) click(back);
+    openChannelNavigation(host, "Channels");
     click(await ui.findByRole("button", { name }, options));
     return ui.findByRole<HTMLTextAreaElement>(
       "textbox",

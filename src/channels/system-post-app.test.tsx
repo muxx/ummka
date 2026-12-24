@@ -78,6 +78,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
 
 const unsupported = `${base}/winter/threads/${"s".repeat(26)}`;
 function holdSystemInbox() {
@@ -5102,6 +5103,7 @@ test("an open channel receives the account clock after a confirmed directory ref
 });
 
 test("going offline during return keeps its provenance available after reconnect", async () => {
+  resizeWorkspace(1180);
   const { account } = boot({ cross: true });
   await visitSavedReply();
   let release: (() => void) | undefined;
@@ -5120,11 +5122,14 @@ test("going offline during return keeps its provenance available after reconnect
   act(() => window.dispatchEvent(new Event("offline")));
   expect(signal?.aborted).toBe(true);
   expect(((await savedReturn()) as HTMLButtonElement).disabled).toBe(true);
+  const header = () => screen.getByRole("button", { name: "Back" });
+  expect(header()).toHaveProperty("disabled", true);
   await act(async () => release?.());
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
 
   online.mockReturnValue(true);
   act(() => window.dispatchEvent(new Event("online")));
+  expect(header()).toHaveProperty("disabled", false);
   fireEvent.click(await savedReturn());
   const row = await within(await savedPanel()).findByRole("button", {
     name: /Saved reply preview/,

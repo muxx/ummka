@@ -23,6 +23,7 @@ export const searchCopy = {
     conversation: "Search in this conversation",
 
     fold: "Collapse results",
+    collapseResults: "collapse search results",
     back: "Back to results",
     filePost: (name: string) => `Show message with file ${name}`,
     open: "Search",
@@ -107,6 +108,7 @@ export const searchCopy = {
     conversation: "Искать в этой беседе",
 
     fold: "Свернуть результаты",
+    collapseResults: "свернуть результаты поиска",
     back: "К результатам",
     filePost: (name: string) => `Показать сообщение с файлом ${name}`,
     open: "Поиск",

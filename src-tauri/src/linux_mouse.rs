@@ -1,8 +1,18 @@
-//! WebKitGTK composites fractional wheel offsets even when DOM scrollTop is integral.
+//! Mouse input that WebKitGTK cannot represent faithfully in DOM events.
 use gtk::{gdk, glib::Propagation, prelude::*};
 use std::cell::Cell;
 
-pub(crate) fn install(view: &webkit2gtk::WebView) {
+pub(crate) fn install(view: &webkit2gtk::WebView, back: impl Fn() -> bool + 'static) {
+    // WebKitGTK 2.52 translates only the three primary buttons. Consume
+    // a handled release here before newer engines can dispatch it twice.
+    view.connect_button_release_event(move |_, event| {
+        if event.button() == 8 && back() {
+            Propagation::Stop
+        } else {
+            Propagation::Proceed
+        }
+    });
+    // WebKitGTK composites fractional offsets even when DOM scrollTop is integral.
     let remainder = Cell::new(0.0);
     view.connect_scroll_event(move |view, event| {
         let (x, y) = event.delta();

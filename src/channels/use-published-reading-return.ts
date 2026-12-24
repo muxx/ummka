@@ -58,12 +58,18 @@ export function usePublishedReadingReturn({
     const notice = readingReturn?.notice;
     if (lastReadingNotice.current === notice) return;
     lastReadingNotice.current = notice;
-    if (notice !== "offline" && notice !== "failed" && notice !== "unavailable")
+    if (
+      notice !== "offline" &&
+      notice !== "failed" &&
+      notice !== "noPrevious" &&
+      notice !== "unavailable"
+    )
       return;
     const root = host.current;
     (
-      root?.querySelector<HTMLElement>(".published-reading-back") ??
-      root?.querySelector<HTMLElement>(".published-reading-status")
+      (notice === "offline" || notice === "failed"
+        ? root?.querySelector<HTMLElement>(".global-back:not(:disabled)")
+        : null) ?? root?.querySelector<HTMLElement>(".published-reading-status")
     )?.focus({ preventScroll: true });
   }, [host, readingReturn?.notice]);
 }

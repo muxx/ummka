@@ -234,8 +234,9 @@ test.skipIf(!isAndroid).each(["channel", "navigation"])(
         await screen.findByRole("button", { name: "Open channels" }),
       );
       fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-      await act(async () => nativeBack?.());
-      expect(nativeBack).toBeUndefined();
+      // Escape dismisses the compact list locally. System Back now returns to the channel.
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(nativeBack).toBeUndefined());
     }
     const entry = await screen.findByRole("button", {
       name: "Mentions and reactions",

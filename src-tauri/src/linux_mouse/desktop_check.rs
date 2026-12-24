@@ -40,7 +40,7 @@ fn wheel(view: &WebView, modifiers: gdk::ModifierType) {
 
 #[test]
 #[ignore = "requires a dedicated X11 display, D-Bus and WebKitGTK"]
-fn fractional_mouse_steps() {
+fn mouse_input() {
     gtk::init().unwrap();
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(700, 1030);
@@ -48,7 +48,12 @@ fn fractional_mouse_steps() {
     WebViewExt::settings(&view)
         .unwrap()
         .set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
-    install(&view);
+    let steps = std::rc::Rc::new(Cell::new(0));
+    let count = steps.clone();
+    install(&view, move || {
+        count.set(count.get() + 1);
+        true
+    });
     window.add(&view);
     window.show_all();
     view.load_html(r#"<!doctype html>
@@ -79,4 +84,19 @@ fn fractional_mouse_steps() {
     wait_for("original Ctrl delta", || {
         view.title().as_deref() == Some("Ctrl 151.5")
     });
+
+    let window = view.window().unwrap();
+    let pointer = window.display().default_seat().unwrap().pointer().unwrap();
+    for button in [9, 8] {
+        let mut event = gdk::Event::new(gdk::EventType::ButtonRelease)
+            .downcast::<gdk::EventButton>()
+            .unwrap();
+        let fields = event.as_mut();
+        fields.window = window.to_glib_full();
+        fields.time = (monotonic_time() / 1000) as u32;
+        fields.button = button;
+        event.set_device(Some(&pointer));
+        view.event(&event);
+        assert_eq!(steps.get(), i32::from(button == 8));
+    }
 }
