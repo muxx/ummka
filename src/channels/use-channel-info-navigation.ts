@@ -47,7 +47,7 @@ export function useChannelInfoNavigation(
       id: string,
       opener: HTMLButtonElement,
       stage: ChannelInfoEntry,
-      direct: ChannelInfoSource,
+      direct: ChannelInfoSource | undefined,
       requestId?: number,
     ) {
       setPanel({

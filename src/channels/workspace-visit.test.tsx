@@ -22,6 +22,8 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 
+import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
+
 vi.mock("../entry/use-message-navigation.tsx", { spy: true });
 
 function command() {
@@ -150,7 +152,7 @@ test("a removed channel is skipped without selecting it", async () => {
   account.selectSidebarChannel.mockClear();
   await back();
   expect(account.selectSidebarChannel.mock.calls).toEqual([[winter, design]]);
-  expect(command().notice).toBe("unavailable");
+  expect(command().notice).toBe("skipped");
 });
 
 test("a new choice interrupts an in-flight return", async () => {
@@ -188,4 +190,39 @@ test("a rejected ordinary channel selection does not add a visit", async () => {
     expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
   );
   expect(command().visit).toBe(before);
+});
+
+test("returning to a channel reopens Files at its original level and closing it removes that step", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openSyntheticDesign();
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel files" }));
+  await screen.findByRole("complementary", { name: "Channel files" });
+  await room("Third channel");
+  await waitFor(() => expect(command().visit?.channelId).toBe(design));
+  await back();
+  await screen.findByRole("complementary", { name: "Channel files" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  await screen.findByRole("complementary", { name: "About this channel" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test("a section above channel info restores the panel before the earlier channel", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openSyntheticDesign();
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  await screen.findByRole("complementary", { name: "About this channel" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved messages" }),
+  );
+  await screen.findByRole("complementary", { name: "Saved messages" });
+  await waitFor(() => expect(command().visit?.coveredBy).toBe("saved"));
+  await back();
+  await screen.findByRole("complementary", { name: "About this channel" });
+  expect(command().visit?.channelId).toBe(home);
 });

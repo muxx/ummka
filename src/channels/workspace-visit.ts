@@ -1,7 +1,17 @@
 import type { TimelinePlace } from "./timeline-viewport.ts";
+import type {
+  ChannelInfoEntry,
+  ChannelInfoSource,
+} from "./use-channel-info-navigation.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
+export type WorkspaceSection = "inbox" | "drafts" | "directory" | "saved";
+export type WorkspaceSurface =
+  | WorkspaceSection
+  | { stage: ChannelInfoEntry; direct?: ChannelInfoSource };
 export type WorkspaceVisit = {
+  surface?: WorkspaceSurface;
+  coveredBy?: WorkspaceSection;
   teamId: string;
   channelId: string;
   reading: TimelinePlace | null;

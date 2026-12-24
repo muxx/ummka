@@ -100,10 +100,12 @@ type Position = {
   resultArrow?: -1 | 1;
   fromDialog?: boolean;
   system?: SystemPostRequest;
+  onShown?: () => void;
   saved?: SavedCollectionOrigin;
   savedRevoked?: { name: string; focusPost: boolean };
   choosingChannel?: boolean;
   visit?: {
+    surface?: WorkspaceVisit["surface"];
     reading: TimelinePlace | null;
     focusId?: string;
     restore?: Extract<TimelineRequest, { kind: "restore" }>;
@@ -115,7 +117,13 @@ type Position = {
     threadRoot?: import("../mattermost/local-history.ts").LocalPost;
   };
 };
-type ReadingNotice = "busy" | "offline" | "failed" | PublishedLinkLanding;
+type ReadingNotice =
+  | "skipped"
+  | "noPrevious"
+  | "busy"
+  | "offline"
+  | "failed"
+  | PublishedLinkLanding;
 const noReading = () => undefined;
 const subscribeToNothing = () => () => {};
 type Queue = <T>(work: () => Promise<T>) => Promise<T>;
@@ -444,10 +452,6 @@ export function useMessageNavigation(
       setModal(null);
     }
     if (!system) publishedReading?.interrupt();
-    const leaving =
-      !system && !source?.result && !saved
-        ? publishedReading?.leave()
-        : undefined;
     setReadingNotice(undefined);
     const requestId = beginRequest();
     external.current = system?.request ?? null;
@@ -768,6 +772,18 @@ export function useMessageNavigation(
         return;
       }
       const acceptedSource = source;
+      // Results, files and published links already have their own exact origin.
+      const leaving =
+        !system?.request.published &&
+        !source.result &&
+        !saved &&
+        !(source.kind === "post" && source.fromDialog)
+          ? publishedReading?.leave(undefined, {
+              teamId: team.id,
+              channelId: target.channelId,
+              postId: target.kind === "ready" ? target.post.id : undefined,
+            })
+          : undefined;
       const destination: Position = {
         request: {
           ...(target.kind === "ready"
@@ -786,7 +802,7 @@ export function useMessageNavigation(
           source.result && { resultFile: source.id }),
         ...(source.result?.arrow && { resultArrow: source.result.arrow }),
         ...(source.fromDialog && { fromDialog: true }),
-        ...(system && { system: system.request }),
+        ...(system && { system: system.request, onShown: leaving?.shown }),
         ...(saved &&
           !system &&
           saved.teamId !== team.id && { saved, choosingChannel: true }),
@@ -802,7 +818,7 @@ export function useMessageNavigation(
         if (destination.saved)
           savedSurfaces.current.add(destination.saved.teamId);
         setSavedReturn(null);
-        leaving?.shown();
+        if (!system) leaving?.shown();
         setPosition(destination);
         acceptedSource.onAccepted?.();
       }
@@ -887,13 +903,22 @@ export function useMessageNavigation(
     let attemptSignal = task.signal;
     let consume: (() => boolean) | undefined;
     try {
+      let skipped = false;
       if (!previous) {
-        let skipped = false;
         for (;;) {
           const step = publishedReading.beginVisit(task.signal);
           if (!step) {
-            if (skipped) setReadingNotice("unavailable");
-            return;
+            if (!skipped) return;
+            if (!publishedReading.getSnapshot()) {
+              setReadingNotice("noPrevious");
+              return;
+            }
+            if (!online) {
+              setReadingNotice("offline");
+              return;
+            }
+            // The first surviving step is a published link.
+            break;
           }
           const { origin, signal, commit } = step;
           attemptSignal = signal;
@@ -931,6 +956,7 @@ export function useMessageNavigation(
                 sidebar,
                 membership: "",
                 visit: {
+                  surface: origin.surface,
                   reading: origin.reading,
                   focusId: origin.focusId,
                   root,
@@ -939,7 +965,7 @@ export function useMessageNavigation(
                     : undefined,
                 },
               });
-              setReadingNotice(skipped ? "unavailable" : undefined);
+              setReadingNotice(skipped ? "skipped" : undefined);
             },
             { fromTeam, channelId: origin.channelId },
           );
@@ -1078,7 +1104,7 @@ export function useMessageNavigation(
                 saved: origin.collection.source,
               }),
             });
-            setReadingNotice(undefined);
+            setReadingNotice(skipped ? "skipped" : undefined);
           },
           {
             fromTeam,

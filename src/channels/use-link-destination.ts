@@ -141,6 +141,7 @@ export function useLinkDestination({
         if (inThread && confirmedThread !== request) return;
         if (position.reopenConversation && chosen)
           reopenLandedConversation(chosen);
+        position.onShown?.();
         request.shown(destinationId);
         return;
       }

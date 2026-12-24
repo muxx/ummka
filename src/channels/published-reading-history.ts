@@ -433,9 +433,25 @@ export function createPublishedReadingHistory(account: Account) {
         if (source === read) source = undefined;
       };
     },
-    leave() {
+    leave(
+      coveredBy?: WorkspaceVisit["coveredBy"],
+      address?: { teamId: string; channelId: string; postId?: string },
+    ) {
       const visit = source?.();
-      if (visit) return history.capture(visit);
+      if (
+        !visit ||
+        (address &&
+          !visit.surface &&
+          visit.teamId === address.teamId &&
+          visit.channelId === address.channelId &&
+          (address.postId
+            ? visit.focusId === address.postId
+            : !visit.rootId && !visit.focusId)) ||
+        (coveredBy &&
+          ((!visit.surface && !visit.rootId) || visit.surface === coveredBy))
+      )
+        return;
+      return history.capture({ ...visit, coveredBy });
     },
     beginVisit(caller: AbortSignal) {
       const step = history.beginReturn(caller);
