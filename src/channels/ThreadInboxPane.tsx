@@ -62,6 +62,24 @@ function rowPlace(list: HTMLElement | null): ScrollPlace {
     offset: row ? row.getBoundingClientRect().top - top : 0,
   };
 }
+export function inboxListPlace(
+  list: HTMLElement | null | undefined,
+  state: State,
+): ThreadInboxPlace {
+  const position = rowPlace(list ?? null);
+  const rows = state.page.rows ?? [];
+  const index = Math.max(
+    0,
+    rows.findIndex((row) => row.id === position.id),
+  );
+  return {
+    tab: state.tab,
+    id: position.id ?? rows[0]?.id ?? "",
+    index,
+    restoreRowLimit: index + 2,
+    position,
+  };
+}
 function restoreList(list: HTMLElement, place?: ScrollPlace) {
   const row = place?.id
     ? list.querySelector<HTMLElement>(`[data-inbox-id="${place.id}"]`)

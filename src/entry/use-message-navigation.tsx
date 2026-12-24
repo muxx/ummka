@@ -1252,7 +1252,8 @@ export function useMessageNavigation(
               index: saved.index,
             },
           });
-          publishedReading?.clear();
+          if (position?.saved) publishedReading?.interrupt();
+          else publishedReading?.returnToSaved();
           setReadingNotice(undefined);
           setPosition(null);
         },

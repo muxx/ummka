@@ -24,6 +24,7 @@ import {
   design,
   home,
   other,
+  reply as response,
   root,
   winter,
 } from "./navigation-app.test-utils.tsx";
@@ -41,11 +42,17 @@ function command() {
 async function back() {
   await act(async () => command().back(true));
 }
+async function openDesign() {
+  await openSyntheticDesign();
+  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+}
+async function clickButton(name: string | RegExp) {
+  fireEvent.click(await screen.findByRole("button", { name }));
+}
 async function room(name: string) {
   const button = () =>
     screen.queryByRole("button", { name: new RegExp(`^(# )?${name}$`) });
-  if (isMobile && !button())
-    fireEvent.click(await screen.findByRole("button", { name: "Channels" }));
+  if (isMobile && !button()) await clickButton("Channels");
   const choice = button();
   if (!choice) throw Error(`Missing ${name}`);
   fireEvent.click(choice);
@@ -107,8 +114,7 @@ test("a manual switch above a published link restores the destination before the
 
 test("a rejected write leaves the same step available for retry", async () => {
   const { account } = boot();
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   await room("Home");
   await waitFor(() => expect(command().visit?.channelId).toBe(design));
   const before = observedReadingHistory().currentPlace();
@@ -135,8 +141,7 @@ test("returning across teams restores the original channel and leaves the previo
 
 test("a removed channel is skipped without selecting it", async () => {
   const { account } = boot();
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   await room("Home");
   await room("Third channel");
   await waitFor(() => expect(command().visit?.channelId).toBe(home));
@@ -157,8 +162,7 @@ test("a removed channel is skipped without selecting it", async () => {
 
 test("a new choice interrupts an in-flight return", async () => {
   const { account } = boot();
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   await room("Home");
   await waitFor(() => expect(command().visit?.channelId).toBe(design));
   const sidebar = await account.readTeamSidebar(winter);
@@ -178,15 +182,11 @@ test("a new choice interrupts an in-flight return", async () => {
 
 test("a rejected ordinary channel selection does not add a visit", async () => {
   const { account } = boot();
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   const before = command().visit;
   account.selectSidebarChannel.mockResolvedValueOnce(null);
-  if (isMobile)
-    fireEvent.click(await screen.findByRole("button", { name: "Channels" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /^(# )?Third channel$/ }),
-  );
+  if (isMobile) await clickButton("Channels");
+  await clickButton(/^(# )?Third channel$/);
   await waitFor(() =>
     expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
   );
@@ -198,8 +198,8 @@ test("returning to a channel reopens Files at its original level and closing it 
   boot();
   await openSyntheticDesign();
   await screen.findByRole("textbox", { name: "Message #Design…" });
-  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Channel files" }));
+  await clickButton("Channel info");
+  await clickButton("Channel files");
   await screen.findByRole("complementary", { name: "Channel files" });
   await room("Third channel");
   await waitFor(() => expect(command().visit?.channelId).toBe(design));
@@ -218,13 +218,9 @@ test.each(["back", "toggle", "escape"])(
     boot();
     await openSyntheticDesign();
     await screen.findByRole("textbox", { name: "Message #Design…" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Channel info" }),
-    );
+    await clickButton("Channel info");
     await screen.findByRole("complementary", { name: "About this channel" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Saved messages" }),
-    );
+    await clickButton("Saved messages");
     await screen.findByRole("complementary", { name: "Saved messages" });
     await waitFor(() => expect(command().visit?.coveredBy).toBe("saved"));
     if (action === "back") {
@@ -238,22 +234,16 @@ test.each(["back", "toggle", "escape"])(
 );
 
 async function switchTeam() {
-  if (isMobile)
-    fireEvent.click(await screen.findByRole("button", { name: "Channels" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Team menu, Winter/i }),
-  );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Teams and servers" }),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
+  if (isMobile) await clickButton("Channels");
+  await clickButton(/Team menu, Winter/i);
+  await clickButton("Teams and servers");
+  await clickButton("Summer");
 }
 
 test("an optimistic channel that never commits cannot replace the last accepted visit", async () => {
   resizeWorkspace(1180);
   const { account } = boot();
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   const pending = deferred();
   account.selectSidebarChannel.mockImplementationOnce(async () => {
     await pending.promise;
@@ -270,12 +260,9 @@ test("an optimistic channel that never commits cannot replace the last accepted 
 test("a pasted permalink keeps its source", async () => {
   resizeWorkspace(1180);
   publishedConversation("Source");
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   await room("Home");
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Find a channel" }),
-  );
+  await clickButton("Find a channel");
   fireEvent.change(await screen.findByRole("combobox"), {
     target: { value: href(root.id) },
   });
@@ -286,8 +273,7 @@ test("a pasted permalink keeps its source", async () => {
 
 test("a closed group is skipped even though its membership remains", async () => {
   const { account } = boot();
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await openDesign();
   await room("Third channel");
   const sidebar = await account.readTeamSidebar(winter);
   if (!sidebar) throw Error("No sidebar");
@@ -312,12 +298,9 @@ test("the selected discussion survives a team change and closing it retains earl
     items: [inboxItem(root)],
     nextBefore: null,
   });
-  await openSyntheticDesign();
-  await waitFor(() => expect(command().visit?.channelId).toBe(home));
-  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Published root/ }),
-  );
+  await openDesign();
+  await clickButton(/^Threads/);
+  await clickButton(/Published root/);
   const reply = { name: "Reply in thread…" };
   await screen.findByRole("textbox", reply);
   await switchTeam();
@@ -326,34 +309,40 @@ test("the selected discussion survives a team change and closing it retains earl
   await screen.findByRole("textbox", reply);
   fireEvent.keyDown(window, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("textbox", reply)).toBeNull());
+  expect(command().visit?.coveredBy).toBe("inbox");
+  await back();
   expect(command().visit?.channelId).toBe(home);
 });
 
-test("a visit owns the open thread's reading position", async () => {
-  resizeWorkspace(1180);
-  publishedConversation("Source");
-  await openSyntheticDesign();
-  const row = (await screen.findByText(root.message)).closest<HTMLElement>(
-    "[data-post-id]",
-  );
-  if (!row) throw Error("No root");
-  fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
-  await screen.findByRole("link", { name: "Continue to the root" });
-  await screen.findByRole("textbox", { name: "Reply in thread…" });
-  const feed = document.querySelector<HTMLElement>(".thread-feed");
-  if (!feed) throw Error("Missing feed");
-  Object.defineProperties(feed, {
-    clientHeight: { value: 100 },
-    scrollHeight: { value: 900 },
-  });
-  feed.scrollTop = 185;
-  fireEvent.scroll(feed);
-  await room("Third channel");
-  await waitFor(() => expect(command().visit?.rootId).toBe(root.id));
-  expect(command().visit?.thread?.place.top).toBe(185);
-  await back();
-  await screen.findByRole("textbox", { name: "Reply in thread…" });
-});
+test.each(["channel", "team"])(
+  "a visit owns the open thread's reading position across a %s switch",
+  async (via) => {
+    resizeWorkspace(1180);
+    publishedConversation("Source");
+    await openSyntheticDesign();
+    const row = (await screen.findByText(root.message)).closest<HTMLElement>(
+      "[data-post-id]",
+    );
+    if (!row) throw Error("No root");
+    fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    await screen.findByRole("link", { name: "Continue to the root" });
+    await screen.findByRole("textbox", { name: "Reply in thread…" });
+    const feed = document.querySelector<HTMLElement>(".thread-feed");
+    if (!feed) throw Error("Missing feed");
+    Object.defineProperties(feed, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 900 },
+    });
+    feed.scrollTop = 185;
+    fireEvent.scroll(feed);
+    if (via === "team") await switchTeam();
+    else await room("Third channel");
+    await waitFor(() => expect(command().visit?.rootId).toBe(root.id));
+    expect(command().visit?.thread?.place.top).toBe(185);
+    await back();
+    await screen.findByRole("textbox", { name: "Reply in thread…" });
+  },
+);
 
 test("opening a compact channel list captures anchors before the conversation is hidden", async () => {
   resizeWorkspace(400);
@@ -370,7 +359,7 @@ test("opening a compact channel list captures anchors before the conversation is
   });
   feed.getBoundingClientRect = () => new DOMRect(0, 0, 320, 200);
   post.getBoundingClientRect = () => new DOMRect(0, 15, 320, 42);
-  fireEvent.click(await screen.findByRole("button", { name: "Channels" }));
+  await clickButton("Channels");
   feed.getBoundingClientRect = () => new DOMRect();
   await room("Home");
   await waitFor(() =>
@@ -380,4 +369,66 @@ test("opening a compact channel list captures anchors before the conversation is
       published: true,
     }),
   );
+});
+
+test("leaving a pending Back for Saved rolls back the late channel write", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  await openDesign();
+  const pending = deferred();
+  const select = account.selectSidebarChannel.getMockImplementation();
+  if (!select) throw Error("Missing picker");
+  account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return select(...args);
+  });
+  act(() => {
+    command().back(true);
+  });
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home),
+  );
+  await clickButton("Saved messages");
+  await act(async () => pending.resolve());
+  await waitFor(() =>
+    expect(account.replaceSidebarSelection).toHaveBeenCalled(),
+  );
+  expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(design);
+  await back();
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test("an empty Unread list survives a team switch", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await clickButton(/^Threads/);
+  const tab = { name: /^Unread/ };
+  fireEvent.click(await screen.findByRole("tab", tab));
+  await switchTeam();
+  await waitFor(() => expect(command().visit?.inbox?.list.tab).toBe("unread"));
+  await back();
+  await screen.findByRole("tab", { ...tab, selected: true });
+});
+
+test("a reply receives focus after the restored thread has loaded", async () => {
+  resizeWorkspace(1180);
+  const { account } = publishedConversation(
+    `[Open reply](${href(response.id)})`,
+  );
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitForPublishedReceipt(response.id);
+  await room("Third channel");
+  const pending = deferred();
+  const read = account.readThreadWindow.getMockImplementation();
+  if (!read) throw Error("Missing reader");
+  account.readThreadWindow.mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return read(...args);
+  });
+  await back();
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  await act(async () => pending.resolve());
+  await waitForPublishedReceipt(response.id);
 });

@@ -447,8 +447,7 @@ export function createPublishedReadingHistory(account: Account) {
           (address.postId
             ? visit.focusId === address.postId
             : !visit.rootId && !visit.focusId)) ||
-        (coveredBy &&
-          ((!visit.surface && !visit.rootId) || visit.surface === coveredBy))
+        (coveredBy && visit.surface === coveredBy)
       )
         return;
       return history.capture({ ...visit, coveredBy });
@@ -474,7 +473,10 @@ export function createPublishedReadingHistory(account: Account) {
       };
     },
     interrupt: history.interrupt,
-    clear: history.clear,
+    returnToSaved() {
+      history.interrupt();
+      history.discardWhile((origin) => "link" in origin);
+    },
     leaveInboxThread() {
       history.interrupt();
       history.discardWhile(

@@ -691,32 +691,48 @@ function AccountWindow({
             (message.fromTeam && selected.selectedTeam !== message.fromTeam)
           )
             return false;
-          if (
-            message.channelId &&
-            !(await current.selectSidebarChannel(team.id, message.channelId))
-          )
-            return false;
         }
-        await prepareSavedAuthors(
-          current,
-          () => [userId],
-          signal ?? current.lifetime,
-        );
-        if (connection.current !== current || signal?.aborted) return false;
-        const accepted =
-          selected?.selectedTeam === team.id ||
-          (await (first
-            ? atDirectoryStep("select", () => current.selectJoinedTeam(team.id))
-            : current.selectJoinedTeam(team.id)));
-        if (connection.current !== current) return false;
-        if (signal?.aborted) {
-          // The SQLite write can finish after a saved transition has been left.
-          // Restore its prior selection before a newer queued action starts.
-          if (accepted && message?.fromTeam && message.fromTeam !== team.id) {
-            if (!(await current.selectJoinedTeam(message.fromTeam)))
-              await read(current);
+        const receipt = message?.channelId
+          ? await current.selectSidebarChannel(team.id, message.channelId)
+          : null;
+        if (message?.channelId && !receipt) return false;
+        let accepted = false;
+        try {
+          await prepareSavedAuthors(
+            current,
+            () => [userId],
+            signal ?? current.lifetime,
+          );
+          if (connection.current !== current || signal?.aborted) return false;
+          accepted =
+            selected?.selectedTeam === team.id ||
+            (await (first
+              ? atDirectoryStep("select", () =>
+                  current.selectJoinedTeam(team.id),
+                )
+              : current.selectJoinedTeam(team.id)));
+          if (connection.current !== current) return false;
+          if (signal?.aborted) {
+            // The SQLite write can finish after a saved transition has been left.
+            // Restore its prior selection before a newer queued action starts.
+            if (accepted && message?.fromTeam && message.fromTeam !== team.id) {
+              if (!(await current.selectJoinedTeam(message.fromTeam)))
+                await read(current);
+            }
+            return false;
           }
-          return false;
+        } finally {
+          if (
+            receipt &&
+            current === connection.current &&
+            (!accepted || signal?.aborted)
+          )
+            await current.replaceSidebarSelection(
+              team.id,
+              receipt.version,
+              receipt.previous,
+              "restorePrevious",
+            );
         }
         if (accepted) {
           // Resolve the previous navigation before the next queued write can run.
