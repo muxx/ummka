@@ -3220,6 +3220,45 @@ test.each(["Run anyway", "Cancel"])(
   },
 );
 
+test("a reaction confirmed after switching channels stays quiet on return", async () => {
+  const { connection } = storage();
+  const props = {
+    ...inputs(connection),
+    online: true,
+    language: "en" as const,
+  };
+  const route = { kind: "reaction", action: "add", emoji: "eyes" };
+  props.sendContext.route.mockResolvedValue(route);
+  let confirm!: () => void;
+  props.sendContext.performOther.mockReturnValue(
+    new Promise((resolve) => {
+      confirm = () =>
+        resolve({
+          kind: "reaction",
+          emoji: route.emoji,
+          answer: { kind: "applied", action: route.action },
+        });
+    }),
+  );
+  const view = render(<DraftComposer {...props} />);
+  fireEvent.change(await field(), { target: { value: "+:eyes:" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() =>
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1),
+  );
+  const signal = props.sendContext.performOther.mock.calls[0][2];
+  expect(signal.aborted).toBe(false);
+  view.rerender(<DraftComposer {...props} channelId="B" />);
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  await act(async () => confirm());
+  const timeline = () =>
+    screen.getByRole("region", { name: "Conversation messages" });
+  expect(timeline().childElementCount).toBe(0);
+  view.rerender(<DraftComposer {...props} />);
+  await waitFor(async () => expect((await field()).value).toBe("+:eyes:"));
+  expect(timeline().childElementCount).toBe(0);
+});
+
 test.each([
   ["applied", "Removed :eyes:."],
   ["appliedWithDraftError", "Reaction updated. Couldn’t clear the draft."],
