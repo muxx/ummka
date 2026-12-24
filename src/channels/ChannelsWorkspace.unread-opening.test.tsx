@@ -20,10 +20,10 @@ import {
 
 async function openSavedThread(
   entry: "inbox" | "channel",
-  earlier: boolean,
-  end = false,
+  history: "earlier" | "pending" | "old end" | "covered",
 ) {
   const account = mount(true, true);
+  const earlier = history === "earlier";
   const parent = entry === "inbox" ? inboxRow(account) : localRoot();
   const saved = Array.from({ length: 8 }, (_, i) => ({
     ...reply,
@@ -60,7 +60,7 @@ async function openSavedThread(
     following: true,
   });
   const pending = deferred<void>();
-  let received = false;
+  let received = history === "covered";
   account.readThreadWindow.mockImplementation(async () => ({
     kind: "ready",
     root: parent,
@@ -70,31 +70,34 @@ async function openSavedThread(
         ? { kind: "remote", cursor: saved[0] }
         : { kind: "end" },
     down:
-      received || end ? { kind: "end" } : { kind: "pendingTail", cursor: last },
+      received || history === "old end"
+        ? { kind: "end" }
+        : { kind: "pendingTail", cursor: last },
   }));
-  account.readThreadPage.mockImplementation(async ({ direction }) => {
-    await pending.promise;
-    if (direction === "down") received = true;
-    const rows =
-      direction === "up"
-        ? earlier
-          ? []
-          : [...saved].reverse()
-        : earlier
-          ? [...saved, next]
-          : [next];
-    return {
-      kind: "page",
-      root: {
-        ...parent,
-        rootId: "",
-        messageSource: undefined,
-        isFollowing: true,
-      },
-      replies: rows.map((row) => ({ ...row, messageSource: undefined })),
-      next: null,
-    };
-  });
+  account.readThreadPage.mockImplementation(
+    async ({ direction, cursor, fromCreateAt }) => {
+      await pending.promise;
+      if (direction === "down") received = true;
+      const bound = cursor?.createAt ?? fromCreateAt;
+      const rows = [...saved, next].filter(
+        (row) =>
+          bound === undefined ||
+          (direction === "up" ? row.createAt < bound : row.createAt > bound),
+      );
+      if (direction === "up") rows.reverse();
+      return {
+        kind: "page",
+        root: {
+          ...parent,
+          rootId: "",
+          messageSource: undefined,
+          isFollowing: true,
+        },
+        replies: rows.map((row) => ({ ...row, messageSource: undefined })),
+        next: null,
+      };
+    },
+  );
   fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
   const row = await screen.findByRole("button", {
     name: entry === "inbox" ? /Review this build/ : /Original question/,
@@ -118,7 +121,7 @@ test.each(["inbox", "channel"] as const)(
   async (entry) => {
     const { account, pane, mark, pending, next } = await openSavedThread(
       entry,
-      entry === "inbox",
+      entry === "inbox" ? "earlier" : "pending",
     );
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(2),
@@ -136,12 +139,13 @@ test.each(["inbox", "channel"] as const)(
 );
 
 test.each([
-  { entry: "inbox", end: true },
-  { entry: "inbox", end: false },
-  { entry: "channel", end: false },
+  { entry: "inbox", history: "old end", scroll: true },
+  { entry: "inbox", history: "old end" },
+  { entry: "inbox", history: "pending" },
+  { entry: "channel", history: "pending" },
 ] as const)(
-  "shows the last saved reply while the unread reply is missing ($entry, end=$end)",
-  async ({ entry, end }) => {
+  "shows the last saved reply while the unread reply is missing %j",
+  async ({ entry, history, scroll = false }) => {
     const height = vi
       .spyOn(Element.prototype, "scrollHeight", "get")
       .mockImplementation(function (this: Element) {
@@ -155,11 +159,16 @@ test.each([
     try {
       const { account, pane, pending, next } = await openSavedThread(
         entry,
-        false,
-        end,
+        history,
       );
       await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
-      expect(pane.getByLabelText("Replies").scrollTop).toBe(1200);
+      const feed = pane.getByLabelText("Replies");
+      expect(feed.scrollTop).toBe(1200);
+      if (scroll) {
+        fireEvent.wheel(feed, { deltaY: -150 });
+        feed.scrollTop = 710;
+        fireEvent.scroll(feed);
+      }
       expect(
         pane.queryByRole("separator", { name: "Unread replies" }),
       ).toBeNull();
@@ -167,9 +176,28 @@ test.each([
       await act(async () => pending.resolve());
       await pane.findByText(next.message);
       await pane.findByRole("separator", { name: "Unread replies" });
+      if (scroll) expect(feed.scrollTop).toBe(710);
     } finally {
       client.mockRestore();
       height.mockRestore();
     }
+  },
+);
+
+test.each(["inbox", "channel"] as const)(
+  "keeps the saved unread divider while checking a complete thread from %s",
+  async (entry) => {
+    const { account, pane, pending, next } = await openSavedThread(
+      entry,
+      "covered",
+    );
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    expect(pane.getByText(next.message)).toBeTruthy();
+    const marker = pane.getByRole("separator", { name: "Unread replies" });
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    expect(pane.getByRole("separator", { name: "Unread replies" })).toBe(
+      marker,
+    );
   },
 );

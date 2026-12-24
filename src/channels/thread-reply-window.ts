@@ -2172,6 +2172,21 @@ export function openThreadReplyWindow(
         state.up.status !== "end" &&
         (!state.replies.length ||
           state.replies[0].createAt > boundary.lastViewedAt);
+      // A membership check can supply the boundary after SQLite selected
+      // the latest window. Keep a covered divider through the usual tail
+      // verification, just as when the mark was available before selection.
+      if (
+        !opened &&
+        !readReplies &&
+        opensAtEnd &&
+        boundary &&
+        retained &&
+        state.down.status === "end" &&
+        getUnreadPosition(boundary)?.kind === "found"
+      ) {
+        unread = { ...boundary };
+        opensAtEnd = false;
+      }
       const startAtUnread =
         !opened &&
         !readReplies &&
