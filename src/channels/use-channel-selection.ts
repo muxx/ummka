@@ -133,12 +133,14 @@ export function useChannelSelection(
     id: string,
     outcome?: (accepted: boolean) => void,
     {
+      keepCollection = false,
       focusOnCommit = () => true,
       afterSaved,
       onSettled,
       leaveSource,
       prepareRetained,
     }: {
+      keepCollection?: boolean;
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
       onSettled?: (accepted: boolean) => void;
@@ -151,7 +153,8 @@ export function useChannelSelection(
     const owner = active.current;
     const isCurrent = captureChoice();
     const deferredSwitch =
-      isAndroid && compact && outcome && channelId !== id
+      (keepCollection && drawerOpener) ||
+      (isAndroid && compact && outcome && channelId !== id)
         ? {
             from: visibleMobilePage,
             choice: leaveSource
@@ -167,7 +170,8 @@ export function useChannelSelection(
       setExplicitList(null);
       leaveSource?.();
     }
-    if (!outcome) setSelected({ id, focus: true, switchRequest });
+    const selectOnCommit = deferredSwitch || outcome;
+    if (!selectOnCommit) setSelected({ id, focus: true, switchRequest });
     setPage(deferredSwitch ?? "conversation");
     setChoiceFailed(null);
     function lostSource() {
@@ -220,10 +224,10 @@ export function useChannelSelection(
         const ownsPage =
           deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
-          if (!deferredSwitch) setSelected(null);
+          if (!deferredSwitch) setSelected(keepCollection ? selected : null);
           setChoiceFailed(outcome ? { exclude: id } : {});
           if (outcome) retry();
-        } else if (outcome) {
+        } else if (selectOnCommit) {
           setExplicitList(null);
           if (ownsPage) leaveSource?.();
           setSelected({ id, focus: focusOnCommit(), switchRequest });

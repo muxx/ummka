@@ -1394,9 +1394,17 @@ export function ChannelsWorkspace({
   );
   const [conversationVisible, setConversationVisible] = useState(true);
   const onChannelPage = !directoryOpen && !inbox.visible && !draftVisible;
+  const workspaceCollection =
+    !position && collections.view && collections.view.kind !== "pins"
+      ? collections.view
+      : null;
   const channelActive =
     onChannelPage &&
-    !collections.view &&
+    (!collections.view ||
+      (workspaceCollection !== null &&
+        !compact &&
+        !standaloneActivity &&
+        conversationVisible)) &&
     (!compact || page === "conversation") &&
     !switchingChannel;
   const timeline = useChannelTimeline(
@@ -1765,6 +1773,20 @@ export function ChannelsWorkspace({
     id: string;
     source: WorkspaceVisit | undefined;
   } | null>(null);
+  const settleCollection = useCommittedCallback(
+    (key: number, switched: boolean) => {
+      // The window can resize or the list can close while the write is pending.
+      if (workspaceCollection?.key !== key) return;
+      if (compact) {
+        collections.close(false);
+        if (!switched && workspaceCollection.kind === "all")
+          publishedReading?.closeSection("saved");
+        return;
+      }
+      if (currentActivity?.standalone) setDockedActivity(key);
+      if (switched) collectionReading.current = null;
+    },
+  );
   function choose(
     id: string,
     returning = false,
@@ -1797,9 +1819,6 @@ export function ChannelsWorkspace({
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
     const source = returning ? undefined : visitSource();
-    const workspaceCollection =
-      !position && collections.view && collections.view.kind !== "pins";
-    const keepCollection = workspaceCollection && !compact;
     let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
@@ -1810,7 +1829,7 @@ export function ChannelsWorkspace({
       info.onChannelChoice(id, returning);
       setDirectoryOpen(false);
       if (!returning) {
-        if (keepCollection) collections.abort();
+        if (workspaceCollection) collections.abort();
         else collections.close(false);
         if (!retained && !keepCurrentReading)
           restoreConversation(id, main?.channelId === id ? main.reading : null);
@@ -1822,8 +1841,6 @@ export function ChannelsWorkspace({
       if (!returning && workspaceCollection && source) {
         if (source.channelId !== id)
           recordVisit = publishedReading?.changeBehindCollection(source).shown;
-        else if (compact && currentSection === "saved")
-          recordVisit = () => publishedReading?.closeSection("saved");
       } else if (!returning && (source?.channelId !== id || currentSection))
         recordVisit = publishedReading?.leave(
           undefined,
@@ -1834,18 +1851,16 @@ export function ChannelsWorkspace({
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
+      keepCollection: !returning && Boolean(workspaceCollection),
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
       onSettled: (accepted) => {
         pendingVisit.current = null;
         if (accepted) {
-          if (keepCollection) {
-            if (currentActivity?.standalone)
-              setDockedActivity(currentActivity.key);
-            if (switchingChannel) collectionReading.current = null;
-          }
           recordVisit?.();
+          if (!returning && workspaceCollection)
+            settleCollection(workspaceCollection.key, switchingChannel);
         }
       },
       leaveSource: returning ? undefined : leaveSource,
@@ -2054,8 +2069,8 @@ export function ChannelsWorkspace({
         publishedReading?.closeSection("saved");
       else if (infoOpen && source.kind !== "pins")
         publishedReading?.closeSection("info");
-      else if (inbox.visible && source.kind !== "pins")
-        publishedReading?.closeSection("inbox");
+      else if (currentSection && source.kind !== "pins")
+        publishedReading?.closeSection(currentSection);
       dismissPanels();
       if (drawerOpener) setPage("conversation");
       if (search.back) search.dismiss();

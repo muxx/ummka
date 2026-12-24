@@ -1032,6 +1032,7 @@ test
 test.each(["Saved messages", "Reactions", "Mentions"])(
   "%s stays open over a new channel and closes only once",
   async (name) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     resizeWorkspace(1180);
     const { account } = boot();
     account.openRecentMentions.mockResolvedValue({
@@ -1062,6 +1063,10 @@ test.each(["Saved messages", "Reactions", "Mentions"])(
     expect(panel.querySelector(".collection-rows")).toBe(rows);
     expect(rows.scrollTop).toBe(145);
     expect(reads()).toEqual(before);
+    await screen.findByRole("button", { name: "Search in this conversation" });
+    await waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledWith(winter, other),
+    );
     fireEvent.click(screen.getByRole("button", { name: /^Back$/ }));
     await waitFor(() => expect(panel.isConnected).toBe(false));
     expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
@@ -1123,6 +1128,21 @@ test("rejecting a choice behind Saved leaves the panel opener unchanged", async 
   expect(command().visit?.channelId).toBe(home);
 });
 
+async function quickThird() {
+  fireEvent.keyDown(document, {
+    code: "KeyK",
+    key: "k",
+    ...workspaceCommandModifier(),
+  });
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Find a channel" }),
+  );
+  fireEvent.change(picker.getByRole("combobox"), {
+    target: { value: "Third" },
+  });
+  fireEvent.click(await picker.findByRole("option", { name: /Third channel/ }));
+}
+
 test.each([1180, 390])(
   "quick choice behind Saved at %i px returns to the previous conversation",
   async (width) => {
@@ -1133,20 +1153,7 @@ test.each([1180, 390])(
     const panel = await screen.findByRole("complementary", {
       name: "Saved messages",
     });
-    fireEvent.keyDown(document, {
-      code: "KeyK",
-      key: "k",
-      ...workspaceCommandModifier(),
-    });
-    const picker = within(
-      await screen.findByRole("dialog", { name: "Find a channel" }),
-    );
-    fireEvent.change(picker.getByRole("combobox"), {
-      target: { value: "Third" },
-    });
-    fireEvent.click(
-      await picker.findByRole("option", { name: /Third channel/ }),
-    );
+    await quickThird();
     await screen.findByRole("textbox", { name: "Message #Third channel…" });
     await waitFor(() => expect(command().visit?.channelId).toBe(design));
     const goBack = () => {
@@ -1298,3 +1305,76 @@ test("a later choice retains the original conversation after leaving a reaction 
   await screen.findByRole("textbox", { name: "Message #Third channel…" });
   expect(command().visit?.channelId).toBe(design);
 });
+
+test.each(["Saved messages", "Reactions to my messages", "Mentions"])(
+  "%s after Directory leaves only one visit to Design",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        firstInaccessiblePostTime: 0,
+        nextPage: null,
+      }),
+    });
+    await openDesign();
+    await clickButton(/Team menu, Winter/i);
+    await clickButton("Channel directory");
+    await screen.findByRole("main", { name: "Directory" });
+    await clickButton(name);
+    await screen.findByRole("complementary", {
+      name: /Saved messages|Reactions|Mentions/,
+    });
+    await room("Third channel");
+    await clickButton(/^Back$/);
+    await clickButton("Back: # Design");
+    await screen.findByRole("button", { name: "Back: # Home" });
+  },
+);
+
+test.each([
+  [390, 390, false],
+  [1180, 1180, false],
+  [1180, 390, true],
+  [390, 1180, true],
+] as const)(
+  "a pending layout change from %i to %i applies only on selection success (%s)",
+  async (from, to, accept) => {
+    const resize = resizeWorkspace(from);
+    const { account } = boot();
+    await openDesign();
+    await clickButton("Saved messages");
+    const panel = await screen.findByRole("complementary", {
+      name: "Saved messages",
+    });
+    const pending = deferred();
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!select) throw Error("Missing picker");
+    account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return accept ? select(...args) : null;
+    });
+    await quickThird();
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
+    );
+    expect(panel.isConnected).toBe(true);
+    resize(to);
+    await act(async () => pending.resolve());
+    if (!accept) {
+      expect(
+        screen.getByRole("complementary", { name: "Saved messages" }),
+      ).toBe(panel);
+      expect(command().visit?.coveredBy).toBe("saved");
+      await clickButton("Close collection");
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+      return;
+    }
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    await waitFor(() => expect(panel.isConnected).toBe(to === 1180));
+    expect(command().visit?.channelId).toBe(design);
+    expect(command().visit?.surface).toBeUndefined();
+  },
+);

@@ -408,8 +408,7 @@ export function createPublishedReadingHistory(account: Account) {
         return false;
       if (section === "activity") return origin === top;
       if (typeof origin.surface === "object") section = "info";
-      else if (section === "saved" && origin.surface === "inbox")
-        section = "inbox";
+      else if (section === "saved" && origin.surface) section = origin.surface;
       return true;
     };
   }
