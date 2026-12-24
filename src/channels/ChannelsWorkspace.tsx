@@ -3945,7 +3945,10 @@ export function ChannelsWorkspace({
           if (!post || dialogOpen || !supportsReactions(post)) return;
           if (action === "reply") {
             if (rootId) return;
-            if (activeThread?.id === (post.rootId ?? post.id))
+            if (
+              (activeThread?.rootId ?? activeThread?.id) ===
+              (post.rootId ?? post.id)
+            )
               replyField.current?.focus({ preventScroll: true });
             else openChannelThread(post);
             return;

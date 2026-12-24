@@ -2153,3 +2153,26 @@ test("composer shortcuts open the latest thread and react to its reply without a
   expect(thread.value).toBe("reply draft");
   expect(channel.value).toBe("");
 });
+
+test("Shift+Up returns to the active thread when the latest channel post is a reply", async () => {
+  const account = mount(false, true);
+  account.readChannelWindow.mockResolvedValue({
+    posts: [{ ...reply, messageSource: null }, localRoot()],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  const channel = await screen.findByRole("textbox", {
+    name: "Message #General…",
+  });
+  await screen.findByText(reply.message);
+  const up = { key: "ArrowUp", shiftKey: true };
+  channel.focus();
+  fireEvent.keyDown(channel, up);
+  const thread = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  channel.focus();
+  fireEvent.keyDown(channel, up);
+  expect(document.activeElement).toBe(thread);
+});

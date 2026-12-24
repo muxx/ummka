@@ -888,6 +888,8 @@ switch (ARGV[1]) {
               // Ctrl+AltGr+B produces a quotation mark, not a bold command.
               key("ctrl+108+56");
               layout("de", "neo");
+              // Neo level 3 maps S to slash. It must not open shortcut help.
+              key("ctrl+66+39");
               // Right Alt maps physical V to Enter. The selection must survive
               // Ctrl+Shift+Enter so the next command wraps the original caption.
               key("ctrl+shift+108+55");

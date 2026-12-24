@@ -1779,7 +1779,17 @@ test
     expect(field.value).toBe("Keep typing here");
     field.focus();
     field.setSelectionRange(2, 7, "backward");
-    fireEvent.keyDown(field, { key: "г", code: "KeyU", ctrlKey: true });
+    // Dvorak G is on physical U. Its U is on physical F.
+    expect(
+      fireEvent.keyDown(field, { key: "g", code: "KeyU", ctrlKey: true }),
+    ).toBe(true);
+    expect(choose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(field, {
+      ...(place === "thread"
+        ? { key: "u", code: "KeyF" }
+        : { key: "г", code: "KeyU" }),
+      ctrlKey: true,
+    });
     expect(document.activeElement).toBe(field);
     expect([field.selectionStart, field.selectionEnd]).toEqual([2, 7]);
     await waitFor(() =>

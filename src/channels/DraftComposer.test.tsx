@@ -2195,6 +2195,7 @@ test("free arguments use a described sample, and the saved example remains avail
   const props = {
     ...inputs(connection),
     online: true,
+    onLastPost: vi.fn(),
     commands: { teamId: "team", catalog: commandCatalog, read },
   };
   const view = render(<DraftComposer {...props} />);
@@ -2203,6 +2204,13 @@ test("free arguments use a described sample, and the saved example remains avail
   typeCommand(input, "/Me  MiX  ");
   const sample = await screen.findByText("/me [text]");
   expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(input, {
+    ...primary,
+    key: "|",
+    code: "Backslash",
+    shiftKey: true,
+  });
+  expect(props.onLastPost).not.toHaveBeenCalled();
   expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
     sample.parentElement?.id,
   );

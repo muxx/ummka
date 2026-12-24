@@ -20,7 +20,13 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  targetPlatform,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
+import { zoomKey } from "../desktop/zoom-key.ts";
 import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -1785,6 +1791,22 @@ test.skipIf(isMobile)(
     expect(fireEvent.keyDown(input, { ...key, modifierAltGraph: true })).toBe(
       true,
     );
+    if (targetPlatform === "linux") {
+      // WebKitGTK drops the Neo modifier. GTK strips the physical position.
+      expect(fireEvent.keyDown(input, { ...key, code: "", key: "/" })).toBe(
+        true,
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    const minus = new KeyboardEvent("keydown", {
+      ...key,
+      key: "-",
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(input, minus);
+    expect(zoomKey(minus)).toBe("zoom-out");
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.keyDown(input, key);
     const label = await screen.findByText("Code (block for multiple lines)");
     expect(label.nextElementSibling?.textContent).toBe(
@@ -1793,7 +1815,13 @@ test.skipIf(isMobile)(
     expect(
       screen.getByText("Attach a file").nextElementSibling?.textContent,
     ).toBe(usesMacOSOverlay ? "⌘ U" : "Ctrl U");
-    fireEvent.keyDown(label, key);
+    // German keyboards produce slash with Shift+7.
+    fireEvent.keyDown(label, {
+      ...key,
+      code: "Digit7",
+      key: "/",
+      shiftKey: true,
+    });
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("draft");
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);

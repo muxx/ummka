@@ -1,4 +1,8 @@
-import { hasPrimaryShortcutModifier } from "../build-platform.ts";
+import {
+  hasPrimaryShortcutModifier,
+  targetPlatform,
+} from "../build-platform.ts";
+import { zoomKey } from "../desktop/zoom-key.ts";
 
 // On Dvorak, physical B and I are X and C. Keep native editing commands.
 const editingKeys = new Set(["a", "c", "v", "x", "y", "z"]);
@@ -29,6 +33,8 @@ export function shortcutKey(
   if (!/^Key[A-Z]$/.test(event.code)) return key;
   if (!event.altKey && !event.shiftKey) {
     if (scope === "composer" && (key === "b" || key === "i")) return key;
+    // On Dvorak, Ctrl+G uses physical U. Keep it out of the file picker.
+    if (event.code === "KeyU" && /^\p{Script=Latin}$/u.test(key)) return key;
     if (key === "k" || key === "/" || key === ",") return key;
     const target = event.target;
     if (
@@ -63,6 +69,14 @@ export function hasPreviewModifiers(event: KeyboardEvent) {
 // Punctuation can move to another physical key (e.g. comma on M).
 // Keep Latin letters on remapped layouts available for their own commands.
 export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
+  // The Linux host clears the position for Ctrl with Neo or AltGr.
+  // A translated slash or comma from that layer is ordinary input.
+  if (
+    targetPlatform === "linux" &&
+    (!event.code || event.code === "Unidentified")
+  )
+    return false;
+  if (zoomKey(event)) return false;
   return (
     event.key === key ||
     (event.code === (key === "," ? "Comma" : "Slash") &&
@@ -77,7 +91,8 @@ export function isShortcutHelp(event: KeyboardEvent) {
     event.keyCode !== 229 &&
     hasPrimaryShortcutModifier(event) &&
     !event.altKey &&
-    !event.shiftKey &&
+    (!event.shiftKey ||
+      (event.key === "/" && event.code.startsWith("Digit"))) &&
     !event.getModifierState("AltGraph") &&
     punctuationKey(event, "/")
   );
