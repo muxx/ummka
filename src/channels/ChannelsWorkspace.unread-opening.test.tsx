@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   foreign,
   inboxItem,
@@ -18,7 +18,11 @@ import {
   mount,
 } from "./workspace-thread-mount.test-utils.tsx";
 
-async function openSavedThread(entry: "inbox" | "channel", earlier: boolean) {
+async function openSavedThread(
+  entry: "inbox" | "channel",
+  earlier: boolean,
+  end = false,
+) {
   const account = mount(true, true);
   const parent = entry === "inbox" ? inboxRow(account) : localRoot();
   const saved = Array.from({ length: 8 }, (_, i) => ({
@@ -65,7 +69,8 @@ async function openSavedThread(entry: "inbox" | "channel", earlier: boolean) {
       earlier && !received
         ? { kind: "remote", cursor: saved[0] }
         : { kind: "end" },
-    down: received ? { kind: "end" } : { kind: "pendingTail", cursor: last },
+    down:
+      received || end ? { kind: "end" } : { kind: "pendingTail", cursor: last },
   }));
   account.readThreadPage.mockImplementation(async ({ direction }) => {
     await pending.promise;
@@ -127,5 +132,44 @@ test.each(["inbox", "channel"] as const)(
     await act(async () => pending.resolve());
     await pane.findByText(next.message);
     expect(pane.queryByText(/Later replies/)).toBeNull();
+  },
+);
+
+test.each([
+  { entry: "inbox", end: true },
+  { entry: "inbox", end: false },
+  { entry: "channel", end: false },
+] as const)(
+  "shows the last saved reply while the unread reply is missing ($entry, end=$end)",
+  async ({ entry, end }) => {
+    const height = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 1200 : 0;
+      });
+    const client = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 300 : 0;
+      });
+    try {
+      const { account, pane, pending, next } = await openSavedThread(
+        entry,
+        false,
+        end,
+      );
+      await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+      expect(pane.getByLabelText("Replies").scrollTop).toBe(1200);
+      expect(
+        pane.queryByRole("separator", { name: "Unread replies" }),
+      ).toBeNull();
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      await act(async () => pending.resolve());
+      await pane.findByText(next.message);
+      await pane.findByRole("separator", { name: "Unread replies" });
+    } finally {
+      client.mockRestore();
+      height.mockRestore();
+    }
   },
 );

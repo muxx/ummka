@@ -1573,6 +1573,15 @@ function ThreadContent({
             : text.viewCheckedRead;
   }
   const waitingForEarlierUnread = position?.kind === "pending";
+  // The target may be beyond the last saved reply even when the cached
+  // window reports an end and its forward check runs in the background.
+  const savedEnd = state.replies.at(-1);
+  const unreadBeyondSaved =
+    openingBoundary !== undefined &&
+    reader.hasStoredWindow &&
+    !reader.hasReadPage() &&
+    savedEnd !== undefined &&
+    savedEnd.createAt <= openingBoundary;
   const openingPreview =
     waitingForEarlierUnread &&
     !post.rootId &&
@@ -1893,9 +1902,10 @@ function ThreadContent({
           arrivalRequest={inboxLink ?? arrivalRequest}
           firstUnread={firstUnread}
           placeOpeningAtEnd={
-            openingBoundary === undefined &&
-            reader.opensAtEnd &&
-            (reader.hasStoredWindow || reader.hasReadPage())
+            unreadBeyondSaved ||
+            (openingBoundary === undefined &&
+              reader.opensAtEnd &&
+              (reader.hasStoredWindow || reader.hasReadPage()))
           }
           newOpeningUnread={newOpeningUnread}
           waitingForMark={checkingOpeningMark}
@@ -2822,7 +2832,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       return;
     }
     if (!this.props.placeOpeningAtEnd) return;
-    this.positionOpeningReply = this.props.waitingForMark;
+    this.positionOpeningReply =
+      this.props.waitingForMark || this.props.openingAtUnread;
     setTimelineScrollTop(pane, pane.scrollHeight);
   }
 
