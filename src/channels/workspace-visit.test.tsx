@@ -226,6 +226,8 @@ test.each(["back", "toggle", "escape"])(
     if (action === "back") {
       await back();
       await screen.findByRole("complementary", { name: "About this channel" });
+      expect(command().visit?.coveredBy).toBe("info");
+      await back();
     } else if (action === "toggle")
       fireEvent.click(screen.getByRole("button", { name: "Saved messages" }));
     else fireEvent.keyDown(window, { key: "Escape" });
@@ -459,4 +461,148 @@ test("Back from Threads waits for Channel info to mount again", async () => {
   await screen.findByRole("tab", { name: /^Unread/ });
   await back();
   await screen.findByRole("complementary", { name: "About this channel" });
+});
+
+test("opening info over a restored channel cancels a late Back", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  await openDesign();
+  await room("Third channel");
+  await waitFor(() => expect(command().visit?.channelId).toBe(design));
+  await back();
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  const pending = deferred();
+  const select = account.selectSidebarChannel.getMockImplementation();
+  if (!select) throw Error("Missing picker");
+  account.selectSidebarChannel
+    .mockClear()
+    .mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return select(...args);
+    });
+  act(() => {
+    command().back(true);
+  });
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home),
+  );
+  await clickButton("Channel info");
+  await act(async () => pending.resolve());
+  await waitFor(() =>
+    expect(account.replaceSidebarSelection).toHaveBeenCalled(),
+  );
+  expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(design);
+  expect(command().visit?.coveredBy).toBe("info");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test("Back from a manual thread focuses its opening row", async () => {
+  resizeWorkspace(1180);
+  publishedConversation("Source");
+  await openDesign();
+  const opener = async () => {
+    const row = (await screen.findByText(root.message)).closest<HTMLElement>(
+      "[data-post-id]",
+    );
+    if (!row) throw Error("Missing opener");
+    return row;
+  };
+  const button = within(await opener()).getByRole("button", {
+    name: /Open thread/,
+  });
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByRole("textbox", { name: "Reply in thread…" });
+  await back();
+  await waitFor(async () =>
+    expect((await opener()).contains(document.activeElement)).toBe(true),
+  );
+});
+
+test("a confirmed choice cancels the queued Back write to an older visit", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  await openDesign();
+  const pending = deferred();
+  const select = account.selectSidebarChannel.getMockImplementation();
+  if (!select) throw Error("Missing picker");
+  account.selectSidebarChannel
+    .mockClear()
+    .mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return select(...args);
+    });
+  await room("Third channel");
+  act(() => {
+    command().back(true);
+  });
+  await waitFor(() => expect(command().notice).toBe("busy"));
+  await act(async () => pending.resolve());
+  await waitFor(() => expect(command().notice).toBeUndefined());
+  expect(command().visit?.channelId).toBe(design);
+  expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(other);
+  expect(
+    screen.getByRole("textbox", { name: "Message #Third channel…" }),
+  ).toBeTruthy();
+});
+
+test("Saved retains its own scroll position across a team change", async () => {
+  resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await clickButton("Saved messages");
+  const list = async () => {
+    const panel = await screen.findByRole("complementary", {
+      name: "Saved messages",
+    });
+    await within(panel).findByRole("button", { name: /Saved root/ });
+    const rows = panel.querySelector<HTMLElement>(".collection-rows");
+    if (!rows) throw Error("Missing saved rows");
+    return rows;
+  };
+  (await list()).scrollTop = 175;
+  await switchTeam();
+  await waitFor(() => expect(command().visit?.saved?.scroll).toBe(175));
+  await back();
+  await waitFor(async () => expect((await list()).scrollTop).toBe(175));
+});
+
+test("missing offline position keeps both the current screen and step for retry", async () => {
+  resizeWorkspace(1180);
+  const { account } = publishedConversation("Source");
+  await openDesign();
+  const row = (await screen.findByText(root.message)).closest<HTMLElement>(
+    "[data-post-id]",
+  );
+  const feed = row?.closest<HTMLElement>(".timeline-scroll");
+  if (!row || !feed) throw Error("Missing timeline");
+  Object.defineProperties(feed, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  feed.getBoundingClientRect = () => new DOMRect(0, 0, 320, 200);
+  row.getBoundingClientRect = () => new DOMRect(0, 15, 320, 42);
+  await room("Third channel");
+  await waitFor(() =>
+    expect(
+      command().visit?.reading?.anchors.some((a) => a.id === root.id),
+    ).toBe(true),
+  );
+  const before = command().visit;
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  const read = account.readChannelWindow.getMockImplementation();
+  if (!read) throw Error("Missing window");
+  account.readChannelWindow.mockImplementation(async (q, opts) =>
+    q.channelId === design ? null : read(q, opts),
+  );
+  await back();
+  expect(command().notice).toBe("offline");
+  expect(command().visit).toBe(before);
+  expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(other);
+  account.readChannelWindow.mockImplementation(read);
+  await back();
+  expect(command().visit?.channelId).toBe(home);
+  online.mockRestore();
 });

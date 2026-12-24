@@ -1,5 +1,7 @@
+import type { CollectionReadingPlace } from "./CollectionScroll.tsx";
 import { conversationShown } from "./conversation-close-selection.ts";
 import type { ThreadInboxPlace, ThreadVisitPlace } from "./thread-inbox.ts";
+import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import type { TimelinePlace } from "./timeline-viewport.ts";
 import type {
   ChannelInfoEntry,
@@ -13,7 +15,8 @@ export type WorkspaceSurface =
   | { stage: ChannelInfoEntry; direct?: ChannelInfoSource };
 export type WorkspaceVisit = {
   surface?: WorkspaceSurface;
-  coveredBy?: WorkspaceSection | "thread";
+  coveredBy?: WorkspaceSection | "thread" | "info";
+  saved?: CollectionReadingPlace;
   userId: string;
   teamId: string;
   thread?: ThreadVisitPlace;
@@ -30,6 +33,7 @@ export async function readVisit(
   connection: WorkspaceConnection,
   visit: WorkspaceVisit,
   signal: AbortSignal,
+  offlineScope?: { collapsedThreads: boolean },
 ) {
   const { teamId, channelId, rootId, reading } = visit;
   const sidebar = await connection.readTeamSidebar(teamId);
@@ -54,6 +58,16 @@ export async function readVisit(
   const anchors = reading?.anchors
     .filter((anchor) => anchor.published)
     .map((anchor) => anchor.id);
+  if (offlineScope && anchors?.length) {
+    const { page } = await readCommittedTimeline(
+      connection,
+      { channelId, ...offlineScope },
+      anchors,
+      signal,
+    );
+    signal.throwIfAborted();
+    if (!page) return { kind: "offline" } as const;
+  }
   return {
     kind: "ready",
     sidebar,

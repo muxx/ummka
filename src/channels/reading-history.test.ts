@@ -59,6 +59,7 @@ test("a return that missed a round trip cannot consume the same place", () => {
   history.capture("same").shown();
   const stale = history.beginReturn(caller());
   history.capture("same").shown();
+  expect(stale?.signal.aborted).toBe(true);
   history.beginReturn(caller())?.commit();
   expect(stale?.commit()).toBe(false);
   const retry = history.beginReturn(caller());

@@ -484,9 +484,13 @@ export function createPublishedReadingHistory(account: Account) {
       );
     },
     closeSection(section: WorkspaceVisit["coveredBy"]) {
-      history.discardWhile(
-        (origin) => "coveredBy" in origin && origin.coveredBy === section,
-      );
+      // An explicit close also dismisses the info panel this section replaced.
+      history.discardWhile((origin) => {
+        if (!("coveredBy" in origin) || origin.coveredBy !== section)
+          return false;
+        if (typeof origin.surface === "object") section = "info";
+        return true;
+      });
     },
     hasPrevious: () => Boolean(getSnapshot()),
     close: history.close,

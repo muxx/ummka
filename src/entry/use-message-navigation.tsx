@@ -106,6 +106,7 @@ type Position = {
   choosingChannel?: boolean;
   visit?: {
     surface?: WorkspaceVisit["surface"];
+    saved?: WorkspaceVisit["saved"];
     thread?: WorkspaceVisit["thread"];
     inbox?: WorkspaceVisit["inbox"];
     reading: TimelinePlace | null;
@@ -928,15 +929,22 @@ export function useMessageNavigation(
           const team = directory.teams.find(
             (item) => item.id === origin.teamId,
           );
-          const result = team && (await readVisit(connection, origin, signal));
+          const result =
+            team &&
+            (await readVisit(
+              connection,
+              origin,
+              signal,
+              online ? undefined : { collapsedThreads },
+            ));
           if (!step.current()) return;
           if (!team || !result || result.kind === "unavailable") {
             if (!commit()) return;
             skipped = true;
             continue;
           }
-          if (result.kind === "failed") {
-            setReadingNotice("failed");
+          if (result.kind === "failed" || result.kind === "offline") {
+            setReadingNotice(result.kind);
             return;
           }
           const { sidebar, root, anchors } = result;
@@ -959,6 +967,7 @@ export function useMessageNavigation(
                 membership: "",
                 visit: {
                   surface: origin.surface,
+                  saved: origin.saved,
                   thread: origin.thread,
                   inbox: origin.inbox,
                   reading: origin.reading,

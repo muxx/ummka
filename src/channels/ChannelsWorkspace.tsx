@@ -89,6 +89,7 @@ import {
   CollectionReturnBar,
   CollectionReturnButton,
 } from "./CollectionReturnBar.tsx";
+import { collectionReadingPlace } from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
 import {
   ConversationTimeline,
@@ -609,7 +610,9 @@ export function ChannelsWorkspace({
   }, [directoryOpen]);
   const [channelMenuOpen, setChannelMenuOpen] = useState<ChannelMenu>(null);
   const focusAfterClose = useRef<HTMLButtonElement | null>(null);
-  const info = useChannelInfoNavigation(focusAfterClose);
+  const info = useChannelInfoNavigation(focusAfterClose, () =>
+    publishedReading?.closeSection("info"),
+  );
   const infoChannel = info.panel;
   const fileNavigation = useRef<AbortController | null>(null);
   const fileReading = useRef<TimelinePlace | null>(null);
@@ -2442,6 +2445,8 @@ export function ChannelsWorkspace({
   ) {
     if (!channel || !infoAvailable || (stage === "files" && !allowChannelFiles))
       return;
+    workspace.messages.cancelPending();
+    if (!infoOpen) publishedReading?.leave("info")?.shown();
     if (!position) {
       collections.close(false);
       search.dismiss();
@@ -3043,6 +3048,9 @@ export function ChannelsWorkspace({
         : undefined);
     const pane = timeline.viewport.current;
     const focusId = focusRequest?.post.id ?? position?.visit?.focusId;
+    const savedList =
+      surface === "saved" &&
+      host.current?.querySelector<HTMLElement>(".collection-rows");
     const list =
       inbox.visible && inbox.state
         ? (compact && selection?.post && inboxList.current) ||
@@ -3064,6 +3072,7 @@ export function ChannelsWorkspace({
       channelId: chosen,
       focusId,
       surface,
+      saved: savedList ? collectionReadingPlace(savedList) : undefined,
       reading: inbox.visible
         ? (inboxMain.current?.reading ?? null)
         : pane
@@ -3115,7 +3124,10 @@ export function ChannelsWorkspace({
           inboxMain.current = { channelId: channel.id, reading: visit.reading };
         } else showInbox();
       } else if (surface === "saved" && savedButton.current)
-        showCollection({ kind: "all" }, savedButton.current);
+        showCollection(
+          { kind: "all", place: visit.saved },
+          savedButton.current,
+        );
       else if (
         typeof surface === "object" &&
         infoAvailable &&
@@ -4236,7 +4248,13 @@ export function ChannelsWorkspace({
       channelLink?.stop("paused");
       position?.system?.showPendingActions();
       publishedReading?.interrupt();
-      if (!activeThread) publishedReading?.leave("thread")?.shown();
+      if (!activeThread) {
+        const source = visitSource();
+        if (source)
+          publishedReading
+            ?.leave("thread", undefined, { ...source, focusId: post.id })
+            ?.shown();
+      }
       setClosedRequest(position?.request.requestId ?? null);
       collections.close(false);
       info.discard();

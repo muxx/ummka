@@ -5,6 +5,7 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
   const listeners = new Set<() => void>();
   let active = new AbortController();
   let revision = 0;
+  let returning: AbortController | undefined;
   function interrupt() {
     const previous = active;
     if (previous.signal.aborted) return;
@@ -13,6 +14,9 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
   }
   function publish() {
     revision++;
+    // A confirmed navigation invalidates a Back write already in the queue.
+    returning?.abort();
+    returning = undefined;
     for (const listener of listeners) listener();
   }
   function reset() {
@@ -61,7 +65,9 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
     beginReturn(caller: AbortSignal) {
       const origin = entries.at(-1);
       if (origin === undefined) return;
-      const signal = AbortSignal.any([caller, active.signal]);
+      returning?.abort();
+      returning = new AbortController();
+      const signal = AbortSignal.any([caller, active.signal, returning.signal]);
       // A newer visit can have the same address, even the same object.
       const start = revision;
       const current = () => !signal.aborted && start === revision;
@@ -71,6 +77,7 @@ export function createReadingHistory<Place extends NonNullable<unknown>>() {
         current,
         commit() {
           if (!current()) return false;
+          returning = undefined;
           entries.pop();
           publish();
           return true;
