@@ -2,7 +2,16 @@ import {
   hasPrimaryShortcutModifier,
   targetPlatform,
 } from "../build-platform.ts";
-import { zoomKey } from "../desktop/zoom-key.ts";
+
+// GTK clears the position for Ctrl with Neo or AltGr. WebKitGTK can
+// otherwise present a level-three symbol as an ordinary shortcut.
+function strippedPosition(event: KeyboardEvent) {
+  return (
+    targetPlatform === "linux" &&
+    event.ctrlKey &&
+    (!event.code || event.code === "Unidentified")
+  );
+}
 
 // On Dvorak, physical B and I are X and C. Keep native editing commands.
 const editingKeys = new Set(["a", "c", "v", "x", "y", "z"]);
@@ -12,29 +21,39 @@ export function shortcutKey(
   scope: "composer" | "workspace",
 ) {
   const key = event.key.toLowerCase();
+  if (key.length === 1 && strippedPosition(event)) return "";
   if (scope === "composer") {
     if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
       if (["x", "7", "8", "9"].includes(key)) return key;
       if (/^Digit[789]$/.test(event.code)) return event.code.slice(5);
     }
     if (hasPrimaryShortcutModifier(event)) {
+      if (!event.altKey && !event.shiftKey && key === "u") return key;
       if (
+        event.altKey &&
         !event.shiftKey &&
-        (event.altKey ? ["c", "k", "e", "t", "p"].includes(key) : key === "u")
+        ["c", "k", "e", "t", "p"].includes(key)
       )
         return key;
-      if (!event.altKey && event.shiftKey) {
-        if (["e", "v", "z"].includes(key)) return key;
-        if (key === "|" || key === "\\" || event.code === "Backslash")
-          return "\\";
-      }
+      if (
+        !event.altKey &&
+        event.shiftKey &&
+        (key === "|" || key === "\\" || event.code === "Backslash")
+      )
+        return "\\";
     }
+    // Preserve printable ASCII on remapped layouts. Existing preview and
+    // plain B/I/K commands also accept their physical positions (RFC 1179).
+    if (
+      (event.altKey || event.shiftKey || event.code === "KeyU") &&
+      /^[ -~]$/.test(key) &&
+      !(event.code === "KeyP" && hasPreviewModifiers(event))
+    )
+      return key;
   }
   if (!/^Key[A-Z]$/.test(event.code)) return key;
   if (!event.altKey && !event.shiftKey) {
     if (scope === "composer" && (key === "b" || key === "i")) return key;
-    // On Dvorak, Ctrl+G uses physical U. Keep it out of the file picker.
-    if (event.code === "KeyU" && /^\p{Script=Latin}$/u.test(key)) return key;
     if (key === "k" || key === "/" || key === ",") return key;
     const target = event.target;
     if (
@@ -69,18 +88,16 @@ export function hasPreviewModifiers(event: KeyboardEvent) {
 // Punctuation can move to another physical key (e.g. comma on M).
 // Keep Latin letters on remapped layouts available for their own commands.
 export function punctuationKey(event: KeyboardEvent, key: "," | "/") {
-  // The Linux host clears the position for Ctrl with Neo or AltGr.
-  // A translated slash or comma from that layer is ordinary input.
-  if (
-    targetPlatform === "linux" &&
-    (!event.code || event.code === "Unidentified")
-  )
-    return false;
-  if (zoomKey(event)) return false;
+  if (strippedPosition(event)) return false;
+  if (event.key === key) return true;
+  if (event.shiftKey) return false;
+  // Russian Slash produces a period. On German and French layouts
+  // keep minus (zoom) and exclamation available on that same key.
+  if (key === "/" && event.code === "Slash" && event.key === ".") return true;
   return (
-    event.key === key ||
-    (event.code === (key === "," ? "Comma" : "Slash") &&
-      !/^\p{Script=Latin}$/u.test(event.key))
+    event.code === (key === "," ? "Comma" : "Slash") &&
+    /^\p{Letter}$/u.test(event.key) &&
+    !/^\p{Script=Latin}$/u.test(event.key)
   );
 }
 
@@ -91,8 +108,7 @@ export function isShortcutHelp(event: KeyboardEvent) {
     event.keyCode !== 229 &&
     hasPrimaryShortcutModifier(event) &&
     !event.altKey &&
-    (!event.shiftKey ||
-      (event.key === "/" && event.code.startsWith("Digit"))) &&
+    !(event.shiftKey && event.code === "Backslash") &&
     !event.getModifierState("AltGraph") &&
     punctuationKey(event, "/")
   );

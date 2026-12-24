@@ -1806,6 +1806,8 @@ test.skipIf(isMobile)(
     });
     fireEvent(input, minus);
     expect(zoomKey(minus)).toBe("zoom-out");
+    // On AZERTY the physical Slash key is an exclamation mark.
+    expect(fireEvent.keyDown(input, { ...key, key: "!" })).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.keyDown(input, key);
     const label = await screen.findByText("Code (block for multiple lines)");
@@ -1825,5 +1827,12 @@ test.skipIf(isMobile)(
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("draft");
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+    const french = { ...key, key: "/", code: "Period", shiftKey: true };
+    fireEvent.keyDown(input, french);
+    fireEvent.keyDown(
+      await screen.findByText("Code (block for multiple lines)"),
+      french,
+    );
+    expect(document.activeElement).toBe(input);
   },
 );

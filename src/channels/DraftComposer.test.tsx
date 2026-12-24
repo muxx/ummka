@@ -341,7 +341,7 @@ test("formatting before a completed channel keeps subsequent prose out of search
   expect(input.value).toBe("See ~design-review ");
   fireEvent.change(input, { target: { value: "See ~design-review, next" } });
   input.setSelectionRange(0, 3);
-  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "b", code: "KeyB", ctrlKey: true });
   expect(input.value).toBe("**See** ~design-review, next");
   fireEvent.change(input, { target: { value: input.value + " steps" } });
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 250)));
@@ -365,7 +365,7 @@ test("formatting after a retained dash keeps it outside the channel address", as
   const prefix = "See ~design-review-";
   expect(input.value).toBe(prefix + "next");
   input.setSelectionRange(prefix.length, prefix.length + 1);
-  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "b", code: "KeyB", ctrlKey: true });
   expect(input.value).toBe(prefix + "**n**ext");
   const caret = prefix.length + 1;
   fireEvent.change(input, {
@@ -505,6 +505,46 @@ const primary = {
 };
 const withAlt = { ...primary, altKey: true };
 const style = { shiftKey: true, altKey: true };
+
+test("distinct Dvorak letters do not trigger commands by position", async () => {
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} online />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: "Dvorak" } });
+  input.select();
+  for (const [key, code] of [
+    ["j", "KeyC"],
+    [".", "KeyE"],
+    ["y", "KeyT"],
+  ])
+    expect(fireEvent.keyDown(input, { ...withAlt, key, code })).toBe(true);
+  expect(fireEvent.keyDown(input, { ...style, key: "Q", code: "KeyX" })).toBe(
+    true,
+  );
+  expect(input.value).toBe("Dvorak");
+});
+
+test.skipIf(platform.targetPlatform !== "linux")(
+  "stripped level-three keys cannot open a reaction or emoji picker",
+  async () => {
+    const { connection } = storage();
+    const onLastPost = vi.fn();
+    render(
+      <DraftComposer {...inputs(connection)} onLastPost={onLastPost} online />,
+    );
+    const input = await field();
+    input.focus();
+    for (const key of ["\\", "|", "E"]) {
+      expect(
+        fireEvent.keyDown(input, { ...primary, shiftKey: true, key, code: "" }),
+      ).toBe(true);
+    }
+    expect(onLastPost).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
 test.each([
   ["с", "KeyC", withAlt, "План", "`План`"],
   ["c", "KeyI", withAlt, "Dvorak", "`Dvorak`"],
@@ -621,7 +661,7 @@ test("format and preview return the source selection without saving or submittin
   const message = await field();
   message.focus();
   message.setSelectionRange(0, 2, "backward");
-  fireEvent.keyDown(message, { key: "b", ctrlKey: true });
+  fireEvent.keyDown(message, { key: "b", code: "KeyB", ctrlKey: true });
   expect(message.value).toBe("**🎉** первая\nвторая");
   expect([
     message.selectionStart,
