@@ -236,7 +236,8 @@ test.each(["back", "toggle", "escape"])(
 );
 
 async function switchTeam() {
-  if (isMobile) await clickButton("Channels");
+  if (isMobile && !screen.queryByRole("button", { name: /Team menu, Winter/i }))
+    await clickButton("Channels");
   await clickButton(/Team menu, Winter/i);
   await clickButton("Teams and servers");
   await clickButton("Summer");
