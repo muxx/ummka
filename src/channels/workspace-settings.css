@@ -394,13 +394,26 @@
 /* Keyboard shortcuts */
 .settings-shortcuts {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px 18px;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  column-gap: 18px;
+}
+.workspace-settings__panel .settings-shortcuts > .settings-group {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 8px normal;
+  padding-inline: 8px;
+}
+.settings-shortcuts .settings-group > * {
+  grid-column: 1 / -1;
+}
+.settings-shortcuts dl {
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: 12px;
   margin: 0;
-  padding: 0 8px;
   font-size: 0.86rem;
 }
-.settings-shortcuts > div {
+.settings-shortcuts dl > div {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
