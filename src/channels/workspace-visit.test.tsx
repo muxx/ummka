@@ -513,6 +513,28 @@ test("a reply receives focus after the restored thread has loaded", async () => 
   await waitForPublishedReceipt(response.id);
 });
 
+test("Channel info hands focus between the window arrow and its compact Back", async () => {
+  const resize = resizeWorkspace(1180);
+  boot();
+  await openDesign();
+  await clickButton("Channel info");
+  const panel = await screen.findByRole("complementary", {
+    name: "About this channel",
+  });
+  const label = { name: "Back: # Design" };
+  screen.getByRole("button", label).focus();
+  resize(400);
+  const local = within(panel).getByRole("button", {
+    name: "Back to conversation",
+  });
+  await waitFor(() => expect(document.activeElement === local).toBe(true));
+  resize(1180);
+  const arrow = await screen.findByRole("button", label);
+  await waitFor(() => expect(document.activeElement === arrow).toBe(true));
+  fireEvent.click(arrow);
+  await screen.findByRole("button", { name: "Back: # Home" });
+});
+
 test("Back from Threads waits for Channel info to mount again", async () => {
   resizeWorkspace(1180);
   boot();
@@ -522,7 +544,7 @@ test("Back from Threads waits for Channel info to mount again", async () => {
   await screen.findByRole("tab", { name: /^Unread/ });
   await clickButton("Back: Channel info · # Design");
   await screen.findByRole("complementary", { name: "About this channel" });
-  await clickButton(/^Back$/);
+  await clickButton("Back: # Design");
   expect(command().visit?.channelId).toBe(home);
   expect(
     screen.getByRole("textbox", { name: "Message #Design…" }),

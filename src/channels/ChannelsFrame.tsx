@@ -535,7 +535,31 @@ export function ChannelsFrame({
       returnInThread,
     };
     // The results heading owns focus when search replaces a collection or channel details.
-    if (searchOpen || (showingPanel && !drawerOpen)) return;
+    if (searchOpen) return;
+    if (showingPanel && !drawerOpen) {
+      // The window arrow unmounts, but a compact-only panel arrow is hidden by CSS.
+      const focused = lastFocus.current;
+      if (
+        old.showingPanel &&
+        old.compact !== compact &&
+        focused &&
+        (document.activeElement === document.body ||
+          document.activeElement === focused)
+      ) {
+        const panelBack = ".context-panel-header__back";
+        if (compact && focused.matches(".global-back"))
+          root.current
+            ?.querySelector<HTMLButtonElement>(
+              `.channels-panes > aside:not([hidden]) ${panelBack}`,
+            )
+            ?.focus({ preventScroll: true });
+        else if (!compact && focused.matches(`${panelBack}[data-compact-only]`))
+          root.current
+            ?.querySelector<HTMLButtonElement>(".channels-bar .global-back")
+            ?.focus({ preventScroll: true });
+      }
+      return;
+    }
     function focusNavigation() {
       const current = sidebar.current?.querySelector<HTMLElement>(
         '[aria-current="page"]',

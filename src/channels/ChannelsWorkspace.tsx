@@ -4315,16 +4315,17 @@ export function ChannelsWorkspace({
         ]
           .filter(Boolean)
           .join(" · ");
+  function backSource() {
+    if (reading) return readingLabel;
+    if (visibleSearchPanel && !search.dialog && globalAction === search.back)
+      return searchCopy[language].collapseResults;
+    if (globalAction === info.leave && infoChannel?.stage === "overview")
+      return roomTitle;
+  }
   const globalBack = (!compact || globalAction) && (
     <GlobalBack
       language={language}
-      source={
-        reading
-          ? readingLabel
-          : visibleSearchPanel && !search.dialog && globalAction === search.back
-            ? searchCopy[language].collapseResults
-            : undefined
-      }
+      source={backSource()}
       link={reading && Boolean(readingReturn?.previous)}
       label={
         globalAction === filesBack?.run
