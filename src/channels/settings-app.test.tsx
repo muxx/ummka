@@ -1811,6 +1811,12 @@ test.skipIf(isMobile)(
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.keyDown(input, key);
     const label = await screen.findByText("Code (block for multiple lines)");
+    await userEvent.tab();
+    if (document.activeElement?.getAttribute("aria-label") === "Close")
+      await userEvent.tab();
+    expect(document.activeElement).toBe(
+      label.closest(".workspace-settings__panel"),
+    );
     expect(label.nextElementSibling?.textContent).toBe(
       usesMacOSOverlay ? "⌘ ⌥ C" : "Ctrl Alt C",
     );

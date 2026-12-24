@@ -348,7 +348,7 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
-            tabIndex={-1}
+            tabIndex={active === "shortcuts" ? 0 : -1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
             aria-labelledby={compact ? id : id + active}

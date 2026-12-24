@@ -506,6 +506,23 @@ const primary = {
 const withAlt = { ...primary, altKey: true };
 const style = { shiftKey: true, altKey: true };
 
+test("UK ISO pipe opens reactions while Shift+Tilde leaves the draft focused", async () => {
+  const { connection } = storage();
+  const onLastPost = vi.fn();
+  render(
+    <DraftComposer {...inputs(connection)} onLastPost={onLastPost} online />,
+  );
+  const input = await field();
+  input.focus();
+  const chord = { ...primary, shiftKey: true };
+  expect(
+    fireEvent.keyDown(input, { ...chord, code: "Backslash", key: "~" }),
+  ).toBe(true);
+  expect(onLastPost).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { ...chord, code: "IntlBackslash", key: "|" });
+  expect(onLastPost).toHaveBeenCalledExactlyOnceWith("react", input);
+});
+
 test("distinct Dvorak letters do not trigger commands by position", async () => {
   const { connection } = storage();
   render(<DraftComposer {...inputs(connection)} online />);

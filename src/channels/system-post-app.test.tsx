@@ -2624,6 +2624,15 @@ test("a pending post read stays silent and lets the next same URL complete in or
     screen.queryByRole("complementary", { name: "Message link" }),
   ).toBeNull();
   expect(acks).toEqual([]);
+  expect(screen.getByText("Opening Ummka…")).toBeTruthy();
+  expect(
+    fireEvent.keyDown(document, {
+      key: "/",
+      code: "Slash",
+      ctrlKey: !usesMacOSOverlay,
+      metaKey: usesMacOSOverlay,
+    }),
+  ).toBe(true);
   await act(async () => release(targetInfo));
   await waitFor(() =>
     expect(acks.map(({ id, row }) => [id, row])).toEqual([
@@ -2631,6 +2640,7 @@ test("a pending post read stays silent and lets the next same URL complete in or
       ["2", root.id],
     ]),
   );
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
 });
 test.skipIf(targetPlatform === "linux")(
   "a saved server with a pending link keeps sign-in and dismissal in the same card",

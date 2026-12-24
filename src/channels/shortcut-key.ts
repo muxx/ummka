@@ -38,7 +38,9 @@ export function shortcutKey(
       if (
         !event.altKey &&
         event.shiftKey &&
-        (key === "|" || key === "\\" || event.code === "Backslash")
+        (key === "|" ||
+          key === "\\" ||
+          (event.code === "Backslash" && key === "/"))
       )
         return "\\";
     }

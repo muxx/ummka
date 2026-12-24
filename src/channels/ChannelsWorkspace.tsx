@@ -3168,6 +3168,7 @@ export function ChannelsWorkspace({
       ? channel
       : null;
   const searchShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (openingDestination) return;
     if (
       !isMobile &&
       isShortcutHelp(event) &&
