@@ -142,7 +142,7 @@ test("fades from full opacity when motion is enabled after entry was skipped", (
     { opacity: [1, 0] },
     expect.objectContaining({ duration: 160 }),
   );
-  animate.mock.results[0].value.onfinish();
+  act(() => animate.mock.results[0].value.onfinish());
   expect(indicator?.hasAttribute("data-fading")).toBe(false);
 });
 
@@ -280,12 +280,15 @@ test.each([true, false])(
   "ends refresh at the current opacity (motion enabled: %s)",
   (motion) => {
     vi.useFakeTimers();
-    mockHeaderResize();
+    const resize = mockHeaderResize();
     vi.stubGlobal("matchMedia", () =>
       Object.assign(new EventTarget(), { matches: motion }),
     );
     const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
     const indicator = view.container.querySelector(".collection-refresh");
+    const header = screen.getByRole("banner");
+    let width = 414;
+    Object.defineProperty(header, "offsetWidth", { get: () => width });
     const animation = {
       effect: { getComputedTiming: () => ({ progress: 0.35 }) },
       cancel: vi.fn(),
@@ -308,7 +311,11 @@ test.each([true, false])(
         { opacity: [0.35, 0] },
         expect.objectContaining({ duration: 160 }),
       );
-      animation.onfinish();
+      expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+      width = 320;
+      resize(header);
+      expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+      act(() => animation.onfinish());
       expect(indicator?.hasAttribute("data-fading")).toBe(false);
     } else expect(animate).not.toHaveBeenCalled();
   },
@@ -357,7 +364,9 @@ test.each(["enter", "visible", "exit"])(
       view.rerender(<Collection status="ready" refresh={vi.fn()} />);
     if (phase === "exit") finish();
     preference.matches = false;
-    preference.dispatchEvent(new Event("change"));
+    act(() => {
+      preference.dispatchEvent(new Event("change"));
+    });
     expect(animate.mock.results.at(-1)?.value.cancel).toHaveBeenCalled();
     if (phase !== "exit") finish();
     expect(animate).toHaveBeenCalledTimes(phase === "exit" ? 2 : 1);

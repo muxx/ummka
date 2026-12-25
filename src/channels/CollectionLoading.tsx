@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelState } from "./PanelState.tsx";
@@ -34,7 +34,7 @@ export function CollectionLoading({
 }
 
 // A reversed CSS transition shortens the fade when a request finishes mid-entry.
-function fadeProgress(node: HTMLElement) {
+function fadeProgress(node: HTMLElement, setFading: (value: boolean) => void) {
   const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)");
   if (!motion || !node.animate) return;
 
@@ -45,7 +45,7 @@ function fadeProgress(node: HTMLElement) {
     motion.removeEventListener?.("change", stop);
     fade?.cancel();
     fade = undefined;
-    node.removeAttribute("data-fading");
+    setFading(false);
   };
   if (fade) motion.addEventListener?.("change", stop);
   return () => {
@@ -54,7 +54,7 @@ function fadeProgress(node: HTMLElement) {
       : 1;
     stop();
     if (!node.isConnected || !motion.matches || !opacity) return;
-    node.setAttribute("data-fading", "");
+    setFading(true);
     fade = node.animate(
       { opacity: [opacity, 0] },
       { duration: 160, fill: "backwards" },
@@ -72,13 +72,15 @@ export function CollectionRefresh({
   language: EntryLanguage;
 }) {
   const visible = useDelayedVisibility(status === "refreshing", 5_000);
+  const [fading, setFading] = useState(false);
+  const displayed = visible || fading;
   const indicator = useRef<HTMLSpanElement>(null);
   const text = collectionCopy[language];
   // biome-ignore lint/correctness/useExhaustiveDependencies: Translation can change both strings at fixed header and action widths.
   useLayoutEffect(() => {
     const node = indicator.current;
     const header = node?.parentElement;
-    if (!node || !header || !visible) return;
+    if (!node || !header || !displayed) return;
     // The header's existing container queries describe the entire workspace.
     const measure = () => {
       node.removeAttribute("data-narrow");
@@ -102,9 +104,10 @@ export function CollectionRefresh({
       if (actions) observer.observe(actions);
     } else node.setAttribute("data-narrow", "");
     return () => observer?.disconnect();
-  }, [visible, language]);
+  }, [displayed, language]);
   useLayoutEffect(() => {
-    if (visible && indicator.current) return fadeProgress(indicator.current);
+    if (visible && indicator.current)
+      return fadeProgress(indicator.current, setFading);
   }, [visible]);
 
   return (
@@ -117,6 +120,7 @@ export function CollectionRefresh({
         className="collection-refresh"
         aria-hidden="true"
         data-visible={visible || undefined}
+        data-fading={fading || undefined}
       >
         <span className="collection-refresh__label">{text.updating}</span>
       </span>
