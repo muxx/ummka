@@ -1,4 +1,30 @@
 import { waitFor, within } from "@testing-library/dom";
+import { checkListProgress } from "./list-progress.ts";
+
+export function checkSearchTouchActions(layer: HTMLElement) {
+  const actions = layer.querySelectorAll<HTMLButtonElement>(
+    ".search-drawer-heading-row button",
+  );
+  if (actions.length !== 3) throw Error("Missing full-screen search actions");
+  for (const action of actions) {
+    const box = action.getBoundingClientRect();
+    if (box.width < 43.5 || box.height < 43.5)
+      throw Error(
+        `Small search action: ${action.ariaLabel} (${box.width} × ${box.height})`,
+      );
+    for (const offset of [-21, 21]) {
+      if (
+        !action.contains(
+          document.elementFromPoint(
+            box.x + box.width / 2 + offset,
+            box.y + box.height / 2,
+          ),
+        )
+      )
+        throw Error(`Clipped search action: ${action.ariaLabel}`);
+    }
+  }
+}
 
 export async function checkShortChannelSearch(
   host: HTMLElement,
@@ -60,7 +86,7 @@ export async function checkShortChannelSearch(
             `Channel info at ${height}px: drawer width ${layer.clientWidth}, target exposed ${info.contains(hit)}, header inert ${Boolean(info.closest("[inert]"))}, expected exposed ${exposed}`,
           );
         for (const action of layer.querySelectorAll<HTMLButtonElement>(
-          ".search-drawer-heading-row > button",
+          ".search-drawer-heading-row button",
         )) {
           const box = action.getBoundingClientRect();
           for (const y of [box.top + 1, box.bottom - 1]) {
@@ -90,6 +116,7 @@ export async function checkShortChannelSearch(
     const head = layer.querySelector("header");
     if (!composer || !list || !head)
       throw Error("Missing channel search layout");
+    checkListProgress(head, false);
     const normalHeading = head.getBoundingClientRect().height;
     const display = composer.style.display;
     try {

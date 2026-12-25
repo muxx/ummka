@@ -15,7 +15,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import {
   Configuration,
   PostsApi,
@@ -1132,6 +1132,175 @@ test("empty messages and files keep the ordinary query editor available", async 
   );
 });
 
+function useSearchTimers() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+test("only the visible search tab announces a slow first page", async () => {
+  const { account } = fixture();
+  const posts = pendingResult<typeof firstSearchPage>();
+  const files = pendingResult<{
+    items: never[];
+    isEnd: boolean;
+    firstInaccessibleFileTime: number;
+  }>();
+  account.readPostSearchPage.mockReturnValueOnce(posts.promise);
+  account.readFileSearchPage.mockReturnValueOnce(files.promise);
+  const results = await search();
+  const switchToFiles = await results.findByRole("button", { name: "Files" });
+  expect(results.queryByText(/^Searching /)).toBeNull();
+  useSearchTimers();
+  fireEvent.click(switchToFiles);
+  act(() => vi.advanceTimersByTime(999));
+  expect(results.queryByText(/^Searching /)).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  const caption = results.getByText(/^Searching /);
+  expect(caption.closest(".list-loading")).toBeTruthy();
+  expect(caption.getAttribute("role")).toBe("status");
+  expect(caption.closest('[aria-busy="true"]')).toBeNull();
+  fireEvent.click(results.getByRole("button", { name: "Messages" }));
+  expect(results.queryByText(/^Searching /)).toBeNull();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(
+    results.getByText(/^Searching /).closest('[aria-busy="true"]'),
+  ).toBeNull();
+  await act(async () =>
+    files.resolve({ items: [], isEnd: true, firstInaccessibleFileTime: 0 }),
+  );
+  expect(results.getByText(/^Searching /)).toBeTruthy();
+  await act(async () => posts.resolve(firstSearchPage));
+  expect(results.queryByText(/^Searching /)).toBeNull();
+  fireEvent.click(switchToFiles);
+  expect(results.getByText(/switch to Messages/)).toBeTruthy();
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  expect(account.readFileSearchPage).toHaveBeenCalledOnce();
+});
+
+test.each(["before", "after", "away"])(
+  "first page retry keeps a visible focus target and respects focus changes (%s)",
+  async (focus) => {
+    const { account } = fixture();
+    const posts = pendingResult<typeof firstSearchPage>();
+    account.readPostSearchPage
+      .mockRejectedValueOnce(new TypeError("Disconnected"))
+      .mockReturnValueOnce(posts.promise);
+    const results = await search();
+    const retry = await results.findByRole("button", { name: "Try again" });
+    const edit = results.getByRole("button", { name: /Edit search,/ });
+    useSearchTimers();
+    if (focus !== "after") retry.focus();
+    fireEvent.click(retry);
+    if (focus === "after") retry.focus();
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(fireEvent.keyDown(retry, { key: "Enter" })).toBe(false);
+    fireEvent.click(retry);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(document.activeElement).toBe(retry);
+    expect(results.queryByRole("alert")).toBeNull();
+    expect(results.queryByText(/Couldn’t load/)).toBeNull();
+    expect(results.getByText(/^Searching /)).toBeTruthy();
+    if (focus === "away") edit.focus();
+    await act(async () => posts.resolve({ ...firstSearchPage, isEnd: true }));
+    expect(document.activeElement).toBe(
+      focus === "away"
+        ? edit
+        : results.getByRole("button", { name: "Search root snippet" }),
+    );
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("losing connectivity during retry keeps keyboard focus in search", async () => {
+  const { account } = fixture();
+  const posts = pendingResult<typeof firstSearchPage>();
+  account.readPostSearchPage
+    .mockRejectedValueOnce(new TypeError("Disconnected"))
+    .mockReturnValueOnce(posts.promise);
+  const results = await search();
+  const retry = await results.findByRole("button", { name: "Try again" });
+  const edit = results.getByRole("button", { name: /Edit search,/ });
+  const online = vi.spyOn(navigator, "onLine", "get");
+  try {
+    retry.focus();
+    fireEvent.click(retry);
+    online.mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event("offline")));
+    expect(document.activeElement).toBe(edit);
+    online.mockReturnValue(true);
+    act(() => window.dispatchEvent(new Event("online")));
+    await act(async () => posts.resolve(firstSearchPage));
+    expect(document.activeElement).toBe(edit);
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
+  } finally {
+    online.mockRestore();
+  }
+});
+
+test("file continuation uses the header and resets when the user leaves the tab", async () => {
+  const { account } = fixture();
+  const results = await search();
+  const files = await results.findByRole("button", { name: "Files" });
+  fireEvent.click(files);
+  const more = await results.findByRole("button", { name: "Load more" });
+  const page = pendingResult<{
+    items: never[];
+    isEnd: boolean;
+    firstInaccessibleFileTime: number;
+  }>();
+  account.readFileSearchPage.mockReturnValueOnce(page.promise);
+  useSearchTimers();
+  fireEvent.click(more);
+  act(() => vi.advanceTimersByTime(5000));
+  expect(
+    results.getByText("Updating the list…").closest("header"),
+  ).toBeTruthy();
+  fireEvent.click(results.getByRole("button", { name: /^Messages/ }));
+  expect(results.queryByText("Updating the list…")).toBeNull();
+  fireEvent.click(files);
+  act(() => vi.advanceTimersByTime(4999));
+  expect(results.queryByText("Updating the list…")).toBeNull();
+  await act(async () =>
+    page.resolve({ items: [], isEnd: true, firstInaccessibleFileTime: 0 }),
+  );
+  act(() => vi.advanceTimersByTime(1));
+  expect(results.queryByText("Updating the list…")).toBeNull();
+  expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
+});
+
+test("returning to a pending retry keeps the action and restarts the visible delay", async () => {
+  const { account } = fixture();
+  const page = pendingResult<typeof firstSearchPage>();
+  account.readPostSearchPage
+    .mockResolvedValueOnce(firstSearchPage)
+    .mockRejectedValueOnce(new TypeError("Disconnected"))
+    .mockReturnValueOnce(page.promise);
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Load more" }));
+  const retry = await results.findByRole("button", { name: "Try again" });
+  useSearchTimers();
+  fireEvent.click(retry);
+  act(() => vi.advanceTimersByTime(5000));
+  expect(results.getByText("Updating the list…")).toBeTruthy();
+  fireEvent.click(results.getByRole("button", { name: "Files" }));
+  const messages = results.getByRole("button", { name: /^Messages/ });
+  messages.focus();
+  fireEvent.click(messages);
+  const pending = results.getByRole("button", { name: "Try again" });
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  expect(pending.closest("[data-retrying]")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(4999));
+  expect(results.queryByText("Updating the list…")).toBeNull();
+  await act(async () => page.resolve({ ...firstSearchPage, isEnd: true }));
+  expect(document.activeElement).toBe(messages);
+  expect(account.readPostSearchPage.mock.calls.map(([q]) => q.page)).toEqual([
+    0, 1, 1,
+  ]);
+});
+
 test("search continuation keeps rows, waits before announcing and retries the same page", async () => {
   const { account } = fixture();
   const page = (id: string, message: string, isEnd: boolean) => ({
@@ -1151,6 +1320,7 @@ test("search continuation keeps rows, waits before announcing and retries the sa
   const results = await search();
   const first = await results.findByRole("button", { name: "First result" });
   const more = results.getByRole("button", { name: "Load more" });
+  useSearchTimers();
   more.focus();
   fireEvent.click(more);
   expect(results.getByRole("button", { name: "Load more" })).toBe(more);
@@ -1158,7 +1328,15 @@ test("search continuation keeps rows, waits before announcing and retries the sa
   expect(document.activeElement).toBe(more);
   expect(results.queryByText("Updating the list…")).toBeNull();
   fireEvent.click(more);
-  await results.findByText("Updating the list…", {}, { timeout: 2000 });
+  act(() => vi.advanceTimersByTime(4999));
+  expect(results.queryByText("Updating the list…")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(
+    results.getByText("Updating the list…").closest("header"),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(more);
+  expect(first.closest("ul")?.getAttribute("aria-busy")).toBe("true");
+  vi.useRealTimers();
   expect(results.getByRole("button", { name: "First result" })).toBe(first);
   await act(async () => rejectPage(new TypeError("Disconnected")));
   expect(results.getByRole("alert").textContent).toBe("Couldn’t load results.");
@@ -1166,6 +1344,9 @@ test("search continuation keeps rows, waits before announcing and retries the sa
   expect(retry).toBe(more);
   expect(document.activeElement).toBe(retry);
   fireEvent.click(retry);
+  expect(results.getByRole("button", { name: "Try again" })).toBe(retry);
+  expect(retry.closest("[data-retrying]")).toBeTruthy();
+  expect(results.queryByRole("alert")).toBeNull();
   const second = await results.findByRole("button", { name: "Second result" });
   expect(results.getByRole("button", { name: "First result" })).toBe(first);
   expect(document.activeElement).toBe(second);

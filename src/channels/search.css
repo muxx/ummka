@@ -338,6 +338,18 @@
 .search-result-list {
   padding: 15px 8px 32px;
 }
+.search-result-list[data-first-read] {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.search-result-list[data-first-read] > * {
+  flex: none;
+}
+.search-result-list[data-first-read] > .list-loading {
+  flex: 1 0 auto;
+  min-height: 0;
+}
 .search-result-explanation {
   margin: 0;
   padding: 8px 16px;
@@ -352,7 +364,21 @@
 .search-result-edge .panel-state {
   padding-block: 8px;
 }
-.search-result-edge .panel-state__action[aria-disabled="true"] {
+.search-result-edge .panel-state--stale {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.search-result-edge .panel-state__action {
+  grid-area: 1 / 1;
+  justify-self: start;
+}
+/* Retain the space used by a wrapped error while the same page retries. */
+.search-result-edge[data-retrying] .panel-state__message {
+  visibility: hidden;
+}
+.search-result-list .panel-state__action {
+  min-height: 44px;
+}
+.search-result-list .panel-state__action[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
   text-decoration: none;
@@ -907,7 +933,6 @@ dialog.search-query-editor[data-layout="screen"] {
   align-items: center;
   width: 100%;
   min-width: 0;
-  gap: inherit;
   padding-block: var(--search-heading-padding, 10px);
 }
 .search-drawer-layer[data-layout="screen"] .channels-pane-head {
@@ -932,6 +957,15 @@ dialog.search-query-editor[data-layout="screen"] {
     border-radius: 9px;
   }
 }
+/* Reserve the dot even at rest so a wrapping title never gains a line. */
+.search-drawer-heading-row
+  .list-refresh:not([data-visible]):not([data-fading]) {
+  display: block;
+  width: 6px;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 .search-drawer-heading {
   flex: 1;
   min-width: 0;
@@ -954,6 +988,7 @@ dialog.search-query-editor[data-layout="screen"] {
   overflow-y: auto;
   padding-block: var(--search-heading-padding, 10px);
 }
+.search-drawer-layer[data-short] .pane-header-actions,
 .search-drawer-layer[data-short] .pane-header-action {
   align-self: center;
 }
@@ -1032,7 +1067,7 @@ dialog.search-query-editor[data-layout="screen"] {
 .channels-frame[data-android] .search-drawer-layer[data-layout="screen"] {
   animation: none;
 }
-.search-drawer-layer[data-layout="screen"] .search-drawer-heading-row > button {
+.search-drawer-layer[data-layout="screen"] .search-drawer-heading-row button {
   min-width: 44px;
   min-height: 44px;
 }

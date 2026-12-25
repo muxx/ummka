@@ -74,16 +74,20 @@ export function ListRefresh({
   // biome-ignore lint/correctness/useExhaustiveDependencies: Translation can change both strings at fixed header and action widths.
   useLayoutEffect(() => {
     const node = indicator.current;
-    const header = node?.parentElement;
-    if (!node || !header || !displayed) return;
+    const row = node?.parentElement;
+    const header = row?.closest("header") ?? row;
+    if (!node || !row || !header || !displayed) return;
     // The header's existing container queries describe the entire workspace.
     const measure = () => {
       node.removeAttribute("data-narrow");
       const title =
-        header.querySelector("h2 > span") ?? header.querySelector("h1, h2");
+        row.querySelector("h2 > span") ?? row.querySelector("h1, h2");
       if (
         header.offsetWidth <= 400 ||
-        (title && title.scrollWidth > title.clientWidth)
+        (title &&
+          (title.scrollWidth > title.clientWidth ||
+            title.clientHeight >
+              Math.ceil(Number.parseFloat(getComputedStyle(title).lineHeight))))
       )
         node.setAttribute("data-narrow", "");
     };
@@ -92,8 +96,9 @@ export function ListRefresh({
     if (observer) {
       measure();
       observer.observe(header);
+      if (row !== header) observer.observe(row);
       // Expand can appear without resizing the pane.
-      const actions = header.querySelector(
+      const actions = row.querySelector(
         ".pane-header-actions, .collection-header__back",
       );
       if (actions) observer.observe(actions);

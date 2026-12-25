@@ -70,7 +70,6 @@ export const searchCopy = {
     emptyQuery: "What are you looking for?",
     emptyQueryHint: "Open Search, enter a term or filter, and press Enter.",
     loading: (team: string | null) => `Searching ${searchWhereEn(team)}…`,
-    updating: "Updating the list…",
     retry: "Try again",
     more: "Load more",
     unavailable: "These results are no longer available.",
@@ -156,7 +155,6 @@ export const searchCopy = {
     emptyQueryHint:
       "Откройте поиск в шапке, введите слово или фильтр и нажмите Enter.",
     loading: (team: string | null) => `Ищем ${searchWhereRu(team)}…`,
-    updating: "Обновляем список…",
     retry: "Повторить",
     more: "Показать ещё",
     unavailable: "Эти результаты больше недоступны.",
