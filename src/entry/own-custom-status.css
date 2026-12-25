@@ -1,6 +1,28 @@
 .own-status-fields {
   align-content: start;
 }
+.own-status-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  margin: -6px;
+}
+.own-status-date > label,
+.own-status-date > .window-select {
+  flex: 1 1 5.5rem;
+  margin: 6px;
+}
+.own-status-date > label {
+  flex: 2 1 11rem;
+  line-height: 1.25;
+  gap: 5px;
+}
+@media (max-width: 520px) {
+  .own-status-date > label {
+    flex-basis: 100%;
+  }
+}
+
 .own-status-input {
   margin-top: -9px;
   min-height: var(--form-control-min, 37px);
@@ -164,24 +186,4 @@
 }
 .own-status-palette[data-short] .composer-emoji-search > svg {
   display: none;
-}
-
-.own-status-date {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  margin: -6px;
-}
-.own-status-date > label,
-.own-status-date > .window-select {
-  flex: 1 1 5.5rem;
-  margin: 6px;
-}
-.own-status-date > label {
-  flex: 2 1 11rem;
-}
-@media (max-width: 520px) {
-  .own-status-date > label {
-    flex-basis: 100%;
-  }
 }
