@@ -182,7 +182,12 @@
   display: none;
 }
 
-/* Keep the header and actions still while either list is pending. */
+/* Reserve the whole form so a wrapped Clear action or an offline notice
+   takes space from the scroll area without moving Cancel and Save. */
+.own-status-editor:not([data-presentation])
+  .modal-form:has(> .own-status-fields[data-reserve-choices]) {
+  height: 560px;
+}
 .own-status-fields[data-reserve-choices] {
-  height: 490px;
+  flex: 1;
 }

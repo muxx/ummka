@@ -1535,6 +1535,56 @@ test("a typed draft retains the opening layout when profile fails before history
   expect(field.value).toBe("Typing");
 });
 
+test("retrying history before the first profile arrives does not reveal partial choices", async () => {
+  const f = fixture({ customStatuses: true });
+  let profile!: () => void;
+  let history!: () => void;
+  f.connection.readOwnCustomStatus = vi.fn(
+    () =>
+      new Promise<null>((resolve) => {
+        profile = () => resolve(null);
+      }),
+  );
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          history = () =>
+            resolve([{ text: "Break", emoji: "coffee", duration: "one_hour" }]);
+        }),
+    );
+  click("Account");
+  click("Set a custom status");
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await act(async () => profile());
+  expect(screen.queryByText("Suggestions")).toBeNull();
+  await act(async () => history());
+  expect(screen.getByText("Suggestions")).toBeTruthy();
+  expect(screen.getByText("Recent")).toBeTruthy();
+});
+
+test("disconnecting and resuming the first reads keeps the draft reservation", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn(() => new Promise<never>(() => {}));
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () => new Promise<never>(() => {}),
+  );
+  click("Account");
+  click("Set a custom status");
+  input("Status", "Typing");
+  for (const online of [false, true]) {
+    f.show({ online });
+    expect(
+      textBox("Status")
+        .closest(".own-status-fields")
+        ?.hasAttribute("data-reserve-choices"),
+    ).toBe(true);
+    expect(textBox("Status").value).toBe("Typing");
+  }
+});
+
 test("an empty profile keeps the action row reserved until history returns", async () => {
   const f = fixture({ customStatuses: true });
   f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
