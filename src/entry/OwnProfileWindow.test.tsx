@@ -818,6 +818,12 @@ test("the status menu preserves expiry and an offline draft, then closes after s
   expect(f.announce).toHaveBeenCalledWith("Status saved", "success");
 });
 
+function chooseTime(field: "Hours" | "Minutes", value: string) {
+  fireEvent.click(
+    screen.getByRole("button", { name: new RegExp(`^${field} `) }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: value }));
+}
 test("editing custom status from the avatar menu keeps one time zone until the editor closes", async () => {
   vi.useFakeTimers();
   try {
@@ -844,16 +850,18 @@ test("editing custom status from the avatar menu keeps one time zone until the e
     fireEvent.click(
       screen.getByRole("option", { name: "Choose date and time" }),
     );
-    const date = screen.getByLabelText<HTMLInputElement>("Date and time");
-    expect(date.value).toBe("2027-07-02T09:45");
-    fireEvent.change(date, { target: { value: "2027-07-02T10:45" } });
+    const date = screen.getByLabelText<HTMLInputElement>("Date");
+    expect(date.value).toBe("2027-07-02");
+    expect(button("Hours 9 AM")).toBeTruthy();
+    chooseTime("Hours", "10 AM");
+    chooseTime("Minutes", "37");
     show({}, "UTC");
-    expect(date.value).toBe("2027-07-02T10:45");
-    expect(screen.getByText(/10:45 AM/)).toBeTruthy();
+    expect(date.value).toBe("2027-07-02");
+    expect(screen.getByText(/10:37 AM/)).toBeTruthy();
     click("Save");
     await act(async () => {});
     expect(connection.writeOwnCustomStatus).toHaveBeenCalledWith(
-      expect.objectContaining({ expiresAt: "2027-07-02T00:45:00.000Z" }),
+      expect.objectContaining({ expiresAt: "2027-07-02T00:37:00.000Z" }),
     );
   } finally {
     cleanup();
@@ -1383,6 +1391,35 @@ test("shows deferred status feedback after an earlier error for a full visible i
   }
 });
 
+test("the calendar minimum follows midnight in the zone captured at opening", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-24T20:59:30Z"));
+    const f = fixture({ customStatuses: true, timeZone: "Europe/Moscow" });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    input("Status", "Focus");
+    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Choose date and time" }),
+    );
+    const date = screen.getByLabelText<HTMLInputElement>("Date");
+    expect(date.min).toBe("2026-12-24");
+    f.show({}, "America/New_York");
+    act(() => vi.advanceTimersByTime(30000));
+    expect(date.min).toBe("2026-12-25");
+    fireEvent.change(date, { target: { value: "2026-12-24" } });
+    expect(date.validity.rangeUnderflow).toBe(true);
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
 test("selecting a custom expiry seeds a future time when the previous half-hour has passed", async () => {
   vi.useFakeTimers();
   try {
@@ -1404,16 +1441,48 @@ test("selecting a custom expiry seeds a future time when the previous half-hour 
     select("1 hour");
     act(() => vi.advanceTimersByTime(180000));
     select("Choose date and time");
-    const date = () => screen.getByLabelText<HTMLInputElement>("Date and time");
-    expect(date().value).toBe("2026-12-08T13:00");
-    fireEvent.change(date(), { target: { value: "2026-12-08T14:37" } });
+    const date = () => screen.getByLabelText<HTMLInputElement>("Date");
+    expect(date().value).toBe("2026-12-08");
+    expect(button("Hours 1 PM")).toBeTruthy();
+    expect(button("Minutes 00")).toBeTruthy();
+    fireEvent.keyDown(button("Hours 1 PM"), { key: "ArrowDown" });
+    const hours = screen.getByRole("listbox");
+    fireEvent.keyDown(hours, { key: "Home" });
+    fireEvent.keyDown(hours, { key: "Enter" });
+    const warning = screen.getByText("Choose a future date and time.");
+    expect(document.activeElement).toBe(button("Hours 12 AM"));
+    for (const control of [button("Hours 12 AM"), button("Minutes 00")]) {
+      expect(control.getAttribute("aria-invalid")).toBe("true");
+      expect(control.getAttribute("aria-describedby")).toBe(warning.id);
+    }
+    const row = warning.closest(".own-status-time");
+    expect(row?.contains(button("Hours 12 AM"))).toBe(true);
+    expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(row);
+    Object.defineProperty(row, "offsetHeight", { value: 130 });
+    vi.mocked(warning.scrollIntoView).mockClear();
+    chooseTime("Minutes", "01");
+    expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(
+      button("Hours 12 AM"),
+    );
+    expect(warning.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    chooseTime("Minutes", "00");
+    chooseTime("Hours", "2 PM");
+    expect(button("Hours 2 PM").hasAttribute("aria-invalid")).toBe(false);
+    expect(button("Minutes 00").hasAttribute("aria-describedby")).toBe(false);
+    chooseTime("Minutes", "59");
+    fireEvent.change(date(), { target: { value: "" } });
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+    chooseTime("Minutes", "37");
+    fireEvent.change(date(), { target: { value: "2026-12-08" } });
     select("4 hours");
     select("Choose date and time");
-    expect(date().value).toBe("2026-12-08T14:37");
+    expect(button("Hours 2 PM")).toBeTruthy();
+    expect(button("Minutes 37")).toBeTruthy();
     select("4 hours");
     vi.setSystemTime(new Date("2026-12-08T15:10:00Z"));
     select("Choose date and time");
-    expect(date().value).toBe("2026-12-08T15:30");
+    expect(button("Hours 3 PM")).toBeTruthy();
+    expect(button("Minutes 30")).toBeTruthy();
   } finally {
     cleanup();
     vi.useRealTimers();
@@ -1428,7 +1497,7 @@ test("retains the chosen instant through the repeated hour on a system with a te
   if (!readType) throw Error("Input type getter is unavailable.");
   vi.spyOn(HTMLInputElement.prototype, "type", "get").mockImplementation(
     function (this: HTMLInputElement) {
-      return this.getAttribute("type") === "datetime-local"
+      return this.getAttribute("type") === "date"
         ? "text"
         : readType.call(this);
     },
@@ -1450,16 +1519,41 @@ test("retains the chosen instant through the repeated hour on a system with a te
     fireEvent.click(
       screen.getByRole("option", { name: "Choose date and time" }),
     );
-    const field = screen.getByLabelText<HTMLInputElement>("Date and time");
-    expect(screen.getByText("For example, 2027-01-31T14:30").id).toBe(
+    const field = screen.getByLabelText<HTMLInputElement>("Date");
+    expect(screen.getByText("For example, 2027-01-31").id).toBe(
       field.getAttribute("aria-describedby"),
     );
-    fireEvent.change(field, { target: { value: "2026-11-01T01:31" } });
+    expect(
+      field
+        .closest(".own-status-calendar")
+        ?.contains(screen.getByText("For example, 2027-01-31")),
+    ).toBe(true);
+    field.focus();
+    vi.mocked(field.scrollIntoView).mockClear();
+    fireEvent.change(field, { target: { value: "2026-11-01T" } });
+    const error = screen.getByText("Choose a future date and time.");
+    expect(field.getAttribute("aria-describedby")).toContain(error.id);
+    expect(document.activeElement).toBe(field);
+    expect(vi.mocked(field.scrollIntoView).mock.contexts).toEqual([
+      field.closest(".own-status-day"),
+    ]);
+    expect(field.value).toBe("2026-11-01T");
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+    chooseTime("Minutes", "31");
+    const time = button("Hours 1 AM").closest(".own-status-time");
+    expect(time?.contains(button("Minutes 31"))).toBe(true);
+    expect(
+      time?.contains(screen.getByText("Choose a future date and time.")),
+    ).toBe(true);
+    fireEvent.change(field, { target: { value: "2026-11-01" } });
+    expect(button("Hours 1 AM")).toBeTruthy();
+    expect(button("Minutes 31")).toBeTruthy();
     expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
     act(() => vi.advanceTimersByTime(180000));
-    expect(field.value).toBe("2026-11-01T01:31");
+    expect(field.value).toBe("2026-11-01");
+    expect(button("Minutes 31")).toBeTruthy();
     expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(field, { target: { value: "2026-11-01T01:32" } });
+    chooseTime("Minutes", "32");
     expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
   } finally {
     cleanup();
@@ -1490,8 +1584,8 @@ test("selecting a saved custom expiry restores its instant in the second repeate
     fireEvent.click(
       screen.getByRole("option", { name: "Choose date and time" }),
     );
-    expect(screen.getByLabelText<HTMLInputElement>("Date and time").value).toBe(
-      "2026-11-01T01:45",
+    expect(screen.getByLabelText<HTMLInputElement>("Date").value).toBe(
+      "2026-11-01",
     );
     fireEvent.change(textBox("Status"), { target: { value: "Focus again" } });
     click("Save");
