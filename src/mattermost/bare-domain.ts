@@ -11,19 +11,20 @@ const dot =
   /[.．]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。｡]/u;
 const wwwPath = String.raw`www\d{0,3}(?:[.。．｡]${label.source})+(?=(?::\d+)?/)`;
 const pathHost = String.raw`${label.source}(?:(?:${dot.source})${label.source})+(?=(?::\d+)?/)`;
-const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:\.${label.source})+`;
+const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:[.．]${label.source})+`;
+const simple = new RegExp(String.raw`^(${plainHost})(?::(\d+))?`, "iu");
 const host = new RegExp(
-  String.raw`^(${wwwPath}|${plainHost}(?=。)|${pathHost}|${plainHost})(?::(\d+))?`,
+  String.raw`^(${wwwPath}|${pathHost}|${plainHost})(?::(\d+))?`,
   "iu",
 );
 export const fullWidthPunctuation =
   /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
-const space =
+export const space =
   /\s|&(?:nbsp|NonBreakingSpace|Tab|NewLine|ensp|emsp|thinsp|#0*(?:9|1[0-3]|32|160)|#[xX]0*(?:9|[a-dA-D]|20|[aA]0));/u;
 const quote =
   /&(?:quot|QUOT|apos|[lr]aquo|[lr][ds]quo|#0*(?:34|39|171|187|821[67]|822[01])|#[xX]0*(?:22|27|[aAbB][bB]|201[89cCdD]));/u;
 const separator = new RegExp(
-  String.raw`${space.source}|[([{"'«“‘「『【：（［｛、，,。．｡—–…]|${quote.source}`,
+  String.raw`${space.source}|[([{"'«“‘「『【：（［｛、，,。｡—–…]|${quote.source}`,
   "gu",
 );
 export const encodedBoundary = new RegExp(
@@ -54,7 +55,8 @@ export function nextDomain(source: string) {
 /** Match only the authority. Markdown still owns the path and its punctuation. */
 export function bareDomain(source: string) {
   // Bound the lookahead for a slash even in a long run of dotted words.
-  const match = host.exec(source.slice(0, 512));
+  const head = source.slice(0, 512);
+  const match = (head.includes("/") ? host : simple).exec(head);
   if (!match || !end.test(source.slice(match[0].length))) return;
   const [authority, name, port] = match;
   if (port && Number(port) > 65535) return;

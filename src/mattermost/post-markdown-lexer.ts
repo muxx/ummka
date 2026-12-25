@@ -14,6 +14,7 @@ import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inlin
 import {
   afterDomainSeparator,
   bareDomain,
+  space as domainSpace,
   encodedBoundary,
   endsInPath,
   fullWidthPunctuation,
@@ -403,11 +404,14 @@ class PostTokenizer extends Tokenizer {
     if (!host) return;
     // An opening bracket or an escape can split a relative path across
     // tokens. Check the adjacent text even when the bracket was escaped.
-    let index = tokens.length - 1;
-    while (tokens[index]?.type === "escape") index--;
-    const prefix = tokens[index];
-    if (prefix?.type === "text" && endsInPath.test(prefix.raw))
-      return { type: "text", raw: host, text: host };
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const prefix = tokens[i];
+      if (prefix.type === "escape") continue;
+      if (prefix.type !== "text") break;
+      if (endsInPath.test(prefix.raw))
+        return { type: "text", raw: host, text: host };
+      if (domainSpace.test(prefix.raw)) break;
+    }
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
     const candidate = /^[/?#]/u.test(source.slice(host.length))
       ? this.domainCandidate(source, webCandidate(source, host.length))

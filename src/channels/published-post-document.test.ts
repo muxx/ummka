@@ -615,6 +615,11 @@ test.each([
   ["www．example.org/path", "https://www.example.org/path"],
   ["www2｡example.org/path", "https://www2.example.org/path"],
   ["www．sub．example.org/path", "https://www.sub.example.org/path"],
+  ["status．example.org", "https://status.example.org/"],
+  ["status．example.org?q=1", "https://status.example.org/?q=1"],
+  ["status．example．org#top", "https://status.example.org/#top"],
+  ["ホーム．example.org", "https://xn--ydkk7f.example.org/"],
+  ["mirror.org。dev/docs", "https://mirror.org.dev/docs"],
   ["sub．example.org/path", "https://sub.example.org/path"],
   ["www。ホーム。example.org/path", "https://www.xn--ydkk7f.example.org/path"],
   ["www｡ホーム｡example.org/path", "https://www.xn--ydkk7f.example.org/path"],
@@ -666,7 +671,7 @@ test.each([
   ["「", "」"],
   ["【", "】"],
   ["次は。", "。"],
-  ["見て．", ""],
+  ["見て。", ""],
   ["次は｡", ""],
   ["Open—", "—then continue."],
   ["See ", "…"],
@@ -810,6 +815,20 @@ test.each(["www.example.org", "example.org"])(
     ]);
   },
 );
+
+test("keeps path context across intervening text until whitespace", () => {
+  expect(doc("./folder/\\(archive)[example.org] [example.org]")).toEqual([
+    paragraph(
+      text("./folder/(archive)[example.org] ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.org/" },
+        children: [text("example.org")],
+      },
+      text("]"),
+    ),
+  ]);
+});
 
 test("keeps relative paths literal across escaped delimiters", () => {
   expect(doc("./folder/\\[example.org] ../dir/\\(чтото.рф)")).toEqual([
