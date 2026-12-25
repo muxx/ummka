@@ -308,6 +308,30 @@ test.each([
   ]);
 });
 
+test.each([
+  "www．example．technology/path",
+  "www。sub.org．example.test/path",
+  "www｡example｡org/path",
+  "чтото.рф",
+])("keeps %s literal when selected inside a relative path", (text) => {
+  const prefix = "See ./";
+  const source = prefix + text;
+  expect(publishedPostDocument({ message: source })).toEqual([
+    { kind: "paragraph", children: [{ kind: "text", text: source }] },
+  ]);
+  const message = fragment(
+    "<p>" + source + "</p>",
+    ["p", prefix.length],
+    ["p", source.length],
+  );
+  expect(publishedPostDocument({ message })).toEqual([
+    {
+      kind: "quote",
+      blocks: [{ kind: "paragraph", children: [{ kind: "text", text }] }],
+    },
+  ]);
+});
+
 test("keeps a published emoji and whitespace-only inline code inside a selection", () => {
   const quote = fragment(
     '<p><span data-quote-source=":party:"><img alt=":party:"></span> before <code>  </code> after</p>',

@@ -336,6 +336,7 @@ class FormulaHooks extends Hooks {
 
 // Mattermost's inline TeX opens outside a word and ends before a non-word.
 // Stop text at a potential opener, so escapes, links and code keep precedence.
+const inlineFormula = /^\$[^$\n]+\$(?!\w)/u;
 const formulaRules = {
   ...postInlineRules,
   text: new RegExp(
@@ -420,6 +421,14 @@ class PostTokenizer extends Tokenizer {
           if (!ref || ref.type === "text") continue;
           break;
         }
+        case "$":
+          if (
+            this.rules.inline !== formulaRules ||
+            /\w/u.test(previous) ||
+            !inlineFormula.test(rest)
+          )
+            continue;
+          break;
         case "`":
           if (!this.rules.inline.code.test(rest)) continue;
           break;
@@ -1537,7 +1546,7 @@ export function lexPostMarkdown(
                   /\w$/u.test(previous.raw)
                 )
               ) {
-                const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);
+                const match = inlineFormula.exec(source);
                 if (match)
                   return { type: "codespan", raw: match[0], text: match[0] };
               }

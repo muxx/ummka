@@ -20,7 +20,7 @@ const separator = new RegExp(
   "gu",
 );
 export const domainStops = new RegExp(
-  String.raw`${space.source}|[<\\]|!?\[|\x60+|\*+|_+|~~+`,
+  String.raw`${space.source}|[<$\\]|!?\[|\x60+|\*+|_+|~~+`,
   "gu",
 );
 export const afterDomainSeparator = new RegExp(`(?:${separator.source})$`, "u");
@@ -29,8 +29,15 @@ const end = new RegExp(
   "u",
 );
 
+// After a slash, dots and punctuation belong to a path component. Resume
+// looking for a domain in prose after the next word break.
+const prose = new RegExp(
+  String.raw`[/\\](?:(?!${space.source})[^<])*|${separator.source}`,
+  "gu",
+);
 export function nextDomain(source: string) {
-  for (const boundary of source.matchAll(separator)) {
+  for (const boundary of source.matchAll(prose)) {
+    if (/^[/\\]/u.test(boundary[0])) continue;
     const start = boundary.index + boundary[0].length;
     if (source.startsWith("](", start - 2)) continue;
     if (bareDomain(source.slice(start))) return start;
@@ -66,27 +73,25 @@ export function bareDomain(source: string) {
   )
     return;
   const zone = ascii.slice(ascii.lastIndexOf(".") + 1);
-  if (!knownZones.has(zone)) return;
-  const suffix = source[authority.length];
-  if (
-    fileExtensions.has(zone) &&
-    suffix !== "/" &&
-    !/^www\d{0,3}[.。．｡]/iu.test(name)
-  )
-    return;
+  const path = source[authority.length] === "/";
+  const www = /^www\d{0,3}[.。．｡]/iu.test(name);
+  // The legacy www host/path form also accepts private zones. Preserve
+  // the whole name before any internal Unicode dot can split it.
+  if (!knownZones.has(zone) && !(www && path)) return;
+  if (fileExtensions.has(zone) && !path && !www) return;
   return authority;
 }
 
 // A selection can turn a literal (e.g. part of a path) into a standalone
-// domain. Escape the last dot so the quote retains the original meaning.
+// domain. Escape every separator so no part of the name becomes a link.
 const domainsInText = new RegExp(
-  String.raw`(?<![\p{L}\p{M}\p{Nd}.-])${host.source.slice(1)}`,
+  String.raw`(?<![\p{L}\p{M}\p{Nd}.-])${host.source.slice(1)}/?`,
   "giu",
 );
 export function escapeBareDomains(value: string) {
   return value.replace(domainsInText, (candidate) =>
     bareDomain(candidate)
-      ? candidate.replace(/\.(?=[^.]+$)/u, "&#46;")
+      ? candidate.replace(/[.。．｡]/gu, (dot) => `&#${dot.charCodeAt(0)};`)
       : candidate,
   );
 }

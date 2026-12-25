@@ -615,6 +615,7 @@ test.each([
   ["www．example.org/path", "https://www.example.org/path"],
   ["www2｡example.org/path", "https://www2.example.org/path"],
   ["www．sub．example.org/path", "https://www.sub.example.org/path"],
+  ["www．sub.org．example.test/path", "https://www.sub.org.example.test/path"],
   ["www3。sub.пример。рф/path", "https://www3.sub.xn--e1afmkfd.xn--p1ai/path"],
   ["example.org/path_a_b", "https://example.org/path_a_b"],
   [
@@ -644,6 +645,7 @@ test.each([
 test.each([
   "README.MD deploy.sh build.zip main.py lib.rs Main.java demo.mov",
   "localhost host.local 10.0.0.1 v1.2.3 file.txt ./example.org",
+  "./www．example.org/path ../status．example.org/path docs/www．example.org/path",
   "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
   "example.org:99999 ftp://example.org https://user:pass@example.org",
   "custom://host/(example.org) //example.org git:example.org",
@@ -663,6 +665,7 @@ test.each([
   ["See ", "…"],
   ["&quot;", "&quot;."],
   ["See &nbsp;", "&nbsp;now."],
+  ["See ./folder&nbsp;", " now."],
 ])("separates a domain from prose in %s … %s", (before, after) => {
   const [block] = doc(before + "example.org" + after);
   if (block.kind !== "paragraph") throw Error("Missing paragraph");
@@ -723,6 +726,26 @@ test.each([
       },
       formatted,
     ),
+  ]);
+});
+
+test("keeps adjacent TeX outside a query only when inline math is on", () => {
+  const message = "See example.org?q=$E+mc$ then";
+  const url = (suffix: string) => ({
+    kind: "linkLabel",
+    target: { kind: "web", href: "https://example.org/?q=" + suffix },
+    children: [text("example.org?q=" + suffix)],
+  });
+  expect(publishedPostDocument({ message }, "channels", true)).toEqual([
+    paragraph(
+      text("See "),
+      url(""),
+      { kind: "formula", text: "$E+mc$" },
+      text(" then"),
+    ),
+  ]);
+  expect(doc(message)).toEqual([
+    paragraph(text("See "), url("$E+mc$"), text(" then")),
   ]);
 });
 
