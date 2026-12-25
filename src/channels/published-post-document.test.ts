@@ -615,6 +615,9 @@ test.each([
   ["www．example.org/path", "https://www.example.org/path"],
   ["www2｡example.org/path", "https://www2.example.org/path"],
   ["www．sub．example.org/path", "https://www.sub.example.org/path"],
+  ["sub．example.org/path", "https://sub.example.org/path"],
+  ["sub．пример.рф/path", "https://sub.xn--e1afmkfd.xn--p1ai/path"],
+  ["sub．example.test/path", "https://sub.example.test/path"],
   ["www．sub.org．example.test/path", "https://www.sub.org.example.test/path"],
   ["www3。sub.пример。рф/path", "https://www3.sub.xn--e1afmkfd.xn--p1ai/path"],
   ["example.org/path_a_b", "https://example.org/path_a_b"],
@@ -790,8 +793,35 @@ test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;", "&#0160;"])(
   },
 );
 
-test.each([" ", "。"])("keeps dense domains separate at %s", (separator) => {
-  const [block] = doc(("example.org" + separator).repeat(1300));
+test.each([
+  ["&quot;", "&#34;", '"'],
+  ["&#x22;", "&quot;", '"'],
+  ["&apos;", "&#39;", "'"],
+])("keeps encoded %s around a path and query", (open, close, quote) => {
+  for (const suffix of ["/path", "?q=a&amp;z=2"]) {
+    const raw = "example.org" + suffix;
+    const label = raw.replace("&amp;", "&");
+    expect(doc("See " + open + raw + close + ": continue.")).toEqual([
+      paragraph(
+        text("See " + quote),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL("https://" + label).href },
+          children: [text(label)],
+        },
+        text(quote + ": continue."),
+      ),
+    ]);
+  }
+});
+
+test.each([
+  "example.org ",
+  "example.org。",
+  "example.org/x。",
+  "example.org?q=1。",
+])("keeps dense links separate at %s", (part) => {
+  const [block] = doc(part.repeat(1300));
   if (block.kind !== "paragraph") throw Error("Missing paragraph");
   expect(
     block.children.filter((node) => node.kind === "linkLabel"),

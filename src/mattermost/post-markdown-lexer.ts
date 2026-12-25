@@ -213,15 +213,15 @@ const phone = new RegExp(
 
 // Fullwidth punctuation ends prose links, except inside balanced groups
 // or when a Unicode dot separates host labels. Leave final trimming to Marked.
-function webCandidate(source: string) {
+function webCandidate(source: string, hostLength?: number) {
   const scheme = /^https?:\/\//iu.exec(source);
-  if (!scheme && !bareWebStart.test(source)) return source;
+  if (!hostLength && !scheme && !bareWebStart.test(source)) return source;
   let authority = true;
   let query = false;
   const groups = { "(": 0, "[": 0, "{": 0 };
-  for (let i = scheme?.[0].length ?? 0; i < source.length; i++) {
+  for (let i = hostLength ?? scheme?.[0].length ?? 0; i < source.length; i++) {
     const char = source[i];
-    if (/[\s<]/u.test(char)) break;
+    if (/[\s<]/u.test(char)) return source.slice(0, i);
     if (/[/?#]/u.test(char)) authority = false;
     if (char === "?" || char === "#") query = true;
     if (char === "(" || char === "[" || char === "{") groups[char]++;
@@ -233,7 +233,7 @@ function webCandidate(source: string) {
         return source.slice(0, i);
     }
     if (
-      query ||
+      (query && !(hostLength && char === "。")) ||
       groups["("] ||
       groups["["] ||
       groups["{"] ||
@@ -395,22 +395,23 @@ class PostTokenizer extends Tokenizer {
     if (!host) return;
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
     const candidate = /^[/?#]/u.test(source.slice(host.length))
-      ? this.domainCandidate(source)
+      ? this.domainCandidate(source, webCandidate(source, host.length))
       : host;
-    const link = super.url(webCandidate("https://" + candidate));
+    const link = super.url("https://" + candidate);
     if (!link) return;
     const raw = link.raw.slice("https://".length);
+    const text = decodeHTMLStrict(raw);
     return {
       ...link,
       raw,
-      text: raw,
-      tokens: [{ type: "text", raw, text: raw }],
+      text,
+      tokens: [{ type: "text", raw, text }],
     };
   }
 
-  private domainCandidate(source: string) {
+  private domainCandidate(source: string, candidate: string) {
     // Keep literal URL characters unless they start an inline Markdown token.
-    for (const stop of source.matchAll(domainStops)) {
+    for (const stop of candidate.matchAll(domainStops)) {
       const rest = source.slice(stop.index);
       const previous = source[stop.index - 1];
       switch (rest[0]) {
@@ -445,7 +446,7 @@ class PostTokenizer extends Tokenizer {
       }
       return source.slice(0, stop.index);
     }
-    return source;
+    return candidate;
   }
 
   override inlineText(source: string) {

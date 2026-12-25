@@ -4,28 +4,33 @@ import zones from "../../vendor/iana/tlds.json" with { type: "json" };
 // https://data.iana.org/TLD/tlds-alpha-by-domain.txt (lowercase, space-separated).
 const knownZones = new Set(zones.split(" "));
 const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
-// In free text, an ideographic full stop can end a sentence immediately
-// before a domain. Keep a recognizable www prefix on the address.
+// Keep Unicode label separators in path links. After CJK text an
+// ideographic stop can introduce the next sentence instead.
 const label = /[\p{L}\p{M}\p{Nd}-]+/u;
-const wwwPath = String.raw`www\d{0,3}(?:[.。．｡]${label.source})+(?=(?::\d+)?/)`;
+const dot =
+  /\.|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。．｡]/u;
+const pathHost = String.raw`${label.source}(?:(?:${dot.source})${label.source})+(?=(?::\d+)?/)`;
+const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:\.${label.source})+`;
 const host = new RegExp(
-  String.raw`^(${wwwPath}|(?:www\d{0,3}[。．｡])?${label.source}(?:\.${label.source})+)(?::(\d+))?`,
+  String.raw`^(${plainHost}(?=。)|${pathHost}|${plainHost})(?::(\d+))?`,
   "iu",
 );
 export const fullWidthPunctuation =
   /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
 const space = /\s|&(?:nbsp|#0*160|#[xX]0*[aA]0);/u;
+const quote =
+  /&(?:quot|QUOT|apos|[lr]aquo|[lr][ds]quo|#0*(?:34|39|171|187|821[67]|822[01])|#[xX]0*(?:22|27|[aAbB][bB]|201[89cCdD]));/u;
 const separator = new RegExp(
-  String.raw`${space.source}|[([{"'«“‘「『【：（［｛、，,。．｡—–…]|&(?:quot|apos|laquo|ldquo|lsquo|#34|#39);`,
+  String.raw`${space.source}|[([{"'«“‘「『【：（［｛、，,。．｡—–…]|${quote.source}`,
   "gu",
 );
 export const domainStops = new RegExp(
-  String.raw`${space.source}|[<$\\]|!?\[|\x60+|\*+|_+|~~+`,
+  String.raw`${space.source}|${quote.source}|[<$\\]|!?\[|\x60+|\*+|_+|~~+`,
   "gu",
 );
 export const afterDomainSeparator = new RegExp(`(?:${separator.source})$`, "u");
 const end = new RegExp(
-  String.raw`^(?:$|${space.source}|[/?#<>()[\]{}"'«»“”‘’｡,—–…]|${fullWidthPunctuation.source}|&(?:quot|apos|raquo|rdquo|rsquo|#34|#39);|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
+  String.raw`^(?:$|${space.source}|[/?#<>()[\]{}"'«»“”‘’｡,—–…]|${fullWidthPunctuation.source}|${quote.source}|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
   "u",
 );
 
@@ -47,7 +52,8 @@ export function nextDomain(source: string) {
 
 /** Match only the authority. Markdown still owns the path and its punctuation. */
 export function bareDomain(source: string) {
-  const match = host.exec(source);
+  // Bound the lookahead for a slash even in a long run of dotted words.
+  const match = host.exec(source.slice(0, 512));
   if (!match || !end.test(source.slice(match[0].length))) return;
   const [authority, name, port] = match;
   if (port && Number(port) > 65535) return;
@@ -75,9 +81,10 @@ export function bareDomain(source: string) {
   const zone = ascii.slice(ascii.lastIndexOf(".") + 1);
   const path = source[authority.length] === "/";
   const www = /^www\d{0,3}[.。．｡]/iu.test(name);
-  // The legacy www host/path form also accepts private zones. Preserve
+  // The legacy host/path form also accepts private zones. Preserve
   // the whole name before any internal Unicode dot can split it.
-  if (!knownZones.has(zone) && !(www && path)) return;
+  const legacyPath = path && (www || /[.。．｡][\p{L}\p{M}]{2,4}$/u.test(name));
+  if (!knownZones.has(zone) && !legacyPath) return;
   if (fileExtensions.has(zone) && !path && !www) return;
   return authority;
 }
