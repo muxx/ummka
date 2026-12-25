@@ -72,7 +72,7 @@ export function useChannelSelection(
   } | null>(null);
   // Overlapping choices can render before SQLite acknowledges the first one.
   const collectionChoice = useRef<{
-    initial: typeof selected;
+    initial: string | null;
     acknowledged?: string;
   } | null>(null);
   const choice = useRef(0);
@@ -158,7 +158,7 @@ export function useChannelSelection(
     // Closing a panel does not cancel its pending sidebar write.
     const sequence =
       keepCollection || (leaveSource && collectionChoice.current)
-        ? (collectionChoice.current ?? { initial: selected })
+        ? (collectionChoice.current ?? { initial: channelId })
         : null;
     const version = invalidateChoice();
     collectionChoice.current = sequence;
@@ -238,12 +238,10 @@ export function useChannelSelection(
         const ownsPage =
           deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
-          if (!deferredSwitch || sequence)
-            setSelected(
-              sequence?.acknowledged
-                ? { id: sequence.acknowledged, focus: false }
-                : (sequence?.initial ?? null),
-            );
+          if (!deferredSwitch || sequence) {
+            const restore = sequence?.acknowledged ?? sequence?.initial;
+            setSelected(restore ? { id: restore, focus: false } : null);
+          }
           setChoiceFailed(outcome ? { exclude: id } : {});
           if (outcome) retry();
         } else if (selectOnCommit) {

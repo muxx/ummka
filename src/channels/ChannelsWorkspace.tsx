@@ -1825,6 +1825,10 @@ export function ChannelsWorkspace({
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
+    const activityReturn =
+      returning && currentActivity
+        ? publishedReading?.currentPlace()
+        : undefined;
     const source = returning ? undefined : visitSource();
     const collectionKey =
       workspaceCollection?.key ??
@@ -1858,18 +1862,29 @@ export function ChannelsWorkspace({
           { teamId: team.id, channelId: id },
           source,
         )?.shown;
+      // A retained choice leaves the source mounted until the write succeeds.
+      const visibleId = retained ? chosen : id;
       pendingVisit.current =
-        !returning && !retained ? { id, source, collectionKey } : null;
+        !returning && visibleId && (!retained || collectionKey !== undefined)
+          ? { id: visibleId, source, collectionKey }
+          : null;
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
-      keepCollection: !returning && Boolean(workspaceCollection),
+      keepCollection: Boolean(
+        returning ? currentActivity : workspaceCollection,
+      ),
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
       onSettled: (committedId) => {
         pendingVisit.current = null;
         if (!committedId) return;
+        if (
+          activityReturn &&
+          publishedReading?.currentPlace() === activityReturn
+        )
+          publishedReading.closeSection("activity");
         if (!returning && collectionKey !== undefined) {
           const changed = source
             ? source.channelId !== committedId
@@ -2134,11 +2149,14 @@ export function ChannelsWorkspace({
     position,
     online,
     onRestore(source) {
-      if (currentActivity && source) publishedReading?.closeSection("activity");
       restoreConversation(source?.channelId ?? null, source?.reading ?? null);
       if (pinsFromInfo && search.panel) search.dismiss();
       if (source?.channelId) choose(source.channelId, true);
-      else workspace.messages.clear();
+      else {
+        if (currentActivity && source)
+          publishedReading?.closeSection("activity");
+        workspace.messages.clear();
+      }
     },
   });
   const {
