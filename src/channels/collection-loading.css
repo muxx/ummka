@@ -24,6 +24,10 @@
 .collection-refresh:not([data-visible]):not([data-fading]) {
   display: none;
 }
+.collection-refresh[data-fading] {
+  /* Stay transparent between the last animation frame and React hiding the slot. */
+  opacity: 0;
+}
 .collection-refresh__label {
   padding-left: 8px;
 }

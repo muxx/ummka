@@ -236,8 +236,8 @@
 [data-width-class="compact"] .collection-header,
 [data-width-class="compact"] .post-collection-pane > .context-panel-header {
   min-height: 52px;
+  /* The collection pane already reserves both safe-area insets. */
   padding: 3px 16px 4px 0;
-  padding-left: env(safe-area-inset-left);
 }
 [data-width-class="compact"] .collection-refresh + .pane-header-actions {
   display: none;

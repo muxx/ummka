@@ -66,6 +66,12 @@ function checkCollectionProgress(row: HTMLElement) {
         throw Error(
           `Unexpected progress spacing without container queries: ${gap}`,
         );
+      if (compact && getComputedStyle(copy).paddingLeft !== "0px")
+        throw Error("The collection pane already reserves the safe area");
+      dot.removeAttribute("data-visible");
+      dot.setAttribute("data-fading", "");
+      if (getComputedStyle(dot).opacity !== "0")
+        throw Error("Refresh progress flashes after its exit animation");
     } finally {
       sample.remove();
     }
