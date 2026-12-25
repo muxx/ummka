@@ -1193,6 +1193,7 @@ test("returning to notifications restores the same pending choice and deadline",
     fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
     first.unmount();
     act(() => vi.advanceTimersByTime(700));
+    vi.setSystemTime(Date.now() - 3_600_000);
     const second = render(panel);
     const pending = () => screen.getByRole("button", { name: "Sound Ripple" });
     expect(pending().getAttribute("aria-busy")).toBe("true");
@@ -1280,6 +1281,86 @@ test.each(["online", "offline", "closed"])(
     }
   },
 );
+
+test.each(["before", "after"])(
+  "a response lost %s returning reports the checked server value",
+  async (when) => {
+    let lose!: () => void;
+    const connection = {
+      readOwnNotificationSettings: vi.fn(async () => ({
+        desktopNotificationSound: "Bing",
+      })),
+      updateOwnNotification: vi.fn(
+        () =>
+          new Promise<never>((_, reject) => {
+            lose = () => reject(new TypeError("lost"));
+          }),
+      ),
+    };
+    const panel = (
+      <AccountNotificationSettings
+        connection={connection}
+        collapsedThreads
+        language="en"
+        online
+        sessionIssue={vi.fn()}
+      />
+    );
+    const first = render(panel);
+    fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+    fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+    first.unmount();
+    if (when === "before") await act(async () => lose());
+    render(panel);
+    if (when === "after") await act(async () => lose());
+    await screen.findByText(
+      "Checked “Sound”. Showing the server’s current setting.",
+    );
+    expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
+    expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
+    expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+  },
+);
+
+test("reopening cannot retry a sound superseded by an offline selection", async () => {
+  let refuse!: () => void;
+  const connection = {
+    readOwnNotificationSettings: async () => ({
+      desktopNotificationSound: "Bing",
+    }),
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<never>((_, reject) => {
+          refuse = () =>
+            reject(new ResponseError(new Response(null, { status: 400 })));
+        }),
+    ),
+  };
+  const sessionIssue = vi.fn();
+  const panel = (online: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online={online}
+      sessionIssue={sessionIssue}
+    />
+  );
+  const first = render(panel(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sound Ripple" }));
+  fireEvent.click(screen.getByRole("option", { name: "Crackle" }));
+  first.rerender(panel(false));
+  await act(async () => refuse());
+  await act(async () => first.rerender(panel(true)));
+  expect(screen.getByRole("button", { name: "Retry: Sound" })).toBeTruthy();
+  first.unmount();
+  render(panel(true));
+  await screen.findByRole("button", { name: "Sound Bing" });
+  expect(screen.queryByRole("button", { name: "Retry: Sound" })).toBeNull();
+  expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+});
 
 test("a refusal delivered after leaving notifications is shown only on the next visit", async () => {
   const connection = {

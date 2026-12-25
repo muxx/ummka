@@ -35,7 +35,7 @@ const writes = new WeakMap<Connection, Promise<void>>();
 type Issued = {
   entry: Change;
   started: number;
-  result?: "saved" | "refused";
+  result?: "saved" | "refused" | "unknown" | "verified";
 };
 const issued = new WeakMap<Connection, Issued>();
 
@@ -137,7 +137,7 @@ export function useAccountNotificationForm(
   }
   const observePending = useCallback(
     (entry: Change, started: number, signal: AbortSignal) => {
-      const delay = 1000 - (Date.now() - started);
+      const delay = 1000 - (performance.now() - started);
       setChanges((items) => [
         ...items.filter(
           (item) =>
@@ -166,7 +166,7 @@ export function useAccountNotificationForm(
     const task = writes.get(connection);
     // Always listen for the result, even if this panel opens offline. Show
     // the cached value until reconnecting to a still-pending selection.
-    if (current?.result) {
+    if (current?.result && current.result !== "unknown") {
       serial.current = Math.max(serial.current, current.entry.id);
       setChanges([{ ...current.entry, status: current.result }]);
     } else if (current && task) {
@@ -182,7 +182,9 @@ export function useAccountNotificationForm(
         if (controller.signal.aborted) return;
         active.resume = undefined;
         setChanges(
-          current.result ? [{ ...entry, status: current.result }] : [],
+          current.result && current.result !== "unknown"
+            ? [{ ...entry, status: current.result }]
+            : [],
         );
       });
     }
@@ -212,6 +214,16 @@ export function useAccountNotificationForm(
         );
         if (!controller.signal.aborted) {
           accept(profile);
+          const operation = issued.get(connection);
+          if (operation?.result === "unknown") {
+            operation.result = "verified";
+            setChanges((items) => [
+              ...items.filter(
+                (item) => item.change.kind !== operation.entry.change.kind,
+              ),
+              { ...operation.entry, status: "verified" },
+            ]);
+          }
           markReady(true);
         }
       } catch (error) {
@@ -258,7 +270,7 @@ export function useAccountNotificationForm(
       title,
       status: "pending",
     };
-    const started = Date.now();
+    const started = performance.now();
     const timer = observePending(entry, started, signal);
     function finish(status: Change["status"]) {
       setChanges((items) => {
@@ -293,6 +305,10 @@ export function useAccountNotificationForm(
           current.collapsedThreads,
         )
       ) {
+        // This queued choice superseded the previous request even though
+        // policy now prevents sending it.
+        if (issued.get(connection)?.entry.change.kind === change.kind)
+          issued.delete(connection);
         finish("refused");
         return;
       }
@@ -323,12 +339,14 @@ export function useAccountNotificationForm(
           if (!signal.aborted) finish("refused");
           return;
         }
+        operation.result = "unknown";
         if (signal.aborted) return;
         // A lost response can follow a successful write. Reconcile before another selection.
         try {
           const value = await connection.readOwnNotificationSettings(signal);
           if (!signal.aborted) {
             accept(value);
+            operation.result = "verified";
             finish("verified");
           }
         } catch (readError) {
