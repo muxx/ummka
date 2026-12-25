@@ -1123,6 +1123,41 @@ test("selecting a pending suggested level twice cannot replay it after readback"
   await screen.findByRole("button", { name: "Notify me about Nothing" });
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
 });
+test("going offline keeps the slow thread checkbox checked and disabled", async () => {
+  const connection = {
+    readOwnNotificationSettings: async () => ({
+      desktop: "mention",
+      desktopThreads: "mention",
+    }),
+    updateOwnNotification: vi.fn(() => new Promise<never>(() => {})),
+  };
+  const panel = (online: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online={online}
+      sessionIssue={vi.fn()}
+    />
+  );
+  const view = render(panel(true));
+  const box = await screen.findByRole<HTMLInputElement>("checkbox", {
+    name: "Followed thread replies",
+  });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(box);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(false);
+    view.rerender(panel(false));
+    expect(box.matches("[data-slow=true] > input:disabled:checked")).toBe(true);
+    expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a reconnect invalidates eligibility for a thread change queued before disconnect", async () => {
   let refuse!: () => void;
   const connection = {
