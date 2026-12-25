@@ -36,6 +36,11 @@ import {
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownStatusCopy } from "./own-status-copy.ts";
+import {
+  type ExpiryParts,
+  expiryParts,
+  StatusExpiryFields,
+} from "./StatusExpiryFields.tsx";
 import { useOwnCustomStatusEditor } from "./use-own-custom-status-editor.ts";
 import "./own-custom-status.css";
 
@@ -50,7 +55,7 @@ type Draft = {
   emoji: string;
   text: string;
   when: StatusDuration | "keep";
-  exact: string;
+  exact: ExpiryParts;
   exactAt?: number;
   keptUntil?: number;
 };
@@ -100,7 +105,6 @@ export function OwnCustomStatusEditor({
   );
   const observed = model.current === undefined ? cached : model.current?.status;
   const [edits, setEdits] = useState<Partial<Draft>>();
-  const [plainDate, setPlainDate] = useState(false);
   const deadlines = [
     edits?.keptUntil,
     edits?.exactAt,
@@ -122,8 +126,8 @@ export function OwnCustomStatusEditor({
     keptUntil: observed?.expiresAt ?? undefined,
     exact:
       model.current?.duration === "date_and_time" && original?.expiresAt
-        ? customStatusDateInput(original.expiresAt, timeZone)
-        : "",
+        ? expiryParts(customStatusDateInput(original.expiresAt, timeZone))
+        : expiryParts(),
     exactAt:
       model.current?.duration === "date_and_time"
         ? (original?.expiresAt ?? undefined)
@@ -142,7 +146,7 @@ export function OwnCustomStatusEditor({
       ? {
           ...values,
           when: "date_and_time",
-          exact: customStatusDateInput(values.keptUntil, timeZone),
+          exact: expiryParts(customStatusDateInput(values.keptUntil, timeZone)),
           exactAt: values.keptUntil,
         }
       : values;
@@ -338,7 +342,7 @@ export function OwnCustomStatusEditor({
       ? (original?.expiresAt ?? undefined)
       : draft.when === "date_and_time"
         ? draft.exactAt
-        : customStatusExpiry(draft.when, now, timeZone, language, draft.exact);
+        : customStatusExpiry(draft.when, now, timeZone, language, "");
   const dirty =
     has &&
     (original?.emoji !== emoji ||
@@ -387,7 +391,7 @@ export function OwnCustomStatusEditor({
         ? (original?.expiresAt ?? undefined)
         : draft.when === "date_and_time"
           ? end
-          : customStatusExpiry(draft.when, at, timeZone, language, draft.exact);
+          : customStatusExpiry(draft.when, at, timeZone, language, "");
     if (draft.when !== "" && (deadline === undefined || deadline <= at)) return;
     const duration =
       draft.when === "keep"
@@ -403,7 +407,7 @@ export function OwnCustomStatusEditor({
       }),
     });
   }
-  function chosenDate(exact: string, at = Date.now()) {
+  function chosenDate(exact: ExpiryParts, at = Date.now()) {
     return {
       exact,
       exactAt: customStatusExpiry(
@@ -411,7 +415,7 @@ export function OwnCustomStatusEditor({
         at,
         timeZone,
         language,
-        exact,
+        `${exact.date}T${exact.hour}:${exact.minute}`,
       ),
     };
   }
@@ -420,7 +424,7 @@ export function OwnCustomStatusEditor({
     // A local time can identify two instants when the clock moves back.
     if (previous?.exactAt !== undefined && previous.exactAt > at)
       return { exact: previous.exact, exactAt: previous.exactAt };
-    return chosenDate(nextCustomStatusDate(at, timeZone), at);
+    return chosenDate(expiryParts(nextCustomStatusDate(at, timeZone)), at);
   }
   const choose = (row: StatusSuggestion, keyboard: boolean) => {
     suggestionFocus.current = isMobile && !keyboard ? "save" : "text";
@@ -429,7 +433,7 @@ export function OwnCustomStatusEditor({
       text: row.text,
       when: row.duration,
       keptUntil: undefined,
-      exact: "",
+      exact: expiryParts(),
       exactAt: undefined,
       ...(row.duration === "date_and_time" && futureExact()),
     });
@@ -629,7 +633,7 @@ export function OwnCustomStatusEditor({
                     emoji: "",
                     text: "",
                     when: "today",
-                    exact: "",
+                    exact: expiryParts(),
                     exactAt: undefined,
                     keptUntil: undefined,
                   });
@@ -710,30 +714,16 @@ export function OwnCustomStatusEditor({
                 }
               />
               {draft.when === "date_and_time" && (
-                <label className="own-status-date">
-                  {c.exact}
-                  <input
-                    type="datetime-local"
-                    ref={(field) => {
-                      if (field) setPlainDate(field.type === "text");
-                    }}
-                    aria-invalid={invalidDate || undefined}
-                    aria-describedby={
-                      [
-                        plainDate && id + "-format",
-                        invalidDate && id + "-date-error",
-                      ]
-                        .filter(Boolean)
-                        .join(" ") || undefined
-                    }
-                    value={draft.exact}
-                    disabled={!editable}
-                    onChange={(event) => set(chosenDate(event.target.value))}
-                  />
-                </label>
-              )}
-              {draft.when === "date_and_time" && plainDate && (
-                <small id={id + "-format"}>{c.dateFormat}</small>
+                <StatusExpiryFields
+                  language={language}
+                  hourCycle={hourCycle}
+                  id={id}
+                  today={customStatusDateInput(now, timeZone).slice(0, 10)}
+                  exact={draft.exact}
+                  disabled={!editable}
+                  invalid={invalidDate}
+                  onChange={(value) => set(chosenDate(value))}
+                />
               )}
               {expired && model.busy && !submitLayout.expired ? (
                 <small role="status">{c.expiredPending}</small>
@@ -745,15 +735,6 @@ export function OwnCustomStatusEditor({
                 </small>
               ) : (
                 draft.when === "" && <small>{c.noDeadline}</small>
-              )}
-              {invalidDate && (
-                <span
-                  className="window-form-error"
-                  role="status"
-                  id={id + "-date-error"}
-                >
-                  {c.badDate}
-                </span>
               )}
             </>
           ) : choicesPending ? null : (

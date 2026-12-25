@@ -159,6 +159,7 @@ export function WindowSelect<Value extends string>({
   disabledReason,
   hint,
   describedBy,
+  invalid,
   onChange,
 }: {
   label: string;
@@ -190,6 +191,7 @@ export function WindowSelect<Value extends string>({
   disabledReason?: string;
   hint?: string;
   describedBy?: string;
+  invalid?: boolean;
   onChange: (value: Value) => void;
 }) {
   const id = useId();
@@ -445,6 +447,7 @@ export function WindowSelect<Value extends string>({
       aria-controls={command && !open ? undefined : (dialogId ?? listId)}
       aria-disabled={blocked || undefined}
       aria-describedby={description || undefined}
+      aria-invalid={invalid || undefined}
       onClick={(event) => {
         pointer.current = { x: event.clientX, y: event.clientY };
         show();

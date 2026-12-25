@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -173,13 +174,16 @@ test.each([
   ["near append", 39, 648],
   ["near append", 40, 648],
   ["outside follow distance", 41, 439],
+  ["wheel during zoom", 39.5, 439.7],
+  ["diagonal wheel during zoom", 39.5, 439.7],
+  ["compositor wheel during zoom", 39.5, 439.7],
   ["near reflow", 9, 471],
   ["near reflow", 40, 440],
   ["reader moved", 0, 400],
   ["historical", 0, 480],
   ["hidden", 0, 480],
 ] as const)(
-  "a card grows and a post arrives before resize delivery: %s at %i CSS pixels",
+  "a card grows and a post arrives before resize delivery: %s at %s CSS pixels",
   (scenario, distance, expected) => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
@@ -198,9 +202,11 @@ test.each([
     });
     const view = render(<ChannelTimeline {...base} page={window(false)} />);
     const pane = screen.getByRole("region", { name: "Channel messages" });
+    let zoom = 1;
     let top = 480;
     let height = 800;
     Object.defineProperties(pane, {
+      currentCSSZoom: { get: () => zoom },
       clientHeight: { value: 320 },
       scrollHeight: {
         get: () =>
@@ -218,13 +224,25 @@ test.each([
     );
     const row = within(pane).getByRole("article");
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, -top, 500, height),
+      () => new DOMRect(0, -top * zoom, 500, height * zoom),
     );
     vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
       (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
     );
     top -= distance;
     fireEvent.scroll(pane);
+    if (scenario.endsWith("wheel during zoom")) {
+      zoom = 1.25;
+      const applied = scenario === "compositor wheel during zoom";
+      if (applied) top -= 0.8;
+      fireEvent.wheel(pane, {
+        deltaX: scenario === "wheel during zoom" ? 0 : 2,
+        deltaY: -1,
+        cancelable: !applied,
+      });
+      if (!applied) top -= 0.8;
+      fireEvent.scroll(pane);
+    }
     height += 120;
     if (scenario === "reader moved") top -= 80;
     if (scenario === "hidden")
@@ -236,7 +254,7 @@ test.each([
         page={window(scenario !== "near reflow")}
       />,
     );
-    expect(top).toBe(expected);
+    expect(top).toBeCloseTo(expected);
   },
 );
 
@@ -2185,8 +2203,88 @@ test("keeps the title of the second card in place while the first card reflows",
   expect(pane.scrollTop).toBe(477);
 });
 
+test.runIf(isAndroid)(
+  "a keyboard resize skips unchanged short disclosures",
+  () => {
+    const observers = observeTimelineSizes();
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return new DOMRect(
+          0,
+          0,
+          360,
+          this.matches(".timeline-frame") ? 400 : 32,
+        );
+      },
+    );
+    render(
+      <ChannelTimeline {...base} page={page(post("one", 2), post("two", 1))} />,
+    );
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+    });
+    pane.scrollTop = 300;
+    fireEvent.scroll(pane);
+    vi.stubGlobal("innerHeight", 560);
+    notifyTimelineResize(observers, document.documentElement);
+    const queries = vi.spyOn(pane, "querySelectorAll");
+    fireEvent.resize(window);
+    expect(queries).not.toHaveBeenCalledWith("[data-post-id]");
+  },
+);
+
+test("a pending channel return takes priority over a disclosure in the same commit", () => {
+  const observers = observeTimelineSizes();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 500, 300),
+  );
+  const posts = page(post("visible", 2), post("earlier", 1));
+  const view = render(<ChannelTimeline {...base} page={posts} />);
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const [earlier, visible] = within(pane).getAllByRole("article");
+  const body = earlier.querySelector(".post-body-disclosure-content");
+  if (!body) throw Error("The earlier message body is missing");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: 1500 },
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 500, 300);
+  earlier.getBoundingClientRect = () => new DOMRect(0, -800, 500, 720);
+  visible.getBoundingClientRect = () =>
+    new DOMRect(
+      0,
+      400 + (earlier.querySelector("[data-folded]") ? 20 : 0) - pane.scrollTop,
+      500,
+      700,
+    );
+  pane.scrollTop = 400;
+  fireEvent.scroll(pane);
+  body.getBoundingClientRect = () => new DOMRect(0, 0, 500, 950);
+  const place = {
+    top: 800,
+    atBottom: false,
+    anchors: [{ id: "visible", offset: -400, published: true }],
+  };
+  act(() => {
+    notifyTimelineResize(observers, body);
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        page={posts}
+        restoredPosition={{ requestId: 1, place }}
+      />,
+    );
+  });
+  expect(earlier.querySelector("[data-folded]")).toBeTruthy();
+  expect(pane.scrollTop).toBe(820);
+});
+
 test.each([
   "following",
+  "reading below a message",
   "reading below an integration card",
   "scrolled away",
   "expanded the last post",
@@ -2195,23 +2293,12 @@ test.each([
   (reader) => {
     vi.stubGlobal("innerHeight", 1100);
     vi.stubGlobal("innerWidth", 680);
-    const observers = new Map<Element, ResizeObserverCallback>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private readonly callback: ResizeObserverCallback) {}
-        observe(element: Element) {
-          observers.set(element, this.callback);
-        }
-        unobserve(element: Element) {
-          observers.delete(element);
-        }
-        disconnect() {}
-      },
-    );
+    const observers = observeTimelineSizes();
+    const zoom = reader === "reading below a message" ? 1.25 : 1;
     const size = new DOMRect(0, 0, 800, 200);
     const readingCard = reader === "reading below an integration card";
     let refold = false;
+    let foldedDelta = 10;
     let scroll = 800;
     if (readingCard) {
       const createRange = document.createRange.bind(document);
@@ -2241,13 +2328,14 @@ test.each([
             ? new DOMRect(0, -900, 680, 720)
             : new DOMRect(
                 0,
-                800 +
+                (800 +
                   (document.querySelector(
                     '[data-post-id="earlier"] [data-folded]',
                   )
-                    ? 10
+                    ? foldedDelta
                     : 0) -
-                  scroll,
+                  scroll) *
+                  zoom,
                 680,
                 900,
               );
@@ -2270,22 +2358,19 @@ test.each([
     let contentHeight = 1000;
     let scrollWrites = 0;
     Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
       clientHeight: { value: 200 },
       scrollHeight: { get: () => contentHeight },
       scrollTop: {
         get: () => scroll,
         set: (value: number) => {
           scrollWrites++;
-          scroll = Math.min(value, contentHeight - 200);
+          scroll = Math.min(Math.trunc(value), contentHeight - 200);
         },
       },
     });
     fireEvent.scroll(pane);
-    const resize = (target: Element) =>
-      observers.get(target)?.(
-        [{ target, contentRect: size }] as ResizeObserverEntry[],
-        {} as ResizeObserver,
-      );
+    const resize = (target: Element) => notifyTimelineResize(observers, target);
 
     vi.stubGlobal("innerWidth", 1496);
     contentHeight = 800;
@@ -2300,8 +2385,18 @@ test.each([
 
     // The resize has already fitted the pane. A body can change its folded state
     // in the following commit, before the row ResizeObserver notification.
-    if (reader === "scrolled away" || readingCard) scroll = 700;
-    if (readingCard) {
+    const setFolded = (folded: boolean) => {
+      const body = earlier.querySelector(
+        readingCard ? ".published-card-body" : ".post-body-disclosure-content",
+      );
+      if (!body) throw Error("The earlier message body is missing");
+      refold = folded;
+      act(() => resize(body));
+      expect(body.parentElement?.hasAttribute("data-folded")).toBe(folded);
+    };
+    const readingBelow = reader.startsWith("reading below");
+    if (reader === "scrolled away" || readingBelow) scroll = 700;
+    if (readingBelow) {
       expect(earlier.querySelector("[data-folded]")).toBeNull();
       fireEvent.scroll(pane);
     }
@@ -2314,28 +2409,47 @@ test.each([
       expect(action.getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(action);
     } else {
-      const body = earlier.querySelector(
-        readingCard ? ".published-card-body" : ".post-body-disclosure-content",
-      );
-      if (!body) throw Error("The earlier message body is missing");
-      refold = true;
-      act(() => resize(body));
-      expect(body.parentElement?.hasAttribute("data-folded")).toBe(true);
+      setFolded(true);
       if (reader === "following") fireEvent.scroll(pane);
     }
-    resize(last);
-    expect(pane.scrollTop).toBe(
+    const expected =
       reader === "following"
         ? 800
-        : readingCard
+        : readingBelow
           ? 710
           : reader === "scrolled away"
             ? 700
-            : 780,
-    );
+            : 780;
+    // The pane can paint before the row observer runs.
+    expect(pane.scrollTop).toBe(expected);
+    if (readingBelow) {
+      // A second commit can beat both the scroll and row resize events.
+      setFolded(false);
+      expect(pane.scrollTop).toBe(700);
+      setFolded(true);
+      expect(pane.scrollTop).toBe(expected);
+    }
+    resize(last);
+    expect(pane.scrollTop).toBe(expected);
     const afterLayout = scrollWrites;
     resize(last);
     expect(scrollWrites).toBe(afterLayout);
+
+    if (readingBelow) {
+      // Closing the thread widens the channel and removes the action.
+      setFolded(false);
+      expect(pane.scrollTop).toBe(700);
+      resize(last);
+      expect(pane.scrollTop).toBe(700);
+
+      // WebKit can truncate a subpixel correction to the same scrollTop.
+      // The row observer must not count that fraction a second time.
+      foldedDelta = 0.35;
+      setFolded(true);
+      expect(pane.scrollTop).toBe(700);
+      resize(last);
+      expect(pane.scrollTop).toBe(700);
+    }
   },
 );
 
@@ -2978,6 +3092,26 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   grow(2);
   expect(pane.scrollTop).toBe(dragging);
 });
+
+function notifyTimelineResize(
+  observers: Map<Element, ResizeObserverCallback>,
+  target: Element,
+) {
+  const notify = observers.get(target);
+  if (!notify) throw Error("Missing timeline resize observer");
+  notify(
+    [
+      {
+        target,
+        contentRect: target.getBoundingClientRect(),
+        borderBoxSize: [],
+        contentBoxSize: [],
+        devicePixelContentBoxSize: [],
+      },
+    ],
+    {} as ResizeObserver,
+  );
+}
 
 function observeTimelineSizes() {
   const observers = new Map<Element, ResizeObserverCallback>();

@@ -5,6 +5,7 @@ import type {
   WheelEvent,
 } from "react";
 import {
+  beginTimelineInput,
   matchesTimelineWheel,
   pendingTimelineMovement,
 } from "./timeline-viewport.ts";
@@ -16,6 +17,7 @@ export function startsTimelineDrag(
   const pane = event.currentTarget;
   // A touch on the pane may start a pinch. Wait for one-finger movement.
   if (event.target !== pane || event.pointerType === "touch") return false;
+  beginTimelineInput(pane);
   // Overlay scrollbars hit the pane inside clientWidth. Give a direct
   // press ownership before the browser delivers any movement.
   if (centering) return true;
@@ -72,14 +74,22 @@ export function createTimelineScrollInput(
   onMixedAxis: (pane: HTMLElement, input: MixedAxisInput) => void,
 ) {
   let touchPoint: { x: number; y: number; scrolling: boolean } | undefined;
-  function read(pane: HTMLElement, target: EventTarget, delta: number) {
+  function begin(
+    pane: HTMLElement,
+    target: EventTarget,
+    delta: number,
+  ): target is Node {
     if (
       !(target instanceof Node) ||
       !pane.contains(target) ||
       !chainsToTimeline(pane, target, delta)
     )
-      return;
-    onScroll(pane, target, delta);
+      return false;
+    beginTimelineInput(pane);
+    return true;
+  }
+  function read(pane: HTMLElement, target: EventTarget, delta: number) {
+    if (begin(pane, target, delta)) onScroll(pane, target, delta);
   }
   return {
     get touching() {
@@ -100,8 +110,11 @@ export function createTimelineScrollInput(
         )
           return;
         const { currentTarget: pane, target, deltaX, deltaY } = event;
+        // A diagonal wheel can move the feed by just one pixel. Record
+        // the input before sampling a compositor-applied displacement.
+        if (!begin(pane, target, deltaY)) return;
         if (Math.abs(deltaY) > Math.abs(deltaX) || appliedWheel(pane, event))
-          read(pane, target, deltaY);
+          onScroll(pane, target, deltaY);
         else
           onMixedAxis(pane, {
             target,
@@ -145,7 +158,7 @@ export function createTimelineScrollInput(
           // A horizontal gesture cannot page a stationary edge, but
           // a diagonal swipe can still move the feed vertically.
           if (horizontal >= Math.abs(delta)) {
-            if (delta)
+            if (delta && begin(currentTarget, target, delta))
               onMixedAxis(currentTarget, { target, delta, pixelWheel: false });
             touchPoint = undefined;
             return;

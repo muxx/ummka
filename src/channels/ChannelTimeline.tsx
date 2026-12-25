@@ -334,7 +334,7 @@ class TimelineScroller extends Component<ScrollProps> {
         if (
           movement &&
           !this.centering.isZoomRounding(pane, movement) &&
-          !this.position.isRangeClamp(pane)
+          !this.position.isLayoutScroll(pane)
         )
           return;
         observeTimelineOffset(pane);
@@ -358,7 +358,7 @@ class TimelineScroller extends Component<ScrollProps> {
       return false;
     // The native scrollbar can move before scroll is delivered. Leave
     // the delta for the scroll handler so edge paging still works.
-    if (pendingTimelineMovement(pane) && !this.position.isRangeClamp(pane)) {
+    if (pendingTimelineMovement(pane) && !this.position.isLayoutScroll(pane)) {
       this.props.onScrollIntent?.();
       return false;
     }
@@ -462,10 +462,20 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.props.historical &&
       !edgeLoading(this.props.edgeReads);
     const reading = this.position.forContentResize(pane, followEnd);
-    if (reading) this.restore(pane, reading);
+    if (!reading) return false;
+    this.restore(pane, reading);
+    return true;
   }
 
   private readonly layoutScroll: TimelineLayoutScroll = {
+    disclosureResized: () => {
+      // A child layout effect runs before the parent applies a saved return.
+      if (this.pendingReturn) return;
+      const pane = this.pane.current;
+      // Rebase even a truncated correction before the next row notification
+      // so its fractional remainder is counted only once.
+      if (pane && this.restoreContentLayout(pane)) this.rememberReading(pane);
+    },
     disclosure: (place) => {
       const pane = this.pane.current;
       if (place.pane !== pane) return;
@@ -500,7 +510,7 @@ class TimelineScroller extends Component<ScrollProps> {
     // Sample before an anchor write can mask the drag, then check for
     // nearby pages at the fitted height. The later scroll event sees no delta.
     const movement = observeTimelineOffset(pane);
-    const dragged = movement && !this.position.isRangeClamp(pane);
+    const dragged = movement && !this.position.isLayoutScroll(pane);
     if (dragged) this.linkedPost = undefined;
     const reading = this.position.beforeLayout(pane, this.readingContext());
     pane.style.width = inline;
@@ -538,7 +548,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       this.linkedPost &&
       pendingTimelineMovement(pane) &&
-      !this.position.isRangeClamp(pane)
+      !this.position.isLayoutScroll(pane)
     )
       this.linkedPost = undefined;
     const historical =
@@ -693,9 +703,14 @@ class TimelineScroller extends Component<ScrollProps> {
     });
   }
 
-  private restore(pane: HTMLElement, reading: ReadingSnapshot) {
+  private get pendingReturn() {
     const restored = this.props.restoredPosition;
-    if (restored && restored.requestId !== this.restoredRequest) {
+    return restored?.requestId !== this.restoredRequest ? restored : undefined;
+  }
+
+  private restore(pane: HTMLElement, reading: ReadingSnapshot) {
+    const restored = this.pendingReturn;
+    if (restored) {
       this.restoredRequest = restored.requestId;
       this.position.restore(pane, reading, this.linkedPost, restored.place);
     } else this.position.restore(pane, reading, this.linkedPost);

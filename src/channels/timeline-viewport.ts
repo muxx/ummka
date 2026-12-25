@@ -3,6 +3,8 @@ import { isAndroid, isMobile } from "../build-platform.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
+// Store offsets in the same local CSS pixels as scrollTop. The scale of
+// the bounding rectangles can change between capture and restoration.
 type Anchor = { id: string; offset: number; published: boolean };
 
 // A browser scroll event does not distinguish an app-requested jump from a
@@ -11,7 +13,7 @@ type Anchor = { id: string; offset: number; published: boolean };
 // movement, even when a layout pass samples it before the scroll event.
 const scrollOffsets = new WeakMap<
   HTMLElement,
-  { top: number; readerTop: number; movement: number }
+  { top: number; zoom: number; readerTop: number; movement: number }
 >();
 
 // Sample without consuming the reader's direction. A tap or editor correction
@@ -19,7 +21,15 @@ const scrollOffsets = new WeakMap<
 function scrollRecord(pane: HTMLElement) {
   const top = pane.scrollTop;
   const previous = scrollOffsets.get(pane);
-  if (previous?.top === top) return previous;
+  const zoom = pane.currentCSSZoom ?? 1;
+  if (
+    previous &&
+    (previous.top === top || isTimelineZoomSnap(pane, previous, top, zoom))
+  ) {
+    previous.top = top;
+    previous.zoom = zoom;
+    return previous;
+  }
   let movement = 0;
   if (previous) {
     // A shorter scroll range can clamp the offset without reader input.
@@ -27,6 +37,7 @@ function scrollRecord(pane: HTMLElement) {
     const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
     if (clamp(top) === clamp(previous.top)) {
       previous.top = top;
+      previous.zoom = zoom;
       return previous;
     }
     // During a drag, an intervening app write can be on the other side
@@ -34,7 +45,7 @@ function scrollRecord(pane: HTMLElement) {
     const from = previous.movement ? previous.readerTop : previous.top;
     movement = clamp(top) - clamp(from) || previous.movement;
   }
-  const record = { top, readerTop: top, movement };
+  const record = { top, zoom, readerTop: top, movement };
   scrollOffsets.set(pane, record);
   return record;
 }
@@ -72,6 +83,13 @@ const observedScroll = new WeakMap<
   ReturnType<typeof recordTimelineScroll>
 >();
 
+// Reader input can arrive at the new scale before resize or scroll.
+const inputZoom = new WeakMap<HTMLElement, number>();
+
+export function beginTimelineInput(pane: HTMLElement) {
+  inputZoom.set(pane, pane.currentCSSZoom ?? 1);
+}
+
 export function recordTimelineScroll(
   pane: HTMLElement,
   withinFollowDistance = isWithinFollowDistance(pane),
@@ -81,12 +99,16 @@ export function recordTimelineScroll(
   const sample = {
     top,
     maxTop,
+    zoom: pane.currentCSSZoom ?? 1,
     withinFollowDistance,
     extent:
       top >= maxTop - scrollRangeRounding(pane)
         ? timelineExtent(pane)
         : undefined,
   };
+  const offset = scrollOffsets.get(pane);
+  if (offset?.top === top) offset.zoom = sample.zoom;
+  inputZoom.delete(pane);
   observedScroll.set(pane, sample);
   return sample;
 }
@@ -115,12 +137,38 @@ export function isTimelineRangeClamp(
   return shrank && clampedTimelineOffset(pane, previous.top) === top;
 }
 
+// A CSS zoom change can round the same scroll offset to a different
+// pixel. At a fixed scale even the smallest change belongs to the reader.
+export function isTimelineZoomSnap(
+  pane: HTMLElement,
+  previous: { top: number; zoom: number },
+  top = pane.scrollTop,
+  zoom = pane.currentCSSZoom ?? 1,
+) {
+  return (
+    previous.zoom !== zoom &&
+    inputZoom.get(pane) !== zoom &&
+    Math.abs(previous.top - top) <= 1
+  );
+}
+
+export function isTimelineLayoutScroll(
+  pane: HTMLElement,
+  previous?: ReturnType<typeof recordTimelineScroll>,
+) {
+  return (
+    !!previous &&
+    previous.top !== pane.scrollTop &&
+    (isTimelineZoomSnap(pane, previous) || isTimelineRangeClamp(pane, previous))
+  );
+}
+
 export function isTimelineScrollPosition(
   pane: HTMLElement,
   previous: ReturnType<typeof recordTimelineScroll>,
 ) {
   return (
-    pane.scrollTop === previous.top || isTimelineRangeClamp(pane, previous)
+    pane.scrollTop === previous.top || isTimelineLayoutScroll(pane, previous)
   );
 }
 
@@ -398,6 +446,7 @@ export function measureTimeline(
   if (followEnd && atBottom) return place;
   const bounds = pane.getBoundingClientRect();
   if (bounds.bottom <= bounds.top) return place;
+  const zoom = pane.currentCSSZoom ?? 1;
   const rows = row
     ? [row]
     : pane.querySelectorAll<HTMLElement>("[data-post-id]");
@@ -406,7 +455,7 @@ export function measureTimeline(
     if (id)
       anchors.push({
         id,
-        offset: top - bounds.top,
+        offset: (top - bounds.top) / zoom,
         published: !row.hasAttribute("data-outgoing"),
       });
   }
@@ -446,13 +495,14 @@ export function restoreTimelineAnchor(
   const remainder = correction?.top === place.top ? correction.remainder : 0;
   const box = row.getBoundingClientRect();
   const viewport = pane.getBoundingClientRect();
-  const offset = box.top - viewport.top;
+  const zoom = pane.currentCSSZoom ?? 1;
+  const offset = (box.top - viewport.top) / zoom;
   // A keyboard or taller card can put the old offset outside the new pane.
   // Keep the entire target (or the same slice of an oversized post) visible.
-  const room = viewport.height - box.height;
+  const room = (viewport.height - box.height) / zoom;
   let wanted = place.offset;
   if (place.keepVisible) {
-    const inset = dateInset(row, viewport.height);
+    const inset = dateInset(row, viewport.height) / zoom;
     wanted =
       room < 0 && place.offset < 0
         ? Math.max(room, place.offset)
@@ -460,14 +510,19 @@ export function restoreTimelineAnchor(
   }
   const current = pane.scrollTop;
   if (offset === wanted) return { top: current, remainder };
-  // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
-  const desired =
-    current + (offset - wanted) / (pane.currentCSSZoom ?? 1) + remainder;
-  const target = Math.min(
-    Math.max(0, desired),
-    pane.scrollHeight - pane.clientHeight,
-  );
+  const desired = current + (offset - wanted) + remainder;
+  const maximum = pane.scrollHeight - pane.clientHeight;
+  const target = Math.min(Math.max(0, desired), maximum);
   if (target !== current) setTimelineScrollTop(pane, target);
+  // WebKit can truncate a fractional write. Prefer the nearer integer only
+  // when the engine dropped the fraction and we cannot snap to the live end.
+  const applied = pane.scrollTop;
+  if (
+    target - applied > 0.5 &&
+    applied === Math.floor(target) &&
+    applied + 1 < maximum - scrollRangeRounding(pane)
+  )
+    setTimelineScrollTop(pane, applied + 1);
   const top = pane.scrollTop;
   return {
     top,

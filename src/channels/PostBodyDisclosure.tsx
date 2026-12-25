@@ -329,6 +329,8 @@ export function PostBodyDisclosure({
     viewport,
     content: body,
     clipped: clippedControl,
+    height: clippingHeight,
+    actionVisible: measured.overflow,
   });
 
   return (

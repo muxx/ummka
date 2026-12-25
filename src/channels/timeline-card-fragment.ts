@@ -19,6 +19,7 @@ export function captureCardFragment(
   );
   if (!firstCard && !preview) return;
   const bounds = pane.getBoundingClientRect();
+  const zoom = pane.currentCSSZoom ?? 1;
   const top = bounds.top + entranceY,
     bottom = bounds.bottom + entranceY;
   const parts: ReadingFragment["parts"] = [];
@@ -31,7 +32,7 @@ export function captureCardFragment(
       bounds.top < bottom &&
       getComputedStyle(node).visibility === "visible"
     )
-      parts.push({ node, offset: bounds.top - top });
+      parts.push({ node, offset: (bounds.top - top) / zoom });
   };
   // A deferred preview can change height above the reading line while the
   // next paragraph in this same post stays on screen.
@@ -91,10 +92,11 @@ export function captureCardFragment(
 
 export function visibleCardPart(pane: HTMLElement, fragment?: ReadingFragment) {
   if (!fragment || !pane.contains(fragment.row)) return;
+  const zoom = pane.currentCSSZoom ?? 1;
   return fragment.parts.find(
     ({ node, offset }) =>
       fragment.row.contains(node) &&
-      node.getBoundingClientRect().height > Math.max(0, -offset) &&
+      node.getBoundingClientRect().height / zoom > Math.max(0, -offset) &&
       getComputedStyle(node).visibility === "visible",
   );
 }

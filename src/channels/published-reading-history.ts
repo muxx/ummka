@@ -364,7 +364,9 @@ export function capturePublishedReadingOrigin(
     link: {
       href,
       occurrence,
-      offsetInPost: link.top - row.getBoundingClientRect().top,
+      offsetInPost:
+        (link.top - row.getBoundingClientRect().top) /
+        (pane.currentCSSZoom ?? 1),
       ...(card && { card }),
       ...(isReadingLinkExpanded(anchor) && { expanded: true }),
     },

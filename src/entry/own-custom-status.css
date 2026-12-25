@@ -113,6 +113,87 @@
   overflow-wrap: anywhere;
   font-weight: 500;
 }
+.own-status-date {
+  display: flex;
+  align-items: flex-start;
+  /* Keep a 10px gap inside the expiry group, including child margins. */
+  margin: calc(4px - var(--form-gap)) -6px -6px;
+}
+.own-status-fields > .own-status-date:not(:last-child) {
+  margin-bottom: 4px;
+}
+.own-status-calendar,
+.own-status-time {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 6px;
+}
+.own-status-calendar small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 4px;
+}
+.own-status-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.own-status-time > .window-select {
+  flex: 1 1 0;
+}
+.own-status-time > .window-select + .window-select {
+  margin-inline-start: 12px;
+}
+.own-status-time > .window-form-error {
+  flex-basis: 100%;
+  color: var(--error);
+  background: none;
+  padding: 0;
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+.own-status-day > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.own-status-day label {
+  line-height: 1.25;
+}
+.own-status-date-error {
+  color: var(--error);
+  margin-inline-start: 8px;
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+@media (max-width: 520px) {
+  .own-status-date {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .own-status-date > div {
+    flex: none;
+  }
+}
+
+@media (max-height: 300px) {
+  /* Keep the time controls and warning together when actions wrap. */
+  .window-form.own-status-editor header {
+    padding-block: 6px;
+  }
+  .window-form.own-status-editor footer.own-profile-footer {
+    padding-block: 4px;
+  }
+  .own-status-editor .own-profile-footer .own-profile-actions {
+    padding-top: 0;
+  }
+  .own-status-editor .own-profile-actions .form-action {
+    padding-inline: 5px;
+    min-width: 44px;
+  }
+}
 .own-status-choice small,
 .own-status-fields > small {
   color: var(--muted);
@@ -196,9 +277,14 @@
   display: none;
 }
 
-/* Keep the header and actions still while either list is pending. */
+/* Reserve the whole form so a wrapped Clear action or an offline notice
+   takes space from the scroll area without moving Cancel and Save. */
+.own-status-editor:not([data-presentation])
+  .modal-form:has(> .own-status-fields[data-reserve-choices]) {
+  height: 560px;
+}
 .own-status-fields[data-reserve-choices] {
-  height: 490px;
+  flex: 1;
 }
 
 .own-status-editor [data-writing] .own-status-input,

@@ -7,8 +7,10 @@ import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 import {
   isReadingVisible,
   isTimelineAtEnd,
+  isTimelineLayoutScroll,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
+  isTimelineZoomSnap,
   measureTimeline,
   observeTimelineOffset,
   positionTimelineTarget,
@@ -47,8 +49,8 @@ export class ChannelReadingPosition {
     this.saved = { ...reading, ...recordTimelineScroll(pane) };
   }
 
-  isRangeClamp(pane: HTMLElement) {
-    return isTimelineRangeClamp(pane, this.saved);
+  isLayoutScroll(pane: HTMLElement) {
+    return isTimelineLayoutScroll(pane, this.saved);
   }
 
   private updateRange(pane: HTMLElement) {
@@ -63,7 +65,7 @@ export class ChannelReadingPosition {
   readScroll(pane: HTMLElement) {
     const top = pane.scrollTop;
     const movement = observeTimelineOffset(pane);
-    if (this.isRangeClamp(pane)) {
+    if (this.isLayoutScroll(pane)) {
       this.updateRange(pane);
       return;
     }
@@ -158,6 +160,7 @@ export class ChannelReadingPosition {
     if (!scrolled) {
       if (
         previous?.top === pane.scrollTop ||
+        (previous && isTimelineZoomSnap(pane, previous)) ||
         this.lastCorrection?.top === pane.scrollTop
       )
         return previous?.manual;

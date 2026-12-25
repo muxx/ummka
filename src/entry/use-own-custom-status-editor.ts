@@ -306,8 +306,8 @@ export function useOwnCustomStatusEditor(
     current,
     recent: Array.isArray(recent) ? recent : [],
     recentFailed: recent === null,
-    choicesPending,
-    waiting: !opened && reading,
+    choicesPending: choicesPending || (!opened && reading),
+    waiting: !opened,
     reading,
     issue:
       workspace.policy.server.value?.customUserStatusesEnabled !== true

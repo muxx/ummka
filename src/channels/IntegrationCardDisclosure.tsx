@@ -379,10 +379,14 @@ export function IntegrationCardDisclosure({
     }
   }, [height, footerOverflows]);
 
+  const actionVisible = height !== undefined || footerOverflows;
+
   const transition = useDisclosureTransition(expanded, setExpanded, {
     viewport,
     content: body,
     clipped,
+    height: folded ? height : null,
+    actionVisible,
   });
 
   const text = copy[locale];
@@ -416,7 +420,7 @@ export function IntegrationCardDisclosure({
           {content}
         </>
       )}
-      {(height !== undefined || footerOverflows) && (
+      {actionVisible && (
         <button
           className="published-card-action reading-disclosure-action"
           type="button"
