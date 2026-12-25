@@ -59,6 +59,28 @@
   min-height: 37px;
   padding: 9px 10px;
 }
+.window-form-fields {
+  --form-control-height: calc(1.125rem + 18px);
+}
+/* Form controls use one border-box height. A select outside a form keeps
+   the compact size of its settings or search row. */
+.window-form-fields input:not([type="checkbox"]):not([type="radio"]),
+.window-form-fields .window-select > .window-select__trigger {
+  font-size: 0.9rem;
+  font-weight: 400;
+  line-height: 1.25;
+  padding: 0 10px;
+  min-height: var(--form-control-min, 37px);
+  height: var(--form-control-height);
+}
+.window-dialog[data-platform] {
+  --form-control-min: 44px;
+}
+@media (max-width: 740px), (any-pointer: coarse) {
+  :root {
+    --form-control-min: 44px;
+  }
+}
 .window-form-fields textarea,
 .form-field textarea {
   min-height: 86px;
@@ -105,7 +127,11 @@
   cursor: default;
 }
 @media (max-width: 740px) {
-  .window-form-fields input,
+  .window-form-fields {
+    --form-control-height: calc(1.25rem + 18px);
+  }
+  .window-form-fields input:not([type="checkbox"]):not([type="radio"]),
+  .window-form-fields .window-select > .window-select__trigger,
   .window-form-fields textarea,
   .form-field input,
   .form-field textarea {

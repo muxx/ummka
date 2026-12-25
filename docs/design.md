@@ -133,6 +133,10 @@ Muted sidebar conversations have one exception. At rest, use the same color for 
 
 Underline inline links on hover and keyboard focus. A link distinguished by color at rest needs at least 3:1 against adjacent text. Where muted text makes that distinction too weak, keep the underline at rest. Check link readability against hover, selection and message highlight fills as well as the reading surface. [Distinguishing inline links](https://www.w3.org/WAI/WCAG22/Techniques/general/G183)
 
+### Single-line form controls
+
+Match text, date, select and compound status fields within a form. At a 16 px root size, use 37 px including the border, a 6 px radius, 10 px horizontal padding and 0.9 rem text. Grow the field with the font. At widths up to 740 px use 1 rem text. Provide at least 44 px of height at those widths, on mobile and with touch input. Keep selectors in compact settings and search rows at a minimum of 32 px for a fine pointer and 44 px for touch.
+
 ## Native sign-in forms
 
 - Keep links that carry a sign-in session inside the temporary window. On the completion page, prevent copying and dragging the link to the desktop. Preserve pointer and keyboard activation and allow paste in provider fields. Use an inert test link to check clipboard and drag behavior.

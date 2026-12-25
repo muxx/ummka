@@ -3,14 +3,27 @@
 }
 .own-status-input {
   margin-top: -9px;
-  min-block-size: 44px;
+  min-height: var(--form-control-min, 37px);
+  height: var(--form-control-height);
+  flex-shrink: 0;
   display: flex;
   align-items: stretch;
   min-width: 0;
-  border: 1px solid var(--field-border);
+  position: relative;
   background: var(--canvas);
   border-radius: 6px;
   overflow: hidden;
+}
+.own-status-input::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  border: 1px solid var(--field-border);
+  border-radius: inherit;
+  pointer-events: none;
 }
 :root[data-keyboard-navigation] .own-status-input:focus-within {
   outline: 2px solid var(--keyboard-focus);
@@ -21,6 +34,7 @@
   place-items: center;
   flex: none;
   width: 38px;
+  min-width: var(--form-control-min, 0px);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -95,10 +109,6 @@
 }
 .own-status-editor .own-profile-actions {
   flex-wrap: wrap;
-}
-.own-status-editor[data-platform] .own-status-input > button {
-  min-width: 44px;
-  min-height: 44px;
 }
 .own-status-editor[data-platform] .own-status-input > button:first-child {
   width: 46px;

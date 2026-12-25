@@ -107,7 +107,4 @@
   .own-profile-names-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .own-profile-fields .own-profile-field input {
-    min-height: 44px;
-  }
 }

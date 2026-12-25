@@ -97,12 +97,7 @@
   resize: none;
 }
 .team-profile-dialog[data-presentation="screen"]
-  :is(
-    .window-form-close,
-    footer button,
-    input:not([type="checkbox"]),
-    .team-icon-editor__controls > button
-  ) {
+  :is(.window-form-close, footer button, .team-icon-editor__controls > button) {
   min-inline-size: 44px;
   min-block-size: 44px;
 }
