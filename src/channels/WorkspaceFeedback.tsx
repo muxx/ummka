@@ -124,6 +124,71 @@ function useExpiry(
   }, [message, expire]);
 }
 
+type PreferenceResult = {
+  key: string;
+  title: string;
+  expires?: number;
+};
+
+export function useSettingsResults(
+  dialog: RefObject<HTMLDialogElement | null>,
+  language: EntryLanguage,
+) {
+  const [results, setResults] = useState<PreferenceResult[]>([]);
+  const saved = useCallback((key: string, title: string) => {
+    setResults((previous) => [
+      ...previous.filter((item) => item.key !== key),
+      { key, title },
+    ]);
+  }, []);
+  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
+  useEffect(() => {
+    if (!dialog.current || activeDialog !== dialog.current) return;
+    if (results.some((item) => !item.expires)) {
+      const expires = Date.now() + workspaceFeedbackDuration;
+      setResults((items) =>
+        items.map((item) => (item.expires ? item : { ...item, expires })),
+      );
+    }
+  }, [activeDialog, dialog, results]);
+  const firstExpiry = results[0]?.expires;
+  useEffect(() => {
+    if (firstExpiry === undefined) return;
+    const timer = window.setTimeout(
+      () =>
+        setResults((current) =>
+          current.filter((item) => !item.expires || item.expires > firstExpiry),
+        ),
+      Math.max(0, firstExpiry - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [firstExpiry]);
+  return {
+    saved,
+    activeDialog,
+    announcements: (
+      <div
+        className="workspace-announcement"
+        role="status"
+        aria-live="polite"
+        aria-atomic="false"
+        aria-relevant="additions"
+      >
+        {results.map(
+          (item) =>
+            item.expires && (
+              <span key={item.key + item.expires}>
+                {language === "ru"
+                  ? `Сохранена настройка «${item.title}».`
+                  : `Saved “${item.title}”.`}
+              </span>
+            ),
+        )}
+      </div>
+    ),
+  };
+}
+
 export function reportSettingsError(
   report: ReportWorkspaceFeedback,
   language: EntryLanguage,

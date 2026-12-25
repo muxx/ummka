@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { isMobile } from "../build-platform";
-import { openDialog, watchDialogs } from "../controls/open-dialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { notificationSounds } from "../device/notification-sounds";
 import type { EntryLanguage } from "../entry/language";
@@ -32,7 +31,7 @@ export function AccountNotificationSettings({
   online,
   language,
   onSaveError,
-  onDetachedSave,
+  saved,
   beforeRetry,
   sessionIssue,
 }: {
@@ -45,42 +44,26 @@ export function AccountNotificationSettings({
   online: boolean;
   language: EntryLanguage;
   onSaveError: () => void;
-  onDetachedSave?: (kind: string, title: string) => boolean;
+  saved: (kind: string, title: string) => void;
   beforeRetry?: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
   const preview = useNotificationSoundPreview(connection);
-  const {
-    values,
-    profile,
-    available,
-    failed,
-    checkingWrite,
-    disabled,
-    retry,
-    save,
-    changes,
-  } = useAccountNotificationForm(
-    connection,
-    online,
-    delivery?.push === true,
-    collapsedThreads,
-    sessionIssue,
-    onSaveError,
-    onDetachedSave,
-  );
+  const { values, profile, available, failed, disabled, retry, save, changes } =
+    useAccountNotificationForm(
+      connection,
+      online,
+      delivery?.push === true,
+      collapsedThreads,
+      sessionIssue,
+      onSaveError,
+      saved,
+    );
   const pending = (kind: string) =>
     changes.find(
       (item) => item.change.kind === kind && item.status === "pending",
     );
-  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
-  const confirmation = useRef<HTMLDivElement>(null);
-  const [announced, setAnnounced] = useState<typeof changes>([]);
-  useLayoutEffect(() => {
-    if (confirmation.current?.closest("dialog") === activeDialog)
-      setAnnounced(changes);
-  }, [activeDialog, changes]);
   const mobileHeading = useRef<HTMLHeadingElement>(null);
   const mobileControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -159,6 +142,7 @@ export function AccountNotificationSettings({
       <label
         className="settings-check"
         data-disabled={disabled || undefined}
+        data-busy={Boolean(pending(kind)) || undefined}
         data-slow={pending(kind)?.slow}
       >
         <input
@@ -317,7 +301,7 @@ export function AccountNotificationSettings({
                 retry();
               }}
             >
-              {checkingWrite
+              {failed === "check"
                 ? ru
                   ? "Проверить"
                   : "Check"
@@ -435,20 +419,6 @@ export function AccountNotificationSettings({
               .map(({ id, title }) => (
                 <span key={id}>
                   {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}{" "}
-                </span>
-              ))}
-          </div>
-          <div
-            ref={confirmation}
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-          >
-            {announced
-              .filter((item) => item.status === "saved")
-              .map(({ id, title }) => (
-                <span key={id}>
-                  {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
                 </span>
               ))}
           </div>

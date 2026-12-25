@@ -1494,42 +1494,28 @@ test.each([
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
     if (failure === "applied with lost response") {
-      const shown = vi.fn();
-      const observer = new MutationObserver(() => {
-        if (dialog.queryByRole("alert")) shown();
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        server: { ...settings.server, linkPreviewsEnabled: true },
+        preferences: {
+          ...settings.preferences,
+          display: { ...settings.preferences.display, linkPreviews: !before },
+        },
       });
-      observer.observe(previews.ownerDocument.body, {
-        subtree: true,
-        childList: true,
-      });
-      try {
-        account.readWorkspaceSettings.mockResolvedValue({
-          ...settings,
-          server: { ...settings.server, linkPreviewsEnabled: true },
-          preferences: {
-            ...settings.preferences,
-            display: { ...settings.preferences.display, linkPreviews: !before },
-          },
-        });
-        fireEvent.click(
-          dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
-        );
-        const time = within(
-          await screen.findByRole("listbox", { name: "Time" }),
-        );
-        await act(async () => loseResponse(new TypeError("Connection lost")));
-        await waitFor(() =>
-          expect(previews.hasAttribute("aria-busy")).toBe(false),
-        );
-        expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
-        fireEvent.click(time.getByRole("option", { selected: true }));
-        await dialog.findByText("Saved “Link previews”.");
-        expect(shown).not.toHaveBeenCalled();
-        expect(previews.checked).toBe(!before);
-        expect(write).toHaveBeenCalledOnce();
-      } finally {
-        observer.disconnect();
-      }
+      fireEvent.click(
+        dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
+      );
+      const time = within(await screen.findByRole("listbox", { name: "Time" }));
+      await act(async () => loseResponse(new TypeError("Connection lost")));
+      await waitFor(() =>
+        expect(previews.hasAttribute("aria-busy")).toBe(false),
+      );
+      expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
+      fireEvent.click(time.getByRole("option", { selected: true }));
+      await dialog.findByText("Saved “Link previews”.");
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(previews.checked).toBe(!before);
+      expect(write).toHaveBeenCalledOnce();
       return;
     }
     if (failure === "mismatch" || failure === "lost write") {
@@ -1808,6 +1794,7 @@ test("the Settings gear reopens a confirmed notification choice while offline", 
   ).toBe("true");
   expect(read).toHaveBeenCalledOnce();
   expect(audio.urls).toEqual(["/sounds/notifications/ripple.mp3"]);
+  expect(reopened.queryByText("Saved “Sound”.")).toBeNull();
 });
 
 test.each(["Notifications", "Sign-in and security"] as const)(

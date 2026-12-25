@@ -114,7 +114,7 @@ export function useAccountNotificationForm(
   collapsedThreads: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   onSaveError: () => void,
-  onDetachedSave?: (kind: string, title: string) => boolean,
+  saved: (kind: string, title: string) => void,
 ) {
   const policy = useRef({ online, pushEnabled, collapsedThreads });
   useLayoutEffect(() => {
@@ -290,11 +290,14 @@ export function useAccountNotificationForm(
     )
       issued.delete(connection);
   }, [connection, profile, changes]);
-  useEffect(() => {
-    if (!profile || !changes.some((item) => item.status === "refused")) return;
-    onSaveError();
-    setChanges((items) => items.filter((item) => item.status !== "refused"));
-  }, [profile, changes, onSaveError]);
+  useLayoutEffect(() => {
+    if (!profile || !changes.some((item) => item.status !== "pending")) return;
+    for (const item of changes) {
+      if (item.status === "saved") saved(item.change.kind, item.title);
+      else if (item.status === "refused") onSaveError();
+    }
+    setChanges((items) => items.filter((item) => item.status === "pending"));
+  }, [profile, changes, onSaveError, saved]);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -413,12 +416,10 @@ export function useAccountNotificationForm(
           }
         }
       } finally {
-        if (
-          signal.aborted &&
-          operation.result === "saved" &&
-          onDetachedSave?.(change.kind, title)
-        )
+        if (signal.aborted && operation.result === "saved") {
+          saved(change.kind, title);
           operation.result = undefined;
+        }
       }
     };
     const previous = writes.get(connection);
@@ -437,8 +438,9 @@ export function useAccountNotificationForm(
     profile,
     available: (kind: string) =>
       canChange(kind, profile, pushEnabled, collapsedThreads),
-    failed,
-    checkingWrite: failed && issued.get(connection)?.result === "unknown",
+    failed:
+      failed &&
+      (issued.get(connection)?.result === "unknown" ? "check" : "retry"),
     disabled,
     retry: () => setAttempt((i) => i + 1),
     save,

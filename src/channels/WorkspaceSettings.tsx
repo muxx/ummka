@@ -16,7 +16,6 @@ import AppearanceEditor, {
 import { AppearanceMark } from "../appearance/AppearanceMark";
 import { windowAppearance } from "../appearance/window";
 import { isMobile, usesCommandKey } from "../build-platform";
-import { openDialog, watchDialogs } from "../controls/open-dialog";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { DesktopStatusSettings } from "../desktop/DesktopStatus";
@@ -57,15 +56,9 @@ import {
   type ReportWorkspaceFeedback,
   reportSettingsError,
   SettingsSaveError,
-  workspaceFeedbackDuration,
+  useSettingsResults,
 } from "./WorkspaceFeedback";
 import "./workspace-settings.css";
-
-type PreferenceResult = {
-  key: string;
-  title: string;
-  expires?: number;
-};
 
 const sectionIcons = {
   notifications: "bell",
@@ -153,19 +146,14 @@ export default function WorkspaceSettings({
   const [confirmedSecurity] = useState(
     () => new WeakMap<object, OwnAccountSecurity>(),
   );
-  const [results, setResults] = useState<PreferenceResult[]>([]);
-  const failed = () => reportSettingsError(report, language);
-  const saved = useCallback((key: string, title: string) => {
-    setResults((previous) => [
-      ...previous.filter((item) => item.key !== key),
-      { key, title },
-    ]);
-  }, []);
   const dialog = useRef<HTMLDialogElement>(null);
+  const { saved, announcements, activeDialog } = useSettingsResults(
+    dialog,
+    language,
+  );
   const { result: localeResult, takeResult } =
     useContext(AccountDisplayLanguage) ?? {};
 
-  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
   useEffect(() => {
     if (!dialog.current || activeDialog !== dialog.current) return;
     if (localeResult?.confirmed && takeResult?.()?.confirmed)
@@ -173,25 +161,8 @@ export default function WorkspaceSettings({
         "accountLocale",
         accountPreferenceNames[localeResult.locale].accountLocale,
       );
-    if (results.some((item) => !item.expires)) {
-      const expires = Date.now() + workspaceFeedbackDuration;
-      setResults((items) =>
-        items.map((item) => (item.expires ? item : { ...item, expires })),
-      );
-    }
-  }, [activeDialog, localeResult, takeResult, saved, results]);
-  const firstExpiry = results[0]?.expires;
-  useEffect(() => {
-    if (firstExpiry === undefined) return;
-    const timer = window.setTimeout(
-      () =>
-        setResults((current) =>
-          current.filter((item) => !item.expires || item.expires > firstExpiry),
-        ),
-      Math.max(0, firstExpiry - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [firstExpiry]);
+  }, [activeDialog, localeResult, takeResult, saved]);
+  const failed = () => reportSettingsError(report, language);
   const text = labels[language],
     id = useId();
   const panel = useRef<HTMLElement>(null);
@@ -438,11 +409,7 @@ export default function WorkspaceSettings({
             {active === "notifications" && (
               <AccountNotificationSettings
                 onSaveError={failed}
-                onDetachedSave={(kind, title) => {
-                  if (!dialog.current) return false;
-                  saved(kind, title);
-                  return true;
-                }}
+                saved={saved}
                 beforeRetry={focusSection}
                 delivery={server?.notificationDelivery}
                 collapsedThreads={preferences?.collapsedThreads === true}
@@ -582,24 +549,7 @@ export default function WorkspaceSettings({
         )}
       </div>
       <SettingsSaveError account={workspace.connection} dialog={dialog} />
-      <div
-        className="workspace-announcement"
-        role="status"
-        aria-live="polite"
-        aria-atomic="false"
-        aria-relevant="additions"
-      >
-        {results.map(
-          (item) =>
-            item.expires && (
-              <span key={item.key + item.expires}>
-                {ru
-                  ? `Сохранена настройка «${item.title}».`
-                  : `Saved “${item.title}”.`}
-              </span>
-            ),
-        )}
-      </div>
+      {announcements}
     </WindowDialog>
   );
 }

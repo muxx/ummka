@@ -19,24 +19,29 @@ import { ChannelNotificationForm } from "./channel-notification-form";
 import {
   reportSettingsError,
   SettingsSaveError,
+  useSettingsResults,
   useWorkspaceFeedback,
 } from "./WorkspaceFeedback";
 
 import "./workspace-dom.test-utils";
 
+type PanelProps = ComponentProps<typeof NotificationPanel>;
 function AccountNotificationSettings(
-  props: Omit<ComponentProps<typeof NotificationPanel>, "onSaveError">,
+  props: Omit<PanelProps, "onSaveError" | "saved">,
 ) {
   const account: object = props.connection;
   const dialog = useRef<HTMLDialogElement>(null);
   const { report } = useWorkspaceFeedback(account, "team");
+  const { saved, announcements } = useSettingsResults(dialog, props.language);
   return (
     <dialog open ref={dialog}>
       <NotificationPanel
         {...props}
+        saved={saved}
         onSaveError={() => reportSettingsError(report, props.language)}
       />
       <SettingsSaveError account={account} dialog={dialog} />
+      {announcements}
     </dialog>
   );
 }
@@ -432,62 +437,18 @@ test("missing notification fields have the official defaults and remain editable
     ).level.value,
   ).toBe("mention");
 });
-test.each([
-  ["Ripple", { desktopNotificationSound: "Ripple" }],
-  ["No sound", { desktopSound: "false", desktopNotificationSound: "Crackle" }],
-] as const)(
-  "a timeout confirmed as %s stays silent",
-  async (choice, profile) => {
-    const connection = {
-      readOwnNotificationSettings: vi
-        .fn()
-        .mockResolvedValueOnce({ desktopNotificationSound: "Bing" })
-        .mockResolvedValueOnce(profile),
-      updateOwnNotification: vi
-        .fn()
-        .mockRejectedValue(
-          new ResponseError(new Response(null, { status: 408 })),
-        ),
-    };
-    render(
-      <AccountNotificationSettings
-        connection={connection}
-        collapsedThreads
-        language="en"
-        online
-        sessionIssue={vi.fn()}
-      />,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
-    fireEvent.click(screen.getByRole("option", { name: choice }));
-    const saved = await screen.findByText("Saved “Sound”.");
-    expect(saved.closest(".workspace-announcement")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: `Sound ${choice}` }),
-    ).toBeTruthy();
-    expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
-    expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
-  },
-);
+const bing = { desktopNotificationSound: "Bing", channel: "true" };
+const refusal = (status: number) =>
+  new ResponseError(new Response(null, { status }));
 
-test("one alert lasts 2.6 seconds from the latest refusal despite a parallel success", async () => {
+async function openSound(
+  updateOwnNotification: PanelProps["connection"]["updateOwnNotification"],
+  next: object = bing,
+) {
+  const read = vi.fn().mockResolvedValueOnce(bing).mockResolvedValue(next);
   const connection = {
-    readOwnNotificationSettings: vi
-      .fn()
-      .mockResolvedValue({ desktopNotificationSound: "Bing", channel: "true" }),
-    updateOwnNotification: vi
-      .fn()
-      .mockRejectedValueOnce(
-        new ResponseError(new Response(null, { status: 403 })),
-      )
-      .mockRejectedValueOnce(
-        new ResponseError(new Response(null, { status: 403 })),
-      )
-      .mockResolvedValueOnce({
-        desktopNotificationSound: "Bing",
-        channel: "false",
-      }),
+    readOwnNotificationSettings: read,
+    updateOwnNotification,
   };
   render(
     <AccountNotificationSettings
@@ -498,7 +459,37 @@ test("one alert lasts 2.6 seconds from the latest refusal despite a parallel suc
       sessionIssue={vi.fn()}
     />,
   );
-  const sound = await screen.findByRole("button", { name: "Sound Bing" });
+  return {
+    read,
+    sound: await screen.findByRole("button", { name: "Sound Bing" }),
+  };
+}
+
+test.each([
+  ["Ripple", { desktopNotificationSound: "Ripple" }],
+  ["No sound", { desktopSound: "false", desktopNotificationSound: "Crackle" }],
+] as const)(
+  "a timeout confirmed as %s stays silent",
+  async (choice, profile) => {
+    const write = vi.fn().mockRejectedValue(refusal(408));
+    const { sound, read } = await openSound(write, profile);
+    fireEvent.click(sound);
+    fireEvent.click(screen.getByRole("option", { name: choice }));
+    await screen.findByText("Saved “Sound”.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: `Sound ${choice}` })).toBe(sound);
+    expect(write).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("one alert lasts 2.6 seconds from the latest refusal despite a parallel success", async () => {
+  const write = vi
+    .fn()
+    .mockRejectedValueOnce(refusal(403))
+    .mockRejectedValueOnce(refusal(403))
+    .mockResolvedValue({ ...bing, channel: "false" });
+  const { sound } = await openSound(write);
   vi.useFakeTimers();
   try {
     async function select() {
@@ -598,7 +589,7 @@ test("another sound choice announces its own confirmation after the old result",
   );
 });
 
-test("the last sound result stays in place until the next notification write settles", async () => {
+test("a picker defers both notification confirmations", async () => {
   const values = { desktopNotificationSound: "Ripple", channel: "true" };
   let finish!: () => void;
   const connection = {
@@ -626,18 +617,15 @@ test("the last sound result stays in place until the next notification write set
   );
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-  const result = await screen.findByText("Saved “Sound”.");
   fireEvent.click(
     screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
   );
-  expect(screen.getByText("Saved “Sound”.")).toBe(result);
-  const progress = screen
-    .getByText("Saving “@channel, @here, @all”…")
-    .closest('[aria-live="polite"]');
-  expect(progress).toBeTruthy();
-  expect(progress?.contains(result)).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Sound Ripple" }));
+  await waitFor(() => expect(finish).toBeDefined());
   await act(async () => finish());
-  expect(screen.queryByText("Saved “Sound”.")).toBeNull();
+  expect(screen.queryByText(/^Saved/)).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await screen.findByText("Saved “Sound”.");
   expect(screen.getByText("Saved “@channel, @here, @all”.")).toBeTruthy();
 });
 
@@ -1334,7 +1322,7 @@ test("returning to notifications restores the same pending choice and deadline",
     expect(pending().hasAttribute("aria-busy")).toBe(false);
     expect(pending().closest("[data-slow=true]")).toBeNull();
     expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
-    expect(screen.getByText("Saved “Sound”.")).toBeTruthy();
+    expect(screen.queryByText("Saved “Sound”.")).toBeNull();
   } finally {
     vi.useRealTimers();
   }
