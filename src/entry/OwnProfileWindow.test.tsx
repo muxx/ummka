@@ -1193,10 +1193,14 @@ test.each(["Save", "Clear status"])(
     expect(document.activeElement).toBe(actionButton);
     expect(actionButton.getAttribute("aria-busy")).toBe("true");
     expect(button("Clear status")).toBe(clear);
+    const inactive = button(action === "Save" ? "Clear status" : "Save");
+    expect(fireEvent.pointerDown(inactive)).toBe(false);
+    fireEvent.click(inactive);
+    expect(document.activeElement).toBe(actionButton);
     expect(button("Save").getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector(".form-progress")?.textContent).toBe(
-      action === "Save" ? "Saving…" : "Clearing…",
-    );
+    expect(
+      document.querySelector(".own-profile-footer .form-progress")?.textContent,
+    ).toBe(action === "Save" ? "Saving…" : "Clearing…");
     click("Clear status");
     const form = actionButton.closest("form");
     if (!form) throw Error("Status form missing");
@@ -1241,6 +1245,9 @@ test("expiry while clearing preserves the busy button and its focus", async () =
     act(() => vi.advanceTimersByTime(6000));
     expect(screen.getByText(/Your status expired/)).toBeTruthy();
     expect(button("Clear status")).toBe(clear);
+    expect(
+      screen.getByText("Your status expired.").closest(".own-status-fields"),
+    ).toBeTruthy();
     expect(clear.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(clear);
   } finally {
@@ -1388,7 +1395,7 @@ test("the mounted status region announces only a slow read", async () => {
     f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
     click("Account");
     click("Set a custom status");
-    const region = document.querySelector(".own-status-wait");
+    const region = document.querySelector(".own-status-fields .form-progress");
     await act(async () => vi.advanceTimersByTimeAsync(999));
     expect(region?.textContent).toBe("");
     await act(async () => vi.advanceTimersByTimeAsync(1));
@@ -1398,6 +1405,50 @@ test("the mounted status region announces only a slow read", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("retrying history after two failures leaves the failed profile untouched", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Retry · Recent/ }),
+  );
+  await act(async () => {});
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledOnce();
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+  expect(button("Retry").closest(".own-status-fields")).toBeTruthy();
+  click("Retry");
+  await act(async () => {});
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(2);
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(textBox("Status"));
+});
+
+test("reconnection restores typing when the focused offline suggestion goes away", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn(() => new Promise<never>(() => {}));
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () => new Promise<never>(() => {}),
+  );
+  f.show({ online: false });
+  click("Account");
+  click("Set a custom status");
+  const option = screen.getByRole("button", { name: /In a meeting/ });
+  option.focus();
+  expect(document.activeElement).toBe(option);
+  f.show({ online: true });
+  expect(document.activeElement).toBe(textBox("Status"));
+  fireEvent.change(textBox("Status"), { target: { value: "Typing" } });
+  expect(textBox("Status").value).toBe("Typing");
 });
 
 test("a failed recent list leaves suggestions usable and retries only that read", async () => {

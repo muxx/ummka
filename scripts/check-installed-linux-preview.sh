@@ -194,9 +194,6 @@ wait_hidden() {
 until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
 WAIT
 }
-tray_position() {
-    xdotool getwindowgeometry --shell "$tray_window" | grep -E '^(X|Y)='
-}
 # Under Marco, GTK publishes the last input time on a separate X11 window.
 time_window() {
     xprop -id "$1" _NET_WM_USER_TIME_WINDOW | awk '/window id #/ {print $NF}'
@@ -221,11 +218,16 @@ WAIT
     # X11 timestamps wrap every 2^32 milliseconds.
     test -n "$active"
     test "$(((active - input) & 4294967295))" -lt 2147483648
-    test "$(tray_position)" = "$position"
+    # Marco can focus the remapped window before restoring its frame.
+    timeout 15 sh -es -- "$tray_window" "$position" <<'WAIT'
+until actual=$(xdotool getwindowgeometry --shell "$1" | grep -E '^(X|Y)=') && [ "$actual" = "$2" ]; do
+    sleep .1
+done
+WAIT
 }
 timeout 15 xdotool windowsize --sync "$tray_window" 800 600
 timeout 15 xdotool windowmove --sync "$tray_window" 260 160
-position=$(tray_position)
+position=$(xdotool getwindowgeometry --shell "$tray_window" | grep -E '^(X|Y)=')
 xdotool key alt+F4
 wait_hidden
 activate_from_peer
