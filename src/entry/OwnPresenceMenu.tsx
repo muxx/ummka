@@ -116,7 +116,7 @@ export function OwnPresenceMenu({
   const [plan, setPlan] = useState<Confirmation>();
   const [minutes, setMinutes] = useState(60);
   const [inFlight, setInFlight] = useState<"write" | "read">();
-  const [failed, setFailed] = useState(false);
+  const [failures, setFailures] = useState(0);
   const pending = useRef<AbortController>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -221,7 +221,7 @@ export function OwnPresenceMenu({
   function goBack() {
     if (plan && pending.current) return;
     abortPending();
-    setFailed(false);
+    setFailures(0);
     if (plan) {
       setPlan(undefined);
     } else if (page === "list") back();
@@ -285,7 +285,7 @@ export function OwnPresenceMenu({
         const issue = directoryProblem(error);
         if (issue !== "session" && issue !== "unauthorized") {
           if (plan) confirmationState(refused ? "denied" : "unknown");
-          else setFailed(true);
+          else setFailures((count) => count + 1);
         }
       }
     } finally {
@@ -386,7 +386,7 @@ export function OwnPresenceMenu({
                   lastChoice.current = status;
                   if (status === "dnd") {
                     setMinutes(60);
-                    setFailed(false);
+                    setFailures(0);
                     setPage("duration");
                   } else choose(status === "invisible" ? "offline" : status);
                 }}
@@ -412,7 +412,11 @@ export function OwnPresenceMenu({
         <p className={feedback ? undefined : "form-progress"} role="status">
           {feedback || (busy ? text.pending : "")}
         </p>
-        {!feedback && failed && <p role="alert">{text.failed}</p>}
+        {!feedback && failures > 0 && (
+          <p key={failures} role="alert">
+            {text.failed}
+          </p>
+        )}
       </SidebarActionMenu>
     );
   }

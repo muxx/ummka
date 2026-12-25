@@ -374,6 +374,24 @@ test.each(["applied", "previous", "different"] as const)(
   },
 );
 
+test("a repeated failed profile check announces a fresh result after the pending interval", async () => {
+  const f = fixture();
+  f.write.mockRejectedValue(new TypeError("lost reply"));
+  await open();
+  input("Nickname", "new name");
+  click("Save");
+  await screen.findByRole("button", { name: "Check" });
+  f.read.mockRejectedValue(new TypeError("offline"));
+  click("Check");
+  const first = await screen.findByText(
+    "Couldn’t check the profile. Try again.",
+  );
+  click("Check");
+  expect(screen.getByRole("alert")).toBe(first);
+  await waitFor(() => expect(screen.getByRole("alert")).not.toBe(first));
+  expect(screen.getByRole("alert").textContent).toBe(first.textContent);
+});
+
 test("the previous notice remains until the field refusal read settles", async () => {
   const f = fixture();
   f.write

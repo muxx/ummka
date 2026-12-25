@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import {
@@ -89,7 +89,14 @@ export function OwnProfileEditor({
   const [draft, setDraft] = useState<ProfilePatch>({});
   const [phase, setPhase] = useState<Phase>("edit");
   const [confirm, setConfirm] = useState(false);
-  const [error, setError] = useState("");
+  // Preserve the alert during a retry, but announce even identical failures again.
+  const [error, setError] = useReducer(
+    (previous: { message: string; id: number }, message: string) => ({
+      message,
+      id: previous.id + 1,
+    }),
+    { message: "", id: 0 },
+  );
   const [status, setStatus] = useState("");
   const [conflicts, setConflicts] = useState<
     Partial<Record<ProfileField, Conflict>>
@@ -475,9 +482,9 @@ export function OwnProfileEditor({
             <p className="window-form-status" role="status">
               {notice}
             </p>
-            {error && (
-              <p className="window-form-error" role="alert">
-                {error}
+            {error.message && (
+              <p key={error.id} className="window-form-error" role="alert">
+                {error.message}
               </p>
             )}
             {online && readStatus === "failed" && phase === "edit" && (
