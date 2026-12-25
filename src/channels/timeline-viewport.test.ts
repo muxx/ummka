@@ -28,6 +28,43 @@ function viewport(distance: number, zoom = 1) {
   return pane;
 }
 
+test.each([
+  { start: 200, truncate: true, expected: 221 },
+  { start: 200, truncate: false, expected: 220.9875 },
+  { start: 939, truncate: true, expected: 959 },
+])(
+  "a fractional reflow at $start preserves the closest safe offset (truncate: $truncate)",
+  ({ start, truncate, expected }) => {
+    const zoom = 1.25;
+    const pane = viewport(960 - start, zoom);
+    let top = start;
+    Object.defineProperty(pane, "scrollTop", {
+      get: () => top,
+      set: (value: number) => {
+        top = truncate ? Math.trunc(value) : value;
+      },
+    });
+    const row = document.createElement("article");
+    const shift = 20.9875;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, (start + shift - top) * zoom, 300, 40);
+    const correction = restoreTimelineAnchor(pane, row, { top, offset: 0 });
+    expect(top).toBeCloseTo(expected);
+    expect(correction.remainder).toBeCloseTo(start + shift - expected);
+
+    // Reversing the layout change must cancel the fractional error.
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, (start - top) * zoom, 300, 40);
+    restoreTimelineAnchor(
+      pane,
+      row,
+      { top, offset: correction.remainder * zoom },
+      correction,
+    );
+    expect(top).toBeCloseTo(start);
+  },
+);
+
 test.each([1, 1.25, 4])(
   "shows the start of a tall reply and offsets unread dividers at zoom %s",
   (zoom) => {

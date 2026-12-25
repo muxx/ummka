@@ -463,11 +463,18 @@ export function restoreTimelineAnchor(
   // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
   const desired =
     current + (offset - wanted) / (pane.currentCSSZoom ?? 1) + remainder;
-  const target = Math.min(
-    Math.max(0, desired),
-    pane.scrollHeight - pane.clientHeight,
-  );
+  const maximum = pane.scrollHeight - pane.clientHeight;
+  const target = Math.min(Math.max(0, desired), maximum);
   if (target !== current) setTimelineScrollTop(pane, target);
+  // WebKit can truncate a fractional write. Prefer the nearer integer only
+  // when the engine dropped the fraction and we cannot snap to the live end.
+  const applied = pane.scrollTop;
+  if (
+    target - applied > 0.5 &&
+    applied === Math.floor(target) &&
+    applied + 1 < maximum - scrollRangeRounding(pane)
+  )
+    setTimelineScrollTop(pane, applied + 1);
   const top = pane.scrollTop;
   return {
     top,
