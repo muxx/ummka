@@ -6,15 +6,26 @@ const knownZones = new Set(zones.split(" "));
 const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
 // In free text, an ideographic full stop can end a sentence immediately
 // before a domain. Keep a recognizable www prefix on the address.
-const host =
-  /^((?:www\d{0,3}[。．｡])?[\p{L}\p{M}\p{Nd}-]+(?:\.[\p{L}\p{M}\p{Nd}-]+)+)(?::(\d+))?/iu;
+const label = /[\p{L}\p{M}\p{Nd}-]+/u;
+const wwwPath = String.raw`www\d{0,3}(?:[.。．｡]${label.source})+(?=(?::\d+)?/)`;
+const host = new RegExp(
+  String.raw`^(${wwwPath}|(?:www\d{0,3}[。．｡])?${label.source}(?:\.${label.source})+)(?::(\d+))?`,
+  "iu",
+);
 export const fullWidthPunctuation =
   /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
-const separator =
-  /[\s([{"'«“‘「『【：（［｛、，,。．｡—–…]|&(?:nbsp|quot|apos|laquo|ldquo|lsquo|#34|#39|#160);/gu;
+const space = /\s|&(?:nbsp|#0*160|#[xX]0*[aA]0);/u;
+const separator = new RegExp(
+  String.raw`${space.source}|[([{"'«“‘「『【：（［｛、，,。．｡—–…]|&(?:quot|apos|laquo|ldquo|lsquo|#34|#39);`,
+  "gu",
+);
+export const domainStops = new RegExp(
+  String.raw`${space.source}|[<\\]|!?\[|\x60+|\*+|_+|~~+`,
+  "gu",
+);
 export const afterDomainSeparator = new RegExp(`(?:${separator.source})$`, "u");
 const end = new RegExp(
-  String.raw`^(?:$|[\s/?#<>()[\]{}"'«»“”‘’｡,—–…]|${fullWidthPunctuation.source}|&(?:nbsp|quot|apos|raquo|rdquo|rsquo|#34|#39|#160);|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
+  String.raw`^(?:$|${space.source}|[/?#<>()[\]{}"'«»“”‘’｡,—–…]|${fullWidthPunctuation.source}|&(?:quot|apos|raquo|rdquo|rsquo|#34|#39);|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
   "u",
 );
 

@@ -14,6 +14,7 @@ import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inlin
 import {
   afterDomainSeparator,
   bareDomain,
+  domainStops,
   fullWidthPunctuation,
   nextDomain,
 } from "./bare-domain.ts";
@@ -407,17 +408,31 @@ class PostTokenizer extends Tokenizer {
   }
 
   private domainCandidate(source: string) {
-    // Brackets in a path or a query can be literal. Leave authored links
-    // and images for the inline tokenizer, including reference definitions.
-    for (const stop of source.matchAll(
-      /[\s<]|&(?:nbsp|#0*160|#[xX]0*[aA]0);|!?\[/gu,
-    )) {
-      if (stop[0].endsWith("[")) {
-        const rest = source.slice(stop.index);
-        if (!this.rules.inline.link.test(rest)) {
+    // Keep literal URL characters unless they start an inline Markdown token.
+    for (const stop of source.matchAll(domainStops)) {
+      const rest = source.slice(stop.index);
+      const previous = source[stop.index - 1];
+      switch (rest[0]) {
+        case "!":
+        case "[": {
+          if (this.rules.inline.link.test(rest)) break;
           const ref = this.reflink(rest, this.lexer.tokens.links);
           if (!ref || ref.type === "text") continue;
+          break;
         }
+        case "`":
+          if (!this.rules.inline.code.test(rest)) continue;
+          break;
+        case "*":
+        case "_":
+          if (!this.emStrong(rest, source, previous)) continue;
+          break;
+        case "~":
+          if (!this.del(rest, source, previous)) continue;
+          break;
+        case "\\":
+          if (!this.rules.inline.escape.test(rest)) continue;
+          break;
       }
       return source.slice(0, stop.index);
     }

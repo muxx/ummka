@@ -614,6 +614,9 @@ test.each([
   ["www。example.org/path", "https://www.example.org/path"],
   ["www．example.org/path", "https://www.example.org/path"],
   ["www2｡example.org/path", "https://www2.example.org/path"],
+  ["www．sub．example.org/path", "https://www.sub.example.org/path"],
+  ["www3。sub.пример。рф/path", "https://www3.sub.xn--e1afmkfd.xn--p1ai/path"],
+  ["example.org/path_a_b", "https://example.org/path_a_b"],
   [
     "example.org:8443/a(b)?x=1&y=2#top",
     "https://example.org:8443/a(b)?x=1&y=2#top",
@@ -705,13 +708,53 @@ test.each([
   ]);
 });
 
-test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;"])(
-  "ends a web address before a nonbreaking space %s",
+test.each([
+  ["example.org?q=", "**bold**", { kind: "strong", children: [text("bold")] }],
+  ["example.org?q=", "_word_", { kind: "emphasis", children: [text("word")] }],
+  ["example.org/path", "~~old~~", { kind: "strike", children: [text("old")] }],
+  ["example.technology/path", "`code`", { kind: "code", text: "code" }],
+] as const)("keeps %s separate from %s", (address, markup, formatted) => {
+  expect(doc(address + markup)).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL("https://" + address).href },
+        children: [text(address)],
+      },
+      formatted,
+    ),
+  ]);
+});
+
+test("leaves an escaped bracket after a URL for Markdown", () => {
+  expect(
+    doc("example.technology/path\\[runbook](https://example.net)"),
+  ).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.technology/path" },
+        children: [text("example.technology/path")],
+      },
+      text("[runbook]("),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.net/" },
+        children: [text("https://example.net")],
+      },
+      text(")"),
+    ),
+  ]);
+});
+
+test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;", "&#0160;"])(
+  "recognizes nonbreaking spaces on both sides of a web address %s",
   (space) => {
-    for (const suffix of ["/path", "?q=1", "#top"]) {
+    for (const suffix of ["", "/path", "?q=1", "#top"]) {
       const address = "example.technology" + suffix;
-      expect(doc(address + space + "now.")).toEqual([
+      expect(doc("See" + space + address + space + "now.")).toEqual([
         paragraph(
+          text("See\u00a0"),
           {
             kind: "linkLabel",
             target: { kind: "web", href: new URL("https://" + address).href },
