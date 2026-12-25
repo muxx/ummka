@@ -111,7 +111,7 @@ test("revoked access hides cached room names immediately, while retry and empty 
       state={{ value: null, status: "loading" }}
     />,
   );
-  expect(screen.getByRole("status").textContent).toContain("Loading");
+  expect(screen.getByRole("status").textContent).toBe("");
   rerender(
     <JoinedChannelDirectory
       scroll={{ current: null }}

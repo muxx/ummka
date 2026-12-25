@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
 import {
   type DirectoryChannel,
@@ -23,7 +24,9 @@ import {
   DirectoryChannelRow,
   DirectorySearch,
   directoryCopy,
+  useDirectoryProgress,
 } from "./DirectorySurface.tsx";
+import { ListLoading } from "./ListLoading.tsx";
 import {
   availableDirectoryChannels,
   openChannelDirectoryList,
@@ -32,7 +35,6 @@ import { openDirectorySearch } from "./open-directory-search.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { DirectoryProps } from "./TeamChannelDirectory.tsx";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 
 const empty = () => null;
@@ -51,6 +53,7 @@ export function AvailableChannels({
   choose,
   refresh,
   sessionIssue,
+  onProgress,
   selectedTab,
   visible,
   initial,
@@ -74,8 +77,7 @@ export function AvailableChannels({
     filter = useRef<HTMLInputElement>(null),
     edge = useRef<HTMLButtonElement>(null),
     opener = useRef<HTMLButtonElement | null>(null),
-    statusHeading = useRef<HTMLHeadingElement>(null),
-    refreshNotice = useRef<HTMLDivElement>(null);
+    statusHeading = useRef<HTMLHeadingElement>(null);
   const refreshOnReturn = useRef(false);
   const retryRows = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -228,24 +230,41 @@ export function AvailableChannels({
   );
   const failed = status === "network" || status === "storage";
   const refreshing = status === "refreshing";
-  const showRefresh = useDelayedVisibility(refreshing);
+  useDirectoryProgress(
+    onProgress,
+    "available",
+    active,
+    online && membershipKnown && !denied && hasResponse && refreshing,
+  );
+  const firstRead = state.value
+    ? !denied &&
+      online &&
+      !hasResponse &&
+      (status === "loading" || status === "idle")
+    : !["offline", "network", "storage"].includes(state.status);
   const refreshFailed =
     hasResponse && failed && (searching || page?.failed === "refresh");
+  // A manual retry keeps its inline control and reason until the request settles.
+  // Automatic refreshes have no inline notice and only use the header.
+  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (!active || !refreshing) setRetryReason(null);
+  }, [active, refreshing]);
+  const refreshIssue = refreshFailed ? status : refreshing ? retryReason : null;
   const tail = !!page?.hasMore && !searching;
   function retryDirectory() {
     if (!hasResponse || (!refreshFailed && !searching))
       retryRows.current = new Set(rows.map((r) => r.id));
-    if (
-      refreshFailed &&
-      refreshNotice.current?.contains(document.activeElement)
-    )
-      refreshNotice.current.focus({ preventScroll: true });
+    if (refreshFailed) setRetryReason(status);
     void (searching ? model?.search.retry() : model?.list.retry());
   }
   const content = active && (
     <section
       ref={region}
       className="channel-directory panel-column"
+      data-loading={firstRead || undefined}
       aria-label={text.available}
     >
       {state.value && (
@@ -262,7 +281,12 @@ export function AvailableChannels({
         />
       )}
       {createAction}
-      {!state.value ? (
+      {firstRead ? (
+        <ListLoading
+          key={searching ? "search" : "list"}
+          message={searching ? text.search : common.loading}
+        />
+      ) : !state.value ? (
         state.status === "offline" ? (
           <PanelState
             variant="offline"
@@ -270,17 +294,13 @@ export function AvailableChannels({
             title={common.offlineEmpty}
             message={common.noCache}
           />
-        ) : state.status === "network" || state.status === "storage" ? (
+        ) : (
           <PanelState
             variant="error"
             role="alert"
-            message={common[state.status]}
-          />
-        ) : (
-          <PanelState
-            variant="pending"
-            role="status"
-            message={common.loading}
+            message={
+              state.status === "storage" ? common.storage : common.network
+            }
           />
         )
       ) : denied ? (
@@ -301,27 +321,32 @@ export function AvailableChannels({
               message={text.offline}
             />
           )}
-          {hasResponse && (!online || refreshing || refreshFailed) && (
+          {hasResponse && (!online || refreshIssue) && (
             <PanelState
-              variant={online && refreshing ? "refresh" : "stale"}
-              ref={refreshNotice}
-              quiet={online && refreshing && !showRefresh}
+              variant="stale"
               role={online && refreshFailed ? "alert" : "status"}
               message={
                 !online
                   ? text.offlineResponse
-                  : refreshFailed
-                    ? text.refreshFailed(
-                        status === "storage" ? common.storage : common.network,
-                      )
-                    : showRefresh
-                      ? text.refreshing
-                      : ""
+                  : text.refreshFailed(
+                      refreshIssue === "storage"
+                        ? common.storage
+                        : common.network,
+                    )
               }
               action={
                 online &&
-                refreshFailed && (
-                  <PanelRetry onClick={retryDirectory}>
+                refreshIssue && (
+                  <PanelRetry
+                    aria-disabled={refreshing || undefined}
+                    aria-busy={refreshing || undefined}
+                    onKeyDown={(event) =>
+                      guardButtonActivation(event, refreshing)
+                    }
+                    onClick={() => {
+                      if (!refreshing) retryDirectory();
+                    }}
+                  >
                     {common.retry}
                   </PanelRetry>
                 )
@@ -348,15 +373,6 @@ export function AvailableChannels({
               ))}
             </ul>
           )}
-          {online &&
-            !hasResponse &&
-            (status === "loading" || status === "idle") && (
-              <PanelState
-                variant="pending"
-                role="status"
-                message={searching ? text.search : text.loading}
-              />
-            )}
           {online && !hasResponse && failed && (
             <PanelState
               variant="error"
@@ -388,7 +404,7 @@ export function AvailableChannels({
           {rows.length > 0 && !tail && !searching && (
             <p role="status">{text.end}</p>
           )}
-          {((tail && status === "ready") ||
+          {((tail && (status === "ready" || refreshing)) ||
             (online &&
               hasResponse &&
               (status === "loading" || (failed && !refreshFailed)))) && (
@@ -411,7 +427,7 @@ export function AvailableChannels({
                   className="page-edge__action text-action"
                   type="button"
                   ref={edge}
-                  disabled={!online}
+                  disabled={!online || refreshing}
                   onClick={
                     failed ? retryDirectory : () => void model?.list.more()
                   }
@@ -458,7 +474,6 @@ export function AvailableChannels({
         status,
         hasResponse,
         refreshFailed,
-        showRefresh,
         tail,
       ]}
     >

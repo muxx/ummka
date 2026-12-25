@@ -128,7 +128,11 @@ import {
   captureDirectoryVisit,
   type DirectoryVisit,
 } from "./DirectoryPosition.tsx";
-import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
+import {
+  DirectoryHeading,
+  type DirectoryProgress,
+  directoryCopy,
+} from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
@@ -605,6 +609,8 @@ export function ChannelsWorkspace({
     )
       focusDirectory();
   }, [accountOverlay, directoryOpen, focusDirectory]);
+  const [directoryProgress, setDirectoryProgress] =
+    useState<DirectoryProgress | null>(null);
   const directoryTitle = directoryCopy[language].title;
   const teamName = team.displayName || team.name;
   const invalidatedInvitationUrls =
@@ -4920,6 +4926,8 @@ export function ChannelsWorkspace({
                         heading={ref}
                         title={directoryTitle}
                         teamName={teamName}
+                        language={language}
+                        progress={directoryProgress}
                       />
                     )
                   : undefined
@@ -5444,6 +5452,7 @@ export function ChannelsWorkspace({
         }}
         navigationHeader={navigationHeader}
         navigation={nav}
+        directoryOpen={directoryOpen}
         inboxPlaceholder={
           inbox.visible
             ? {
@@ -5770,6 +5779,7 @@ export function ChannelsWorkspace({
             key={`${directoryScope}:${directoryStart?.request ?? ""}`}
             initial={directoryStart?.place}
             ref={directoryReturn}
+            onProgress={setDirectoryProgress}
             visible={directoryOpen}
             account={connection}
             teamId={team.id}

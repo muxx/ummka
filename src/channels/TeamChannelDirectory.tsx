@@ -18,7 +18,11 @@ import {
   directoryFocusFallback,
   directoryRow,
 } from "./DirectoryPosition.tsx";
-import { directoryCopy } from "./DirectorySurface.tsx";
+import {
+  type DirectoryProgress,
+  directoryCopy,
+  useDirectoryProgress,
+} from "./DirectorySurface.tsx";
 import { JoinedChannelDirectory } from "./JoinedChannelDirectory.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
@@ -38,6 +42,7 @@ export type DirectoryProps = {
   online: boolean;
   choose: (id: string) => void;
   refresh: () => void;
+  onProgress: (progress: DirectoryProgress | null) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type DirectoryControl =
@@ -85,6 +90,12 @@ export function TeamChannelDirectory({
     canBrowse &&
     !["forbidden", "unauthorized", "session"].includes(props.state.status);
   const available = eligible && tab === "available";
+  useDirectoryProgress(
+    props.onProgress,
+    "joined",
+    visible && !available,
+    props.online && !!props.state.value && props.state.status === "refreshing",
+  );
   const text = directoryCopy[props.language];
   const createText = createTeamChannelCopy[props.language];
   const forbidden = ["forbidden", "unauthorized", "session"].includes(

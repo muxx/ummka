@@ -1,12 +1,36 @@
-import { type ComponentProps, type RefObject, useId } from "react";
+import {
+  type ComponentProps,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   useChannelFieldLabel,
   useCompactChannelField,
 } from "./ChannelFieldText.tsx";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
+import { ListRefresh } from "./ListLoading.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import "./channel-directory.css";
+
+export type DirectoryProgress = {
+  tab: "joined" | "available";
+  refreshing: boolean;
+};
+
+export function useDirectoryProgress(
+  report: (progress: DirectoryProgress | null) => void,
+  tab: DirectoryProgress["tab"],
+  visible: boolean,
+  refreshing: boolean,
+) {
+  useLayoutEffect(() => {
+    if (!visible) return;
+    report({ tab, refreshing });
+    return () => report(null);
+  }, [report, tab, visible, refreshing]);
+}
 
 export const directoryCopy = {
   en: {
@@ -104,33 +128,44 @@ export function DirectoryHeading({
   heading,
   title,
   teamName,
+  language,
+  progress,
 }: {
+  language: EntryLanguage;
+  progress: DirectoryProgress | null;
   id: string;
   heading: RefObject<HTMLHeadingElement | null>;
   title: string;
   teamName: string;
 }) {
   return (
-    <div className="directory-heading panel-heading">
-      <div>
-        <DirectoryCompass size={21} />
-        <h1
-          className="panel-heading__title"
-          id={id}
-          ref={heading}
-          tabIndex={-1}
+    <>
+      <div className="directory-heading panel-heading">
+        <div>
+          <DirectoryCompass size={21} />
+          <h1
+            className="panel-heading__title"
+            id={id}
+            ref={heading}
+            tabIndex={-1}
+          >
+            {title}
+          </h1>
+        </div>
+        <p
+          className="panel-heading__detail"
+          data-tooltip={teamName}
+          data-tooltip-overflow=""
         >
-          {title}
-        </h1>
+          {teamName}
+        </p>
       </div>
-      <p
-        className="panel-heading__detail"
-        data-tooltip={teamName}
-        data-tooltip-overflow=""
-      >
-        {teamName}
-      </p>
-    </div>
+      <ListRefresh
+        key={progress?.tab}
+        language={language}
+        active={!!progress?.refreshing}
+      />
+    </>
   );
 }
 

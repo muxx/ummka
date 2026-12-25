@@ -18,6 +18,7 @@ import {
   DirectorySearch,
   directoryCopy,
 } from "./DirectorySurface.tsx";
+import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
@@ -79,9 +80,12 @@ export function JoinedChannelDirectory({
   const denied =
     status === "forbidden" || status === "unauthorized" || status === "session";
   const unavailable = status === "network" || status === "storage";
+  const firstRead =
+    !state.value && (status === "loading" || status === "refreshing");
   const content = visible && (
     <section
       className="channel-directory panel-column"
+      data-loading={firstRead || undefined}
       aria-labelledby={heading}
     >
       <h2 id={heading} tabIndex={-1} hidden={!headingVisible}>
@@ -121,14 +125,7 @@ export function JoinedChannelDirectory({
               message={state.value ? workspace.offline : workspace.noCache}
             />
           )}
-          {!state.value &&
-            (status === "loading" || status === "refreshing") && (
-              <PanelState
-                variant="pending"
-                role="status"
-                message={workspace.loading}
-              />
-            )}
+          {firstRead && <ListLoading message={workspace.loading} />}
           {state.value &&
             (matches.length ? (
               <ul aria-labelledby={heading} data-directory-rows>

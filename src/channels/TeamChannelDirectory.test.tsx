@@ -7,10 +7,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
+import {
+  DirectoryHeading,
+  type DirectoryProgress,
+} from "./DirectorySurface.tsx";
 import {
   type DirectoryProps,
   TeamChannelDirectory,
@@ -69,7 +74,35 @@ beforeEach(() => {
     },
   );
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+function Directory(
+  props: Omit<DirectoryProps, "onProgress"> & {
+    canBrowse: boolean;
+    visible: boolean;
+  },
+) {
+  const [progress, onProgress] = useState<DirectoryProgress | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <>
+      <header>
+        <DirectoryHeading
+          id="directory"
+          title="Directory"
+          teamName="Team"
+          language="en"
+          heading={heading}
+          progress={progress}
+        />
+      </header>
+      <TeamChannelDirectory {...props} onProgress={onProgress} />
+    </>
+  );
+}
+
 type Account = DirectoryProps["account"];
 function setup(canBrowse = true) {
   const account = {
@@ -93,11 +126,12 @@ function setup(canBrowse = true) {
     choose: vi.fn(),
     refresh: vi.fn(),
     sessionIssue: vi.fn(),
+    visible: true,
     canBrowse,
   };
-  const view = render(<TeamChannelDirectory {...props} />);
+  const view = render(<Directory {...props} />);
   const update = (next: Partial<typeof props>) =>
-    view.rerender(<TeamChannelDirectory {...{ ...props, ...next }} />);
+    view.rerender(<Directory {...{ ...props, ...next }} />);
   return { ...props, update, unmount: view.unmount };
 }
 const browse = () =>
@@ -440,3 +474,200 @@ test.each(["applied", "superseded"] as const)(
     expect(account.changeOwnMembership).toHaveBeenCalledOnce();
   },
 );
+
+async function advance(ms: number) {
+  await act(async () => vi.advanceTimersByTimeAsync(ms));
+}
+
+test("first reads count visible time, including membership and the first page", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  account.readChannelDirectoryPage.mockImplementation(
+    () => new Promise(() => {}),
+  );
+  const pending = { state: { status: "loading" as const, value: null } };
+  update(pending);
+  await advance(999);
+  expect(screen.queryByText("Loading channels…")).toBeNull();
+  await advance(1);
+  expect(screen.getByText("Loading channels…").getAttribute("role")).toBe(
+    "status",
+  );
+  browse();
+  await advance(600);
+  update({});
+  await advance(399);
+  expect(screen.queryByText("Loading channels…")).toBeNull();
+  await advance(1);
+  expect(screen.getByText("Loading channels…")).toBeTruthy();
+  update({ visible: false });
+  await advance(5000);
+  update({});
+  expect(screen.queryByText("Loading channels…")).toBeNull();
+  update({ online: false });
+  expect(screen.getByText("Connect to see available channels.")).toBeTruthy();
+});
+
+test("typing continues one search wait, clearing it reveals the page immediately", async () => {
+  vi.useFakeTimers();
+  const { account } = setup();
+  const joined = screen.getByRole("searchbox");
+  fireEvent.change(joined, { target: { value: "general" } });
+  await advance(5000);
+  expect(account.searchChannelDirectory).not.toHaveBeenCalled();
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(screen.queryByText("Searching…")).toBeNull();
+  browse();
+  await advance(0);
+  const input = screen.getByRole("searchbox");
+  input.focus();
+  const type = (value: string) =>
+    fireEvent.change(input, { target: { value } });
+  account.searchChannelDirectory.mockImplementation(
+    () => new Promise(() => {}),
+  );
+  type("rel");
+  await advance(600);
+  type("rele");
+  await advance(399);
+  expect(screen.queryByText("Searching…")).toBeNull();
+  expect(screen.queryByText("No matching channels")).toBeNull();
+  expect(screen.queryByText("Release notes")).toBeNull();
+  await advance(1);
+  const caption = screen.getByText("Searching…");
+  type("release");
+  expect(screen.getByText("Searching…")).toBe(caption);
+  type("");
+  expect(screen.queryByText("Searching…")).toBeNull();
+  expect(screen.getByText("Release notes")).toBeTruthy();
+  expect(account.readChannelDirectoryPage).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(input);
+  account.searchChannelDirectory.mockResolvedValueOnce([]);
+  type("nothing");
+  await advance(100);
+  expect(screen.getByText("No matching channels")).toBeTruthy();
+  await advance(1000);
+  expect(screen.queryByText("Searching…")).toBeNull();
+});
+
+test("only the active catalog tab reports refresh and the continuation stays in place", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  const joined = { state: { ...readState(), status: "refreshing" as const } };
+  update(joined);
+  await advance(4999);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  await advance(1);
+  const header = screen.getByRole("banner");
+  expect(within(header).getByText("Updating the list…")).toBeTruthy();
+  account.readChannelDirectoryPage.mockResolvedValueOnce({
+    items: [available],
+    hasMore: true,
+  });
+  browse();
+  await advance(0);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  update({ visible: false });
+  let finish!: () => void;
+  account.readChannelDirectoryPage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ items: [available], hasMore: true });
+      }),
+  );
+  update(joined);
+  const row = screen.getByText("Release notes");
+  const more = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Load more channels",
+  });
+  expect(more.disabled).toBe(true);
+  await advance(4999);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(
+    document.querySelector(".panel-state--refresh:not([data-quiet])"),
+  ).toBeNull();
+  await advance(1);
+  expect(within(header).getByText("Updating the list…")).toBeTruthy();
+  expect(screen.getByText("Release notes")).toBe(row);
+  expect(account.readChannelDirectoryPage).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+  expect(more.isConnected && !more.disabled).toBe(true);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
+  await advance(4999);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  await advance(1);
+  expect(within(header).getByText("Updating the list…")).toBeTruthy();
+});
+
+test("refreshing an empty search keeps the result, announces failures and restores retry focus", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  account.searchChannelDirectory.mockResolvedValueOnce([]);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "other" },
+  });
+  await advance(100);
+  update({ visible: false });
+  account.searchChannelDirectory.mockRejectedValueOnce(
+    new TypeError("offline"),
+  );
+  update({});
+  await advance(0);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(screen.getByRole("alert").textContent).toContain("update");
+  retry.focus();
+  let finish!: () => void;
+  account.searchChannelDirectory.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  fireEvent.click(retry);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  await advance(5000);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(retry.closest("[hidden], [data-quiet]")).toBeNull();
+  expect(fireEvent.keyDown(retry, { key: "Enter" })).toBe(false);
+  fireEvent.click(retry);
+  expect(account.searchChannelDirectory).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("No matching channels")).toBeTruthy();
+  expect(screen.getByText("Updating the list…").closest("header")).toBeTruthy();
+  await act(async () => finish());
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByText("No matching channels"));
+});
+
+test("a failed directory retry restores the focused button without taking focus back from the filter", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  update({ visible: false });
+  account.readChannelDirectoryPage.mockRejectedValue(new TypeError("offline"));
+  update({});
+  await advance(0);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  await advance(0);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  expect(screen.getByRole("alert").textContent).toContain("update");
+  account.readChannelDirectoryPage.mockResolvedValueOnce({
+    items: [available],
+    hasMore: false,
+  });
+  fireEvent.click(retry);
+  const field = screen.getByRole("searchbox");
+  field.focus();
+  await advance(0);
+  expect(document.activeElement).toBe(field);
+  expect(retry.isConnected).toBe(false);
+});
