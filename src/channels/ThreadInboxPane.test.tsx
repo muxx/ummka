@@ -14,7 +14,7 @@ import {
   publishFollowedThreads,
 } from "../mattermost/account-followed-threads.ts";
 import { DisplayPreferences } from "./display-preferences.ts";
-import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
+import { ThreadInboxPane, ThreadInboxRefresh } from "./ThreadInboxPane.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { openThreadInbox } from "./thread-inbox.ts";
 import type {
@@ -66,26 +66,34 @@ function Harness({
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const [applied, didRestoreViewport] = useState<ThreadInboxPlace>();
   return (
-    <ThreadInboxPane
-      model={model}
-      visible={visible}
-      selected={place?.id}
-      finishListReturn={() => {}}
-      returnViewport={
-        place && applied === place
-          ? "applied"
-          : state.page.status === "ready" && !restoring
-            ? "ready"
-            : "waiting"
-      }
-      didRestoreViewport={didRestoreViewport}
-      place={place}
-      state={state}
-      locale="en"
-      author={() => ({ name: "River" })}
-      channel={() => "# Engineering"}
-      choose={() => {}}
-    />
+    <>
+      <header>
+        <h1>Threads</h1>
+        {visible !== false && (
+          <ThreadInboxRefresh state={state} language="en" />
+        )}
+      </header>
+      <ThreadInboxPane
+        model={model}
+        visible={visible}
+        selected={place?.id}
+        finishListReturn={() => {}}
+        returnViewport={
+          place && applied === place
+            ? "applied"
+            : state.page.status === "ready" && !restoring
+              ? "ready"
+              : "waiting"
+        }
+        didRestoreViewport={didRestoreViewport}
+        place={place}
+        state={state}
+        locale="en"
+        author={() => ({ name: "River" })}
+        channel={() => "# Engineering"}
+        choose={() => {}}
+      />
+    </>
   );
 }
 let atEdge: () => void;
@@ -103,6 +111,7 @@ beforeEach(() =>
 );
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 function setup(place?: ThreadInboxPlace, restoring = false, timeZone?: string) {
@@ -170,7 +179,8 @@ test("a reply on today's account date shows its clock across device midnight", a
   }
 });
 
-test("the first list read shows one loading message while totals also wait", () => {
+test("the first read waits one visible second per tab, independently of totals", () => {
+  vi.useFakeTimers();
   const model = openThreadInbox(
     {
       publishFollowedThreads: () => new Promise(() => {}),
@@ -178,13 +188,139 @@ test("the first list read shows one loading message while totals also wait", () 
     },
     team,
   );
-  render(<Harness model={model} />);
+  const view = render(<Harness model={model} />);
   act(() => {
     void model.show("followed");
   });
+  const advance = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  const status = () => within(screen.getByRole("tabpanel")).getByRole("status");
+  const followed = status();
+  advance(999);
+  expect(followed.textContent).toBe("");
+  advance(1);
+  expect(screen.getByText("Loading messages…")).toBe(followed);
+  fireEvent.click(screen.getByRole("tab", { name: /^Unread/ }));
+  expect(status().textContent).toBe("");
+  advance(990);
+  view.rerender(<Harness model={model} visible={false} />);
+  advance(5000);
+  view.rerender(<Harness model={model} />);
+  advance(999);
+  expect(status().textContent).toBe("");
+  advance(1);
   expect(
-    screen.getAllByRole("status").map((status) => status.textContent),
-  ).toEqual(["Loading messages…"]);
+    screen.getAllByRole("status").filter((node) => node.textContent),
+  ).toEqual([status()]);
+  expect(status().textContent).toBe("Loading messages…");
+  act(() => model.close());
+});
+
+test.each(["followed", "unread"] as const)(
+  "a slow %s refresh announces once in the header without moving the reader",
+  async (tab) => {
+    const { model, read } = setup();
+    const row = { ...item("a", "Current discussion"), unreadReplies: 1 };
+    const page = { items: [row], nextBefore: null };
+    read.mockResolvedValue(page);
+    await act(() => model.show(tab));
+    const list = screen.getByRole("tabpanel");
+    const current = within(list).getByRole("button", {
+      name: /Current discussion/,
+    });
+    current.focus();
+    list.scrollTop = 120;
+    const children = list.childElementCount;
+    vi.useFakeTimers();
+    let resolve!: (value: typeof page) => void;
+    read.mockReturnValueOnce(
+      new Promise<typeof page>((accept) => {
+        resolve = accept;
+      }),
+    );
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = model.refreshReadState();
+    });
+    const status = within(screen.getByRole("banner")).getByRole("status");
+    act(() => {
+      vi.advanceTimersByTime(4999);
+    });
+    expect(status.textContent).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByText("Updating the list…")).toBe(status);
+    expect(list.childElementCount).toBe(children);
+    expect(list.scrollTop).toBe(120);
+    expect(document.activeElement).toBe(current);
+    await act(async () => {
+      resolve(page);
+      await refresh;
+    });
+    expect(status.textContent).toBe("");
+    expect(document.activeElement).toBe(current);
+    act(() => model.close());
+  },
+);
+
+test("a confirmed empty list stays visible while refreshing and reports failures immediately", async () => {
+  const { model, read } = setup();
+  vi.useFakeTimers();
+  read.mockResolvedValueOnce({ items: [], nextBefore: null });
+  await act(() => model.show("followed"));
+  const empty = screen.getByText("No followed threads yet.");
+  let fail!: (error: Error) => void;
+  read.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  let refresh!: Promise<void>;
+  act(() => {
+    refresh = model.refreshReadState();
+  });
+  act(() => {
+    vi.advanceTimersByTime(5000);
+  });
+  expect(empty.isConnected).toBe(true);
+  expect(screen.queryByText("Loading messages…")).toBeNull();
+  const status = screen.getByText("Updating the list…");
+  await act(async () => {
+    fail(Error("network"));
+    await refresh;
+  });
+  expect(status.textContent).toBe("");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Couldn’t update discussions.",
+  );
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  act(() => model.close());
+});
+
+test("a slow next page keeps progress at the edge and the header quiet", async () => {
+  const { model, read } = setup();
+  const row = item("a", "First");
+  read
+    .mockResolvedValueOnce({ items: [row], nextBefore: row.id })
+    .mockReturnValueOnce(new Promise(() => {}));
+  await act(() => model.show("followed"));
+  vi.useFakeTimers();
+  act(() => {
+    void model.loadMore();
+  });
+  act(() => {
+    vi.advanceTimersByTime(6000);
+  });
+  expect(
+    within(screen.getByRole("banner")).getByRole("status").textContent,
+  ).toBe("");
+  expect(
+    screen.getByRole("tabpanel").querySelector(".page-edge--inbox"),
+  ).toBeTruthy();
+  expect(screen.queryByText("Loading messages…")).toBeNull();
   act(() => model.close());
 });
 

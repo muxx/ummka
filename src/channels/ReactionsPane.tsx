@@ -8,7 +8,6 @@ import {
 } from "react";
 import { type EntryLanguage, formatList } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
-import { CollectionRefresh } from "./CollectionLoading.tsx";
 import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
@@ -19,6 +18,7 @@ import {
   useCollectionReading,
 } from "./CollectionScroll.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { ListRefresh } from "./ListLoading.tsx";
 import { mentionCopy } from "./MentionsPane.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -151,7 +151,7 @@ export function ActivityTabs({
           </span>
           {tab === "reactions" && fresh && (
             <span className="reaction-new">
-              <span className="collection-announcement">{text.fresh}</span>
+              <span className="list-announcement">{text.fresh}</span>
             </span>
           )}
         </button>
@@ -189,7 +189,7 @@ function ReactionAuthors({
   if (!limit) choices.push(0);
   return (
     <strong className="received-authors" ref={row} data-tooltip={hint}>
-      <span className="collection-announcement">{hint}</span>
+      <span className="list-announcement">{hint}</span>
       {choices.map((count) => (
         <span
           key={count}
@@ -281,7 +281,7 @@ export function ReactionsPane({
   );
   const initial = useRef(restore);
   const progress = (
-    <CollectionRefresh status={state.status} language={language} />
+    <ListRefresh active={state.status === "refreshing"} language={language} />
   );
   useCollectionReading(
     list,
@@ -384,9 +384,7 @@ export function ReactionsPane({
                   : dates.day.format(at)}
                 {fresh && (
                   <span className="reaction-new">
-                    <span className="collection-announcement">
-                      {text.fresh}
-                    </span>
+                    <span className="list-announcement">{text.fresh}</span>
                   </span>
                 )}
               </time>

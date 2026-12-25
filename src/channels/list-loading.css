@@ -1,0 +1,88 @@
+.list-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.panel-state.list-loading {
+  box-sizing: border-box;
+  min-height: 100%;
+  justify-content: center;
+  text-align: center;
+}
+.panel-state.list-loading[data-quiet] {
+  /* Keep the empty status in the accessibility tree before its text arrives. */
+  opacity: 0;
+}
+.panel-state.list-loading .panel-state__message,
+.list-refresh {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.125rem;
+}
+.list-refresh {
+  display: flex;
+  flex: none;
+  align-items: center;
+  white-space: nowrap;
+}
+.list-refresh:not([data-visible]):not([data-fading]) {
+  display: none;
+}
+.list-refresh[data-fading] {
+  /* Stay transparent between the last animation frame and React hiding the slot. */
+  opacity: 0;
+}
+.list-refresh__label {
+  padding-left: 8px;
+}
+.list-refresh[data-narrow] .list-refresh__label {
+  display: none;
+}
+.panel-state.list-loading::before {
+  margin-right: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel-state.list-loading:not([data-quiet])::before,
+  .list-refresh::before {
+    animation: list-pulse 2.4s ease-in-out infinite;
+  }
+}
+@keyframes list-pulse {
+  50% {
+    opacity: 0.68;
+  }
+}
+
+/* Use the workspace layout and physical margins even on WebViews without
+   container queries, safe-area variables or flex gap. */
+.channels-pane-head[data-inbox],
+.channels-pane-head.collection-header,
+.post-collection-pane > .context-panel-header {
+  gap: 0;
+}
+.collection-header__back,
+.post-collection-pane .context-panel-header__back {
+  margin-right: 8px;
+}
+.list-refresh,
+.list-refresh + .pane-header-actions {
+  margin-left: 8px;
+}
+.list-refresh + .pane-header-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0;
+}
+.list-refresh + .pane-header-actions > button {
+  width: var(--pane-action-size, 32px);
+  height: var(--pane-action-size, 32px);
+}
+.list-refresh + .pane-header-actions > button + button {
+  margin-left: var(--pane-action-gap, 2px);
+}

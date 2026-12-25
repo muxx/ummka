@@ -276,6 +276,16 @@
 .inbox-heading {
   min-width: 0;
 }
+.channels-pane-head[data-inbox] .inbox-heading {
+  flex: 1;
+}
+[data-width-class="compact"]
+  .channels-pane-head[data-inbox]
+  > *
+  + .channels-mobile-back,
+[data-width-class="compact"] .channels-pane-head[data-inbox] .inbox-heading {
+  margin-left: 8px;
+}
 .inbox-heading > div {
   display: flex;
   gap: 8px;

@@ -968,7 +968,10 @@ export function ChannelsFrame({
               }
             }}
           >
-            <header className="channels-pane-head">
+            <header
+              className="channels-pane-head"
+              data-inbox={inboxPlaceholder ? "" : undefined}
+            >
               {compact && visiblePage === "conversation" && globalBack}
               {!(globalBack && (isMobile || conversationBack)) && (
                 <button
