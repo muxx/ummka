@@ -253,3 +253,17 @@ test("an older result stays retired after a newer confirmation expires", async (
     expect(boundary.hasAttribute("data-feedback-covered")).toBe(false),
   );
 });
+
+test("a dialog error does not enter workspace notice placement", () => {
+  render(
+    <dialog open>
+      <FeedbackNotice inDialog role="alert" tone="error">
+        Failed
+      </FeedbackNotice>
+    </dialog>,
+  );
+  const notice = screen.getByRole("alert");
+  expect(notice.classList.contains("dialog-feedback")).toBe(true);
+  expect(notice.classList.contains("workspace-feedback")).toBe(false);
+  expect(notice.getAttribute("data-feedback-error")).toBe("true");
+});

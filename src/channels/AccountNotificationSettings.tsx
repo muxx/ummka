@@ -136,6 +136,7 @@ export function AccountNotificationSettings({
       <label
         className="settings-check"
         data-disabled={disabled || undefined}
+        data-busy={Boolean(pending(kind)) || undefined}
         data-slow={pending(kind)?.slow}
       >
         <input

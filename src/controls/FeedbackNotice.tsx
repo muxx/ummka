@@ -276,6 +276,7 @@ export function placeFeedback(
 }
 
 export function FeedbackNotice({
+  inDialog,
   children,
   label,
   actions,
@@ -284,6 +285,7 @@ export function FeedbackNotice({
   tone,
 }: {
   children: ReactNode;
+  inDialog?: boolean;
   label?: string;
   actions?: ReactNode;
   shown?: boolean;
@@ -304,8 +306,8 @@ export function FeedbackNotice({
     );
   return (
     <span
-      ref={placeFeedback}
-      className="workspace-feedback"
+      ref={inDialog ? undefined : placeFeedback}
+      className={inDialog ? "dialog-feedback" : "workspace-feedback"}
       data-shown={shown}
       data-feedback-error={tone === "error" || undefined}
       aria-hidden={shown === false || undefined}

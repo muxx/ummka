@@ -66,6 +66,14 @@
   bottom: var(--feedback-stack-bottom);
   pointer-events: none;
 }
+.dialog-feedback {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 2;
+}
+.dialog-feedback,
 .workspace-feedback {
   display: flex;
   align-items: center;

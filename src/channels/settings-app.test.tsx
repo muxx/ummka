@@ -1099,6 +1099,21 @@ test("a language save can be checked and acknowledged in the active team", async
   expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
 });
 
+async function openSection(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  switchSection(dialog, name);
+  return dialog;
+}
+function switchSection(dialog: ReturnType<typeof within>, name: string) {
+  const back = dialog.queryByRole("button", { name: "Back" });
+  if (back) fireEvent.click(back);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name }) ?? dialog.getByRole("button", { name }),
+  );
+}
 test("the language save result waits while another settings picker is open", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -1458,14 +1473,7 @@ test.each([
       server: { ...settings.server, linkPreviewsEnabled: true },
     });
     await openSyntheticDesign();
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = within(
-      await screen.findByRole("dialog", { name: "Settings" }),
-    );
-    fireEvent.click(
-      dialog.queryByRole("tab", { name: "Display" }) ??
-        dialog.getByRole("button", { name: "Display" }),
-    );
+    const dialog = await openSection("Display");
     const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
       name: "Link previews",
     });
@@ -1475,6 +1483,9 @@ test.each([
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(previews.getAttribute("aria-disabled")).toBe("true");
     expect(previews.checked).toBe(!before);
+    expect(
+      previews.closest(".settings-check[data-focused][data-busy]"),
+    ).toBeTruthy();
     expect(document.activeElement).toBe(previews);
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);

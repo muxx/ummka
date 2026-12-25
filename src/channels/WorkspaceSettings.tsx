@@ -387,6 +387,16 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
+            onFocus={(event) =>
+              event.target
+                .closest(".settings-check")
+                ?.setAttribute("data-focused", "")
+            }
+            onBlur={(event) =>
+              event.target
+                .closest(".settings-check")
+                ?.removeAttribute("data-focused")
+            }
             tabIndex={active === "shortcuts" ? 0 : -1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
