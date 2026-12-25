@@ -1193,10 +1193,14 @@ test.each(["Save", "Clear status"])(
     expect(document.activeElement).toBe(actionButton);
     expect(actionButton.getAttribute("aria-busy")).toBe("true");
     expect(button("Clear status")).toBe(clear);
+    const inactive = button(action === "Save" ? "Clear status" : "Save");
+    expect(fireEvent.pointerDown(inactive)).toBe(false);
+    fireEvent.click(inactive);
+    expect(document.activeElement).toBe(actionButton);
     expect(button("Save").getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector(".form-progress")?.textContent).toBe(
-      action === "Save" ? "Saving…" : "Clearing…",
-    );
+    expect(
+      document.querySelector(".own-profile-footer .form-progress")?.textContent,
+    ).toBe(action === "Save" ? "Saving…" : "Clearing…");
     click("Clear status");
     const form = actionButton.closest("form");
     if (!form) throw Error("Status form missing");
@@ -1241,6 +1245,9 @@ test("expiry while clearing preserves the busy button and its focus", async () =
     act(() => vi.advanceTimersByTime(6000));
     expect(screen.getByText(/Your status expired/)).toBeTruthy();
     expect(button("Clear status")).toBe(clear);
+    expect(
+      screen.getByText("Your status expired.").closest(".own-status-fields"),
+    ).toBeTruthy();
     expect(clear.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(clear);
   } finally {

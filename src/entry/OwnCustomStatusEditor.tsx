@@ -438,6 +438,14 @@ export function OwnCustomStatusEditor({
       <form
         className="modal-form"
         data-writing={model.busy || undefined}
+        onPointerDown={(event) => {
+          if (
+            model.busy &&
+            event.target instanceof Element &&
+            event.target.closest('button[aria-disabled="true"]')
+          )
+            event.preventDefault();
+        }}
         onKeyDown={(event) => {
           if (
             event.repeat &&
@@ -626,7 +634,9 @@ export function OwnCustomStatusEditor({
               {draft.when === "date_and_time" && plainDate && (
                 <small id={id + "-format"}>{c.dateFormat}</small>
               )}
-              {endLabel && !invalidDate ? (
+              {expired && model.busy ? (
+                <small role="status">{c.expiredPending}</small>
+              ) : endLabel && !invalidDate ? (
                 <small>
                   {c.until}{" "}
                   {endLabel.charAt(0).toLocaleLowerCase(language) +
@@ -674,7 +684,11 @@ export function OwnCustomStatusEditor({
                   : ""}
           </span>
           <p role="status" className="window-form-status">
-            {!workspace.online ? c.offline : expired ? c.expired : ""}
+            {!workspace.online
+              ? c.offline
+              : expired && !model.busy
+                ? c.expired
+                : ""}
           </p>
           {model.issue && model.issue !== "emoji" && model.issue !== "load" && (
             <p role="alert" className="window-form-error">
