@@ -358,17 +358,50 @@ test.each(["applied", "previous", "different"] as const)(
     }
     expect(f.read).toHaveBeenCalledTimes(2);
     expect(f.write).toHaveBeenCalledOnce();
-    if (outcome === "previous") {
-      const row = screen.getByText("The profile did not change");
+    if (outcome !== "applied") {
+      const notice =
+        outcome === "previous"
+          ? "The profile did not change"
+          : "On the server now: “Third value”";
+      const row = screen.getByText(notice);
       f.write.mockImplementationOnce(() => new Promise<never>(() => {}));
       click("Save");
-      expect(screen.getByText("The profile did not change")).toBe(row);
+      expect(screen.getByText(notice)).toBe(row);
       expect(
         screen.getByText("Saving…").closest('[aria-busy="true"]'),
       ).toBeNull();
     }
   },
 );
+
+test("the previous notice remains until the field refusal read settles", async () => {
+  const f = fixture();
+  f.write
+    .mockRejectedValueOnce(new TypeError("lost reply"))
+    .mockRejectedValueOnce(refusal(provider, "locked"));
+  await open();
+  input("Last name", "Lesnaya");
+  click("Save");
+  await screen.findByRole("button", { name: "Check" });
+  click("Check");
+  const row = await screen.findByText("The profile did not change");
+  let settle!: (value: typeof initial) => void;
+  f.read.mockImplementationOnce(
+    () =>
+      new Promise<typeof initial>((resolve) => {
+        settle = resolve;
+      }),
+  );
+  click("Save");
+  await waitFor(() => expect(f.read).toHaveBeenCalledTimes(3));
+  expect(screen.getByText("The profile did not change")).toBe(row);
+  expect(button("Save").getAttribute("aria-busy")).toBe("true");
+  await act(async () => settle(initial));
+  expect(screen.queryByText("The profile did not change")).toBeNull();
+  expect(
+    screen.getByText(/This field is managed by your sign-in provider/),
+  ).toBeTruthy();
+});
 
 test.each([false, true])(
   "attributes provider 409 to a field only when the sent patch uniquely identifies it (%s)",

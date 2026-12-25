@@ -165,8 +165,13 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   await act(async () => fixture.writes[0].reply(403));
   expect(await choices.findByRole("alert")).toBeTruthy();
   expect(owner.dataset.tooltip).toContain("Online");
+  const priorError = choices.getByRole("alert");
   fireEvent.click(away);
   await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  expect(choices.getByRole("alert")).toBe(priorError);
+  expect(
+    choices.getByText("Updating status…").classList.contains("form-progress"),
+  ).toBe(true);
   await act(async () => fixture.writes[1].reply());
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(
@@ -644,8 +649,13 @@ test("closing a pending DND returns to the account button while a refusal permit
   await act(async () => fixture.writes[0].reply(403));
   expect(form.getByRole("alert")).toBeTruthy();
   expect(owner.dataset.tooltip).toContain("Away");
+  const priorError = form.getByRole("alert");
   fireEvent.click(enable);
   await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  expect(form.getByRole("alert")).toBe(priorError);
+  expect(
+    form.getByText("Updating status…").classList.contains("form-progress"),
+  ).toBe(true);
   fireEvent.click(form.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(owner);

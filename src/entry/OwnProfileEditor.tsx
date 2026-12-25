@@ -257,8 +257,9 @@ export function OwnProfileEditor({
       sessionIssue("unauthorized");
       return;
     }
-    setStatus("");
     if (result.kind === "unconfirmed") {
+      setStatus("");
+      setConflicts({});
       setError(copy.unknown);
       setPhase("unknown");
       return;
@@ -284,6 +285,7 @@ export function OwnProfileEditor({
       setConflicts({ [field]: { reason, current: value } });
       setFocusField(field);
     } else {
+      setConflicts({});
       setError(
         reason === "provider"
           ? copy.providerUnknown
@@ -292,6 +294,7 @@ export function OwnProfileEditor({
             : copy.refusal,
       );
     }
+    setStatus("");
     setPhase("edit");
   }
   async function submit() {
@@ -304,7 +307,6 @@ export function OwnProfileEditor({
     if (!started) return;
     const receipt = beginSave();
     writing.current = true;
-    setConflicts({});
     setPhase(checking ? "checking" : "saving");
     saveButton.current?.focus({ preventScroll: true });
     try {
@@ -411,11 +413,12 @@ export function OwnProfileEditor({
       : phase === "checking"
         ? copy.checking
         : "";
-  const notice = !online
-    ? copy.offline
-    : readStatus === "loading"
-      ? copy.loading
-      : status;
+  const notice =
+    !online && phase !== "saving"
+      ? copy.offline
+      : readStatus === "loading"
+        ? copy.loading
+        : status;
   return (
     <>
       <WindowDialog

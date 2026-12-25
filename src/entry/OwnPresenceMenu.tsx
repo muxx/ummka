@@ -242,7 +242,6 @@ export function OwnPresenceMenu({
   }
   function choose(status: OwnPresenceChoice["status"], duration = minutes) {
     if (!available || !canConnect()) return;
-    setFailed(false);
     const choice: OwnPresenceChoice =
       status === "dnd"
         ? {
