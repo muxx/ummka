@@ -20,6 +20,7 @@ import {
   useAccountHourCycle,
   useAccountTimeZone,
 } from "./display-preferences.ts";
+import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { useWorkingDraftList } from "./use-working-draft-list.ts";
 import type {
@@ -506,14 +507,11 @@ export function WorkingDraftsPane({
   return (
     <div className="working-drafts-viewport">
       <CollectionScroll pane={viewport} label={text.title}>
-        <div className="working-drafts-list panel-column">
-          {status === "loading" && (
-            <PanelState
-              variant="pending"
-              message={text.loading}
-              role="status"
-            />
-          )}
+        <div
+          className="working-drafts-list panel-column"
+          data-loading={status === "loading" || undefined}
+        >
+          {status === "loading" && <ListLoading message={text.loading} />}
           {status === "forbidden" && (
             <PanelState variant="error" title={text.denied} role="alert" />
           )}
