@@ -10,6 +10,7 @@ import {
   useAccountHourCycle,
   useAccountTimeZone,
 } from "../channels/display-preferences.ts";
+import { useDelayedVisibility } from "../channels/use-delayed-visibility.ts";
 import { useMinuteClock } from "../channels/use-minute-clock.ts";
 import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
@@ -240,6 +241,13 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
+  const showWaiting = useDelayedVisibility(
+    model.waiting && !has && !model.issue,
+  );
+  function retry() {
+    input.current?.focus({ preventScroll: true });
+    model.retry();
+  }
   const end =
     draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
@@ -464,6 +472,12 @@ export function OwnCustomStatusEditor({
               id={id + "-status"}
               value={draft.text}
               readOnly={!canType}
+              aria-busy={
+                (workspace.online &&
+                  model.current === undefined &&
+                  !model.issue) ||
+                undefined
+              }
               placeholder={c.placeholder}
               autoComplete="off"
               onChange={(event) => {
@@ -514,6 +528,9 @@ export function OwnCustomStatusEditor({
               </span>
             </small>
           )}
+          <span className="own-status-wait" role="status">
+            {showWaiting ? c.loading : ""}
+          </span>
           {has ? (
             <>
               <WindowSelect<Draft["when"]>
@@ -577,19 +594,13 @@ export function OwnCustomStatusEditor({
                 </span>
               )}
             </>
-          ) : model.waiting ? (
-            !model.issue && (
-              <span className="own-status-wait" role="status">
-                {c.loading}
-              </span>
-            )
-          ) : (
+          ) : model.waiting ? null : (
             <>
               {group(c.recent, model.recent)}
               {model.recentFailed && (
                 <p role="status">
                   {c.recentFailed}{" "}
-                  <button type="button" onClick={model.retry}>
+                  <button type="button" onClick={retry}>
                     {c.retry}
                   </button>
                 </p>
@@ -636,7 +647,7 @@ export function OwnCustomStatusEditor({
                       .join(" · ")
                   : c.noStatus)}{" "}
               {model.issue === "load" && (
-                <button type="button" onClick={model.retry}>
+                <button type="button" onClick={retry}>
                   {c.retry}
                 </button>
               )}

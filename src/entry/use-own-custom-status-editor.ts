@@ -76,7 +76,7 @@ export function useOwnCustomStatusEditor(
 ) {
   const { connection, online, sessionIssue } = workspace;
   const [current, setCurrent] = useState<OwnCustomStatus | null | undefined>();
-  const [recent, setRecent] = useState<StatusSuggestion[] | null>();
+  const [recent, setRecent] = useState<StatusSuggestion[] | null | "retry">();
   const [issue, setIssue] = useState<StatusEditorIssue>();
   const [phase, setPhase] = useState<
     "idle" | "saving" | "clearing" | "checking"
@@ -125,7 +125,7 @@ export function useOwnCustomStatusEditor(
     return () => controller.abort();
   }, [connection, current, online, readCycle, sessionIssue]);
   useEffect(() => {
-    if (!online || recent !== undefined) return;
+    if (!online || (recent !== undefined && recent !== "retry")) return;
     const controller = new AbortController();
     void afterSubmission(connection.lifetime, controller.signal, (active) =>
       connection.readRecentCustomStatuses(active),
@@ -289,7 +289,7 @@ export function useOwnCustomStatusEditor(
   }
   return {
     current,
-    recent: recent ?? [],
+    recent: Array.isArray(recent) ? recent : [],
     recentFailed: recent === null,
     waiting: online && (current === undefined || recent === undefined),
     issue:
@@ -302,7 +302,7 @@ export function useOwnCustomStatusEditor(
     submit,
     retry: () => {
       if (issue !== "load") {
-        setRecent(undefined);
+        setRecent("retry");
         return;
       }
       setIssue(undefined);
