@@ -469,6 +469,8 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private readonly layoutScroll: TimelineLayoutScroll = {
     disclosureResized: () => {
+      // A child layout effect runs before the parent applies a saved return.
+      if (this.pendingReturn) return;
       const pane = this.pane.current;
       // Rebase even a truncated correction before the next row notification
       // so its fractional remainder is counted only once.
@@ -701,9 +703,14 @@ class TimelineScroller extends Component<ScrollProps> {
     });
   }
 
-  private restore(pane: HTMLElement, reading: ReadingSnapshot) {
+  private get pendingReturn() {
     const restored = this.props.restoredPosition;
-    if (restored && restored.requestId !== this.restoredRequest) {
+    return restored?.requestId !== this.restoredRequest ? restored : undefined;
+  }
+
+  private restore(pane: HTMLElement, reading: ReadingSnapshot) {
+    const restored = this.pendingReturn;
+    if (restored) {
       this.restoredRequest = restored.requestId;
       this.position.restore(pane, reading, this.linkedPost, restored.place);
     } else this.position.restore(pane, reading, this.linkedPost);

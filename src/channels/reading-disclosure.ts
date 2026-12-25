@@ -76,7 +76,7 @@ export function useDisclosureTransition(
     viewport: RefObject<HTMLElement | null>;
     content: RefObject<HTMLElement | null>;
     clipped: string;
-    height?: number;
+    height: number | null;
     actionVisible: boolean;
   },
 ) {

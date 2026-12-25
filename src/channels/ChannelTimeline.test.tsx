@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -2185,6 +2186,85 @@ test("keeps the title of the second card in place while the first card reflows",
   expect(pane.scrollTop).toBe(477);
 });
 
+test.runIf(isAndroid)(
+  "a keyboard resize skips unchanged short disclosures",
+  () => {
+    const observers = observeTimelineSizes();
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return new DOMRect(
+          0,
+          0,
+          360,
+          this.matches(".timeline-frame") ? 400 : 32,
+        );
+      },
+    );
+    render(
+      <ChannelTimeline {...base} page={page(post("one", 2), post("two", 1))} />,
+    );
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+    });
+    pane.scrollTop = 300;
+    fireEvent.scroll(pane);
+    vi.stubGlobal("innerHeight", 560);
+    notifyTimelineResize(observers, document.documentElement);
+    const queries = vi.spyOn(pane, "querySelectorAll");
+    fireEvent.resize(window);
+    expect(queries).not.toHaveBeenCalledWith("[data-post-id]");
+  },
+);
+
+test("a pending channel return takes priority over a disclosure in the same commit", () => {
+  const observers = observeTimelineSizes();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 500, 300),
+  );
+  const posts = page(post("visible", 2), post("earlier", 1));
+  const view = render(<ChannelTimeline {...base} page={posts} />);
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const [earlier, visible] = within(pane).getAllByRole("article");
+  const body = earlier.querySelector(".post-body-disclosure-content");
+  if (!body) throw Error("The earlier message body is missing");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: 1500 },
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 500, 300);
+  earlier.getBoundingClientRect = () => new DOMRect(0, -800, 500, 720);
+  visible.getBoundingClientRect = () =>
+    new DOMRect(
+      0,
+      400 + (earlier.querySelector("[data-folded]") ? 20 : 0) - pane.scrollTop,
+      500,
+      700,
+    );
+  pane.scrollTop = 400;
+  fireEvent.scroll(pane);
+  body.getBoundingClientRect = () => new DOMRect(0, 0, 500, 950);
+  const place = {
+    top: 800,
+    atBottom: false,
+    anchors: [{ id: "visible", offset: -400, published: true }],
+  };
+  act(() => {
+    notifyTimelineResize(observers, body);
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        page={posts}
+        restoredPosition={{ requestId: 1, place }}
+      />,
+    );
+  });
+  expect(earlier.querySelector("[data-folded]")).toBeTruthy();
+  expect(pane.scrollTop).toBe(820);
+});
+
 test.each([
   "following",
   "reading below a message",
@@ -2273,11 +2353,7 @@ test.each([
       },
     });
     fireEvent.scroll(pane);
-    const resize = (target: Element) =>
-      observers.get(target)?.(
-        [{ target, contentRect: size }] as ResizeObserverEntry[],
-        {} as ResizeObserver,
-      );
+    const resize = (target: Element) => notifyTimelineResize(observers, target);
 
     vi.stubGlobal("innerWidth", 1496);
     contentHeight = 800;
@@ -2999,6 +3075,26 @@ test("a gradual reveal keeps the channel at its end through the last pixel until
   grow(2);
   expect(pane.scrollTop).toBe(dragging);
 });
+
+function notifyTimelineResize(
+  observers: Map<Element, ResizeObserverCallback>,
+  target: Element,
+) {
+  const notify = observers.get(target);
+  if (!notify) throw Error("Missing timeline resize observer");
+  notify(
+    [
+      {
+        target,
+        contentRect: target.getBoundingClientRect(),
+        borderBoxSize: [],
+        contentBoxSize: [],
+        devicePixelContentBoxSize: [],
+      },
+    ],
+    {} as ResizeObserver,
+  );
+}
 
 function observeTimelineSizes() {
   const observers = new Map<Element, ResizeObserverCallback>();

@@ -385,7 +385,7 @@ export function IntegrationCardDisclosure({
     viewport,
     content: body,
     clipped,
-    height,
+    height: folded ? height : null,
     actionVisible,
   });
 
