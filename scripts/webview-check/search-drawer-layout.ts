@@ -1,4 +1,5 @@
 import { waitFor, within } from "@testing-library/dom";
+import { checkListProgress } from "./list-progress.ts";
 
 export async function checkShortChannelSearch(
   host: HTMLElement,
@@ -60,7 +61,7 @@ export async function checkShortChannelSearch(
             `Channel info at ${height}px: drawer width ${layer.clientWidth}, target exposed ${info.contains(hit)}, header inert ${Boolean(info.closest("[inert]"))}, expected exposed ${exposed}`,
           );
         for (const action of layer.querySelectorAll<HTMLButtonElement>(
-          ".search-drawer-heading-row > button",
+          ".search-drawer-heading-row button",
         )) {
           const box = action.getBoundingClientRect();
           for (const y of [box.top + 1, box.bottom - 1]) {
@@ -90,6 +91,7 @@ export async function checkShortChannelSearch(
     const head = layer.querySelector("header");
     if (!composer || !list || !head)
       throw Error("Missing channel search layout");
+    checkListProgress(head, false);
     const normalHeading = head.getBoundingClientRect().height;
     const display = composer.style.display;
     try {

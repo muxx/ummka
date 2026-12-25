@@ -83,7 +83,10 @@ export function ListRefresh({
         header.querySelector("h2 > span") ?? header.querySelector("h1, h2");
       if (
         header.offsetWidth <= 400 ||
-        (title && title.scrollWidth > title.clientWidth)
+        (title &&
+          (title.scrollWidth > title.clientWidth ||
+            title.clientHeight >
+              Math.ceil(Number.parseFloat(getComputedStyle(title).lineHeight))))
       )
         node.setAttribute("data-narrow", "");
     };

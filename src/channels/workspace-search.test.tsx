@@ -789,9 +789,21 @@ test("the latest scope owns the results, and a late reply cannot close a newly o
     deferred<Awaited<ReturnType<typeof account.readPostSearchPage>>>();
   account.readPostSearchPage.mockReturnValueOnce(pendingSouth.promise);
   const panel = () => within(screen.getByRole("complementary"));
-  await changeScope(panel(), other.displayName);
-  expect(panel().getByText(/Сняли channel:#release и -from:anya/)).toBeTruthy();
-  await panel().findByText("Ищем в «Юг»…");
+  const { items } = await options(panel());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(items.getByRole("option", { name: other.displayName }));
+    expect(
+      panel().getByText(/Сняли channel:#release и -from:anya/),
+    ).toBeTruthy();
+    expect(panel().queryByText("Ищем в «Юг»…")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(panel().getByText("Ищем в «Юг»…")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
   expect(document.activeElement).toBe(scopeButton(panel()));
   expect(screen.queryByRole("button", { name: "Готово к выпуску" })).toBeNull();
   await waitFor(() =>

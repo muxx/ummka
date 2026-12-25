@@ -263,6 +263,15 @@ test("refresh adapts to Expand and translations at fixed pane width without rest
   });
   act(() => vi.advanceTimersByTime(5_000));
   expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  // A wrapping title can lose a line of space without horizontal overflow.
+  title.style.lineHeight = "20px";
+  Object.defineProperty(title, "clientHeight", {
+    value: 40,
+    configurable: true,
+  });
+  resize(header);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+  Object.defineProperty(title, "clientHeight", { value: 20 });
   available = 137;
   resize(actions);
   expect(indicator?.hasAttribute("data-narrow")).toBe(true);

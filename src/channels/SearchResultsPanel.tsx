@@ -12,8 +12,10 @@ import {
 } from "react";
 import { animateAndroidScreen } from "../appearance/android-screen-motion.ts";
 import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
+import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -28,7 +30,6 @@ import {
   type openSearchResults,
   searchRowsDenied,
 } from "./search-results-session.ts";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 
 export type SearchSession = ReturnType<typeof openSearchResults>;
 export type SearchKind = "posts" | "files";
@@ -187,10 +188,11 @@ export function SearchResultsPanel({
   const list = useRef<HTMLDivElement>(null);
   const retryControl = useRef<HTMLButtonElement>(null);
   const tabAction = useRef<HTMLButtonElement>(null);
-  const waitingNotice = useRef<HTMLDivElement>(null);
-  const waitingFocus = useRef<{ kind: SearchKind; rowCount: number } | null>(
-    null,
-  );
+  const [waiting, setWaiting] = useState<{
+    kind: SearchKind;
+    rowCount: number;
+    focused: boolean;
+  } | null>(null);
   useLayoutEffect(() => {
     const pane = heading.current?.closest("aside");
     if (pane && isAndroid && fullScreenSearch())
@@ -243,7 +245,8 @@ export function SearchResultsPanel({
   const empty = tab?.status === "ready" && !hasRows;
   const scopeName = scope ? scope.displayName || scope.name : null;
   const failedIn = text.failedIn(scopeName);
-  const showRefresh = useDelayedVisibility(loading && hasRows);
+  const firstRead = loading && !hasRows;
+  const retryingPage = firstRead && waiting?.kind === selected;
   const canContinue = hasRows && online && !tab?.isEnd;
   useEffect(() => {
     const { restore: destination, focus: target } = opening.current;
@@ -298,19 +301,14 @@ export function SearchResultsPanel({
     setRetrying(false);
   }, [issue, pending, retrying, editButton]);
   useLayoutEffect(() => {
-    const waiting = waitingFocus.current;
-    if (!waiting) return;
-    if (waiting.kind !== selected) {
-      waitingFocus.current = null;
+    if (!waiting || (waiting.kind === selected && loading)) return;
+    setWaiting(null);
+    if (
+      !waiting.focused ||
+      waiting.kind !== selected ||
+      document.activeElement !== document.body
+    )
       return;
-    }
-    const active = document.activeElement;
-    if (loading) {
-      if (active === document.body) waitingNotice.current?.focus();
-      return;
-    }
-    waitingFocus.current = null;
-    if (active !== document.body && active !== waitingNotice.current) return;
     const matches = list.current?.querySelectorAll<HTMLButtonElement>(
       ".search-open-result > button, .search-file-open",
     );
@@ -321,15 +319,15 @@ export function SearchResultsPanel({
       focusableResult(result) ??
       editButton.current
     )?.focus();
-  }, [loading, selected, editButton]);
+  }, [loading, selected, editButton, waiting]);
   function requestTab(action: "more" | "retry") {
     if (!session || loading) return;
-    if (document.activeElement === tabAction.current)
-      waitingFocus.current = {
-        kind: selected,
-        rowCount:
-          list.current?.querySelectorAll(".search-result-card").length ?? 0,
-      };
+    setWaiting({
+      focused: document.activeElement === tabAction.current,
+      kind: selected,
+      rowCount:
+        list.current?.querySelectorAll(".search-result-card").length ?? 0,
+    });
     if (action === "more") void session.more();
     else void session.retry();
   }
@@ -378,26 +376,33 @@ export function SearchResultsPanel({
             </h2>
             <p data-tauri-drag-region={dragRegion}>{terms}</p>
           </div>
-          <button
-            ref={editButton}
-            className="channels-icon-action pane-header-action"
-            type="button"
-            aria-label={terms ? text.edit + ", " + terms : text.edit}
-            data-tooltip={text.edit}
-            onClick={edit}
-          >
-            <PaneActionIcon name="edit" />
-          </button>
-          {!screen && foldButton}
-          <button
-            className="channels-icon-action pane-header-action"
-            type="button"
-            onClick={dismiss}
-            aria-label={text.close}
-            data-tooltip={text.close}
-          >
-            <PaneActionIcon name="close" />
-          </button>
+          <ListRefresh
+            key={selected}
+            active={loading && hasRows}
+            language={language}
+          />
+          <div className="pane-header-actions">
+            <button
+              ref={editButton}
+              className="channels-icon-action pane-header-action"
+              type="button"
+              aria-label={terms ? text.edit + ", " + terms : text.edit}
+              data-tooltip={text.edit}
+              onClick={edit}
+            >
+              <PaneActionIcon name="edit" />
+            </button>
+            {!screen && foldButton}
+            <button
+              className="channels-icon-action pane-header-action"
+              type="button"
+              onClick={dismiss}
+              aria-label={text.close}
+              data-tooltip={text.close}
+            >
+              <PaneActionIcon name="close" />
+            </button>
+          </div>
         </div>
       </header>
       <div
@@ -405,6 +410,7 @@ export function SearchResultsPanel({
         data-update-content
         className="channels-pane-body search-result-list"
         aria-busy={loading}
+        data-first-read={firstRead || undefined}
       >
         {filesAllowed ? (
           <fieldset
@@ -497,14 +503,6 @@ export function SearchResultsPanel({
             {text.retention}
           </p>
         )}
-        {loading && !hasRows && (
-          <PanelState
-            variant="pending"
-            ref={waitingNotice}
-            role="status"
-            message={text.loading(scopeName)}
-          />
-        )}
         {empty && (
           <PanelState
             variant="empty"
@@ -556,6 +554,7 @@ export function SearchResultsPanel({
               <PanelRetry
                 ref={retryControl}
                 aria-disabled={pending}
+                onKeyDown={(event) => guardButtonActivation(event, pending)}
                 onClick={() => {
                   if (pending) return;
                   setRetrying(true);
@@ -567,21 +566,31 @@ export function SearchResultsPanel({
             }
           />
         )}
-        {failed && !hasRows && (
+        {((failed && !hasRows) || retryingPage) && (
           <PanelState
             variant="error"
             title={
-              <span role="alert">{denied ? text.unavailable : failedIn}</span>
+              <span role={failed ? "alert" : undefined}>
+                {denied ? text.unavailable : failedIn}
+              </span>
             }
             action={
               !denied &&
               online && (
-                <PanelRetry ref={tabAction} onClick={() => requestTab("retry")}>
+                <PanelRetry
+                  ref={tabAction}
+                  aria-disabled={loading}
+                  onKeyDown={(event) => guardButtonActivation(event, loading)}
+                  onClick={() => requestTab("retry")}
+                >
                   {text.retry}
                 </PanelRetry>
               )
             }
           />
+        )}
+        {firstRead && (
+          <ListLoading key={selected} message={text.loading(scopeName)} />
         )}
         {hasRows && (
           <ul>
@@ -637,33 +646,25 @@ export function SearchResultsPanel({
                 ))}
           </ul>
         )}
-        {hasRows && (showRefresh || canContinue || failed) && (
+        {hasRows && (canContinue || failed) && (
           <div className="search-result-edge">
-            {showRefresh && (
-              <PanelState
-                variant="refresh"
-                message={text.updating}
-                role="status"
-              />
-            )}
-            {(canContinue || failed) && (
-              <PanelState
-                variant={failed ? "stale" : "empty"}
-                role={failed ? "alert" : undefined}
-                message={failed ? text.failed : undefined}
-                action={
-                  canContinue && (
-                    <PanelRetry
-                      ref={tabAction}
-                      aria-disabled={loading}
-                      onClick={() => requestTab(failed ? "retry" : "more")}
-                    >
-                      {failed ? text.retry : text.more}
-                    </PanelRetry>
-                  )
-                }
-              />
-            )}
+            <PanelState
+              variant={failed ? "stale" : "empty"}
+              role={failed ? "alert" : undefined}
+              message={failed ? text.failed : undefined}
+              action={
+                canContinue && (
+                  <PanelRetry
+                    ref={tabAction}
+                    aria-disabled={loading}
+                    onKeyDown={(event) => guardButtonActivation(event, loading)}
+                    onClick={() => requestTab(failed ? "retry" : "more")}
+                  >
+                    {failed ? text.retry : text.more}
+                  </PanelRetry>
+                )
+              }
+            />
           </div>
         )}
       </div>
