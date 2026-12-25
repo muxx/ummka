@@ -219,8 +219,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 6px;
+}
+/* Margins keep space on either side of a wrap even before flex gap. */
+.account-security .settings-note > * {
+  margin-bottom: 8px;
+}
+.account-security .settings-note > :not(:last-child) {
+  margin-right: 8px;
 }
 .workspace-settings__panel > .settings-note,
 .workspace-settings__panel .account-notifications > .settings-note {

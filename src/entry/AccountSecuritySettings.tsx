@@ -166,25 +166,22 @@ export function AccountSecuritySettings({
           <h4 id={`${noteId}-${key}`}>{title}</h4>
           {index === 0 && (
             <p className="settings-note" id={noteId}>
-              {text.changeOn(host)}
+              <span>{text.changeOn(host)}</span>
               {actions && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    className="form-action"
-                    ref={browserButton}
-                    aria-label={text.openWeb}
-                    aria-description={text.inBrowser}
-                    aria-disabled={!online || undefined}
-                    onClick={() => {
-                      visit(root);
-                    }}
-                  >
-                    {text.openWeb}
-                    <ExternalMark />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="form-action"
+                  ref={browserButton}
+                  aria-label={text.openWeb}
+                  aria-description={text.inBrowser}
+                  aria-disabled={!online || undefined}
+                  onClick={() => {
+                    visit(root);
+                  }}
+                >
+                  {text.openWeb}
+                  <ExternalMark />
+                </button>
               )}
             </p>
           )}
