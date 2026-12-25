@@ -243,26 +243,29 @@ export default function WorkspaceSettings({
         )
         ?.focus();
   }, [compact, active]);
-  // A desktop zoom step can shrink the pane without changing the layout.
+  const revealFocus = useCallback(() => {
+    const field = panel.current?.querySelector(":focus-visible");
+    (field?.closest(".settings-check") ?? field)?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, []);
   useEffect(() => {
     if (isMobile) return;
-    function revealFocus() {
-      const field = panel.current?.querySelector(":focus-visible");
-      (field?.closest(".settings-check") ?? field)?.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-      });
-    }
     window.addEventListener("resize", revealFocus);
     return () => window.removeEventListener("resize", revealFocus);
-  }, []);
+  }, [revealFocus]);
   const previousCompact = useRef(compact);
   useLayoutEffect(() => {
     const resized = previousCompact.current !== compact;
     previousCompact.current = compact;
-    if (resized && dialog.current?.contains(document.activeElement)) return;
+    if (resized && dialog.current?.contains(document.activeElement)) {
+      // The workspace can switch layouts after the window resize event.
+      if (!isMobile) revealFocus();
+      return;
+    }
     focusNavigation();
-  }, [compact, focusNavigation]);
+  }, [compact, focusNavigation, revealFocus]);
   return (
     <WindowDialog
       presentation="screen"
@@ -434,7 +437,7 @@ export default function WorkspaceSettings({
               </>
             )}
             {active === "sidebar" && (
-              <div className="settings-group">
+              <div className="settings-group settings-group--untitled">
                 {sidebar ? (
                   <WindowSelect
                     label={text.limit}

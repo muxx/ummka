@@ -45,6 +45,7 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
+import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
 
 test.each([false, true])(
   "settings follow platform composer behavior and server link previews %s",
@@ -52,6 +53,7 @@ test.each([false, true])(
     vi.stubGlobal("matchMedia", () =>
       Object.assign(new EventTarget(), { matches: false }),
     );
+    const resize = resizeWorkspace(738);
     const { account } = publishedConversation("Settings availability");
     Object.assign(account, {
       readOwnNotificationSettings: vi
@@ -99,6 +101,8 @@ test.each([false, true])(
         block: "nearest",
         inline: "nearest",
       });
+      resize(942);
+      expect(row.scrollIntoView).toHaveBeenCalledTimes(2);
       expect(document.activeElement).toBe(clickToReply);
     }
     expect(Boolean(dialog.queryByRole("button", { name: /^Images / }))).toBe(

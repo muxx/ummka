@@ -176,8 +176,6 @@
 .settings-group {
   min-width: 0;
   padding-top: var(--settings-group-top);
-}
-:where(.settings-group) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -191,7 +189,7 @@
   font-weight: 650;
   line-height: normal;
 }
-.settings-group:not(:has(> h4)) {
+.settings-group--untitled {
   padding-top: 16px;
 }
 .appearance-fields .settings-group {
@@ -490,19 +488,22 @@
 /* Application: version and updates */
 .workspace-settings__panel .settings-updates {
   justify-items: start;
-  gap: 8px;
 }
-.workspace-settings__panel .settings-updates > h4 {
-  margin-bottom: calc(var(--settings-heading-gap) - 8px);
+.workspace-settings__panel .settings-updates > button {
+  display: block;
 }
 .workspace-settings__panel .settings-updates > :not(.settings-check) {
   margin-left: var(--settings-inset);
   margin-right: var(--settings-inset);
 }
 .workspace-settings__panel .settings-updates p {
-  margin-block: 0;
+  margin-top: 0;
+  margin-bottom: 0;
   font-size: 0.84rem;
   line-height: 1.45;
+}
+.workspace-settings__panel .settings-updates > :not(h4) + * {
+  margin-top: 8px;
 }
 .workspace-settings__panel .settings-updates > h4 + p {
   font-size: 0.88rem;
@@ -524,6 +525,7 @@
   margin-right: 0;
 }
 .appearance-fields .desktop-zoom {
+  display: flex;
   row-gap: var(--settings-heading-gap);
 }
 .appearance-fields .desktop-zoom > h4 {
