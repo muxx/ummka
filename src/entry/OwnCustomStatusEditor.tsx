@@ -724,20 +724,22 @@ export function OwnCustomStatusEditor({
                 {c.clear}
               </button>
             )}
-            <button type="button" className="form-action" onClick={back}>
-              {c.cancel}
-            </button>
-            <button
-              type="submit"
-              ref={primary}
-              className="form-action"
-              data-tone="primary"
-              disabled={
-                model.attempt ? model.busy || !workspace.online : !valid
-              }
-            >
-              {model.attempt && !model.busy ? c.check : c.save}
-            </button>
+            <div className="own-status-decisions">
+              <button type="button" className="form-action" onClick={back}>
+                {c.cancel}
+              </button>
+              <button
+                type="submit"
+                ref={primary}
+                className="form-action"
+                data-tone="primary"
+                disabled={
+                  model.attempt ? model.busy || !workspace.online : !valid
+                }
+              >
+                {model.attempt && !model.busy ? c.check : c.save}
+              </button>
+            </div>
           </div>
         </footer>
       </form>
