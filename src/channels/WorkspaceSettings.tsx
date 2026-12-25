@@ -39,7 +39,10 @@ import {
   UpdateSettings,
   useInstallingUpdate,
 } from "../updates/AppUpdates";
-import { AccountNotificationSettings } from "./AccountNotificationSettings";
+import {
+  AccountNotificationSettings,
+  notificationTitles,
+} from "./AccountNotificationSettings";
 import {
   type AccountPreferenceContext,
   AccountPreferenceSettings,
@@ -54,7 +57,6 @@ import {
 } from "./SidebarCommands";
 import { isShortcutHelp } from "./shortcut-key.ts";
 import {
-  type ReportWorkspaceFeedback,
   reportSettingsError,
   SettingsSaveError,
   workspaceFeedbackDuration,
@@ -63,7 +65,6 @@ import "./workspace-settings.css";
 
 type PreferenceResult = {
   key: string;
-  title: string;
   expires?: number;
 };
 
@@ -118,7 +119,6 @@ const labels = {
 
 export default function WorkspaceSettings({
   language,
-  report,
   compact: compactWindow,
   showShortcuts,
   composerKeys,
@@ -134,7 +134,6 @@ export default function WorkspaceSettings({
   cachedTimezone,
 }: {
   language: EntryLanguage;
-  report: ReportWorkspaceFeedback;
   compact: boolean;
   showShortcuts?: boolean;
   composerKeys: WorkspacePreferences["composerKeys"];
@@ -155,9 +154,8 @@ export default function WorkspaceSettings({
   );
   const dialog = useRef<HTMLDialogElement>(null);
   const { saved, announcements } = useSettingsResults(dialog, language);
-  const languageSaved = (locale: EntryLanguage) =>
-    saved("accountLocale", accountPreferenceNames[locale].accountLocale);
-  const failed = () => reportSettingsError(report, language);
+  const languageSaved = () => saved("accountLocale");
+  const failed = () => reportSettingsError(workspace.connection);
   const text = labels[language],
     id = useId();
   const panel = useRef<HTMLElement>(null);
@@ -489,7 +487,7 @@ export default function WorkspaceSettings({
                       if (limit)
                         changeConversationLimit(sidebar, limit, {
                           onWriteFailure: failed,
-                          onVerified: () => saved("limit", text.limit),
+                          onVerified: () => saved("limit"),
                         });
                     }}
                   />
@@ -545,7 +543,11 @@ export default function WorkspaceSettings({
           </section>
         )}
       </div>
-      <SettingsSaveError account={workspace.connection} dialog={dialog} />
+      <SettingsSaveError
+        language={language}
+        account={workspace.connection}
+        dialog={dialog}
+      />
       {announcements}
     </WindowDialog>
   );
@@ -557,10 +559,15 @@ export function useSettingsResults(
 ) {
   const ru = language === "ru";
   const [results, setResults] = useState<PreferenceResult[]>([]);
-  const saved = useCallback((key: string, title: string) => {
+  const titles: Record<string, string> = {
+    ...accountPreferenceNames[language],
+    ...notificationTitles(language),
+    limit: labels[language].limit,
+  };
+  const saved = useCallback((key: string) => {
     setResults((previous) => [
       ...previous.filter((item) => item.key !== key),
-      { key, title },
+      { key },
     ]);
   }, []);
   const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
@@ -600,8 +607,8 @@ export function useSettingsResults(
           .map((item) => (
             <span key={item.key + item.expires}>
               {ru
-                ? `Сохранена настройка «${item.title}».`
-                : `Saved “${item.title}”.`}
+                ? `Сохранена настройка «${titles[item.key]}».`
+                : `Saved “${titles[item.key]}”.`}
             </span>
           ))}
       </div>

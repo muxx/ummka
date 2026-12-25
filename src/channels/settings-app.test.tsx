@@ -1506,19 +1506,26 @@ test.each([
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
     if (failure === "applied with lost response") {
-      account.readWorkspaceSettings.mockResolvedValue({
-        ...settings,
-        server: { ...settings.server, linkPreviewsEnabled: true },
-        preferences: {
-          ...settings.preferences,
-          display: { ...settings.preferences.display, linkPreviews: !before },
-        },
+      const verify = deferred();
+      account.readWorkspaceSettings.mockImplementation(async () => {
+        await verify.promise;
+        return {
+          ...settings,
+          preferences: {
+            ...settings.preferences,
+            display: { ...settings.preferences.display, linkPreviews: !before },
+          },
+          server: { ...settings.server, linkPreviewsEnabled: true },
+        };
       });
       fireEvent.click(
         dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
       );
       const time = within(await screen.findByRole("listbox", { name: "Time" }));
       await act(async () => loseResponse(new TypeError("Connection lost")));
+      expect(previews.checked).toBe(!before);
+      expect(previews.hasAttribute("aria-busy")).toBe(true);
+      await act(async () => verify.resolve());
       await waitFor(() =>
         expect(previews.hasAttribute("aria-busy")).toBe(false),
       );

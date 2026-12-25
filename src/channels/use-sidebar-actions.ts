@@ -216,6 +216,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
     const waiting = op.waitingForReceipt;
     const runtime = active;
     if (!runtime || signal.aborted) {
+      if (op.target === "preferences") op.projected = false;
       op.phase = "retry";
       publish();
       return;
@@ -347,7 +348,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       if (signal.aborted) return finish(op);
       if (error instanceof WriteSuperseded) return finish(op);
       if (queued.signal.aborted) return;
-      op.projected = false;
+      op.projected = op.target === "preferences" && !!op.verifyBeforeFeedback;
       const issue = origin?.failure(error, signal);
       if (signal.aborted || issue === "closed") return finish(op);
       const refused =

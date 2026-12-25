@@ -24,7 +24,6 @@ export type NotificationValues = Awaited<
 type Change = {
   id: number;
   change: OwnNotificationChange;
-  title: string;
   acknowledge: () => void;
   slow?: boolean;
 };
@@ -113,7 +112,7 @@ export function useAccountNotificationForm(
   collapsedThreads: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   onSaveError: () => void,
-  saved: (kind: string, title: string) => void,
+  saved: (kind: string) => void,
 ) {
   const policy = useRef({ online, pushEnabled, collapsedThreads });
   useLayoutEffect(() => {
@@ -265,7 +264,7 @@ export function useAccountNotificationForm(
       : confirmed.get(connection);
   const latest = useRef(new Map<string, OwnNotificationChange>());
   const disabled = !online || !ready || !profile;
-  function save(change: OwnNotificationChange, title: string) {
+  function save(change: OwnNotificationChange) {
     const active = observer.current;
     if (
       disabled ||
@@ -278,8 +277,7 @@ export function useAccountNotificationForm(
     const entry: Change = {
       id: ++serial.current,
       change,
-      title,
-      acknowledge: () => saved(change.kind, title),
+      acknowledge: () => saved(change.kind),
     };
     latest.current.set(change.kind, change);
     const started = performance.now();

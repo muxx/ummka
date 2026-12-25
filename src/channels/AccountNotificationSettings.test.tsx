@@ -16,11 +16,7 @@ import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences";
 import { AccountNotificationSettings as NotificationPanel } from "./AccountNotificationSettings";
 import { ChannelNotificationForm } from "./channel-notification-form";
-import {
-  reportSettingsError,
-  SettingsSaveError,
-  useWorkspaceFeedback,
-} from "./WorkspaceFeedback";
+import { reportSettingsError, SettingsSaveError } from "./WorkspaceFeedback";
 
 import { useSettingsResults } from "./WorkspaceSettings";
 import "./workspace-dom.test-utils";
@@ -33,13 +29,16 @@ function AccountNotificationSettings(
 ) {
   const account: object = props.connection;
   const dialog = useRef<HTMLDialogElement>(null);
-  const { report } = useWorkspaceFeedback(account, "team");
   const { saved, announcements } = useSettingsResults(dialog, props.language);
-  const onSaveError = () => reportSettingsError(report, props.language);
+  const onSaveError = () => reportSettingsError(account);
   return (
     <dialog open ref={dialog}>
       <NotificationPanel {...props} saved={saved} onSaveError={onSaveError} />
-      <SettingsSaveError account={account} dialog={dialog} />
+      <SettingsSaveError
+        language={props.language}
+        account={account}
+        dialog={dialog}
+      />
       {announcements}
     </dialog>
   );
@@ -448,15 +447,16 @@ test("one alert lasts 2.6 seconds from the latest refusal despite a parallel suc
       .mockRejectedValueOnce(refusal(403))
       .mockResolvedValue({ ...profile, channel: "false" }),
   };
-  render(
+  const panel = (language: "ru" | "en") => (
     <AccountNotificationSettings
       connection={connection}
       collapsedThreads
-      language="en"
+      language={language}
       online
       sessionIssue={vi.fn()}
-    />,
+    />
   );
+  const view = render(panel("en"));
   const sound = await screen.findByRole("button", { name: "Sound Bing" });
   vi.useFakeTimers();
   try {
@@ -481,6 +481,8 @@ test("one alert lasts 2.6 seconds from the latest refusal despite a parallel suc
     await click(option("Bing"));
     act(() => vi.advanceTimersByTime(799));
     expect(screen.getByRole("alert")).toBe(last);
+    view.rerender(panel("ru"));
+    expect(last.textContent).toBe("Не удалось сохранить настройки.");
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByRole("alert")).toBeNull();
   } finally {
@@ -1565,25 +1567,28 @@ test("a mounted polite status region announces a choice from dispatch to confirm
         }),
     ),
   };
-  render(
+  const panel = (language: "ru" | "en") => (
     <AccountNotificationSettings
       connection={connection}
       collapsedThreads
-      language="en"
+      language={language}
       online
       sessionIssue={vi.fn()}
-    />,
+    />
   );
+  const view = render(panel("en"));
   const sound = await screen.findByRole("button", { name: "Sound Bing" });
   const [status, result] = screen.getAllByRole("status");
   expect(status.textContent).toBe("");
   fireEvent.click(sound);
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(status.textContent).toContain("Saving “Sound”");
+  view.rerender(panel("ru"));
+  expect(status.textContent).toContain("Сохраняем «Звук»");
   await act(async () => saved());
   expect(screen.getAllByRole("status")[0]).toBe(status);
   expect(status.textContent).toBe("");
-  expect(result.textContent).toContain("Saved “Sound”");
+  expect(result.textContent).toContain("Сохранена настройка «Звук».");
   expect(result.closest(".workspace-announcement")).toBeTruthy();
 });
 

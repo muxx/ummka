@@ -111,7 +111,7 @@ export function AccountPreferenceSettings({
   linkPreviewsEnabled: boolean;
   emojiPickerEnabled: boolean;
   languageSaved: (locale: EntryLanguage) => void;
-  saved: (key: string, title: string) => void;
+  saved: (key: string) => void;
   failed: () => void;
 }) {
   const ru = language === "ru";
@@ -149,13 +149,13 @@ export function AccountPreferenceSettings({
   );
   const disabled = (kind: AccountDisplaySetting["kind"]) =>
     !context.online || !!context.actions.blocked([kind]);
-  function save(setting: AccountDisplaySetting, title: string) {
+  function save(setting: AccountDisplaySetting) {
     if (!context.online || (setting.kind === "nameFormat" && lockNames)) return;
     const { connection, actions } = context;
     actions.run({
       target: "preferences",
       keys: [setting.kind],
-      onVerified: () => saved(setting.kind, title),
+      onVerified: () => saved(setting.kind),
       verifyBeforeFeedback: true,
       onWriteFailure: failed,
       previewPreferences: (current) =>
@@ -198,8 +198,7 @@ export function AccountPreferenceSettings({
             [helpId, reason && offlineId].filter(Boolean).join(" ") || undefined
           }
           onChange={(event) => {
-            if (!unavailable)
-              save({ kind, value: event.target.checked }, title);
+            if (!unavailable) save({ kind, value: event.target.checked });
           }}
         />
         <span>
@@ -224,7 +223,7 @@ export function AccountPreferenceSettings({
         options={options.map(([value, label]) => ({ value, label }))}
         onChange={(value) => {
           const setting = mutation(value);
-          if (setting) save(setting, title);
+          if (setting) save(setting);
         }}
         busy={savingPreference(context.actions, kind)}
         slow={context.actions.blocked([kind])?.slow}
@@ -420,7 +419,7 @@ function AccountTimezoneSelect({
   context: AccountPreferenceContext;
   language: EntryLanguage;
   offlineId?: string;
-  saved: (key: string, title: string) => void;
+  saved: (key: string) => void;
   failed: () => void;
 }) {
   const key = "accountTimezone";
@@ -537,7 +536,7 @@ function AccountTimezoneSelect({
               connection.updateAccountDisplayTimezone(selection, signal),
             verify: async (signal) =>
               (await refresh(signal)).selection === selection || writeMismatch,
-            onVerified: () => saved(key, title),
+            onVerified: () => saved(key),
             onWriteFailure: failed,
           });
         }}

@@ -6016,7 +6016,6 @@ export function ChannelsWorkspace({
       {settingsOpen && (
         <Suspense fallback={null}>
           <WorkspaceSettings
-            report={reportFeedback}
             key={connection.rid}
             compact={compact}
             showShortcuts={settingsOpen.shortcuts}
