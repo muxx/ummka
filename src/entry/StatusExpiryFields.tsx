@@ -73,7 +73,15 @@ export function StatusExpiryFields({
           ? field.querySelector("input")
           : field;
       target?.scrollIntoView({ block: "nearest" });
-    } else warning.current.scrollIntoView({ block: "nearest" });
+    } else {
+      const row = warning.current.parentElement;
+      const area = row?.closest(".modal-scroll");
+      const target =
+        row && area && row.offsetHeight <= area.clientHeight
+          ? row
+          : warning.current;
+      target.scrollIntoView({ block: "nearest" });
+    }
   });
   const problem = invalid && (
     <span
@@ -87,8 +95,8 @@ export function StatusExpiryFields({
   );
   const useTwelve = hourCycle ? hourCycle === "h12" : language === "en";
   return (
-    <>
-      <div className="own-status-date">
+    <div className="own-status-date">
+      <div className="own-status-calendar">
         <div className="own-status-day" ref={day}>
           <div>
             <label htmlFor={id + "-day"}>{c.date}</label>
@@ -110,6 +118,9 @@ export function StatusExpiryFields({
             onChange={(event) => change({ ...exact, date: event.target.value })}
           />
         </div>
+        {plainDate && <small id={id + "-format"}>{c.dateFormat}</small>}
+      </div>
+      <div className="own-status-time">
         <WindowSelect
           label={c.hours}
           invalid={invalid}
@@ -128,9 +139,8 @@ export function StatusExpiryFields({
           disabled={disabled}
           onChange={(next) => change({ ...exact, minute: next })}
         />
+        {!editingDate && problem}
       </div>
-      {plainDate && <small id={id + "-format"}>{c.dateFormat}</small>}
-      {!editingDate && problem}
-    </>
+    </div>
   );
 }

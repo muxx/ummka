@@ -1426,7 +1426,9 @@ test("selecting a custom expiry seeds a future time when the previous half-hour 
       expect(control.getAttribute("aria-invalid")).toBe("true");
       expect(control.getAttribute("aria-describedby")).toBe(warning.id);
     }
-    expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(warning);
+    const row = warning.closest(".own-status-time");
+    expect(row?.contains(button("Hours 12 AM"))).toBe(true);
+    expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(row);
     chooseTime("Hours", "2 PM");
     expect(button("Hours 2 PM").hasAttribute("aria-invalid")).toBe(false);
     expect(button("Minutes 00").hasAttribute("aria-describedby")).toBe(false);
@@ -1484,6 +1486,11 @@ test("retains the chosen instant through the repeated hour on a system with a te
     expect(screen.getByText("For example, 2027-01-31").id).toBe(
       field.getAttribute("aria-describedby"),
     );
+    expect(
+      field
+        .closest(".own-status-calendar")
+        ?.contains(screen.getByText("For example, 2027-01-31")),
+    ).toBe(true);
     field.focus();
     vi.mocked(field.scrollIntoView).mockClear();
     fireEvent.change(field, { target: { value: "2026-11-01T" } });
@@ -1496,6 +1503,11 @@ test("retains the chosen instant through the repeated hour on a system with a te
     expect(field.value).toBe("2026-11-01T");
     expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
     chooseTime("Minutes", "31");
+    const time = button("Hours 1 AM").closest(".own-status-time");
+    expect(time?.contains(button("Minutes 31"))).toBe(true);
+    expect(
+      time?.contains(screen.getByText("Choose a future date and time.")),
+    ).toBe(true);
     fireEvent.change(field, { target: { value: "2026-11-01" } });
     expect(button("Hours 1 AM")).toBeTruthy();
     expect(button("Minutes 31")).toBeTruthy();
