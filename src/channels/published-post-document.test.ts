@@ -611,6 +611,9 @@ test.each([
   ["موقع١.مصر", "https://xn--4gbrim1k.xn--wgbh1c/"],
   ["example.xn--p1ai", "https://example.xn--p1ai/"],
   ["example.technology", "https://example.technology/"],
+  ["www。example.org/path", "https://www.example.org/path"],
+  ["www．example.org/path", "https://www.example.org/path"],
+  ["www2｡example.org/path", "https://www2.example.org/path"],
   [
     "example.org:8443/a(b)?x=1&y=2#top",
     "https://example.org:8443/a(b)?x=1&y=2#top",
@@ -653,6 +656,8 @@ test.each([
   ["次は。", "。"],
   ["見て．", ""],
   ["次は｡", ""],
+  ["Open—", "—then continue."],
+  ["See ", "…"],
   ["&quot;", "&quot;."],
   ["See &nbsp;", "&nbsp;now."],
 ])("separates a domain from prose in %s … %s", (before, after) => {
@@ -677,8 +682,50 @@ test("keeps preceding prose out of a domain with a path", () => {
   ]);
 });
 
-test("keeps each domain in a dense paragraph separate", () => {
-  const [block] = doc("example.org ".repeat(1300));
+test.each([
+  ["example.org?q=1", "[runbook](https://example.net)"],
+  ["status.example.org#top", "[runbook](https://example.net)"],
+  ["example.technology/path", "[runbook](https://example.net)"],
+  ["example.org/a(b)?q=a[b]&z=2", "[runbook][a]\n\n[a]: https://example.net"],
+])("ends %s before the next authored link", (address, markdown) => {
+  expect(doc(address + markdown)).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL("https://" + address).href },
+        children: [text(address)],
+      },
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.net/" },
+        children: [text("runbook")],
+        showAddress: true,
+      },
+    ),
+  ]);
+});
+
+test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;"])(
+  "ends a web address before a nonbreaking space %s",
+  (space) => {
+    for (const suffix of ["/path", "?q=1", "#top"]) {
+      const address = "example.technology" + suffix;
+      expect(doc(address + space + "now.")).toEqual([
+        paragraph(
+          {
+            kind: "linkLabel",
+            target: { kind: "web", href: new URL("https://" + address).href },
+            children: [text(address)],
+          },
+          text("\u00a0now."),
+        ),
+      ]);
+    }
+  },
+);
+
+test.each([" ", "。"])("keeps dense domains separate at %s", (separator) => {
+  const [block] = doc(("example.org" + separator).repeat(1300));
   if (block.kind !== "paragraph") throw Error("Missing paragraph");
   expect(
     block.children.filter((node) => node.kind === "linkLabel"),

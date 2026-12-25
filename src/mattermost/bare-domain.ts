@@ -5,15 +5,16 @@ import zones from "../../vendor/iana/tlds.json" with { type: "json" };
 const knownZones = new Set(zones.split(" "));
 const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
 // In free text, an ideographic full stop can end a sentence immediately
-// before a domain. Only explicit URLs can safely interpret it as a dot.
-const host = /^([\p{L}\p{M}\p{Nd}-]+(?:\.[\p{L}\p{M}\p{Nd}-]+)+)(?::(\d+))?/u;
+// before a domain. Keep a recognizable www prefix on the address.
+const host =
+  /^((?:www\d{0,3}[。．｡])?[\p{L}\p{M}\p{Nd}-]+(?:\.[\p{L}\p{M}\p{Nd}-]+)+)(?::(\d+))?/iu;
 export const fullWidthPunctuation =
   /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
 const separator =
-  /[\s([{"'«“‘「『【：（［｛、，,。．｡]|&(?:nbsp|quot|apos|laquo|ldquo|lsquo|#34|#39|#160);/gu;
+  /[\s([{"'«“‘「『【：（［｛、，,。．｡—–…]|&(?:nbsp|quot|apos|laquo|ldquo|lsquo|#34|#39|#160);/gu;
 export const afterDomainSeparator = new RegExp(`(?:${separator.source})$`, "u");
 const end = new RegExp(
-  String.raw`^(?:$|[\s/?#<>()[\]{}"'«»“”‘’｡,]|${fullWidthPunctuation.source}|&(?:nbsp|quot|apos|raquo|rdquo|rsquo|#34|#39|#160);|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
+  String.raw`^(?:$|[\s/?#<>()[\]{}"'«»“”‘’｡,—–…]|${fullWidthPunctuation.source}|&(?:nbsp|quot|apos|raquo|rdquo|rsquo|#34|#39|#160);|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
   "u",
 );
 
@@ -59,7 +60,7 @@ export function bareDomain(source: string) {
   if (
     fileExtensions.has(zone) &&
     suffix !== "/" &&
-    !/^www\d{0,3}\./iu.test(name)
+    !/^www\d{0,3}[.。．｡]/iu.test(name)
   )
     return;
   return authority;
@@ -69,7 +70,7 @@ export function bareDomain(source: string) {
 // domain. Escape the last dot so the quote retains the original meaning.
 const domainsInText = new RegExp(
   String.raw`(?<![\p{L}\p{M}\p{Nd}.-])${host.source.slice(1)}`,
-  "gu",
+  "giu",
 );
 export function escapeBareDomains(value: string) {
   return value.replace(domainsInText, (candidate) =>

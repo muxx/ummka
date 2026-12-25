@@ -364,6 +364,9 @@ class PostTokenizer extends Tokenizer {
   }
 
   override url(source: string): Tokens.Link | undefined {
+    // At a sentence break the legacy host/path rule would scan all the
+    // following CJK sentences as one possible host. A label can't start here.
+    if (this.domains && /^[。．｡]/u.test(source)) return;
     // A userinfo separator belongs to the whole authority, even after a
     // punctuation mark. The text rule keeps rejected schemes intact.
     if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
@@ -390,7 +393,7 @@ class PostTokenizer extends Tokenizer {
     if (!host) return;
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
     const candidate = /^[/?#]/u.test(source.slice(host.length))
-      ? (/^[^\s<]+/u.exec(source)?.[0] ?? host)
+      ? this.domainCandidate(source)
       : host;
     const link = super.url(webCandidate("https://" + candidate));
     if (!link) return;
@@ -401,6 +404,24 @@ class PostTokenizer extends Tokenizer {
       text: raw,
       tokens: [{ type: "text", raw, text: raw }],
     };
+  }
+
+  private domainCandidate(source: string) {
+    // Brackets in a path or a query can be literal. Leave authored links
+    // and images for the inline tokenizer, including reference definitions.
+    for (const stop of source.matchAll(
+      /[\s<]|&(?:nbsp|#0*160|#[xX]0*[aA]0);|!?\[/gu,
+    )) {
+      if (stop[0].endsWith("[")) {
+        const rest = source.slice(stop.index);
+        if (!this.rules.inline.link.test(rest)) {
+          const ref = this.reflink(rest, this.lexer.tokens.links);
+          if (!ref || ref.type === "text") continue;
+        }
+      }
+      return source.slice(0, stop.index);
+    }
+    return source;
   }
 
   override inlineText(source: string) {
