@@ -321,7 +321,7 @@ test("pins identify their source during first read and after a channel switch", 
     firstInaccessiblePostTime: 0,
   });
   const initial = await openPins("Home");
-  expect(initial.getByText("Loading messages…")).toBeTruthy();
+  expect(initial.queryByText("Loading messages…")).toBeNull();
   expect(document.activeElement).toBe(
     initial.getByRole("heading", {
       name: "Pinned messages",
@@ -459,7 +459,7 @@ test.each([403, 404])(
     expect(document.activeElement).toBe(heading);
     fireEvent.click(pane.getByRole("button", { name: "Close collection" }));
     pane = await openPins("Home");
-    expect(pane.getByText("Loading messages…")).toBeTruthy();
+    expect(pane.queryByText("Loading messages…")).toBeNull();
     expect(pane.queryByText("Home pin")).toBeNull();
   },
 );
@@ -505,7 +505,7 @@ test("a confirmed removal from the joined sidebar evicts the closed pinned colle
       () => new Promise(() => {}),
     );
     pins = await openPins("Home");
-    expect(pins.getByText("Loading messages…")).toBeTruthy();
+    expect(pins.queryByText("Loading messages…")).toBeNull();
     expect(pins.queryByText("Home pin")).toBeNull();
   } finally {
     online.mockRestore();
@@ -892,10 +892,10 @@ test("reopening Saved keeps the previous rows through a failed refresh and retri
   );
   retry.focus();
   fireEvent.click(retry);
-  const waiting = await pane().findByText("Updating the list…", undefined, {
-    timeout: 4500,
-  });
-  expect(document.activeElement).toBe(waiting.parentElement);
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(
+    document.activeElement?.matches(".panel-state--refresh[data-quiet]"),
+  ).toBe(true);
   await act(async () => finish(previous));
   await pane().findByText("Saved messages updated");
   expect(document.activeElement).toBe(stale);
@@ -982,7 +982,7 @@ test("closing the collection cancels its pending read including a late unauthori
   const pane = within(
     await screen.findByRole("complementary", { name: "Saved messages" }),
   );
-  await pane.findByText("Loading saved messages…");
+  expect(pane.queryByText("Loading saved messages…")).toBeNull();
   await waitFor(() => expect(account.readSavedPosts).toHaveBeenCalledTimes(1));
   const signal = account.readSavedPosts.mock.calls[0][2];
   fireEvent.click(pane.getByRole("button", { name: "Close collection" }));

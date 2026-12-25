@@ -8,30 +8,36 @@ import {
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
-  CollectionReadNotice,
-  usePostCollectionRefresh,
-} from "./CollectionReadNotice.tsx";
+  type CollectionKind,
+  CollectionRefresh,
+} from "./CollectionLoading.tsx";
+import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 function Collection({
   status,
   refresh,
   kind = "all",
 }: {
-  kind?: "all" | "pins" | "mentions" | "reactions";
+  kind?: CollectionKind;
   status: string;
   refresh: () => void;
 }) {
-  const showRefresh = usePostCollectionRefresh(status);
   const list = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div ref={list}>
-      <h2 ref={heading}>Saved messages</h2>
+      <header>
+        <h2 ref={heading}>Saved messages</h2>
+        <CollectionRefresh status={status} language="en" />
+      </header>
       <CollectionReadNotice
         kind={kind}
-        showRefresh={showRefresh}
         status={status}
         hasResponse
         online
@@ -48,58 +54,149 @@ function Collection({
 }
 
 test.each(["all", "pins", "mentions", "reactions"] as const)(
-  "keeps %s rows and retry focus while delaying refresh for three seconds",
+  "keeps %s rows and retry focus while delaying refresh for five seconds",
   (kind) => {
     vi.useFakeTimers();
-    try {
-      const refresh = vi.fn();
-      const view = render(
-        <Collection kind={kind} status="network" refresh={refresh} />,
-      );
-      const row = screen.getByRole("button", { name: "Preserved message" });
-      const retry = screen.getByRole("button", { name: /Retry update:/ });
-      retry.focus();
-      fireEvent.click(retry);
-      expect(refresh).toHaveBeenCalledOnce();
-      const notice = document.activeElement;
-      view.rerender(
-        <Collection kind={kind} status="refreshing" refresh={refresh} />,
-      );
-      expect(document.activeElement).toBe(notice);
-      expect(notice?.hasAttribute("data-quiet")).toBe(true);
-      act(() => vi.advanceTimersByTime(2_999));
-      expect(screen.queryByText("Updating the list…")).toBeNull();
-      expect(screen.getByRole("button", { name: "Preserved message" })).toBe(
-        row,
-      );
-      act(() => vi.advanceTimersByTime(1));
-      expect(screen.getByText("Updating the list…")).toBeTruthy();
-      expect(document.activeElement).toBe(notice);
-      view.rerender(
-        <Collection kind={kind} status="ready" refresh={refresh} />,
-      );
-      expect(screen.queryByText("Updating the list…")).toBeNull();
-      expect(document.activeElement).toBe(row);
-    } finally {
-      vi.useRealTimers();
-    }
+    mockHeaderResize();
+    const refresh = vi.fn();
+    const view = render(
+      <Collection kind={kind} status="network" refresh={refresh} />,
+    );
+    const row = screen.getByRole("button", { name: "Preserved message" });
+    const retry = screen.getByRole("button", { name: /Retry update:/ });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(refresh).toHaveBeenCalledOnce();
+    const notice = document.activeElement;
+    view.rerender(
+      <Collection kind={kind} status="refreshing" refresh={refresh} />,
+    );
+    expect(document.activeElement).toBe(notice);
+    expect(notice?.hasAttribute("data-quiet")).toBe(true);
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Preserved message" })).toBe(row);
+    act(() => vi.advanceTimersByTime(1));
+    expect(
+      screen.getByText("Updating the list…").closest("header"),
+    ).toBeTruthy();
+    expect(notice?.hasAttribute("data-quiet")).toBe(true);
+    expect(document.activeElement).toBe(notice);
+    view.rerender(<Collection kind={kind} status="ready" refresh={refresh} />);
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(document.activeElement).toBe(row);
   },
 );
 
 test("cancels the pending announcement when a quick refresh completes", () => {
   vi.useFakeTimers();
-  try {
-    const refresh = vi.fn();
-    const view = render(<Collection status="refreshing" refresh={refresh} />);
-    const row = screen.getByRole("button", { name: "Preserved message" });
-    row.focus();
-    expect(screen.queryByText("Updating the list…")).toBeNull();
-    act(() => vi.advanceTimersByTime(2_500));
-    view.rerender(<Collection status="ready" refresh={refresh} />);
-    act(() => vi.advanceTimersByTime(3_000));
-    expect(screen.queryByText("Updating the list…")).toBeNull();
-    expect(document.activeElement).toBe(row);
-  } finally {
-    vi.useRealTimers();
-  }
+  const refresh = vi.fn();
+  const view = render(<Collection status="refreshing" refresh={refresh} />);
+  const row = screen.getByRole("button", { name: "Preserved message" });
+  row.focus();
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  act(() => vi.advanceTimersByTime(2_500));
+  view.rerender(<Collection status="ready" refresh={refresh} />);
+  act(() => vi.advanceTimersByTime(3_000));
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(document.activeElement).toBe(row);
 });
+
+test.each([
+  ["all", "Loading saved messages…"],
+  ["pins", "Loading messages…"],
+  ["mentions", "Loading mentions…"],
+  ["reactions", "Loading reactions…"],
+] as const)(
+  "delays %s on first read and resets when reopened",
+  (kind, label) => {
+    vi.useFakeTimers();
+    const open = () =>
+      render(<Collection kind={kind} status="loading" refresh={vi.fn()} />);
+    const first = open();
+    act(() => vi.advanceTimersByTime(900));
+    first.unmount();
+    const second = open();
+    act(() => vi.advanceTimersByTime(999));
+    expect(screen.queryByText(label)).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText(label).getAttribute("role")).toBe("status");
+    second.rerender(
+      <Collection kind={kind} status="ready" refresh={vi.fn()} />,
+    );
+    expect(screen.queryByText(label)).toBeNull();
+  },
+);
+
+function mockHeaderResize() {
+  let resize = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  return () => resize();
+}
+
+test("refresh adapts to width and title clipping without restarting the timer", () => {
+  vi.useFakeTimers();
+  const resize = mockHeaderResize();
+  render(<Collection status="refreshing" refresh={vi.fn()} />);
+  const header = screen.getByRole("banner");
+  const progress = header.querySelector(".collection-refresh");
+  let width = 400;
+  Object.defineProperty(header, "offsetWidth", { get: () => width });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(progress?.hasAttribute("data-narrow")).toBe(true);
+  width = 480;
+  resize();
+  expect(progress?.hasAttribute("data-narrow")).toBe(false);
+  const title = screen.getByRole("heading");
+  Object.defineProperty(title, "scrollWidth", { value: 250 });
+  resize();
+  expect(progress?.hasAttribute("data-narrow")).toBe(true);
+  expect(screen.getByText("Updating the list…").getAttribute("role")).toBe(
+    "status",
+  );
+});
+
+test.each([true, false])(
+  "ends refresh at the current opacity (motion enabled: %s)",
+  (motion) => {
+    vi.useFakeTimers();
+    mockHeaderResize();
+    vi.stubGlobal("matchMedia", () => ({ matches: motion }));
+    const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+    const indicator = view.container.querySelector(".collection-refresh");
+    const animation = {
+      effect: { getComputedTiming: () => ({ progress: 0.35 }) },
+      cancel: vi.fn(),
+      onfinish: () => {},
+    };
+    const animate = vi.fn(() => animation);
+    Object.defineProperty(indicator, "animate", { value: animate });
+    act(() => vi.advanceTimersByTime(5_000));
+    view.rerender(<Collection status="ready" refresh={vi.fn()} />);
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(indicator?.hasAttribute("data-fading")).toBe(motion);
+    if (motion) {
+      expect(animate).toHaveBeenNthCalledWith(
+        1,
+        { opacity: [0, 1] },
+        expect.objectContaining({ duration: 240 }),
+      );
+      expect(animate).toHaveBeenNthCalledWith(
+        2,
+        { opacity: [0.35, 0] },
+        expect.objectContaining({ duration: 160 }),
+      );
+      animation.onfinish();
+      expect(indicator?.hasAttribute("data-fading")).toBe(false);
+    } else expect(animate).not.toHaveBeenCalled();
+  },
+);

@@ -14,7 +14,6 @@ import { animateAndroidScreen } from "../appearance/android-screen-motion.ts";
 import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -29,6 +28,7 @@ import {
   type openSearchResults,
   searchRowsDenied,
 } from "./search-results-session.ts";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 
 export type SearchSession = ReturnType<typeof openSearchResults>;
 export type SearchKind = "posts" | "files";
@@ -243,7 +243,7 @@ export function SearchResultsPanel({
   const empty = tab?.status === "ready" && !hasRows;
   const scopeName = scope ? scope.displayName || scope.name : null;
   const failedIn = text.failedIn(scopeName);
-  const showRefresh = useCollectionRefreshVisibility(loading && hasRows);
+  const showRefresh = useDelayedVisibility(loading && hasRows);
   const canContinue = hasRows && online && !tab?.isEnd;
   useEffect(() => {
     const { restore: destination, focus: target } = opening.current;

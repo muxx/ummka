@@ -1755,8 +1755,8 @@ test.each(["Saved messages", "Mentions and reactions"] as const)(
     fireEvent.click(screen.getByRole("button", { name }));
     const pane = within(await screen.findByRole("complementary", { name }));
     expect(
-      pane.getByText(saved ? "Loading saved messages…" : "Loading mentions…"),
-    ).toBeTruthy();
+      pane.queryByText(saved ? "Loading saved messages…" : "Loading mentions…"),
+    ).toBeNull();
     await act(async () => finish());
     expect(pane.queryByRole("button", { name: row })).toBeNull();
     expect(pane.queryByText(/Late (saved|mention)/)).toBeNull();

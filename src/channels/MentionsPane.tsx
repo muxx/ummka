@@ -2,11 +2,9 @@ import { memo, type ReactNode, useEffect, useId, useMemo, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
+import { CollectionRefresh } from "./CollectionLoading.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
-import {
-  CollectionReadNotice,
-  usePostCollectionRefresh,
-} from "./CollectionReadNotice.tsx";
+import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
   CollectionScroll,
@@ -119,7 +117,9 @@ export function MentionsPane({
   reading?: CollectionReading;
   close: () => void;
 }) {
-  const showRefresh = usePostCollectionRefresh(state.status);
+  const progress = (
+    <CollectionRefresh status={state.status} language={language} />
+  );
   const text = mentionCopy[language],
     common = collectionCopy[language];
   const id = useId();
@@ -174,6 +174,7 @@ export function MentionsPane({
       aria-labelledby={id}
     >
       <CollectionHeader
+        progress={progress}
         compact={compact}
         icon={tabs ? null : <MentionMark />}
         caption={team}
@@ -195,7 +196,6 @@ export function MentionsPane({
         <CollectionReadNotice
           kind="mentions"
           status={state.status}
-          showRefresh={showRefresh}
           hasResponse={state.hasResponse}
           online={online}
           language={language}

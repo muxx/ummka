@@ -4,6 +4,7 @@ import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import "./collection-header.css";
 
 export function CollectionHeader({
+  progress,
   icon,
   children,
   caption,
@@ -11,6 +12,7 @@ export function CollectionHeader({
   closeLabel,
   close,
 }: {
+  progress?: ReactNode;
   icon: ReactNode;
   children: ReactNode;
   caption: ReactNode;
@@ -40,6 +42,7 @@ export function CollectionHeader({
         </div>
         <p>{caption}</p>
       </div>
+      {progress}
       <PaneSizeToggle />
       {!compact && closeButton}
     </header>
