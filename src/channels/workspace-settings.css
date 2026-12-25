@@ -192,6 +192,7 @@
 .settings-group--untitled {
   padding-top: 16px;
 }
+.workspace-settings__panel .panel-state,
 .appearance-fields .settings-group {
   padding-left: var(--settings-inset);
   padding-right: var(--settings-inset);
@@ -319,18 +320,16 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-content: center;
   align-items: start;
-  gap: 10px;
   border-radius: 6px;
   font-size: 0.88rem;
   line-height: 1.4;
 }
 .settings-check > span {
-  display: grid;
-  gap: 2px;
   min-width: 0;
 }
 .settings-check small {
   display: block;
+  margin-top: 2px;
   color: var(--muted);
   font-size: 0.8rem;
   line-height: 1.4;
@@ -338,7 +337,7 @@
 .settings-check input {
   width: 17px;
   height: 17px;
-  margin: 2px 0 0;
+  margin: 2px 10px 0 0;
   accent-color: var(--accent);
 }
 /* Android 7 WebView predates grid and flex gap. */
@@ -349,7 +348,6 @@
   }
   .settings-check input {
     flex: none;
-    margin-right: 10px;
   }
 }
 .settings-check:not([data-disabled]) {
@@ -453,13 +451,14 @@
 .settings-notification-feedback {
   flex: none;
   max-height: 35%;
+  padding: 0 var(--settings-inset);
   overflow-y: auto;
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
 }
 .settings-notification-feedback:has([data-state="done"], [role="alert"]) {
-  padding: 10px var(--settings-inset) 0;
+  padding-top: 10px;
 }
 .workspace-settings__panel .settings-notification-feedback p {
   margin: 0;
