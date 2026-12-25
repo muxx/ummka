@@ -257,6 +257,7 @@ export function OwnProfileEditor({
       sessionIssue("unauthorized");
       return;
     }
+    setStatus("");
     if (result.kind === "unconfirmed") {
       setError(copy.unknown);
       setPhase("unknown");
@@ -303,7 +304,6 @@ export function OwnProfileEditor({
     if (!started) return;
     const receipt = beginSave();
     writing.current = true;
-    setStatus("");
     setConflicts({});
     setPhase(checking ? "checking" : "saving");
     saveButton.current?.focus({ preventScroll: true });
@@ -405,16 +405,17 @@ export function OwnProfileEditor({
     );
   }
 
-  const notice =
+  const progress =
     phase === "saving"
       ? copy.saving
       : phase === "checking"
         ? copy.checking
-        : !online
-          ? copy.offline
-          : readStatus === "loading"
-            ? copy.loading
-            : status;
+        : "";
+  const notice = !online
+    ? copy.offline
+    : readStatus === "loading"
+      ? copy.loading
+      : status;
   return (
     <>
       <WindowDialog
@@ -443,7 +444,6 @@ export function OwnProfileEditor({
         <form
           noValidate
           className="modal-form"
-          aria-busy={busy || undefined}
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -466,10 +466,10 @@ export function OwnProfileEditor({
             {fieldContent("position")}
           </div>
           <footer className="own-profile-footer">
-            <p
-              className={busy ? "form-progress" : "window-form-status"}
-              role="status"
-            >
+            <span className="form-progress" role="status">
+              {progress}
+            </span>
+            <p className="window-form-status" role="status">
               {notice}
             </p>
             {error && (

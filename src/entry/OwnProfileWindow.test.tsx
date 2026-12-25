@@ -358,6 +358,15 @@ test.each(["applied", "previous", "different"] as const)(
     }
     expect(f.read).toHaveBeenCalledTimes(2);
     expect(f.write).toHaveBeenCalledOnce();
+    if (outcome === "previous") {
+      const row = screen.getByText("The profile did not change");
+      f.write.mockImplementationOnce(() => new Promise<never>(() => {}));
+      click("Save");
+      expect(screen.getByText("The profile did not change")).toBe(row);
+      expect(
+        screen.getByText("Saving…").closest('[aria-busy="true"]'),
+      ).toBeNull();
+    }
   },
 );
 

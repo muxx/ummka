@@ -310,17 +310,11 @@ export function OwnPresenceMenu({
 
   const durationDisabled = !available || !live || busy;
   const feedback =
-    step === "duration" && !live ? (
-      <p role="status">{confirmation.offline}</p>
-    ) : !available ? (
-      <p role="status">{text.unavailable}</p>
-    ) : busy ? (
-      <p role="status" className="form-progress">
-        {text.pending}
-      </p>
-    ) : failed ? (
-      <p role="alert">{text.failed}</p>
-    ) : null;
+    step === "duration" && !live
+      ? confirmation.offline
+      : !available
+        ? text.unavailable
+        : "";
   if (!plan) {
     const list = page === "list";
     function until(seconds: number) {
@@ -416,7 +410,10 @@ export function OwnPresenceMenu({
                 }}
               />
             ))}
-        {feedback}
+        <p className={feedback ? undefined : "form-progress"} role="status">
+          {feedback || (busy ? text.pending : "")}
+        </p>
+        {!feedback && failed && <p role="alert">{text.failed}</p>}
       </SidebarActionMenu>
     );
   }
@@ -459,22 +456,22 @@ export function OwnPresenceMenu({
     const label = confirmation.action(status, choice.status === "dnd");
     const checking = !other && state === "unknown";
     const observed = currentBadge(other);
-    const message =
+    const progress =
       inFlight === "write"
         ? text.pending
         : inFlight === "read"
           ? confirmation.checking
-          : !live
-            ? confirmation.offline
-            : other
-              ? undefined
-              : state === "confirm"
-                ? undefined
-                : confirmation[state];
+          : "";
+    const message = !live
+      ? confirmation.offline
+      : other
+        ? undefined
+        : state === "confirm"
+          ? undefined
+          : confirmation[state];
     return (
       <form
         className="modal-form"
-        aria-busy={busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           if (!canConnect()) return;
@@ -494,13 +491,14 @@ export function OwnPresenceMenu({
           </p>
         </div>
         <footer>
+          <span className="form-progress" role="status">
+            {progress}
+          </span>
           {message && (
             <p
-              className={busy ? "form-progress" : "presence-confirm-message"}
+              className="presence-confirm-message"
               role={
-                live && !busy && (state === "denied" || checking)
-                  ? "alert"
-                  : "status"
+                live && (state === "denied" || checking) ? "alert" : "status"
               }
             >
               {message}

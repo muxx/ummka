@@ -518,7 +518,12 @@ test.each(["applied", "previous", "unknown"])(
       0,
       outcome === "unknown" ? 503 : 0,
     );
+    const warning = confirm.getByRole("alert");
     fireEvent.click(confirm.getByRole("button", { name: "Check" }));
+    expect(confirm.getByRole("alert")).toBe(warning);
+    expect(
+      confirm.getByRole("status").closest('[aria-busy="true"]'),
+    ).toBeNull();
     await waitFor(() => expect(fixture.reads).toEqual([[userId], [userId]]));
     expect(fixture.writes).toHaveLength(1);
     if (outcome === "applied") {
