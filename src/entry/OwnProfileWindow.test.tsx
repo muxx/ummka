@@ -399,6 +399,22 @@ test("going offline during a profile save keeps the footer stable until the answ
   }
   await act(async () => reject());
   expect(notice?.textContent).toContain("You’re offline");
+
+  f.show({
+    online: true,
+    policy: {
+      ...f.workspace.policy,
+      server: { status: "refreshing", value: null },
+    },
+  });
+  const warning = screen.getByRole("alert");
+  expect(notice?.textContent).toBe("");
+  f.read.mockImplementationOnce(() => new Promise<never>(() => {}));
+  click("Check");
+  expect(notice?.textContent).toBe("");
+  expect(screen.getByRole("alert")).toBe(warning);
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(f.write).toHaveBeenCalledOnce();
 });
 
 test("a repeated failed profile check announces a fresh result after the pending interval", async () => {

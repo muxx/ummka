@@ -424,7 +424,7 @@ export function OwnProfileEditor({
     ? status
     : !online
       ? copy.offline
-      : readStatus === "loading"
+      : readStatus === "loading" && phase === "edit"
         ? copy.loading
         : status;
   return (
