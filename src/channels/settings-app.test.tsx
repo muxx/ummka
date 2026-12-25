@@ -574,7 +574,10 @@ test.each(["missing display block", "failed settings read"] as const)(
       dialog.queryByRole("tab", { name: "Display" }) ??
         dialog.getByRole("button", { name: "Display" }),
     );
-    await dialog.findByText("Some account settings haven’t loaded yet.");
+    const notice = await dialog.findByText(
+      "Some account settings haven’t loaded yet.",
+    );
+    expect(notice.matches(".settings-note[role=status]")).toBe(true);
     const picker = await dialog.findByRole("button", {
       name: "Time zone Vladivostok",
     });

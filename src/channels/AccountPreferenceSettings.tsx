@@ -121,7 +121,7 @@ export function AccountPreferenceSettings({
   const display = preferences?.display,
     composer = preferences?.composerKeys;
   const missingPreferences = (
-    <p role="status">
+    <p className="settings-note" role="status">
       {page === "display"
         ? label(
             "Часть настроек аккаунта ещё не загружена.",

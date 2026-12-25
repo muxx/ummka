@@ -168,7 +168,7 @@
 /* The gutter belongs to hover, focus and slow saves. Content shares one edge. */
 .workspace-settings__panel > h3 {
   margin: 0;
-  padding-inline: var(--settings-inset);
+  padding: 0 var(--settings-inset);
   font-size: 1.05rem;
 }
 
@@ -195,19 +195,18 @@
   padding-top: 16px;
 }
 .appearance-fields .settings-group {
-  padding-inline: var(--settings-inset);
+  padding-left: var(--settings-inset);
+  padding-right: var(--settings-inset);
 }
-:is(.appearance-fields, .settings-shortcuts) > .settings-group,
+.appearance-fields > .settings-group,
+.settings-shortcuts > .settings-group,
 .settings-group.settings-updates {
   --settings-heading-gap: 16px;
 }
-.workspace-settings__panel
-  :is(
-    .window-select,
-    .settings-check,
-    .settings-values > div,
-    .account-security__row
-  ) {
+.workspace-settings__panel .window-select,
+.settings-check,
+.settings-values > div,
+.workspace-settings__panel .account-security__row {
   min-height: var(--settings-row-height);
   padding: 4px var(--settings-inset);
 }
@@ -215,7 +214,7 @@
 /* Notes, loading and connection states */
 .workspace-settings__panel .settings-note {
   margin: 0;
-  padding-inline: var(--settings-inset);
+  padding: 0 var(--settings-inset);
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
@@ -344,6 +343,17 @@
   margin: 2px 0 0;
   accent-color: var(--accent);
 }
+/* Android 7 WebView predates grid and flex gap. */
+@supports not (display: grid) {
+  .settings-check {
+    display: flex;
+    align-items: flex-start;
+  }
+  .settings-check input {
+    flex: none;
+    margin-right: 10px;
+  }
+}
 .settings-check:not([data-disabled]) {
   cursor: pointer;
 }
@@ -367,7 +377,7 @@
 /* Notification rows */
 .account-notifications .settings-group > p {
   margin: 0;
-  padding-inline: var(--settings-inset);
+  padding: 0 var(--settings-inset);
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
@@ -414,7 +424,7 @@
   grid-column: 1 / -1;
 }
 .settings-shortcuts dl {
-  padding-inline: var(--settings-inset);
+  padding: 0 var(--settings-inset);
   display: grid;
   grid-template-columns: subgrid;
   row-gap: 12px;
@@ -486,7 +496,8 @@
   margin-bottom: calc(var(--settings-heading-gap) - 8px);
 }
 .workspace-settings__panel .settings-updates > :not(.settings-check) {
-  margin-inline: var(--settings-inset);
+  margin-left: var(--settings-inset);
+  margin-right: var(--settings-inset);
 }
 .workspace-settings__panel .settings-updates p {
   margin-block: 0;
@@ -509,7 +520,8 @@
   padding: 0;
 }
 .appearance-fields .settings-group > h4 {
-  margin-inline: 0;
+  margin-left: 0;
+  margin-right: 0;
 }
 .appearance-fields .desktop-zoom {
   row-gap: var(--settings-heading-gap);
