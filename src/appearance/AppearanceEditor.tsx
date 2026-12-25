@@ -90,14 +90,22 @@ function contrastProblem({ roles: [foreground, background] }: PaletteError) {
   return "text";
 }
 
+export function revealPaletteActions(editor: Element) {
+  const nearest = { block: "nearest", inline: "nearest" } as const;
+  // Keep both in view when they fit. In a shorter pane the message takes priority.
+  editor.querySelector(".appearance-actions :focus")?.scrollIntoView?.(nearest);
+  editor
+    .querySelector(".appearance-feedback:not(:empty)")
+    ?.scrollIntoView?.(nearest);
+}
+
 export default function AppearanceEditor({
   language,
 }: {
   language: EntryLanguage;
 }) {
   const text = copy[language];
-  const feedback = useRef<HTMLParagraphElement>(null);
-  const actions = useRef<HTMLElement>(null);
+  const fields = useRef<HTMLDivElement>(null);
   const { settings, mode } = useSyncExternalStore(
     windowAppearance.subscribe,
     windowAppearance.getSnapshot,
@@ -119,11 +127,8 @@ export default function AppearanceEditor({
     setError(null);
   }
   useLayoutEffect(() => {
-    if (!error && applied?.key !== paletteKey) return;
-    const nearest = { block: "nearest", inline: "nearest" } as const;
-    // Keep both in view when they fit. In a shorter pane the message takes priority.
-    actions.current?.querySelector(":focus")?.scrollIntoView?.(nearest);
-    feedback.current?.scrollIntoView?.(nearest);
+    if (fields.current && (error || applied?.key === paletteKey))
+      revealPaletteActions(fields.current);
   }, [error, applied, paletteKey]);
   function edit(action: () => void) {
     setApplied(null);
@@ -142,7 +147,7 @@ export default function AppearanceEditor({
     (role) => saved[role].toLowerCase() !== auroraColors[mode][role],
   );
   return (
-    <div className="appearance-fields modal-scroll">
+    <div ref={fields} className="appearance-fields modal-scroll">
       {isDesktop && <DesktopZoom language={language} />}
       <section className="settings-group">
         <h4>{text.theme}</h4>
@@ -198,7 +203,7 @@ export default function AppearanceEditor({
           ))}
         </div>
         <p
-          ref={feedback}
+          className="appearance-feedback"
           role="status"
           data-saved={(!error && applied?.key === paletteKey) || undefined}
         >
@@ -206,7 +211,7 @@ export default function AppearanceEditor({
             (applied?.key === paletteKey ? applied.message : "")}
         </p>
       </section>
-      <footer ref={actions} className="appearance-actions">
+      <footer className="appearance-actions">
         <button
           className="form-action"
           type="button"

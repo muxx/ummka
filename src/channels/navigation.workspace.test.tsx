@@ -119,6 +119,37 @@ test.skipIf(isMobile)(
 );
 
 test.skipIf(isMobile)(
+  "resizing with Apply focused keeps the palette validation message visible",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    resizeWorkspace(320);
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const settings = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(settings.getByRole("button", { name: "Appearance" }));
+    const navigation = settings.getByLabelText<HTMLInputElement>("Navigation");
+    fireEvent.change(settings.getByLabelText("Selected channel"), {
+      target: { value: navigation.value },
+    });
+    const apply = settings.getByRole("button", { name: "Apply colors" });
+    act(() => apply.focus());
+    fireEvent.click(apply);
+    const message = settings.getByText(/selected channel blends/);
+    const revealMessage = vi.fn();
+    message.scrollIntoView = revealMessage;
+    apply.scrollIntoView = vi.fn();
+    fireEvent.resize(window);
+    expect(apply.scrollIntoView).toHaveBeenCalledBefore(revealMessage);
+    expect(revealMessage).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(apply);
+  },
+);
+
+test.skipIf(isMobile)(
   "zoom keeps focus in the default notification panel",
   async () => {
     vi.stubGlobal("matchMedia", () =>

@@ -10,7 +10,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { version } from "../../package.json";
-import AppearanceEditor from "../appearance/AppearanceEditor";
+import AppearanceEditor, {
+  revealPaletteActions,
+} from "../appearance/AppearanceEditor";
 import { AppearanceMark } from "../appearance/AppearanceMark";
 import { windowAppearance } from "../appearance/window";
 import { isMobile, usesCommandKey } from "../build-platform";
@@ -247,6 +249,10 @@ export default function WorkspaceSettings({
     const field = dialog.current?.querySelector(
       ".workspace-settings__body :focus-visible",
     );
+    const palette = field
+      ?.closest(".appearance-actions")
+      ?.closest(".appearance-fields");
+    if (palette) return revealPaletteActions(palette);
     (field?.closest(".settings-check") ?? field)?.scrollIntoView?.({
       block: "nearest",
       inline: "nearest",
