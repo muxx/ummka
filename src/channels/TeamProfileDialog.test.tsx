@@ -615,7 +615,10 @@ test("checks newly attached policy before submitting a closure and keeps the dom
   expect(settings.queryByRole("checkbox")).toBeNull();
   expect(domains.value).toBe("company.test");
   expect(access.patchTeamAccess).not.toHaveBeenCalled();
+  const feedback = settings.getByText("Access not saved.");
   fireEvent.click(save);
+  expect(settings.getByText("Access not saved.")).toBe(feedback);
+  expect(feedback.classList.contains("form-progress")).toBe(false);
   await settings.findByText("Access saved.");
   expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
     teamId,

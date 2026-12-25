@@ -1022,7 +1022,9 @@ export function TeamInvitePeopleDialog({
   const pickedCount = (invitingGuests ? 0 : selected.size) + pickedEmails.size;
   const atLimit = pickedCount >= teamMemberAdditionLimit;
   const countMessage =
-    !invitingGuests && pending.size
+    !invitingGuests &&
+    pending.size &&
+    (working !== "add" || latestResult.revealPending)
       ? text.unknown(pending.size)
       : atLimit
         ? text.limit
@@ -1066,7 +1068,7 @@ export function TeamInvitePeopleDialog({
       : "",
     !working && !invitingGuests && checkFailed ? text.checkFailed : "",
     !working ||
-    (working === "add" && !pending.size) ||
+    working === "add" ||
     (!invitingGuests && latestResult.revealPending)
       ? countMessage
       : "",

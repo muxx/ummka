@@ -1125,7 +1125,7 @@ test("announces the email receipt before and after closing during member additio
   const receipt = "Accepted: 1. Failed: 1. Unconfirmed: 1.";
   const liveReceipt = await dialog.findByText(receipt);
   expect(liveReceipt.closest('[role="status"]')?.textContent).toBe(
-    `Adding… ${receipt}`,
+    `Adding… ${receipt} Selected: 1`,
   );
 
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
@@ -1168,6 +1168,9 @@ test.each([false, true])(
     fireEvent.change(search, { target: { value: address } });
     fireEvent.keyDown(search, { key: "Enter" });
     fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+    expect(
+      dialog.getByText(partial ? "Selected: 3" : "Selected: 2"),
+    ).toBeTruthy();
     await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
     const receipt = dialog.getByText("Added to the team: 1.");
     expect(receipt.closest('[role="status"]')?.textContent).toBe(
@@ -1414,7 +1417,7 @@ test("announces a refused resend and the earlier uncertainty during member addit
 
   const refused = await dialog.findByText("Refused resends: 1.");
   expect(refused.closest('[role="status"]')?.textContent).toBe(
-    "Adding… Accepted: 0. Failed: 0. Unconfirmed: 1. Refused resends: 1.",
+    "Adding… Accepted: 0. Failed: 0. Unconfirmed: 1. Refused resends: 1. Selected: 1",
   );
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   expect(report).toHaveBeenCalledExactlyOnceWith(
