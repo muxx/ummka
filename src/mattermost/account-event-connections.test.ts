@@ -1039,10 +1039,18 @@ test("directory notices bypass desktop history compaction while the initial snap
         true,
       );
     expect(owners().get("vera")?.verified).toBe(true);
-    await receive(
-      { kind: "profileChanged", userId: vera.id, username: "renamed" },
-      lifetime,
-    );
+    const status = {
+      kind: "profileChanged",
+      userId: vera.id,
+      username: "vera",
+      active: true,
+      updateAt: 32,
+      customStatus: "",
+    } as const;
+    await receive(status, lifetime);
+    expect(owners().get("vera")?.profile).toBe(vera);
+    await receive({ ...status, username: "renamed" }, lifetime);
+    await receive(status, lifetime);
     expect(owners().get("vera")?.profile).toBeFalsy();
     expect(owners().get("sam")?.verified).toBe(true);
     const mounted = new AbortController();

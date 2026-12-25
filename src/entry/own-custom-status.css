@@ -160,12 +160,6 @@
 .own-status-fields[data-empty] {
   height: 490px;
 }
-.own-status-wait {
-  color: var(--muted);
-}
-.own-status-wait:empty {
-  position: absolute;
-}
 
 .own-status-editor [data-writing] .own-status-input,
 .own-status-editor [data-writing] .own-status-date input,
