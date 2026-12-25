@@ -11,18 +11,32 @@
 .own-status-fields > .own-status-date:not(:last-child) {
   margin-bottom: 4px;
 }
-.own-status-date > label,
+.own-status-day,
 .own-status-date > .window-select {
   flex: 1 1 5.5rem;
   margin: 6px;
 }
-.own-status-date > label {
+.own-status-day {
   flex: 2 1 11rem;
+  min-width: 0;
+}
+.own-status-day > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.own-status-day label {
   line-height: 1.25;
-  gap: 5px;
+}
+.own-status-date-error {
+  color: var(--error);
+  margin-inline-start: 8px;
+  font-size: 0.8rem;
+  line-height: 1.25;
 }
 @media (max-width: 520px) {
-  .own-status-date > label {
+  .own-status-day {
     flex-basis: 100%;
   }
 }

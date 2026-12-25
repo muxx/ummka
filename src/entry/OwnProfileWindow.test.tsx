@@ -1484,7 +1484,15 @@ test("retains the chosen instant through the repeated hour on a system with a te
     expect(screen.getByText("For example, 2027-01-31").id).toBe(
       field.getAttribute("aria-describedby"),
     );
+    field.focus();
+    vi.mocked(field.scrollIntoView).mockClear();
     fireEvent.change(field, { target: { value: "2026-11-01T" } });
+    const error = screen.getByText("Choose a future date and time.");
+    expect(field.getAttribute("aria-describedby")).toContain(error.id);
+    expect(document.activeElement).toBe(field);
+    expect(vi.mocked(field.scrollIntoView).mock.contexts).toEqual([
+      field.closest(".own-status-day"),
+    ]);
     expect(field.value).toBe("2026-11-01T");
     expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
     chooseTime("Minutes", "31");

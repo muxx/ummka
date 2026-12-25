@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "./language.ts";
 import { ownStatusCopy } from "./own-status-copy.ts";
@@ -49,13 +49,53 @@ export function StatusExpiryFields({
   // A cleared date must keep the independently chosen hour and minute.
   const { date, hour, minute } = exact;
   const error = invalid ? id + "-date-error" : undefined;
+  const [editingDate, setEditingDate] = useState(false);
+  const reveal = useRef(false);
+  const warning = useRef<HTMLSpanElement>(null);
+  const day = useRef<HTMLDivElement>(null);
+  function change(next: ExpiryParts) {
+    const changedDate = next.date !== date;
+    if (!changedDate && next.hour === hour && next.minute === minute) return;
+    setEditingDate(changedDate);
+    reveal.current = true;
+    onChange(next);
+  }
+  useLayoutEffect(() => {
+    if (!reveal.current) return;
+    reveal.current = false;
+    if (!warning.current) return;
+    const field = day.current;
+    if (editingDate && field) {
+      // A software keyboard can leave room only for the input.
+      const area = field.closest(".modal-scroll");
+      const target =
+        area && field.offsetHeight > area.clientHeight + 1
+          ? field.querySelector("input")
+          : field;
+      target?.scrollIntoView({ block: "nearest" });
+    } else warning.current.scrollIntoView({ block: "nearest" });
+  });
+  const problem = invalid && (
+    <span
+      ref={warning}
+      className={editingDate ? "own-status-date-error" : "window-form-error"}
+      role="status"
+      id={error}
+    >
+      {c.badDate}
+    </span>
+  );
   const useTwelve = hourCycle ? hourCycle === "h12" : language === "en";
   return (
     <>
       <div className="own-status-date">
-        <label>
-          {c.date}
+        <div className="own-status-day" ref={day}>
+          <div>
+            <label htmlFor={id + "-day"}>{c.date}</label>
+            {editingDate && problem}
+          </div>
           <input
+            id={id + "-day"}
             type={plainDate ? "text" : "date"}
             ref={(field) => {
               if (field) setPlainDate(field.type === "text");
@@ -67,11 +107,9 @@ export function StatusExpiryFields({
             }
             value={date}
             disabled={disabled}
-            onChange={(event) =>
-              onChange({ ...exact, date: event.target.value })
-            }
+            onChange={(event) => change({ ...exact, date: event.target.value })}
           />
-        </label>
+        </div>
         <WindowSelect
           label={c.hours}
           invalid={invalid}
@@ -79,7 +117,7 @@ export function StatusExpiryFields({
           value={hour}
           options={useTwelve ? twelve : military}
           disabled={disabled}
-          onChange={(next) => onChange({ ...exact, hour: next })}
+          onChange={(next) => change({ ...exact, hour: next })}
         />
         <WindowSelect
           label={c.minutes}
@@ -88,10 +126,11 @@ export function StatusExpiryFields({
           value={minute}
           options={minutes}
           disabled={disabled}
-          onChange={(next) => onChange({ ...exact, minute: next })}
+          onChange={(next) => change({ ...exact, minute: next })}
         />
       </div>
       {plainDate && <small id={id + "-format"}>{c.dateFormat}</small>}
+      {!editingDate && problem}
     </>
   );
 }
