@@ -893,9 +893,7 @@ test("reopening Saved keeps the previous rows through a failed refresh and retri
   retry.focus();
   fireEvent.click(retry);
   await waitFor(() => expect(finish).toBeDefined());
-  expect(
-    document.activeElement?.matches(".panel-state--refresh[data-quiet]"),
-  ).toBe(true);
+  expect(document.activeElement).toBe(stale.closest(".collection-rows"));
   await act(async () => finish(previous));
   await pane().findByText("Saved messages updated");
   expect(document.activeElement).toBe(stale);

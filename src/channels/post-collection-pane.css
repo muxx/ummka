@@ -176,6 +176,9 @@
   overflow-anchor: none;
   padding: 13px 14px;
 }
+.collection-rows:focus {
+  --focus-offset: -2px;
+}
 .collection-return-status {
   position: sticky;
   z-index: 1;

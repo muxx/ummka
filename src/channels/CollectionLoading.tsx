@@ -36,27 +36,30 @@ export function CollectionLoading({
 // A reversed CSS transition shortens the fade when a request finishes mid-entry.
 function fadeProgress(node: HTMLElement) {
   const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)");
-  if (!motion?.matches || !node.animate) return;
+  if (!motion || !node.animate) return;
 
-  let fade = node.animate({ opacity: [0, 1] }, { duration: 240, fill: "both" });
+  let fade = motion.matches
+    ? node.animate({ opacity: [0, 1] }, { duration: 240, fill: "both" })
+    : undefined;
   const stop = () => {
-    motion.removeEventListener("change", stop);
-    fade.cancel();
+    motion.removeEventListener?.("change", stop);
+    fade?.cancel();
+    fade = undefined;
     node.removeAttribute("data-fading");
   };
-  motion.addEventListener("change", stop);
+  if (fade) motion.addEventListener?.("change", stop);
   return () => {
-    const opacity = fade.effect?.getComputedTiming().progress ?? 0;
-    if (!node.isConnected || !motion.matches || !opacity) {
-      stop();
-      return;
-    }
-    fade.cancel();
+    const opacity = fade
+      ? (fade.effect?.getComputedTiming?.().progress ?? 0)
+      : 1;
+    stop();
+    if (!node.isConnected || !motion.matches || !opacity) return;
     node.setAttribute("data-fading", "");
     fade = node.animate(
       { opacity: [opacity, 0] },
       { duration: 160, fill: "backwards" },
     );
+    motion.addEventListener?.("change", stop);
     fade.onfinish = stop;
   };
 }
@@ -86,17 +89,20 @@ export function CollectionRefresh({
       )
         node.setAttribute("data-narrow", "");
     };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(header);
-    // Expand can appear without resizing the pane. The same group holds Back in compact mode.
-    const actions = header.querySelector(
-      ".pane-header-actions, .collection-header__back",
-    );
-    if (actions) observer.observe(actions);
+    const observer =
+      typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    if (observer) {
+      measure();
+      observer.observe(header);
+      // Expand can appear without resizing the pane.
+      const actions = header.querySelector(
+        ".pane-header-actions, .collection-header__back",
+      );
+      if (actions) observer.observe(actions);
+    } else node.setAttribute("data-narrow", "");
     const fadeOut = fadeProgress(node);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       fadeOut?.();
     };
   }, [visible]);

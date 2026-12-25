@@ -13,6 +13,7 @@ import {
   CollectionRefresh,
 } from "./CollectionLoading.tsx";
 import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+import { CollectionScroll } from "./CollectionScroll.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 
 afterEach(() => {
@@ -30,28 +31,30 @@ function Collection({
   status: string;
   refresh: () => void;
 }) {
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <div ref={list}>
+    <>
       <header>
         <h2 ref={heading}>Saved messages</h2>
         <CollectionRefresh status={status} language="en" />
       </header>
-      <CollectionReadNotice
-        kind={kind}
-        status={status}
-        hasResponse
-        online
-        language="en"
-        list={list}
-        heading={heading}
-        refresh={refresh}
-      />
-      <button type="button" data-collection-post="saved">
-        Preserved message
-      </button>
-    </div>
+      <CollectionScroll pane={list} label="Messages">
+        <CollectionReadNotice
+          kind={kind}
+          status={status}
+          hasResponse
+          online
+          language="en"
+          list={list}
+          heading={heading}
+          refresh={refresh}
+        />
+        <button type="button" data-collection-post="saved">
+          Preserved message
+        </button>
+      </CollectionScroll>
+    </>
   );
 }
 
@@ -69,12 +72,11 @@ test.each(["all", "pins", "mentions", "reactions"] as const)(
     retry.focus();
     fireEvent.click(retry);
     expect(refresh).toHaveBeenCalledOnce();
-    const notice = document.activeElement;
+    const region = screen.getByRole("region", { name: "Messages" });
     view.rerender(
       <Collection kind={kind} status="refreshing" refresh={refresh} />,
     );
-    expect(document.activeElement).toBe(notice);
-    expect(notice?.hasAttribute("data-quiet")).toBe(true);
+    expect(document.activeElement).toBe(region);
     act(() => vi.advanceTimersByTime(4_999));
     expect(screen.queryByText("Updating the list…")).toBeNull();
     expect(screen.getByRole("button", { name: "Preserved message" })).toBe(row);
@@ -82,13 +84,67 @@ test.each(["all", "pins", "mentions", "reactions"] as const)(
     expect(
       screen.getByText("Updating the list…").closest("header"),
     ).toBeTruthy();
-    expect(notice?.hasAttribute("data-quiet")).toBe(true);
-    expect(document.activeElement).toBe(notice);
+    expect(document.activeElement).toBe(region);
     view.rerender(<Collection kind={kind} status="ready" refresh={refresh} />);
     expect(screen.queryByText("Updating the list…")).toBeNull();
     expect(document.activeElement).toBe(row);
   },
 );
+
+test.each([true, false])(
+  "restores Retry on repeat failure only if focus stayed on the list (%s)",
+  (stayed) => {
+    const panel = (status: string) => (
+      <Collection status={status} refresh={vi.fn()} />
+    );
+    const view = render(panel("network"));
+    fireEvent.click(screen.getByRole("button", { name: /Retry update:/ }));
+    view.rerender(panel("refreshing"));
+    const row = screen.getByRole("button", { name: "Preserved message" });
+    if (!stayed) row.focus();
+    view.rerender(panel("network"));
+    expect(document.activeElement).toBe(
+      stayed ? screen.getByRole("button", { name: /Retry update:/ }) : row,
+    );
+  },
+);
+
+test("keeps a labelled dot on WebViews without ResizeObserver", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", undefined);
+  const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+  const header = screen.getByRole("banner");
+  Object.defineProperty(header, "offsetWidth", { value: 480 });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(
+    header.querySelector(".collection-refresh[data-visible][data-narrow]"),
+  ).toBeTruthy();
+  expect(screen.getByText("Updating the list…").getAttribute("role")).toBe(
+    "status",
+  );
+  view.unmount();
+});
+
+test("fades from full opacity when motion is enabled after entry was skipped", () => {
+  vi.useFakeTimers();
+  const preference = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => preference);
+  const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+  const indicator = view.container.querySelector(".collection-refresh");
+  const animate = vi.fn(() => ({ cancel: vi.fn(), onfinish: () => {} }));
+  Object.defineProperty(indicator, "animate", { value: animate });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(animate).not.toHaveBeenCalled();
+  preference.matches = true;
+  preference.dispatchEvent(new Event("change"));
+  view.rerender(<Collection status="ready" refresh={vi.fn()} />);
+  expect(animate).toHaveBeenCalledWith(
+    { opacity: [1, 0] },
+    expect.objectContaining({ duration: 160 }),
+  );
+  animate.mock.results[0].value.onfinish();
+  expect(indicator?.hasAttribute("data-fading")).toBe(false);
+});
 
 test("cancels the pending announcement when a quick refresh completes", () => {
   vi.useFakeTimers();

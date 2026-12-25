@@ -61,7 +61,6 @@ export function CollectionReadNotice({
     : kind === "pins" && status === "storage"
       ? text.storage
       : text.firstReadFailed(name, reason);
-  const notice = useRef<HTMLDivElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const deniedTitle = useRef<HTMLHeadingElement>(null);
   const denied = kind !== "pins" && status === "forbidden";
@@ -86,8 +85,7 @@ export function CollectionReadNotice({
       deniedTitle.current?.focus({ preventScroll: true });
     if (!waitingFocus.current || loading || refreshing) return;
     waitingFocus.current = false;
-    const active = document.activeElement;
-    if (active !== document.body && active !== notice.current) return;
+    if (document.activeElement !== list.current) return;
     if (failed) retry.current?.focus({ preventScroll: true });
     else {
       const row = list.current?.querySelector<HTMLButtonElement>(
@@ -138,7 +136,6 @@ export function CollectionReadNotice({
                   ? "error"
                   : "offline"
           }
-          ref={notice}
           quiet={refreshing}
           role={failed && !coldFailure && !hasResponse ? "alert" : undefined}
           title={coldFailure ? text.firstReadAnnouncement(name, "") : undefined}
@@ -159,7 +156,7 @@ export function CollectionReadNotice({
                 aria-label={hasResponse ? text.retryUpdate(name) : text.retry}
                 onClick={() => {
                   waitingFocus.current = hasResponse;
-                  (hasResponse ? notice.current : heading.current)?.focus({
+                  (hasResponse ? list.current : heading.current)?.focus({
                     preventScroll: true,
                   });
                   refresh();
