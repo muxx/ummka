@@ -360,6 +360,7 @@ test.each([
     if (phase === "write") {
       const notice = screen.getByText("Creating…");
       expect(notice.classList.contains("form-progress")).toBe(true);
+      expect(notice.closest('[aria-busy="true"]')).toBeNull();
       expect(previous.submit.getAttribute("aria-busy")).toBe("true");
       expect(
         previous.submit.closest("footer")?.querySelector(".window-form-status")

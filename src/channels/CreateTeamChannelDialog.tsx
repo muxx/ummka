@@ -143,7 +143,6 @@ export function CreateTeamChannelDialog({
     if (issue === "taken" || submitted.current) return;
     submitted.current = kind;
     setIssue(null);
-    setRefusal(null);
     setPhase("sending");
     const result = await operation.current?.submit(
       {
@@ -156,6 +155,7 @@ export function CreateTeamChannelDialog({
       online,
       permitted,
     );
+    setRefusal(null);
     switch (result?.kind) {
       case "applied":
         readMembership();
@@ -181,21 +181,19 @@ export function CreateTeamChannelDialog({
     }
   }
   const status =
-    phase === "sending"
-      ? ""
-      : phase === "checking"
-        ? text.checking
-        : phase === "unknown"
-          ? text.unknown
-          : !online
-            ? phase === "known"
-              ? text.createdOffline
-              : text.offline
-            : phase === "known"
-              ? text.failed
-              : refusal === null
-                ? ""
-                : text.refused(refusal);
+    phase === "checking"
+      ? text.checking
+      : phase === "unknown"
+        ? text.unknown
+        : !online
+          ? phase === "known"
+            ? text.createdOffline
+            : text.offline
+          : phase === "known"
+            ? text.failed
+            : refusal === null
+              ? ""
+              : text.refused(refusal);
   const blocked = busy || (!online && phase !== "unknown");
   return (
     <WindowDialog
@@ -218,7 +216,6 @@ export function CreateTeamChannelDialog({
       </header>
       <form
         noValidate
-        aria-busy={busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           void create();

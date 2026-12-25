@@ -162,9 +162,9 @@ export function EditTeamChannelDialog({
     }
     setIssue(null);
     setConflict(null);
-    setStatus("");
     setPhase("sending");
     const result = await operation.current?.save(changes);
+    setStatus("");
     switch (result?.kind) {
       case "applied":
         setConfirmed(true);
@@ -211,7 +211,6 @@ export function EditTeamChannelDialog({
       </header>
       <form
         noValidate
-        aria-busy={busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -290,15 +289,15 @@ export function EditTeamChannelDialog({
           <p
             role="status"
             className="window-form-status"
-            data-problem={(Boolean(status) && !busy && online) || undefined}
+            data-problem={
+              (Boolean(status) && phase !== "checking" && online) || undefined
+            }
           >
-            {phase === "sending"
-              ? ""
-              : phase === "checking"
-                ? text.checking
-                : !online
-                  ? text.offline
-                  : status}
+            {phase === "checking"
+              ? text.checking
+              : !online
+                ? text.offline
+                : status}
           </p>
           <button type="button" onClick={close}>
             <StableActionLabel labels={[labels.close, labels.cancel]}>
