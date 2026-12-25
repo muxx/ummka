@@ -236,7 +236,8 @@ function webCandidate(source: string, hostLength?: number) {
         return source.slice(0, i);
     }
     if (
-      (query && !(hostLength && char === "。")) ||
+      (query &&
+        !(hostLength && char === "。" && bareDomain(source.slice(i + 1)))) ||
       groups["("] ||
       groups["["] ||
       groups["{"] ||
@@ -389,8 +390,9 @@ class PostTokenizer extends Tokenizer {
 
   domainLink(
     source: string,
-    previous?: Token,
+    tokens: readonly Token[],
   ): Tokens.Link | Tokens.Text | undefined {
+    const previous = tokens.at(-1);
     if (
       this.lexer.state.inLink ||
       this.lexer.state.inRawBlock ||
@@ -399,12 +401,12 @@ class PostTokenizer extends Tokenizer {
       return;
     const host = bareDomain(source);
     if (!host) return;
-    // A literal opening bracket can split a relative path into two tokens.
-    if (
-      previous?.type === "text" &&
-      previous.raw.endsWith("[") &&
-      endsInPath.test(previous.raw)
-    )
+    // An opening bracket or an escape can split a relative path across
+    // tokens. Check the adjacent text even when the bracket was escaped.
+    let index = tokens.length - 1;
+    while (tokens[index]?.type === "escape") index--;
+    const prefix = tokens[index];
+    if (prefix?.type === "text" && endsInPath.test(prefix.raw))
       return { type: "text", raw: host, text: host };
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
     const candidate = /^[/?#]/u.test(source.slice(host.length))
@@ -1558,7 +1560,7 @@ export function lexPostMarkdown(
             (source, tokens) => {
               const previous = tokens.at(-1);
               if (mode === "channels") {
-                const link = tokenizer.domainLink(source, previous);
+                const link = tokenizer.domainLink(source, tokens);
                 if (link) return link;
               }
               if (

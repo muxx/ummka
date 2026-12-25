@@ -616,6 +616,8 @@ test.each([
   ["www2｡example.org/path", "https://www2.example.org/path"],
   ["www．sub．example.org/path", "https://www.sub.example.org/path"],
   ["sub．example.org/path", "https://sub.example.org/path"],
+  ["www。ホーム。example.org/path", "https://www.xn--ydkk7f.example.org/path"],
+  ["www｡ホーム｡example.org/path", "https://www.xn--ydkk7f.example.org/path"],
   ["ホーム．example.org/path", "https://xn--ydkk7f.example.org/path"],
   ["sub．пример.рф/path", "https://sub.xn--e1afmkfd.xn--p1ai/path"],
   ["sub．example.test/path", "https://sub.example.test/path"],
@@ -794,6 +796,26 @@ test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;", "&#0160;"])(
     }
   },
 );
+
+test.each(["www.example.org", "example.org"])(
+  "preserves ideographic stops within a query on %s",
+  (host) => {
+    const address = host + "/search?q=第一句。第二句";
+    expect(doc(address)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL("https://" + address).href },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+
+test("keeps relative paths literal across escaped delimiters", () => {
+  expect(doc("./folder/\\[example.org] ../dir/\\(чтото.рф)")).toEqual([
+    paragraph(text("./folder/[example.org] ../dir/(чтото.рф)")),
+  ]);
+});
 
 test.each([
   ["&#65;", "A"],

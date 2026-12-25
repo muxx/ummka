@@ -9,10 +9,11 @@ const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
 const label = /[\p{L}\p{M}\p{Nd}-]+/u;
 const dot =
   /[.．]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。｡]/u;
+const wwwPath = String.raw`www\d{0,3}(?:[.。．｡]${label.source})+(?=(?::\d+)?/)`;
 const pathHost = String.raw`${label.source}(?:(?:${dot.source})${label.source})+(?=(?::\d+)?/)`;
 const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:\.${label.source})+`;
 const host = new RegExp(
-  String.raw`^(${plainHost}(?=。)|${pathHost}|${plainHost})(?::(\d+))?`,
+  String.raw`^(${wwwPath}|${plainHost}(?=。)|${pathHost}|${plainHost})(?::(\d+))?`,
   "iu",
 );
 export const fullWidthPunctuation =
