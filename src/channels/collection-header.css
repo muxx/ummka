@@ -18,6 +18,10 @@
 }
 .collection-header .collection-heading h2 {
   flex: 0 1 auto;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 1.09rem;
   font-weight: 700;
   line-height: 1.35;

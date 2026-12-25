@@ -42,6 +42,33 @@ function checkCollectionProgress(row: HTMLElement) {
   const narrow = progress.hasAttribute("data-narrow");
   try {
     progress.setAttribute("data-visible", "");
+    progress.setAttribute("data-narrow", "");
+    // Outside the workspace container, only the width class can select compact layout.
+    const sample = document.createElement("div");
+    sample.dataset.widthClass = compact ? "compact" : "wide";
+    sample.style.cssText = "position:fixed;visibility:hidden;width:320px";
+    const pane = document.createElement("div");
+    pane.className = row.closest("aside")?.className ?? "";
+    const copy = header.cloneNode(true) as HTMLElement;
+    copy.style.gap = "0";
+    pane.append(copy);
+    sample.append(pane);
+    document.body.append(sample);
+    try {
+      const dot = copy.querySelector(".collection-refresh");
+      const edge = compact ? copy : copy.querySelector(".pane-header-actions");
+      if (!dot || !edge) throw Error("Missing progress in isolated header");
+      const bounds = edge.getBoundingClientRect();
+      const gap =
+        (compact ? bounds.right : bounds.left) -
+        dot.getBoundingClientRect().right;
+      if (Math.abs(gap - (compact ? 16 : 8)) > 0.5)
+        throw Error(
+          `Unexpected progress spacing without container queries: ${gap}`,
+        );
+    } finally {
+      sample.remove();
+    }
     for (const dotOnly of [true, false]) {
       progress.toggleAttribute("data-narrow", dotOnly);
       const box = progress.getBoundingClientRect();
