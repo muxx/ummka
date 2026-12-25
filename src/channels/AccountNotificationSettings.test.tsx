@@ -403,6 +403,42 @@ test("a dropped response reads the current server choice before accepting a new 
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
 });
+test("another sound choice announces its own confirmation after the old result", async () => {
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValue({ desktopNotificationSound: "Bing" }),
+    updateOwnNotification: vi
+      .fn()
+      .mockResolvedValueOnce({ desktopNotificationSound: "Ripple" })
+      .mockResolvedValueOnce({ desktopNotificationSound: "Bing" }),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  const previous = await screen.findByText("Saved “Sound”.");
+  fireEvent.click(screen.getByRole("button", { name: "Sound Ripple" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bing" }));
+  expect(screen.getByText("Saved “Sound”.")).toBe(previous);
+  expect(
+    screen
+      .getByText("Saving “Sound”…")
+      .closest('[aria-live="polite"]')
+      ?.contains(previous),
+  ).toBe(false);
+  await waitFor(() =>
+    expect(screen.getByText("Saved “Sound”.")).not.toBe(previous),
+  );
+});
+
 test("the last sound result stays in place until the next notification write settles", async () => {
   const values = { desktopNotificationSound: "Ripple", channel: "true" };
   let finish!: () => void;
@@ -436,6 +472,11 @@ test("the last sound result stays in place until the next notification write set
     screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
   );
   expect(screen.getByText("Saved “Sound”.")).toBe(result);
+  const progress = screen
+    .getByText("Saving “@channel, @here, @all”…")
+    .closest('[aria-live="polite"]');
+  expect(progress).toBeTruthy();
+  expect(progress?.contains(result)).toBe(false);
   await act(async () => finish());
   expect(screen.queryByText("Saved “Sound”.")).toBeNull();
   expect(screen.getByText("Saved “@channel, @here, @all”.")).toBeTruthy();
@@ -465,9 +506,9 @@ test("replacing a queued sound starts a fresh delay on the same control", async 
       fireEvent.click(screen.getByRole("option", { name }));
       act(() => vi.advanceTimersByTime(999));
       expect(sound.getAttribute("aria-busy")).toBe("true");
-      expect(sound.hasAttribute("data-slow")).toBe(false);
+      expect(sound.parentElement?.hasAttribute("data-slow")).toBe(false);
       act(() => vi.advanceTimersByTime(1));
-      expect(sound.getAttribute("data-slow")).toBe("true");
+      expect(sound.parentElement?.getAttribute("data-slow")).toBe("true");
     }
   } finally {
     vi.useRealTimers();
@@ -508,7 +549,7 @@ test("pending changes are visible independently and a refusal only rolls back th
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(screen.getByRole("button", { name: "Sound Ripple" })).toBeTruthy();
   expect(
-    screen.getByText("Saving “Sound”…").classList.contains("form-progress"),
+    Boolean(screen.getByText("Saving “Sound”…").closest(".form-progress")),
   ).toBe(true);
   expect(
     screen
@@ -1087,6 +1128,56 @@ test("a reconnect invalidates eligibility for a thread change queued before disc
   ).toBeNull();
 });
 
+test("returning to notifications restores the same pending choice and deadline", async () => {
+  let finish!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValueOnce({ desktopNotificationSound: "Bing" })
+      .mockResolvedValue({ desktopNotificationSound: "Ripple" }),
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<{ desktopNotificationSound: string }>((resolve) => {
+          finish = () => resolve({ desktopNotificationSound: "Ripple" });
+        }),
+    ),
+  };
+  const panel = (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />
+  );
+  const first = render(panel);
+  const sound = await screen.findByRole("button", { name: "Sound Bing" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(sound);
+    fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+    first.unmount();
+    act(() => vi.advanceTimersByTime(700));
+    const second = render(panel);
+    const pending = () => screen.getByRole("button", { name: "Sound Ripple" });
+    expect(pending().getAttribute("aria-busy")).toBe("true");
+    act(() => vi.advanceTimersByTime(299));
+    expect(pending().closest("[data-slow=true]")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(pending().closest("[data-slow=true]")).toBeTruthy();
+    second.unmount();
+    render(panel);
+    expect(pending().closest("[data-slow=true]")).toBeTruthy();
+    await act(async () => finish());
+    expect(pending().hasAttribute("aria-busy")).toBe(false);
+    expect(pending().closest("[data-slow=true]")).toBeNull();
+    expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("an issued change updates the offline cache even after its panel closes", async () => {
   const values = { desktopNotificationSound: "Bing" };
   let saved!: () => void;
@@ -1141,14 +1232,15 @@ test("a mounted polite status region announces a choice from dispatch to confirm
     />,
   );
   const sound = await screen.findByRole("button", { name: "Sound Bing" });
-  const status = screen.getByRole("status");
+  const [status, result] = screen.getAllByRole("status");
   expect(status.textContent).toBe("");
   fireEvent.click(sound);
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(status.textContent).toContain("Saving “Sound”");
   await act(async () => saved());
-  expect(screen.getByRole("status")).toBe(status);
-  expect(status.textContent).toContain("Saved “Sound”");
+  expect(screen.getAllByRole("status")[0]).toBe(status);
+  expect(status.textContent).toBe("");
+  expect(result.textContent).toContain("Saved “Sound”");
 });
 
 test.each(["trigger", "picker", "checkbox"])(

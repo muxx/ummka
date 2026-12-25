@@ -181,12 +181,16 @@ export function AccountPreferenceSettings({
       <label
         className="settings-check"
         data-disabled={unavailable || undefined}
+        data-slow={
+          (savingPreference(context.actions, kind) &&
+            context.actions.blocked([kind])?.slow) ||
+          undefined
+        }
       >
         <input
           type="checkbox"
           checked={checked}
           aria-busy={savingPreference(context.actions, kind) || undefined}
-          data-slow={context.actions.blocked([kind])?.slow}
           aria-disabled={unavailable || undefined}
           aria-label={title}
           aria-describedby={

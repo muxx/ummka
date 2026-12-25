@@ -133,13 +133,16 @@ export function AccountNotificationSettings({
     if (values?.[kind] === undefined) return null;
     const suggested = kind !== "channel" && !profile?.[kind] && !pending(kind);
     return (
-      <label className="settings-check" data-disabled={disabled || undefined}>
+      <label
+        className="settings-check"
+        data-disabled={disabled || undefined}
+        data-slow={pending(kind)?.slow}
+      >
         <input
           ref={kind !== "channel" ? returnFocusToLevel : undefined}
           type="checkbox"
           aria-label={title}
           aria-busy={Boolean(pending(kind)) || undefined}
-          data-slow={pending(kind)?.slow}
           disabled={disabled}
           checked={
             !suggested && values[kind] === (kind === "channel" ? "true" : "all")
@@ -387,27 +390,31 @@ export function AccountNotificationSettings({
       </div>
       {values && (
         <div className="settings-notification-feedback">
+          <div
+            className="form-progress"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {changes
+              .filter((item) => item.status === "pending")
+              .map(({ change, title }) => (
+                <span key={change.kind}>
+                  {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}{" "}
+                </span>
+              ))}
+          </div>
           <div role="status" aria-live="polite" aria-atomic="true">
-            {changes.map(({ change, title, status }) => {
-              if (status === "pending")
-                return (
-                  <p
-                    key={`pending-${change.kind}`}
-                    className="form-progress"
-                    data-state="pending"
-                  >
-                    {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}
-                  </p>
-                );
+            {changes.map(({ id, title, status }) => {
               if (status === "saved")
                 return (
-                  <p key={change.kind} data-state="done">
+                  <p key={id} data-state="done">
                     {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
                   </p>
                 );
               if (status === "verified")
                 return (
-                  <p key={change.kind} data-state="done">
+                  <p key={id} data-state="done">
                     {ru
                       ? `Проверили «${title}». Показано значение с сервера.`
                       : `Checked “${title}”. Showing the server’s current setting.`}
@@ -418,9 +425,9 @@ export function AccountNotificationSettings({
           </div>
           {changes
             .filter((item) => item.status === "refused")
-            .map(({ change, title }) => {
+            .map(({ id, change, title }) => {
               return (
-                <div key={change.kind} role="alert">
+                <div key={id} role="alert">
                   {ru
                     ? `Не удалось сохранить «${title}».`
                     : `Couldn’t save “${title}”.`}{" "}

@@ -545,7 +545,28 @@
   }
 }
 
+.settings-check[data-disabled][data-slow="true"] {
+  opacity: 1;
+}
+.settings-check[data-disabled][data-slow="true"] > * {
+  opacity: 0.6;
+}
+
 /* The marker stays outside the value and leaves the focus outline intact. */
-.workspace-settings__panel [aria-busy="true"][data-slow="true"] {
-  box-shadow: -5px 0 0 -1px var(--accent);
+.workspace-settings__panel [data-slow="true"] {
+  position: relative;
+}
+.workspace-settings__panel [data-slow="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  border-left: 3px solid var(--accent);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .workspace-settings__panel [data-slow="true"]::before {
+    border-left-color: Highlight;
+  }
 }

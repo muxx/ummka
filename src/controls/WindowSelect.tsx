@@ -442,7 +442,6 @@ export function WindowSelect<Value extends string>({
       aria-labelledby={command ? undefined : `${id}-label ${id}-value`}
       data-command-focus={command?.focusId}
       aria-busy={command?.busy || busy || undefined}
-      data-slow={slow}
       data-tooltip={command ? undefined : selectedLabel}
       data-tooltip-overflow={command ? undefined : ".window-select__value"}
       aria-haspopup={search ? "dialog" : "listbox"}
@@ -490,7 +489,7 @@ export function WindowSelect<Value extends string>({
       {command ? (
         control
       ) : (
-        <div className="window-select">
+        <div className="window-select" data-slow={(busy && slow) || undefined}>
           <span className="window-select__label" id={`${id}-label`}>
             {label}
           </span>

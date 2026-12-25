@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   accountThreadLevel,
@@ -15,6 +21,7 @@ export type NotificationValues = Awaited<
   ReturnType<Connection["readOwnNotificationSettings"]>
 >;
 type Change = {
+  id: number;
   change: OwnNotificationChange;
   title: string;
   slow?: boolean;
@@ -24,6 +31,8 @@ type Change = {
 // Reopening a window waits for all the selections already committed by this account.
 const confirmed = new WeakMap<Connection, NotificationValues>();
 const writes = new WeakMap<Connection, Promise<void>>();
+// Only the dispatched choice survives closing the panel. Queued work is cancelled.
+const issued = new WeakMap<Connection, { entry: Change; started: number }>();
 
 function displayValues(profile: NotificationValues, changes: Change[]) {
   const values = {
@@ -90,6 +99,7 @@ export function useAccountNotificationForm(
     connection: Connection;
     profile?: NotificationValues;
   }>();
+  const serial = useRef(0);
   const [changes, setChanges] = useState<Change[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(false);
@@ -119,13 +129,51 @@ export function useAccountNotificationForm(
     if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     else setFailed(true);
   }
-  useEffect(() => {
+  const observePending = useCallback(
+    (entry: Change, started: number, signal: AbortSignal) => {
+      const delay = 1000 - (Date.now() - started);
+      setChanges((items) => [
+        ...items.filter(
+          (item) =>
+            item.status !== "pending" || item.change.kind !== entry.change.kind,
+        ),
+        delay > 0 ? entry : { ...entry, slow: true },
+      ]);
+      if (delay <= 0) return;
+      return window.setTimeout(() => {
+        if (!signal.aborted)
+          setChanges((items) =>
+            items.map((item) =>
+              item === entry ? { ...item, slow: true } : item,
+            ),
+          );
+      }, delay);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
     const controller = new AbortController();
     observer.current = { connection, controller };
     latestProfile.current = undefined;
     setChanges([]);
+    const current = policy.current.online && issued.get(connection);
+    const task = writes.get(connection);
+    if (current && task) {
+      const timer = observePending(
+        current.entry,
+        current.started,
+        controller.signal,
+      );
+      void task.finally(() => {
+        window.clearTimeout(timer);
+        if (!controller.signal.aborted)
+          setChanges((items) =>
+            items.filter((item) => item.change !== current.entry.change),
+          );
+      });
+    }
     return () => controller.abort();
-  }, [connection]);
+  }, [connection, observePending]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new reader. The write observer lives until the panel changes account.
   useEffect(() => {
     const controller = new AbortController();
@@ -168,22 +216,14 @@ export function useAccountNotificationForm(
     )
       return;
     const { signal } = active.controller;
-    const entry: Change = { change, title, status: "pending" };
-    setChanges((items) => [
-      ...items.filter(
-        (item) => item.status !== "pending" || item.change.kind !== change.kind,
-      ),
-      entry,
-    ]);
-    // A replacement on the same control starts a fresh delay, even in the write queue.
-    const timer = window.setTimeout(() => {
-      if (!signal.aborted)
-        setChanges((items) =>
-          items.map((item) =>
-            item === entry ? { ...item, slow: true } : item,
-          ),
-        );
-    }, 1000);
+    const entry: Change = {
+      id: ++serial.current,
+      change,
+      title,
+      status: "pending",
+    };
+    const started = Date.now();
+    const timer = observePending(entry, started, signal);
     function finish(status: Change["status"]) {
       setChanges((items) => {
         // A newer selection for the same field already owns its result.
@@ -221,6 +261,7 @@ export function useAccountNotificationForm(
         return;
       }
       try {
+        issued.set(connection, { entry, started });
         const profile = await connection.updateOwnNotification(change);
         if (signal.aborted) {
           confirmed.set(connection, profile);
@@ -266,6 +307,7 @@ export function useAccountNotificationForm(
     writes.set(connection, task);
     void task.finally(() => {
       window.clearTimeout(timer);
+      if (issued.get(connection)?.entry === entry) issued.delete(connection);
       if (writes.get(connection) === task) writes.delete(connection);
     });
   }

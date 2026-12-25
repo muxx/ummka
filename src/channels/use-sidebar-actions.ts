@@ -42,6 +42,7 @@ type Action = {
 };
 type Pending = Action & {
   slow?: boolean;
+  slowTimer?: number;
   phase: "writing" | "checking" | "retry";
   waitingForReceipt?: "queued" | "sent";
   projected: boolean;
@@ -199,6 +200,15 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       scope: op.verifyBeforeFeedback ? "account" : undefined,
     });
   }
+  function timePreference(op: Pending) {
+    window.clearTimeout(op.slowTimer);
+    op.slow = false;
+    op.slowTimer = window.setTimeout(() => {
+      if (op.signal.aborted || op.phase === "retry") return;
+      op.slow = true;
+      publish();
+    }, 1000);
+  }
   async function check(op: Pending) {
     const { signal } = op;
     if (signal.aborted) return finish(op);
@@ -209,6 +219,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       publish();
       return;
     }
+    if (op.phase === "retry" && op.target === "preferences") timePreference(op);
     op.phase = "checking";
     publish();
     const teamRead = op.target !== "preferences";
@@ -383,14 +394,12 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
           () => finish(op),
         );
       if (op.target === "preferences") {
-        const timer = window.setTimeout(() => {
-          if (signal.aborted || op.phase === "retry") return;
-          op.slow = true;
-          publish();
-        }, 1000);
-        signal.addEventListener("abort", () => window.clearTimeout(timer), {
-          once: true,
-        });
+        timePreference(op);
+        signal.addEventListener(
+          "abort",
+          () => window.clearTimeout(op.slowTimer),
+          { once: true },
+        );
       }
       pending = pending.concat(op);
       publish();

@@ -1095,9 +1095,12 @@ test("the language save result waits while another settings picker is open", asy
   );
   fireEvent.click(language.getByRole("option", { name: "Русский" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  await waitFor(() => expect(locale.getAttribute("data-slow")).toBe("true"), {
-    timeout: 2000,
-  });
+  await waitFor(
+    () => expect(locale.parentElement?.getAttribute("data-slow")).toBe("true"),
+    {
+      timeout: 2000,
+    },
+  );
   fireEvent.click(
     dialog.queryByRole("button", { name: "Back" }) ??
       dialog.getByRole("tab", { name: "Notifications" }),
@@ -1109,7 +1112,7 @@ test("the language save result waits while another settings picker is open", asy
   expect(
     dialog
       .getByRole("button", { name: "Language English" })
-      .getAttribute("data-slow"),
+      .parentElement?.getAttribute("data-slow"),
   ).toBe("true");
   fireEvent.click(
     dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
@@ -1510,8 +1513,25 @@ test.each([
       await act(async () => pending.get("clock")?.(true));
       const check = await dialog.findByRole("button", { name: "Check “Time”" });
       expect(dialog.getByText("Saving “Link previews”…")).toBeTruthy();
-      account.refreshJoinedTeams.mockResolvedValueOnce(true);
-      fireEvent.click(check);
+      let confirm!: () => void;
+      account.refreshJoinedTeams.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            confirm = () => resolve(true);
+          }),
+      );
+      vi.useFakeTimers();
+      try {
+        await act(async () => vi.advanceTimersByTimeAsync(1100));
+        fireEvent.click(check);
+        await act(async () => vi.advanceTimersByTimeAsync(999));
+        expect(clock.closest("[data-slow=true]")).toBeNull();
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        expect(clock.closest("[data-slow=true]")).toBeTruthy();
+        await act(async () => confirm());
+      } finally {
+        vi.useRealTimers();
+      }
       await waitFor(() =>
         expect(
           dialog.queryByRole("button", { name: "Check “Time”" }),
