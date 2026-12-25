@@ -522,7 +522,7 @@ function MemberRow({
       profile={row.profile}
       name={name}
       language={language}
-      guest={row.schemeGuest || row.profile.isGuest}
+      guest={row.schemeGuest}
       admin={row.schemeAdmin}
       showStatus
     />

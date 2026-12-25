@@ -134,6 +134,21 @@ test("paginates at the visible boundary, deduplicates in server order and retrie
   ]);
 });
 
+test("uses channel membership when a guest promotion races the profile read", async () => {
+  const { props, read } = setup();
+  read.mockResolvedValue({
+    members: [
+      { ...lin, schemeGuest: false },
+      { ...ada, schemeGuest: true },
+    ],
+    nextPage: null,
+  });
+  render(<ChannelMembersPanel {...props} />);
+  const guest = await screen.findByText("Guest");
+  expect(guest.closest("li")).toBe(screen.getByText("@ada").closest("li"));
+  expect(screen.getByText("@lin")).toBeTruthy();
+});
+
 test("hiding guest labels leaves the channel role and handle visible", async () => {
   const { props, read } = setup();
   read.mockResolvedValue({
