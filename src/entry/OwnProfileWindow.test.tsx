@@ -1243,6 +1243,7 @@ test.each(["Save", "Clear status"])(
     expect(actionButton.getAttribute("aria-busy")).toBe("true");
     expect(button("Clear status")).toBe(clear);
     const inactive = button(action === "Save" ? "Clear status" : "Save");
+    expect(fireEvent.mouseDown(inactive)).toBe(false);
     expect(fireEvent.pointerDown(inactive)).toBe(false);
     fireEvent.click(inactive);
     expect(document.activeElement).toBe(actionButton);
@@ -1270,6 +1271,26 @@ test.each(["Save", "Clear status"])(
     click(action);
     expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert")).toBe(error);
+    f.show({ online: false });
+    expect(
+      document.querySelector(".own-profile-footer .window-form-status")
+        ?.textContent,
+    ).toBe("");
+    f.show({ online: true });
+    expect(fireEvent.keyDown(actionButton, { key: " " })).toBe(false);
+    fireEvent.pointerDown(inactive);
+    await act(async () =>
+      refuse(
+        new StatusWriteRefusal(new Response(null, { status: 403 }), "refused"),
+      ),
+    );
+    fireEvent.keyUp(actionButton, { key: " " });
+    fireEvent.pointerUp(inactive);
+    fireEvent.click(inactive, { detail: 1 });
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+    fireEvent.mouseDown(actionButton);
+    fireEvent.click(actionButton, { detail: 1 });
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(3);
   },
 );
 
@@ -1434,26 +1455,55 @@ test.each(["profile", "recent"])(
   },
 );
 
-test("the mounted status region announces only a slow read", async () => {
-  vi.useFakeTimers();
-  try {
-    const f = fixture({ customStatuses: true });
-    f.connection.readOwnCustomStatus = vi.fn(
-      () => new Promise<never>(() => {}),
-    );
-    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
-    click("Account");
-    click("Set a custom status");
-    const region = document.querySelector(".own-status-fields .form-progress");
-    await act(async () => vi.advanceTimersByTimeAsync(999));
-    expect(region?.textContent).toBe("");
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(region?.textContent).toBe("Loading status…");
-    fireEvent.change(textBox("Status"), { target: { value: "Typing" } });
-    expect(region?.textContent).toBe("");
-  } finally {
-    vi.useRealTimers();
-  }
+test.each(["profile", "history after profile failure"])(
+  "the mounted status region announces slow reads for %s",
+  async (slow) => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture({ customStatuses: true });
+      const pending = () => new Promise<never>(() => {});
+      f.connection.readOwnCustomStatus =
+        slow === "profile"
+          ? vi.fn(pending)
+          : vi.fn().mockRejectedValue(new Error());
+      f.connection.readRecentCustomStatuses =
+        slow === "profile" ? vi.fn().mockResolvedValue([]) : vi.fn(pending);
+      click("Account");
+      click("Set a custom status");
+      const region = document.querySelector(
+        ".own-status-fields .form-progress",
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(999));
+      expect(region?.textContent).toBe("");
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(region?.textContent).toBe("Loading status…");
+      fireEvent.change(textBox("Status"), { target: { value: "Typing" } });
+      expect(region?.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("retrying a profile read keeps the feedback beside a typed draft", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockImplementation(() => new Promise<never>(() => {}));
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  input("Status", "Typing");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  const alert = screen.getByRole("alert");
+  fireEvent.click(retry);
+  await act(async () => {});
+  expect(screen.getByRole("alert")).toBe(alert);
+  expect(retry.hasAttribute("disabled")).toBe(true);
+  expect(document.activeElement).toBe(textBox("Status"));
+  expect(textBox("Status").value).toBe("Typing");
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(2);
 });
 
 test("retrying history after two failures leaves the failed profile untouched", async () => {
