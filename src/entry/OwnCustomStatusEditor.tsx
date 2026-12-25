@@ -507,6 +507,10 @@ export function OwnCustomStatusEditor({
                   (!model.issue || model.retryingProfile)) ||
                 undefined
               }
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && event.repeat)
+                  event.preventDefault();
+              }}
               placeholder={c.placeholder}
               autoComplete="off"
               onChange={(event) => {
@@ -655,7 +659,7 @@ export function OwnCustomStatusEditor({
                 </span>
               )}
             </>
-          ) : model.waiting ? null : (
+          ) : model.choicesPending ? null : (
             <>
               {group(c.recent, model.recent)}
               {group(

@@ -1463,6 +1463,54 @@ test.each(["cleared", "failed"])(
   },
 );
 
+test("history arriving during profile retry keeps the draft anchored and held Enter cannot submit", async () => {
+  const f = fixture({ customStatuses: true });
+  let finish!: () => void;
+  let retryDone!: () => void;
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockImplementation(
+      () =>
+        new Promise<null>((resolve) => {
+          retryDone = () => resolve(null);
+        }),
+    );
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () =>
+      new Promise<[]>((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  f.connection.writeOwnCustomStatus = vi.fn();
+  click("Account");
+  click("Set a custom status");
+  input("Status", "Typing");
+  const field = textBox("Status");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await act(async () => finish());
+  expect(
+    field.closest(".own-status-fields")?.hasAttribute("data-reserve-choices"),
+  ).toBe(true);
+  await act(async () => retryDone());
+  expect(document.activeElement).toBe(field);
+  expect(
+    field.closest(".own-status-fields")?.hasAttribute("data-reserve-choices"),
+  ).toBe(false);
+  expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false);
+  expect(f.connection.writeOwnCustomStatus).not.toHaveBeenCalled();
+  fireEvent.keyUp(field, { key: "Enter" });
+  expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
+  const form = field.closest("form");
+  if (!form) throw new Error("Missing status form");
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce(),
+  );
+});
+
 test("a typed draft retains the opening layout when profile fails before history", async () => {
   const f = fixture({ customStatuses: true });
   f.connection.readOwnCustomStatus = vi.fn().mockRejectedValue(new Error());
