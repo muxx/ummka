@@ -1458,6 +1458,14 @@ test("selecting a custom expiry seeds a future time when the previous half-hour 
     const row = warning.closest(".own-status-time");
     expect(row?.contains(button("Hours 12 AM"))).toBe(true);
     expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(row);
+    Object.defineProperty(row, "offsetHeight", { value: 130 });
+    vi.mocked(warning.scrollIntoView).mockClear();
+    chooseTime("Minutes", "01");
+    expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(
+      button("Hours 12 AM"),
+    );
+    expect(warning.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    chooseTime("Minutes", "00");
     chooseTime("Hours", "2 PM");
     expect(button("Hours 2 PM").hasAttribute("aria-invalid")).toBe(false);
     expect(button("Minutes 00").hasAttribute("aria-describedby")).toBe(false);

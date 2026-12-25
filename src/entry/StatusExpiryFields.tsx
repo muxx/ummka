@@ -78,11 +78,11 @@ export function StatusExpiryFields({
     } else {
       const row = warning.current.parentElement;
       const area = row?.closest(".modal-scroll");
-      const target =
-        row && area && row.offsetHeight <= area.clientHeight
-          ? row
-          : warning.current;
-      target.scrollIntoView({ block: "nearest" });
+      // When the whole group cannot fit, keep both buttons above the
+      // warning. Scrolling to the warning alone can hide the focused time.
+      if (row && area && row.offsetHeight > area.clientHeight)
+        row.querySelector("button")?.scrollIntoView({ block: "start" });
+      else row?.scrollIntoView({ block: "nearest" });
     }
   });
   const problem = invalid && (

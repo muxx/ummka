@@ -165,6 +165,16 @@
 }
 
 @media (max-height: 300px) {
+  /* Keep the time controls and warning together when actions wrap. */
+  .window-form.own-status-editor header {
+    padding-block: 6px;
+  }
+  .window-form.own-status-editor footer.own-profile-footer {
+    padding-block: 4px;
+  }
+  .own-status-editor .own-profile-footer .own-profile-actions {
+    padding-top: 0;
+  }
   .own-status-editor .own-profile-actions .form-action {
     padding-inline: 5px;
   }
