@@ -239,6 +239,12 @@
   /* The collection pane already reserves both safe-area insets. */
   padding: 3px 16px 4px 0;
 }
+.post-collection-pane .context-panel-header__back[data-compact-only],
 [data-width-class="compact"] .collection-refresh + .pane-header-actions {
   display: none;
+}
+[data-width-class="compact"] .post-collection-pane .context-panel-header__back {
+  display: grid;
+  width: 44px;
+  height: 44px;
 }

@@ -30,6 +30,16 @@ function checkPixels(label: string, actual: number, expected: number) {
     throw Error(`${label}: expected ${expected} CSS px, got ${actual}`);
 }
 
+function checkProgressGap(header: Element, dot: Element, compact: boolean) {
+  const edge = compact ? header : header.querySelector(".pane-header-actions");
+  if (!edge) throw Error("Missing collection header actions");
+  const bounds = edge.getBoundingClientRect();
+  const gap =
+    (compact ? bounds.right : bounds.left) - dot.getBoundingClientRect().right;
+  if (Math.abs(gap - (compact ? 16 : 8)) > 0.5)
+    throw Error(`Unexpected collection progress spacing: ${gap}`);
+}
+
 // Exercise the real header layout without holding a network request for five seconds.
 function checkCollectionProgress(row: HTMLElement) {
   const header = row.closest("aside")?.querySelector("header");
@@ -56,22 +66,21 @@ function checkCollectionProgress(row: HTMLElement) {
     document.body.append(sample);
     try {
       const dot = copy.querySelector(".collection-refresh");
-      const edge = compact ? copy : copy.querySelector(".pane-header-actions");
-      if (!dot || !edge) throw Error("Missing progress in isolated header");
-      const bounds = edge.getBoundingClientRect();
-      const gap =
-        (compact ? bounds.right : bounds.left) -
-        dot.getBoundingClientRect().right;
-      if (Math.abs(gap - (compact ? 16 : 8)) > 0.5)
-        throw Error(
-          `Unexpected progress spacing without container queries: ${gap}`,
-        );
+      if (!dot) throw Error("Missing progress in isolated header");
+      checkProgressGap(copy, dot, compact);
       if (compact && getComputedStyle(copy).paddingLeft !== "0px")
         throw Error("The collection pane already reserves the safe area");
       dot.removeAttribute("data-visible");
       dot.setAttribute("data-fading", "");
       if (getComputedStyle(dot).opacity !== "0")
         throw Error("Refresh progress flashes after its exit animation");
+      const back = copy.querySelector(".context-panel-header__back");
+      if (back && compact) {
+        back.setAttribute("data-compact-only", "");
+        sample.style.cssText += ";container-type:inline-size;width:740.39px";
+        if (!back.getClientRects().length)
+          throw Error("Missing Back at fractional width");
+      }
     } finally {
       sample.remove();
     }
@@ -85,17 +94,7 @@ function checkCollectionProgress(row: HTMLElement) {
         (bounds.top + bounds.bottom) / 2,
       );
       if (dotOnly) checkPixels("Collection progress dot", box.width, 6);
-      if (compact) {
-        checkPixels("Collection progress inset", bounds.right - box.right, 16);
-      } else {
-        const actions = header.querySelector(".pane-header-actions");
-        if (!actions) throw Error("Missing collection header actions");
-        checkPixels(
-          "Gap before collection actions",
-          actions.getBoundingClientRect().left - box.right,
-          8,
-        );
-      }
+      checkProgressGap(header, progress, compact);
     }
   } finally {
     progress.toggleAttribute("data-visible", visible);
