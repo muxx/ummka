@@ -420,7 +420,12 @@ test.each([
   { name: "39 CSS pixels", pixels: 39 },
   { name: "40 CSS pixels", pixels: 40 },
   { name: "41 CSS pixels", pixels: 41 },
-  { name: "a wheel step during zoom", pixels: 39.5, wheel: true },
+  { name: "a wheel step during zoom", pixels: 39.5, wheel: { deltaX: 0 } },
+  {
+    name: "a diagonal wheel step during zoom",
+    pixels: 39.5,
+    wheel: { deltaX: 2 },
+  },
 ])(
   "a signed reply preserves the reader's append decision after $name",
   async ({ pixels, wheel }) => {
@@ -479,7 +484,7 @@ test.each([
     }
     if (wheel) {
       zoom = 1.25;
-      fireEvent.wheel(pane, { deltaY: -1 });
+      fireEvent.wheel(pane, { ...wheel, deltaY: -1 });
       pane.scrollTop -= 0.8;
       fireEvent.scroll(pane);
     }

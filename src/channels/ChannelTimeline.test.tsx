@@ -175,6 +175,8 @@ test.each([
   ["near append", 40, 648],
   ["outside follow distance", 41, 439],
   ["wheel during zoom", 39.5, 439.7],
+  ["diagonal wheel during zoom", 39.5, 439.7],
+  ["compositor wheel during zoom", 39.5, 439.7],
   ["near reflow", 9, 471],
   ["near reflow", 40, 440],
   ["reader moved", 0, 400],
@@ -229,10 +231,16 @@ test.each([
     );
     top -= distance;
     fireEvent.scroll(pane);
-    if (scenario === "wheel during zoom") {
+    if (scenario.endsWith("wheel during zoom")) {
       zoom = 1.25;
-      fireEvent.wheel(pane, { deltaY: -1 });
-      top -= 0.8;
+      const applied = scenario === "compositor wheel during zoom";
+      if (applied) top -= 0.8;
+      fireEvent.wheel(pane, {
+        deltaX: scenario === "wheel during zoom" ? 0 : 2,
+        deltaY: -1,
+        cancelable: !applied,
+      });
+      if (!applied) top -= 0.8;
       fireEvent.scroll(pane);
     }
     height += 120;
