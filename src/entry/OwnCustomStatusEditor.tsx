@@ -27,6 +27,7 @@ import {
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownStatusCopy } from "./own-status-copy.ts";
+import { StatusExpiryFields } from "./StatusExpiryFields.tsx";
 import { useOwnCustomStatusEditor } from "./use-own-custom-status-editor.ts";
 import "./own-custom-status.css";
 
@@ -91,7 +92,6 @@ export function OwnCustomStatusEditor({
   );
   const observed = model.current === undefined ? cached : model.current?.status;
   const [edits, setEdits] = useState<Partial<Draft>>();
-  const [plainDate, setPlainDate] = useState(false);
   const deadlines = [
     edits?.keptUntil,
     edits?.exactAt,
@@ -528,30 +528,17 @@ export function OwnCustomStatusEditor({
                 }
               />
               {draft.when === "date_and_time" && (
-                <label className="own-status-date">
-                  {c.exact}
-                  <input
-                    type="datetime-local"
-                    ref={(field) => {
-                      if (field) setPlainDate(field.type === "text");
-                    }}
-                    aria-invalid={invalidDate || undefined}
-                    aria-describedby={
-                      [
-                        plainDate && id + "-format",
-                        invalidDate && id + "-date-error",
-                      ]
-                        .filter(Boolean)
-                        .join(" ") || undefined
-                    }
-                    value={draft.exact}
-                    disabled={!editable}
-                    onChange={(event) => set(chosenDate(event.target.value))}
-                  />
-                </label>
-              )}
-              {draft.when === "date_and_time" && plainDate && (
-                <small id={id + "-format"}>{c.dateFormat}</small>
+                <StatusExpiryFields
+                  language={language}
+                  hourCycle={hourCycle}
+                  id={id}
+                  exact={draft.exact}
+                  disabled={!editable}
+                  invalid={invalidDate}
+                  onChange={(value) => {
+                    if (value !== draft.exact) set(chosenDate(value));
+                  }}
+                />
               )}
               {endLabel && !invalidDate ? (
                 <small>

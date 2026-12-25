@@ -380,6 +380,24 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
     )
       throw Error("Back must collapse the picker and focus the status emoji");
   });
+  const pick = async (control: HTMLElement, name: string) => {
+    click(control);
+    const list = within(await ui.findByRole("listbox"));
+    click(list.getByRole("option", { name }));
+  };
+  await pick(duration, "Choose date and time");
+  const date = form.getByLabelText<HTMLInputElement>("Date");
+  const originalDay = date.value;
+  const minute = form.getByRole("button", { name: /Minutes/ });
+  await pick(minute, "37");
+  if (
+    !originalDay ||
+    date.value !== originalDay ||
+    minute.offsetHeight !== date.offsetHeight ||
+    !form.getByRole("button", { name: "Minutes 37" }).isConnected
+  )
+    throw Error("Picking a minute must keep the day and the editor open");
+  await pick(duration, "1 hour");
   const field = form.getByRole("textbox", { name: "Status" });
   flushSync(() => fireEvent.change(field, { target: { value: "On duty" } }));
   click(form.getByRole("button", { name: "Save" }));

@@ -48,7 +48,11 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
     ?.querySelector(".own-status-date input")
     ?.getBoundingClientRect();
   const footerEdge = Math.min(bottom, footer?.top ?? bottom);
-  const lowerEdge = Math.min(footerEdge, date?.top ?? footerEdge);
+  // Keep the left side of the date tappable if the keyboard leaves too
+  // little space for even the first emoji row above it.
+  const besideDate = date && date.top - top < 180;
+  const lowerEdge =
+    date && !besideDate ? Math.min(footerEdge, date.top) : footerEdge;
   const heading = form?.closest("dialog")?.querySelector(":scope > header");
   const belowStart = heading
     ? Math.max(bounds.bottom, heading.getBoundingClientRect().bottom)
@@ -63,6 +67,7 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   modal.toggleAttribute("data-short", paneHeight < (form ? 240 : 160));
   let start = bounds.left;
   let end = right - margin;
+  if (besideDate) start = Math.max(start, date.left + 64);
   if (form && (side || up)) {
     const buttons = heading?.querySelectorAll("button");
     const back = buttons?.item(0);

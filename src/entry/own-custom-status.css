@@ -154,3 +154,23 @@
 .own-status-palette[data-short] .composer-emoji-search > svg {
   display: none;
 }
+
+.own-status-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  margin: -6px;
+}
+.own-status-date > label,
+.own-status-date > .window-select {
+  flex: 1 1 5.5rem;
+  margin: 6px;
+}
+.own-status-date > label {
+  flex: 2 1 11rem;
+}
+@media (max-width: 520px) {
+  .own-status-date > label {
+    flex-basis: 100%;
+  }
+}
