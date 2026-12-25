@@ -74,6 +74,7 @@ export function CollectionRefresh({
   const visible = useDelayedVisibility(status === "refreshing", 5_000);
   const indicator = useRef<HTMLSpanElement>(null);
   const text = collectionCopy[language];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Translation can change both strings at fixed header and action widths.
   useLayoutEffect(() => {
     const node = indicator.current;
     const header = node?.parentElement;
@@ -100,11 +101,10 @@ export function CollectionRefresh({
       );
       if (actions) observer.observe(actions);
     } else node.setAttribute("data-narrow", "");
-    const fadeOut = fadeProgress(node);
-    return () => {
-      observer?.disconnect();
-      fadeOut?.();
-    };
+    return () => observer?.disconnect();
+  }, [visible, language]);
+  useLayoutEffect(() => {
+    if (visible && indicator.current) return fadeProgress(indicator.current);
   }, [visible]);
 
   return (

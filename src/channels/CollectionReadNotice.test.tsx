@@ -234,25 +234,33 @@ test("refresh adapts to width and title clipping without restarting the timer", 
   );
 });
 
-test("refresh yields space to Expand at a fixed pane width and reclaims it on collapse", () => {
+test("refresh adapts to Expand and translations at fixed pane width without restarting the fade", () => {
   vi.useFakeTimers();
   const resize = mockHeaderResize();
-  render(
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: true }),
+  );
+  const panel = (language: "en" | "ru") => (
     <ContextPanelHeader
       id="pins"
-      title="Pinned messages"
-      progress={<CollectionRefresh language="en" status="refreshing" />}
+      title={language === "en" ? "Pinned messages" : "Закреплённые сообщения"}
+      progress={<CollectionRefresh language={language} status="refreshing" />}
       close={{ label: "Close", run: vi.fn() }}
-    />,
+    />
   );
+  const view = render(panel("en"));
   const header = screen.getByRole("banner");
   const title = screen.getByText("Pinned messages");
   const actions = screen.getByRole("button").parentElement;
   const indicator = header.querySelector(".collection-refresh");
+  const animate = vi.fn(() => ({ cancel: vi.fn() }));
+  Object.defineProperty(indicator, "animate", { value: animate });
   Object.defineProperty(header, "offsetWidth", { value: 401 });
   let available = 140;
   Object.defineProperty(title, "clientWidth", { get: () => available });
-  Object.defineProperty(title, "scrollWidth", { value: 140 });
+  Object.defineProperty(title, "scrollWidth", {
+    get: () => (title.textContent === "Pinned messages" ? 140 : 222),
+  });
   act(() => vi.advanceTimersByTime(5_000));
   expect(indicator?.hasAttribute("data-narrow")).toBe(false);
   available = 137;
@@ -261,6 +269,11 @@ test("refresh yields space to Expand at a fixed pane width and reclaims it on co
   available = 140;
   resize(actions);
   expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  view.rerender(panel("ru"));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+  view.rerender(panel("en"));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  expect(animate).toHaveBeenCalledOnce();
 });
 
 test.each([true, false])(
