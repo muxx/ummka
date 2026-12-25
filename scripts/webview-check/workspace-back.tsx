@@ -40,7 +40,10 @@ import {
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
 import { tapQuickSwitchField } from "./quick-switch-touch.ts";
-import { checkShortChannelSearch } from "./search-drawer-layout.ts";
+import {
+  checkSearchTouchActions,
+  checkShortChannelSearch,
+} from "./search-drawer-layout.ts";
 import { checkSidebarCategory } from "./sidebar-category.ts";
 
 async function checkSearchKeyboardResize(
@@ -634,6 +637,8 @@ export async function verifyWorkspaceBack(
       name: "Search found this fixture post",
     });
     const layer = resultsNode.closest<HTMLElement>(".search-drawer-layer");
+    if (layer?.dataset.layout === "screen")
+      await waitFor(() => checkSearchTouchActions(layer));
     if (layer?.dataset.layout === "anchored") {
       const field = search.closest(".channels-search-field");
       const editor = reply.closest(".draft-box");

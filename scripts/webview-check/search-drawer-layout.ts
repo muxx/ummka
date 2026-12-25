@@ -1,6 +1,31 @@
 import { waitFor, within } from "@testing-library/dom";
 import { checkListProgress } from "./list-progress.ts";
 
+export function checkSearchTouchActions(layer: HTMLElement) {
+  const actions = layer.querySelectorAll<HTMLButtonElement>(
+    ".search-drawer-heading-row button",
+  );
+  if (actions.length !== 3) throw Error("Missing full-screen search actions");
+  for (const action of actions) {
+    const box = action.getBoundingClientRect();
+    if (box.width < 43.5 || box.height < 43.5)
+      throw Error(
+        `Small search action: ${action.ariaLabel} (${box.width} × ${box.height})`,
+      );
+    for (const offset of [-21, 21]) {
+      if (
+        !action.contains(
+          document.elementFromPoint(
+            box.x + box.width / 2 + offset,
+            box.y + box.height / 2,
+          ),
+        )
+      )
+        throw Error(`Clipped search action: ${action.ariaLabel}`);
+    }
+  }
+}
+
 export async function checkShortChannelSearch(
   host: HTMLElement,
   channel: HTMLTextAreaElement,

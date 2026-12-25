@@ -192,6 +192,7 @@ export function SearchResultsPanel({
     kind: SearchKind;
     rowCount: number;
     focused: boolean;
+    retry: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const pane = heading.current?.closest("aside");
@@ -246,7 +247,8 @@ export function SearchResultsPanel({
   const scopeName = scope ? scope.displayName || scope.name : null;
   const failedIn = text.failedIn(scopeName);
   const firstRead = loading && !hasRows;
-  const retryingPage = firstRead && waiting?.kind === selected;
+  const retryingPage = loading && waiting?.kind === selected && waiting.retry;
+  const showRetry = failed || retryingPage;
   const canContinue = hasRows && online && !tab?.isEnd;
   useEffect(() => {
     const { restore: destination, focus: target } = opening.current;
@@ -323,6 +325,7 @@ export function SearchResultsPanel({
   function requestTab(action: "more" | "retry") {
     if (!session || loading) return;
     setWaiting({
+      retry: action === "retry",
       focused: document.activeElement === tabAction.current,
       kind: selected,
       rowCount:
@@ -566,13 +569,13 @@ export function SearchResultsPanel({
             }
           />
         )}
-        {((failed && !hasRows) || retryingPage) && (
+        {showRetry && !hasRows && (
           <PanelState
             variant="error"
             title={
-              <span role={failed ? "alert" : undefined}>
-                {denied ? text.unavailable : failedIn}
-              </span>
+              failed && (
+                <span role="alert">{denied ? text.unavailable : failedIn}</span>
+              )
             }
             action={
               !denied &&
@@ -647,11 +650,14 @@ export function SearchResultsPanel({
           </ul>
         )}
         {hasRows && (canContinue || failed) && (
-          <div className="search-result-edge">
+          <div
+            className="search-result-edge"
+            data-retrying={retryingPage || undefined}
+          >
             <PanelState
-              variant={failed ? "stale" : "empty"}
+              variant={showRetry ? "stale" : "empty"}
               role={failed ? "alert" : undefined}
-              message={failed ? text.failed : undefined}
+              message={showRetry ? text.failed : undefined}
               action={
                 canContinue && (
                   <PanelRetry
@@ -660,7 +666,7 @@ export function SearchResultsPanel({
                     onKeyDown={(event) => guardButtonActivation(event, loading)}
                     onClick={() => requestTab(failed ? "retry" : "more")}
                   >
-                    {failed ? text.retry : text.more}
+                    {showRetry ? text.retry : text.more}
                   </PanelRetry>
                 )
               }

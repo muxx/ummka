@@ -1196,6 +1196,9 @@ test.each([true, false])(
     fireEvent.click(retry);
     act(() => vi.advanceTimersByTime(1000));
     expect(document.activeElement).toBe(retry);
+    expect(results.queryByRole("alert")).toBeNull();
+    expect(results.queryByText(/Couldn’t load/)).toBeNull();
+    expect(results.getByText(/^Searching /)).toBeTruthy();
     if (move) edit.focus();
     await act(async () => posts.resolve({ ...firstSearchPage, isEnd: true }));
     expect(document.activeElement).toBe(
@@ -1280,6 +1283,9 @@ test("search continuation keeps rows, waits before announcing and retries the sa
   expect(retry).toBe(more);
   expect(document.activeElement).toBe(retry);
   fireEvent.click(retry);
+  expect(results.getByRole("button", { name: "Try again" })).toBe(retry);
+  expect(retry.closest("[data-retrying]")).toBeTruthy();
+  expect(results.queryByRole("alert")).toBeNull();
   const second = await results.findByRole("button", { name: "Second result" });
   expect(results.getByRole("button", { name: "First result" })).toBe(first);
   expect(document.activeElement).toBe(second);

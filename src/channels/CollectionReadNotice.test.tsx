@@ -234,6 +234,31 @@ test("refresh adapts to width and title clipping without restarting the timer", 
   );
 });
 
+test("nested progress uses the full header breakpoint and checks the title inside the row", () => {
+  vi.useFakeTimers();
+  const resize = mockHeaderResize();
+  const view = render(
+    <header>
+      <div>
+        <h2>Search results</h2>
+        <ListRefresh language="en" active />
+      </div>
+    </header>,
+  );
+  const header = screen.getByRole("banner");
+  const title = screen.getByRole("heading");
+  const row = title.parentElement;
+  const indicator = view.container.querySelector(".list-refresh");
+  let width = 420;
+  Object.defineProperty(header, "offsetWidth", { get: () => width });
+  Object.defineProperty(row, "offsetWidth", { value: 387 });
+  act(() => vi.advanceTimersByTime(5000));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  width = 400;
+  resize(header);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+});
+
 test("refresh adapts to Expand and translations at fixed pane width without restarting the fade", () => {
   vi.useFakeTimers();
   const resize = mockHeaderResize();
