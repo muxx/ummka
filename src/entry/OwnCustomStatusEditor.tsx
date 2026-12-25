@@ -112,6 +112,7 @@ export function OwnCustomStatusEditor({
     observed && (observed.expiresAt === null || observed.expiresAt > now)
       ? observed
       : undefined;
+  const [openedEmpty] = useState(!original);
   const values: Draft = {
     emoji: observed?.emoji ?? "",
     text: observed?.text ?? "",
@@ -242,6 +243,7 @@ export function OwnCustomStatusEditor({
       field?.setSelectionRange(field.value.length, field.value.length);
     }
   });
+  const reserveClear = !original && model.current === undefined;
   const checking =
     Boolean(model.attempt) && (model.phase === "checking" || !model.busy);
   const locked = model.busy || Boolean(model.attempt);
@@ -258,19 +260,19 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
+  const reserveChoices = model.waiting && !edits ? openedEmpty : !has;
   const showWaiting = useDelayedVisibility(
-    model.waiting && !has && model.issue !== "disabled",
+    model.reading && !has && model.issue !== "disabled",
   );
   const focusedChoice = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (
-      model.waiting &&
       focusedChoice.current &&
       !focusedChoice.current.isConnected &&
       document.activeElement === document.body
     )
       input.current?.focus({ preventScroll: true });
-  }, [model.waiting]);
+  });
   function retry(read: () => void) {
     input.current?.focus({ preventScroll: true });
     read();
@@ -483,7 +485,7 @@ export function OwnCustomStatusEditor({
       >
         <div
           tabIndex={-1}
-          data-empty={has ? undefined : ""}
+          data-reserve-choices={reserveChoices ? "" : undefined}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
           <label htmlFor={id + "-status"}>{c.field}</label>
@@ -729,11 +731,14 @@ export function OwnCustomStatusEditor({
             </p>
           )}
           <div className="own-profile-actions">
-            {(model.busy ? hadClear : original && !checking) && (
+            {(model.busy
+              ? hadClear
+              : (original || reserveClear) && !checking) && (
               <button
                 type="button"
                 ref={clearAction}
                 className="form-action own-status-clear"
+                style={reserveClear ? { visibility: "hidden" } : undefined}
                 aria-busy={model.phase === "clearing" || undefined}
                 aria-disabled={model.busy || undefined}
                 disabled={

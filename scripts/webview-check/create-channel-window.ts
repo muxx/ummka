@@ -42,6 +42,11 @@ export async function checkCreateChannelWindow(
       throw Error("Channel name did not receive focus");
   });
   const access = within(first).getByRole("button", { name: "Access Public" });
+  if (
+    name.offsetHeight !== access.offsetHeight ||
+    name.offsetHeight < (android ? 44 : 37)
+  )
+    throw Error("The access selector and channel name must share a field size");
   const popup = within(document.body);
   if (android && trigger.getBoundingClientRect().height < 44)
     throw Error("The create action is smaller than its touch target");

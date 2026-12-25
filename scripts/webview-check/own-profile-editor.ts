@@ -328,6 +328,14 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
     });
   } else click(preset);
   const trigger = form.getByRole("button", { name: /Emoji: calendar/ });
+  const entry = trigger.closest<HTMLElement>(".own-status-input");
+  const duration = form.getByRole("button", { name: /Clear after/ });
+  if (
+    !entry ||
+    entry.offsetHeight !== duration.offsetHeight ||
+    entry.offsetHeight < (isAndroid ? 44 : 37)
+  )
+    throw Error("Status and duration must share a field size");
   const geometry = () =>
     [
       trigger.closest("dialog"),
