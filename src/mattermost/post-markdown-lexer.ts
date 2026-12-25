@@ -391,9 +391,9 @@ class PostTokenizer extends Tokenizer {
 
   domainLink(
     source: string,
-    tokens: readonly Token[],
+    previous: Token | undefined,
+    inPath: boolean,
   ): Tokens.Link | Tokens.Text | undefined {
-    const previous = tokens.at(-1);
     if (
       this.lexer.state.inLink ||
       this.lexer.state.inRawBlock ||
@@ -402,15 +402,7 @@ class PostTokenizer extends Tokenizer {
       return;
     const host = bareDomain(source);
     if (!host) return;
-    // An opening bracket or an escape can split a relative path across
-    // tokens. Check the adjacent text even when the bracket was escaped.
-    for (let i = tokens.length - 1; i >= 0; i--) {
-      const prefix = tokens[i];
-      if (prefix.type === "link" && prefix.autolink) break;
-      if (prefix.type === "text" && endsInPath.test(prefix.raw))
-        return { type: "text", raw: host, text: host };
-      if (domainSpace.test(prefix.raw)) break;
-    }
+    if (inPath) return { type: "text", raw: host, text: host };
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
     const candidate = /^[/?#]/u.test(source.slice(host.length))
       ? this.domainCandidate(source, webCandidate(source, host.length))
@@ -1479,9 +1471,10 @@ class PostLexer extends Lexer {
   private remaining = "";
   private addressEnd = Infinity;
   private domainRemaining = Infinity;
+  private path = false;
 
   override inlineTokens(src: string, tokens?: Token[]): Token[] {
-    const { remaining, addressEnd, domainRemaining } = this;
+    const { remaining, addressEnd, domainRemaining, path } = this;
     this.domainRemaining = Infinity;
     if (remaining.length > addressEnd) {
       const start = remaining.indexOf(src);
@@ -1496,7 +1489,21 @@ class PostLexer extends Lexer {
       this.remaining = remaining;
       this.addressEnd = addressEnd;
       this.domainRemaining = domainRemaining;
+      this.path = path;
     }
+  }
+
+  // Marked may split a path across escapes or recurse into formatting.
+  // Nested runs inherit the prefix up to the next whitespace or link.
+  inPath(previous?: Token) {
+    if (previous?.type === "text" && endsInPath.test(previous.raw))
+      this.path = true;
+    else if (
+      previous &&
+      (previous.type === "link" || domainSpace.test(previous.raw))
+    )
+      this.path = false;
+    return this.path;
   }
 
   // Marked scans to the end of plain text. Stop it before the next domain
@@ -1563,7 +1570,11 @@ export function lexPostMarkdown(
             (source, tokens) => {
               const previous = tokens.at(-1);
               if (mode === "channels") {
-                const link = tokenizer.domainLink(source, tokens);
+                const link = tokenizer.domainLink(
+                  source,
+                  previous,
+                  lexer.inPath(previous),
+                );
                 if (link) return link;
               }
               if (

@@ -626,6 +626,14 @@ test.each([
   ["www。ホーム。example.org/path", "https://www.xn--ydkk7f.example.org/path"],
   ["www｡ホーム｡example.org/path", "https://www.xn--ydkk7f.example.org/path"],
   ["ホーム．example.org/path", "https://xn--ydkk7f.example.org/path"],
+  [
+    "mirror.ホーム｡example.org/path",
+    "https://mirror.xn--ydkk7f.example.org/path",
+  ],
+  [
+    "mirror.ホーム。example.org/path",
+    "https://mirror.xn--ydkk7f.example.org/path",
+  ],
   ["sub．пример.рф/path", "https://sub.xn--e1afmkfd.xn--p1ai/path"],
   ["sub．example.test/path", "https://sub.example.test/path"],
   ["www．sub.org．example.test/path", "https://www.sub.org.example.test/path"],
@@ -661,6 +669,7 @@ test.each([
   "./www．example.org/path ../status．example.org/path docs/www．example.org/path",
   "./folder/[example.org] ../folder/[example.org/path] docs/[чтото.рф]",
   "Contact a@sub。example.org, a@sub｡example.org or a@sub．example.org now.",
+  "Contact a@col·legi。example.org or a@カタ・カナ｡example.org now.",
   "a·b.cat a・b.jp",
   "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
   "example.org:99999 ftp://example.org https://user:pass@example.org",
@@ -826,6 +835,26 @@ test.each([
 ] as const)("keeps path context across %s", (source, formatted) => {
   expect(doc("./folder/" + source + "[example.org]")).toEqual([
     paragraph(text("./folder/"), formatted, text("[example.org]")),
+  ]);
+});
+
+test("nested formatting inherits a path until whitespace", () => {
+  expect(doc("./folder/[**example.org example.net**]")).toEqual([
+    paragraph(
+      text("./folder/["),
+      {
+        kind: "strong",
+        children: [
+          text("example.org "),
+          {
+            kind: "linkLabel",
+            target: { kind: "web", href: "https://example.net/" },
+            children: [text("example.net")],
+          },
+        ],
+      },
+      text("]"),
+    ),
   ]);
 });
 

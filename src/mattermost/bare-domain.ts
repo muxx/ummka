@@ -9,14 +9,13 @@ const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
 // IDNA contextual punctuation (RFC 5892, Appendix A). URL handles joiners.
 const label =
   /(?:[\p{L}\p{M}\p{Nd}\p{Join_Control}-]|(?<=l)·(?=l)|͵(?=\p{Script=Greek})|(?<=\p{Script=Hebrew})[׳״]|・)+/u;
-const dot =
-  /[.．]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。｡]/u;
-const wwwPath = String.raw`www\d{0,3}(?:[.。．｡]${label.source})+(?=(?::\d+)?/)`;
-const pathHost = String.raw`${label.source}(?:(?:${dot.source})${label.source})+(?=(?::\d+)?/)`;
+const firstDot =
+  /[.．｡]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])。/u;
+const pathHost = String.raw`${label.source}(?:${firstDot.source})${label.source}(?:[.。．｡]${label.source})*(?=(?::\d+)?/)`;
 const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:[.．]${label.source})+`;
 const simple = new RegExp(String.raw`^(${plainHost})(?::(\d+))?`, "iu");
 const host = new RegExp(
-  String.raw`^(${wwwPath}|${pathHost}|${plainHost})(?::(\d+))?`,
+  String.raw`^(${pathHost}|${plainHost})(?::(\d+))?`,
   "iu",
 );
 export const fullWidthPunctuation =
@@ -45,7 +44,7 @@ const pathPart = String.raw`[/\\](?:(?!${space.source})[^</\\])*`;
 export const endsInPath = new RegExp(`${pathPart}$`, "u");
 // Never restart inside the host of an email, mention or hashtag.
 const prose = new RegExp(
-  String.raw`${pathPart}|[@#~][\p{L}\p{M}\p{Nd}_.。．｡-]+|${separator.source}`,
+  String.raw`${pathPart}|[@#~]${label.source}(?:[_.。．｡]+${label.source})*|${separator.source}`,
   "gu",
 );
 export function nextDomain(source: string) {
