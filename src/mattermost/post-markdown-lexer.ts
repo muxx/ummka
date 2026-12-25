@@ -14,7 +14,8 @@ import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inlin
 import {
   afterDomainSeparator,
   bareDomain,
-  domainStops,
+  encodedBoundary,
+  endsInPath,
   fullWidthPunctuation,
   nextDomain,
 } from "./bare-domain.ts";
@@ -222,6 +223,8 @@ function webCandidate(source: string, hostLength?: number) {
   for (let i = hostLength ?? scheme?.[0].length ?? 0; i < source.length; i++) {
     const char = source[i];
     if (/[\s<]/u.test(char)) return source.slice(0, i);
+    if (hostLength && char === "&" && encodedBoundary.test(source.slice(i)))
+      return source.slice(0, i);
     if (/[/?#]/u.test(char)) authority = false;
     if (char === "?" || char === "#") query = true;
     if (char === "(" || char === "[" || char === "{") groups[char]++;
@@ -384,7 +387,10 @@ class PostTokenizer extends Tokenizer {
     return super.url(webCandidate(source));
   }
 
-  domainLink(source: string, previous?: Token): Tokens.Link | undefined {
+  domainLink(
+    source: string,
+    previous?: Token,
+  ): Tokens.Link | Tokens.Text | undefined {
     if (
       this.lexer.state.inLink ||
       this.lexer.state.inRawBlock ||
@@ -393,17 +399,34 @@ class PostTokenizer extends Tokenizer {
       return;
     const host = bareDomain(source);
     if (!host) return;
+    // A literal opening bracket can split a relative path into two tokens.
+    if (
+      previous?.type === "text" &&
+      previous.raw.endsWith("[") &&
+      endsInPath.test(previous.raw)
+    )
+      return { type: "text", raw: host, text: host };
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
     const candidate = /^[/?#]/u.test(source.slice(host.length))
       ? this.domainCandidate(source, webCandidate(source, host.length))
       : host;
-    const link = super.url("https://" + candidate);
+    // Marked strips terminal punctuation, including part of a character
+    // reference. Mask references without changing any source offsets.
+    const masked = candidate.replace(
+      /&(?:#(?:[xX][0-9a-fA-F]+|\d+)|[a-zA-Z]\w*);/gu,
+      (entity) =>
+        decodeHTMLStrict(entity) === entity
+          ? entity
+          : "x".repeat(entity.length),
+    );
+    const link = super.url("https://" + masked);
     if (!link) return;
-    const raw = link.raw.slice("https://".length);
+    const raw = candidate.slice(0, link.raw.length - "https://".length);
     const text = decodeHTMLStrict(raw);
     return {
       ...link,
       raw,
+      href: "https://" + raw,
       text,
       tokens: [{ type: "text", raw, text }],
     };
@@ -411,7 +434,7 @@ class PostTokenizer extends Tokenizer {
 
   private domainCandidate(source: string, candidate: string) {
     // Keep literal URL characters unless they start an inline Markdown token.
-    for (const stop of candidate.matchAll(domainStops)) {
+    for (const stop of candidate.matchAll(/[$\\]|!?\[|\x60+|\*+|_+|~~+/gu)) {
       const rest = source.slice(stop.index);
       const previous = source[stop.index - 1];
       switch (rest[0]) {

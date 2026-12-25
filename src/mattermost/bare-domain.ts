@@ -8,7 +8,7 @@ const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
 // ideographic stop can introduce the next sentence instead.
 const label = /[\p{L}\p{M}\p{Nd}-]+/u;
 const dot =
-  /\.|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。．｡]/u;
+  /[.．]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。｡]/u;
 const pathHost = String.raw`${label.source}(?:(?:${dot.source})${label.source})+(?=(?::\d+)?/)`;
 const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:\.${label.source})+`;
 const host = new RegExp(
@@ -17,16 +17,17 @@ const host = new RegExp(
 );
 export const fullWidthPunctuation =
   /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
-const space = /\s|&(?:nbsp|#0*160|#[xX]0*[aA]0);/u;
+const space =
+  /\s|&(?:nbsp|NonBreakingSpace|Tab|NewLine|ensp|emsp|thinsp|#0*(?:9|1[0-3]|32|160)|#[xX]0*(?:9|[a-dA-D]|20|[aA]0));/u;
 const quote =
   /&(?:quot|QUOT|apos|[lr]aquo|[lr][ds]quo|#0*(?:34|39|171|187|821[67]|822[01])|#[xX]0*(?:22|27|[aAbB][bB]|201[89cCdD]));/u;
 const separator = new RegExp(
   String.raw`${space.source}|[([{"'«“‘「『【：（［｛、，,。．｡—–…]|${quote.source}`,
   "gu",
 );
-export const domainStops = new RegExp(
-  String.raw`${space.source}|${quote.source}|[<$\\]|!?\[|\x60+|\*+|_+|~~+`,
-  "gu",
+export const encodedBoundary = new RegExp(
+  `^(?:${space.source}|${quote.source})`,
+  "u",
 );
 export const afterDomainSeparator = new RegExp(`(?:${separator.source})$`, "u");
 const end = new RegExp(
@@ -36,10 +37,9 @@ const end = new RegExp(
 
 // After a slash, dots and punctuation belong to a path component. Resume
 // looking for a domain in prose after the next word break.
-const prose = new RegExp(
-  String.raw`[/\\](?:(?!${space.source})[^<])*|${separator.source}`,
-  "gu",
-);
+const pathPart = String.raw`[/\\](?:(?!${space.source})[^</\\])*`;
+export const endsInPath = new RegExp(`${pathPart}$`, "u");
+const prose = new RegExp(String.raw`${pathPart}|${separator.source}`, "gu");
 export function nextDomain(source: string) {
   for (const boundary of source.matchAll(prose)) {
     if (/^[/\\]/u.test(boundary[0])) continue;

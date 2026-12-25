@@ -616,6 +616,7 @@ test.each([
   ["www2｡example.org/path", "https://www2.example.org/path"],
   ["www．sub．example.org/path", "https://www.sub.example.org/path"],
   ["sub．example.org/path", "https://sub.example.org/path"],
+  ["ホーム．example.org/path", "https://xn--ydkk7f.example.org/path"],
   ["sub．пример.рф/path", "https://sub.xn--e1afmkfd.xn--p1ai/path"],
   ["sub．example.test/path", "https://sub.example.test/path"],
   ["www．sub.org．example.test/path", "https://www.sub.org.example.test/path"],
@@ -649,6 +650,7 @@ test.each([
   "README.MD deploy.sh build.zip main.py lib.rs Main.java demo.mov",
   "localhost host.local 10.0.0.1 v1.2.3 file.txt ./example.org",
   "./www．example.org/path ../status．example.org/path docs/www．example.org/path",
+  "./folder/[example.org] ../folder/[example.org/path] docs/[чтото.рф]",
   "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
   "example.org:99999 ftp://example.org https://user:pass@example.org",
   "custom://host/(example.org) //example.org git:example.org",
@@ -794,6 +796,29 @@ test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;", "&#0160;"])(
 );
 
 test.each([
+  ["&#65;", "A"],
+  ["&#x41;", "A"],
+  ["&amp;", "&"],
+  ["&copy;", "©"],
+])("keeps a terminal %s intact before prose punctuation", (entity, value) => {
+  const source = "example.technology/path?q=";
+  expect(doc("See " + source + entity + ".")).toEqual([
+    paragraph(
+      text("See "),
+      {
+        kind: "linkLabel",
+        target: {
+          kind: "web",
+          href: new URL("https://" + source + value).href,
+        },
+        children: [text(source + value)],
+      },
+      text("."),
+    ),
+  ]);
+});
+
+test.each([
   ["&quot;", "&#34;", '"'],
   ["&#x22;", "&quot;", '"'],
   ["&apos;", "&#39;", "'"],
@@ -820,6 +845,8 @@ test.each([
   "example.org。",
   "example.org/x。",
   "example.org?q=1。",
+  "example.org/x&nbsp;",
+  "&quot;example.org/x&quot;",
 ])("keeps dense links separate at %s", (part) => {
   const [block] = doc(part.repeat(1300));
   if (block.kind !== "paragraph") throw Error("Missing paragraph");
