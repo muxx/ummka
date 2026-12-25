@@ -162,13 +162,7 @@
 }
 .own-status-wait {
   color: var(--muted);
-  animation: own-status-wait 1s step-end;
 }
-@keyframes own-status-wait {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+.own-status-wait:empty {
+  position: absolute;
 }
