@@ -57,6 +57,7 @@ type SystemOrigin = { request: SystemPostRequest; chooseTeam: () => void };
 type Source = Parameters<typeof openPostNavigation>[1] & {
   onAccepted?: () => void;
   fromDialog?: "switcher" | "files";
+  fromActivity?: "list" | "step";
   result?: {
     refuse?: (reason: ResultStepFailure) => void;
     arrow?: -1 | 1;
@@ -774,13 +775,17 @@ export function useMessageNavigation(
         return;
       }
       const acceptedSource = source;
-      // Results, files and published links already have their own exact origin.
+      // Keep the conversation if later navigation drops the local row navigator.
+      // Only a return to the list consumes that visit.
+      const localActivity =
+        source.fromActivity && team.id === sourceDirectory.selectedTeam;
       const leaving =
         !system?.request.published &&
         !source.result &&
+        !(localActivity && source.fromActivity === "step") &&
         !saved &&
         source.fromDialog !== "files"
-          ? publishedReading?.leave(undefined, {
+          ? publishedReading?.leave(localActivity ? "activity" : undefined, {
               teamId: team.id,
               channelId: target.channelId,
               postId: target.kind === "ready" ? target.post.id : undefined,

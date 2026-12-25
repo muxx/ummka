@@ -100,3 +100,20 @@ test("closing a thread drops only its own links and preserves earlier visits", (
   history.beginReturn(caller())?.commit();
   expect(history.getSnapshot()).toBe("inbox");
 });
+
+test("dismissing an opener cannot revive a replacement superseded by navigation", () => {
+  const history = createReadingHistory<string>();
+  const saved = (place: string) => place === "Saved";
+  history.capture("Saved").shown();
+  const write = history.capture("Design", saved);
+  history.discardWhile(saved);
+  history.capture("Other").shown();
+  write.shown();
+  expect(history.getSnapshot()).toBe("Other");
+
+  history.capture("Saved").shown();
+  const beforeBack = history.capture("Design", saved);
+  history.beginReturn(caller())?.commit();
+  beforeBack.shown();
+  expect(history.getSnapshot()).toBe("Other");
+});

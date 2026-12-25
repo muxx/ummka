@@ -414,18 +414,23 @@ export function useWorkspaceCollections(
     preparing.current?.setChannelDenied(id, denied);
     previousMentions.current?.model.setChannelDenied(id, denied);
   }, []);
+  function beginActivation(id: string) {
+    abort();
+    const controller = new AbortController();
+    activation.current = { id, controller };
+    return controller.signal;
+  }
   async function activate(
     id: string,
     open: (signal: AbortSignal) => Promise<void>,
   ) {
     if (activation.current?.id === id) return;
-    abort();
-    const request = new AbortController();
-    activation.current = { id, controller: request };
+    const signal = beginActivation(id);
     try {
-      await open(request.signal);
+      await open(signal);
     } finally {
-      if (activation.current?.controller === request) activation.current = null;
+      if (activation.current?.controller.signal === signal)
+        activation.current = null;
     }
   }
   function rememberRow(row: RowOrigin) {
@@ -473,6 +478,7 @@ export function useWorkspaceCollections(
     cancelPreparation,
     close,
     abort,
+    beginActivation,
     activate,
     restore,
     restoreRow,

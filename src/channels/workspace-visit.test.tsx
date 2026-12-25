@@ -35,7 +35,10 @@ import {
   search,
   winter,
 } from "./navigation-app.test-utils.tsx";
-import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
+import {
+  resizeWorkspace,
+  workspaceCommandModifier,
+} from "./workspace-dom.test-utils.ts";
 import { inboxItem } from "./workspace-thread.test-utils.ts";
 
 vi.mock("../entry/use-message-navigation.tsx", { spy: true });
@@ -1023,5 +1026,572 @@ test
     expect(
       screen.queryByRole("complementary", { name: "Reactions" }),
     ).toBeNull();
+  },
+);
+
+test.each(["Saved messages", "Reactions", "Mentions"])(
+  "%s stays open over a new channel and closes only once",
+  async (name) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        firstInaccessiblePostTime: 0,
+        nextPage: null,
+      }),
+    });
+    await openDesign();
+    await clickButton(name === "Reactions" ? "Reactions to my messages" : name);
+    const panel = await screen.findByRole("complementary", { name });
+    const reads = () =>
+      [
+        account.readSavedPosts,
+        account.openRecentMentions,
+        account.readReceivedReactions,
+      ].map((load) => load.mock.calls.length);
+    const before = reads();
+    const rows = panel.querySelector<HTMLElement>(".collection-rows");
+    if (!rows) throw Error("Missing collection scroller");
+    rows.scrollTop = 145;
+    await room("Third channel");
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    expect(command().visit?.surface).toBeUndefined();
+    expect(screen.getByRole("complementary", { name })).toBe(panel);
+    expect(panel.querySelector(".collection-rows")).toBe(rows);
+    expect(rows.scrollTop).toBe(145);
+    expect(reads()).toEqual(before);
+    await screen.findByRole("button", { name: "Search in this conversation" });
+    await waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledWith(winter, other),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Back$/ }));
+    await waitFor(() => expect(panel.isConnected).toBe(false));
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+      other,
+    );
+    await back();
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+      design,
+    );
+    expect(command().visit?.channelId).toBe(home);
+    expect(screen.queryByRole("complementary", { name })).toBeNull();
+  },
+);
+
+test("returning to a reaction row restores the channel behind it without adding a visit", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [{ at: 100, post: { ...root, message: "Follow this reaction" } }],
+    next: null,
+  });
+  await openDesign();
+  await clickButton("Reactions to my messages");
+  await screen.findByRole("button", { name: /Follow this reaction/ });
+  await room("Third channel");
+  await clickButton(/Follow this reaction/);
+  await clickButton("Back to reactions");
+  const restored = await screen.findByRole("button", {
+    name: /Follow this reaction/,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(other);
+  await clickButton(/^Back$/);
+  await waitFor(() => expect(restored.isConnected).toBe(false));
+  expect(command().visit?.channelId).toBe(design);
+  await back();
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test("rejecting a choice behind Saved leaves the panel opener unchanged", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  await openDesign();
+  await clickButton("Saved messages");
+  const panel = await screen.findByRole("complementary", {
+    name: "Saved messages",
+  });
+  const before = command().visit;
+  account.selectSidebarChannel.mockResolvedValueOnce(null);
+  await clickButton(/^(# )?Third channel$/);
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
+  );
+  expect(command().visit).toBe(before);
+  expect(panel.isConnected).toBe(true);
+  await clickButton(/^Back$/);
+  await waitFor(() => expect(panel.isConnected).toBe(false));
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test.each([
+  { accepted: false, closeEarly: false, unread: true },
+  { accepted: true, closeEarly: false, unread: true },
+  { accepted: false, closeEarly: true, unread: true },
+  { accepted: true, closeEarly: true, unread: true },
+  { accepted: true, closeEarly: true, unread: false },
+  { accepted: true, closeEarly: false, unread: false },
+])(
+  "a rejected second choice behind Saved restores the last committed channel ($accepted, close while pending: $closeEarly, unread: $unread)",
+  async ({ accepted, closeEarly, unread }) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    const read = account.readTeamSidebar.getMockImplementation();
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!read || !select) throw Error("No sidebar");
+    account.readTeamSidebar.mockImplementation(async (...args) => {
+      const sidebar = await read(...args);
+      const third = sidebar?.data.channels.find((c) => c.id === other);
+      if (unread && third)
+        Object.assign(third, {
+          lastViewedAt: 1,
+          mentionCount: 1,
+          mentionCountRoot: 1,
+        });
+      return sidebar;
+    });
+    await openDesign();
+    if (!unread) {
+      account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+        posts: [{ ...root, channelId, message: "Retained message" }],
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      }));
+      await room("Third channel");
+      const pane = (await screen.findByText("Retained message")).closest(
+        ".timeline-scroll",
+      );
+      if (!pane) throw Error("No timeline");
+      Object.defineProperty(pane, "clientHeight", {
+        value: 600,
+        configurable: true,
+      });
+      await room("Design");
+      await waitFor(() => expect(command().visit?.channelId).toBe(other));
+    }
+    await clickButton("Saved messages");
+    const panel = await screen.findByRole("complementary", {
+      name: "Saved messages",
+    });
+    const pending = deferred();
+    account.selectSidebarChannel
+      .mockImplementationOnce(async (...args) => {
+        await pending.promise;
+        return accepted ? select(...args) : null;
+      })
+      .mockResolvedValueOnce(null);
+    await clickButton(/^(# )?Third channel/);
+    if (unread)
+      await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+        winter,
+        other,
+      ),
+    );
+    if (!unread)
+      expect(
+        screen.getByRole("textbox", { name: "Message #Design…" }),
+      ).toBeTruthy();
+    if (closeEarly) await clickButton("Close collection");
+    await clickButton(
+      unread
+        ? /^(# )?Home$/
+        : closeEarly
+          ? /^(# )?Design$/
+          : /^(# )?Third channel$/,
+    );
+    await act(async () => pending.resolve());
+    await screen.findByText("Couldn’t save the selected channel.");
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+      accepted ? other : design,
+    );
+    if (!unread && !closeEarly)
+      expect(account.selectSidebarChannel.mock.calls.slice(-2)).toEqual([
+        [winter, other],
+        [winter, other],
+      ]);
+    expect(panel.isConnected).toBe(!closeEarly);
+    expect(
+      screen.getByRole("textbox", {
+        name: accepted ? "Message #Third channel…" : "Message #Design…",
+      }),
+    ).toBeTruthy();
+    if (!closeEarly) await clickButton("Close collection");
+    expect(command().visit?.channelId).toBe(accepted ? design : home);
+    expect(command().visit?.surface).toBeUndefined();
+    if (accepted) {
+      await clickButton("Back: # Design");
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+      expect(command().visit?.channelId).toBe(unread ? home : other);
+    }
+  },
+);
+
+async function quickThird() {
+  fireEvent.keyDown(document, {
+    code: "KeyK",
+    key: "k",
+    ...workspaceCommandModifier(),
+  });
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Find a channel" }),
+  );
+  fireEvent.change(picker.getByRole("combobox"), {
+    target: { value: "Third" },
+  });
+  fireEvent.click(await picker.findByRole("option", { name: /Third channel/ }));
+}
+
+test.each([
+  [1180, 1180],
+  [390, 390],
+  [1180, 390],
+])(
+  "quick choice behind Saved at %i → %i px returns to the previous conversation",
+  async (initial, width) => {
+    const resize = resizeWorkspace(initial);
+    publishedConversation("Source");
+    if (initial !== width) {
+      await screen.findByRole("textbox", { name: "Message #Home…" });
+      await clickButton("Saved messages");
+      await screen.findByRole("complementary", { name: "Saved messages" });
+      await room("Design");
+      await waitFor(() => expect(command().visit?.surface).toBeUndefined());
+    } else await openDesign();
+    const post = (await screen.findByText(root.message)).closest<HTMLElement>(
+      "[data-post-id]",
+    );
+    const feed = post?.closest<HTMLElement>(".timeline-scroll");
+    if (!feed || !post) throw Error("Missing timeline");
+    let visible = true;
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => (visible ? 200 : 0) },
+      scrollHeight: { get: () => (visible ? 1400 : 0) },
+      scrollTop: { get: () => (visible ? 500 : 0), set: () => {} },
+    });
+    feed.getBoundingClientRect = () =>
+      visible ? new DOMRect(0, 0, 320, 200) : new DOMRect();
+    post.getBoundingClientRect = () =>
+      visible ? new DOMRect(0, 12, 320, 42) : new DOMRect();
+    if (initial !== width) {
+      fireEvent.scroll(feed);
+      resize(width);
+    } else await clickButton("Saved messages");
+    const panel = await screen.findByRole("complementary", {
+      name: "Saved messages",
+    });
+    visible = width === 1180;
+    await quickThird();
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    expect(command().visit?.reading?.top).toBe(500);
+    expect(command().visit?.reading?.anchors).toContainEqual({
+      id: root.id,
+      offset: 12,
+      published: true,
+    });
+    const goBack = () => {
+      if (isAndroid) act(() => nativeBack?.());
+      else
+        fireEvent.keyDown(
+          window,
+          usesCommandKey
+            ? { metaKey: true, key: "[", code: "BracketLeft" }
+            : { altKey: true, key: "ArrowLeft" },
+        );
+    };
+    if (width === 1180) {
+      expect(panel.isConnected).toBe(true);
+      resizeWorkspace(390);
+      await screen.findByRole("complementary", { name: "Saved messages" });
+      goBack();
+    }
+    await waitFor(() => expect(panel.isConnected).toBe(false));
+    expect(command().visit?.surface).toBeUndefined();
+    goBack();
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    expect(command().visit?.channelId).toBe(home);
+  },
+);
+
+test.each(["Saved messages", "Reactions to my messages"])(
+  "a panel replaced by %s is not a second stop on the same timeline",
+  async (name) => {
+    resizeWorkspace(1180);
+    boot();
+    await openDesign();
+    await clickButton("Channel info");
+    await screen.findByRole("complementary", { name: "About this channel" });
+    await clickButton(name);
+    await screen.findByRole("complementary", {
+      name: /Saved messages|Reactions/,
+    });
+    await room("Third channel");
+    await waitFor(() => expect(command().visit?.channelId).toBe(design));
+    await clickButton(/^Back$/);
+    await back();
+    expect(command().visit?.channelId).toBe(home);
+  },
+);
+
+test("Back from a foreign mention restores the conversation behind Mentions", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot({ cross: true });
+  account.openRecentMentions.mockResolvedValue({
+    filterKey: "mentions",
+    readPage: vi.fn().mockResolvedValue({
+      items: [{ ...root, message: "Foreign mention" }],
+      firstInaccessiblePostTime: 0,
+      nextPage: null,
+    }),
+  });
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  await room("Third channel");
+  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+  await clickButton("Mentions");
+  await clickButton(/Foreign mention/);
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  await clickButton(/^Back: /);
+  await screen.findByRole("textbox", { name: "Message #Third channel…" });
+  await waitFor(() => expect(command().visit?.channelId).toBe(home));
+});
+
+test("closing Saved while the selection is pending preserves the channel visit", async () => {
+  resizeWorkspace(1180);
+  const { account } = boot();
+  await openDesign();
+  await clickButton("Saved messages");
+  await screen.findByRole("complementary", { name: "Saved messages" });
+  const pending = deferred();
+  const select = account.selectSidebarChannel.getMockImplementation();
+  if (!select) throw Error("Missing picker");
+  account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return select(...args);
+  });
+  await clickButton(/^(# )?Third channel$/);
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
+  );
+  await clickButton("Close collection");
+  await act(async () => pending.resolve());
+  await screen.findByRole("textbox", { name: "Message #Third channel…" });
+  await waitFor(() => expect(command().visit?.channelId).toBe(design));
+  await clickButton("Back: # Design");
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  expect(command().visit?.channelId).toBe(home);
+});
+
+test.each(["Reactions", "Mentions", "Saved messages"])(
+  "standalone %s docks over a channel chosen from Threads",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        firstInaccessiblePostTime: 0,
+        nextPage: null,
+      }),
+    });
+    await openDesign();
+    await clickButton(/^Threads/);
+    await screen.findByRole("tab", { name: /^Unread/ });
+    await clickButton(name === "Reactions" ? "Reactions to my messages" : name);
+    const panel = await screen.findByRole("complementary", { name });
+    if (name !== "Saved messages")
+      expect(panel.hasAttribute("data-standalone")).toBe(true);
+    const rows = panel.querySelector<HTMLElement>(".collection-rows");
+    if (!rows) throw Error("Missing scroller");
+    rows.scrollTop = 117;
+    await room("Third channel");
+    await waitFor(() =>
+      expect(panel.hasAttribute("data-standalone")).toBe(false),
+    );
+    expect(screen.getByRole("complementary", { name })).toBe(panel);
+    expect(panel.querySelector(".collection-rows")).toBe(rows);
+    expect(rows.scrollTop).toBe(117);
+    await clickButton(/^Back$/);
+    await clickButton("Back: # Design");
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    await screen.findByRole("button", { name: "Back: # Home" });
+  },
+);
+
+test.each(["accept", "reject", "close"])(
+  "a reaction row waits for the pending channel choice (%s)",
+  async (outcome) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [{ at: 100, post: { ...root, message: "Read reaction" } }],
+      next: null,
+    });
+    await openDesign();
+    await clickButton("Reactions to my messages");
+    await screen.findByRole("button", { name: /Read reaction/ });
+    const pending = deferred();
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!select) throw Error("No sidebar");
+    account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return outcome === "reject" ? null : select(...args);
+    });
+    await room("Third channel");
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+        winter,
+        other,
+      ),
+    );
+    await clickButton(/Read reaction/);
+    if (outcome === "close") await clickButton("Reactions to my messages");
+    await act(async () => pending.resolve());
+    if (outcome !== "close") {
+      await clickButton("Back to reactions");
+      await screen.findByRole("textbox", {
+        name:
+          outcome === "reject" ? "Message #Design…" : "Message #Third channel…",
+      });
+      await clickButton(/^Back$/);
+    }
+    if (outcome !== "reject") {
+      await clickButton("Back: # Design");
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+    }
+    await screen.findByRole("button", { name: "Back: # Home" });
+  },
+);
+
+test.each(["navigate", "reject", "accept"])(
+  "the original conversation after leaving a reaction row (%s)",
+  async (action) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [{ at: 100, post: { ...root, message: "Read reaction" } }],
+      next: null,
+    });
+    await openDesign();
+    await room("Third channel");
+    await clickButton("Reactions to my messages");
+    await clickButton(/Read reaction/);
+    await screen.findByRole("button", { name: "Back to reactions" });
+    if (action !== "navigate") {
+      const pending = deferred();
+      const select = account.selectSidebarChannel.getMockImplementation();
+      if (!select) throw Error("No sidebar");
+      account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+        await pending.promise;
+        return action === "accept" ? select(...args) : null;
+      });
+      await clickButton("Back to reactions");
+      await waitFor(() =>
+        expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+          winter,
+          other,
+        ),
+      );
+      expect(command().visit?.channelId).toBe(other);
+      await act(async () => pending.resolve());
+      if (action === "accept") {
+        await waitFor(() => expect(command().visit?.channelId).toBe(design));
+        return;
+      }
+      await screen.findByText("Couldn’t save the selected channel.");
+      expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+        design,
+      );
+      await clickButton(/^Back$/);
+    } else {
+      await room("Home");
+      await clickButton("Back: # Design");
+    }
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    await clickButton("Back: # Third channel");
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    expect(command().visit?.channelId).toBe(design);
+  },
+);
+
+test.each(["Saved messages", "Reactions to my messages", "Mentions"])(
+  "%s after Directory leaves only one visit to Design",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        firstInaccessiblePostTime: 0,
+        nextPage: null,
+      }),
+    });
+    await openDesign();
+    await clickButton(/Team menu, Winter/i);
+    await clickButton("Channel directory");
+    await screen.findByRole("main", { name: "Directory" });
+    await clickButton(name);
+    await screen.findByRole("complementary", {
+      name: /Saved messages|Reactions|Mentions/,
+    });
+    await room("Third channel");
+    await clickButton(/^Back$/);
+    await clickButton("Back: # Design");
+    await screen.findByRole("button", { name: "Back: # Home" });
+  },
+);
+
+test.each([
+  [390, 390, false],
+  [1180, 1180, false],
+  [1180, 390, true],
+  [390, 1180, true],
+] as const)(
+  "a pending layout change from %i to %i applies only on selection success (%s)",
+  async (from, to, accept) => {
+    const resize = resizeWorkspace(from);
+    const { account } = boot();
+    await openDesign();
+    await clickButton("Saved messages");
+    const panel = await screen.findByRole("complementary", {
+      name: "Saved messages",
+    });
+    const pending = deferred();
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!select) throw Error("Missing picker");
+    account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return accept ? select(...args) : null;
+    });
+    await quickThird();
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, other),
+    );
+    expect(panel.isConnected).toBe(true);
+    resize(to);
+    await act(async () => pending.resolve());
+    if (!accept) {
+      expect(
+        screen.getByRole("complementary", { name: "Saved messages" }),
+      ).toBe(panel);
+      expect(command().visit?.coveredBy).toBe("saved");
+      await clickButton("Close collection");
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+      return;
+    }
+    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    await waitFor(() => expect(panel.isConnected).toBe(to === 1180));
+    expect(command().visit?.channelId).toBe(design);
+    expect(command().visit?.surface).toBeUndefined();
   },
 );

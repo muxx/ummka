@@ -70,10 +70,16 @@ export function useChannelSelection(
   const [choiceFailed, setChoiceFailed] = useState<{
     exclude?: string;
   } | null>(null);
+  // Overlapping choices can render before SQLite acknowledges the first one.
+  const collectionChoice = useRef<{
+    initial: string | null;
+    acknowledged?: string;
+  } | null>(null);
   const choice = useRef(0);
   const invalidateChoice = useCallback(() => {
     choicePreparation.current?.abort();
     choicePreparation.current = null;
+    collectionChoice.current = null;
     return ++choice.current;
   }, []);
   const active = useRef<{ connection: typeof connection; teamId: string }>(
@@ -133,25 +139,34 @@ export function useChannelSelection(
     id: string,
     outcome?: (accepted: boolean) => void,
     {
+      keepCollection = false,
       focusOnCommit = () => true,
       afterSaved,
       onSettled,
       leaveSource,
       prepareRetained,
     }: {
+      keepCollection?: boolean;
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
-      onSettled?: (accepted: boolean) => void;
+      onSettled?: (committedId?: string) => void;
       leaveSource?: () => void;
       prepareRetained?: (signal: AbortSignal) => Promise<void>;
     } = {},
   ) {
     const { channelId, editKey, retry } = readSource();
+    // Closing a panel does not cancel its pending sidebar write.
+    const sequence =
+      keepCollection || (leaveSource && collectionChoice.current)
+        ? (collectionChoice.current ?? { initial: channelId })
+        : null;
     const version = invalidateChoice();
+    collectionChoice.current = sequence;
     const owner = active.current;
     const isCurrent = captureChoice();
     const deferredSwitch =
-      isAndroid && compact && outcome && channelId !== id
+      (keepCollection && drawerOpener) ||
+      (isAndroid && compact && outcome && channelId !== id)
         ? {
             from: visibleMobilePage,
             choice: leaveSource
@@ -167,7 +182,8 @@ export function useChannelSelection(
       setExplicitList(null);
       leaveSource?.();
     }
-    if (!outcome) setSelected({ id, focus: true, switchRequest });
+    const selectOnCommit = deferredSwitch || outcome;
+    if (!selectOnCommit) setSelected({ id, focus: true, switchRequest });
     setPage(deferredSwitch ?? "conversation");
     setChoiceFailed(null);
     function lostSource() {
@@ -215,21 +231,26 @@ export function useChannelSelection(
         }
         return false;
       }
+      if (sequence && accepted) sequence.acknowledged = id;
       if (accepted && active.current === owner) afterSaved?.();
       if (isCurrent()) {
+        collectionChoice.current = null;
         const ownsPage =
           deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
-          if (!deferredSwitch) setSelected(null);
-          setChoiceFailed(outcome ? { exclude: id } : {});
+          const restore = sequence?.acknowledged ?? sequence?.initial;
+          if (!deferredSwitch || sequence)
+            setSelected(restore ? { id: restore, focus: false } : null);
+          setChoiceFailed(outcome && restore !== id ? { exclude: id } : {});
           if (outcome) retry();
-        } else if (outcome) {
+        } else if (selectOnCommit) {
           setExplicitList(null);
           if (ownsPage) leaveSource?.();
           setSelected({ id, focus: focusOnCommit(), switchRequest });
         }
         if (ownsPage) setPage(accepted ? "conversation" : deferredSwitch.from);
-        onSettled?.(accepted);
+        // The last successful write becomes visible only after a newer choice fails.
+        onSettled?.(accepted ? id : sequence?.acknowledged);
         outcome?.(accepted);
       }
       return accepted;

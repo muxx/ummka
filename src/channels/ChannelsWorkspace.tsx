@@ -681,10 +681,16 @@ export function ChannelsWorkspace({
     useState<ReturnType<typeof workspaceWidthClass>>("compact");
   const compact = widthClass === "compact";
   const currentActivity = collections.activity;
+  const [dockedActivity, setDockedActivity] = useState<number>();
+  const standaloneActivity = Boolean(
+    currentActivity?.standalone && currentActivity.key !== dockedActivity,
+  );
   function showActivity(tab: ActivityTab, opener: HTMLButtonElement) {
-    const standalone =
-      currentActivity?.standalone ??
-      (inbox.visible ? !inbox.selection : !chosen);
+    const standalone = currentActivity
+      ? standaloneActivity
+      : inbox.visible
+        ? !inbox.selection
+        : !chosen;
     if (tab === "reactions")
       return showCollection(
         { kind: "reactions", teamId: team.id, standalone },
@@ -1340,7 +1346,10 @@ export function ChannelsWorkspace({
     if (inboxWasVisible.current && !inbox.model) setPage("navigation");
     inboxWasVisible.current = inbox.visible;
   }, [inbox.visible, inbox.model, setPage]);
-  const collectionReading = useRef<TimelinePlace | null>(null);
+  const collectionReading = useRef<{
+    channelId: string | null;
+    reading: TimelinePlace | null;
+  } | null>(null);
   const appliedSavedReturn =
     useRef<TeamWorkspace["messages"]["savedReturn"]>(null);
   const waitingChannel = useRef<number | null>(null);
@@ -1370,7 +1379,10 @@ export function ChannelsWorkspace({
       chooseChannel(place.channelId, (accepted) => {
         if (!accepted) return;
         restoreConversation(place.channelId, place.reading);
-        collectionReading.current = place.reading;
+        collectionReading.current = {
+          channelId: place.channelId,
+          reading: place.reading,
+        };
       });
     collections.open({ kind: "all", returnRow: place }, savedButton.current);
   });
@@ -1388,9 +1400,17 @@ export function ChannelsWorkspace({
   );
   const [conversationVisible, setConversationVisible] = useState(true);
   const onChannelPage = !directoryOpen && !inbox.visible && !draftVisible;
+  const workspaceCollection =
+    !position && collections.view && collections.view.kind !== "pins"
+      ? collections.view
+      : null;
   const channelActive =
     onChannelPage &&
-    !collections.view &&
+    (!collections.view ||
+      (workspaceCollection !== null &&
+        !compact &&
+        !standaloneActivity &&
+        conversationVisible)) &&
     (!compact || page === "conversation") &&
     !switchingChannel;
   const timeline = useChannelTimeline(
@@ -1755,10 +1775,33 @@ export function ChannelsWorkspace({
     draftField,
     closeRoute,
   });
+  type PendingRow = {
+    args: Parameters<
+      ReturnType<typeof workspaceResultOpening>["openCollectionRow"]
+    >;
+    signal: AbortSignal;
+  };
+  const [readyRow, setReadyRow] = useState<PendingRow>();
   const pendingVisit = useRef<{
+    row?: PendingRow;
     id: string;
     source: WorkspaceVisit | undefined;
+    collectionKey?: number;
   } | null>(null);
+  const settleCollection = useCommittedCallback(
+    (key: number, switched: boolean) => {
+      // The window can resize or the list can close while the write is pending.
+      if (workspaceCollection?.key !== key) return;
+      if (compact) {
+        collections.close(false);
+        if (!switched && workspaceCollection.kind === "all")
+          publishedReading?.closeSection("saved");
+        return;
+      }
+      if (currentActivity?.standalone) setDockedActivity(key);
+      if (switched) collectionReading.current = null;
+    },
+  );
   function choose(
     id: string,
     returning = false,
@@ -1790,7 +1833,16 @@ export function ChannelsWorkspace({
     workspace.messages.cancelPending();
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
+    const activityReturn =
+      returning && currentActivity
+        ? publishedReading?.currentPlace()
+        : undefined;
     const source = returning ? undefined : visitSource();
+    const collectionKey =
+      workspaceCollection?.key ??
+      (source && pendingVisit.current?.source === source
+        ? pendingVisit.current.collectionKey
+        : undefined);
     let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
@@ -1801,7 +1853,8 @@ export function ChannelsWorkspace({
       info.onChannelChoice(id, returning);
       setDirectoryOpen(false);
       if (!returning) {
-        collections.close(false);
+        if (workspaceCollection) collections.abort();
+        else collections.close(false);
         if (!retained && !keepCurrentReading)
           restoreConversation(id, main?.channelId === id ? main.reading : null);
       }
@@ -1809,25 +1862,45 @@ export function ChannelsWorkspace({
       if (!returning && (position || search.panel)) search.dismiss();
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
-      if (!returning && (source?.channelId !== id || currentSection))
+      if (collectionKey !== undefined && source) {
+        recordVisit = publishedReading?.changeBehindCollection(source).shown;
+      } else if (!returning && (source?.channelId !== id || currentSection))
         recordVisit = publishedReading?.leave(
           undefined,
-          {
-            teamId: team.id,
-            channelId: id,
-          },
+          { teamId: team.id, channelId: id },
           source,
         )?.shown;
-      pendingVisit.current = !returning && !retained ? { id, source } : null;
+      // A retained choice leaves the source mounted until the write succeeds.
+      const visibleId = retained ? chosen : id;
+      pendingVisit.current =
+        !returning && visibleId && (!retained || collectionKey !== undefined)
+          ? { id: visibleId, source, collectionKey }
+          : null;
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
+      keepCollection: Boolean(
+        returning ? currentActivity : workspaceCollection,
+      ),
       prepareRetained: retained?.prepare,
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
-      onSettled: (accepted) => {
+      onSettled: (committedId) => {
+        if (pendingVisit.current?.row) setReadyRow(pendingVisit.current.row);
         pendingVisit.current = null;
-        if (accepted) recordVisit?.();
+        if (!committedId) return;
+        if (
+          activityReturn &&
+          publishedReading?.currentPlace() === activityReturn
+        )
+          publishedReading.closeSection("activity");
+        if (!returning && collectionKey !== undefined) {
+          const changed = source
+            ? source.channelId !== committedId
+            : switchingChannel;
+          if (changed) recordVisit?.();
+          settleCollection(collectionKey, changed);
+        } else recordVisit?.();
       },
       leaveSource: returning ? undefined : leaveSource,
     });
@@ -2031,13 +2104,25 @@ export function ChannelsWorkspace({
     }
     return collections.open(source, opener, () => {
       if (source.kind === "all") enterSection("saved");
+      else if (collections.view?.kind === "all")
+        publishedReading?.closeSection("saved");
+      else if (infoOpen && source.kind !== "pins")
+        publishedReading?.closeSection("info");
+      else if (currentSection && source.kind !== "pins")
+        publishedReading?.closeSection(currentSection);
       dismissPanels();
       if (drawerOpener) setPage("conversation");
       if (search.back) search.dismiss();
       workspace.messages.clear();
       setDirectoryOpen(false);
-      collectionReading.current = readChannelPlace();
+      rememberCollectionReading();
     });
+  }
+  function rememberCollectionReading() {
+    collectionReading.current = {
+      channelId: chosen,
+      reading: readChannelPlace(),
+    };
   }
   function rememberChannelReading() {
     if (chosen && !position && !directoryOpen)
@@ -2060,8 +2145,11 @@ export function ChannelsWorkspace({
   }
   function readChannelPlace() {
     const pane = timeline.viewport.current;
-    return !position && pane?.clientHeight
-      ? measureTimeline(pane, timeline.latest)
+    if (position) return null;
+    if (pane?.clientHeight) return measureTimeline(pane, timeline.latest);
+    return workspaceCollection &&
+      collectionReading.current?.channelId === chosen
+      ? collectionReading.current.reading
       : null;
   }
   const collectionNavigation = useCollectionNavigation({
@@ -2073,7 +2161,11 @@ export function ChannelsWorkspace({
       restoreConversation(source?.channelId ?? null, source?.reading ?? null);
       if (pinsFromInfo && search.panel) search.dismiss();
       if (source?.channelId) choose(source.channelId, true);
-      else workspace.messages.clear();
+      else {
+        if (currentActivity && source)
+          publishedReading?.closeSection("activity");
+        workspace.messages.clear();
+      }
     },
   });
   const {
@@ -3100,9 +3192,11 @@ export function ChannelsWorkspace({
             threadMain.current?.channelId === chosen &&
             !pane?.clientHeight
           ? threadMain.current.reading
-          : pane
-            ? measureTimeline(pane, timeline.latest && !focusId)
-            : null,
+          : workspaceCollection && !pane?.clientHeight
+            ? readChannelPlace()
+            : pane
+              ? measureTimeline(pane, timeline.latest && !focusId)
+              : null,
       rootId,
     };
   });
@@ -3373,7 +3467,26 @@ export function ChannelsWorkspace({
     channelTitle,
     teamName,
     readChannelPlace,
-    collectionReading,
+  });
+  function openCollectionRow(...args: PendingRow["args"]) {
+    const pending = pendingVisit.current;
+    if (
+      pending &&
+      workspaceCollection &&
+      pending.collectionKey === workspaceCollection.key
+    ) {
+      // Opening a row interrupts history. First commit the switch and render
+      // the conversation that will own the return to this list.
+      pending.row = { args, signal: collections.beginActivation(args[0]) };
+    } else resultOpening.openCollectionRow(...args);
+  }
+  useLayoutEffect(() => {
+    if (!readyRow) return;
+    setReadyRow(undefined);
+    if (readyRow.signal.aborted) return;
+    collections.abort();
+    if (workspaceCollection && readyRow.args[1].isConnected)
+      resultOpening.openCollectionRow(...readyRow.args);
   });
   const labels = conversationLabels(
     channel,
@@ -4412,6 +4525,15 @@ export function ChannelsWorkspace({
       ref={host}
       className="workspace-window"
       data-width-class={widthClass}
+      onScrollCapture={(event) => {
+        if (
+          workspaceCollection &&
+          channelActive &&
+          event.target === timeline.viewport.current &&
+          timeline.viewport.current?.clientHeight
+        )
+          rememberCollectionReading();
+      }}
       onFocusCapture={retainResultControl}
       onInputCapture={cancelCollectionOpen}
       onKeyDownCapture={(event) => {
@@ -4442,9 +4564,7 @@ export function ChannelsWorkspace({
         onConversationVisibilityChange={setConversationVisible}
         saveDrafts={saveUpdateDrafts}
         language={language}
-        standalonePanel={Boolean(
-          currentActivity?.standalone && !mentionPolicyChanged,
-        )}
+        standalonePanel={standaloneActivity && !mentionPolicyChanged}
         labels={{
           navigation: text.nav,
           account: text.account,
@@ -4919,7 +5039,7 @@ export function ChannelsWorkspace({
               openMembers={() => info.show("members")}
               openPins={() => {
                 info.show("pins");
-                collectionReading.current = readChannelPlace();
+                rememberCollectionReading();
                 collections.open(
                   { kind: "pins", channelId: channel.id },
                   infoChannel.opener,
@@ -4947,7 +5067,7 @@ export function ChannelsWorkspace({
               state={collections.reactionState}
               model={collections.view.model}
               team={team.displayName || team.name}
-              standalone={collections.view.standalone}
+              standalone={standaloneActivity}
               language={language}
               online={online}
               author={author}
@@ -4964,7 +5084,7 @@ export function ChannelsWorkspace({
               tabs={activityTabs}
               reading={collections.reading}
               restore={collections.restore}
-              openRow={resultOpening.openCollectionRow}
+              openRow={openCollectionRow}
               close={() => collections.close()}
             />
           ) : collections.view &&
@@ -4981,7 +5101,7 @@ export function ChannelsWorkspace({
               language={language}
               team={team.displayName || team.name}
               online={online}
-              standalone={collections.view.standalone}
+              standalone={standaloneActivity}
               authorName={(id) => author(id)?.name}
               authorProfile={(id) => profiles.byId.get(id)}
               channelName={(id) => {
@@ -4991,7 +5111,7 @@ export function ChannelsWorkspace({
                   ? `# ${room.title}`
                   : room.title;
               }}
-              openRow={resultOpening.openCollectionRow}
+              openRow={openCollectionRow}
               restore={collections.restore}
               reading={collections.reading}
               close={() => collections.close()}
@@ -5029,7 +5149,7 @@ export function ChannelsWorkspace({
               savedIds={knownSaves.ids}
               restore={collections.restore}
               reading={collections.reading}
-              openRow={resultOpening.openCollectionRow}
+              openRow={openCollectionRow}
               back={pinsFromInfo ? backFromPins : undefined}
               close={closeCollection}
             />
