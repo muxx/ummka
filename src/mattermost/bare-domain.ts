@@ -6,7 +6,9 @@ const knownZones = new Set(zones.split(" "));
 const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
 // Keep Unicode label separators in path links. After CJK text an
 // ideographic stop can introduce the next sentence instead.
-const label = /[\p{L}\p{M}\p{Nd}-]+/u;
+// IDNA contextual punctuation (RFC 5892, Appendix A). URL handles joiners.
+const label =
+  /(?:[\p{L}\p{M}\p{Nd}\p{Join_Control}-]|(?<=l)·(?=l)|͵(?=\p{Script=Greek})|(?<=\p{Script=Hebrew})[׳״]|・)+/u;
 const dot =
   /[.．]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[。｡]/u;
 const wwwPath = String.raw`www\d{0,3}(?:[.。．｡]${label.source})+(?=(?::\d+)?/)`;
@@ -41,10 +43,14 @@ const end = new RegExp(
 // looking for a domain in prose after the next word break.
 const pathPart = String.raw`[/\\](?:(?!${space.source})[^</\\])*`;
 export const endsInPath = new RegExp(`${pathPart}$`, "u");
-const prose = new RegExp(String.raw`${pathPart}|${separator.source}`, "gu");
+// Never restart inside the host of an email, mention or hashtag.
+const prose = new RegExp(
+  String.raw`${pathPart}|[@#~][\p{L}\p{M}\p{Nd}_.。．｡-]+|${separator.source}`,
+  "gu",
+);
 export function nextDomain(source: string) {
   for (const boundary of source.matchAll(prose)) {
-    if (/^[/\\]/u.test(boundary[0])) continue;
+    if (/^[/\\@#~]/u.test(boundary[0])) continue;
     const start = boundary.index + boundary[0].length;
     if (source.startsWith("](", start - 2)) continue;
     if (bareDomain(source.slice(start))) return start;
@@ -60,6 +66,17 @@ export function bareDomain(source: string) {
   if (!match || !end.test(source.slice(match[0].length))) return;
   const [authority, name, port] = match;
   if (port && Number(port) > 65535) return;
+  if (
+    name.includes("・") &&
+    name
+      .split(/[.。．｡]/u)
+      .some(
+        (part) =>
+          part.includes("・") &&
+          !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(part),
+      )
+  )
+    return;
   let ascii = name.toLowerCase();
   if (/[^a-z0-9.-]/u.test(ascii)) {
     try {

@@ -608,6 +608,8 @@ test.each([
   ["Status.Example.ORG", "https://status.example.org/"],
   ["some.рф", "https://some.xn--p1ai/"],
   ["чтото.рф", "https://xn--n1aakbw.xn--p1ai/"],
+  ["col·legi.cat", "https://xn--collegi-xma.cat/"],
+  ["カタ・カナ.jp", "https://xn--lcka3d1b7p.jp/"],
   ["موقع١.مصر", "https://xn--4gbrim1k.xn--wgbh1c/"],
   ["example.xn--p1ai", "https://example.xn--p1ai/"],
   ["example.technology", "https://example.technology/"],
@@ -658,6 +660,8 @@ test.each([
   "localhost host.local 10.0.0.1 v1.2.3 file.txt ./example.org",
   "./www．example.org/path ../status．example.org/path docs/www．example.org/path",
   "./folder/[example.org] ../folder/[example.org/path] docs/[чтото.рф]",
+  "Contact a@sub。example.org, a@sub｡example.org or a@sub．example.org now.",
+  "a·b.cat a・b.jp",
   "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
   "example.org:99999 ftp://example.org https://user:pass@example.org",
   "custom://host/(example.org) //example.org git:example.org",
@@ -815,6 +819,15 @@ test.each(["www.example.org", "example.org"])(
     ]);
   },
 );
+
+test.each([
+  ["**archive**", { kind: "strong", children: [text("archive")] }],
+  ["`archive`", { kind: "code", text: "archive" }],
+] as const)("keeps path context across %s", (source, formatted) => {
+  expect(doc("./folder/" + source + "[example.org]")).toEqual([
+    paragraph(text("./folder/"), formatted, text("[example.org]")),
+  ]);
+});
 
 test("keeps path context across intervening text until whitespace", () => {
   expect(doc("./folder/\\(archive)[example.org] [example.org]")).toEqual([

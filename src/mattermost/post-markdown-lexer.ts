@@ -406,9 +406,8 @@ class PostTokenizer extends Tokenizer {
     // tokens. Check the adjacent text even when the bracket was escaped.
     for (let i = tokens.length - 1; i >= 0; i--) {
       const prefix = tokens[i];
-      if (prefix.type === "escape") continue;
-      if (prefix.type !== "text") break;
-      if (endsInPath.test(prefix.raw))
+      if (prefix.type === "link" && prefix.autolink) break;
+      if (prefix.type === "text" && endsInPath.test(prefix.raw))
         return { type: "text", raw: host, text: host };
       if (domainSpace.test(prefix.raw)) break;
     }
