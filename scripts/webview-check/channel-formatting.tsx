@@ -1138,6 +1138,7 @@ export async function checkChannelFormatting(
   widths: readonly number[] = [320, 820],
 ) {
   await checkDiagram(checkCopyCode);
+  checkDomainLinks();
   const author = () => ({ name: "Ada" });
   const posts: LocalChannelWindow["posts"] = Array.from(
     { length: 60 },
@@ -1435,6 +1436,43 @@ export async function checkChannelFormatting(
     }
   }
   return results;
+}
+
+function checkDomainLinks() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const opened: string[] = [];
+  try {
+    flushSync(() =>
+      root.render(
+        <PublishedLinkNavigation
+          value={{
+            serverUrl: "https://chat.test",
+            open: (href) => opened.push(href),
+          }}
+        >
+          <PublishedPostBody
+            message="Проверьте status.example.org, some.рф и чтото.рф. См. README.md."
+            locale="ru"
+            authorName="Вера"
+          />
+        </PublishedLinkNavigation>,
+      ),
+    );
+    const links = within(host).getAllByRole("link");
+    if (
+      links.map((link) => link.textContent).join(" ") !==
+      "status.example.org some.рф чтото.рф"
+    )
+      throw Error("Unexpected domain boundaries in a published post");
+    links[2].click();
+    if (opened.length !== 1 || opened[0] !== "https://xn--n1aakbw.xn--p1ai/")
+      throw Error("The IDN did not open exactly once over HTTPS");
+  } finally {
+    root.unmount();
+    host.remove();
+  }
 }
 
 export async function checkPublishedLinkKey(pressEnter: () => Promise<void>) {

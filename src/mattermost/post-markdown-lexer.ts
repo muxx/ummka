@@ -11,6 +11,7 @@ import {
 import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inline-rules.ts";
+import { bareDomain } from "./bare-domain.ts";
 
 // The pinned lexer expands tabs before applying space-delimited definition
 // grammar. Keep tabs intact for list indentation and consume the original span.
@@ -345,14 +346,17 @@ const formulaRules = {
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
+  private readonly domains: boolean;
   private readonly startsChannelMention?: (source: string) => boolean;
 
   constructor(
     projection: PostMarkdownProjection,
     startsChannelMention?: (source: string) => boolean,
+    domains = false,
   ) {
     super();
     this.projection = projection;
+    this.domains = domains;
     this.startsChannelMention = startsChannelMention;
   }
 
@@ -361,6 +365,28 @@ class PostTokenizer extends Tokenizer {
     // punctuation mark. The text rule keeps rejected schemes intact.
     if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
     return super.url(webCandidate(source));
+  }
+
+  domainLink(source: string, previous?: Token): Tokens.Link | undefined {
+    if (
+      this.lexer.state.inLink ||
+      this.lexer.state.inRawBlock ||
+      (previous && !/[\s([{"'«“‘「『【：（［｛、，,]$/u.test(previous.raw))
+    )
+      return;
+    const host = bareDomain(source);
+    if (!host) return;
+    // Let Marked trim a path with the same rules as an explicit HTTPS URL.
+    const candidate = /^[/?#]/u.test(source.slice(host.length)) ? source : host;
+    const link = super.url(webCandidate("https://" + candidate));
+    if (!link) return;
+    const raw = link.raw.slice("https://".length);
+    return {
+      ...link,
+      raw,
+      text: raw,
+      tokens: [{ type: "text", raw, text: raw }],
+    };
   }
 
   override inlineText(source: string) {
@@ -373,12 +399,15 @@ class PostTokenizer extends Tokenizer {
     const token = super.inlineText(source);
     if (!token) return;
     for (const boundary of token.raw.matchAll(
-      /[\s*_~(\[{"'«“‘「『【：（［｛、，,]/gu,
+      /[\s*_~([{"'«“‘「『【：（［｛、，,]/gu,
     )) {
       const start = boundary.index + 1;
       if (start === token.raw.length) break;
       if (source.startsWith("](", start - 2)) continue;
-      if (addressStart.test(source.slice(start)))
+      if (
+        addressStart.test(source.slice(start)) ||
+        (this.domains && bareDomain(source.slice(start)))
+      )
         return super.inlineText(source.slice(0, start));
     }
     return token;
@@ -815,7 +844,7 @@ class CardHeadingTokenizer extends PostTokenizer {
       type: "link",
       raw,
       text,
-      href: /^[a-z][a-z0-9+.-]*:/iu.test(raw) ? raw : `http://${raw}`,
+      href: /^[a-z][a-z0-9+.-]*:/iu.test(raw) ? raw : `https://${raw}`,
       autolink: true,
       tokens: [{ type: "text", raw, text }],
     };
@@ -1390,13 +1419,15 @@ class PostLexer extends Lexer {
 
 export function lexPostMarkdown(
   message: string,
-  projection: PostMarkdownProjection | "mention" = "channels",
+  mode: PostMarkdownProjection | "mention" | "composer" = "composer",
   channelMention?: {
     starts: (source: string) => boolean;
     ends: (tokens: readonly Token[]) => boolean;
   },
   inlineMath = false,
 ) {
+  // Keep the author's composer and mention grammar independent of display links.
+  const projection = mode === "composer" ? "channels" : mode;
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
     const lexer = new Lexer({
@@ -1414,20 +1445,28 @@ export function lexPostMarkdown(
   }
   const tokenizer =
     projection === "channels"
-      ? new PublishedPostTokenizer(projection, channelMention?.starts)
+      ? new PublishedPostTokenizer(
+          projection,
+          channelMention?.starts,
+          mode === "channels",
+        )
       : new PostTokenizer(projection, channelMention?.starts);
   const lexer: PostLexer = new PostLexer({
     gfm: true,
     hooks: inlineMath ? new FormulaHooks() : undefined,
     tokenizer,
     ...(projection === "channels" &&
-      (channelMention || inlineMath) && {
+      (mode === "channels" || channelMention || inlineMath) && {
         extensions: {
           renderers: {},
           childTokens: {},
           inline: [
             (source, tokens) => {
               const previous = tokens.at(-1);
+              if (mode === "channels") {
+                const link = tokenizer.domainLink(source, previous);
+                if (link) return link;
+              }
               if (
                 inlineMath &&
                 !lexer.inAddress(source) &&

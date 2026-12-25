@@ -618,7 +618,15 @@ function inline(
         if (token.autolink && inQuotedEmail?.(token, 0)) {
           appendText(nodes, token.text);
         } else {
-          const target = linked ? null : publishedLinkTarget(token.href);
+          // Marked adds HTTP to www. before we see the token. Only the
+          // authored spelling tells that case apart from explicit HTTP.
+          const href =
+            token.autolink && token.href === "http://" + token.raw
+              ? token.raw
+              : token.href;
+          const target = linked
+            ? null
+            : publishedLinkTarget(href, token.autolink);
           nodes.push({
             kind: "linkLabel",
             target,

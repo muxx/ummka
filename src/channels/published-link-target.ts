@@ -20,13 +20,16 @@ export function publishedLinkHref(
 /** Describes a Markdown destination without resolving it against the WebView. */
 export function publishedLinkTarget(
   source: string,
+  automatic = false,
 ): PublishedLinkTarget | null {
   const decoded = decodeHTMLStrict(source);
   // Recognize the shape of an authority here. URL owns host validation
   // and IDNA conversion, including symbols outside Unicode letter classes.
   const bareHost =
     /^(?:\[[\da-fA-F:.]+\]|[^\s/:@?#]+[.。．｡][^\s/:@?#]+)(?::\d+)?(?:[/?#]|$)/u;
-  const href = bareHost.test(decoded) ? `http://${decoded}` : decoded;
+  const href = bareHost.test(decoded)
+    ? `${automatic ? "https" : "http"}://${decoded}`
+    : decoded;
   if (!href || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return null;
   if (href.startsWith("/"))
     return href.startsWith("//") ? null : { kind: "sitePath", href };

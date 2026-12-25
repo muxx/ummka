@@ -295,6 +295,7 @@ test("stopping at the next task's label quotes only the task with selected text"
 
 test.each([
   "Read www.example.org now",
+  "Read status.example.org and чтото.рф now",
   "Go to https://example.org now",
   "A :smile: B",
 ])("keeps literal autolinks and emoji as text when quoting %s", (text) => {
