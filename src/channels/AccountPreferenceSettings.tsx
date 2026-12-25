@@ -110,7 +110,7 @@ export function AccountPreferenceSettings({
   linkPreviewsEnabled: boolean;
   emojiPickerEnabled: boolean;
   saved: (key: string, title: string) => void;
-  failed: (key: string, title: string) => void;
+  failed: () => void;
 }) {
   const ru = language === "ru";
   const accountLanguage = useContext(AccountDisplayLanguage);
@@ -154,7 +154,8 @@ export function AccountPreferenceSettings({
       target: "preferences",
       keys: [setting.kind],
       onVerified: () => saved(setting.kind, title),
-      onWriteFailure: () => failed(setting.kind, title),
+      verifyBeforeFeedback: true,
+      onWriteFailure: failed,
       previewPreferences: (current) =>
         previewAccountDisplaySetting(current, setting),
       write: (signal) =>
@@ -419,7 +420,7 @@ function AccountTimezoneSelect({
   language: EntryLanguage;
   offlineId?: string;
   saved: (key: string, title: string) => void;
-  failed: (key: string, title: string) => void;
+  failed: () => void;
 }) {
   const key = "accountTimezone";
   const title = accountPreferenceNames[language][key];
@@ -536,7 +537,7 @@ function AccountTimezoneSelect({
             verify: async (signal) =>
               (await refresh(signal)).selection === selection || writeMismatch,
             onVerified: () => saved(key, title),
-            onWriteFailure: () => failed(key, title),
+            onWriteFailure: failed,
           });
         }}
       />

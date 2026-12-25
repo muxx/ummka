@@ -109,35 +109,57 @@ function useExpiry(
   }, [message, expire]);
 }
 
-export function useInlineAccountFeedback(
-  account: FeedbackOwner["account"] | null,
-  key: string,
-  dialog: RefObject<HTMLDialogElement | null>,
+export function reportSettingsError(
+  report: ReportWorkspaceFeedback,
+  language: EntryLanguage,
 ) {
-  const shared = useMemo(() => account && noticeFor(account), [account]);
-  const current = useSyncExternalStore(
-    shared?.subscribe ?? ignoreDialogs,
-    shared?.get ?? emptyNotice,
+  report(
+    language === "ru"
+      ? "Не удалось сохранить настройки."
+      : "Couldn’t save settings.",
+    {
+      key: "settingsSave",
+      scope: "account",
+      tone: "error",
+    },
   );
+}
+
+export function SettingsSaveError({
+  account,
+  dialog,
+}: {
+  account: FeedbackOwner["account"];
+  dialog: RefObject<HTMLDialogElement | null>;
+}) {
+  const shared = useMemo(() => noticeFor(account), [account]);
+  const current = useSyncExternalStore(shared.subscribe, shared.get);
   const pending =
-    current?.shown && current.options.key === key ? current : null;
+    current?.shown && current.options.key === "settingsSave" ? current : null;
   const active = useSyncExternalStore(
     pending ? watchDialogs : ignoreDialogs,
     pending ? openDialog : emptyNotice,
   );
   const message = active !== null && active === dialog.current ? pending : null;
   useLayoutEffect(() => {
-    if (message) shared?.markInline(message);
+    if (message) shared.markInline(message);
   }, [message, shared]);
   useLayoutEffect(
     () => () => {
-      const last = shared?.get();
-      if (last?.shownInline && last.options.key === key) shared?.expire(last);
+      const last = shared.get();
+      if (last?.shownInline && last.options.key === "settingsSave")
+        shared.expire(last);
     },
-    [shared, key],
+    [shared],
   );
-  useExpiry(message, shared?.expire ?? emptyNotice);
-  return message;
+  useExpiry(message, shared.expire);
+  return (
+    message && (
+      <FeedbackNotice key={message.sequence} tone="error" role="alert">
+        {message.message}
+      </FeedbackNotice>
+    )
+  );
 }
 
 export function useWorkspaceFeedback(
@@ -249,20 +271,20 @@ export function useWorkspaceFeedback(
     if (!languageResult || !language || account.lifetime?.aborted) return;
     const result = takeResult?.();
     if (!result) return;
-    const display = result.confirmed ? result.locale : language;
-    const name = accountLanguageLabel[display];
-    const message = result.confirmed
-      ? display === "ru"
-        ? `Сохранена настройка «${name}».`
-        : `Saved “${name}”.`
-      : display === "ru"
-        ? `Не удалось сохранить «${name}».`
-        : `Couldn’t save “${name}”.`;
-    report(message, {
-      key: "accountLocale",
-      scope: "account",
-      tone: result.confirmed ? "success" : "error",
-    });
+    if (!result.confirmed) {
+      reportSettingsError(report, language);
+    } else if (!hasDialog()) {
+      const name = accountLanguageLabel[result.locale];
+      report(
+        result.locale === "ru"
+          ? `Сохранена настройка «${name}».`
+          : `Saved “${name}”.`,
+        {
+          announcementOnly: true,
+          tone: "success",
+        },
+      );
+    }
   }, [account, language, languageResult, report, takeResult]);
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;

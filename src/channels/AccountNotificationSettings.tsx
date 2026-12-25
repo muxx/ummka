@@ -30,6 +30,7 @@ export function AccountNotificationSettings({
   collapsedThreads,
   online,
   language,
+  onSaveError,
   beforeRetry,
   sessionIssue,
 }: {
@@ -41,19 +42,30 @@ export function AccountNotificationSettings({
   collapsedThreads: boolean;
   online: boolean;
   language: EntryLanguage;
+  onSaveError: () => void;
   beforeRetry?: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
   const preview = useNotificationSoundPreview(connection);
-  const { values, profile, available, failed, disabled, retry, save, changes } =
-    useAccountNotificationForm(
-      connection,
-      online,
-      delivery?.push === true,
-      collapsedThreads,
-      sessionIssue,
-    );
+  const {
+    values,
+    profile,
+    available,
+    failed,
+    checkingWrite,
+    disabled,
+    retry,
+    save,
+    changes,
+  } = useAccountNotificationForm(
+    connection,
+    online,
+    delivery?.push === true,
+    collapsedThreads,
+    sessionIssue,
+    onSaveError,
+  );
   const pending = (kind: string) =>
     changes.find(
       (item) => item.change.kind === kind && item.status === "pending",
@@ -294,7 +306,13 @@ export function AccountNotificationSettings({
                 retry();
               }}
             >
-              {ru ? "Повторить" : "Retry"}
+              {checkingWrite
+                ? ru
+                  ? "Проверить"
+                  : "Check"
+                : ru
+                  ? "Повторить"
+                  : "Retry"}
             </button>
           </div>
         )}
@@ -394,7 +412,7 @@ export function AccountNotificationSettings({
         )}
       </div>
       {values && (
-        <div className="settings-notification-feedback">
+        <div className="workspace-announcement">
           <div
             className="form-progress"
             role="status"
@@ -410,51 +428,14 @@ export function AccountNotificationSettings({
               ))}
           </div>
           <div role="status" aria-live="polite" aria-atomic="true">
-            {changes.map(({ id, title, status }) => {
-              if (status === "saved")
-                return (
-                  <p key={id} data-state="done">
-                    {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
-                  </p>
-                );
-              if (status === "verified")
-                return (
-                  <p key={id} data-state="done">
-                    {ru
-                      ? `Проверили «${title}». Показано значение с сервера.`
-                      : `Checked “${title}”. Showing the server’s current setting.`}
-                  </p>
-                );
-              return null;
-            })}
+            {changes
+              .filter((item) => item.status === "saved")
+              .map(({ id, title }) => (
+                <span key={id}>
+                  {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
+                </span>
+              ))}
           </div>
-          {changes
-            .filter((item) => item.status === "refused")
-            .map(({ id, change, title }) => {
-              return (
-                <div key={id} role="alert">
-                  {ru
-                    ? `Не удалось сохранить «${title}».`
-                    : `Couldn’t save “${title}”.`}{" "}
-                  <button
-                    type="button"
-                    className="form-action"
-                    aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
-                    disabled={
-                      disabled ||
-                      Boolean(pending(change.kind)) ||
-                      !available(change.kind)
-                    }
-                    onClick={() => {
-                      beforeRetry?.();
-                      save(change, title);
-                    }}
-                  >
-                    {ru ? "Повторить" : "Retry"}
-                  </button>
-                </div>
-              );
-            })}
         </div>
       )}
     </>

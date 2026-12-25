@@ -246,7 +246,11 @@ function accountLanguageStore() {
           .updateAccountDisplayLanguage(locale, signal)
           .catch((error: unknown) => {
             signal.throwIfAborted();
-            if (error instanceof ResponseError && error.response.status < 500)
+            if (
+              error instanceof ResponseError &&
+              error.response.status < 500 &&
+              error.response.status !== 408
+            )
               throw error;
             return verify(locale);
           });

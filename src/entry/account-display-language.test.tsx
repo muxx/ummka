@@ -153,7 +153,10 @@ test("keeps the delayed cached language and starts the signed read after a refus
   expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
 });
 
-test("reads back an applied language when the write reply was lost", async () => {
+test.each([
+  Error("Response lost"),
+  new ResponseError(new Response(null, { status: 408 })),
+])("reads back an applied language after %s", async (error) => {
   let server = "en";
   const connection = {
     lifetime: new AbortController().signal,
@@ -161,7 +164,7 @@ test("reads back an applied language when the write reply was lost", async () =>
     refreshAccountDisplayLanguage: vi.fn(async () => server),
     updateAccountDisplayLanguage: vi.fn(async (language: string) => {
       server = language;
-      throw Error("Response lost");
+      throw error;
     }),
   };
   const apply = vi.fn();

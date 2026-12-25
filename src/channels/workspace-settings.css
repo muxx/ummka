@@ -308,7 +308,10 @@
     grid-row: 1 / span 2;
   }
 }
-.workspace-settings__panel .window-select__trigger[aria-disabled="true"] {
+.workspace-settings__panel
+  .window-select__trigger[aria-disabled="true"]:not([aria-busy]),
+.workspace-settings__panel [data-slow="true"] > .window-select__trigger,
+.workspace-settings__panel .settings-check[data-slow="true"] {
   opacity: 0.6;
 }
 .workspace-settings__panel .window-select__reason {
@@ -362,8 +365,10 @@
     background: var(--row-hover);
   }
 }
-.settings-check[data-disabled] {
+.settings-check[data-disabled]:not(:has(input[aria-busy])) {
   opacity: 0.6;
+}
+.settings-check[data-disabled] {
   cursor: default;
 }
 @media (max-width: 740px), (any-pointer: coarse) {
@@ -451,30 +456,7 @@
   white-space: nowrap;
 }
 
-/* Save state: a quiet line; accent when done, error colour on failure. */
-.settings-notification-feedback {
-  flex: none;
-  max-height: 35%;
-  padding: 0 var(--settings-inset);
-  overflow-y: auto;
-  color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.45;
-}
-.settings-notification-feedback:has([data-state="done"], [role="alert"]) {
-  padding-top: 10px;
-}
-.workspace-settings__panel .settings-notification-feedback p {
-  margin: 0;
-}
-.settings-notification-feedback [data-state="done"] {
-  color: var(--accent);
-}
-.settings-notification-feedback [role="alert"] {
-  color: var(--error);
-}
 .settings-result .form-action,
-.settings-notification-feedback .form-action,
 .account-notifications > [role="alert"] .form-action {
   margin-inline-start: 8px;
 }
@@ -571,28 +553,12 @@
   }
 }
 
-.settings-check[data-disabled][data-slow="true"] {
-  opacity: 1;
-}
-.settings-check[data-disabled][data-slow="true"] > * {
-  opacity: 0.6;
+.workspace-settings__panel .window-select__trigger[aria-busy] {
+  color: var(--text);
 }
 
-/* The marker stays outside the value and leaves the focus outline intact. */
-.workspace-settings__panel [data-slow="true"] {
-  position: relative;
-}
-.workspace-settings__panel [data-slow="true"]::before {
-  content: "";
+.workspace-settings > .workspace-feedback {
   position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  border-left: 3px solid var(--accent);
-  pointer-events: none;
-}
-@media (forced-colors: active) {
-  .workspace-settings__panel [data-slow="true"]::before {
-    border-left-color: Highlight;
-  }
+  bottom: max(10px, env(safe-area-inset-bottom));
+  max-width: calc(100% - 24px);
 }

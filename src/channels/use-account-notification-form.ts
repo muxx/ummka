@@ -10,6 +10,7 @@ import {
   accountThreadLevel,
   type OwnNotificationChange,
 } from "../mattermost/channel-notifications";
+import { desktopNotificationSound } from "../mattermost/desktop-notification-sound";
 import type { WorkspaceConnection } from "./use-workspace-read";
 import { workspaceFailure } from "./workspace-data";
 
@@ -25,7 +26,7 @@ type Change = {
   change: OwnNotificationChange;
   title: string;
   slow?: boolean;
-  status: "pending" | "refused" | "verified" | "saved";
+  status: "pending" | "refused" | "saved";
 };
 
 // Reopening a window waits for all the selections already committed by this account.
@@ -35,7 +36,7 @@ const writes = new WeakMap<Connection, Promise<void>>();
 type Issued = {
   entry: Change;
   started: number;
-  result?: "saved" | "refused" | "unknown" | "verified";
+  result?: "saved" | "refused" | "unknown";
 };
 const issued = new WeakMap<Connection, Issued>();
 
@@ -70,6 +71,27 @@ function displayValues(profile: NotificationValues, changes: Change[]) {
   return values;
 }
 
+function readback(profile: NotificationValues, change: OwnNotificationChange) {
+  if (change.kind === "sound") {
+    const { enabled, melody } = desktopNotificationSound(profile, {});
+    return (enabled ? melody : "Off") === change.value ? "saved" : "refused";
+  }
+  // An absent level is a suggestion, not a confirmed explicit choice.
+  if (
+    (change.kind === "desktop" || change.kind === "push") &&
+    !profile[change.kind]
+  )
+    return "refused";
+  const values = displayValues(profile, []);
+  const expected =
+    change.kind === "desktopThreads" || change.kind === "pushThreads"
+      ? change.value
+        ? "all"
+        : "mention"
+      : String(change.value);
+  return values[change.kind] === expected ? "saved" : "refused";
+}
+
 function canChange(
   kind: string,
   profile: NotificationValues | undefined,
@@ -90,6 +112,7 @@ export function useAccountNotificationForm(
   pushEnabled: boolean,
   collapsedThreads: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  onSaveError: () => void,
 ) {
   const policy = useRef({ online, pushEnabled, collapsedThreads });
   useLayoutEffect(() => {
@@ -216,12 +239,13 @@ export function useAccountNotificationForm(
           accept(profile);
           const operation = issued.get(connection);
           if (operation?.result === "unknown") {
-            operation.result = "verified";
+            const status = readback(profile, operation.entry.change);
+            operation.result = status;
             setChanges((items) => [
               ...items.filter(
                 (item) => item.change.kind !== operation.entry.change.kind,
               ),
-              { ...operation.entry, status: "verified" },
+              { ...operation.entry, status },
             ]);
           }
           markReady(true);
@@ -259,6 +283,11 @@ export function useAccountNotificationForm(
     )
       issued.delete(connection);
   }, [connection, profile, changes]);
+  useEffect(() => {
+    if (!profile || !changes.some((item) => item.status === "refused")) return;
+    onSaveError();
+    setChanges((items) => items.filter((item) => item.status !== "refused"));
+  }, [profile, changes, onSaveError]);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -352,8 +381,8 @@ export function useAccountNotificationForm(
           const value = await connection.readOwnNotificationSettings(signal);
           if (!signal.aborted) {
             accept(value);
-            operation.result = "verified";
-            finish("verified");
+            operation.result = readback(value, change);
+            finish(operation.result);
           }
         } catch (readError) {
           if (!signal.aborted) {
@@ -382,6 +411,7 @@ export function useAccountNotificationForm(
     available: (kind: string) =>
       canChange(kind, profile, pushEnabled, collapsedThreads),
     failed,
+    checkingWrite: failed && issued.get(connection)?.result === "unknown",
     disabled,
     retry: () => setAttempt((i) => i + 1),
     save,

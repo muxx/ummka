@@ -822,7 +822,7 @@ test("the timezone picker keeps the old message clock until a signed read confir
     fireEvent.click(list.getByRole("option", { name: "Vladivostok" }));
   }
   await choose();
-  await dialog.findByText("Couldn’t save “Time zone”.");
+  await dialog.findByText("Couldn’t save settings.");
   expect(clock()).toBe(before);
   await choose();
   await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
@@ -897,15 +897,15 @@ test("the unsupported account display language uses English until the user expli
     fireEvent.click(list.getByRole("option", { name: value }));
   }
   await select(unsupported, "English");
-  await settingsDialog.findByText("Couldn’t save “Language”.");
+  await settingsDialog.findByText("Couldn’t save settings.");
   expect(
     settingsDialog.getByRole("button", { name: unsupported }),
   ).toBeTruthy();
   expect(locale).toBe("es");
   await select(unsupported, "English");
   const savedNotice = await settingsDialog.findByText("Saved “Language”.");
-  expect(savedNotice.getAttribute("role")).toBe("status");
-  expect(savedNotice.classList.contains("settings-result")).toBe(true);
+  expect(savedNotice.closest('[role="status"]')).toBeTruthy();
+  expect(!!savedNotice.closest(".workspace-announcement")).toBe(true);
   expect(settingsDialog.queryByText(explanation)).toBeNull();
   expect(write).toHaveBeenLastCalledWith("en", expect.any(AbortSignal));
   expect(document.documentElement.lang).toBe("en");
@@ -1159,9 +1159,9 @@ test("the language save result waits while another settings picker is open", asy
       window.setTimeout(resolve, workspaceFeedbackDuration + 1),
     );
   });
-  expect(dialog.queryByText("Couldn’t save “Language”.")).toBeNull();
+  expect(dialog.queryByText("Couldn’t save settings.")).toBeNull();
   fireEvent.click(time.getByRole("option", { selected: true }));
-  await dialog.findByText("Couldn’t save “Language”.");
+  await dialog.findByText("Couldn’t save settings.");
 }, 8000);
 
 test.skipIf(!isAndroid)(
@@ -1336,7 +1336,7 @@ test.skipIf(!isAndroid)(
     const confirmation = await resumed.findByText(
       "Сохранена настройка «Язык».",
     );
-    expect(confirmation.classList.contains("settings-result")).toBe(true);
+    expect(!!confirmation.closest(".workspace-announcement")).toBe(true);
     expect(document.documentElement.lang).toBe("ru");
     expect(write).toHaveBeenCalledOnce();
   },
@@ -1396,7 +1396,7 @@ test("the account emoticon checkbox changes rendered posts while preserving the 
   const checkbox = dialog.getByRole<HTMLInputElement>("checkbox", { name });
   expect(checkbox.checked).toBe(true);
   fireEvent.click(checkbox);
-  await dialog.findByText(`Couldn’t save “${name}”.`);
+  await dialog.findByText("Couldn’t save settings.");
   expect(checkbox.checked).toBe(true);
   expect(published().textContent).toBe("Release ready 🙂 😄 :) 🎉");
   fireEvent.click(checkbox);
@@ -1430,6 +1430,7 @@ test.each([
   "queued read",
   "mismatch",
   "lost write",
+  "applied with lost response",
 ] as const)(
   "settings keep parallel writes actionable after a %s",
   async (failure) => {
@@ -1479,12 +1480,40 @@ test.each([
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
+    if (failure === "applied with lost response") {
+      const shown = vi.fn();
+      const observer = new MutationObserver(() => {
+        if (dialog.queryByRole("alert")) shown();
+      });
+      observer.observe(previews.ownerDocument.body, {
+        subtree: true,
+        childList: true,
+      });
+      try {
+        account.readWorkspaceSettings.mockResolvedValue({
+          ...settings,
+          server: { ...settings.server, linkPreviewsEnabled: true },
+          preferences: {
+            ...settings.preferences,
+            display: { ...settings.preferences.display, linkPreviews: !before },
+          },
+        });
+        await act(async () => loseResponse(new TypeError("Connection lost")));
+        await dialog.findByText("Saved “Link previews”.");
+        expect(shown).not.toHaveBeenCalled();
+        expect(previews.checked).toBe(!before);
+        expect(write).toHaveBeenCalledOnce();
+      } finally {
+        observer.disconnect();
+      }
+      return;
+    }
     if (failure === "mismatch" || failure === "lost write") {
       await act(async () => {
         if (failure === "mismatch") pending.get("linkPreviews")?.(true);
         else loseResponse(new TypeError("Connection lost"));
       });
-      await dialog.findByText("Couldn’t save “Link previews”.");
+      await dialog.findByText("Couldn’t save settings.");
       expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
       expect(previews.checked).toBe(before);
       expect(previews.hasAttribute("aria-disabled")).toBe(false);
@@ -1588,13 +1617,14 @@ test.each([
       return;
     }
     await act(async () => pending.get("linkPreviews")?.(false));
-    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(dialog.getByText("Couldn’t save settings.")).toBeTruthy();
     expect(dialog.getByText("Saving “Time”…")).toBeTruthy();
     expect(clock.getAttribute("aria-busy")).toBe("true");
     expect(previews.hasAttribute("aria-busy")).toBe(false);
     await act(async () => pending.get("clock")?.(false));
-    expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
-    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(dialog.getAllByText("Couldn’t save settings.")).toHaveLength(1);
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Couldn’t save settings.")).toBeNull();
     expect(previews.checked).toBe(before);
     expect(previews.hasAttribute("aria-disabled")).toBe(false);
   },
@@ -1639,7 +1669,7 @@ test.each([25, 40])(
       await dialog.findByText(
         confirmedLimit === 40
           ? "Saved “Direct messages to show”."
-          : "Couldn’t save “Direct messages to show”.",
+          : "Couldn’t save settings.",
       ),
     ).toBeTruthy();
     expect(

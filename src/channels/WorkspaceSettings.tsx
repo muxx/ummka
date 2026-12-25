@@ -53,7 +53,9 @@ import {
 } from "./SidebarCommands";
 import { isShortcutHelp } from "./shortcut-key.ts";
 import {
-  useInlineAccountFeedback,
+  type ReportWorkspaceFeedback,
+  reportSettingsError,
+  SettingsSaveError,
   workspaceFeedbackDuration,
 } from "./WorkspaceFeedback";
 import "./workspace-settings.css";
@@ -62,7 +64,6 @@ type PreferenceResult = {
   key: string;
   title: string;
   expires: number;
-  saved: boolean;
 };
 
 const sectionIcons = {
@@ -116,6 +117,7 @@ const labels = {
 
 export default function WorkspaceSettings({
   language,
+  report,
   compact: compactWindow,
   showShortcuts,
   composerKeys,
@@ -131,6 +133,7 @@ export default function WorkspaceSettings({
   cachedTimezone,
 }: {
   language: EntryLanguage;
+  report: ReportWorkspaceFeedback;
   compact: boolean;
   showShortcuts?: boolean;
   composerKeys: WorkspacePreferences["composerKeys"];
@@ -150,13 +153,22 @@ export default function WorkspaceSettings({
     () => new WeakMap<object, OwnAccountSecurity>(),
   );
   const [results, setResults] = useState<PreferenceResult[]>([]);
-  function feedback(key: string, title: string, saved: boolean) {
+  const failed = () => reportSettingsError(report, language);
+  const saved = useCallback((key: string, title: string) => {
     const expires = Date.now() + workspaceFeedbackDuration;
     setResults((previous) => [
       ...previous.filter((item) => item.key !== key),
-      { key, title, expires, saved },
+      { key, title, expires },
     ]);
-  }
+  }, []);
+  const localeResult = useContext(AccountDisplayLanguage)?.result;
+  useEffect(() => {
+    if (localeResult?.confirmed)
+      saved(
+        "accountLocale",
+        accountPreferenceNames[localeResult.locale].accountLocale,
+      );
+  }, [localeResult, saved]);
   const firstExpiry = results[0]?.expires;
   useEffect(() => {
     if (firstExpiry === undefined) return;
@@ -405,6 +417,7 @@ export default function WorkspaceSettings({
             )}
             {active === "notifications" && (
               <AccountNotificationSettings
+                onSaveError={failed}
                 beforeRetry={focusSection}
                 delivery={server?.notificationDelivery}
                 collapsedThreads={preferences?.collapsedThreads === true}
@@ -423,8 +436,8 @@ export default function WorkspaceSettings({
                 cachedTimezone={cachedTimezone}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
-                failed={(key, title) => feedback(key, title, false)}
-                saved={(key, title) => feedback(key, title, true)}
+                failed={failed}
+                saved={saved}
                 emojiPickerEnabled={server?.emojiPickerEnabled === true}
                 linkPreviewsEnabled={server?.linkPreviewsEnabled === true}
                 desktop={!isMobile}
@@ -487,9 +500,8 @@ export default function WorkspaceSettings({
                       );
                       if (limit)
                         changeConversationLimit(sidebar, limit, {
-                          onWriteFailure: () =>
-                            feedback("limit", text.limit, false),
-                          onVerified: () => feedback("limit", text.limit, true),
+                          onWriteFailure: failed,
+                          onVerified: () => saved("limit", text.limit),
                         });
                     }}
                   />
@@ -538,14 +550,13 @@ export default function WorkspaceSettings({
                 context={preferenceContext}
                 section={active}
                 language={language}
-                failures={results.filter((item) => !item.saved)}
                 beforeRetry={focusSection}
-                dialog={dialog}
               />
             )}
           </section>
         )}
       </div>
+      <SettingsSaveError account={workspace.connection} dialog={dialog} />
       <div
         className="workspace-announcement"
         role="status"
@@ -553,15 +564,13 @@ export default function WorkspaceSettings({
         aria-atomic="false"
         aria-relevant="additions"
       >
-        {results
-          .filter((item) => item.saved)
-          .map((item) => (
-            <span key={item.key + item.expires}>
-              {ru
-                ? `Сохранена настройка «${item.title}».`
-                : `Saved “${item.title}”.`}
-            </span>
-          ))}
+        {results.map((item) => (
+          <span key={item.key + item.expires}>
+            {ru
+              ? `Сохранена настройка «${item.title}».`
+              : `Saved “${item.title}”.`}
+          </span>
+        ))}
       </div>
     </WindowDialog>
   );
@@ -803,16 +812,12 @@ function PreferenceFeedback({
   context,
   section,
   language,
-  failures,
   beforeRetry,
-  dialog,
 }: {
   context: AccountPreferenceContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
-  failures: PreferenceResult[];
   beforeRetry: () => void;
-  dialog: RefObject<HTMLDialogElement | null>;
 }) {
   const keys: (keyof typeof names)[] =
     section === "display"
@@ -839,11 +844,6 @@ function PreferenceFeedback({
     operation: context.actions.blocked([key]),
   }));
   const accountLanguage = useContext(AccountDisplayLanguage);
-  const languageResult = useInlineAccountFeedback(
-    section === "display" ? context.connection : null,
-    "accountLocale",
-    dialog,
-  );
   const retries = operations.flatMap(({ key, operation }) =>
     operation && (operation.phase === "retry" || operation.rechecking)
       ? [
@@ -865,34 +865,8 @@ function PreferenceFeedback({
       retry: accountLanguage.check,
     });
   const ru = language === "ru";
-  const savedLanguage = languageResult?.options.tone === "success";
   return (
     <>
-      {section === "display" && (
-        <div
-          className={
-            savedLanguage ? "settings-result" : "workspace-announcement"
-          }
-          role="status"
-          aria-live="polite"
-        >
-          {savedLanguage && languageResult.message}
-        </div>
-      )}
-      {languageResult?.options.tone === "error" && (
-        <p className="settings-result" role="alert">
-          {languageResult.message}
-        </p>
-      )}
-      {failures
-        .filter((item) => keys.some((key) => key === item.key))
-        .map((item) => (
-          <p key={item.key} className="settings-result" role="alert">
-            {ru
-              ? `Не удалось сохранить «${item.title}».`
-              : `Couldn’t save “${item.title}”.`}
-          </p>
-        ))}
       {retries.map(({ key, busy, retry }) => (
         <div key={key} className="settings-result" role="status">
           {ru
