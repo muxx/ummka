@@ -182,7 +182,7 @@ export function CreateTeamChannelDialog({
   }
   const status =
     phase === "sending"
-      ? text.sending
+      ? ""
       : phase === "checking"
         ? text.checking
         : phase === "unknown"
@@ -328,6 +328,9 @@ export function CreateTeamChannelDialog({
           </label>
         </div>
         <footer>
+          <span className="form-progress" role="status">
+            {phase === "sending" && text.sending}
+          </span>
           <p
             role="status"
             className="window-form-status"

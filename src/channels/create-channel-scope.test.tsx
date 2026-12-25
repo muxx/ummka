@@ -357,6 +357,15 @@ test.each([
     );
     fireEvent.click(previous.submit);
     await waitFor(() => expect(f.write).toHaveBeenCalledOnce());
+    if (phase === "write") {
+      const notice = screen.getByText("Creating…");
+      expect(notice.classList.contains("form-progress")).toBe(true);
+      expect(previous.submit.getAttribute("aria-busy")).toBe("true");
+      expect(
+        previous.submit.closest("footer")?.querySelector(".window-form-status")
+          ?.textContent,
+      ).toBe("");
+    }
     if (phase === "read") await waitFor(() => expect(readSignal).toBeDefined());
     const oldSignal = phase === "read" ? readSignal : f.write.mock.calls[0][2];
 
