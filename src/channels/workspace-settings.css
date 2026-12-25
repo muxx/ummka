@@ -195,6 +195,7 @@
 }
 .appearance-fields > .settings-group,
 .settings-shortcuts > .settings-group,
+.settings-group--plain,
 .settings-group.settings-updates {
   --settings-heading-gap: 16px;
 }

@@ -157,9 +157,11 @@ test.each([auroraColors.light.navigation, auroraColors.light.selected])(
     const status = screen.getByRole("status");
     const fields = status.closest(".modal-scroll");
     if (!fields) throw Error("Missing scrollable appearance fields");
-    status.scrollIntoView = vi.fn();
+    const revealMessage = vi.fn();
+    status.scrollIntoView = revealMessage;
     const apply = screen.getByRole("button", { name: "Apply colors" });
     expect(fields.contains(apply)).toBe(true);
+    apply.scrollIntoView = vi.fn();
     fireEvent.change(screen.getByLabelText("Selected channel"), {
       target: { value },
     });
@@ -171,6 +173,8 @@ test.each([auroraColors.light.navigation, auroraColors.light.selected])(
     });
     expect(document.activeElement).toBe(apply);
     fireEvent.click(apply);
+    expect(apply.scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(apply.scrollIntoView).toHaveBeenCalledBefore(revealMessage);
     expect(status.scrollIntoView).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(apply);
   },

@@ -161,7 +161,9 @@ test("push and email distinguish a retained preference from server delivery", as
     return within(section);
   }
   expect(
-    group("Mobile").getByText("Delivery is disabled by your administrator."),
+    group("Mobile")
+      .getByText("Delivery is disabled by your administrator.")
+      .closest(".settings-group--plain"),
   ).toBeTruthy();
   expect(group("Mobile").queryByText("All messages")).toBeNull();
   expect(group("Email").getByText("On")).toBeTruthy();
@@ -175,7 +177,9 @@ test("push and email distinguish a retained preference from server delivery", as
   ).toBeTruthy();
   view.rerender(panel());
   expect(
-    group("Mobile").getByText("Server delivery status is unavailable."),
+    group("Mobile")
+      .getByText("Server delivery status is unavailable.")
+      .closest(".settings-group--plain"),
   ).toBeTruthy();
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(1);
 });

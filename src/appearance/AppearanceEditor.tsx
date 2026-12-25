@@ -97,6 +97,7 @@ export default function AppearanceEditor({
 }) {
   const text = copy[language];
   const feedback = useRef<HTMLParagraphElement>(null);
+  const actions = useRef<HTMLElement>(null);
   const { settings, mode } = useSyncExternalStore(
     windowAppearance.subscribe,
     windowAppearance.getSnapshot,
@@ -118,11 +119,11 @@ export default function AppearanceEditor({
     setError(null);
   }
   useLayoutEffect(() => {
-    if (error || applied?.key === paletteKey)
-      feedback.current?.scrollIntoView?.({
-        block: "nearest",
-        inline: "nearest",
-      });
+    if (!error && applied?.key !== paletteKey) return;
+    const nearest = { block: "nearest", inline: "nearest" } as const;
+    // Keep both in view when they fit. In a shorter pane the message takes priority.
+    actions.current?.querySelector(":focus")?.scrollIntoView?.(nearest);
+    feedback.current?.scrollIntoView?.(nearest);
   }, [error, applied, paletteKey]);
   function edit(action: () => void) {
     setApplied(null);
@@ -205,7 +206,7 @@ export default function AppearanceEditor({
             (applied?.key === paletteKey ? applied.message : "")}
         </p>
       </section>
-      <footer className="appearance-actions">
+      <footer ref={actions} className="appearance-actions">
         <button
           className="form-action"
           type="button"

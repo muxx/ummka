@@ -314,7 +314,10 @@ export function AccountNotificationSettings({
               if (route && delivery?.[route] !== true) {
                 const disabled = delivery?.[route] === false;
                 return (
-                  <section className="settings-group" key={title}>
+                  <section
+                    className="settings-group settings-group--plain"
+                    key={title}
+                  >
                     <h4
                       ref={route === "push" ? mobileHeading : undefined}
                       tabIndex={route === "push" ? -1 : undefined}
