@@ -557,14 +557,12 @@
 .workspace-settings__panel [data-slow="true"] > .window-select__trigger {
   border-color: color-mix(in srgb, var(--field-border) 60%, var(--canvas));
 }
-@supports selector(:focus-within) {
-  :root[data-keyboard-navigation] .settings-check:focus-within {
-    outline: 2px solid var(--keyboard-focus);
-    outline-offset: -2px;
-  }
-  :root[data-keyboard-navigation] .settings-check > input:focus {
-    outline: none;
-  }
+:root[data-keyboard-navigation] .settings-check[data-focused] {
+  outline: 2px solid var(--keyboard-focus);
+  outline-offset: -2px;
+}
+:root[data-keyboard-navigation] .settings-check > input:focus {
+  outline: none;
 }
 .workspace-settings__panel .window-select__trigger[aria-busy] {
   color: var(--text);

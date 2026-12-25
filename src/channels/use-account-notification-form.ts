@@ -114,6 +114,7 @@ export function useAccountNotificationForm(
   collapsedThreads: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   onSaveError: () => void,
+  onDetachedSave?: (kind: string, title: string) => boolean,
 ) {
   const policy = useRef({ online, pushEnabled, collapsedThreads });
   useLayoutEffect(() => {
@@ -411,6 +412,13 @@ export function useAccountNotificationForm(
             readFailed(readError);
           }
         }
+      } finally {
+        if (
+          signal.aborted &&
+          operation.result === "saved" &&
+          onDetachedSave?.(change.kind, title)
+        )
+          operation.result = undefined;
       }
     };
     const previous = writes.get(connection);

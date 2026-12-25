@@ -32,6 +32,7 @@ export function AccountNotificationSettings({
   online,
   language,
   onSaveError,
+  onDetachedSave,
   beforeRetry,
   sessionIssue,
 }: {
@@ -44,6 +45,7 @@ export function AccountNotificationSettings({
   online: boolean;
   language: EntryLanguage;
   onSaveError: () => void;
+  onDetachedSave?: (kind: string, title: string) => boolean;
   beforeRetry?: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -66,6 +68,7 @@ export function AccountNotificationSettings({
     collapsedThreads,
     sessionIssue,
     onSaveError,
+    onDetachedSave,
   );
   const pending = (kind: string) =>
     changes.find(

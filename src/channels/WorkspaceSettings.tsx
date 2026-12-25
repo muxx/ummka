@@ -409,6 +409,16 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
+            onFocus={(event) =>
+              event.target
+                .closest(".settings-check")
+                ?.setAttribute("data-focused", "")
+            }
+            onBlur={(event) =>
+              event.target
+                .closest(".settings-check")
+                ?.removeAttribute("data-focused")
+            }
             tabIndex={active === "shortcuts" ? 0 : -1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
@@ -428,6 +438,11 @@ export default function WorkspaceSettings({
             {active === "notifications" && (
               <AccountNotificationSettings
                 onSaveError={failed}
+                onDetachedSave={(kind, title) => {
+                  if (!dialog.current) return false;
+                  saved(kind, title);
+                  return true;
+                }}
                 beforeRetry={focusSection}
                 delivery={server?.notificationDelivery}
                 collapsedThreads={preferences?.collapsedThreads === true}

@@ -167,11 +167,28 @@ export function SettingsSaveError({
     },
     [shared],
   );
-  useExpiry(message, shared.expire);
+  // Keep the alert node in the inert parent. Only time in the active dialog counts.
+  const remaining = useRef({ sequence: 0, ms: 0 });
+  useEffect(() => {
+    if (!message) return;
+    if (remaining.current.sequence !== message.sequence)
+      remaining.current = {
+        sequence: message.sequence,
+        ms: workspaceFeedbackDuration,
+      };
+    const budget = remaining.current;
+    const start = performance.now();
+    const timer = window.setTimeout(() => shared.expire(message), budget.ms);
+    return () => {
+      window.clearTimeout(timer);
+      budget.ms -= performance.now() - start;
+    };
+  }, [message, shared]);
+  const shown = pending?.shownInline ? pending : message;
   return (
-    message && (
-      <FeedbackNotice inDialog key={message.sequence} tone="error" role="alert">
-        {message.message}
+    shown && (
+      <FeedbackNotice inDialog key={shown.sequence} tone="error" role="alert">
+        {shown.message}
       </FeedbackNotice>
     )
   );

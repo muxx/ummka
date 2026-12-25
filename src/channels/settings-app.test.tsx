@@ -1706,8 +1706,8 @@ test.each([25, 40])(
     expect(write).toHaveBeenCalledOnce();
   },
 );
-test.each([403, 408])(
-  "a late sound refusal reaches the active section once (%s)",
+test.each([200, 403, 408])(
+  "a late sound result reaches the active section once (%s)",
   checkLateSound,
 );
 async function checkLateSound(status: number) {
@@ -1715,12 +1715,15 @@ async function checkLateSound(status: number) {
   const pending = deferred();
   const write = vi.fn(async () => {
     await pending.promise;
+    if (status === 200) return { desktopNotificationSound: "Ripple" };
     throw new ResponseError(new Response(null, { status }));
   });
+  const expected = status === 200 ? "Ripple" : "Bing";
   Object.assign(account, {
     readOwnNotificationSettings: vi
       .fn()
-      .mockResolvedValue({ desktopNotificationSound: "Bing" }),
+      .mockResolvedValueOnce({ desktopNotificationSound: "Bing" })
+      .mockResolvedValue({ desktopNotificationSound: expected }),
     updateOwnNotification: write,
   });
   await openSyntheticDesign();
@@ -1743,11 +1746,16 @@ async function checkLateSound(status: number) {
   section("Display");
   expect(dialog.queryByRole("button", { name: "Sound Ripple" })).toBeNull();
   await act(async () => pending.resolve());
-  const error = await dialog.findByText("Couldn’t save settings.");
-  expect(error.classList.contains("dialog-feedback")).toBe(true);
+  const result = status === 200 ? "Saved “Sound”." : "Couldn’t save settings.";
+  const notice = await dialog.findByText(result);
+  expect(
+    notice.closest(
+      status === 200 ? ".workspace-announcement" : ".dialog-feedback",
+    ),
+  ).toBeTruthy();
   section("Notifications");
-  await dialog.findByRole("button", { name: "Sound Bing" });
-  expect(dialog.getByText("Couldn’t save settings.")).toBe(error);
+  await dialog.findByRole("button", { name: `Sound ${expected}` });
+  expect(dialog.getByText(result)).toBe(notice);
   expect(write).toHaveBeenCalledOnce();
 }
 

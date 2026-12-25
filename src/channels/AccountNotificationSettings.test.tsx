@@ -520,7 +520,13 @@ test("one alert lasts 2.6 seconds from the latest refusal despite a parallel suc
       ),
     );
     expect(screen.getByText("Saved “@channel, @here, @all”.")).toBeTruthy();
-    act(() => vi.advanceTimersByTime(2599));
+    act(() => vi.advanceTimersByTime(1800));
+    await act(async () => fireEvent.click(sound));
+    act(() => vi.advanceTimersByTime(3000));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("option", { name: "Bing" })),
+    );
+    act(() => vi.advanceTimersByTime(799));
     expect(screen.getByRole("alert")).toBe(last);
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByRole("alert")).toBeNull();
