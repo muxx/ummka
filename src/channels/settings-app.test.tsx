@@ -1040,7 +1040,12 @@ test("a language save can be checked and acknowledged in the active team", async
   fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
   await screen.findByRole("button", { name: "Team menu, Summer" });
   const summerSettings = await displaySettings();
-  await summerSettings.findByText("Saving…");
+  await summerSettings.findByText("Saving “Language”…");
+  expect(
+    summerSettings
+      .getByRole("button", { name: "Language English" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
   await act(async () => finishWrite());
   const check = await summerSettings.findByRole("button", {
     name: "Check “Language”",
@@ -1488,7 +1493,7 @@ test.each([
       account.refreshJoinedTeams.mockResolvedValueOnce(false);
       await act(async () => pending.get("clock")?.(true));
       const check = await dialog.findByRole("button", { name: "Check “Time”" });
-      expect(dialog.getByText("Saving…")).toBeTruthy();
+      expect(dialog.getByText("Saving “Link previews”…")).toBeTruthy();
       account.refreshJoinedTeams.mockResolvedValueOnce(true);
       fireEvent.click(check);
       await waitFor(() =>
@@ -1500,14 +1505,16 @@ test.each([
         "workspace-settings__panel",
       );
       await dialog.findByText("Saved “Time”.");
-      expect(dialog.getByText("Saving…")).toBeTruthy();
+      expect(dialog.getByText("Saving “Link previews”…")).toBeTruthy();
       expect(previews.getAttribute("aria-disabled")).toBe("true");
       await act(async () => pending.get("linkPreviews")?.(false));
       return;
     }
     await act(async () => pending.get("linkPreviews")?.(false));
     expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
-    expect(dialog.getByText("Saving…")).toBeTruthy();
+    expect(dialog.getByText("Saving “Time”…")).toBeTruthy();
+    expect(clock.getAttribute("aria-busy")).toBe("true");
+    expect(previews.hasAttribute("aria-busy")).toBe(false);
     await act(async () => pending.get("clock")?.(false));
     expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
     expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();

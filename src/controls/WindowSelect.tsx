@@ -154,6 +154,8 @@ export function WindowSelect<Value extends string>({
   value,
   options,
   search,
+  busy,
+  slow,
   disabled = false,
   commitUnchanged = false,
   disabledReason,
@@ -185,6 +187,8 @@ export function WindowSelect<Value extends string>({
     };
     onOpen?: () => void;
   };
+  busy?: boolean;
+  slow?: boolean;
   disabled?: boolean;
   commitUnchanged?: boolean;
   disabledReason?: string;
@@ -437,7 +441,8 @@ export function WindowSelect<Value extends string>({
       tabIndex={0}
       aria-labelledby={command ? undefined : `${id}-label ${id}-value`}
       data-command-focus={command?.focusId}
-      aria-busy={command?.busy || undefined}
+      aria-busy={command?.busy || busy || undefined}
+      data-slow={slow}
       data-tooltip={command ? undefined : selectedLabel}
       data-tooltip-overflow={command ? undefined : ".window-select__value"}
       aria-haspopup={search ? "dialog" : "listbox"}

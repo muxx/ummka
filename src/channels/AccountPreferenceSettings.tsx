@@ -31,6 +31,14 @@ export type AccountPreferenceContext = Pick<
   "connection" | "online" | "actions"
 > & { sessionIssue: (issue: "session" | "unauthorized") => void };
 
+export function savingPreference(
+  actions: AccountPreferenceContext["actions"],
+  key: string,
+) {
+  const operation = actions.blocked([key]);
+  return Boolean(operation && operation.phase !== "retry");
+}
+
 function namedOffset(zone: string, at: Date) {
   const offset = Math.trunc(searchTimezoneOffsetSeconds(zone, at) / 60);
   const hours = Math.floor(Math.abs(offset) / 60);
@@ -177,6 +185,7 @@ export function AccountPreferenceSettings({
         <input
           type="checkbox"
           checked={checked}
+          aria-busy={savingPreference(context.actions, kind) || undefined}
           aria-disabled={unavailable || undefined}
           aria-label={title}
           aria-describedby={
@@ -211,6 +220,7 @@ export function AccountPreferenceSettings({
           const setting = mutation(value);
           if (setting) save(setting, title);
         }}
+        busy={savingPreference(context.actions, kind)}
         disabled={disabled(kind) || !!locked}
         disabledReason={locked}
         describedBy={reason && offlineId}
@@ -500,6 +510,7 @@ function AccountTimezoneSelect({
           empty: ru ? "Ничего не найдено" : "No results",
           back: ru ? "Назад" : "Back",
         }}
+        busy={savingPreference(actions, key)}
         disabled={!value || !online || !zones || !!actions.blocked([key])}
         describedBy={listFailed || loading ? statusId : offlineId}
         onChange={(selection) => {
@@ -610,6 +621,7 @@ function AccountLanguageSelect({
         ...options,
       ]}
       hint={hint.join(" ") || (ru ? "Интерфейс и даты" : "Interface and dates")}
+      busy={changing && !preference.verificationPending}
       disabled={!canChange || changing || options.length === 0}
       describedBy={offlineId}
       commitUnchanged={!locale}

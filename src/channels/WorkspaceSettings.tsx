@@ -41,6 +41,7 @@ import {
   type AccountPreferenceContext,
   AccountPreferenceSettings,
   accountPreferenceNames,
+  savingPreference,
 } from "./AccountPreferenceSettings";
 import { preserveComposerSelection } from "./composer-selection.ts";
 import { SidebarActionIcon } from "./SidebarActionMenu";
@@ -423,6 +424,7 @@ export default function WorkspaceSettings({
               (sidebar ? (
                 <WindowSelect
                   label={text.limit}
+                  busy={savingPreference(sidebar.actions, "limit")}
                   hint={
                     language === "ru"
                       ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
@@ -781,6 +783,8 @@ function PreferenceFeedback({
           "accountTimezone",
           "nameFormat",
           "quickReactions",
+          "clickToReply",
+          "postPresence",
           "linkPreviews",
           "collapsePreviews",
           "renderEmoticons",
@@ -856,16 +860,23 @@ function PreferenceFeedback({
           </button>
         </div>
       ))}
-      {(operations.some(
-        ({ operation }) => operation && operation.phase !== "retry",
-      ) ||
-        (section === "display" &&
+      <div role="status" className="form-progress">
+        {operations.map(
+          ({ key, operation }) =>
+            operation &&
+            operation.phase !== "retry" && (
+              <span key={key}>
+                {ru ? `Сохраняем «${names[key]}»…` : `Saving “${names[key]}”…`}
+              </span>
+            ),
+        )}
+        {section === "display" &&
           accountLanguage?.changing &&
-          !accountLanguage.verificationPending)) && (
-        <p className="settings-result" role="status">
-          {ru ? "Сохраняем…" : "Saving…"}
-        </p>
-      )}
+          !accountLanguage.verificationPending &&
+          (ru
+            ? `Сохраняем «${names.accountLocale}»…`
+            : `Saving “${names.accountLocale}”…`)}
+      </div>
     </>
   );
 }

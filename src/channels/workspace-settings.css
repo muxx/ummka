@@ -544,3 +544,19 @@
     margin-top: 2px;
   }
 }
+
+/* The marker stays outside the value and leaves the focus outline intact. */
+.account-notifications [data-slow="true"] {
+  box-shadow: -5px 0 0 -1px var(--accent);
+}
+.workspace-settings__panel
+  :is(.window-select__trigger, .settings-check input)[aria-busy="true"]:not(
+    .account-notifications *
+  ) {
+  animation: setting-pending 0s 1s forwards;
+}
+@keyframes setting-pending {
+  to {
+    box-shadow: -5px 0 0 -1px var(--accent);
+  }
+}

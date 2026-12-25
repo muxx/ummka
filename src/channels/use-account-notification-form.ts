@@ -17,6 +17,7 @@ export type NotificationValues = Awaited<
 type Change = {
   change: OwnNotificationChange;
   title: string;
+  slow?: boolean;
   status: "pending" | "refused" | "verified" | "saved";
 };
 
@@ -177,9 +178,20 @@ export function useAccountNotificationForm(
       ),
       entry,
     ]);
+    // A replacement on the same control starts a fresh delay, even in the write queue.
+    const timer = window.setTimeout(() => {
+      if (!signal.aborted)
+        setChanges((items) =>
+          items.map((item) =>
+            item === entry ? { ...item, slow: true } : item,
+          ),
+        );
+    }, 1000);
     function finish(status: Change["status"]) {
       setChanges((items) =>
-        items.map((item) => (item === entry ? { ...entry, status } : item)),
+        items.map((item) =>
+          item.change === change ? { ...entry, status } : item,
+        ),
       );
     }
     async function commit() {
@@ -232,7 +244,9 @@ export function useAccountNotificationForm(
           }
         } catch (readError) {
           if (!signal.aborted) {
-            setChanges((items) => items.filter((item) => item !== entry));
+            setChanges((items) =>
+              items.filter((item) => item.change !== change),
+            );
             readFailed(readError);
           }
         }
@@ -242,6 +256,7 @@ export function useAccountNotificationForm(
     const task = previous ? previous.then(commit) : commit();
     writes.set(connection, task);
     void task.finally(() => {
+      window.clearTimeout(timer);
       if (writes.get(connection) === task) writes.delete(connection);
     });
   }

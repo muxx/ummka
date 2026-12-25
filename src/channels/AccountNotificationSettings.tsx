@@ -54,6 +54,10 @@ export function AccountNotificationSettings({
       collapsedThreads,
       sessionIssue,
     );
+  const pending = (kind: string) =>
+    changes.find(
+      (item) => item.change.kind === kind && item.status === "pending",
+    );
   const mobileHeading = useRef<HTMLHeadingElement>(null);
   const mobileControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -82,11 +86,7 @@ export function AccountNotificationSettings({
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
-    const suggested =
-      !profile?.[kind] &&
-      !changes.some(
-        (item) => item.change.kind === kind && item.status === "pending",
-      );
+    const suggested = !profile?.[kind] && !pending(kind);
     const options: { value: string; label: string; disabledReason?: string }[] =
       Object.entries(labels.levels).map(([value, label]) => ({
         value,
@@ -105,6 +105,8 @@ export function AccountNotificationSettings({
         <WindowSelect
           label={title}
           value={value}
+          busy={Boolean(pending(kind))}
+          slow={pending(kind)?.slow}
           options={options}
           commitUnchanged={suggested}
           describedBy={suggested ? `notification-default-${kind}` : undefined}
@@ -129,18 +131,15 @@ export function AccountNotificationSettings({
     title: string,
   ) {
     if (values?.[kind] === undefined) return null;
-    const suggested =
-      kind !== "channel" &&
-      !profile?.[kind] &&
-      !changes.some(
-        (item) => item.change.kind === kind && item.status === "pending",
-      );
+    const suggested = kind !== "channel" && !profile?.[kind] && !pending(kind);
     return (
       <label className="settings-check" data-disabled={disabled || undefined}>
         <input
           ref={kind !== "channel" ? returnFocusToLevel : undefined}
           type="checkbox"
           aria-label={title}
+          aria-busy={Boolean(pending(kind)) || undefined}
+          data-slow={pending(kind)?.slow}
           disabled={disabled}
           checked={
             !suggested && values[kind] === (kind === "channel" ? "true" : "all")
@@ -193,6 +192,8 @@ export function AccountNotificationSettings({
       <WindowSelect
         label={title}
         value={enabled ? melody : "Off"}
+        busy={Boolean(pending("sound"))}
+        slow={pending("sound")?.slow}
         commitUnchanged={!enabled}
         options={options}
         disabled={disabled}
@@ -390,7 +391,11 @@ export function AccountNotificationSettings({
             {changes.map(({ change, title, status }) => {
               if (status === "pending")
                 return (
-                  <p key={change.kind} data-state="pending">
+                  <p
+                    key={change.kind}
+                    className="form-progress"
+                    data-state="pending"
+                  >
                     {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}
                   </p>
                 );

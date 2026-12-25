@@ -403,6 +403,39 @@ test("a dropped response reads the current server choice before accepting a new 
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
 });
+test("replacing a queued sound starts a fresh delay on the same control", async () => {
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({
+      desktopNotificationSound: "Bing",
+    })),
+    updateOwnNotification: vi.fn(() => new Promise<never>(() => {})),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const sound = await screen.findByRole("button", { name: "Sound Bing" });
+  vi.useFakeTimers();
+  try {
+    for (const name of ["Ripple", "Crackle"]) {
+      fireEvent.click(sound);
+      fireEvent.click(screen.getByRole("option", { name }));
+      act(() => vi.advanceTimersByTime(999));
+      expect(sound.getAttribute("aria-busy")).toBe("true");
+      expect(sound.hasAttribute("data-slow")).toBe(false);
+      act(() => vi.advanceTimersByTime(1));
+      expect(sound.getAttribute("data-slow")).toBe("true");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("pending changes are visible independently and a refusal only rolls back that control", async () => {
   let refuse!: () => void;
   const connection = {
@@ -436,7 +469,14 @@ test("pending changes are visible independently and a refusal only rolls back th
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(screen.getByRole("button", { name: "Sound Ripple" })).toBeTruthy();
-  expect(screen.getByText("Saving “Sound”…")).toBeTruthy();
+  expect(
+    screen.getByText("Saving “Sound”…").classList.contains("form-progress"),
+  ).toBe(true);
+  expect(
+    screen
+      .getByRole("button", { name: "Sound Ripple" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
   const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
     name: "@channel, @here, @all",
   });
