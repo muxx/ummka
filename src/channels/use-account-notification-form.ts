@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   accountThreadLevel,
@@ -15,14 +21,23 @@ export type NotificationValues = Awaited<
   ReturnType<Connection["readOwnNotificationSettings"]>
 >;
 type Change = {
+  id: number;
   change: OwnNotificationChange;
   title: string;
+  slow?: boolean;
   status: "pending" | "refused" | "verified" | "saved";
 };
 
 // Reopening a window waits for all the selections already committed by this account.
 const confirmed = new WeakMap<Connection, NotificationValues>();
 const writes = new WeakMap<Connection, Promise<void>>();
+// Only the dispatched choice survives closing the panel. Queued work is cancelled.
+type Issued = {
+  entry: Change;
+  started: number;
+  result?: "saved" | "refused" | "unknown" | "verified";
+};
+const issued = new WeakMap<Connection, Issued>();
 
 function displayValues(profile: NotificationValues, changes: Change[]) {
   const values = {
@@ -84,11 +99,13 @@ export function useAccountNotificationForm(
   const observer = useRef<{
     connection: Connection;
     controller: AbortController;
+    resume?: () => void;
   } | null>(null);
   const [snapshot, setSnapshot] = useState<{
     connection: Connection;
     profile?: NotificationValues;
   }>();
+  const serial = useRef(0);
   const [changes, setChanges] = useState<Change[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(false);
@@ -118,13 +135,68 @@ export function useAccountNotificationForm(
     if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     else setFailed(true);
   }
-  useEffect(() => {
+  const observePending = useCallback(
+    (entry: Change, started: number, signal: AbortSignal) => {
+      const delay = 1000 - (performance.now() - started);
+      setChanges((items) => [
+        ...items.filter(
+          (item) =>
+            item.status !== "pending" || item.change.kind !== entry.change.kind,
+        ),
+        delay > 0 ? entry : { ...entry, slow: true },
+      ]);
+      if (delay <= 0) return;
+      return window.setTimeout(() => {
+        if (!signal.aborted)
+          setChanges((items) =>
+            items.map((item) =>
+              item === entry ? { ...item, slow: true } : item,
+            ),
+          );
+      }, delay);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
     const controller = new AbortController();
     observer.current = { connection, controller };
     latestProfile.current = undefined;
     setChanges([]);
+    const current = issued.get(connection);
+    const task = writes.get(connection);
+    // Always listen for the result, even if this panel opens offline. Show
+    // the cached value until reconnecting to a still-pending selection.
+    if (current?.result && current.result !== "unknown") {
+      serial.current = Math.max(serial.current, current.entry.id);
+      setChanges([{ ...current.entry, status: current.result }]);
+    } else if (current) {
+      const active = observer.current;
+      const { entry, started } = current;
+      serial.current = Math.max(serial.current, entry.id);
+      let timer: number | undefined;
+      active.resume = () => {
+        timer = observePending(entry, started, controller.signal);
+      };
+      void task?.finally(() => {
+        // A lost reply leaves the signed read in charge of the result.
+        if (current.result === "unknown") return;
+        window.clearTimeout(timer);
+        if (controller.signal.aborted) return;
+        active.resume = undefined;
+        setChanges(
+          current.result ? [{ ...entry, status: current.result }] : [],
+        );
+      });
+    }
     return () => controller.abort();
-  }, [connection]);
+  }, [connection, observePending]);
+  useLayoutEffect(() => {
+    const active = observer.current;
+    if (online && active?.connection === connection && active.resume) {
+      active.resume();
+      active.resume = undefined;
+    }
+  }, [connection, online]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new reader. The write observer lives until the panel changes account.
   useEffect(() => {
     const controller = new AbortController();
@@ -142,10 +214,26 @@ export function useAccountNotificationForm(
         );
         if (!controller.signal.aborted) {
           accept(profile);
+          const operation = issued.get(connection);
+          if (operation?.result === "unknown") {
+            operation.result = "verified";
+            setChanges((items) => [
+              ...items.filter(
+                (item) => item.change.kind !== operation.entry.change.kind,
+              ),
+              { ...operation.entry, status: "verified" },
+            ]);
+          }
           markReady(true);
         }
       } catch (error) {
-        if (!controller.signal.aborted) readFailed(error);
+        if (controller.signal.aborted) return;
+        const operation = issued.get(connection);
+        if (operation?.result === "unknown")
+          setChanges((items) =>
+            items.filter((item) => item.change !== operation.entry.change),
+          );
+        readFailed(error);
       }
     })();
     return () => {
@@ -156,6 +244,21 @@ export function useAccountNotificationForm(
     snapshot?.connection === connection
       ? snapshot.profile
       : confirmed.get(connection);
+  // Consume a settled outcome only once a panel has rendered it. The user
+  // may leave and return entirely between dispatch and the next read.
+  useEffect(() => {
+    const current = issued.get(connection);
+    if (
+      profile &&
+      current?.result &&
+      changes.some(
+        (item) =>
+          item.change === current.entry.change &&
+          item.status === current.result,
+      )
+    )
+      issued.delete(connection);
+  }, [connection, profile, changes]);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -167,22 +270,34 @@ export function useAccountNotificationForm(
     )
       return;
     const { signal } = active.controller;
-    const entry: Change = { change, title, status: "pending" };
-    setChanges((items) => [
-      ...items.filter(
-        (item) =>
-          item.change.kind !== change.kind &&
-          item.status !== "saved" &&
-          item.status !== "verified",
-      ),
-      entry,
-    ]);
+    const entry: Change = {
+      id: ++serial.current,
+      change,
+      title,
+      status: "pending",
+    };
+    const started = performance.now();
+    const timer = observePending(entry, started, signal);
     function finish(status: Change["status"]) {
-      setChanges((items) =>
-        items.map((item) => (item === entry ? { ...entry, status } : item)),
-      );
+      setChanges((items) => {
+        // A newer selection for the same field already owns its result.
+        if (
+          !items.some(
+            (item) => item.status === "pending" && item.change === change,
+          )
+        )
+          return items;
+        return [
+          ...items.filter(
+            (item) =>
+              item.change.kind !== change.kind &&
+              (item.status === "pending" || item.status === "refused"),
+          ),
+          { ...entry, status },
+        ];
+      });
     }
-    async function commit() {
+    const commit = async () => {
       if (signal.aborted) return;
       const current = policy.current;
       if (
@@ -196,11 +311,18 @@ export function useAccountNotificationForm(
           current.collapsedThreads,
         )
       ) {
+        // This queued choice superseded the previous request even though
+        // policy now prevents sending it.
+        if (issued.get(connection)?.entry.change.kind === change.kind)
+          issued.delete(connection);
         finish("refused");
         return;
       }
+      const operation: Issued = { entry, started };
+      issued.set(connection, operation);
       try {
         const profile = await connection.updateOwnNotification(change);
+        operation.result = "saved";
         if (signal.aborted) {
           confirmed.set(connection, profile);
           return;
@@ -208,10 +330,9 @@ export function useAccountNotificationForm(
         accept(profile);
         finish("saved");
       } catch (error) {
-        if (signal.aborted) return;
         const issue = workspaceFailure(error, "network");
         if (issue === "session" || issue === "unauthorized") {
-          readFailed(error);
+          if (!signal.aborted) readFailed(error);
           return;
         }
         if (
@@ -220,28 +341,38 @@ export function useAccountNotificationForm(
           error.response.status < 500 &&
           error.response.status !== 408
         ) {
-          finish("refused");
+          operation.result = "refused";
+          if (!signal.aborted) finish("refused");
           return;
         }
+        operation.result = "unknown";
+        if (signal.aborted) return;
         // A lost response can follow a successful write. Reconcile before another selection.
         try {
           const value = await connection.readOwnNotificationSettings(signal);
           if (!signal.aborted) {
             accept(value);
+            operation.result = "verified";
             finish("verified");
           }
         } catch (readError) {
           if (!signal.aborted) {
-            setChanges((items) => items.filter((item) => item !== entry));
+            setChanges((items) =>
+              items.filter((item) => item.change !== change),
+            );
             readFailed(readError);
           }
         }
       }
-    }
+    };
     const previous = writes.get(connection);
     const task = previous ? previous.then(commit) : commit();
     writes.set(connection, task);
     void task.finally(() => {
+      window.clearTimeout(timer);
+      const current = issued.get(connection);
+      if (current?.entry === entry && !current.result)
+        issued.delete(connection);
       if (writes.get(connection) === task) writes.delete(connection);
     });
   }

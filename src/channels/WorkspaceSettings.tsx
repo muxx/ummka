@@ -41,6 +41,7 @@ import {
   type AccountPreferenceContext,
   AccountPreferenceSettings,
   accountPreferenceNames,
+  savingPreference,
 } from "./AccountPreferenceSettings";
 import { preserveComposerSelection } from "./composer-selection.ts";
 import { SidebarActionIcon } from "./SidebarActionMenu";
@@ -423,6 +424,8 @@ export default function WorkspaceSettings({
               (sidebar ? (
                 <WindowSelect
                   label={text.limit}
+                  busy={savingPreference(sidebar.actions, "limit")}
+                  slow={sidebar.actions.blocked(["limit"])?.slow}
                   hint={
                     language === "ru"
                       ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
@@ -781,6 +784,8 @@ function PreferenceFeedback({
           "accountTimezone",
           "nameFormat",
           "quickReactions",
+          "clickToReply",
+          "postPresence",
           "linkPreviews",
           "collapsePreviews",
           "renderEmoticons",
@@ -803,12 +808,25 @@ function PreferenceFeedback({
     dialog,
   );
   const retries = operations.flatMap(({ key, operation }) =>
-    operation?.phase === "retry"
-      ? [{ key, retry: () => context.actions.retry(operation) }]
+    operation && (operation.phase === "retry" || operation.rechecking)
+      ? [
+          {
+            key,
+            busy: operation.phase === "checking",
+            retry: () => context.actions.retry(operation),
+          },
+        ]
       : [],
   );
-  if (section === "display" && accountLanguage?.verificationPending)
-    retries.push({ key: "accountLocale", retry: accountLanguage.check });
+  if (
+    section === "display" &&
+    (accountLanguage?.verificationPending || accountLanguage?.rechecking)
+  )
+    retries.push({
+      key: "accountLocale",
+      busy: Boolean(accountLanguage.rechecking),
+      retry: accountLanguage.check,
+    });
   const ru = language === "ru";
   const savedLanguage = languageResult?.options.tone === "success";
   return (
@@ -838,7 +856,7 @@ function PreferenceFeedback({
               : `Couldn’t save “${item.title}”.`}
           </p>
         ))}
-      {retries.map(({ key, retry }) => (
+      {retries.map(({ key, busy, retry }) => (
         <div key={key} className="settings-result" role="status">
           {ru
             ? `Не удалось подтвердить «${names[key]}».`
@@ -846,7 +864,8 @@ function PreferenceFeedback({
           <button
             type="button"
             className="form-action"
-            disabled={!context.online}
+            disabled={!context.online || busy}
+            aria-busy={busy || undefined}
             onClick={() => {
               beforeRetry();
               retry();
@@ -856,16 +875,23 @@ function PreferenceFeedback({
           </button>
         </div>
       ))}
-      {(operations.some(
-        ({ operation }) => operation && operation.phase !== "retry",
-      ) ||
-        (section === "display" &&
+      <div role="status" className="form-progress">
+        {operations.map(
+          ({ key, operation }) =>
+            operation &&
+            operation.phase !== "retry" && (
+              <span key={key}>
+                {ru ? `Сохраняем «${names[key]}»…` : `Saving “${names[key]}”…`}
+              </span>
+            ),
+        )}
+        {section === "display" &&
           accountLanguage?.changing &&
-          !accountLanguage.verificationPending)) && (
-        <p className="settings-result" role="status">
-          {ru ? "Сохраняем…" : "Saving…"}
-        </p>
-      )}
+          !accountLanguage.verificationPending &&
+          (ru
+            ? `Сохраняем «${names.accountLocale}»…`
+            : `Saving “${names.accountLocale}”…`)}
+      </div>
     </>
   );
 }

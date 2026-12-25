@@ -1040,7 +1040,12 @@ test("a language save can be checked and acknowledged in the active team", async
   fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
   await screen.findByRole("button", { name: "Team menu, Summer" });
   const summerSettings = await displaySettings();
-  await summerSettings.findByText("Saving…");
+  await summerSettings.findByText("Saving “Language”…");
+  expect(
+    summerSettings
+      .getByRole("button", { name: "Language English" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
   await act(async () => finishWrite());
   const check = await summerSettings.findByRole("button", {
     name: "Check “Language”",
@@ -1090,6 +1095,25 @@ test("the language save result waits while another settings picker is open", asy
   );
   fireEvent.click(language.getByRole("option", { name: "Русский" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  await waitFor(
+    () => expect(locale.parentElement?.getAttribute("data-slow")).toBe("true"),
+    {
+      timeout: 2000,
+    },
+  );
+  fireEvent.click(
+    dialog.queryByRole("button", { name: "Back" }) ??
+      dialog.getByRole("tab", { name: "Notifications" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  expect(
+    dialog
+      .getByRole("button", { name: "Language English" })
+      .parentElement?.getAttribute("data-slow"),
+  ).toBe("true");
   fireEvent.click(
     dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
   );
@@ -1488,9 +1512,32 @@ test.each([
       account.refreshJoinedTeams.mockResolvedValueOnce(false);
       await act(async () => pending.get("clock")?.(true));
       const check = await dialog.findByRole("button", { name: "Check “Time”" });
-      expect(dialog.getByText("Saving…")).toBeTruthy();
-      account.refreshJoinedTeams.mockResolvedValueOnce(true);
-      fireEvent.click(check);
+      expect(dialog.getByText("Saving “Link previews”…")).toBeTruthy();
+      let confirm!: () => void;
+      account.refreshJoinedTeams.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            confirm = () => resolve(true);
+          }),
+      );
+      vi.useFakeTimers();
+      try {
+        await act(async () => vi.advanceTimersByTimeAsync(1100));
+        const result = check.closest(".settings-result");
+        fireEvent.click(check);
+        expect(result?.isConnected).toBe(true);
+        expect(check.getAttribute("aria-busy")).toBe("true");
+        expect(check.hasAttribute("disabled")).toBe(true);
+        await act(async () => vi.advanceTimersByTimeAsync(999));
+        expect(clock.closest("[data-slow=true]")).toBeNull();
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        expect(clock.closest("[data-slow=true]")).toBeTruthy();
+        expect(check.closest(".settings-result")).toBe(result);
+        expect(check.isConnected).toBe(true);
+        await act(async () => confirm());
+      } finally {
+        vi.useRealTimers();
+      }
       await waitFor(() =>
         expect(
           dialog.queryByRole("button", { name: "Check “Time”" }),
@@ -1500,14 +1547,16 @@ test.each([
         "workspace-settings__panel",
       );
       await dialog.findByText("Saved “Time”.");
-      expect(dialog.getByText("Saving…")).toBeTruthy();
+      expect(dialog.getByText("Saving “Link previews”…")).toBeTruthy();
       expect(previews.getAttribute("aria-disabled")).toBe("true");
       await act(async () => pending.get("linkPreviews")?.(false));
       return;
     }
     await act(async () => pending.get("linkPreviews")?.(false));
     expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
-    expect(dialog.getByText("Saving…")).toBeTruthy();
+    expect(dialog.getByText("Saving “Time”…")).toBeTruthy();
+    expect(clock.getAttribute("aria-busy")).toBe("true");
+    expect(previews.hasAttribute("aria-busy")).toBe(false);
     await act(async () => pending.get("clock")?.(false));
     expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
     expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();

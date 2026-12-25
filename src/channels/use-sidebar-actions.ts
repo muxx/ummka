@@ -41,6 +41,9 @@ type Action = {
   ) => Promise<unknown>;
 };
 type Pending = Action & {
+  slow?: boolean;
+  slowTimer?: number;
+  rechecking?: boolean;
   phase: "writing" | "checking" | "retry";
   waitingForReceipt?: "queued" | "sent";
   projected: boolean;
@@ -198,6 +201,15 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       scope: op.verifyBeforeFeedback ? "account" : undefined,
     });
   }
+  function timePreference(op: Pending) {
+    window.clearTimeout(op.slowTimer);
+    op.slow = false;
+    op.slowTimer = window.setTimeout(() => {
+      if (op.signal.aborted || op.phase === "retry") return;
+      op.slow = true;
+      publish();
+    }, 1000);
+  }
   async function check(op: Pending) {
     const { signal } = op;
     if (signal.aborted) return finish(op);
@@ -207,6 +219,10 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       op.phase = "retry";
       publish();
       return;
+    }
+    if (op.phase === "retry" && op.target === "preferences") {
+      op.rechecking = true;
+      timePreference(op);
     }
     op.phase = "checking";
     publish();
@@ -381,6 +397,14 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
           signal,
           () => finish(op),
         );
+      if (op.target === "preferences") {
+        timePreference(op);
+        signal.addEventListener(
+          "abort",
+          () => window.clearTimeout(op.slowTimer),
+          { once: true },
+        );
+      }
       pending = pending.concat(op);
       publish();
       void send(op);
