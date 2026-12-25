@@ -173,6 +173,7 @@ export function OwnCustomStatusEditor({
       setPicker(undefined);
   }
   const primary = useRef<HTMLButtonElement>(null);
+  const [hadClear, setHadClear] = useState(false);
   const clearAction = useRef<HTMLButtonElement>(null);
   const submittedFocus = useRef<{
     button: HTMLButtonElement;
@@ -180,6 +181,7 @@ export function OwnCustomStatusEditor({
   } | null>(null);
   const suggestionFocus = useRef<"save" | "text" | null>(null);
   function rememberAction(button: HTMLButtonElement | null, clear: boolean) {
+    setHadClear(Boolean(clearAction.current));
     submittedFocus.current =
       button && document.activeElement === button ? { button, clear } : null;
   }
@@ -425,6 +427,14 @@ export function OwnCustomStatusEditor({
       <form
         className="modal-form"
         data-writing={model.busy || undefined}
+        onKeyDown={(event) => {
+          if (
+            event.repeat &&
+            (event.key === "Enter" ||
+              (event.key === " " && event.target instanceof HTMLButtonElement))
+          )
+            event.preventDefault();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -654,7 +664,7 @@ export function OwnCustomStatusEditor({
             </p>
           )}
           <div className="own-profile-actions">
-            {original && !checking && (
+            {(model.busy ? hadClear : original && !checking) && (
               <button
                 type="button"
                 ref={clearAction}

@@ -1208,8 +1208,46 @@ test.each(["Save", "Clear status"])(
       ),
     );
     expect(document.activeElement).toBe(button(action));
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(actionButton, { key, repeat: true })).toBe(
+        false,
+      );
+    }
+    const error = screen.getByRole("alert");
+    click(action);
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toBe(error);
   },
 );
+
+test("expiry while clearing preserves the busy button and its focus", async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture({ customStatuses: true });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "one_hour",
+      status: { emoji: "eyes", text: "Focus", expiresAt: Date.now() + 6000 },
+    });
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    f.connection.writeOwnCustomStatus = vi.fn(
+      () => new Promise<void>(() => {}),
+    );
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    const clear = button("Clear status");
+    clear.focus();
+    click("Clear status");
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.getByText(/Your status expired/)).toBeTruthy();
+    expect(button("Clear status")).toBe(clear);
+    expect(clear.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(clear);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
 
 test("keeps status feedback for the full reading interval after the profile card closes", async () => {
   vi.useFakeTimers();
