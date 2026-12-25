@@ -417,12 +417,12 @@ export function threadHistoryAccount(
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
+      const freshTail =
+        (query.direction === "up" && !query.cursor && !query.fromCreateAt) ||
+        (query.direction === "down" && !page.next);
       if (!filling) {
         filling = true;
         const { channelId, rootId, collapsedThreads } = query;
-        const freshTail =
-          (query.direction === "up" && !query.cursor && !query.fromCreateAt) ||
-          (query.direction === "down" && !page.next);
         void connection
           .completeThreadHistory(
             { teamId, channelId, rootId, collapsedThreads },
@@ -694,6 +694,17 @@ export function threadHistoryAccount(
           if (moved) return project(moved);
         }
         const selected = snapshot;
+        // A concurrent head probe can split the saved interval after our
+        // signed read. A remote gap inside that same page invalidates the
+        // observation. Let the reader recheck it before publishing the gap.
+        const edge = selected.down;
+        if (
+          freshTail &&
+          edge.kind === "remote" &&
+          signedReplyIds.has(edge.cursor.id) &&
+          signed.replies.some((row) => compareReplies(row, edge.cursor) > 0)
+        )
+          throw new PostObservationSuperseded();
         const bodies = new Map(selected.replies.map((row) => [row.id, row]));
         return {
           ...signed,
