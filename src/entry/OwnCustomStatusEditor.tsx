@@ -246,9 +246,19 @@ export function OwnCustomStatusEditor({
   const showWaiting = useDelayedVisibility(
     model.waiting && !has && !model.issue,
   );
-  function retry() {
+  const focusedChoice = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (
+      model.waiting &&
+      focusedChoice.current &&
+      !focusedChoice.current.isConnected &&
+      document.activeElement === document.body
+    )
+      input.current?.focus({ preventScroll: true });
+  }, [model.waiting]);
+  function retry(read: () => void) {
     input.current?.focus({ preventScroll: true });
-    model.retry();
+    read();
   }
   const end =
     draft.when === "keep"
@@ -403,6 +413,7 @@ export function OwnCustomStatusEditor({
           dismissOutsidePalette(event.target);
       }}
       onFocusCapture={(event) => {
+        focusedChoice.current = event.target.closest(".own-status-choice");
         if (document.documentElement.hasAttribute("data-keyboard-navigation"))
           dismissOutsidePalette(event.target);
         if (
@@ -538,7 +549,37 @@ export function OwnCustomStatusEditor({
               </span>
             </small>
           )}
-          <span className="own-status-wait" role="status">
+          {model.issue === "load" && (
+            <p role="alert" className="window-form-error">
+              {c.errors.load}{" "}
+              <button
+                type="button"
+                aria-label={
+                  model.recentFailed ? c.retry + " · " + c.field : undefined
+                }
+                onClick={() => retry(model.retryProfile)}
+              >
+                {c.retry}
+              </button>
+            </p>
+          )}
+          {!has && model.recentFailed && (
+            <p role="status">
+              {c.recentFailed}{" "}
+              <button
+                type="button"
+                aria-label={
+                  model.issue === "load"
+                    ? c.retry + " · " + c.recent
+                    : undefined
+                }
+                onClick={() => retry(model.retryRecent)}
+              >
+                {c.retry}
+              </button>
+            </p>
+          )}
+          <span className="form-progress" role="status">
             {showWaiting ? c.loading : ""}
           </span>
           {has ? (
@@ -607,14 +648,6 @@ export function OwnCustomStatusEditor({
           ) : model.waiting ? null : (
             <>
               {group(c.recent, model.recent)}
-              {model.recentFailed && (
-                <p role="status">
-                  {c.recentFailed}{" "}
-                  <button type="button" onClick={retry}>
-                    {c.retry}
-                  </button>
-                </p>
-              )}
               {group(
                 c.suggested,
                 presets
@@ -643,7 +676,7 @@ export function OwnCustomStatusEditor({
           <p role="status" className="window-form-status">
             {!workspace.online ? c.offline : expired ? c.expired : ""}
           </p>
-          {model.issue && model.issue !== "emoji" && (
+          {model.issue && model.issue !== "emoji" && model.issue !== "load" && (
             <p role="alert" className="window-form-error">
               {c.errors[model.issue]}{" "}
               {model.issue === "changed" &&
@@ -656,11 +689,6 @@ export function OwnCustomStatusEditor({
                       .filter(Boolean)
                       .join(" · ")
                   : c.noStatus)}{" "}
-              {model.issue === "load" && (
-                <button type="button" onClick={retry}>
-                  {c.retry}
-                </button>
-              )}
             </p>
           )}
           <div className="own-profile-actions">

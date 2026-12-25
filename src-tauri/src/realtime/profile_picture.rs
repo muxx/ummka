@@ -10,6 +10,8 @@ pub(crate) struct ProfileChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     last_picture_update: Option<i64>,
     #[serde(flatten)]
     status: Option<ProfileStatusChange>,
@@ -142,7 +144,7 @@ impl ServerEvent {
 }
 
 impl UpdatedUser<'_> {
-    pub(crate) fn active(&self) -> Result<Option<bool>, EventConnectionError> {
+    fn active(&self) -> Result<Option<bool>, EventConnectionError> {
         let Some(value) = self.fields.get("delete_at") else {
             return Ok(None);
         };
@@ -156,6 +158,7 @@ impl UpdatedUser<'_> {
     pub(crate) fn change(&self) -> Result<ProfileChange, EventConnectionError> {
         Ok(ProfileChange {
             user_id: self.id.to_owned(),
+            active: self.active()?,
             username: self
                 .fields
                 .get("username")
@@ -237,15 +240,21 @@ mod tests {
     #[test]
     fn profile_changes_include_identity_picture_and_explicit_status_without_private_fields() {
         for status in [r#"{"emoji":"eye","text":"On duty"}"#, ""] {
-            let event = event(
-                json!({"id": PEER, "username":"vera","last_picture_update":12,"position":"private","update_at": 18, "props": {"customStatus": status, "private": "ignored"}}),
-                json!({"user_id": ""}),
-            );
-            let update = event.updated_user(ACCOUNT).unwrap().unwrap();
-            assert_eq!(
-                serde_json::to_value(update.change().unwrap()).unwrap(),
-                json!({"userId": PEER, "username":"vera","lastPictureUpdate":12,"updateAt": 18, "customStatus": status}),
-            );
+            for (deleted, active) in [(Some(0), Some(true)), (Some(42), Some(false)), (None, None)]
+            {
+                let mut user = json!({"id": PEER, "username":"vera","last_picture_update":12,"position":"private","update_at": 18, "props": {"customStatus": status, "private": "ignored"}});
+                let mut expected = json!({"userId": PEER, "username":"vera","lastPictureUpdate":12,"updateAt": 18, "customStatus": status});
+                if let Some(value) = deleted {
+                    user["delete_at"] = json!(value);
+                    expected["active"] = json!(active);
+                }
+                let event = event(user, json!({"user_id": ""}));
+                let update = event.updated_user(ACCOUNT).unwrap().unwrap();
+                assert_eq!(
+                    serde_json::to_value(update.change().unwrap()).unwrap(),
+                    expected
+                );
+            }
         }
         let unrelated = event(
             json!({"id": PEER, "update_at": 18, "props": {}}),

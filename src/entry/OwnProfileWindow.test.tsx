@@ -1388,7 +1388,7 @@ test("the mounted status region announces only a slow read", async () => {
     f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
     click("Account");
     click("Set a custom status");
-    const region = document.querySelector(".own-status-wait");
+    const region = document.querySelector(".own-status-fields .form-progress");
     await act(async () => vi.advanceTimersByTimeAsync(999));
     expect(region?.textContent).toBe("");
     await act(async () => vi.advanceTimersByTimeAsync(1));
@@ -1398,6 +1398,50 @@ test("the mounted status region announces only a slow read", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("retrying history after two failures leaves the failed profile untouched", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Retry · Recent/ }),
+  );
+  await act(async () => {});
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledOnce();
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+  expect(button("Retry").closest(".own-status-fields")).toBeTruthy();
+  click("Retry");
+  await act(async () => {});
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(2);
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(textBox("Status"));
+});
+
+test("reconnection restores typing when the focused offline suggestion goes away", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn(() => new Promise<never>(() => {}));
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () => new Promise<never>(() => {}),
+  );
+  f.show({ online: false });
+  click("Account");
+  click("Set a custom status");
+  const option = screen.getByRole("button", { name: /In a meeting/ });
+  option.focus();
+  expect(document.activeElement).toBe(option);
+  f.show({ online: true });
+  expect(document.activeElement).toBe(textBox("Status"));
+  fireEvent.change(textBox("Status"), { target: { value: "Typing" } });
+  expect(textBox("Status").value).toBe("Typing");
 });
 
 test("a failed recent list leaves suggestions usable and retries only that read", async () => {
