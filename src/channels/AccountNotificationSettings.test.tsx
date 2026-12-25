@@ -318,6 +318,35 @@ test("returning to the account waits for the selected change; another account op
   expect(first.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
 });
 
+test("the first level and thread choices keep the default hints until the server responds", async () => {
+  const updateOwnNotification = vi.fn(() => new Promise<never>(() => {}));
+  render(
+    <AccountNotificationSettings
+      connection={{
+        readOwnNotificationSettings: async () => ({}),
+        updateOwnNotification,
+      }}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const hint = await screen.findByText(
+    "No level is saved. Select a value to apply it.",
+  );
+  const thread = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Followed thread replies",
+  });
+  const replyHint = screen.getByText(/Not set/);
+  fireEvent.click(screen.getByRole("button", { name: /Notify me about/ }));
+  fireEvent.click(screen.getByRole("option", { name: "All new messages" }));
+  expect(hint.isConnected).toBe(true);
+  fireEvent.click(thread);
+  expect(thread.checked).toBe(true);
+  expect(screen.getByText(/Not set/)).toBe(replyHint);
+});
+
 test("missing notification fields have the official defaults and remain editable", async () => {
   const updateOwnNotification = vi.fn(async () => ({ desktop: "mention" }));
   render(
@@ -1184,8 +1213,8 @@ test("returning to notifications restores the same pending choice and deadline",
   }
 });
 
-test.each(["online", "offline"])(
-  "an offline return restores the sound refusal received while %s",
+test.each(["online", "offline", "closed"])(
+  "returning to notifications restores the sound refusal received while %s",
   async (when) => {
     let refuse!: () => void;
     const connection = {
@@ -1217,7 +1246,8 @@ test.each(["online", "offline"])(
       fireEvent.click(sound);
       fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
       first.unmount();
-      const second = render(panel(false));
+      if (when === "closed") await act(async () => refuse());
+      const second = render(panel(when === "closed"));
       act(() => vi.advanceTimersByTime(1100));
       if (when === "online") {
         second.rerender(panel(true));
@@ -1225,7 +1255,8 @@ test.each(["online", "offline"])(
         expect(pending.getAttribute("aria-busy")).toBe("true");
         expect(pending.closest("[data-slow=true]")).toBeTruthy();
       }
-      await act(async () => refuse());
+      if (when !== "closed") await act(async () => refuse());
+      else await act(async () => {});
       if (when === "offline") {
         expect(
           screen
@@ -1249,6 +1280,37 @@ test.each(["online", "offline"])(
     }
   },
 );
+
+test("a refusal delivered after leaving notifications is shown only on the next visit", async () => {
+  const connection = {
+    readOwnNotificationSettings: async () => ({
+      desktopNotificationSound: "Bing",
+    }),
+    updateOwnNotification: async () => {
+      throw new ResponseError(new Response(null, { status: 400 }));
+    },
+  };
+  const panel = (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />
+  );
+  const first = render(panel);
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  first.unmount();
+  await act(async () => {});
+  const second = render(panel);
+  await screen.findByRole("button", { name: "Retry: Sound" });
+  second.unmount();
+  render(panel);
+  await screen.findByRole("button", { name: "Sound Bing" });
+  expect(screen.queryByRole("button", { name: "Retry: Sound" })).toBeNull();
+});
 
 test("an issued change updates the offline cache even after its panel closes", async () => {
   const values = { desktopNotificationSound: "Bing" };

@@ -166,7 +166,10 @@ export function useAccountNotificationForm(
     const task = writes.get(connection);
     // Always listen for the result, even if this panel opens offline. Show
     // the cached value until reconnecting to a still-pending selection.
-    if (current && task) {
+    if (current?.result) {
+      serial.current = Math.max(serial.current, current.entry.id);
+      setChanges([{ ...current.entry, status: current.result }]);
+    } else if (current && task) {
       const active = observer.current;
       const { entry, started } = current;
       serial.current = Math.max(serial.current, entry.id);
@@ -223,6 +226,21 @@ export function useAccountNotificationForm(
     snapshot?.connection === connection
       ? snapshot.profile
       : confirmed.get(connection);
+  // Consume a settled outcome only once a panel has rendered it. The user
+  // may leave and return entirely between dispatch and the next read.
+  useEffect(() => {
+    const current = issued.get(connection);
+    if (
+      profile &&
+      current?.result &&
+      changes.some(
+        (item) =>
+          item.change === current.entry.change &&
+          item.status === current.result,
+      )
+    )
+      issued.delete(connection);
+  }, [connection, profile, changes]);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -328,7 +346,9 @@ export function useAccountNotificationForm(
     writes.set(connection, task);
     void task.finally(() => {
       window.clearTimeout(timer);
-      if (issued.get(connection)?.entry === entry) issued.delete(connection);
+      const current = issued.get(connection);
+      if (current?.entry === entry && !current.result)
+        issued.delete(connection);
       if (writes.get(connection) === task) writes.delete(connection);
     });
   }

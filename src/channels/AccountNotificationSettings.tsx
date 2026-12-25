@@ -86,7 +86,7 @@ export function AccountNotificationSettings({
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
-    const suggested = !profile?.[kind] && !pending(kind);
+    const suggested = !profile?.[kind];
     const options: { value: string; label: string; disabledReason?: string }[] =
       Object.entries(labels.levels).map(([value, label]) => ({
         value,
@@ -108,7 +108,7 @@ export function AccountNotificationSettings({
           busy={Boolean(pending(kind))}
           slow={pending(kind)?.slow}
           options={options}
-          commitUnchanged={suggested}
+          commitUnchanged={suggested && !pending(kind)}
           describedBy={suggested ? `notification-default-${kind}` : undefined}
           disabled={disabled}
           onChange={(value) => {
@@ -131,7 +131,7 @@ export function AccountNotificationSettings({
     title: string,
   ) {
     if (values?.[kind] === undefined) return null;
-    const suggested = kind !== "channel" && !profile?.[kind] && !pending(kind);
+    const suggested = kind !== "channel" && !profile?.[kind];
     return (
       <label
         className="settings-check"
@@ -145,7 +145,8 @@ export function AccountNotificationSettings({
           aria-busy={Boolean(pending(kind)) || undefined}
           disabled={disabled}
           checked={
-            !suggested && values[kind] === (kind === "channel" ? "true" : "all")
+            (!suggested || Boolean(pending(kind))) &&
+            values[kind] === (kind === "channel" ? "true" : "all")
           }
           aria-describedby={
             kind !== "channel" ? `notification-help-${kind}` : undefined
