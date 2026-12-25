@@ -578,6 +578,41 @@ test("a second Out of Office refusal announces the result without hiding the fir
   expect(document.activeElement).toBe(retry);
 });
 
+test.each([403, 503])(
+  "an observed Away status replaces the previous %s warning through a new write",
+  async (code) => {
+    const fixture = presenceFixture("ooo");
+    const { choices } = await openPresence("Out of office");
+    fireEvent.click(choices.getByRole("button", { name: "Online" }));
+    const action = screen.getByRole("button", { name: "Change to “Online”" });
+    fireEvent.click(action);
+    await waitFor(() => expect(fixture.writes).toHaveLength(1));
+    await act(async () => fixture.writes[0].reply(code));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await act(async () => fixture.readStatus("away"));
+    const observed = await screen.findByText(
+      "Current status is “Away”. Automatic replies are off.",
+    );
+    fireEvent.click(action);
+    await waitFor(() => expect(fixture.writes).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("Current status is “Away”. Automatic replies are off."),
+    ).toBe(observed);
+    expect(screen.getByRole("button", { name: "Change to “Online”" })).toBe(
+      action,
+    );
+    expect(action.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(action);
+    await act(async () => fixture.writes[1].reply(code === 403 ? 403 : 200));
+    if (code === 403)
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Couldn’t change your status",
+      );
+    else expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
 test("a confirmed refusal lets the owner explicitly retry, while a new observed status does not claim a source", async () => {
   const fixture = presenceFixture("ooo");
   const { choices } = await openPresence("Out of office");

@@ -82,6 +82,7 @@ const choices = ["online", "away", "dnd", "invisible"] as const;
 type Confirmation = {
   choice: OwnPresenceChoice;
   state: "confirm" | "denied" | "unknown" | "previous";
+  observed?: PresenceRow;
 };
 
 export function OwnPresenceMenu({
@@ -115,7 +116,10 @@ export function OwnPresenceMenu({
   const [page, setPage] = useState<"list" | "duration">("list");
   const [plan, setPlan] = useState<Confirmation>();
   const [minutes, setMinutes] = useState(60);
-  const [inFlight, setInFlight] = useState<"write" | "read">();
+  const [inFlight, setInFlight] = useState<{
+    operation: "write" | "read";
+    observed?: PresenceRow;
+  }>();
   const [failures, setFailures] = useState(0);
   const pending = useRef<AbortController>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -144,7 +148,11 @@ export function OwnPresenceMenu({
   );
   const locked = step === "confirm" && busy;
   const latest = current ? observer.get(ownerId) : undefined;
-  const other = plan && !busy && latest?.status !== "ooo" ? latest : undefined;
+  const other = inFlight
+    ? inFlight.observed
+    : plan && latest?.status !== "ooo"
+      ? latest
+      : undefined;
   const changed = Boolean(other);
   const alreadyApplied = Boolean(
     plan && other && confirmsChoice(other, plan.choice),
@@ -200,8 +208,15 @@ export function OwnPresenceMenu({
     pending.current.abort();
     pending.current = null;
     setInFlight(undefined);
-    if (inFlight === "write")
-      setPlan((previous) => previous && { ...previous, state: "unknown" });
+    if (inFlight?.operation === "write")
+      setPlan(
+        (previous) =>
+          previous && {
+            ...previous,
+            state: "unknown",
+            observed: inFlight.observed,
+          },
+      );
   }, [live, available, step, inFlight]);
 
   const confirmObserved = useEffectEvent(() => {
@@ -255,7 +270,7 @@ export function OwnPresenceMenu({
   function begin(operation: "write" | "read") {
     const controller = new AbortController();
     pending.current = controller;
-    setInFlight(operation);
+    setInFlight({ operation, observed: other });
     return controller;
   }
   function end(controller: AbortController) {
@@ -270,7 +285,7 @@ export function OwnPresenceMenu({
     close();
   }
   function confirmationState(state: Confirmation["state"]) {
-    setPlan((previous) => previous && { ...previous, state });
+    setPlan((previous) => previous && { ...previous, state, observed: other });
   }
   async function send(choice: OwnPresenceChoice) {
     if (!available || !canConnect()) return;
@@ -299,7 +314,7 @@ export function OwnPresenceMenu({
       const checked = await observer.refreshOwn(controller.signal);
       if (controller.signal.aborted) return;
       if (confirmsChoice(checked, choice)) complete(checked, true);
-      else if (checked.status === "ooo") confirmationState("previous");
+      else confirmationState("previous");
     } catch (error) {
       if (!controller.signal.aborted) {
         const issue = directoryProblem(error);
@@ -454,27 +469,32 @@ export function OwnPresenceMenu({
     </WindowDialog>
   );
 
-  function renderConfirmation({ choice, state }: Confirmation) {
+  function renderConfirmation({
+    choice,
+    state,
+    observed: before,
+  }: Confirmation) {
     const status =
       labels[choice.status === "offline" ? "invisible" : choice.status];
     const time = choice.dndEndTime
       ? clock.format(choice.dndEndTime * 1000)
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
-    const checking = !other && state === "unknown";
+    const superseded = other && other !== before;
+    const checking = !superseded && state === "unknown";
     const observed = currentBadge(other);
     const progress =
-      inFlight === "write"
+      inFlight?.operation === "write"
         ? text.pending
-        : inFlight === "read"
+        : inFlight?.operation === "read"
           ? confirmation.checking
           : "";
     const message = !live
       ? confirmation.offline
-      : other
+      : superseded || state === "confirm"
         ? undefined
-        : state === "confirm"
-          ? undefined
+        : other && state === "denied"
+          ? text.failed
           : confirmation[state];
     return (
       <form
