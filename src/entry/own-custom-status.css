@@ -1,6 +1,20 @@
 .own-status-fields {
   align-content: start;
 }
+.own-status-editor .own-profile-heading {
+  display: flex;
+  align-items: center;
+}
+.own-status-connectivity {
+  margin-inline-start: 6px;
+  white-space: nowrap;
+}
+.own-status-connectivity::after {
+  content: attr(data-reserve);
+  display: block;
+  height: 0;
+  visibility: hidden;
+}
 .own-status-input {
   margin-top: -9px;
   min-height: var(--form-control-min, 37px);
@@ -271,4 +285,13 @@
 }
 .own-status-fields[data-reserve-choices] {
   flex: 1;
+}
+
+.own-status-editor [data-writing] .own-status-input,
+.own-status-editor [data-writing] .own-status-date input,
+.own-status-editor [data-writing] .window-select__trigger {
+  background: var(--surface);
+  color: var(--text);
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
 }

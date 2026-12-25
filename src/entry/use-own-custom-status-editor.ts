@@ -172,7 +172,7 @@ export function useOwnCustomStatusEditor(
     const active = submission.active;
     working.current = true;
     setPhase(verify ? "checking" : value === null ? "clearing" : "saving");
-    setIssue(undefined);
+    // Keep the last server response visible until this attempt has a result.
     const report = (issue: StatusEditorIssue) => {
       if (signal.aborted) reportDetached(issue);
       else setIssue(issue);

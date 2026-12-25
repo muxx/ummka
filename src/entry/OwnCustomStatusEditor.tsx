@@ -1,4 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isMobile } from "../build-platform.ts";
 import { ComposerEmojiPicker } from "../channels/ComposerEmojiPicker.tsx";
 import {
@@ -12,6 +19,7 @@ import {
 } from "../channels/display-preferences.ts";
 import { useDelayedVisibility } from "../channels/use-delayed-visibility.ts";
 import { useMinuteClock } from "../channels/use-minute-clock.ts";
+import { firesTouchEvents } from "../controls/button-activation.ts";
 import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { CustomUserStatus } from "../mattermost/custom-user-status.ts";
@@ -97,7 +105,11 @@ export function OwnCustomStatusEditor({
   );
   const observed = model.current === undefined ? cached : model.current?.status;
   const [edits, setEdits] = useState<Partial<Draft>>();
+  // Keep the submitted deadline until the write or its verification settles.
+  const sent = model.attempt?.value?.expiresAt;
+  const submittedDeadline = sent ? Date.parse(sent) : undefined;
   const deadlines = [
+    submittedDeadline,
     edits?.keptUntil,
     edits?.exactAt,
     observed?.expiresAt,
@@ -176,8 +188,8 @@ export function OwnCustomStatusEditor({
   const paletteHost = useRef<HTMLDivElement>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (model.issue === "emoji") emojiButton.current?.focus();
-  }, [model.issue]);
+    if (!model.busy && model.issue === "emoji") emojiButton.current?.focus();
+  }, [model.busy, model.issue]);
   function dismissOutsidePalette(target: EventTarget | null) {
     if (
       picker &&
@@ -188,13 +200,55 @@ export function OwnCustomStatusEditor({
       setPicker(undefined);
   }
   const primary = useRef<HTMLButtonElement>(null);
+  const [submitLayout, setSubmitLayout] = useState({
+    clear: false,
+    reserveClear: false,
+    choices: false,
+    choicesPending: false,
+    saveDisabled: false,
+    invalidDate: false,
+    expired: false,
+  });
   const clearAction = useRef<HTMLButtonElement>(null);
+  // A refusal may enable the action between pressing and releasing it.
+  const blockedMouse = useRef<Element | null>(null);
+  const blockedTouch = useRef<Element | null>(null);
+  const touchEnded = useRef(false);
+  function unavailable(target: EventTarget) {
+    return target instanceof Element
+      ? target.closest("button[aria-disabled=true]")
+      : null;
+  }
+  function guardPress(event: MouseEvent | PointerEvent) {
+    const touch =
+      "pointerType" in event
+        ? event.pointerType === "touch"
+        : firesTouchEvents(event.nativeEvent);
+    // A real mouse press starts a new gesture. Compatibility events
+    // generated for a touch have no intervening mouse pointerdown.
+    if (event.type === "pointerdown" && !touch && touchEnded.current)
+      blockedTouch.current = null;
+    const blocked = touch ? blockedTouch : blockedMouse;
+    // Compatibility mouse events arrive after touchend, possibly after the refusal.
+    if (!touch || event.type === "pointerdown")
+      blocked.current = unavailable(event.target);
+    if (blocked.current) event.preventDefault();
+  }
   const submittedFocus = useRef<{
     button: HTMLButtonElement;
     clear: boolean;
   } | null>(null);
   const suggestionFocus = useRef<"save" | "text" | null>(null);
   function rememberAction(button: HTMLButtonElement | null, clear: boolean) {
+    setSubmitLayout({
+      clear: Boolean(clearAction.current),
+      reserveClear,
+      choices: reserveChoices,
+      choicesPending: model.choicesPending,
+      saveDisabled: Boolean(primary.current?.disabled),
+      invalidDate,
+      expired,
+    });
     submittedFocus.current =
       button && document.activeElement === button ? { button, clear } : null;
   }
@@ -240,6 +294,11 @@ export function OwnCustomStatusEditor({
       field?.setSelectionRange(field.value.length, field.value.length);
     }
   });
+  const reserveClear = model.busy
+    ? submitLayout.reserveClear
+    : !original && (model.waiting || model.current === undefined);
+  const checking =
+    Boolean(model.attempt) && (model.phase === "checking" || !model.busy);
   const locked = model.busy || Boolean(model.attempt);
   const canType = !locked && model.issue !== "disabled";
   const editable =
@@ -254,9 +313,14 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
-  const reserveClear =
-    !original && (model.waiting || model.current === undefined);
-  const reserveChoices = model.waiting ? openedEmpty : !has;
+  const reserveChoices = model.busy
+    ? submitLayout.choices
+    : model.waiting
+      ? openedEmpty
+      : !has;
+  const choicesPending = model.busy
+    ? submitLayout.choicesPending
+    : model.choicesPending;
   const showWaiting = useDelayedVisibility(
     model.reading && !has && model.issue !== "disabled",
   );
@@ -280,11 +344,12 @@ export function OwnCustomStatusEditor({
     read();
   }
   const end =
-    draft.when === "keep"
+    submittedDeadline ??
+    (draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
       : draft.when === "date_and_time"
         ? draft.exactAt
-        : customStatusExpiry(draft.when, now, timeZone, language, "");
+        : customStatusExpiry(draft.when, now, timeZone, language, ""));
   const dirty =
     has &&
     (original?.emoji !== emoji ||
@@ -293,6 +358,11 @@ export function OwnCustomStatusEditor({
         (draft.when !== "" || original?.expiresAt !== null)));
   const invalidDate =
     draft.when === "date_and_time" && (end === undefined || end <= now);
+  const expiredDuringSubmit =
+    (submittedDeadline !== undefined && submittedDeadline <= now) ||
+    (model.busy &&
+      ((expired && !submitLayout.expired) ||
+        (invalidDate && !submitLayout.invalidDate)));
   const valid =
     editable &&
     workspace.online &&
@@ -319,6 +389,7 @@ export function OwnCustomStatusEditor({
       )
     : c.brief[""];
   function save() {
+    if (model.busy) return;
     rememberAction(primary.current, model.attempt?.value === null);
     if (model.attempt) {
       void model.submit(model.attempt.value, true);
@@ -436,11 +507,6 @@ export function OwnCustomStatusEditor({
         );
         if (document.documentElement.hasAttribute("data-keyboard-navigation"))
           dismissOutsidePalette(event.target);
-        if (
-          submittedFocus.current &&
-          document.activeElement !== submittedFocus.current.button
-        )
-          submittedFocus.current = null;
       }}
       onCancel={(event) => {
         event.preventDefault();
@@ -449,6 +515,15 @@ export function OwnCustomStatusEditor({
     >
       <OwnProfileHeading
         title={c.title}
+        detail={
+          <small
+            className="own-status-connectivity"
+            role="status"
+            data-reserve={c.offlinePending}
+          >
+            {model.busy && !workspace.online ? c.offlinePending : ""}
+          </small>
+        }
         id={id}
         back={back}
         dismiss={close}
@@ -457,6 +532,48 @@ export function OwnCustomStatusEditor({
       />
       <form
         className="modal-form"
+        data-writing={model.busy || undefined}
+        onPointerDown={guardPress}
+        onTouchStart={(event) => {
+          touchEnded.current = false;
+          if (event.touches.length === 1)
+            blockedTouch.current = unavailable(event.target);
+        }}
+        onTouchCancel={() => {
+          blockedTouch.current = null;
+        }}
+        onTouchEnd={(event) => {
+          touchEnded.current = !event.touches?.length;
+          if (blockedTouch.current && event.cancelable) {
+            event.preventDefault();
+            // Canceling the last touch suppresses its compatibility click.
+            // A mouse-only press may arrive next with no pointer metadata.
+            if (touchEnded.current && event.nativeEvent.defaultPrevented)
+              blockedTouch.current = null;
+          }
+        }}
+        onMouseDown={guardPress}
+        onClickCapture={(event) => {
+          if (!event.detail || !(event.target instanceof Node)) return;
+          const source = firesTouchEvents(event.nativeEvent);
+          const touch = source ?? blockedTouch.current?.contains(event.target);
+          const blocked = touch ? blockedTouch : blockedMouse;
+          if (blocked.current?.contains(event.target)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          blocked.current = null;
+        }}
+        onKeyDown={(event) => {
+          if (
+            (event.repeat ||
+              (event.target instanceof HTMLButtonElement &&
+                event.target.getAttribute("aria-disabled") === "true")) &&
+            (event.key === "Enter" ||
+              (event.key === " " && event.target instanceof HTMLButtonElement))
+          )
+            event.preventDefault();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -511,10 +628,6 @@ export function OwnCustomStatusEditor({
                   (!model.issue || model.retryingProfile)) ||
                 undefined
               }
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && event.repeat)
-                  event.preventDefault();
-              }}
               placeholder={c.placeholder}
               autoComplete="off"
               onChange={(event) => {
@@ -626,11 +739,13 @@ export function OwnCustomStatusEditor({
                   today={customStatusDateInput(now, timeZone).slice(0, 10)}
                   exact={draft.exact}
                   disabled={!editable}
-                  invalid={invalidDate}
+                  invalid={invalidDate && !expiredDuringSubmit}
                   onChange={(value) => set(chosenDate(value))}
                 />
               )}
-              {endLabel && !invalidDate ? (
+              {expiredDuringSubmit ? (
+                <small role="status">{c.expiredPending}</small>
+              ) : endLabel && !invalidDate ? (
                 <small>
                   {c.until}{" "}
                   {endLabel.charAt(0).toLocaleLowerCase(language) +
@@ -640,7 +755,7 @@ export function OwnCustomStatusEditor({
                 draft.when === "" && <small>{c.noDeadline}</small>
               )}
             </>
-          ) : model.choicesPending ? null : (
+          ) : choicesPending ? null : (
             <>
               {group(c.recent, model.recent)}
               {group(
@@ -659,18 +774,21 @@ export function OwnCustomStatusEditor({
           )}
         </div>
         <footer className="own-profile-footer">
-          <p role="status" className="window-form-status">
-            {!workspace.online
-              ? c.offline
-              : model.busy
-                ? model.phase === "checking"
-                  ? c.checking
-                  : model.phase === "clearing"
-                    ? c.clearing
-                    : c.saving
-                : expired
-                  ? c.expired
+          <span role="status" className="form-progress">
+            {model.phase === "checking"
+              ? c.checking
+              : model.phase === "clearing"
+                ? c.clearing
+                : model.phase === "saving"
+                  ? c.saving
                   : ""}
+          </span>
+          <p role="status" className="window-form-status">
+            {!workspace.online && !model.busy
+              ? c.offline
+              : expired && !expiredDuringSubmit
+                ? c.expired
+                : ""}
           </p>
           {model.issue && model.issue !== "emoji" && model.issue !== "load" && (
             <p role="alert" className="window-form-error">
@@ -688,14 +806,22 @@ export function OwnCustomStatusEditor({
             </p>
           )}
           <div className="own-profile-actions">
-            {(original || reserveClear) && !model.attempt && (
+            {(model.busy
+              ? submitLayout.clear
+              : (original || reserveClear) && !checking) && (
               <button
                 type="button"
                 ref={clearAction}
                 className="form-action own-status-clear"
                 style={reserveClear ? { visibility: "hidden" } : undefined}
-                disabled={reserveClear || !editable || !workspace.online}
+                aria-busy={model.phase === "clearing" || undefined}
+                aria-disabled={model.busy || undefined}
+                disabled={
+                  !model.busy &&
+                  (reserveClear || !editable || !workspace.online)
+                }
                 onClick={() => {
+                  if (model.busy) return;
                   setPicker(undefined);
                   rememberAction(clearAction.current, true);
                   setEdits(draft);
@@ -712,13 +838,20 @@ export function OwnCustomStatusEditor({
               <button
                 type="submit"
                 ref={primary}
+                tabIndex={
+                  model.busy && submitLayout.saveDisabled ? -1 : undefined
+                }
                 className="form-action"
                 data-tone="primary"
+                aria-busy={
+                  (model.busy && model.phase !== "clearing") || undefined
+                }
+                aria-disabled={model.busy || undefined}
                 disabled={
-                  model.attempt ? model.busy || !workspace.online : !valid
+                  !model.busy && (checking ? !workspace.online : !valid)
                 }
               >
-                {model.attempt && !model.busy ? c.check : c.save}
+                {checking ? c.check : c.save}
               </button>
             </div>
           </div>
