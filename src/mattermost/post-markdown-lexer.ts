@@ -11,6 +11,15 @@ import {
 import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inline-rules.ts";
+import {
+  afterDomainSeparator,
+  bareDomain,
+  space as domainSpace,
+  encodedBoundary,
+  endsInPath,
+  fullWidthPunctuation,
+  nextDomain,
+} from "./bare-domain.ts";
 
 // The pinned lexer expands tabs before applying space-delimited definition
 // grammar. Keep tabs intact for list indentation and consume the original span.
@@ -198,8 +207,6 @@ const bareUrlStart =
   /(?:www\d{0,3}\.(?![\w.+-]+@)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
 const bareWebStart = new RegExp("^" + bareUrlStart.source, "u");
 const schemeStart = /[a-zA-Z][a-zA-Z\d+.-]*:(?=[/\p{L}\d%+])/u;
-const fullWidthPunctuation =
-  /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
 // Only allow a complete number before prose. Never split off parameters.
 const phone = new RegExp(
   String.raw`[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’]|${fullWidthPunctuation.source}|[.,!?:;)"'\]_*~]+(?=\s|$))`,
@@ -208,15 +215,17 @@ const phone = new RegExp(
 
 // Fullwidth punctuation ends prose links, except inside balanced groups
 // or when a Unicode dot separates host labels. Leave final trimming to Marked.
-function webCandidate(source: string) {
+function webCandidate(source: string, hostLength?: number) {
   const scheme = /^https?:\/\//iu.exec(source);
-  if (!scheme && !bareWebStart.test(source)) return source;
+  if (!hostLength && !scheme && !bareWebStart.test(source)) return source;
   let authority = true;
   let query = false;
   const groups = { "(": 0, "[": 0, "{": 0 };
-  for (let i = scheme?.[0].length ?? 0; i < source.length; i++) {
+  for (let i = hostLength ?? scheme?.[0].length ?? 0; i < source.length; i++) {
     const char = source[i];
-    if (/[\s<]/u.test(char)) break;
+    if (/[\s<]/u.test(char)) return source.slice(0, i);
+    if (hostLength && char === "&" && encodedBoundary.test(source.slice(i)))
+      return source.slice(0, i);
     if (/[/?#]/u.test(char)) authority = false;
     if (char === "?" || char === "#") query = true;
     if (char === "(" || char === "[" || char === "{") groups[char]++;
@@ -228,13 +237,18 @@ function webCandidate(source: string) {
         return source.slice(0, i);
     }
     if (
-      query ||
       groups["("] ||
       groups["["] ||
       groups["{"] ||
       !fullWidthPunctuation.test(char)
     )
       continue;
+    if (query) {
+      // Keep punctuation in a search term unless another address follows.
+      if (!hostLength || char !== "。") continue;
+      const next = source.slice(i + 1);
+      if (!/^https?:\/\//iu.test(next) && !bareDomain(next)) continue;
+    }
     if (authority && /[。．]/u.test(char)) continue;
     return source.slice(0, i);
   }
@@ -331,6 +345,7 @@ class FormulaHooks extends Hooks {
 
 // Mattermost's inline TeX opens outside a word and ends before a non-word.
 // Stop text at a potential opener, so escapes, links and code keep precedence.
+const inlineFormula = /^\$[^$\n]+\$(?!\w)/u;
 const formulaRules = {
   ...postInlineRules,
   text: new RegExp(
@@ -345,22 +360,117 @@ const formulaRules = {
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
+  private readonly domains: boolean;
   private readonly startsChannelMention?: (source: string) => boolean;
 
   constructor(
     projection: PostMarkdownProjection,
     startsChannelMention?: (source: string) => boolean,
+    domains = false,
   ) {
     super();
     this.projection = projection;
+    this.domains = domains;
     this.startsChannelMention = startsChannelMention;
   }
 
   override url(source: string): Tokens.Link | undefined {
+    // At a sentence break the legacy host/path rule would scan all the
+    // following CJK sentences as one possible host. A label can't start here.
+    if (this.domains && /^[。．｡]/u.test(source)) return;
     // A userinfo separator belongs to the whole authority, even after a
     // punctuation mark. The text rule keeps rejected schemes intact.
     if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
+    // The older host/path rule also allows ideographic dots. Don't turn
+    // the preceding sentence into a subdomain or accept an empty label.
+    const prefix = this.domains ? bareWebStart.exec(source)?.[0] : undefined;
+    if (
+      prefix?.endsWith("/") &&
+      (/(?:^|[.。．｡])(?:[.。．｡]|-)|-[.。．｡]/u.test(prefix) ||
+        (/[。．｡]/u.test(prefix) && nextDomain(prefix) < prefix.length))
+    )
+      return;
     return super.url(webCandidate(source));
+  }
+
+  domainLink(
+    source: string,
+    previous: Token | undefined,
+    inPath: boolean,
+  ): Tokens.Link | Tokens.Text | undefined {
+    if (
+      this.lexer.state.inLink ||
+      this.lexer.state.inRawBlock ||
+      (previous && !afterDomainSeparator.test(previous.raw))
+    )
+      return;
+    const host = bareDomain(source);
+    if (!host) return;
+    if (inPath) return { type: "text", raw: host, text: host };
+    // Let Marked trim a path with the same rules as an explicit HTTPS URL.
+    const candidate = /^[/?#]/u.test(source.slice(host.length))
+      ? this.domainCandidate(source, webCandidate(source, host.length))
+      : host;
+    // Marked strips terminal punctuation, including part of a character
+    // reference. Mask references without changing any source offsets.
+    const masked = candidate.replace(
+      /&(?:#(?:[xX][0-9a-fA-F]+|\d+)|[a-zA-Z]\w*);/gu,
+      (entity) =>
+        decodeHTMLStrict(entity) === entity
+          ? entity
+          : "x".repeat(entity.length),
+    );
+    const link = super.url("https://" + masked);
+    if (!link) return;
+    const raw = candidate.slice(0, link.raw.length - "https://".length);
+    const text = decodeHTMLStrict(raw);
+    return {
+      ...link,
+      raw,
+      href: "https://" + raw,
+      text,
+      tokens: [{ type: "text", raw, text }],
+    };
+  }
+
+  private domainCandidate(source: string, candidate: string) {
+    // Keep literal URL characters unless they start an inline Markdown token.
+    for (const stop of candidate.matchAll(/[$\\]|!?\[|\x60+|\*+|_+|~~+/gu)) {
+      const rest = source.slice(stop.index);
+      const previous = source[stop.index - 1];
+      switch (rest[0]) {
+        case "!":
+        case "[": {
+          if (this.rules.inline.link.test(rest)) break;
+          const ref = this.reflink(rest, this.lexer.tokens.links);
+          if (!ref || ref.type === "text") continue;
+          break;
+        }
+        case "$":
+          if (
+            this.rules.inline !== formulaRules ||
+            /\w/u.test(previous) ||
+            !inlineFormula.test(rest)
+          )
+            continue;
+          break;
+        case "`":
+          if (!this.rules.inline.code.test(rest)) continue;
+          break;
+        case "*":
+        case "_":
+          if (!this.emStrong(rest, source, previous)) continue;
+          break;
+        case "~":
+          if (!this.del(rest, source, previous)) continue;
+          break;
+        case "\\":
+          if (!this.rules.inline.escape.test(rest)) continue;
+          break;
+      }
+      return source.slice(0, stop.index);
+    }
+    return candidate;
   }
 
   override inlineText(source: string) {
@@ -370,10 +480,12 @@ class PostTokenizer extends Tokenizer {
     // so a domain within it cannot turn into a separate link.
     const raw = schemeText.exec(source)?.[0];
     if (raw) return { type: "text" as const, raw, text: raw };
+    if (this.domains && this.lexer instanceof PostLexer)
+      source = this.lexer.beforeDomain(source);
     const token = super.inlineText(source);
     if (!token) return;
     for (const boundary of token.raw.matchAll(
-      /[\s*_~(\[{"'«“‘「『【：（［｛、，,]/gu,
+      /[\s*_~([{"'«“‘「『【：（［｛、，,]/gu,
     )) {
       const start = boundary.index + 1;
       if (start === token.raw.length) break;
@@ -815,7 +927,7 @@ class CardHeadingTokenizer extends PostTokenizer {
       type: "link",
       raw,
       text,
-      href: /^[a-z][a-z0-9+.-]*:/iu.test(raw) ? raw : `http://${raw}`,
+      href: /^[a-z][a-z0-9+.-]*:/iu.test(raw) ? raw : `https://${raw}`,
       autolink: true,
       tokens: [{ type: "text", raw, text }],
     };
@@ -1362,9 +1474,12 @@ function addressLength(source: string) {
 class PostLexer extends Lexer {
   private remaining = "";
   private addressEnd = Infinity;
+  private domainRemaining = Infinity;
+  private path = false;
 
   override inlineTokens(src: string, tokens?: Token[]): Token[] {
-    const { remaining, addressEnd } = this;
+    const { remaining, addressEnd, domainRemaining, path } = this;
+    this.domainRemaining = Infinity;
     if (remaining.length > addressEnd) {
       const start = remaining.indexOf(src);
       this.addressEnd =
@@ -1377,7 +1492,31 @@ class PostLexer extends Lexer {
     } finally {
       this.remaining = remaining;
       this.addressEnd = addressEnd;
+      this.domainRemaining = domainRemaining;
+      this.path = path;
     }
+  }
+
+  // Marked may split a path across escapes or recurse into formatting.
+  // Nested runs inherit the prefix up to the next whitespace or link.
+  inPath(previous?: Token) {
+    if (previous?.type === "text" && endsInPath.test(previous.raw))
+      this.path = true;
+    else if (
+      previous &&
+      (previous.type === "link" || domainSpace.test(previous.raw))
+    )
+      this.path = false;
+    return this.path;
+  }
+
+  // Marked scans to the end of plain text. Stop it before the next domain
+  // and reuse that boundary across other inline tokens in the same run.
+  beforeDomain(source: string) {
+    if (this.state.inLink || this.state.inRawBlock) return source;
+    if (source.length <= this.domainRemaining)
+      this.domainRemaining = source.length - nextDomain(source);
+    return source.slice(0, source.length - this.domainRemaining);
   }
 
   inAddress(source: string) {
@@ -1390,13 +1529,15 @@ class PostLexer extends Lexer {
 
 export function lexPostMarkdown(
   message: string,
-  projection: PostMarkdownProjection | "mention" = "channels",
+  mode: PostMarkdownProjection | "mention" | "composer" = "composer",
   channelMention?: {
     starts: (source: string) => boolean;
     ends: (tokens: readonly Token[]) => boolean;
   },
   inlineMath = false,
 ) {
+  // Keep the author's composer and mention grammar independent of display links.
+  const projection = mode === "composer" ? "channels" : mode;
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
     const lexer = new Lexer({
@@ -1414,20 +1555,32 @@ export function lexPostMarkdown(
   }
   const tokenizer =
     projection === "channels"
-      ? new PublishedPostTokenizer(projection, channelMention?.starts)
+      ? new PublishedPostTokenizer(
+          projection,
+          channelMention?.starts,
+          mode === "channels",
+        )
       : new PostTokenizer(projection, channelMention?.starts);
   const lexer: PostLexer = new PostLexer({
     gfm: true,
     hooks: inlineMath ? new FormulaHooks() : undefined,
     tokenizer,
     ...(projection === "channels" &&
-      (channelMention || inlineMath) && {
+      (mode === "channels" || channelMention || inlineMath) && {
         extensions: {
           renderers: {},
           childTokens: {},
           inline: [
             (source, tokens) => {
               const previous = tokens.at(-1);
+              if (mode === "channels") {
+                const link = tokenizer.domainLink(
+                  source,
+                  previous,
+                  lexer.inPath(previous),
+                );
+                if (link) return link;
+              }
               if (
                 inlineMath &&
                 !lexer.inAddress(source) &&
@@ -1437,7 +1590,7 @@ export function lexPostMarkdown(
                   /\w$/u.test(previous.raw)
                 )
               ) {
-                const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);
+                const match = inlineFormula.exec(source);
                 if (match)
                   return { type: "codespan", raw: match[0], text: match[0] };
               }

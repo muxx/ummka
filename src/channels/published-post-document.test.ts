@@ -507,7 +507,7 @@ test.each([
     true,
   ],
   ["<a@example.test>", "mail", "mailto:a@example.test", "a@example.test"],
-  ["www12.docs.test", "web", "http://www12.docs.test/", "www12.docs.test"],
+  ["www12.docs.test", "web", "https://www12.docs.test/", "www12.docs.test"],
   [
     '[news](example.org "the "latest" news")',
     "web",
@@ -546,10 +546,10 @@ test.each([
   [
     "<www12.docs.test/path>",
     "web",
-    "http://www12.docs.test/path",
+    "https://www12.docs.test/path",
     "www12.docs.test/path",
   ],
-  ["team.org/notes", "web", "http://team.org/notes", "team.org/notes"],
+  ["team.org/notes", "web", "https://team.org/notes", "team.org/notes"],
   ["http://[::1]:8020", "web", "http://[::1]:8020/", "http://[::1]:8020"],
   [
     "https://пример.рф",
@@ -575,7 +575,7 @@ test.each([
   ["[team](team.org)", "web", "http://team.org/", "team", true],
   ["tel:+15550101001", "phone", "tel:+15550101001", "tel:+15550101001"],
   ["[call](tel:1234)", "phone", "tel:1234", "call", true],
-  ["www.example.test", "web", "http://www.example.test/", "www.example.test"],
+  ["www.example.test", "web", "https://www.example.test/", "www.example.test"],
   [
     "[a](HTTPS://EXAMPLE.TEST/путь%2Fu?note=&amp;amp;#x)",
     "web",
@@ -603,6 +603,414 @@ test.each([
   },
 );
 
+test.each([
+  ["status.example.org", "https://status.example.org/"],
+  ["Status.Example.ORG", "https://status.example.org/"],
+  ["some.рф", "https://some.xn--p1ai/"],
+  ["чтото.рф", "https://xn--n1aakbw.xn--p1ai/"],
+  ["col·legi.cat", "https://xn--collegi-xma.cat/"],
+  ["カタ・カナ.jp", "https://xn--lcka3d1b7p.jp/"],
+  ["موقع١.مصر", "https://xn--4gbrim1k.xn--wgbh1c/"],
+  ["example.xn--p1ai", "https://example.xn--p1ai/"],
+  ["example.technology", "https://example.technology/"],
+  ["www。example.org/path", "https://www.example.org/path"],
+  ["www．example.org/path", "https://www.example.org/path"],
+  ["www2｡example.org/path", "https://www2.example.org/path"],
+  ["www．sub．example.org/path", "https://www.sub.example.org/path"],
+  ["status｡example.org", "https://status.example.org/"],
+  ["ホーム。example.org/path", "https://xn--ydkk7f.example.org/path"],
+  ["status．example.org", "https://status.example.org/"],
+  ["status．example.org?q=1", "https://status.example.org/?q=1"],
+  ["status．example．org#top", "https://status.example.org/#top"],
+  ["ホーム．example.org", "https://xn--ydkk7f.example.org/"],
+  ["mirror.org。dev/docs", "https://mirror.org.dev/docs"],
+  ["sub．example.org/path", "https://sub.example.org/path"],
+  ["www。ホーム。example.org/path", "https://www.xn--ydkk7f.example.org/path"],
+  ["www｡ホーム｡example.org/path", "https://www.xn--ydkk7f.example.org/path"],
+  ["ホーム．example.org/path", "https://xn--ydkk7f.example.org/path"],
+  [
+    "mirror.ホーム｡example.org/path",
+    "https://mirror.xn--ydkk7f.example.org/path",
+  ],
+  [
+    "mirror.ホーム。example.org/path",
+    "https://mirror.xn--ydkk7f.example.org/path",
+  ],
+  ["sub．пример.рф/path", "https://sub.xn--e1afmkfd.xn--p1ai/path"],
+  ["sub．example.test/path", "https://sub.example.test/path"],
+  ["www．sub.org．example.test/path", "https://www.sub.org.example.test/path"],
+  ["www3。sub.пример。рф/path", "https://www3.sub.xn--e1afmkfd.xn--p1ai/path"],
+  ["example.org/path_a_b", "https://example.org/path_a_b"],
+  [
+    "example.org:8443/a(b)?x=1&y=2#top",
+    "https://example.org:8443/a(b)?x=1&y=2#top",
+  ],
+  ["example.org?q=1", "https://example.org/?q=1"],
+  ["example.org#top", "https://example.org/#top"],
+  ["example.md/", "https://example.md/"],
+  ["example.sh/docs", "https://example.sh/docs"],
+  ["www.example.zip", "https://www.example.zip/"],
+  ["http://www.example.org", "http://www.example.org/"],
+])("links %s in prose without rewriting its label", (address, href) => {
+  const link = {
+    kind: "linkLabel",
+    target: { kind: "web", href },
+    children: [text(address)],
+  };
+  expect(doc(`See ${address}, now.`)).toEqual([
+    paragraph(text("See "), link, text(", now.")),
+  ]);
+  expect(doc(`«${address}».`)).toEqual([
+    paragraph(text("«"), link, text("».")),
+  ]);
+});
+
+test.each([
+  "README.MD deploy.sh build.zip main.py lib.rs Main.java demo.mov",
+  "localhost host.local 10.0.0.1 v1.2.3 file.txt ./example.org",
+  "./www．example.org/path ../status．example.org/path docs/www．example.org/path",
+  "./folder/[example.org] ../folder/[example.org/path] docs/[чтото.рф]",
+  "Contact a@sub。example.org, a@sub｡example.org or a@sub．example.org now.",
+  "Contact a@col·legi。example.org or a@カタ・カナ｡example.org or a@カタ･カナ。example.org now.",
+  "a·b.cat a・b.jp",
+  "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
+  "example.org:99999 ftp://example.org https://user:pass@example.org",
+  "custom://host/(example.org) //example.org git:example.org",
+  "a.".repeat(5000) + "com",
+])("leaves non-addresses and malformed hosts intact (%#)", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test.each([
+  ["（", "）"],
+  ["「", "」"],
+  ["【", "】"],
+  ["次は。", "。"],
+  ["見て。", ""],
+  ["次は｡", ""],
+  ["Open—", "—then continue."],
+  ["See ", "…"],
+  ["&quot;", "&quot;."],
+  ["See &nbsp;", "&nbsp;now."],
+  ["See ./folder&nbsp;", " now."],
+])("separates a domain from prose in %s … %s", (before, after) => {
+  const [block] = doc(before + "example.org" + after);
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(block.children.filter((node) => node.kind === "linkLabel")).toEqual([
+    {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/" },
+      children: [text("example.org")],
+    },
+  ]);
+});
+
+test("keeps preceding prose out of a domain with a path", () => {
+  expect(doc("次は。example.org/path")).toEqual([
+    paragraph(text("次は。"), {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/path" },
+      children: [text("example.org/path")],
+    }),
+  ]);
+});
+
+test.each([
+  ["example.org?q=1", "[runbook](https://example.net)"],
+  ["status.example.org#top", "[runbook](https://example.net)"],
+  ["example.technology/path", "[runbook](https://example.net)"],
+  ["example.org/a(b)?q=a[b]&z=2", "[runbook][a]\n\n[a]: https://example.net"],
+])("ends %s before the next authored link", (address, markdown) => {
+  expect(doc(address + markdown)).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL("https://" + address).href },
+        children: [text(address)],
+      },
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.net/" },
+        children: [text("runbook")],
+        showAddress: true,
+      },
+    ),
+  ]);
+});
+
+test.each([
+  ["example.org?q=", "**bold**", { kind: "strong", children: [text("bold")] }],
+  ["example.org?q=", "_word_", { kind: "emphasis", children: [text("word")] }],
+  ["example.org/path", "~~old~~", { kind: "strike", children: [text("old")] }],
+  ["example.technology/path", "`code`", { kind: "code", text: "code" }],
+] as const)("keeps %s separate from %s", (address, markup, formatted) => {
+  expect(doc(address + markup)).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL("https://" + address).href },
+        children: [text(address)],
+      },
+      formatted,
+    ),
+  ]);
+});
+
+test("keeps adjacent TeX outside a query only when inline math is on", () => {
+  const message = "See example.org?q=$E+mc$ then";
+  const url = (suffix: string) => ({
+    kind: "linkLabel",
+    target: { kind: "web", href: "https://example.org/?q=" + suffix },
+    children: [text("example.org?q=" + suffix)],
+  });
+  expect(publishedPostDocument({ message }, "channels", true)).toEqual([
+    paragraph(
+      text("See "),
+      url(""),
+      { kind: "formula", text: "$E+mc$" },
+      text(" then"),
+    ),
+  ]);
+  expect(doc(message)).toEqual([
+    paragraph(text("See "), url("$E+mc$"), text(" then")),
+  ]);
+});
+
+test("leaves an escaped bracket after a URL for Markdown", () => {
+  expect(
+    doc("example.technology/path\\[runbook](https://example.net)"),
+  ).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.technology/path" },
+        children: [text("example.technology/path")],
+      },
+      text("[runbook]("),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.net/" },
+        children: [text("https://example.net")],
+      },
+      text(")"),
+    ),
+  ]);
+});
+
+test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;", "&#0160;"])(
+  "recognizes nonbreaking spaces on both sides of a web address %s",
+  (space) => {
+    for (const suffix of ["", "/path", "?q=1", "#top"]) {
+      const address = "example.technology" + suffix;
+      expect(doc("See" + space + address + space + "now.")).toEqual([
+        paragraph(
+          text("See\u00a0"),
+          {
+            kind: "linkLabel",
+            target: { kind: "web", href: new URL("https://" + address).href },
+            children: [text(address)],
+          },
+          text("\u00a0now."),
+        ),
+      ]);
+    }
+  },
+);
+
+test.each(["http", "https"])(
+  "starts a separate %s link after a query and a sentence stop",
+  (scheme) => {
+    const next = scheme + "://example.net";
+    expect(doc("See example.org?q=1。" + next)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: "https://example.org/?q=1" },
+          children: [text("example.org?q=1")],
+        },
+        text("。"),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: next + "/" },
+          children: [text(next)],
+        },
+      ),
+    ]);
+  },
+);
+
+test.each(["www.example.org", "example.org"])(
+  "preserves ideographic stops within a query on %s",
+  (host) => {
+    const address = host + "/search?q=第一句。第二句";
+    expect(doc(address)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL("https://" + address).href },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+
+test.each([
+  ["**archive**", { kind: "strong", children: [text("archive")] }],
+  ["`archive`", { kind: "code", text: "archive" }],
+] as const)("keeps path context across %s", (source, formatted) => {
+  expect(doc("./folder/" + source + "[example.org]")).toEqual([
+    paragraph(text("./folder/"), formatted, text("[example.org]")),
+  ]);
+});
+
+test("nested formatting inherits a path until whitespace", () => {
+  expect(doc("./folder/[**example.org example.net**]")).toEqual([
+    paragraph(
+      text("./folder/["),
+      {
+        kind: "strong",
+        children: [
+          text("example.org "),
+          {
+            kind: "linkLabel",
+            target: { kind: "web", href: "https://example.net/" },
+            children: [text("example.net")],
+          },
+        ],
+      },
+      text("]"),
+    ),
+  ]);
+});
+
+test("keeps path context across intervening text until whitespace", () => {
+  expect(doc("./folder/\\(archive)[example.org] [example.org]")).toEqual([
+    paragraph(
+      text("./folder/(archive)[example.org] ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.org/" },
+        children: [text("example.org")],
+      },
+      text("]"),
+    ),
+  ]);
+});
+
+test("keeps relative paths literal across escaped delimiters", () => {
+  expect(doc("./folder/\\[example.org] ../dir/\\(чтото.рф)")).toEqual([
+    paragraph(text("./folder/[example.org] ../dir/(чтото.рф)")),
+  ]);
+});
+
+test.each([
+  ["&#65;", "A"],
+  ["&#x41;", "A"],
+  ["&amp;", "&"],
+  ["&copy;", "©"],
+])("keeps a terminal %s intact before prose punctuation", (entity, value) => {
+  const source = "example.technology/path?q=";
+  expect(doc("See " + source + entity + ".")).toEqual([
+    paragraph(
+      text("See "),
+      {
+        kind: "linkLabel",
+        target: {
+          kind: "web",
+          href: new URL("https://" + source + value).href,
+        },
+        children: [text(source + value)],
+      },
+      text("."),
+    ),
+  ]);
+});
+
+test.each([
+  ["&quot;", "&#34;", '"'],
+  ["&#x22;", "&quot;", '"'],
+  ["&apos;", "&#39;", "'"],
+])("keeps encoded %s around a path and query", (open, close, quote) => {
+  for (const suffix of ["/path", "?q=a&amp;z=2"]) {
+    const raw = "example.org" + suffix;
+    const label = raw.replace("&amp;", "&");
+    expect(doc("See " + open + raw + close + ": continue.")).toEqual([
+      paragraph(
+        text("See " + quote),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL("https://" + label).href },
+          children: [text(label)],
+        },
+        text(quote + ": continue."),
+      ),
+    ]);
+  }
+});
+
+test.each([
+  "example.org ",
+  "example.org。",
+  "example.org/x。",
+  "example.org?q=1。",
+  "example.org/x&nbsp;",
+  "&quot;example.org/x&quot;",
+])("keeps dense links separate at %s", (part) => {
+  const [block] = doc(part.repeat(1300));
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(
+    block.children.filter((node) => node.kind === "linkLabel"),
+  ).toHaveLength(1300);
+});
+
+test("keeps domain boundaries in a quote, a list, a table and an inline formula", () => {
+  const message =
+    "> **example.org**\n\n- some.рф\n\n| Site |\n| --- |\n| чтото.рф |\n\n$example.org$";
+  const domain = { kind: "linkLabel", target: { kind: "web" } };
+  expect(publishedPostDocument({ message }, "channels", true)).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [{ children: [{ kind: "strong", children: [domain] }] }],
+    },
+    { kind: "list", items: [{ blocks: [{ children: [domain] }] }] },
+    { kind: "table", rows: [[[domain]]] },
+    { children: [{ kind: "formula", text: "$example.org$" }] },
+  ]);
+});
+
+test("keeps the author's Markdown and other tokens ahead of automatic domains", () => {
+  const message =
+    "[example.org](https://example.net) `example.org` @example.org ~example.org #example.org example.org@example.net";
+  expect(doc(message)).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        children: [text("example.org")],
+        target: { kind: "web", href: "https://example.net/" },
+        showAddress: true,
+      },
+      text(" "),
+      { kind: "code", text: "example.org" },
+      text(" "),
+      { kind: "mention", handle: "example.org", text: "@example.org" },
+      text(" ~example.org "),
+      { kind: "hashtag", text: "#example.org" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:example.org@example.net" },
+        children: [text("example.org@example.net")],
+      },
+    ),
+  ]);
+  expect(
+    publishedPostDocument({ message: "example.org" }, "notification"),
+  ).toEqual([paragraph(text("example.org"))]);
+  expect(markdown.lexPostMarkdown("example.org")[0]).toMatchObject({
+    tokens: [{ type: "text", raw: "example.org" }],
+  });
+});
+
 test("recognizes bare links inside prose without taking punctuation, email or code", () => {
   const [block] = doc(
     "See team.org/page, www12.docs.test, or tel:+1234. Mail a@team.org or type `team.org/demo`.",
@@ -613,8 +1021,8 @@ test("recognizes bare links inside prose without taking punctuation, email or co
       node.kind === "linkLabel" ? [node.target?.href] : [],
     ),
   ).toEqual([
-    "http://team.org/page",
-    "http://www12.docs.test/",
+    "https://team.org/page",
+    "https://www12.docs.test/",
     "tel:+1234",
     "mailto:a@team.org",
   ]);
@@ -973,7 +1381,7 @@ test.each([
   expect(doc(`See ${address}`)).toEqual([
     paragraph(text("See "), {
       kind: "linkLabel",
-      target: { kind: "web", href },
+      target: { kind: "web", href: new URL("https://" + address).href },
       children: [text(address)],
     }),
   ]);
@@ -1043,7 +1451,7 @@ test.each(["”", "！", "】", "，", "。"])(
         text("See "),
         {
           kind: "linkLabel",
-          target: { kind: "web", href: "http://www12.docs.test/page" },
+          target: { kind: "web", href: "https://www12.docs.test/page" },
           children: [text("www12.docs.test/page")],
         },
         text(mark),
@@ -1178,7 +1586,7 @@ test("allows a symbol in a numbered www autolink", () => {
   expect(doc("<www12.✪df.ws/1234>")).toEqual([
     paragraph({
       kind: "linkLabel",
-      target: { kind: "web", href: "http://www12.xn--df-oiy.ws/1234" },
+      target: { kind: "web", href: "https://www12.xn--df-oiy.ws/1234" },
       children: [text("www12.✪df.ws/1234")],
     }),
   ]);
@@ -1290,7 +1698,7 @@ test("preserves a domain in ordinary prose brackets", () => {
       text("See ["),
       {
         kind: "linkLabel",
-        target: { kind: "web", href: "http://team.org/path" },
+        target: { kind: "web", href: "https://team.org/path" },
         children: [text("team.org/path")],
       },
       text("]"),

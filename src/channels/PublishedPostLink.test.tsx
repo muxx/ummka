@@ -9,6 +9,33 @@ import { compactPostText } from "./published-post-excerpt.ts";
 
 afterEach(cleanup);
 
+test("opens only the requested domain next to a permalink and file", async () => {
+  const open = vi.fn();
+  const message =
+    "https://chat.test/team/pl/post Проверьте status.example.org, потом ответьте. Инструкция в README.md.";
+  render(
+    <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+      <PublishedPostBody message={message} locale="ru" authorName="Вера" />
+    </PublishedLinkNavigation>,
+  );
+  const links = screen.getAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual([
+    "https://chat.test/team/pl/post",
+    "status.example.org",
+  ]);
+  const user = userEvent.setup();
+  await user.hover(links[1]);
+  expect(open).not.toHaveBeenCalled();
+  expect(links[1].hasAttribute("data-tooltip")).toBe(false);
+  await user.tab();
+  await user.tab();
+  await user.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledExactlyOnceWith(
+    "https://status.example.org/",
+    links[1],
+  );
+});
+
 test.each(["full", "compact"])(
   "shows the destination only for authored web links in %s Markdown",
   async (mode) => {

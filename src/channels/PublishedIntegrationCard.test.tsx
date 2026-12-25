@@ -151,7 +151,7 @@ test.each([false, true])(
       {
         url: "www2.example.com/build",
         ending: "",
-        href: "http://www2.example.com/build",
+        href: "https://www2.example.com/build",
       },
       { url: "https://example.test/report?tag=[release", ending: "]" },
     ];

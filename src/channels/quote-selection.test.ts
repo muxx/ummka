@@ -295,11 +295,36 @@ test("stopping at the next task's label quotes only the task with selected text"
 
 test.each([
   "Read www.example.org now",
+  "Read status.example.org and чтото.рф now",
   "Go to https://example.org now",
   "A :smile: B",
 ])("keeps literal autolinks and emoji as text when quoting %s", (text) => {
   const quote = fragment("<p>" + text + "</p>");
   expect(publishedPostDocument({ message: quote })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [{ kind: "paragraph", children: [{ kind: "text", text }] }],
+    },
+  ]);
+});
+
+test.each([
+  "www．example．technology/path",
+  "www。sub.org．example.test/path",
+  "www｡example｡org/path",
+  "чтото.рф",
+])("keeps %s literal when selected inside a relative path", (text) => {
+  const prefix = "See ./";
+  const source = prefix + text;
+  expect(publishedPostDocument({ message: source })).toEqual([
+    { kind: "paragraph", children: [{ kind: "text", text: source }] },
+  ]);
+  const message = fragment(
+    "<p>" + source + "</p>",
+    ["p", prefix.length],
+    ["p", source.length],
+  );
+  expect(publishedPostDocument({ message })).toEqual([
     {
       kind: "quote",
       blocks: [{ kind: "paragraph", children: [{ kind: "text", text }] }],

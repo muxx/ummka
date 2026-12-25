@@ -1,3 +1,4 @@
+import { escapeBareDomains } from "../mattermost/bare-domain.ts";
 import {
   composerMarkdown,
   fencedMarkdown,
@@ -29,7 +30,7 @@ format.escape = (value) => {
     markdown += escapeText(value.slice(aliasStart + 1, end));
     offset = end;
   }
-  return (markdown + escapeText(value.slice(offset)))
+  return escapeBareDomains(markdown + escapeText(value.slice(offset)))
     .replaceAll("@", "&#64;")
     .replaceAll("$", "&#36;")
     .replace(/:(?=[\p{L}\d_%/+\\-])/gu, "&#58;")
