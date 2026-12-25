@@ -205,7 +205,11 @@
 }
 
 @media (any-pointer: coarse), (max-width: 740px) {
-  .window-select > .window-select__trigger,
+  .window-select > .window-select__trigger {
+    min-height: 44px;
+  }
+}
+@media (pointer: coarse), (max-width: 740px) {
   .window-select__option {
     min-height: 44px;
   }

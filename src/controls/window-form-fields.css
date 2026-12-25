@@ -59,14 +59,12 @@
   min-height: 37px;
   padding: 9px 10px;
 }
-.window-form-fields,
-.form-field {
+.window-form-fields {
   --form-control-height: calc(1.125rem + 18px);
 }
 /* Form controls use one border-box height. A select outside a form keeps
    the compact size of its settings or search row. */
 .window-form-fields input:not([type="checkbox"]):not([type="radio"]),
-.form-field input:not([type="checkbox"]):not([type="radio"]),
 .window-form-fields .window-select > .window-select__trigger {
   font-size: 0.9rem;
   font-weight: 400;
@@ -129,14 +127,13 @@
   cursor: default;
 }
 @media (max-width: 740px) {
-  .window-form-fields,
-  .form-field {
+  .window-form-fields {
     --form-control-height: calc(1.25rem + 18px);
   }
   .window-form-fields input:not([type="checkbox"]):not([type="radio"]),
   .window-form-fields .window-select > .window-select__trigger,
   .window-form-fields textarea,
-  .form-field input:not([type="checkbox"]):not([type="radio"]),
+  .form-field input,
   .form-field textarea {
     font-size: 1rem;
   }
