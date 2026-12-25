@@ -6,11 +6,11 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
-
 import {
   formerDirectoryChannel,
   seedDirectoryDeparture,
 } from "./directory-departure.ts";
+import { checkListProgress } from "./list-progress.ts";
 
 export async function checkAvailableDirectoryWindow(
   host: HTMLElement,
@@ -52,7 +52,11 @@ async function checkDirectoryForAccount(
   click(directory);
   click(ui.getByRole("button", { name: "Channel directory" }));
   let catalog = within(await ui.findByRole("main", { name: "Directory" }));
-  catalog.getByText("Browser team", { exact: true });
+  const header = catalog
+    .getByText("Browser team", { exact: true })
+    .closest("header");
+  if (!header) throw Error("Missing directory header");
+  checkListProgress(header, true);
   click(await catalog.findByRole("tab", { name: "Available" }));
   const potential = await catalog.findByRole("button", {
     name: "Release Notes",
@@ -69,7 +73,9 @@ async function checkDirectoryForAccount(
   )
     throw Error("The full directory search field is not interactive");
   flushSync(() => fireEvent.input(filter, { target: { value: "#release" } }));
-  await catalog.findByText("Searching…");
+  // The unfiltered page contains the same channel. Wait for the search result,
+  // even when a fast response never displays a loading caption.
+  if (potential.isConnected) throw Error("Search retained the unfiltered row");
   const result = await catalog.findByRole("button", {
     name: "Release Notes",
   });

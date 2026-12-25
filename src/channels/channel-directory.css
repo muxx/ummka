@@ -1,6 +1,7 @@
-.channels-conversation > .channels-pane-head:has(> .directory-heading) {
+.channels-conversation > .channels-pane-head[data-directory] {
   min-height: var(--reading-heading-height);
-  padding: 10px clamp(16px, 2.1cqi, 34px);
+  padding: 10px 16px;
+  padding-left: clamp(16px, 2.1cqi, 34px);
 }
 .directory-heading {
   flex: 1;
@@ -28,6 +29,22 @@
 }
 .directory-scroll:first-child .channel-directory {
   padding-block-start: 15px;
+}
+/* Center below the last control, independent of the list's bottom padding. */
+.channel-directory[data-loading] {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: 0;
+}
+.channel-directory > .list-loading {
+  flex: 1;
+  min-height: auto;
+  margin-top: 12px;
+}
+/* The inline retry keeps its focus target while progress moves to the header. */
+.channel-directory > .panel-state--refresh[data-quiet] {
+  overflow: hidden;
 }
 .channel-directory h2 {
   margin: 0 0 12px;
@@ -164,10 +181,10 @@
   display: none;
 }
 @container (width <= 740px) {
-  .channels-conversation > .channels-pane-head:has(> .directory-heading) {
+  .channels-conversation > .channels-pane-head[data-directory] {
     min-height: 53px;
     gap: 3px;
-    padding: 4px 5px;
+    padding: 4px 16px 4px 5px;
   }
   .directory-channel {
     min-height: 44px;

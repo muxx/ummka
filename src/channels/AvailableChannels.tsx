@@ -23,7 +23,9 @@ import {
   DirectoryChannelRow,
   DirectorySearch,
   directoryCopy,
+  useDirectoryProgress,
 } from "./DirectorySurface.tsx";
+import { ListLoading } from "./ListLoading.tsx";
 import {
   availableDirectoryChannels,
   openChannelDirectoryList,
@@ -32,7 +34,6 @@ import { openDirectorySearch } from "./open-directory-search.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { DirectoryProps } from "./TeamChannelDirectory.tsx";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 
 const empty = () => null;
@@ -51,6 +52,7 @@ export function AvailableChannels({
   choose,
   refresh,
   sessionIssue,
+  onProgress,
   selectedTab,
   visible,
   initial,
@@ -228,7 +230,18 @@ export function AvailableChannels({
   );
   const failed = status === "network" || status === "storage";
   const refreshing = status === "refreshing";
-  const showRefresh = useDelayedVisibility(refreshing);
+  useDirectoryProgress(
+    onProgress,
+    "available",
+    active,
+    online && membershipKnown && !denied && hasResponse && refreshing,
+  );
+  const firstRead = state.value
+    ? !denied &&
+      online &&
+      !hasResponse &&
+      (status === "loading" || status === "idle")
+    : !["offline", "network", "storage"].includes(state.status);
   const refreshFailed =
     hasResponse && failed && (searching || page?.failed === "refresh");
   const tail = !!page?.hasMore && !searching;
@@ -246,6 +259,7 @@ export function AvailableChannels({
     <section
       ref={region}
       className="channel-directory panel-column"
+      data-loading={firstRead || undefined}
       aria-label={text.available}
     >
       {state.value && (
@@ -262,7 +276,12 @@ export function AvailableChannels({
         />
       )}
       {createAction}
-      {!state.value ? (
+      {firstRead ? (
+        <ListLoading
+          key={searching ? "search" : "list"}
+          message={searching ? text.search : common.loading}
+        />
+      ) : !state.value ? (
         state.status === "offline" ? (
           <PanelState
             variant="offline"
@@ -270,17 +289,13 @@ export function AvailableChannels({
             title={common.offlineEmpty}
             message={common.noCache}
           />
-        ) : state.status === "network" || state.status === "storage" ? (
+        ) : (
           <PanelState
             variant="error"
             role="alert"
-            message={common[state.status]}
-          />
-        ) : (
-          <PanelState
-            variant="pending"
-            role="status"
-            message={common.loading}
+            message={
+              state.status === "storage" ? common.storage : common.network
+            }
           />
         )
       ) : denied ? (
@@ -305,7 +320,7 @@ export function AvailableChannels({
             <PanelState
               variant={online && refreshing ? "refresh" : "stale"}
               ref={refreshNotice}
-              quiet={online && refreshing && !showRefresh}
+              quiet={online && refreshing}
               role={online && refreshFailed ? "alert" : "status"}
               message={
                 !online
@@ -314,9 +329,7 @@ export function AvailableChannels({
                     ? text.refreshFailed(
                         status === "storage" ? common.storage : common.network,
                       )
-                    : showRefresh
-                      ? text.refreshing
-                      : ""
+                    : undefined
               }
               action={
                 online &&
@@ -348,15 +361,6 @@ export function AvailableChannels({
               ))}
             </ul>
           )}
-          {online &&
-            !hasResponse &&
-            (status === "loading" || status === "idle") && (
-              <PanelState
-                variant="pending"
-                role="status"
-                message={searching ? text.search : text.loading}
-              />
-            )}
           {online && !hasResponse && failed && (
             <PanelState
               variant="error"
@@ -388,7 +392,7 @@ export function AvailableChannels({
           {rows.length > 0 && !tail && !searching && (
             <p role="status">{text.end}</p>
           )}
-          {((tail && status === "ready") ||
+          {((tail && (status === "ready" || refreshing)) ||
             (online &&
               hasResponse &&
               (status === "loading" || (failed && !refreshFailed)))) && (
@@ -411,7 +415,7 @@ export function AvailableChannels({
                   className="page-edge__action text-action"
                   type="button"
                   ref={edge}
-                  disabled={!online}
+                  disabled={!online || refreshing}
                   onClick={
                     failed ? retryDirectory : () => void model?.list.more()
                   }
@@ -458,7 +462,6 @@ export function AvailableChannels({
         status,
         hasResponse,
         refreshFailed,
-        showRefresh,
         tail,
       ]}
     >

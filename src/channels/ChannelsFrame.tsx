@@ -126,6 +126,7 @@ type FrameProps = {
   focusConversation?: () => boolean;
   focusChannelChange?: boolean;
   focusChannelHeading?: boolean;
+  directoryOpen?: boolean;
   inboxPlaceholder?: { title: string; message: string };
   conversationFocus?: number;
   thread?: {
@@ -254,6 +255,7 @@ export function ChannelsFrame({
   conversationFocus,
   thread,
   inboxPlaceholder,
+  directoryOpen,
 }: FrameProps) {
   const presence = useOwnPresence(accountPresence);
   const accountReady = accountName.trim();
@@ -970,6 +972,7 @@ export function ChannelsFrame({
           >
             <header
               className="channels-pane-head"
+              data-directory={directoryOpen ? "" : undefined}
               data-inbox={inboxPlaceholder ? "" : undefined}
             >
               {compact && visiblePage === "conversation" && globalBack}

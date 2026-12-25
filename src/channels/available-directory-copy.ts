@@ -3,7 +3,6 @@ export const availableDirectoryCopy = {
     available: "Available",
     search: "Searching…",
     loading: "Loading channels…",
-    refreshing: "Updating the list…",
     offlineResponse: "No connection. Showing the previous response.",
     refreshFailed: (reason: string) =>
       `The list couldn’t update. ${reason} Showing the previous response.`,
@@ -43,7 +42,6 @@ export const availableDirectoryCopy = {
     available: "Доступные",
     search: "Ищем…",
     loading: "Загружаем каналы…",
-    refreshing: "Обновляем список…",
     offlineResponse: "Нет связи. Показан прошлый ответ.",
     refreshFailed: (reason: string) =>
       `Список не обновился. ${reason} Показан прошлый ответ.`,
