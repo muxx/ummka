@@ -627,10 +627,47 @@ test("refreshing an empty search keeps the result, announces failures and restor
       }),
   );
   fireEvent.click(retry);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
   await advance(5000);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(retry.closest("[hidden], [data-quiet]")).toBeNull();
+  expect(fireEvent.keyDown(retry, { key: "Enter" })).toBe(false);
+  fireEvent.click(retry);
+  expect(account.searchChannelDirectory).toHaveBeenCalledTimes(3);
   expect(screen.getByText("No matching channels")).toBeTruthy();
   expect(screen.getByText("Updating the list…").closest("header")).toBeTruthy();
   await act(async () => finish());
   expect(screen.queryByText("Updating the list…")).toBeNull();
   expect(document.activeElement).toBe(screen.getByText("No matching channels"));
+});
+
+test("a failed directory retry restores the focused button without taking focus back from the filter", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  update({ visible: false });
+  account.readChannelDirectoryPage.mockRejectedValue(new TypeError("offline"));
+  update({});
+  await advance(0);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  await advance(0);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  expect(screen.getByRole("alert").textContent).toContain("update");
+  account.readChannelDirectoryPage.mockResolvedValueOnce({
+    items: [available],
+    hasMore: false,
+  });
+  fireEvent.click(retry);
+  const field = screen.getByRole("searchbox");
+  field.focus();
+  await advance(0);
+  expect(document.activeElement).toBe(field);
+  expect(retry.isConnected).toBe(false);
 });

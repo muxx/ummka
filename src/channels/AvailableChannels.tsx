@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
 import {
   type DirectoryChannel,
@@ -76,8 +77,7 @@ export function AvailableChannels({
     filter = useRef<HTMLInputElement>(null),
     edge = useRef<HTMLButtonElement>(null),
     opener = useRef<HTMLButtonElement | null>(null),
-    statusHeading = useRef<HTMLHeadingElement>(null),
-    refreshNotice = useRef<HTMLDivElement>(null);
+    statusHeading = useRef<HTMLHeadingElement>(null);
   const refreshOnReturn = useRef(false);
   const retryRows = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -244,15 +244,20 @@ export function AvailableChannels({
     : !["offline", "network", "storage"].includes(state.status);
   const refreshFailed =
     hasResponse && failed && (searching || page?.failed === "refresh");
+  // A manual retry keeps its inline control and reason until the request settles.
+  // Automatic refreshes have no inline notice and only use the header.
+  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (!active || !refreshing) setRetryReason(null);
+  }, [active, refreshing]);
+  const refreshIssue = refreshFailed ? status : refreshing ? retryReason : null;
   const tail = !!page?.hasMore && !searching;
   function retryDirectory() {
     if (!hasResponse || (!refreshFailed && !searching))
       retryRows.current = new Set(rows.map((r) => r.id));
-    if (
-      refreshFailed &&
-      refreshNotice.current?.contains(document.activeElement)
-    )
-      refreshNotice.current.focus({ preventScroll: true });
+    if (refreshFailed) setRetryReason(status);
     void (searching ? model?.search.retry() : model?.list.retry());
   }
   const content = active && (
@@ -316,25 +321,32 @@ export function AvailableChannels({
               message={text.offline}
             />
           )}
-          {hasResponse && (!online || refreshing || refreshFailed) && (
+          {hasResponse && (!online || refreshIssue) && (
             <PanelState
-              variant={online && refreshing ? "refresh" : "stale"}
-              ref={refreshNotice}
-              quiet={online && refreshing}
+              variant="stale"
               role={online && refreshFailed ? "alert" : "status"}
               message={
                 !online
                   ? text.offlineResponse
-                  : refreshFailed
-                    ? text.refreshFailed(
-                        status === "storage" ? common.storage : common.network,
-                      )
-                    : undefined
+                  : text.refreshFailed(
+                      refreshIssue === "storage"
+                        ? common.storage
+                        : common.network,
+                    )
               }
               action={
                 online &&
-                refreshFailed && (
-                  <PanelRetry onClick={retryDirectory}>
+                refreshIssue && (
+                  <PanelRetry
+                    aria-disabled={refreshing || undefined}
+                    aria-busy={refreshing || undefined}
+                    onKeyDown={(event) =>
+                      guardButtonActivation(event, refreshing)
+                    }
+                    onClick={() => {
+                      if (!refreshing) retryDirectory();
+                    }}
+                  >
                     {common.retry}
                   </PanelRetry>
                 )
