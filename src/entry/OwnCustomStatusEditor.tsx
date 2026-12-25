@@ -240,18 +240,17 @@ export function OwnCustomStatusEditor({
     has = Boolean(emoji || text);
 
   const showWaiting = useDelayedVisibility(
-    model.waiting && !has && model.issue !== "disabled",
+    model.reading && !has && model.issue !== "disabled",
   );
   const focusedChoice = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (
-      model.waiting &&
       focusedChoice.current &&
       !focusedChoice.current.isConnected &&
       document.activeElement === document.body
     )
       input.current?.focus({ preventScroll: true });
-  }, [model.waiting]);
+  });
   function retry(read: () => void) {
     input.current?.focus({ preventScroll: true });
     read();

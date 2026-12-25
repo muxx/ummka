@@ -290,13 +290,15 @@ export function useOwnCustomStatusEditor(
       if (!signal.aborted) setPhase("idle");
     }
   }
+  const waiting =
+    online &&
+    ((current === undefined && issue !== "load") || recent === undefined);
   return {
     current,
     recent: Array.isArray(recent) ? recent : [],
     recentFailed: recent === null,
-    waiting:
-      online &&
-      ((current === undefined && issue !== "load") || recent === undefined),
+    waiting,
+    reading: waiting || (online && (retryingProfile || recent === "retry")),
     issue:
       workspace.policy.server.value?.customUserStatusesEnabled !== true
         ? ("disabled" as const)

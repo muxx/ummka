@@ -96,7 +96,8 @@
 .own-status-editor .own-profile-actions {
   flex-wrap: wrap;
 }
-.own-status-editor[data-platform] .own-status-input > button {
+.own-status-editor[data-platform] .own-status-input > button,
+.own-status-editor[data-platform] .own-status-fields > p > button {
   min-width: 44px;
   min-height: 44px;
 }
