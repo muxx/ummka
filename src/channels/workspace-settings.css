@@ -576,9 +576,25 @@
 }
 /* Dim only the contents. Preserve the border, focus ring and text contrast. */
 .workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
-.workspace-settings__panel .settings-check[data-slow="true"] > * {
+.workspace-settings__panel .settings-check[data-slow="true"] > span {
   color: var(--pending-ink);
   opacity: 0.6;
+}
+@supports (accent-color: black) {
+  .workspace-settings__panel .settings-check[data-slow="true"] > input {
+    color: var(--pending-ink);
+    accent-color: currentColor;
+    opacity: 0.6;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:not(:checked) {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+  }
 }
 .workspace-settings__panel .settings-check[data-slow="true"] small {
   color: inherit;
