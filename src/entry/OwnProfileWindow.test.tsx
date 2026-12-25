@@ -1426,52 +1426,74 @@ test.each([
   },
 );
 
-test("the pending custom deadline uses the same notice line when it expires", async () => {
-  vi.useFakeTimers();
-  try {
-    vi.setSystemTime(new Date("2026-12-08T12:29:55Z"));
-    const f = fixture({
-      customStatuses: true,
-      cached: { ...identity, timeZone: "UTC" },
-    });
-    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
-    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
-    let refuse!: () => void;
-    f.connection.writeOwnCustomStatus = vi.fn(
-      () =>
-        new Promise<never>((_, reject) => {
-          refuse = () =>
-            reject(
-              new StatusWriteRefusal(
-                new Response(null, { status: 403 }),
-                "refused",
-              ),
-            );
-        }),
-    );
-    click("Account");
-    click("Set a custom status");
-    await act(async () => {});
-    input("Status", "Focus");
-    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
-    fireEvent.click(
-      screen.getByRole("option", { name: "Choose date and time" }),
-    );
-    chooseTime("Hours", "12 PM");
-    chooseTime("Minutes", "30");
-    click("Save");
-    expect(button("Save").getAttribute("aria-busy")).toBe("true");
-    act(() => vi.advanceTimersByTime(6000));
-    expect(screen.queryByText("Choose a future date and time.")).toBeNull();
-    expect(screen.getByText("Your status expired.").tagName).toBe("SMALL");
-    await act(async () => refuse());
-    expect(screen.getByText("Choose a future date and time.")).toBeTruthy();
-    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
-  } finally {
-    cleanup();
-    vi.useRealTimers();
-  }
-});
+test.each(["refusal", "lost reply"])(
+  "an expired custom deadline keeps its notice until the attempt settles after a %s",
+  async (result) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-08T12:29:55Z"));
+      const f = fixture({
+        customStatuses: true,
+        cached: { ...identity, timeZone: "UTC" },
+      });
+      f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+      f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+      let fail!: () => void;
+      f.connection.writeOwnCustomStatus = vi.fn(
+        () =>
+          new Promise<never>((_, reject) => {
+            fail = () =>
+              reject(
+                result === "lost reply"
+                  ? new TypeError("lost reply")
+                  : new StatusWriteRefusal(
+                      new Response(null, { status: 403 }),
+                      "refused",
+                    ),
+              );
+          }),
+      );
+      click("Account");
+      click("Set a custom status");
+      await act(async () => {});
+      input("Status", "Focus");
+      fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+      fireEvent.click(
+        screen.getByRole("option", { name: "Choose date and time" }),
+      );
+      chooseTime("Hours", "12 PM");
+      chooseTime("Minutes", "30");
+      click("Save");
+      expect(button("Save").getAttribute("aria-busy")).toBe("true");
+      act(() => vi.advanceTimersByTime(6000));
+      expect(screen.queryByText("Choose a future date and time.")).toBeNull();
+      const notice = screen.getByText("Your status expired.");
+      expect(notice.tagName).toBe("SMALL");
+      await act(async () => fail());
+      if (result === "lost reply") {
+        expect(screen.getByText("Your status expired.")).toBe(notice);
+        let finish!: () => void;
+        f.connection.readOwnCustomStatus = vi.fn(
+          () =>
+            new Promise<null>((resolve) => {
+              finish = () => resolve(null);
+            }),
+        );
+        click("Check");
+        expect(button("Check").getAttribute("aria-busy")).toBe("true");
+        expect(screen.getByText("Your status expired.")).toBe(notice);
+        expect(screen.queryByText("Choose a future date and time.")).toBeNull();
+        await act(async () => finish());
+      }
+      expect(screen.queryByText("Your status expired.")).toBeNull();
+      expect(screen.getByText("Choose a future date and time.")).toBeTruthy();
+      expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("expiry while clearing preserves the busy button and its focus", async () => {
   vi.useFakeTimers();

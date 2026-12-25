@@ -105,14 +105,11 @@ export function OwnCustomStatusEditor({
   );
   const observed = model.current === undefined ? cached : model.current?.status;
   const [edits, setEdits] = useState<Partial<Draft>>();
-  // Relative choices stop moving once the request has a concrete deadline.
+  // Keep the submitted deadline until the write or its verification settles.
   const sent = model.attempt?.value?.expiresAt;
-  const presetDeadline =
-    sent && edits?.when !== "keep" && edits?.when !== "date_and_time"
-      ? Date.parse(sent)
-      : undefined;
+  const submittedDeadline = sent ? Date.parse(sent) : undefined;
   const deadlines = [
-    presetDeadline,
+    submittedDeadline,
     edits?.keptUntil,
     edits?.exactAt,
     observed?.expiresAt,
@@ -347,12 +344,12 @@ export function OwnCustomStatusEditor({
     read();
   }
   const end =
-    draft.when === "keep"
+    submittedDeadline ??
+    (draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
       : draft.when === "date_and_time"
         ? draft.exactAt
-        : (presetDeadline ??
-          customStatusExpiry(draft.when, now, timeZone, language, ""));
+        : customStatusExpiry(draft.when, now, timeZone, language, ""));
   const dirty =
     has &&
     (original?.emoji !== emoji ||
@@ -362,7 +359,7 @@ export function OwnCustomStatusEditor({
   const invalidDate =
     draft.when === "date_and_time" && (end === undefined || end <= now);
   const expiredDuringSubmit =
-    (presetDeadline !== undefined && presetDeadline <= now) ||
+    (submittedDeadline !== undefined && submittedDeadline <= now) ||
     (model.busy &&
       ((expired && !submitLayout.expired) ||
         (invalidDate && !submitLayout.invalidDate)));
@@ -789,7 +786,7 @@ export function OwnCustomStatusEditor({
           <p role="status" className="window-form-status">
             {!workspace.online && !model.busy
               ? c.offline
-              : expired && (!model.busy || submitLayout.expired)
+              : expired && !expiredDuringSubmit
                 ? c.expired
                 : ""}
           </p>
