@@ -83,6 +83,7 @@ export function useOwnCustomStatusEditor(
   >("idle");
   const busy = phase !== "idle";
   const [attempt, setAttempt] = useState<Submission>();
+  const [retryingProfile, setRetryingProfile] = useState(false);
   const [readCycle, setReadCycle] = useState(() => new AbortController());
   const lifetime = useRef<AbortController | null>(null);
   const working = useRef(false);
@@ -106,6 +107,7 @@ export function useOwnCustomStatusEditor(
     )
       .then((result) => {
         if (controller.signal.aborted || readCycle.signal.aborted) return;
+        setRetryingProfile(false);
         setIssue(undefined);
         setCurrent(
           result &&
@@ -117,6 +119,7 @@ export function useOwnCustomStatusEditor(
       })
       .catch((error) => {
         if (controller.signal.aborted || readCycle.signal.aborted) return;
+        setRetryingProfile(false);
         const failure = workspaceFailure(error, "network");
         if (failure === "unauthorized" || failure === "session")
           sessionIssue(failure);
@@ -303,8 +306,9 @@ export function useOwnCustomStatusEditor(
     attempt,
     submit,
     retryRecent: () => setRecent("retry"),
+    retryingProfile,
     retryProfile: () => {
-      setIssue(undefined);
+      setRetryingProfile(true);
       readCycle.abort();
       setReadCycle(new AbortController());
     },
