@@ -1384,6 +1384,38 @@ test.each(["batch", "address"] as const)(
   },
 );
 
+test("another mail send preserves the preceding receipt and unresolved membership", async () => {
+  const { open, account } = show();
+  const address = "lin@example.test";
+  account.addTeamMembers.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.inviteTeamEmails
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[address, "refused"]]),
+    })
+    .mockImplementationOnce(() => new Promise<never>(() => {}));
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  function send(email: string) {
+    fireEvent.change(search, { target: { value: email } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(invite);
+  }
+  send(address);
+  const check = await dialog.findByRole("button", { name: "Check" });
+  const receipt = "Accepted: 0. Failed: 1. Unconfirmed: 0.";
+  await dialog.findByText(receipt);
+  send("other@example.test");
+  expect(account.inviteTeamEmails).toHaveBeenCalledTimes(2);
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(dialog.getByText(receipt)).toBeTruthy();
+  expect(dialog.getByText("Unconfirmed: 1")).toBeTruthy();
+  expect(check.isConnected).toBe(true);
+});
+
 test("announces a refused resend and the earlier uncertainty during member addition", async () => {
   const { open, account, report } = show();
   const address = "lin@example.test";

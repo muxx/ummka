@@ -618,11 +618,11 @@ export function TeamInvitePeopleDialog({
         (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
         (pickedEmails.size > 0 && !canSend));
   const checkBlocked = busy || invitingGuests || !pending.size;
-  const showCheck =
-    !invitingGuests &&
-    !choosingChannels &&
-    pending.size >
-      (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+  // Pending also contains recipients of the current request before it settles.
+  const unconfirmed =
+    pending.size -
+    (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+  const showCheck = !invitingGuests && !choosingChannels && unconfirmed > 0;
   useLayoutEffect(() => {
     if (showCheck || !restoreCheckFocus.current) return;
     restoreCheckFocus.current = false;
@@ -802,7 +802,6 @@ export function TeamInvitePeopleDialog({
     const deliver = addresses.length > 0;
     const { controller, signal } = beginOperation(checking ? "check" : "add");
     setCheckFailed(false);
-    setLatestResult({ added: 0, failed: 0, revealPending: false });
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
@@ -1022,10 +1021,8 @@ export function TeamInvitePeopleDialog({
   const pickedCount = (invitingGuests ? 0 : selected.size) + pickedEmails.size;
   const atLimit = pickedCount >= teamMemberAdditionLimit;
   const countMessage =
-    !invitingGuests &&
-    pending.size &&
-    (working !== "add" || latestResult.revealPending)
-      ? text.unknown(pending.size)
+    !invitingGuests && unconfirmed > 0
+      ? text.unknown(unconfirmed)
       : atLimit
         ? text.limit
         : pickedCount
@@ -1050,13 +1047,12 @@ export function TeamInvitePeopleDialog({
       : pickedEmails.size
         ? emailText.sending
         : text.sending;
-  const sendingMail = working === "add" && pickedEmails.size > 0;
   const messages = [
     working ? progress : "",
     receiptMessage,
     disabledMessage,
-    sendingMail ? "" : mailMessage,
-    sendingMail ? "" : resendMessage,
+    mailMessage,
+    resendMessage,
     !working && invitingGuests && missingChannels
       ? guestText.missingChannels
       : "",
