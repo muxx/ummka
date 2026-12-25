@@ -1,6 +1,7 @@
 import {
   type MouseEventHandler,
   type RefObject,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -187,13 +188,21 @@ export function SearchResultsPanel({
   const controls = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const retryControl = useRef<HTMLButtonElement>(null);
-  const tabAction = useRef<HTMLButtonElement>(null);
-  const [waiting, setWaiting] = useState<{
-    kind: SearchKind;
-    rowCount: number;
-    focused: boolean;
-    retry: boolean;
-  } | null>(null);
+  const removedAction = useRef<{ kind: SearchKind; rowCount: number } | null>(
+    null,
+  );
+  const rowCount = tab?.items.length ?? 0;
+  // Ref cleanup runs before removal, even when focus arrived after the click.
+  const tabAction = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button) return;
+      return () => {
+        if (document.activeElement === button)
+          removedAction.current = { kind: selected, rowCount };
+      };
+    },
+    [selected, rowCount],
+  );
   useLayoutEffect(() => {
     const pane = heading.current?.closest("aside");
     if (pane && isAndroid && fullScreenSearch())
@@ -240,14 +249,15 @@ export function SearchResultsPanel({
   const [retrying, setRetrying] = useState(false);
   const opening = useRef({ restore, focus });
   const denied = searchRowsDenied(tab?.error);
-  const loading = !scopeUnavailable && (pending || tab?.status === "loading");
+  const retryingPage = tab?.status === "retrying";
+  const loading =
+    !scopeUnavailable && (pending || tab?.status === "loading" || retryingPage);
   const hasRows = !denied && Boolean(tab?.items.length);
   const failed = tab?.status === "error";
   const empty = tab?.status === "ready" && !hasRows;
   const scopeName = scope ? scope.displayName || scope.name : null;
   const failedIn = text.failedIn(scopeName);
   const firstRead = loading && !hasRows;
-  const retryingPage = loading && waiting?.kind === selected && waiting.retry;
   const showRetry = failed || retryingPage;
   const canContinue = hasRows && online && !tab?.isEnd;
   useEffect(() => {
@@ -303,11 +313,12 @@ export function SearchResultsPanel({
     setRetrying(false);
   }, [issue, pending, retrying, editButton]);
   useLayoutEffect(() => {
-    if (!waiting || (waiting.kind === selected && loading)) return;
-    setWaiting(null);
+    const waiting = removedAction.current;
+    removedAction.current = null;
     if (
-      !waiting.focused ||
+      !waiting ||
       waiting.kind !== selected ||
+      loading ||
       document.activeElement !== document.body
     )
       return;
@@ -316,23 +327,11 @@ export function SearchResultsPanel({
     );
     const result =
       matches?.item(waiting.rowCount) ?? matches?.item(matches.length - 1);
-    (
-      tabAction.current ??
-      focusableResult(result) ??
-      editButton.current
-    )?.focus();
-  }, [loading, selected, editButton, waiting]);
+    (focusableResult(result) ?? editButton.current)?.focus();
+  });
   function requestTab(action: "more" | "retry") {
     if (!session || loading) return;
-    setWaiting({
-      retry: action === "retry",
-      focused: document.activeElement === tabAction.current,
-      kind: selected,
-      rowCount:
-        list.current?.querySelectorAll(".search-result-card").length ?? 0,
-    });
-    if (action === "more") void session.more();
-    else void session.retry();
+    void session[action]();
   }
   const patterns = useMemo(() => searchResultPatterns(terms), [terms]);
   const conditions = searchConditions(terms);

@@ -20,7 +20,7 @@ type Page<Row> = {
   matches?: Highlights;
 };
 type Tab<Row> = {
-  status: "idle" | "loading" | "ready" | "error";
+  status: "idle" | "loading" | "retrying" | "ready" | "error";
   items: readonly Row[];
   matches: Highlights;
   retentionTime: number;
@@ -59,7 +59,11 @@ function resultTab<Row extends { id: string }>(
     if (pending || state.isEnd) return;
     const controller = new AbortController();
     pending = controller;
-    state = { ...state, status: "loading", error: null };
+    state = {
+      ...state,
+      status: state.status === "error" ? "retrying" : "loading",
+      error: null,
+    };
     changed();
     try {
       controller.signal.throwIfAborted();
