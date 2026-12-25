@@ -100,7 +100,10 @@ import {
   threadAuthors,
 } from "./thread-mention-authors.ts";
 import { compareReplies } from "./thread-page-policy.ts";
-import { firstVisibleThreadReply } from "./thread-reading-place.ts";
+import {
+  firstVisibleThreadReply,
+  visibleThreadReplyOffset,
+} from "./thread-reading-place.ts";
 import {
   firstUnreadReply,
   isLatestThreadWindow,
@@ -129,7 +132,7 @@ import {
   appendedMessagePosition,
   focusOutsideTimelinePost,
   isReadingVisible,
-  isTimelineRangeClamp,
+  isTimelineLayoutScroll,
   isTimelineScrollPosition,
   measureTimelineFrame,
   observeTimelineContent,
@@ -3017,17 +3020,21 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           ? this.postRow(pane, focusedId)
           : null;
       if (row?.dataset.postId) {
-        const bounds = pane.getBoundingClientRect();
-        const box = row.getBoundingClientRect();
-        const offset = box.top - threadReplyEntranceY(row) - bounds.top;
         if (
           !explicitFocus &&
           place.id === focusedId &&
           place.offset !== undefined
         )
           openingAnchor = { id: focusedId, offset: place.offset };
-        else if (offset < bounds.height && offset + box.height > 0)
-          openingAnchor = { id: row.dataset.postId, offset };
+        else {
+          const offset = visibleThreadReplyOffset(
+            pane,
+            row,
+            pane.getBoundingClientRect(),
+          );
+          if (offset !== undefined)
+            openingAnchor = { id: row.dataset.postId, offset };
+        }
       }
     }
     return {
@@ -3099,9 +3106,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (this.openingLink && this.centering.pending) return place;
     const linked = this.openingLink && this.postRow(pane, this.openingLink);
     if (linked) {
-      const box = linked.getBoundingClientRect();
-      const offset = box.top - threadReplyEntranceY(linked) - bounds.top;
-      if (offset < bounds.height && offset + box.height > 0)
+      const offset = visibleThreadReplyOffset(pane, linked, bounds);
+      if (offset !== undefined)
         return { ...place, id: linked.dataset.postId, offset };
     }
     const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
@@ -3133,7 +3139,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       id: row.dataset.postId,
       fragment:
         top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
-      offset: top - bounds.top,
+      offset: (top - bounds.top) / (pane.currentCSSZoom ?? 1),
     };
   }
   isReceiptEnd() {
@@ -3163,6 +3169,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (start < 0) return place;
     if (place.atEnd) return { ...place, visibleCount: replies.length - start };
     const bottom = pane.getBoundingClientRect().bottom;
+    const zoom = pane.currentCSSZoom ?? 1;
     let low = start;
     let high = replies.length;
     while (low + 1 < high) {
@@ -3172,7 +3179,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       );
       if (
         row &&
-        row.getBoundingClientRect().top - threadReplyEntranceY(row) < bottom
+        row.getBoundingClientRect().top - threadReplyEntranceY(row) * zoom <
+          bottom
       )
         low = index;
       else high = index;
@@ -3230,7 +3238,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         part && row
           ? part.offset -
             (part.node.getBoundingClientRect().top -
-              row.getBoundingClientRect().top)
+              row.getBoundingClientRect().top) /
+              (pane.currentCSSZoom ?? 1)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
       // Keep the intended offset through fractional writes. A physical
@@ -3405,7 +3414,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             const pane = this.pane.current;
             if (!pane) return;
             const movement = observeTimelineOffset(pane);
-            if (isTimelineRangeClamp(pane, this.lastViewport)) {
+            if (isTimelineLayoutScroll(pane, this.lastViewport)) {
               this.lastViewport = recordTimelineScroll(
                 pane,
                 this.lastViewport?.withinFollowDistance,

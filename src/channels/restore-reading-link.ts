@@ -19,10 +19,11 @@ function scrollReadingLinkIntoView(
 ) {
   const linkBounds = link.getBoundingClientRect();
   const paneBounds = pane.getBoundingClientRect();
+  const zoom = pane.currentCSSZoom ?? 1;
   const shift =
     offsetInPost === undefined
       ? 0
-      : linkBounds.top - row.getBoundingClientRect().top - offsetInPost;
+      : linkBounds.top - row.getBoundingClientRect().top - offsetInPost * zoom;
   // The thread viewport is clipped by its frame while its ResizeObserver
   // is still applying the new height after the return bar changes.
   const frameBounds = pane.closest(".timeline-frame")?.getBoundingClientRect();
@@ -37,8 +38,8 @@ function scrollReadingLinkIntoView(
   const targetTop =
     pane.scrollTop +
     (linkBounds.top < top
-      ? Math.floor((linkBounds.top - top) / (pane.currentCSSZoom ?? 1))
-      : Math.ceil((linkBounds.bottom - bottom) / (pane.currentCSSZoom ?? 1)));
+      ? Math.floor((linkBounds.top - top) / zoom)
+      : Math.ceil((linkBounds.bottom - bottom) / zoom));
   setTimelineScrollTop(pane, targetTop);
 
   // At the end of a thread the old feed height can limit the scroll range.

@@ -334,7 +334,7 @@ class TimelineScroller extends Component<ScrollProps> {
         if (
           movement &&
           !this.centering.isZoomRounding(pane, movement) &&
-          !this.position.isRangeClamp(pane)
+          !this.position.isLayoutScroll(pane)
         )
           return;
         observeTimelineOffset(pane);
@@ -358,7 +358,7 @@ class TimelineScroller extends Component<ScrollProps> {
       return false;
     // The native scrollbar can move before scroll is delivered. Leave
     // the delta for the scroll handler so edge paging still works.
-    if (pendingTimelineMovement(pane) && !this.position.isRangeClamp(pane)) {
+    if (pendingTimelineMovement(pane) && !this.position.isLayoutScroll(pane)) {
       this.props.onScrollIntent?.();
       return false;
     }
@@ -510,7 +510,7 @@ class TimelineScroller extends Component<ScrollProps> {
     // Sample before an anchor write can mask the drag, then check for
     // nearby pages at the fitted height. The later scroll event sees no delta.
     const movement = observeTimelineOffset(pane);
-    const dragged = movement && !this.position.isRangeClamp(pane);
+    const dragged = movement && !this.position.isLayoutScroll(pane);
     if (dragged) this.linkedPost = undefined;
     const reading = this.position.beforeLayout(pane, this.readingContext());
     pane.style.width = inline;
@@ -548,7 +548,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       this.linkedPost &&
       pendingTimelineMovement(pane) &&
-      !this.position.isRangeClamp(pane)
+      !this.position.isLayoutScroll(pane)
     )
       this.linkedPost = undefined;
     const historical =

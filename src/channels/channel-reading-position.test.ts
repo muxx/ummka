@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { ChannelReadingPosition } from "./channel-reading-position.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
@@ -55,3 +55,86 @@ test.each([1, 1.25])(
     expect(position.forContentResize(pane, false)).toBeUndefined();
   },
 );
+
+test.each([false, true])(
+  "a channel under a side thread keeps the same slice through zoom and reset (card: %s)",
+  (card) => {
+    const pane = document.createElement("section");
+    const row = document.createElement("article");
+    row.dataset.postId = "reading";
+    pane.append(row);
+    document.body.append(pane);
+    onTestFinished(() => pane.remove());
+    let zoom = 1;
+    let above = 811;
+    let inside = 320;
+    let top = 1264;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 490 },
+      scrollHeight: { value: 2400 },
+      currentCSSZoom: { get: () => zoom },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.round(value * zoom) / zoom;
+        },
+      },
+    });
+    const rect = (start: number, height: number) =>
+      new DOMRect(0, (116 + start) * zoom, 640 * zoom, height * zoom);
+    pane.getBoundingClientRect = () => rect(0, 490);
+    row.getBoundingClientRect = () => rect(above - top, 808);
+    if (card) {
+      row.innerHTML =
+        '<div class="timeline-post-body"><div class="published-post-cards"><div data-published-card-origin><div data-published-card><div data-published-card-part="body"></div></div></div></div></div>';
+      const content = row.querySelector("[data-published-card-part]");
+      const parent = content?.parentElement;
+      if (!content || !parent) throw Error("Missing card");
+      content.getBoundingClientRect = () => rect(above + inside - top, 180);
+      parent.getBoundingClientRect = content.getBoundingClientRect;
+    }
+    const position = new ChannelReadingPosition();
+    setTimelineScrollTop(pane, top);
+    position.remember(pane, live, "scroll");
+    for (const scale of [1.25, 1, 0.8, 0.9, 1.1, 1.25, 1]) {
+      zoom = scale;
+      pane.scrollTop = top;
+      if (position.readScroll(pane)?.changed)
+        position.remember(pane, live, "scroll");
+      const reading = position.beforeLayout(pane, live);
+      above = scale === 1 ? 811 : 836;
+      inside = scale === 1 ? 320 : 340;
+      position.restore(pane, reading);
+      position.remember(pane, live);
+      const slice = above - top + (card ? inside : 0);
+      expect(Math.abs(slice - (card ? -133 : -453))).toBeLessThan(1.5);
+    }
+  },
+);
+
+test("zoom rounding keeps the anchor without masking the next physical pixel", () => {
+  const pane = document.createElement("section");
+  let zoom = 1.25;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 490 },
+    scrollHeight: { value: 2400 },
+    currentCSSZoom: { get: () => zoom },
+  });
+  const position = new ChannelReadingPosition();
+  setTimelineScrollTop(pane, 1172.8);
+  position.remember(pane, live, "scroll");
+  zoom = 1;
+  pane.scrollTop = 1173;
+  expect(position.readScroll(pane)).toBeUndefined();
+  pane.scrollTop -= 0.5;
+  expect(position.readScroll(pane)).toEqual({ movement: -0.5, changed: true });
+  position.remember(pane, live, "scroll");
+  zoom = 1.25;
+  position.remember(pane, live);
+  pane.scrollTop -= 0.4;
+  expect(position.readScroll(pane)?.movement).toBeCloseTo(-0.4);
+  position.remember(pane, live, "scroll");
+  zoom = 1;
+  pane.scrollTop += 12;
+  expect(position.readScroll(pane)).toEqual({ movement: 12, changed: true });
+});

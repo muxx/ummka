@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { capturePublishedReadingOrigin } from "./published-reading-history.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
 
 afterEach(() => {
@@ -73,48 +74,55 @@ test.each(["cancel", "resize", "still limited"])(
   },
 );
 
-test("a link return restores the source offset in a zoomed feed", () => {
-  vi.useFakeTimers();
-  const { container } = render(
-    <div className="thread-feed">
-      <article data-post-id="source">
-        <a href="https://example.test/" data-published-link="">
-          Source
-        </a>
-      </article>
-    </div>,
-  );
-  const row = screen.getByRole("article");
-  const link = screen.getByRole("link");
-  const pane = row.parentElement;
-  if (!pane) throw Error("Missing viewport");
-  Object.defineProperties(pane, {
-    currentCSSZoom: { value: 1.25 },
-    clientHeight: { value: 400 },
-    scrollHeight: { value: 1200 },
-  });
-  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 500);
-  row.getBoundingClientRect = () =>
-    new DOMRect(0, 600 - pane.scrollTop * 1.25, 300, 50);
-  link.getBoundingClientRect = row.getBoundingClientRect;
-  const stop = restoreReadingLink(
-    { current: container },
-    {
+test.each([
+  { from: 1.25, to: 1.25, inside: 0, growth: 0, expected: 400 },
+  { from: 1, to: 1.25, inside: 310, growth: 0, expected: 400 },
+  { from: 1.25, to: 1, inside: 310, growth: 0, expected: 400 },
+  { from: 1, to: 1.25, inside: 310, growth: 4, expected: 414 },
+])(
+  "a link return preserves the source from $from to $to zoom with $growth px of reflow",
+  ({ from, to, inside, growth, expected }) => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <div className="thread-feed timeline-scroll">
+        <article data-post-id="source">
+          <a href="https://example.test/" data-published-link="">
+            Source
+          </a>
+        </article>
+      </div>,
+    );
+    const row = screen.getByRole("article");
+    const link = screen.getByRole<HTMLAnchorElement>("link");
+    const pane = row.parentElement;
+    if (!pane) throw Error("Missing viewport");
+    let zoom = from;
+    let offset = inside;
+    Object.defineProperties(pane, {
+      currentCSSZoom: { get: () => zoom },
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+    });
+    const box = (top: number, height: number) =>
+      new DOMRect(0, top * zoom, 300 * zoom, height * zoom);
+    pane.getBoundingClientRect = () => box(0, 400);
+    row.getBoundingClientRect = () => box(480 - pane.scrollTop, offset + 40);
+    link.getBoundingClientRect = () => box(480 - pane.scrollTop + offset, 20);
+    pane.scrollTop = 400;
+    const origin = capturePublishedReadingOrigin(link, {
       teamId: "team",
-      channelId: "channel",
-      rootId: "root",
-      postId: "source",
-      link: { href: "https://example.test/", occurrence: 0 },
-      reading: {
-        atBottom: false,
-        top: 0,
-        anchors: [{ id: "source", offset: 100, published: true }],
-      },
-    },
-    vi.fn(),
-  );
-  vi.advanceTimersToNextFrame();
-  expect(pane.scrollTop).toBe(400);
-  expect(document.activeElement).toBe(link);
-  stop();
-});
+      threadChannelId: "channel",
+      threadRootId: "root",
+    });
+    if (!origin) throw Error("Missing source");
+    // Keep the original clipping unless the link moved inside the post.
+    pane.scrollTop = 0;
+    zoom = to;
+    offset += growth;
+    const stop = restoreReadingLink({ current: container }, origin, vi.fn());
+    vi.advanceTimersToNextFrame();
+    expect(pane.scrollTop).toBe(expected);
+    expect(document.activeElement).toBe(link);
+    stop();
+  },
+);

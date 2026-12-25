@@ -1,5 +1,8 @@
 import { expect, onTestFinished, test } from "vitest";
-import { firstVisibleThreadReply } from "./thread-reading-place.ts";
+import {
+  firstVisibleThreadReply,
+  visibleThreadReplyOffset,
+} from "./thread-reading-place.ts";
 
 function replies() {
   const pane = document.createElement("section");
@@ -49,24 +52,27 @@ test("finding a late reply takes logarithmically many measurements, and the firs
   );
 });
 
-test("selection motion does not change the stored offset of an entering reply", () => {
-  const { pane, rows } = replies();
-  const { row, box } = rows[120];
-  document.body.append(pane);
-  onTestFinished(() => pane.remove());
-  const wrapper = row.parentElement as HTMLElement;
-  wrapper.dataset.selectionEnter = "";
-  wrapper.style.translate = "0px 32px";
-  row.getBoundingClientRect = () =>
-    new DOMRect(0, box.top + 32, 400, box.height);
-  const found = firstVisibleThreadReply(
-    pane,
-    new DOMRect(0, box.top + 2, 400, 20),
-  );
-  expect(found?.row).toBe(row);
-  expect(found?.top).toBe(box.top);
-  expect(found?.shift).toBe(32);
-});
+test.each([1, 1.25])(
+  "selection motion keeps the same reply offset at scale %s",
+  (zoom) => {
+    const { pane, rows } = replies();
+    const { row, box } = rows[120];
+    document.body.append(pane);
+    onTestFinished(() => pane.remove());
+    Object.defineProperty(pane, "currentCSSZoom", { value: zoom });
+    const wrapper = row.parentElement as HTMLElement;
+    wrapper.dataset.selectionEnter = "";
+    wrapper.style.translate = "0px 32px";
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, box.top + 32 * zoom, 400, box.height);
+    const bounds = new DOMRect(0, box.top + 2 * zoom, 400, 20);
+    const found = firstVisibleThreadReply(pane, bounds);
+    expect(visibleThreadReplyOffset(pane, row, bounds)).toBe(-2);
+    expect(found?.row).toBe(row);
+    expect(found?.top).toBe(box.top);
+    expect(found?.shift).toBe(32 * zoom);
+  },
+);
 
 test("a reply without a layout box cannot hide an earlier visible reply", () => {
   const { pane, rows } = replies();
