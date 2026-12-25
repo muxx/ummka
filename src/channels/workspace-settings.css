@@ -577,8 +577,10 @@
   opacity: 0.6;
 }
 /* Keep focus outlines at full contrast while the value is dimmed. */
-.workspace-settings__panel [data-slow="true"] > .window-select__trigger {
-  border-color: color-mix(in srgb, var(--field-border) 60%, var(--canvas));
+@supports (border-color: color-mix(in srgb, black 60%, white)) {
+  .workspace-settings__panel [data-slow="true"] > .window-select__trigger {
+    border-color: color-mix(in srgb, var(--field-border) 60%, var(--canvas));
+  }
 }
 :root[data-keyboard-navigation] .settings-check[data-focused] {
   outline: 2px solid var(--keyboard-focus);
