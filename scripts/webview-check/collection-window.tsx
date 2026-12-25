@@ -974,6 +974,26 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
           "Closing mentions did not restore focus to its toolbar button",
         );
     });
+    const reactions = compact
+      ? mentions
+      : await ui.findByRole("button", { name: /^Reactions to my messages/ });
+    click(reactions);
+    if (compact) {
+      const tab = await ui.findByRole("tab", { name: /^Reactions/ });
+      if (tab.getAttribute("aria-selected") !== "true") click(tab);
+    }
+    const reactionList = await ui.findByRole(
+      compact ? "tabpanel" : "region",
+      { name: compact ? /^Reactions/ : "Reactions to my messages" },
+      { timeout: 10000 },
+    );
+    checkCollectionProgress(reactionList);
+    const reactionPane = await findPane(compact ? title : "Reactions");
+    click(reactionPane.getByRole("button", { name: "Close panel" }));
+    await waitFor(() => {
+      if (reactionList.isConnected || document.activeElement !== reactions)
+        throw Error("Closing reactions did not restore the activity opener");
+    });
     const timeline = (await ui.findByText("Town fixture message")).closest(
       "article",
     );
