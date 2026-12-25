@@ -884,12 +884,13 @@ impl crate::realtime::EventConsumer for WindowSink {
             return Ok(Some(Address::DirectoryAccessChanged));
         }
         if let Some(user) = event.updated_user(self.account.user_id())? {
-            if let Some(active) = user.active()?
+            let change = user.change()?;
+            if let Some(active) = change.active
                 && self.active_members.lock().unwrap().record(user.id, active)
             {
                 self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
             }
-            return Ok(Some(Address::ProfileChanged(user.change()?)));
+            return Ok(Some(Address::ProfileChanged(change)));
         }
         if let Some(change) = event.post_reaction_address(self.account.user_id())? {
             return Ok(Some(Address::Reaction(change)));

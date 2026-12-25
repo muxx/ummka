@@ -278,12 +278,23 @@ export function createWarmAuthorProfiles() {
   }
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
+  type StaleClaims = Map<string, { order: number; retained?: string }>;
+  function staleClaim(
+    claims: StaleClaims | null,
+    id: string,
+    name: string,
+    order = 0,
+  ) {
+    if (!claims) return true;
+    const change = claims.get(id);
+    return change && change.order >= order && change.retained !== name;
+  }
   const reads = new Set<{
     saved: Map<string, boolean>;
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
-    staleClaims: Map<string, number> | null;
+    staleClaims: StaleClaims | null;
     confirmedDuringRead: Map<string, bigint>;
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
@@ -869,7 +880,7 @@ export function createWarmAuthorProfiles() {
       >,
     ) {
       if (change.kind === "profileChanged") {
-        this.invalidateMentions(change.userId, change.username);
+        this.invalidateMentions(change.userId, change.username, change.active);
       } else if (
         change.kind === "directoryExpanded" ||
         (change.kind === "membership" &&
@@ -896,12 +907,37 @@ export function createWarmAuthorProfiles() {
           if (!mentionOwners.has(name)) names.add(name);
       invalidateNames(names);
     },
-    invalidateMentions(userId?: string, username?: string) {
+    invalidateMentions(userId?: string, username?: string, active?: boolean) {
       if (closed) return;
+      const owner = username ? mentionOwners.get(username) : undefined;
+      // The event cannot grant access or extend a lookup's six-hour lifetime.
+      const retained =
+        active === true &&
+        userId &&
+        username &&
+        owner?.verified &&
+        owner.id === userId &&
+        owner.profile?.id === userId &&
+        owner.profile.username === username &&
+        !owner.profile.deleteAt &&
+        !owner.savedOnly &&
+        !this.mentionConflicts(username, userId) &&
+        !owner.lookup?.ambiguous &&
+        (!owner.lookup?.id || owner.lookup.id === userId)
+          ? username
+          : undefined;
       // A profile read can still be learning this ID's first username.
       for (const read of reads) {
         if (!userId) read.staleClaims = null;
-        else read.staleClaims?.set(userId, observationOrder);
+        else if (read.staleClaims) {
+          const prior = read.staleClaims.get(userId);
+          // Never undo a rename or a revocation crossed by this same read.
+          read.staleClaims.set(userId, {
+            order: observationOrder,
+            retained:
+              prior && prior.retained !== retained ? undefined : retained,
+          });
+        }
       }
       const names = new Set<string>();
       for (const [name, binding] of mentionOwners) {
@@ -917,6 +953,7 @@ export function createWarmAuthorProfiles() {
       for (const visible of visibleNames.values())
         for (const name of visible)
           if (!userId || name === username) names.add(name);
+      if (retained) names.delete(retained);
       invalidateNames(names);
     },
     demoteMentionProfiles() {
@@ -1064,7 +1101,7 @@ export function createWarmAuthorProfiles() {
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
-        staleClaims: new Map<string, number>() as Map<string, number> | null,
+        staleClaims: new Map() as StaleClaims | null,
         confirmedDuringRead: new Map<string, bigint>(),
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
@@ -1086,11 +1123,7 @@ export function createWarmAuthorProfiles() {
           // crossed the request without matching any previously known name.
           const stale = new Set<string>();
           for (const [name, id] of batch)
-            if (
-              id !== null &&
-              (!pending.staleClaims ||
-                (pending.staleClaims.get(id) ?? 0) >= order)
-            )
+            if (id !== null && staleClaim(pending.staleClaims, id, name, order))
               stale.add(name);
           if (stale.size) {
             invalidateNames(stale);
@@ -1143,10 +1176,7 @@ export function createWarmAuthorProfiles() {
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             const prior = mentionOwners.get(name);
-            if (
-              id !== null &&
-              (pending.staleClaims === null || pending.staleClaims.has(id))
-            ) {
+            if (id !== null && staleClaim(pending.staleClaims, id, name)) {
               // This write may already be visible through SQLite. Fence the
               // spelling learned after the event as well as its late receipt.
               if (

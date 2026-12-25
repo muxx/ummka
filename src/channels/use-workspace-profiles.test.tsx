@@ -1657,6 +1657,20 @@ test("only expired visible names refresh on resume and SQLite echoes never exten
     await waitFor(() =>
       expect(view.result.current.unmatchedMentions?.has("member.")).toBe(true),
     );
+    const statusChanged = () =>
+      act(async () => {
+        authors.invalidateDirectory({
+          kind: "profileChanged",
+          userId: member.id,
+          username: "member",
+          active: true,
+          customStatus: "",
+          updateAt: 101,
+        });
+      });
+    clock.mockReturnValue(start + sixHours - 1000);
+    await statusChanged();
+    expect(connection.profileReads).toHaveBeenCalledTimes(1);
     clock.mockReturnValue(start + sixHours - 1);
     view.rerender(["member", "member.", "peer"]);
     await waitFor(() =>
@@ -1672,12 +1686,16 @@ test("only expired visible names refresh on resume and SQLite echoes never exten
       connection.profileReads.mock.calls.map(([q]) => q.usernames),
     ).toEqual([["member", "member."], ["peer"]]);
     clock.mockReturnValue(start + sixHours);
+    await statusChanged();
+    expect(connection.profileReads).toHaveBeenCalledTimes(2);
     await resume();
     expect(
       connection.profileReads.mock.calls.map(([q]) => q.usernames),
     ).toEqual([["member", "member."], ["peer"], ["member", "member."]]);
     expect(view.result.current.mentionUsernames?.member).toBe(member.id);
     expect(view.result.current.unmatchedMentions?.has("member.")).toBe(true);
+    await statusChanged();
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id);
     await act(async () => held.resolve([member]));
     await resume();
     expect(connection.profileReads).toHaveBeenCalledTimes(3);
