@@ -1419,6 +1419,66 @@ test("reconnecting after a failed profile read disables Retry and announces the 
   }
 });
 
+test("a typed draft retains the opening layout when profile fails before history", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockRejectedValue(new Error());
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () => new Promise<never>(() => {}),
+  );
+  click("Account");
+  click("Set a custom status");
+  input("Status", "Typing");
+  await screen.findByRole("alert");
+  const field = textBox("Status");
+  expect(
+    field.closest(".own-status-fields")?.hasAttribute("data-reserve-choices"),
+  ).toBe(true);
+  expect(field.value).toBe("Typing");
+});
+
+test("an empty profile keeps the action row reserved until history returns", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+  let finish!: () => void;
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () =>
+      new Promise<[]>((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  click("Account");
+  click("Set a custom status");
+  const clear = document.querySelector<HTMLButtonElement>(".own-status-clear");
+  expect(clear?.style.visibility).toBe("hidden");
+  await act(async () => {});
+  expect(clear?.isConnected).toBe(true);
+  expect(clear?.disabled).toBe(true);
+  await act(async () => finish());
+  expect(clear?.isConnected).toBe(false);
+});
+
+test("an offline history retry preserves the failure and waits for an explicit retry", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  f.show({ online: false });
+  expect(retry.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(retry);
+  f.show({ online: true });
+  await act(async () => {});
+  expect(button("Retry")).toBe(retry);
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledOnce();
+  click("Retry");
+  await act(async () => {});
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+});
+
 test("retrying a profile read keeps the feedback beside a typed draft", async () => {
   const f = fixture({ customStatuses: true });
   f.connection.readOwnCustomStatus = vi
@@ -1515,7 +1575,11 @@ test("a failed recent list leaves suggestions usable and retries only that read"
   for (let i = 0; i < 8 && document.activeElement !== choice; i++)
     await keyboard.tab();
   expect(document.activeElement).toBe(choice);
+  const field = textBox("Status");
+  const reveal = vi.fn();
+  Object.defineProperty(field, "scrollIntoView", { value: reveal });
   await act(async () => finish());
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest" });
   expect(choice.isConnected).toBe(false);
   expect(document.activeElement).toBe(textBox("Status"));
   await keyboard.keyboard("Draft");

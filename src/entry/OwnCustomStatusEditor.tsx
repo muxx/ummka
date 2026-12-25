@@ -240,7 +240,9 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
-  const reserveChoices = model.waiting && !edits ? openedEmpty : !has;
+  const reserveClear =
+    !original && (model.waiting || model.current === undefined);
+  const reserveChoices = model.waiting ? openedEmpty : !has;
   const showWaiting = useDelayedVisibility(
     model.reading && !has && model.issue !== "disabled",
   );
@@ -251,10 +253,14 @@ export function OwnCustomStatusEditor({
       !focusedChoice.current.isConnected &&
       document.activeElement === document.body
     )
-      input.current?.focus({ preventScroll: true });
+      revealInput();
   });
-  function retry(read: () => void) {
+  function revealInput() {
     input.current?.focus({ preventScroll: true });
+    input.current?.scrollIntoView({ block: "nearest" });
+  }
+  function retry(read: () => void) {
+    revealInput();
     read();
   }
   const end =
@@ -561,6 +567,7 @@ export function OwnCustomStatusEditor({
                     ? c.retry + " · " + c.recent
                     : undefined
                 }
+                disabled={!workspace.online}
                 onClick={() => retry(model.retryRecent)}
               >
                 {c.retry}
@@ -681,15 +688,13 @@ export function OwnCustomStatusEditor({
             </p>
           )}
           <div className="own-profile-actions">
-            {(original || model.current === undefined) && !model.attempt && (
+            {(original || reserveClear) && !model.attempt && (
               <button
                 type="button"
                 ref={clearAction}
                 className="form-action own-status-clear"
-                style={original ? undefined : { visibility: "hidden" }}
-                disabled={
-                  !editable || !workspace.online || model.current === undefined
-                }
+                style={reserveClear ? { visibility: "hidden" } : undefined}
+                disabled={reserveClear || !editable || !workspace.online}
                 onClick={() => {
                   setPicker(undefined);
                   rememberAction(clearAction.current, true);
