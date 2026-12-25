@@ -10,7 +10,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import "./workspace-dom.test-utils.ts";
 import {
-  reportSettingsError,
   useWorkspaceFeedback,
   WorkspaceFeedback,
   workspaceFeedbackDuration,
@@ -118,18 +117,4 @@ test("an announced workspace error gets its display interval after suggestions c
   expect(notice.getAttribute("data-shown")).toBe("true");
   await act(async () => vi.advanceTimersByTime(1));
   expect(notice.getAttribute("data-shown")).toBe("false");
-});
-
-test("a late settings error stays out of the workspace", () => {
-  vi.useFakeTimers();
-  const account = {};
-  const { result } = renderHook(() => useWorkspaceFeedback(account, "team"));
-  act(() => reportSettingsError(result.current.report, "en"));
-  expect(result.current.notice).toBeNull();
-  act(() =>
-    result.current.report("Muted.", { scope: "account", tone: "success" }),
-  );
-  expect(result.current.notice?.message).toBe("Muted.");
-  act(() => vi.advanceTimersByTime(workspaceFeedbackDuration));
-  expect(result.current.notice?.shown).toBe(false);
 });

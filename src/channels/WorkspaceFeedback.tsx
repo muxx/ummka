@@ -2,6 +2,7 @@ import {
   type RefObject,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -145,9 +146,10 @@ function useInlineAccountFeedback(
     pending ? openDialog : emptyNotice,
   );
   const message = active !== null && active === dialog.current ? pending : null;
-  useLayoutEffect(() => {
-    if (message) shared?.markInline(message);
-  }, [message, shared]);
+  const ready = useDeferredValue(message);
+  useEffect(() => {
+    if (ready && openDialog() === dialog.current) shared?.markInline(ready);
+  }, [ready, shared, dialog]);
   useLayoutEffect(
     () => () => {
       const last = shared?.get();
@@ -158,12 +160,10 @@ function useInlineAccountFeedback(
   // Keep the alert node in the inert parent. Only time in the active dialog counts.
   const remaining = useRef({ sequence: 0, ms: 0 });
   useEffect(() => {
-    if (!message) return;
-    if (remaining.current.sequence !== message.sequence)
-      remaining.current = {
-        sequence: message.sequence,
-        ms: workspaceFeedbackDuration,
-      };
+    if (!message?.shownInline || openDialog() !== dialog.current) return;
+    const { sequence } = message;
+    if (remaining.current.sequence !== sequence)
+      remaining.current = { sequence, ms: workspaceFeedbackDuration };
     const budget = remaining.current;
     const start = performance.now();
     const timer = window.setTimeout(() => shared?.expire(message), budget.ms);
@@ -171,8 +171,8 @@ function useInlineAccountFeedback(
       window.clearTimeout(timer);
       budget.ms -= performance.now() - start;
     };
-  }, [message, shared]);
-  return pending?.shownInline ? pending : message;
+  }, [message, shared, dialog]);
+  return pending?.shownInline ? pending : null;
 }
 
 export function SettingsSaveError({

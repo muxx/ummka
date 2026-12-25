@@ -565,7 +565,7 @@ export function useSettingsResults(
   }, []);
   const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
   useEffect(() => {
-    if (!dialog.current || activeDialog !== dialog.current) return;
+    if (!activeDialog || openDialog() !== dialog.current) return;
     if (results.some((item) => !item.expires)) {
       const expires = Date.now() + workspaceFeedbackDuration;
       setResults((items) =>

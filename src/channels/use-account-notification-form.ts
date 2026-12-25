@@ -306,11 +306,9 @@ export function useAccountNotificationForm(
           current.collapsedThreads,
         )
       ) {
-        // This queued choice superseded the previous request even though
-        // policy now prevents sending it.
-        if (issued.get(connection)?.entry.change.kind === change.kind)
-          issued.delete(connection);
-        finish("refused");
+        // A failed readback owns recovery, not the unsent selection.
+        if (issued.get(connection)?.unknown) setChanges([]);
+        else finish("refused");
         return;
       }
       const operation: Issued = { entry, started };

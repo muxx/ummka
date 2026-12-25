@@ -35,13 +35,10 @@ function AccountNotificationSettings(
   const dialog = useRef<HTMLDialogElement>(null);
   const { report } = useWorkspaceFeedback(account, "team");
   const { saved, announcements } = useSettingsResults(dialog, props.language);
+  const onSaveError = () => reportSettingsError(report, props.language);
   return (
     <dialog open ref={dialog}>
-      <NotificationPanel
-        {...props}
-        saved={saved}
-        onSaveError={() => reportSettingsError(report, props.language)}
-      />
+      <NotificationPanel {...props} saved={saved} onSaveError={onSaveError} />
       <SettingsSaveError account={account} dialog={dialog} />
       {announcements}
     </dialog>
@@ -476,9 +473,7 @@ test("one alert lasts 2.6 seconds from the latest refusal despite a parallel suc
     const last = screen.getByRole("alert");
     expect(last).not.toBe(first);
     expect(last.textContent).toBe("Couldn’t save settings.");
-    await click(
-      screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
-    );
+    await click(screen.getByRole("checkbox", { name: /@channel/ }));
     expect(screen.getByText("Saved “@channel, @here, @all”.")).toBeTruthy();
     act(() => vi.advanceTimersByTime(1800));
     await click(sound);
@@ -499,8 +494,10 @@ test.each(["Ripple", "No sound", "Crackle"])(
 );
 async function checkSound(verified: string) {
   const profile = { desktopNotificationSound: "Bing", desktopSound: "true" };
+  const queued = verified === "Ripple";
+  const read = vi.fn(async () => ({ ...profile }));
   const connection = {
-    readOwnNotificationSettings: vi.fn(async () => ({ ...profile })),
+    readOwnNotificationSettings: read,
     updateOwnNotification: vi.fn(async () => {
       profile.desktopNotificationSound = "Ripple";
       if (verified === "No sound") profile.desktopSound = "false";
@@ -521,16 +518,20 @@ async function checkSound(verified: string) {
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   const name = verified === "No sound" ? verified : "Ripple";
   fireEvent.click(screen.getByRole("option", { name }));
+  if (queued) {
+    read.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Sound Ripple" }));
+    fireEvent.click(screen.getByRole("option", { name: "Crackle" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  }
   await screen.findByText(
     verified === name ? "Saved “Sound”." : "Couldn’t save settings.",
   );
-  expect(
-    screen.getByRole("button", { name: `Sound ${verified}` }),
-  ).toBeTruthy();
+  await screen.findByRole("button", { name: `Sound ${verified}` });
   if (verified === name) expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
-  expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(queued ? 3 : 2);
 }
 test("another sound choice announces its own confirmation after the old result", async () => {
   const connection = {
@@ -599,8 +600,11 @@ test("a picker defers both notification confirmations", async () => {
   fireEvent.click(
     screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Sound Ripple" }));
-  await act(async () => finish());
+  const picker = screen.getByRole("button", { name: "Sound Ripple" });
+  await act(async () => {
+    finish();
+    fireEvent.click(picker);
+  });
   expect(screen.queryByText(/^Saved/)).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   await screen.findByText("Saved “Sound”.");

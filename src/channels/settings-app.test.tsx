@@ -1704,37 +1704,46 @@ test.each([25, 40])(
     expect(write).toHaveBeenCalledOnce();
   },
 );
-test.each([200, 403, 408])(
+test.each([200, 403, 408, "closed"] as const)(
   "a late sound result reaches the active section once (%s)",
   checkLateSound,
 );
-async function checkLateSound(status: number) {
+async function checkLateSound(outcome: number | "closed") {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const status = outcome === "closed" ? 403 : outcome;
   const { account } = publishedConversation("Settings");
   const pending = deferred();
-  let sound = "Bing";
-  const write = vi.fn(async () => {
+  let desktopNotificationSound = "Bing";
+  const read = async () => ({ desktopNotificationSound });
+  const updateOwnNotification = vi.fn(async () => {
     await pending.promise;
     if (status !== 200) throw new ResponseError(new Response(null, { status }));
-    sound = "Ripple";
-    return { desktopNotificationSound: sound };
+    desktopNotificationSound = "Ripple";
+    return read();
   });
   Object.assign(account, {
-    readOwnNotificationSettings: async () => ({
-      desktopNotificationSound: sound,
-    }),
-    updateOwnNotification: write,
+    readOwnNotificationSettings: read,
+    updateOwnNotification,
   });
   await openSyntheticDesign();
   const dialog = await openSection("Notifications");
   stubPlayback();
   fireEvent.click(await dialog.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  if (outcome === "closed") {
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await act(async () => pending.resolve());
+    expect(screen.queryByText("Couldn’t save settings.")).toBeNull();
+    return;
+  }
   const target =
     dialog.queryByRole("button", { name: "Back" }) ??
     dialog.getByRole("tab", { name: "Display" });
   await act(async () => {
     pending.resolve();
-    await write.mock.results[0].value.catch(() => {});
+    await updateOwnNotification.mock.results[0].value.catch(() => {});
     fireEvent.click(target);
   });
   const display = dialog.queryByRole("button", { name: "Display" });
@@ -1746,9 +1755,10 @@ async function checkLateSound(status: number) {
     status === 200 ? ".workspace-announcement" : ".dialog-feedback";
   expect(notice.closest(container)).toBeTruthy();
   switchSection(dialog, "Notifications");
-  await dialog.findByRole("button", { name: `Sound ${sound}` });
+  const name = `Sound ${desktopNotificationSound}`;
+  await dialog.findByRole("button", { name });
   expect(dialog.getByText(result)).toBe(notice);
-  expect(write).toHaveBeenCalledOnce();
+  expect(updateOwnNotification).toHaveBeenCalledOnce();
 }
 
 test("the Settings gear reopens a confirmed notification choice while offline", async () => {
