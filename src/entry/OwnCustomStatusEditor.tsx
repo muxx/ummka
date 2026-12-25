@@ -159,6 +159,16 @@ export function OwnCustomStatusEditor({
     else input.current?.focus({ preventScroll: true });
     return () => node?.close();
   }, []);
+  const fields = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const area = fields.current;
+    if (!area || openedEmpty || isMobile) return;
+    // Freeze the compact desktop layout before a profile error or a remote
+    // clear can resize it. The mobile form already fills the viewport.
+    if (model.waiting && !area.style.height)
+      area.style.height = getComputedStyle(area).height;
+    if (!model.waiting && !model.busy) area.style.height = "";
+  }, [model.waiting, model.busy, openedEmpty]);
   const paletteHost = useRef<HTMLDivElement>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -248,10 +258,12 @@ export function OwnCustomStatusEditor({
   );
   const focusedChoice = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
+    const previous = focusedChoice.current;
     if (
-      focusedChoice.current &&
-      !focusedChoice.current.isConnected &&
-      document.activeElement === document.body
+      previous &&
+      (!previous.isConnected || previous.matches(":disabled")) &&
+      (document.activeElement === document.body ||
+        document.activeElement === previous)
     )
       revealInput();
   });
@@ -415,7 +427,9 @@ export function OwnCustomStatusEditor({
           dismissOutsidePalette(event.target);
       }}
       onFocusCapture={(event) => {
-        focusedChoice.current = event.target.closest(".own-status-choice");
+        focusedChoice.current = event.target.closest(
+          ".own-status-choice, .own-status-fields > p > button",
+        );
         if (document.documentElement.hasAttribute("data-keyboard-navigation"))
           dismissOutsidePalette(event.target);
         if (
@@ -446,6 +460,7 @@ export function OwnCustomStatusEditor({
       >
         <div
           tabIndex={-1}
+          ref={fields}
           data-reserve-choices={reserveChoices ? "" : undefined}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
