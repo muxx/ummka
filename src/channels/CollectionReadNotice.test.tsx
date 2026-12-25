@@ -7,99 +7,369 @@ import {
 } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
-  CollectionReadNotice,
-  usePostCollectionRefresh,
-} from "./CollectionReadNotice.tsx";
+  type CollectionKind,
+  CollectionRefresh,
+} from "./CollectionLoading.tsx";
+import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+import { CollectionScroll } from "./CollectionScroll.tsx";
+import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 function Collection({
   status,
   refresh,
   kind = "all",
 }: {
-  kind?: "all" | "pins" | "mentions" | "reactions";
+  kind?: CollectionKind;
   status: string;
   refresh: () => void;
 }) {
-  const showRefresh = usePostCollectionRefresh(status);
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <div ref={list}>
-      <h2 ref={heading}>Saved messages</h2>
-      <CollectionReadNotice
-        kind={kind}
-        showRefresh={showRefresh}
-        status={status}
-        hasResponse
-        online
-        language="en"
-        list={list}
-        heading={heading}
-        refresh={refresh}
-      />
-      <button type="button" data-collection-post="saved">
-        Preserved message
-      </button>
-    </div>
+    <>
+      <header>
+        <h2 ref={heading}>Saved messages</h2>
+        <CollectionRefresh status={status} language="en" />
+      </header>
+      <CollectionScroll pane={list} label="Messages">
+        <CollectionReadNotice
+          kind={kind}
+          status={status}
+          hasResponse
+          online
+          language="en"
+          list={list}
+          heading={heading}
+          refresh={refresh}
+        />
+        <button type="button" data-collection-post="saved">
+          Preserved message
+        </button>
+      </CollectionScroll>
+    </>
   );
 }
 
 test.each(["all", "pins", "mentions", "reactions"] as const)(
-  "keeps %s rows and retry focus while delaying refresh for three seconds",
+  "keeps %s rows and retry focus while delaying refresh for five seconds",
   (kind) => {
     vi.useFakeTimers();
-    try {
-      const refresh = vi.fn();
-      const view = render(
-        <Collection kind={kind} status="network" refresh={refresh} />,
-      );
-      const row = screen.getByRole("button", { name: "Preserved message" });
-      const retry = screen.getByRole("button", { name: /Retry update:/ });
-      retry.focus();
-      fireEvent.click(retry);
-      expect(refresh).toHaveBeenCalledOnce();
-      const notice = document.activeElement;
-      view.rerender(
-        <Collection kind={kind} status="refreshing" refresh={refresh} />,
-      );
-      expect(document.activeElement).toBe(notice);
-      expect(notice?.hasAttribute("data-quiet")).toBe(true);
-      act(() => vi.advanceTimersByTime(2_999));
-      expect(screen.queryByText("Updating the list…")).toBeNull();
-      expect(screen.getByRole("button", { name: "Preserved message" })).toBe(
-        row,
-      );
-      act(() => vi.advanceTimersByTime(1));
-      expect(screen.getByText("Updating the list…")).toBeTruthy();
-      expect(document.activeElement).toBe(notice);
-      view.rerender(
-        <Collection kind={kind} status="ready" refresh={refresh} />,
-      );
-      expect(screen.queryByText("Updating the list…")).toBeNull();
-      expect(document.activeElement).toBe(row);
-    } finally {
-      vi.useRealTimers();
-    }
+    mockHeaderResize();
+    const refresh = vi.fn();
+    const view = render(
+      <Collection kind={kind} status="network" refresh={refresh} />,
+    );
+    const row = screen.getByRole("button", { name: "Preserved message" });
+    const retry = screen.getByRole("button", { name: /Retry update:/ });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(refresh).toHaveBeenCalledOnce();
+    const region = screen.getByRole("region", { name: "Messages" });
+    view.rerender(
+      <Collection kind={kind} status="refreshing" refresh={refresh} />,
+    );
+    expect(document.activeElement).toBe(region);
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Preserved message" })).toBe(row);
+    act(() => vi.advanceTimersByTime(1));
+    expect(
+      screen.getByText("Updating the list…").closest("header"),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(region);
+    view.rerender(<Collection kind={kind} status="ready" refresh={refresh} />);
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(document.activeElement).toBe(row);
   },
 );
 
+test.each([true, false])(
+  "restores Retry on repeat failure only if focus stayed on the list (%s)",
+  (stayed) => {
+    const panel = (status: string) => (
+      <Collection status={status} refresh={vi.fn()} />
+    );
+    const view = render(panel("network"));
+    fireEvent.click(screen.getByRole("button", { name: /Retry update:/ }));
+    view.rerender(panel("refreshing"));
+    const row = screen.getByRole("button", { name: "Preserved message" });
+    if (!stayed) row.focus();
+    view.rerender(panel("network"));
+    expect(document.activeElement).toBe(
+      stayed ? screen.getByRole("button", { name: /Retry update:/ }) : row,
+    );
+  },
+);
+
+test("keeps a labelled dot on WebViews without ResizeObserver", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", undefined);
+  const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+  const header = screen.getByRole("banner");
+  Object.defineProperty(header, "offsetWidth", { value: 480 });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(
+    header.querySelector(".collection-refresh[data-visible][data-narrow]"),
+  ).toBeTruthy();
+  expect(screen.getByText("Updating the list…").getAttribute("role")).toBe(
+    "status",
+  );
+  view.unmount();
+});
+
+test("fades from full opacity when motion is enabled after entry was skipped", () => {
+  vi.useFakeTimers();
+  const preference = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => preference);
+  const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+  const indicator = view.container.querySelector(".collection-refresh");
+  const animate = vi.fn(() => ({ cancel: vi.fn(), onfinish: () => {} }));
+  Object.defineProperty(indicator, "animate", { value: animate });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(animate).not.toHaveBeenCalled();
+  preference.matches = true;
+  preference.dispatchEvent(new Event("change"));
+  view.rerender(<Collection status="ready" refresh={vi.fn()} />);
+  expect(animate).toHaveBeenCalledWith(
+    { opacity: [1, 0] },
+    expect.objectContaining({ duration: 160 }),
+  );
+  act(() => animate.mock.results[0].value.onfinish());
+  expect(indicator?.hasAttribute("data-fading")).toBe(false);
+});
+
 test("cancels the pending announcement when a quick refresh completes", () => {
   vi.useFakeTimers();
-  try {
-    const refresh = vi.fn();
-    const view = render(<Collection status="refreshing" refresh={refresh} />);
-    const row = screen.getByRole("button", { name: "Preserved message" });
-    row.focus();
-    expect(screen.queryByText("Updating the list…")).toBeNull();
-    act(() => vi.advanceTimersByTime(2_500));
-    view.rerender(<Collection status="ready" refresh={refresh} />);
-    act(() => vi.advanceTimersByTime(3_000));
-    expect(screen.queryByText("Updating the list…")).toBeNull();
-    expect(document.activeElement).toBe(row);
-  } finally {
-    vi.useRealTimers();
-  }
+  const refresh = vi.fn();
+  const view = render(<Collection status="refreshing" refresh={refresh} />);
+  const row = screen.getByRole("button", { name: "Preserved message" });
+  row.focus();
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  act(() => vi.advanceTimersByTime(2_500));
+  view.rerender(<Collection status="ready" refresh={refresh} />);
+  act(() => vi.advanceTimersByTime(3_000));
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(document.activeElement).toBe(row);
 });
+
+test.each([
+  ["all", "Loading saved messages…"],
+  ["pins", "Loading messages…"],
+  ["mentions", "Loading mentions…"],
+  ["reactions", "Loading reactions…"],
+] as const)(
+  "delays %s on first read and resets when reopened",
+  (kind, label) => {
+    vi.useFakeTimers();
+    const open = () =>
+      render(<Collection kind={kind} status="loading" refresh={vi.fn()} />);
+    const first = open();
+    act(() => vi.advanceTimersByTime(900));
+    first.unmount();
+    const second = open();
+    const status = second.container.querySelector(
+      '.panel-state--pending [role="status"]',
+    );
+    expect(status?.textContent).toBe("");
+    act(() => vi.advanceTimersByTime(999));
+    expect(screen.queryByText(label)).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText(label)).toBe(status);
+    second.rerender(
+      <Collection kind={kind} status="ready" refresh={vi.fn()} />,
+    );
+    expect(screen.queryByText(label)).toBeNull();
+  },
+);
+
+function mockHeaderResize() {
+  let resize = () => {};
+  const observed = new Set<Element>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe(element: Element) {
+        observed.add(element);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    },
+  );
+  return (element: Element | null) => {
+    if (element && observed.has(element)) resize();
+  };
+}
+
+test("refresh adapts to width and title clipping without restarting the timer", () => {
+  vi.useFakeTimers();
+  const resize = mockHeaderResize();
+  render(<Collection status="refreshing" refresh={vi.fn()} />);
+  const header = screen.getByRole("banner");
+  const progress = header.querySelector(".collection-refresh");
+  let width = 400;
+  Object.defineProperty(header, "offsetWidth", { get: () => width });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(progress?.hasAttribute("data-narrow")).toBe(true);
+  width = 480;
+  resize(header);
+  expect(progress?.hasAttribute("data-narrow")).toBe(false);
+  const title = screen.getByRole("heading");
+  Object.defineProperty(title, "scrollWidth", { value: 250 });
+  resize(header);
+  expect(progress?.hasAttribute("data-narrow")).toBe(true);
+  expect(screen.getByText("Updating the list…").getAttribute("role")).toBe(
+    "status",
+  );
+});
+
+test("refresh adapts to Expand and translations at fixed pane width without restarting the fade", () => {
+  vi.useFakeTimers();
+  const resize = mockHeaderResize();
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: true }),
+  );
+  const panel = (language: "en" | "ru") => (
+    <ContextPanelHeader
+      id="pins"
+      title={language === "en" ? "Pinned messages" : "Закреплённые сообщения"}
+      progress={<CollectionRefresh language={language} status="refreshing" />}
+      close={{ label: "Close", run: vi.fn() }}
+    />
+  );
+  const view = render(panel("en"));
+  const header = screen.getByRole("banner");
+  const title = screen.getByText("Pinned messages");
+  const actions = screen.getByRole("button").parentElement;
+  const indicator = header.querySelector(".collection-refresh");
+  const animate = vi.fn(() => ({ cancel: vi.fn() }));
+  Object.defineProperty(indicator, "animate", { value: animate });
+  Object.defineProperty(header, "offsetWidth", { value: 401 });
+  let available = 140;
+  Object.defineProperty(title, "clientWidth", { get: () => available });
+  Object.defineProperty(title, "scrollWidth", {
+    get: () => (title.textContent === "Pinned messages" ? 140 : 222),
+  });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  available = 137;
+  resize(actions);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+  available = 140;
+  resize(actions);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  view.rerender(panel("ru"));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+  view.rerender(panel("en"));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  expect(animate).toHaveBeenCalledOnce();
+});
+
+test.each([true, false])(
+  "ends refresh at the current opacity (motion enabled: %s)",
+  (motion) => {
+    vi.useFakeTimers();
+    const resize = mockHeaderResize();
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: motion }),
+    );
+    const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+    const indicator = view.container.querySelector(".collection-refresh");
+    const header = screen.getByRole("banner");
+    let width = 414;
+    Object.defineProperty(header, "offsetWidth", { get: () => width });
+    const animation = {
+      effect: { getComputedTiming: () => ({ progress: 0.35 }) },
+      cancel: vi.fn(),
+      onfinish: () => {},
+    };
+    const animate = vi.fn(() => animation);
+    Object.defineProperty(indicator, "animate", { value: animate });
+    act(() => vi.advanceTimersByTime(5_000));
+    view.rerender(<Collection status="ready" refresh={vi.fn()} />);
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(indicator?.hasAttribute("data-fading")).toBe(motion);
+    if (motion) {
+      expect(animate).toHaveBeenNthCalledWith(
+        1,
+        { opacity: [0, 1] },
+        expect.objectContaining({ duration: 240 }),
+      );
+      expect(animate).toHaveBeenNthCalledWith(
+        2,
+        { opacity: [0.35, 0] },
+        expect.objectContaining({ duration: 160 }),
+      );
+      expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+      width = 320;
+      resize(header);
+      expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+      act(() => animation.onfinish());
+      expect(indicator?.hasAttribute("data-fading")).toBe(false);
+    } else expect(animate).not.toHaveBeenCalled();
+  },
+);
+
+test("resizing an open collection keeps focus on its close or back button", () => {
+  const header = (compact: boolean) => (
+    <CollectionHeader
+      icon={null}
+      caption="Team"
+      closeLabel="Close collection"
+      close={vi.fn()}
+      compact={compact}
+      progress={<CollectionRefresh language="en" status="ready" />}
+    >
+      <h2>Mentions</h2>
+    </CollectionHeader>
+  );
+  const view = render(header(false));
+  const close = screen.getByRole("button", { name: "Close collection" });
+  close.focus();
+  view.rerender(header(true));
+  expect(document.activeElement).toBe(close);
+  view.rerender(header(false));
+  expect(document.activeElement).toBe(close);
+});
+
+test.each(["enter", "visible", "exit"])(
+  "enabling reduced motion during %s cancels progress fades",
+  (phase) => {
+    vi.useFakeTimers();
+    mockHeaderResize();
+    const preference = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => preference);
+    const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+    const indicator = view.container.querySelector(".collection-refresh");
+    const animate = vi.fn(() => ({
+      effect: {
+        getComputedTiming: () => ({ progress: phase === "enter" ? 0.25 : 1 }),
+      },
+      cancel: vi.fn(),
+    }));
+    Object.defineProperty(indicator, "animate", { value: animate });
+    act(() => vi.advanceTimersByTime(5_000));
+    const finish = () =>
+      view.rerender(<Collection status="ready" refresh={vi.fn()} />);
+    if (phase === "exit") finish();
+    preference.matches = false;
+    act(() => {
+      preference.dispatchEvent(new Event("change"));
+    });
+    expect(animate.mock.results.at(-1)?.value.cancel).toHaveBeenCalled();
+    if (phase !== "exit") finish();
+    expect(animate).toHaveBeenCalledTimes(phase === "exit" ? 2 : 1);
+    expect(indicator?.hasAttribute("data-fading")).toBe(false);
+  },
+);

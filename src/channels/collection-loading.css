@@ -1,0 +1,50 @@
+.collection-rows > .panel-state--pending {
+  box-sizing: border-box;
+  min-height: 100%;
+  justify-content: center;
+  text-align: center;
+}
+.collection-rows > .panel-state--pending[data-quiet] {
+  /* Keep the empty status in the accessibility tree before its text arrives. */
+  opacity: 0;
+}
+.collection-rows > .panel-state--pending .panel-state__message,
+.collection-refresh {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.125rem;
+}
+.collection-refresh {
+  display: flex;
+  flex: none;
+  align-items: center;
+  white-space: nowrap;
+}
+.collection-refresh:not([data-visible]):not([data-fading]) {
+  display: none;
+}
+.collection-refresh[data-fading] {
+  /* Stay transparent between the last animation frame and React hiding the slot. */
+  opacity: 0;
+}
+.collection-refresh__label {
+  padding-left: 8px;
+}
+.collection-refresh[data-narrow] .collection-refresh__label {
+  display: none;
+}
+.collection-rows > .panel-state--pending::before {
+  margin-right: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .collection-rows > .panel-state--pending:not([data-quiet])::before,
+  .collection-refresh::before {
+    animation: collection-pulse 2.4s ease-in-out infinite;
+  }
+}
+@keyframes collection-pulse {
+  50% {
+    opacity: 0.68;
+  }
+}

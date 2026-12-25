@@ -1,3 +1,5 @@
+/* Keep progress outside the tighter spacing between action buttons. */
+.channels-pane-head.collection-header,
 .context-panel-header {
   box-sizing: border-box;
   display: flex;
@@ -5,7 +7,7 @@
   align-items: center;
   gap: 8px;
   min-height: var(--reading-heading-height);
-  padding: 4px var(--pane-action-inset);
+  padding: 4px var(--pane-action-inset, 17px);
   background: var(--canvas);
   border-bottom: 1px solid var(--divider);
 }
@@ -22,18 +24,6 @@
   font-weight: 700;
   line-height: 1.35;
   letter-spacing: -0.026em;
-}
-.context-panel-header :where(h2) > svg {
-  flex: none;
-  width: 21px;
-  height: 21px;
-  color: var(--muted);
-}
-.context-panel-header :where(h2) > span,
-.context-panel-header__subtitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .context-panel-header__subtitle {
   margin: 2px 0 0;
@@ -203,4 +193,58 @@
 }
 .context-panel-group__row:hover {
   background: var(--row-hover);
+}
+.context-panel-header h2 > svg {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  color: var(--muted);
+}
+.context-panel-header h2 > span,
+.context-panel-header .context-panel-header__subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Use the workspace layout and physical margins even on WebViews without
+   container queries, safe-area variables or flex gap. */
+.channels-pane-head.collection-header,
+.post-collection-pane > .context-panel-header {
+  gap: 0;
+}
+.collection-header__back,
+.post-collection-pane .context-panel-header__back {
+  margin-right: 8px;
+}
+.collection-refresh,
+.collection-refresh + .pane-header-actions {
+  margin-left: 8px;
+}
+.collection-refresh + .pane-header-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0;
+}
+.collection-refresh + .pane-header-actions > button {
+  width: var(--pane-action-size, 32px);
+  height: var(--pane-action-size, 32px);
+}
+.collection-refresh + .pane-header-actions > button + button {
+  margin-left: var(--pane-action-gap, 2px);
+}
+[data-width-class="compact"] .collection-header,
+[data-width-class="compact"] .post-collection-pane > .context-panel-header {
+  min-height: 52px;
+  /* The collection pane already reserves both safe-area insets. */
+  padding: 3px 16px 4px 0;
+}
+.post-collection-pane .context-panel-header__back[data-compact-only],
+[data-width-class="compact"] .collection-refresh + .pane-header-actions {
+  display: none;
+}
+[data-width-class="compact"] .post-collection-pane .context-panel-header__back {
+  display: grid;
+  width: 44px;
+  height: 44px;
 }

@@ -14,10 +14,10 @@ import {
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultStepFailure } from "../entry/use-result-browser.ts";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { CollectionReturnButton } from "./CollectionReturnBar.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 
 const copy = {
   en: {
@@ -123,7 +123,7 @@ export function CollectionResultSteps({
   }>(null);
   const rowId = steps?.rowId;
   const attempt = search?.attempt;
-  const waiting = useCollectionRefreshVisibility(
+  const waiting = useDelayedVisibility(
     Boolean(attempt && !attempt.failure && steps?.pending),
   );
   useLayoutEffect(() => {

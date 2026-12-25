@@ -28,7 +28,6 @@ import {
   channelListError,
   channelListOffline,
 } from "./ChannelListState.tsx";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { ChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import {
@@ -43,6 +42,7 @@ import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFilePreview } from "./PublishedAttachments.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import "../controls/action-button.css";
 import "./channel-bookmarks.css";
 import { useInfoRead } from "./use-info-read.ts";
@@ -640,7 +640,7 @@ export function ChannelBookmarksPanel(props: Props) {
   const revisiting = returning && !writeCheck;
   const refreshing = Boolean(visible) && loading && !waitForWrite;
   const refreshFailed = Boolean(visible) && failed;
-  const showRefresh = useCollectionRefreshVisibility(refreshing);
+  const showRefresh = useDelayedVisibility(refreshing);
   const updateRetry = refreshFailed || (refreshing && retrying);
   const focusHeading = () => heading.current?.focus({ preventScroll: true });
   function reload(focus?: BookmarkFocus) {

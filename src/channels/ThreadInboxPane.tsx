@@ -13,7 +13,6 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { draftCopy } from "./draft-copy.ts";
@@ -35,6 +34,7 @@ import {
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
@@ -612,7 +612,7 @@ export function ThreadInboxPane({
           : workspace.network;
   const firstPage = page.rows === null;
   const refreshing = page.refreshing === true && page.status === "loading";
-  const showRefresh = useCollectionRefreshVisibility(refreshing);
+  const showRefresh = useDelayedVisibility(refreshing);
   const offline = page.status === "network" && !online;
   function rememberPageControl(control: HTMLButtonElement, activate = false) {
     const saved = restore.current;

@@ -8,10 +8,8 @@ import {
 } from "react";
 import { type EntryLanguage, formatList } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
-import {
-  CollectionReadNotice,
-  usePostCollectionRefresh,
-} from "./CollectionReadNotice.tsx";
+import { CollectionRefresh } from "./CollectionLoading.tsx";
+import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
   CollectionScroll,
@@ -282,7 +280,9 @@ export function ReactionsPane({
     heading,
   );
   const initial = useRef(restore);
-  const showRefresh = usePostCollectionRefresh(state.status);
+  const progress = (
+    <CollectionRefresh status={state.status} language={language} />
+  );
   useCollectionReading(
     list,
     heading,
@@ -307,6 +307,7 @@ export function ReactionsPane({
       aria-labelledby={label}
     >
       <CollectionHeader
+        progress={progress}
         compact={compact}
         icon={compact ? null : <ReactionIcon />}
         caption={team}
@@ -329,7 +330,6 @@ export function ReactionsPane({
         )}
         <CollectionReadNotice
           kind="reactions"
-          showRefresh={showRefresh}
           status={state.status}
           hasResponse={state.items.length > 0}
           online={online}

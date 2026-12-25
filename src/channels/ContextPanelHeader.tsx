@@ -11,6 +11,7 @@ export function ContextPanelHeader({
   subtitle,
   subtitleId,
   status,
+  progress,
   icon,
   back,
   close,
@@ -23,6 +24,7 @@ export function ContextPanelHeader({
   subtitle?: string;
   subtitleId?: string;
   status?: ReactNode;
+  progress?: ReactNode;
   icon?: ReactNode;
   back?: Action & { compactOnly?: boolean };
   close?: Action & { compact?: boolean };
@@ -79,6 +81,7 @@ export function ContextPanelHeader({
           )
         )}
       </div>
+      {progress}
       {(actions || close) && (
         <div
           className="pane-header-actions context-panel-header__actions"

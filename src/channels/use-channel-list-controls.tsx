@@ -11,8 +11,8 @@ import {
   channelListError,
   channelListOffline,
 } from "./ChannelListState.tsx";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import type { useChannelListPages } from "./use-channel-list-pages.ts";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { useNextPageButton } from "./use-next-page-button.ts";
 
 export function useChannelListControls<Row>({
@@ -180,7 +180,7 @@ export function useChannelListControls<Row>({
     warm,
   ]);
 
-  const showRefresh = useCollectionRefreshVisibility(warm && loading);
+  const showRefresh = useDelayedVisibility(warm && loading);
   function repeat(button: HTMLButtonElement | null) {
     if (!button || retrying) return;
     button.focus({ preventScroll: true });

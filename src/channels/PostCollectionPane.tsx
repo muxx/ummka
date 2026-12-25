@@ -8,11 +8,9 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
+import { CollectionRefresh } from "./CollectionLoading.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
-import {
-  CollectionReadNotice,
-  usePostCollectionRefresh,
-} from "./CollectionReadNotice.tsx";
+import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
   CollectionScroll,
@@ -316,7 +314,9 @@ export function PostCollectionPane({
   const canRead =
     online &&
     !["closed", "unauthorized", "session", "forbidden"].includes(state.status);
-  const showRefresh = usePostCollectionRefresh(state.status);
+  const progress = (
+    <CollectionRefresh status={state.status} language={language} />
+  );
   const busy = state.status === "loading" || state.status === "refreshing";
   const manualPage = Boolean(state.manualPage && !rows.length);
   const nextFailed =
@@ -349,6 +349,7 @@ export function PostCollectionPane({
     <aside className="post-collection-pane" aria-labelledby={headingId}>
       {kind === "pins" ? (
         <ContextPanelHeader
+          progress={progress}
           id={headingId}
           heading={heading}
           icon={<CollectionMark kind="pins" />}
@@ -365,6 +366,7 @@ export function PostCollectionPane({
         />
       ) : (
         <CollectionHeader
+          progress={progress}
           compact={compact}
           icon={<CollectionMark kind={kind} />}
           caption={
@@ -407,7 +409,6 @@ export function PostCollectionPane({
         <CollectionReadNotice
           kind={kind}
           status={state.status}
-          showRefresh={showRefresh}
           hasResponse={state.value !== null}
           online={online}
           language={language}

@@ -16,7 +16,6 @@ import type {
   AutocompleteSuggestion,
 } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import {
   type ComposerEmojiAccount,
   ServerEmojiFace,
@@ -52,6 +51,7 @@ import {
   type ComposerMentionSource,
   useComposerMentionChoices,
 } from "./use-composer-mention-choices.ts";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { currentBadge } from "./use-own-presence.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -479,7 +479,7 @@ export function useComposerSuggestions({
     }));
   }
 
-  const refreshing = useCollectionRefreshVisibility(
+  const refreshing = useDelayedVisibility(
     suggestions.pending && options.length > 0,
   );
   function mentionNotice() {

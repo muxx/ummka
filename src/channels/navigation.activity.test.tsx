@@ -31,6 +31,16 @@ import {
 } from "./workspace-dom.test-utils.ts";
 import { inboxItem } from "./workspace-thread.test-utils.ts";
 
+function pendingReactions() {
+  return waitFor(() => {
+    const node = document.querySelector(
+      ".reactions-pane .panel-state--pending",
+    );
+    if (!node) throw Error("Waiting for the reaction list");
+    return node;
+  });
+}
+
 test("received reactions show all badges, open a reply and restore the row and toolbar", async () => {
   resizeWorkspace(1440);
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -337,7 +347,7 @@ test.each(["neighbor", "empty", "pending", "late neighbor"])(
     });
     fireEvent.click(back);
     if (mode === "pending" || mode === "late neighbor") {
-      await screen.findByText("Loading reactions…");
+      await pendingReactions();
       if (neighbor)
         account.readReceivedReactions.mockResolvedValue({
           ...page,
@@ -387,7 +397,7 @@ test.each(["ready", "cancel", "slow"])(
     expect(previous.isConnected).toBe(true);
     expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
     if (mode === "cancel") fireEvent.click(saved);
-    if (mode === "slow") await screen.findByText("Loading reactions…");
+    if (mode === "slow") await pendingReactions();
     await act(async () => release(page));
     expect(previous.isConnected).toBe(false);
     if (mode === "cancel") {
@@ -431,8 +441,12 @@ test("a slow reaction refresh shows progress above usable rows after the collect
   );
   await waitFor(() => expect(release).toBeDefined());
   expect(screen.queryByText("Loading reactions…")).toBeNull();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   await act(async () => release(first));
-  const row = await screen.findByRole("button", { name: /Cached reaction/ });
+  const row = screen.getByRole("button", { name: /Cached reaction/ });
   row.focus();
   const list = row.closest<HTMLElement>(".collection-rows");
   if (!list) throw new Error("Missing reaction list");
@@ -446,14 +460,9 @@ test("a slow reaction refresh shows progress above usable rows after the collect
   });
   const before = row.getBoundingClientRect().top;
   expect(screen.queryByText("Updating the list…")).toBeNull();
-  const notice = await screen.findByText(
-    "Updating the list…",
-    {},
-    { timeout: 4500 },
-  );
-  expect(
-    notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  act(() => vi.advanceTimersByTime(5_000));
+  const notice = screen.getByText("Updating the list…");
+  expect(notice.closest("header")).toBeTruthy();
   expect(document.activeElement).toBe(row);
   expect(row.getBoundingClientRect().top).toBe(before);
   await act(async () => finish("updated"));
@@ -883,7 +892,7 @@ test.each(["tab", "search", "interim"])(
       );
     fireEvent.keyDown(mentions, { key: "ArrowRight" });
     if (target === "interim") {
-      const pending = await screen.findByText("Loading reactions…");
+      const pending = await pendingReactions();
       // A real viewport clamps the scroll offset when the list is empty.
       (pending.closest(".collection-rows") as HTMLElement).scrollTop = 0;
     }

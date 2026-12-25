@@ -159,7 +159,6 @@
   gap: 0;
 }
 .panel-state--pending::before {
-  flex: none;
   margin-right: 12px;
 }
 .panel-state--refresh {
@@ -167,7 +166,9 @@
   align-items: center;
 }
 .panel-state--pending::before,
-.panel-state--refresh::before {
+.panel-state--refresh::before,
+.collection-refresh::before {
+  flex: none;
   content: "";
   width: 6px;
   height: 6px;

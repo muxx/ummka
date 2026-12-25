@@ -9,7 +9,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
-import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import {
   type DirectoryChannel,
   DirectoryJoinDialog,
@@ -33,6 +32,7 @@ import { openDirectorySearch } from "./open-directory-search.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { DirectoryProps } from "./TeamChannelDirectory.tsx";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 
 const empty = () => null;
@@ -228,7 +228,7 @@ export function AvailableChannels({
   );
   const failed = status === "network" || status === "storage";
   const refreshing = status === "refreshing";
-  const showRefresh = useCollectionRefreshVisibility(refreshing);
+  const showRefresh = useDelayedVisibility(refreshing);
   const refreshFailed =
     hasResponse && failed && (searching || page?.failed === "refresh");
   const tail = !!page?.hasMore && !searching;
