@@ -770,6 +770,28 @@ test("policy-managed teams keep the permitted invite link available", async () =
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });
 
+test("counts members selected after a failed email-only invitation", async () => {
+  const { open, account } = show();
+  const address = "lin@example.test";
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "refused"]]),
+  });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByText("Couldn’t send");
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /@anna/ }));
+  expect(dialog.getByText("Selected: 1")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /lin@example/ }));
+  expect(dialog.getByText("Selected: 2")).toBeTruthy();
+});
+
 test("correlates mixed member and email outcomes without looking up membership for addresses", async () => {
   const { open, account } = show();
   const target = "anna@example.test";

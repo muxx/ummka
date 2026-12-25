@@ -830,7 +830,7 @@ export function TeamInvitePeopleDialog({
     }
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
-    if (!checking) {
+    if (!checking && recipients.size) {
       setSubmitting(recipients);
       for (const [userId, profile] of recipients) pending.set(userId, profile);
       remaining.clear();
