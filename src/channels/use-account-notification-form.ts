@@ -37,6 +37,7 @@ type Issued = {
   entry: Change;
   started: number;
   result?: "saved" | "refused" | "unknown";
+  verification?: { profile: NotificationValues } | { error: unknown };
 };
 const issued = new WeakMap<Connection, Issued>();
 
@@ -227,14 +228,19 @@ export function useAccountNotificationForm(
     setFailed(false);
     void (async () => {
       try {
-        await writes.get(connection);
+        const write = writes.get(connection);
+        const pending = write && issued.get(connection);
+        await write;
         if (controller.signal.aborted) return;
         const cached = confirmed.get(connection);
         if (cached) setSnapshot({ connection, profile: cached });
         if (!online) return;
-        const profile = await connection.readOwnNotificationSettings(
-          controller.signal,
-        );
+        // A reopened panel waiting for a write shares its signed readback.
+        const check = pending?.verification;
+        if (check && "error" in check) throw check.error;
+        const profile =
+          check?.profile ??
+          (await connection.readOwnNotificationSettings(controller.signal));
         if (!controller.signal.aborted) {
           accept(profile);
           const operation = issued.get(connection);
@@ -380,16 +386,24 @@ export function useAccountNotificationForm(
           return;
         }
         operation.result = "unknown";
-        if (signal.aborted) return;
         // A lost response can follow a successful write. Reconcile before another selection.
         try {
-          const value = await connection.readOwnNotificationSettings(signal);
-          if (!signal.aborted) {
+          // The connection owns verification even after the section closes.
+          const value = await connection.readOwnNotificationSettings();
+          operation.verification = { profile: value };
+          operation.result = readback(value, change);
+          if (signal.aborted) {
+            confirmed.set(connection, value);
+            if (operation.result === "refused") {
+              operation.result = undefined;
+              onSaveError();
+            }
+          } else {
             accept(value);
-            operation.result = readback(value, change);
             finish(operation.result);
           }
         } catch (readError) {
+          operation.verification = { error: readError };
           if (!signal.aborted) {
             setChanges((items) =>
               items.filter((item) => item.change !== change),

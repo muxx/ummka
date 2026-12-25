@@ -170,7 +170,7 @@ export function SettingsSaveError({
   useExpiry(message, shared.expire);
   return (
     message && (
-      <FeedbackNotice key={message.sequence} tone="error" role="alert">
+      <FeedbackNotice inDialog key={message.sequence} tone="error" role="alert">
         {message.message}
       </FeedbackNotice>
     )

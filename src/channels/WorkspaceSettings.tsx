@@ -64,7 +64,7 @@ import "./workspace-settings.css";
 type PreferenceResult = {
   key: string;
   title: string;
-  expires: number;
+  expires?: number;
 };
 
 const sectionIcons = {
@@ -156,36 +156,37 @@ export default function WorkspaceSettings({
   const [results, setResults] = useState<PreferenceResult[]>([]);
   const failed = () => reportSettingsError(report, language);
   const saved = useCallback((key: string, title: string) => {
-    const expires = Date.now() + workspaceFeedbackDuration;
     setResults((previous) => [
       ...previous.filter((item) => item.key !== key),
-      { key, title, expires },
+      { key, title },
     ]);
   }, []);
   const dialog = useRef<HTMLDialogElement>(null);
   const { result: localeResult, takeResult } =
     useContext(AccountDisplayLanguage) ?? {};
+
+  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
   useEffect(() => {
-    if (!localeResult?.confirmed) return;
-    function announce() {
-      if (!dialog.current || openDialog() !== dialog.current) return;
-      const result = takeResult?.();
-      if (result?.confirmed)
-        saved(
-          "accountLocale",
-          accountPreferenceNames[result.locale].accountLocale,
-        );
+    if (!dialog.current || activeDialog !== dialog.current) return;
+    if (localeResult?.confirmed && takeResult?.()?.confirmed)
+      saved(
+        "accountLocale",
+        accountPreferenceNames[localeResult.locale].accountLocale,
+      );
+    if (results.some((item) => !item.expires)) {
+      const expires = Date.now() + workspaceFeedbackDuration;
+      setResults((items) =>
+        items.map((item) => (item.expires ? item : { ...item, expires })),
+      );
     }
-    announce();
-    return watchDialogs(announce);
-  }, [localeResult, takeResult, saved]);
+  }, [activeDialog, localeResult, takeResult, saved, results]);
   const firstExpiry = results[0]?.expires;
   useEffect(() => {
     if (firstExpiry === undefined) return;
     const timer = window.setTimeout(
       () =>
         setResults((current) =>
-          current.filter((item) => item.expires > firstExpiry),
+          current.filter((item) => !item.expires || item.expires > firstExpiry),
         ),
       Math.max(0, firstExpiry - Date.now()),
     );
@@ -573,13 +574,16 @@ export default function WorkspaceSettings({
         aria-atomic="false"
         aria-relevant="additions"
       >
-        {results.map((item) => (
-          <span key={item.key + item.expires}>
-            {ru
-              ? `Сохранена настройка «${item.title}».`
-              : `Saved “${item.title}”.`}
-          </span>
-        ))}
+        {results.map(
+          (item) =>
+            item.expires && (
+              <span key={item.key + item.expires}>
+                {ru
+                  ? `Сохранена настройка «${item.title}».`
+                  : `Saved “${item.title}”.`}
+              </span>
+            ),
+        )}
       </div>
     </WindowDialog>
   );

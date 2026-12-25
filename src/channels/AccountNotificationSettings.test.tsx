@@ -281,7 +281,7 @@ test("retries the same selection and shows the confirmed melody on return", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   const alert = await screen.findByRole("alert");
-  expect(alert.closest(".workspace-feedback")).toBeTruthy();
+  expect(alert.closest(".dialog-feedback")).toBeTruthy();
   expect(alert.closest(".account-notifications")).toBeNull();
   expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();

@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isMobile } from "../build-platform";
+import { openDialog, watchDialogs } from "../controls/open-dialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { notificationSounds } from "../device/notification-sounds";
 import type { EntryLanguage } from "../entry/language";
@@ -70,6 +71,13 @@ export function AccountNotificationSettings({
     changes.find(
       (item) => item.change.kind === kind && item.status === "pending",
     );
+  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const [announced, setAnnounced] = useState<typeof changes>([]);
+  useLayoutEffect(() => {
+    if (confirmation.current?.closest("dialog") === activeDialog)
+      setAnnounced(changes);
+  }, [activeDialog, changes]);
   const mobileHeading = useRef<HTMLHeadingElement>(null);
   const mobileControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -427,8 +435,13 @@ export function AccountNotificationSettings({
                 </span>
               ))}
           </div>
-          <div role="status" aria-live="polite" aria-atomic="true">
-            {changes
+          <div
+            ref={confirmation}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {announced
               .filter((item) => item.status === "saved")
               .map(({ id, title }) => (
                 <span key={id}>

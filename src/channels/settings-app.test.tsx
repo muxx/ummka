@@ -1511,7 +1511,18 @@ test.each([
             display: { ...settings.preferences.display, linkPreviews: !before },
           },
         });
+        fireEvent.click(
+          dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
+        );
+        const time = within(
+          await screen.findByRole("listbox", { name: "Time" }),
+        );
         await act(async () => loseResponse(new TypeError("Connection lost")));
+        await waitFor(() =>
+          expect(previews.hasAttribute("aria-busy")).toBe(false),
+        );
+        expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
+        fireEvent.click(time.getByRole("option", { selected: true }));
         await dialog.findByText("Saved “Link previews”.");
         expect(shown).not.toHaveBeenCalled();
         expect(previews.checked).toBe(!before);
@@ -1695,12 +1706,16 @@ test.each([25, 40])(
     expect(write).toHaveBeenCalledOnce();
   },
 );
-test("a late sound refusal reaches the active section exactly once", async () => {
+test.each([403, 408])(
+  "a late sound refusal reaches the active section once (%s)",
+  checkLateSound,
+);
+async function checkLateSound(status: number) {
   const { account } = publishedConversation("Settings");
   const pending = deferred();
   const write = vi.fn(async () => {
     await pending.promise;
-    throw new ResponseError(new Response(null, { status: 403 }));
+    throw new ResponseError(new Response(null, { status }));
   });
   Object.assign(account, {
     readOwnNotificationSettings: vi
@@ -1729,11 +1744,12 @@ test("a late sound refusal reaches the active section exactly once", async () =>
   expect(dialog.queryByRole("button", { name: "Sound Ripple" })).toBeNull();
   await act(async () => pending.resolve());
   const error = await dialog.findByText("Couldn’t save settings.");
+  expect(error.classList.contains("dialog-feedback")).toBe(true);
   section("Notifications");
   await dialog.findByRole("button", { name: "Sound Bing" });
   expect(dialog.getByText("Couldn’t save settings.")).toBe(error);
   expect(write).toHaveBeenCalledOnce();
-});
+}
 
 test("the Settings gear reopens a confirmed notification choice while offline", async () => {
   vi.stubGlobal("matchMedia", () =>
