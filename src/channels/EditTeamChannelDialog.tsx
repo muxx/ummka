@@ -115,6 +115,7 @@ export function EditTeamChannelDialog({
 
   const addressLocked = initial.name === "town-square";
   const busy = phase === "sending" || phase === "checking";
+  const offline = !online && phase !== "sending";
   const frozen = busy || phase === "verify";
   const fieldLabels = {
     displayName: labels.title,
@@ -161,9 +162,9 @@ export function EditTeamChannelDialog({
       }
     }
     setIssue(null);
-    setConflict(null);
     setPhase("sending");
     const result = await operation.current?.save(changes);
+    setConflict(null);
     setStatus("");
     switch (result?.kind) {
       case "applied":
@@ -290,18 +291,18 @@ export function EditTeamChannelDialog({
             role="status"
             className="window-form-status"
             data-problem={
-              (Boolean(status) && phase !== "checking" && online) || undefined
+              (Boolean(status) && phase !== "checking" && !offline) || undefined
             }
           >
             {phase === "checking"
               ? text.checking
-              : !online
+              : offline
                 ? text.offline
                 : status}
           </p>
           <button type="button" onClick={close}>
             <StableActionLabel labels={[labels.close, labels.cancel]}>
-              {phase === "conflict" ? labels.close : labels.cancel}
+              {conflict ? labels.close : labels.cancel}
             </StableActionLabel>
           </button>
           <button
@@ -318,7 +319,7 @@ export function EditTeamChannelDialog({
                 ? confirmed
                   ? text.refresh
                   : text.verify
-                : phase === "conflict"
+                : conflict
                   ? text.again
                   : text.save}
             </StableActionLabel>

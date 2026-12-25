@@ -185,7 +185,7 @@ export function CreateTeamChannelDialog({
       ? text.checking
       : phase === "unknown"
         ? text.unknown
-        : !online
+        : !online && phase !== "sending"
           ? phase === "known"
             ? text.createdOffline
             : text.offline
