@@ -536,6 +536,7 @@ export function OwnCustomStatusEditor({
                   language={language}
                   hourCycle={hourCycle}
                   id={id}
+                  today={customStatusDateInput(now, timeZone).slice(0, 10)}
                   exact={draft.exact}
                   disabled={!editable}
                   invalid={invalidDate}

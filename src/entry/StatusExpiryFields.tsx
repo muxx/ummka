@@ -31,6 +31,7 @@ export function StatusExpiryFields({
   language,
   hourCycle,
   id,
+  today,
   exact,
   disabled,
   invalid,
@@ -39,6 +40,7 @@ export function StatusExpiryFields({
   language: EntryLanguage;
   hourCycle?: "h12" | "h23";
   id: string;
+  today: string;
   exact: ExpiryParts;
   disabled: boolean;
   invalid: boolean;
@@ -105,6 +107,7 @@ export function StatusExpiryFields({
           <input
             id={id + "-day"}
             type={plainDate ? "text" : "date"}
+            min={plainDate ? undefined : today}
             ref={(field) => {
               if (field) setPlainDate(field.type === "text");
             }}

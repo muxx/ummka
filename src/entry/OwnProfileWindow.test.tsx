@@ -1391,6 +1391,35 @@ test("shows deferred status feedback after an earlier error for a full visible i
   }
 });
 
+test("the calendar minimum follows midnight in the zone captured at opening", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-24T20:59:30Z"));
+    const f = fixture({ customStatuses: true, timeZone: "Europe/Moscow" });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    input("Status", "Focus");
+    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Choose date and time" }),
+    );
+    const date = screen.getByLabelText<HTMLInputElement>("Date");
+    expect(date.min).toBe("2026-12-24");
+    f.show({}, "America/New_York");
+    act(() => vi.advanceTimersByTime(30000));
+    expect(date.min).toBe("2026-12-25");
+    fireEvent.change(date, { target: { value: "2026-12-24" } });
+    expect(date.validity.rangeUnderflow).toBe(true);
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
 test("selecting a custom expiry seeds a future time when the previous half-hour has passed", async () => {
   vi.useFakeTimers();
   try {
