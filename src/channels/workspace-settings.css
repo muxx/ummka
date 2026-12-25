@@ -450,7 +450,7 @@
   font-size: 0.82rem;
   line-height: 1.45;
 }
-.settings-notification-feedback:has(p, [role="alert"]) {
+.settings-notification-feedback:has([data-state="done"], [role="alert"]) {
   padding-top: 10px;
 }
 .workspace-settings__panel .settings-notification-feedback p {
