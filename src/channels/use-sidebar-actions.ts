@@ -41,6 +41,7 @@ type Action = {
   ) => Promise<unknown>;
 };
 type Pending = Action & {
+  slow?: boolean;
   phase: "writing" | "checking" | "retry";
   waitingForReceipt?: "queued" | "sent";
   projected: boolean;
@@ -381,6 +382,16 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
           signal,
           () => finish(op),
         );
+      if (op.target === "preferences") {
+        const timer = window.setTimeout(() => {
+          if (signal.aborted || op.phase === "retry") return;
+          op.slow = true;
+          publish();
+        }, 1000);
+        signal.addEventListener("abort", () => window.clearTimeout(timer), {
+          once: true,
+        });
+      }
       pending = pending.concat(op);
       publish();
       void send(op);

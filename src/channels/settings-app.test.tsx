@@ -1095,6 +1095,22 @@ test("the language save result waits while another settings picker is open", asy
   );
   fireEvent.click(language.getByRole("option", { name: "Русский" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  await waitFor(() => expect(locale.getAttribute("data-slow")).toBe("true"), {
+    timeout: 2000,
+  });
+  fireEvent.click(
+    dialog.queryByRole("button", { name: "Back" }) ??
+      dialog.getByRole("tab", { name: "Notifications" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  expect(
+    dialog
+      .getByRole("button", { name: "Language English" })
+      .getAttribute("data-slow"),
+  ).toBe("true");
   fireEvent.click(
     dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
   );

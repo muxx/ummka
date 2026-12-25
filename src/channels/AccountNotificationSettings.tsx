@@ -392,7 +392,7 @@ export function AccountNotificationSettings({
               if (status === "pending")
                 return (
                   <p
-                    key={change.kind}
+                    key={`pending-${change.kind}`}
                     className="form-progress"
                     data-state="pending"
                   >
@@ -428,7 +428,11 @@ export function AccountNotificationSettings({
                     type="button"
                     className="form-action"
                     aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
-                    disabled={disabled || !available(change.kind)}
+                    disabled={
+                      disabled ||
+                      Boolean(pending(change.kind)) ||
+                      !available(change.kind)
+                    }
                     onClick={() => {
                       beforeRetry?.();
                       save(change, title);

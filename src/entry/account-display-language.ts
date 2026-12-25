@@ -5,6 +5,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { useDelayedVisibility } from "../channels/use-delayed-visibility.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
 import type { ServerPolicy } from "../mattermost/workspace-preferences.ts";
@@ -29,6 +30,7 @@ type DisplayLanguage = {
   availableLanguages?: readonly EntryLanguage[];
   canChange: boolean;
   changing: boolean;
+  slow?: boolean;
   verificationPending: boolean;
   result: SaveResult | null;
   takeResult: () => SaveResult | null;
@@ -329,6 +331,7 @@ export function useAccountDisplayLanguage(
     availableLanguages,
     canChange,
     changing: phase !== null,
+    slow: useDelayedVisibility(phase === "saving"),
     verificationPending: phase === "verify",
     result,
     takeResult: store?.takeResult ?? noResult,

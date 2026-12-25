@@ -546,24 +546,6 @@
 }
 
 /* The marker stays outside the value and leaves the focus outline intact. */
-.account-notifications [data-slow="true"] {
+.workspace-settings__panel [aria-busy="true"][data-slow="true"] {
   box-shadow: -5px 0 0 -1px var(--accent);
-}
-.workspace-settings__panel .window-select__trigger[aria-busy="true"],
-.workspace-settings__panel .settings-check input[aria-busy="true"] {
-  animation: setting-pending 0s 1s forwards;
-}
-.workspace-settings__panel
-  .account-notifications
-  .window-select__trigger[aria-busy="true"],
-.workspace-settings__panel
-  .account-notifications
-  .settings-check
-  input[aria-busy="true"] {
-  animation: none;
-}
-@keyframes setting-pending {
-  to {
-    box-shadow: -5px 0 0 -1px var(--accent);
-  }
 }

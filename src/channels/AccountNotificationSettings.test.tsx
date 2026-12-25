@@ -403,6 +403,44 @@ test("a dropped response reads the current server choice before accepting a new 
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
 });
+test("the last sound result stays in place until the next notification write settles", async () => {
+  const values = { desktopNotificationSound: "Ripple", channel: "true" };
+  let finish!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValue({ ...values, desktopNotificationSound: "Bing" }),
+    updateOwnNotification: vi
+      .fn()
+      .mockResolvedValueOnce(values)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ ...values, channel: "false" });
+          }),
+      ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  const result = await screen.findByText("Saved “Sound”.");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
+  );
+  expect(screen.getByText("Saved “Sound”.")).toBe(result);
+  await act(async () => finish());
+  expect(screen.queryByText("Saved “Sound”.")).toBeNull();
+  expect(screen.getByText("Saved “@channel, @here, @all”.")).toBeTruthy();
+});
+
 test("replacing a queued sound starts a fresh delay on the same control", async () => {
   const connection = {
     readOwnNotificationSettings: vi.fn(async () => ({

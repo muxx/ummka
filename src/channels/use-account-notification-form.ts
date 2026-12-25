@@ -171,10 +171,7 @@ export function useAccountNotificationForm(
     const entry: Change = { change, title, status: "pending" };
     setChanges((items) => [
       ...items.filter(
-        (item) =>
-          item.change.kind !== change.kind &&
-          item.status !== "saved" &&
-          item.status !== "verified",
+        (item) => item.status !== "pending" || item.change.kind !== change.kind,
       ),
       entry,
     ]);
@@ -188,11 +185,23 @@ export function useAccountNotificationForm(
         );
     }, 1000);
     function finish(status: Change["status"]) {
-      setChanges((items) =>
-        items.map((item) =>
-          item.change === change ? { ...entry, status } : item,
-        ),
-      );
+      setChanges((items) => {
+        // A newer selection for the same field already owns its result.
+        if (
+          !items.some(
+            (item) => item.status === "pending" && item.change === change,
+          )
+        )
+          return items;
+        return [
+          ...items.filter(
+            (item) =>
+              item.change.kind !== change.kind &&
+              (item.status === "pending" || item.status === "refused"),
+          ),
+          { ...entry, status },
+        ];
+      });
     }
     async function commit() {
       if (signal.aborted) return;

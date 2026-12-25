@@ -425,6 +425,7 @@ export default function WorkspaceSettings({
                 <WindowSelect
                   label={text.limit}
                   busy={savingPreference(sidebar.actions, "limit")}
+                  slow={sidebar.actions.blocked(["limit"])?.slow}
                   hint={
                     language === "ru"
                       ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
