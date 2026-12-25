@@ -613,43 +613,60 @@ test.each([403, 503])(
   },
 );
 
-test.each(["an unchanged refresh", "a failed check"])(
-  "an uncertain change from Away stays read-only after %s",
-  async (event) => {
-    const fixture = presenceFixture("ooo");
-    const { choices } = await openPresence("Out of office");
-    fireEvent.click(choices.getByRole("button", { name: "Online" }));
-    const action = screen.getByRole("button", { name: "Change to “Online”" });
-    fireEvent.click(action);
-    await waitFor(() => expect(fixture.writes).toHaveLength(1));
-    await act(async () => fixture.writes[0].reply(403));
-    await act(async () => fixture.readStatus("away"));
-    const away = "Current status is “Away”. Automatic replies are off.";
-    await screen.findByText(away);
-    fireEvent.click(action);
-    await waitFor(() => expect(fixture.writes).toHaveLength(2));
-    await act(async () => fixture.writes[1].reply(503));
-    const check = screen.getByRole("button", { name: "Check" });
-    check.focus();
-    if (event === "an unchanged refresh") {
-      await act(async () => fixture.readStatus("away"));
-    } else {
-      fixture.replyToRead("away", 0, 503);
-      await act(async () => fireEvent.click(check));
-    }
-    expect(screen.getByText(away)).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("unclear");
-    expect(screen.getByRole("button", { name: "Check" })).toBe(
-      document.activeElement,
-    );
-    const reads = fixture.reads.length;
-    fixture.replyToRead("online");
+test.each([
+  "an unchanged refresh",
+  "a failed check",
+  "an overlapping Out of Office read",
+  "a verified return to Out of Office",
+])("an uncertain change from Away stays read-only after %s", async (event) => {
+  const fixture = presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  fireEvent.click(choices.getByRole("button", { name: "Online" }));
+  const action = screen.getByRole("button", { name: "Change to “Online”" });
+  fireEvent.click(action);
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  await act(async () => fixture.writes[0].reply(403));
+  await act(async () => fixture.readStatus("away"));
+  const away = "Current status is “Away”. Automatic replies are off.";
+  await screen.findByText(away);
+  fireEvent.click(action);
+  await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  const overlap = event === "an overlapping Out of Office read";
+  if (overlap) await act(async () => fixture.readStatus("ooo"));
+  await act(async () => fixture.writes[1].reply(503));
+  const check = screen.getByRole("button", { name: "Check" });
+  check.focus();
+  if (event === "a verified return to Out of Office") {
+    fixture.replyToRead("ooo");
     await act(async () => fireEvent.click(check));
-    expect(fixture.reads).toHaveLength(reads + 1);
+    await screen.findByText("Status did not change.");
+    fixture.replyToRead("ooo", 0, 503);
+    await act(async () => fixture.readStatus("ooo"));
+    expect(
+      screen.getByRole("dialog", { name: "Turn off automatic replies?" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(away)).toBeNull();
     expect(fixture.writes).toHaveLength(2);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  },
-);
+    return;
+  }
+  if (event === "an unchanged refresh") {
+    await act(async () => fixture.readStatus("away"));
+  } else if (!overlap) {
+    fixture.replyToRead("away", 0, 503);
+    await act(async () => fireEvent.click(check));
+  }
+  if (!overlap) expect(screen.getByText(away)).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("unclear");
+  expect(screen.getByRole("button", { name: "Check" })).toBe(
+    document.activeElement,
+  );
+  const reads = fixture.reads.length;
+  fixture.replyToRead("online");
+  await act(async () => fireEvent.click(check));
+  expect(fixture.reads).toHaveLength(reads + 1);
+  expect(fixture.writes).toHaveLength(2);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
 
 test("a confirmed refusal lets the owner explicitly retry, while a new observed status does not claim a source", async () => {
   const fixture = presenceFixture("ooo");

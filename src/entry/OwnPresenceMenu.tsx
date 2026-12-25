@@ -147,7 +147,8 @@ export function OwnPresenceMenu({
     step === "duration" || (step === "list" && current === "dnd"),
   );
   const locked = step === "confirm" && busy;
-  const latest = current ? observer.get(ownerId) : plan?.observed;
+  // A failed poll clears the badge but leaves the last confirmed row cached.
+  const latest = current || plan ? observer.get(ownerId) : undefined;
   const other = inFlight
     ? inFlight.observed
     : plan && latest?.status !== "ooo"
@@ -208,16 +209,13 @@ export function OwnPresenceMenu({
     pending.current.abort();
     pending.current = null;
     setInFlight(undefined);
-    if (inFlight?.operation === "write")
+    if (inFlight?.operation === "write") {
+      const observed = observer.get(ownerId);
       setPlan(
-        (previous) =>
-          previous && {
-            ...previous,
-            state: "unknown",
-            observed: inFlight.observed,
-          },
+        (previous) => previous && { ...previous, state: "unknown", observed },
       );
-  }, [live, available, step, inFlight]);
+    }
+  }, [live, available, step, inFlight, observer, ownerId]);
 
   const confirmObserved = useEffectEvent(() => {
     if (other) complete(other, true);
@@ -284,8 +282,12 @@ export function OwnPresenceMenu({
     if (outOfOffice && badge) announce(confirmation.success(labels[badge]));
     close();
   }
-  function confirmationState(state: Confirmation["state"]) {
-    setPlan((previous) => previous && { ...previous, state, observed: other });
+  function confirmationState(
+    state: Confirmation["state"],
+    observed = observer.get(ownerId),
+  ) {
+    // Only a later observation can supersede an uncertain write.
+    setPlan((previous) => previous && { ...previous, state, observed });
   }
   async function send(choice: OwnPresenceChoice) {
     if (!available || !canConnect()) return;
@@ -314,7 +316,7 @@ export function OwnPresenceMenu({
       const checked = await observer.refreshOwn(controller.signal);
       if (controller.signal.aborted) return;
       if (confirmsChoice(checked, choice)) complete(checked, true);
-      else confirmationState("previous");
+      else confirmationState("previous", checked);
     } catch (error) {
       if (!controller.signal.aborted) {
         const issue = directoryProblem(error);
@@ -482,7 +484,8 @@ export function OwnPresenceMenu({
     const label = confirmation.action(status, choice.status === "dnd");
     const observed = currentBadge(other);
     const superseded =
-      observed !== currentBadge(before) ||
+      observed !==
+        currentBadge(before?.status === "ooo" ? undefined : before) ||
       (observed === "dnd" && other?.dndEndTime !== before?.dndEndTime);
     const checking = !superseded && state === "unknown";
     const progress =
