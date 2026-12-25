@@ -147,7 +147,7 @@ export function OwnPresenceMenu({
     step === "duration" || (step === "list" && current === "dnd"),
   );
   const locked = step === "confirm" && busy;
-  const latest = current ? observer.get(ownerId) : undefined;
+  const latest = current ? observer.get(ownerId) : plan?.observed;
   const other = inFlight
     ? inFlight.observed
     : plan && latest?.status !== "ooo"
@@ -480,9 +480,11 @@ export function OwnPresenceMenu({
       ? clock.format(choice.dndEndTime * 1000)
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
-    const superseded = other && other !== before;
-    const checking = !superseded && state === "unknown";
     const observed = currentBadge(other);
+    const superseded =
+      observed !== currentBadge(before) ||
+      (observed === "dnd" && other?.dndEndTime !== before?.dndEndTime);
+    const checking = !superseded && state === "unknown";
     const progress =
       inFlight?.operation === "write"
         ? text.pending
