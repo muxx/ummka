@@ -72,6 +72,15 @@ export async function checkDesktopBackground(
   ).closest("article");
   if (!previous) throw Error("Missing original reading reply");
   const replies = thread.getByRole("region", { name: "Replies" });
+  // The newest reply can render from a one-row local window while the
+  // signed opening page is still loading. Its older rows change the offset.
+  await waitFor(() => {
+    const saved = within(replies).getAllByText(/^Saved reply [0-9]+\./);
+    if (saved.length !== 18 || !replies.hasAttribute("data-reading-end"))
+      throw Error(
+        `The initial thread window has ${saved.length} saved replies`,
+      );
+  }, options);
   for (const pane of [timeline, replies]) {
     pane.scrollTop = pane.scrollHeight;
     fireEvent.scroll(pane);
