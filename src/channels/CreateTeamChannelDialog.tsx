@@ -58,6 +58,7 @@ export function CreateTeamChannelDialog({
   const [selected, setSelected] = useState<Kind>(createPublic ? "O" : "P");
   const [header, setHeader] = useState("");
   const [purpose, setPurpose] = useState("");
+  const [receipt, setReceipt] = useState(0);
   const [phase, setPhase] = useState<Phase>("editing");
   const [issue, setIssue] = useState<Issue | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -168,6 +169,7 @@ export function CreateTeamChannelDialog({
         setPhase("unknown");
         break;
       case "refused":
+        setReceipt((previous) => previous + 1);
         submitted.current = null;
         if (
           result.refusal.code ===
@@ -338,7 +340,7 @@ export function CreateTeamChannelDialog({
               undefined
             }
           >
-            {status}
+            {status && <span key={receipt}>{status}</span>}
           </p>
           <button type="button" onClick={close}>
             {text.cancel}

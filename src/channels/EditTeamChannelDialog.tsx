@@ -56,6 +56,7 @@ export function EditTeamChannelDialog({
   const kind = channel.kind;
   const [initial] = useState<ChannelProperties>(channel);
   const [draft, setDraft] = useState(initial);
+  const [receipt, setReceipt] = useState(0);
   const [phase, setPhase] = useState<Phase>("editing");
   const [status, setStatus] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -177,6 +178,7 @@ export function EditTeamChannelDialog({
         setPhase("verify");
         break;
       case "refused":
+        setReceipt((previous) => previous + 1);
         if (
           result.refusal.code ===
           "store.sql_channel.save_channel.exists.app_error"
@@ -298,7 +300,7 @@ export function EditTeamChannelDialog({
               ? text.checking
               : offline
                 ? text.offline
-                : status}
+                : status && <span key={receipt}>{status}</span>}
           </p>
           <button type="button" onClick={close}>
             <StableActionLabel labels={[labels.close, labels.cancel]}>
