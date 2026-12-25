@@ -332,6 +332,54 @@ test("checks only the original team's pending batch after reopening", async () =
   ]);
 });
 
+test("checking a partial invitation leaves the visible receipt and outstanding count in place", async () => {
+  const { open, account } = show();
+  const max = channelProfile({
+    id: "x".repeat(26),
+    username: "max",
+    firstName: "Max",
+  });
+  account.searchTeamMemberCandidates.mockResolvedValue([anna, mark, max]);
+  account.addTeamMembers.mockResolvedValue({
+    kind: "results",
+    results: new Map([
+      [anna.id, { kind: "added" }],
+      [
+        mark.id,
+        {
+          kind: "refused",
+          refusal: { status: 400, code: "fixture.refused", message: null },
+        },
+      ],
+      [max.id, { kind: "unconfirmed" }],
+    ]),
+  });
+  let release!: () => void;
+  account.readTeamInviteMemberships.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return new Set([max.id]);
+  });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  for (const name of [/Anna/, /Mark/, /Max/])
+    fireEvent.click(await dialog.findByRole("checkbox", { name }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  const check = await dialog.findByRole("button", { name: "Check" });
+  const receipt = dialog.getByText("Added: 1. Couldn’t add: 1.");
+  const count = dialog.getByText("Unconfirmed: 1");
+  fireEvent.click(check);
+  expect(check.getAttribute("aria-busy")).toBe("true");
+  expect(
+    dialog.getByText("Checking…").classList.contains("form-progress"),
+  ).toBe(true);
+  expect(receipt.isConnected && count.isConnected).toBe(true);
+  await act(async () => release());
+  expect(dialog.queryByText("Checking…")).toBeNull();
+  expect(dialog.queryByText("Unconfirmed: 1")).toBeNull();
+});
+
 test("checks only the uncertain recipient after a partial result", async () => {
   const { open, account, report } = show();
   account.addTeamMembers.mockResolvedValue({
@@ -420,6 +468,8 @@ test("a failed membership read keeps the batch pending and a partial read confir
     "Couldn’t check membership. Try again. Unconfirmed: 2",
   );
   fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+  expect(error.isConnected).toBe(true);
+  expect(dialog.getByText("Unconfirmed: 2")).toBeTruthy();
   await dialog.findByText("Unconfirmed: 1");
   expect(
     dialog.queryByText("Couldn’t check membership. Try again."),
@@ -770,6 +820,28 @@ test("policy-managed teams keep the permitted invite link available", async () =
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });
 
+test("counts members selected after a failed email-only invitation", async () => {
+  const { open, account } = show();
+  const address = "lin@example.test";
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "refused"]]),
+  });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByText("Couldn’t send");
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /@anna/ }));
+  expect(dialog.getByText("Selected: 1")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /lin@example/ }));
+  expect(dialog.getByText("Selected: 2")).toBeTruthy();
+});
+
 test("correlates mixed member and email outcomes without looking up membership for addresses", async () => {
   const { open, account } = show();
   const target = "anna@example.test";
@@ -1075,7 +1147,9 @@ test("a disabled email result survives a team switch during a mixed submission",
   );
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
   expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
-  expect(dialog.getByText("Adding…")).toBeTruthy();
+  expect(dialog.getByText("Adding…").classList.contains("form-progress")).toBe(
+    true,
+  );
   expect(
     dialog.getByText("Email invitations are turned off on this server."),
   ).toBeTruthy();
@@ -1123,7 +1197,7 @@ test("announces the email receipt before and after closing during member additio
   const receipt = "Accepted: 1. Failed: 1. Unconfirmed: 1.";
   const liveReceipt = await dialog.findByText(receipt);
   expect(liveReceipt.closest('[role="status"]')?.textContent).toBe(
-    `Adding… ${receipt}`,
+    `Adding… ${receipt} Selected: 1`,
   );
 
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
@@ -1166,12 +1240,16 @@ test.each([false, true])(
     fireEvent.change(search, { target: { value: address } });
     fireEvent.keyDown(search, { key: "Enter" });
     fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+    expect(
+      dialog.getByText(partial ? "Selected: 3" : "Selected: 2"),
+    ).toBeTruthy();
+    expect(dialog.queryByText("Result unconfirmed")).toBeNull();
     await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
     const receipt = dialog.getByText("Added to the team: 1.");
     expect(receipt.closest('[role="status"]')?.textContent).toBe(
       partial
         ? "Sending… Added to the team: 1. Unconfirmed: 1"
-        : "Sending… Added to the team: 1.",
+        : "Sending… Added to the team: 1. Selected: 1",
     );
     expect(report).not.toHaveBeenCalled();
     await act(async () =>
@@ -1238,7 +1316,9 @@ test("reports an unauthorized member request while email is still pending", asyn
   await waitFor(() =>
     expect(sessionIssue).toHaveBeenCalledExactlyOnceWith("unauthorized"),
   );
-  expect(dialog.getByText("Sending…")).toBeTruthy();
+  expect(dialog.getByText("Sending…").classList.contains("form-progress")).toBe(
+    true,
+  );
   await act(async () => finishEmail({ kind: "unconfirmed" }));
   expect(sessionIssue).toHaveBeenCalledExactlyOnceWith("unauthorized");
 });
@@ -1377,6 +1457,95 @@ test.each(["batch", "address"] as const)(
   },
 );
 
+test("a policy refresh does not turn a submitted selection into an earlier unconfirmed write", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockImplementation(() => new Promise<never>(() => {}));
+  const dialog = open();
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  let deny!: () => void;
+  account.searchTeamMemberCandidates.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        deny = () => reject(new TeamCandidatePolicyUnavailable());
+      }),
+  );
+  fireEvent.change(search, { target: { value: "restricted" } });
+  await waitFor(() =>
+    expect(account.searchTeamMemberCandidates).toHaveBeenLastCalledWith(
+      teamId,
+      "restricted",
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  await act(async () => deny());
+  expect(dialog.getByText("Selected: 1")).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(dialog.queryByText("Result unconfirmed")).toBeNull();
+});
+
+test("email-only submission after reopening keeps the earlier membership and check action", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockImplementation(() => new Promise<never>(() => {}));
+  account.inviteTeamEmails.mockImplementation(
+    () => new Promise<never>(() => {}),
+  );
+  const first = open();
+  fireEvent.change(first.getByRole("searchbox"), { target: { value: "anna" } });
+  fireEvent.click(await first.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(first.getByRole("button", { name: "Add" }));
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  const reopened = open(teamId, false, true);
+  const search = reopened.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const check = reopened.getByRole("button", { name: "Check" });
+  const summary = reopened.getByText("Unconfirmed: 1");
+  fireEvent.click(reopened.getByRole("button", { name: "Invite" }));
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(reopened.getByText("Unconfirmed: 1")).toBe(summary);
+  expect(reopened.getByRole("button", { name: "Check" })).toBe(check);
+});
+
+test("another mail send preserves the preceding receipt and unresolved membership", async () => {
+  const { open, account } = show();
+  const address = "lin@example.test";
+  account.addTeamMembers.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.inviteTeamEmails
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[address, "refused"]]),
+    })
+    .mockImplementationOnce(() => new Promise<never>(() => {}));
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  function send(email: string) {
+    fireEvent.change(search, { target: { value: email } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(invite);
+  }
+  send(address);
+  const check = await dialog.findByRole("button", { name: "Check" });
+  const receipt = "Accepted: 0. Failed: 1. Unconfirmed: 0.";
+  await dialog.findByText(receipt);
+  send("other@example.test");
+  expect(account.inviteTeamEmails).toHaveBeenCalledTimes(2);
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(dialog.getByText(receipt)).toBeTruthy();
+  expect(dialog.getByText("Unconfirmed: 1")).toBeTruthy();
+  expect(check.isConnected).toBe(true);
+});
+
 test("announces a refused resend and the earlier uncertainty during member addition", async () => {
   const { open, account, report } = show();
   const address = "lin@example.test";
@@ -1410,7 +1579,7 @@ test("announces a refused resend and the earlier uncertainty during member addit
 
   const refused = await dialog.findByText("Refused resends: 1.");
   expect(refused.closest('[role="status"]')?.textContent).toBe(
-    "Adding… Accepted: 0. Failed: 0. Unconfirmed: 1. Refused resends: 1.",
+    "Adding… Accepted: 0. Failed: 0. Unconfirmed: 1. Refused resends: 1. Selected: 1",
   );
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   expect(report).toHaveBeenCalledExactlyOnceWith(

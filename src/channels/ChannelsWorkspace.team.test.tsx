@@ -806,6 +806,10 @@ test.each([
         expect(invite.getAttribute("aria-disabled")).toBe("false"),
       );
     }
+    if (publicResult === "network")
+      account.inviteTeamGuests.mockImplementationOnce(
+        () => new Promise<never>(() => {}),
+      );
     fireEvent.click(invite);
     await waitFor(() =>
       expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
@@ -823,6 +827,12 @@ test.each([
         expect.any(AbortSignal),
       ),
     );
+    if (publicResult === "network")
+      expect(
+        picker.getByText("Couldn’t recheck the selected channels.", {
+          exact: false,
+        }),
+      ).toBeTruthy();
   },
 );
 

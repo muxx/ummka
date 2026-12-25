@@ -94,8 +94,8 @@ export function TeamAccessSettings({
     ? text.denied
     : !online
       ? text.offline
-      : working
-        ? text[working]
+      : working === "reading"
+        ? text.reading
         : message;
   const immutable = blocked || Boolean(working) || Boolean(pending) || !online;
   const draft = editor && {
@@ -435,6 +435,9 @@ export function TeamAccessSettings({
                 </>
               ))}
           </section>
+          <span className="form-progress" aria-live="polite">
+            {working === "saving" && online && !unavailable ? text.saving : ""}
+          </span>
           <p
             ref={feedback}
             id={`${id}-feedback`}

@@ -250,6 +250,7 @@ export function TeamInvitePeopleDialog({
     failed: 0,
     revealPending: false,
   });
+  const [submitting, setSubmitting] = useState<ReadonlyMap<string, Profile>>();
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
@@ -618,11 +619,9 @@ export function TeamInvitePeopleDialog({
         (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
         (pickedEmails.size > 0 && !canSend));
   const checkBlocked = busy || invitingGuests || !pending.size;
-  const showCheck =
-    !invitingGuests &&
-    !choosingChannels &&
-    pending.size >
-      (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+  // A later search can clear the selection. Only this picker's submitted batch is in flight here.
+  const unconfirmed = pending.size - (submitting?.size ?? 0);
+  const showCheck = !invitingGuests && !choosingChannels && unconfirmed > 0;
   useLayoutEffect(() => {
     if (showCheck || !restoreCheckFocus.current) return;
     restoreCheckFocus.current = false;
@@ -801,8 +800,7 @@ export function TeamInvitePeopleDialog({
     const addresses = checking ? [] : [...memberEmails];
     const deliver = addresses.length > 0;
     const { controller, signal } = beginOperation(checking ? "check" : "add");
-    setCheckFailed(false);
-    setLatestResult({ added: 0, failed: 0, revealPending: false });
+    let failedCheck = false;
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
@@ -825,11 +823,15 @@ export function TeamInvitePeopleDialog({
         ...result,
         revealPending: !checking && verified.size < recipients.size,
       });
-      if (!checking) setSelected(remaining);
+      if (!checking) {
+        setSubmitting(undefined);
+        setSelected(remaining);
+      }
     }
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
-    if (!checking) {
+    if (!checking && recipients.size) {
+      setSubmitting(recipients);
       for (const [userId, profile] of recipients) pending.set(userId, profile);
       remaining.clear();
     }
@@ -869,7 +871,7 @@ export function TeamInvitePeopleDialog({
             signal.throwIfAborted();
             const issue = workspaceFailure(error, "network");
             if (issue === "session" || issue === "unauthorized") throw error;
-            setCheckFailed(true);
+            failedCheck = true;
           }
         }
         signal.throwIfAborted();
@@ -933,6 +935,7 @@ export function TeamInvitePeopleDialog({
     } catch (error) {
       if (signal.aborted) return;
       teamInvites.write = undefined;
+      setSubmitting(undefined);
       verified.clear();
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
@@ -940,6 +943,7 @@ export function TeamInvitePeopleDialog({
       endOperation(controller, signal);
     }
     if (signal.aborted) return;
+    setCheckFailed(failedCheck);
     if (checking) publishMembership();
     const added = [...next.values()].filter(
       (value) => value === "added",
@@ -1019,11 +1023,12 @@ export function TeamInvitePeopleDialog({
     ...submitted,
     ...pending,
   ]);
-  const pickedCount = (invitingGuests ? 0 : selected.size) + pickedEmails.size;
+  const pickedCount =
+    (invitingGuests ? 0 : (submitting ?? selected).size) + pickedEmails.size;
   const atLimit = pickedCount >= teamMemberAdditionLimit;
   const countMessage =
-    !invitingGuests && pending.size
-      ? text.unknown(pending.size)
+    !invitingGuests && unconfirmed > 0
+      ? text.unknown(unconfirmed)
       : atLimit
         ? text.limit
         : pickedCount
@@ -1048,26 +1053,21 @@ export function TeamInvitePeopleDialog({
       : pickedEmails.size
         ? emailText.sending
         : text.sending;
-  const sendingMail = working === "add" && pickedEmails.size > 0;
   const messages = [
     working ? progress : "",
     receiptMessage,
     disabledMessage,
-    sendingMail ? "" : mailMessage,
-    sendingMail ? "" : resendMessage,
+    mailMessage,
+    resendMessage,
     !working && invitingGuests && missingChannels
       ? guestText.missingChannels
       : "",
     !working && invitingGuests && checkingGuestSelection
       ? guestText.rechecking
       : "",
-    !working && invitingGuests && guestSelectionFailed
-      ? guestText.recheckFailed
-      : "",
-    !working && !invitingGuests && checkFailed ? text.checkFailed : "",
-    !working || (!invitingGuests && latestResult.revealPending)
-      ? countMessage
-      : "",
+    invitingGuests && guestSelectionFailed ? guestText.recheckFailed : "",
+    !invitingGuests && checkFailed ? text.checkFailed : "",
+    countMessage,
   ].filter(Boolean);
   function pickEmail(email: string, selected: boolean) {
     const next = new Set(pickedEmails);
@@ -1106,7 +1106,10 @@ export function TeamInvitePeopleDialog({
         aria-atomic="true"
       >
         {messages.map((message, index) => (
-          <span key={message}>
+          <span
+            key={message}
+            className={message === progress ? "form-progress" : undefined}
+          >
             {index > 0 && " "}
             {message}
           </span>
@@ -1312,7 +1315,7 @@ export function TeamInvitePeopleDialog({
                   {person}
                   <small>@{profile.username}</small>
                   <small>
-                    {pending.has(userId)
+                    {pending.has(userId) && !submitting?.has(userId)
                       ? text.unknownRow
                       : outcome === "added"
                         ? text.confirmedRow
