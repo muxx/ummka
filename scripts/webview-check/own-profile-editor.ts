@@ -382,7 +382,13 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
   });
   const pick = async (control: HTMLElement, name: string) => {
     click(control);
-    const list = within(await ui.findByRole("listbox"));
+    // WindowSelect portals the list outside the workspace host.
+    const options = await within(control.ownerDocument.body).findByRole(
+      "listbox",
+    );
+    if (options.id !== control.getAttribute("aria-controls"))
+      throw Error("The status field opened a different selector");
+    const list = within(options);
     click(list.getByRole("option", { name }));
   };
   await pick(duration, "Choose date and time");
