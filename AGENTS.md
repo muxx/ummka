@@ -24,8 +24,9 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 - Write comprehensive tests alongside the implementation, including upstream edge cases. Run focused checks for the changed behavior locally. For platform changes, exercise the affected native scenario. Verify any acceptance criteria that CI does not cover locally, including visual comparisons. Use the PR’s full CI suite on the final revision for integration acceptance. Repeat a broader suite locally when diagnosing a failure that needs it. Fix flaky checks in a separate commit and verify that the check still detects the original regression.
 - Review the patch and tests, verify any fixes, and keep the patch fixed during review.
 - Give native test bundles used in a developer's usual session isolated app data. Omit production URL and file associations from both the build output and launch copies. Run tests of production associations in a disposable user session or runner.
-- Use one branch and one pull request per architectural epic. Commit the reviewed implementation of each RFC separately on the epic branch. Push the commits together and open the PR when the epic passes its local acceptance checks. Run the full CI suite on the combined changes before merging. While CI runs, work on the next epic whose dependencies are understood.
-- After the epic PR passes CI, merge it into the default branch, update the local checkout and delete the merged branch.
+- Split large epics into independently testable iterations that are safe to merge on their own. Start with the simplest change that dependencies allow. For multi-iteration work, agree on each iteration's scope, expected behavior, risks and acceptance checks with the user before implementing it.
+- Use one branch and one pull request per iteration. Aim for at most 1,000 lines per PR, counting additions and deletions together, including tests. If the diff grows larger, split it before review or explain in the PR why the changes need to ship together. Keep tests with the behavior they cover.
+- Commit each reviewed RFC separately. Open the PR once the iteration passes local acceptance checks. While CI runs, plan the next iteration. After review and the full CI suite pass on the final revision, merge the PR into the default branch, update the local checkout and delete the merged branch.
 
 ## Pull request review
 
