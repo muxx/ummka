@@ -180,8 +180,8 @@ export function OwnCustomStatusEditor({
   const paletteHost = useRef<HTMLDivElement>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (model.issue === "emoji") emojiButton.current?.focus();
-  }, [model.issue]);
+    if (!model.busy && model.issue === "emoji") emojiButton.current?.focus();
+  }, [model.busy, model.issue]);
   function dismissOutsidePalette(target: EventTarget | null) {
     if (
       picker &&
@@ -196,12 +196,15 @@ export function OwnCustomStatusEditor({
     clear: false,
     reserveClear: false,
     choices: false,
+    choicesPending: false,
+    saveDisabled: false,
     expired: false,
   });
   const clearAction = useRef<HTMLButtonElement>(null);
   // A refusal may enable the action between pressing and releasing it.
   const blockedMouse = useRef<Element | null>(null);
   const blockedTouch = useRef<Element | null>(null);
+  const touchEnded = useRef(false);
   function unavailable(target: EventTarget) {
     return target instanceof Element
       ? target.closest("button[aria-disabled=true]")
@@ -212,6 +215,10 @@ export function OwnCustomStatusEditor({
       "pointerType" in event
         ? event.pointerType === "touch"
         : firesTouchEvents(event.nativeEvent);
+    // A real mouse press starts a new gesture. Compatibility events
+    // generated for a touch have no intervening mouse pointerdown.
+    if (event.type === "pointerdown" && !touch && touchEnded.current)
+      blockedTouch.current = null;
     const blocked = touch ? blockedTouch : blockedMouse;
     // Compatibility mouse events arrive after touchend, possibly after the refusal.
     if (!touch || event.type === "pointerdown")
@@ -228,6 +235,8 @@ export function OwnCustomStatusEditor({
       clear: Boolean(clearAction.current),
       reserveClear,
       choices: reserveChoices,
+      choicesPending: model.choicesPending,
+      saveDisabled: Boolean(primary.current?.disabled),
       expired,
     });
     submittedFocus.current =
@@ -299,6 +308,9 @@ export function OwnCustomStatusEditor({
     : model.waiting
       ? openedEmpty
       : !has;
+  const choicesPending = model.busy
+    ? submitLayout.choicesPending
+    : model.choicesPending;
   const showWaiting = useDelayedVisibility(
     model.reading && !has && model.issue !== "disabled",
   );
@@ -479,11 +491,6 @@ export function OwnCustomStatusEditor({
         );
         if (document.documentElement.hasAttribute("data-keyboard-navigation"))
           dismissOutsidePalette(event.target);
-        if (
-          submittedFocus.current &&
-          document.activeElement !== submittedFocus.current.button
-        )
-          submittedFocus.current = null;
       }}
       onCancel={(event) => {
         event.preventDefault();
@@ -512,6 +519,7 @@ export function OwnCustomStatusEditor({
         data-writing={model.busy || undefined}
         onPointerDown={guardPress}
         onTouchStart={(event) => {
+          touchEnded.current = false;
           if (event.touches.length === 1)
             blockedTouch.current = unavailable(event.target);
         }}
@@ -519,6 +527,7 @@ export function OwnCustomStatusEditor({
           blockedTouch.current = null;
         }}
         onTouchEnd={(event) => {
+          touchEnded.current = !event.touches?.length;
           if (blockedTouch.current && event.cancelable) event.preventDefault();
         }}
         onMouseDown={guardPress}
@@ -597,10 +606,6 @@ export function OwnCustomStatusEditor({
                   (!model.issue || model.retryingProfile)) ||
                 undefined
               }
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && event.repeat)
-                  event.preventDefault();
-              }}
               placeholder={c.placeholder}
               autoComplete="off"
               onChange={(event) => {
@@ -751,7 +756,7 @@ export function OwnCustomStatusEditor({
                 </span>
               )}
             </>
-          ) : model.choicesPending ? null : (
+          ) : choicesPending ? null : (
             <>
               {group(c.recent, model.recent)}
               {group(
@@ -834,6 +839,9 @@ export function OwnCustomStatusEditor({
               <button
                 type="submit"
                 ref={primary}
+                tabIndex={
+                  model.busy && submitLayout.saveDisabled ? -1 : undefined
+                }
                 className="form-action"
                 data-tone="primary"
                 aria-busy={

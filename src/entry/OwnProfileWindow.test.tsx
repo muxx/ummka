@@ -1247,6 +1247,76 @@ test.each(["Save", "Clear status"])(
   },
 );
 
+test("a pending Clear keeps an empty draft still and an initially disabled Save out of the tab order", async () => {
+  const status = { emoji: "eyes", text: "Focus", expiresAt: null };
+  const f = fixture({
+    customStatuses: true,
+    cached: { ...identity, customStatus: { updateAt: 5, status } },
+  });
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockResolvedValue({ duration: "", status });
+  let finish!: () => void;
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () =>
+      new Promise<[]>((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  let refuse!: () => void;
+  f.connection.writeOwnCustomStatus = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        refuse = () =>
+          reject(
+            new StatusWriteRefusal(
+              new Response(null, { status: 403 }),
+              "refused",
+            ),
+          );
+      }),
+  );
+  click("Account");
+  click("Focus");
+  await waitFor(() =>
+    expect(button("Clear field").hasAttribute("disabled")).toBe(false),
+  );
+  click("Clear field");
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  button("Clear status").focus();
+  click("Clear status");
+  await act(async () => finish());
+  expect(screen.queryByText("Suggestions")).toBeNull();
+  expect(button("Save").tabIndex).toBe(-1);
+  button("Cancel").focus();
+  await act(async () => refuse());
+  expect(document.activeElement).toBe(button("Cancel"));
+  expect(screen.getByText("Suggestions")).toBeTruthy();
+});
+test("each completed emoji refusal returns focus to the emoji button", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+    duration: "",
+    status: { emoji: "eyes", text: "Focus", expiresAt: null },
+  });
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  f.connection.writeOwnCustomStatus = vi.fn(async () => {
+    throw new StatusWriteRefusal(new Response(null, { status: 400 }), "emoji");
+  });
+  click("Account");
+  click("Set a custom status");
+  const emoji = await screen.findByRole("button", {
+    name: "Emoji: eyes. Choose another",
+  });
+  input("Status", "Edited");
+  for (let i = 1; i <= 2; i++) {
+    button("Save").focus();
+    await act(async () => click("Save"));
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(i);
+    expect(document.activeElement).toBe(emoji);
+  }
+});
+
 test("a touch starting on unavailable Clear cannot become a delete after a refused save", async () => {
   const f = fixture({ customStatuses: true });
   f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
@@ -1295,6 +1365,14 @@ test("a touch starting on unavailable Clear cannot become a delete after a refus
   fireEvent.mouseUp(button("Save"));
   fireEvent.click(button("Save"), { detail: 1 });
   expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(3);
+  fireEvent.touchStart(clear, { touches: [{ identifier: 3 }] });
+  await act(async () => refuse());
+  expect(fireEvent.touchEnd(clear)).toBe(false);
+  fireEvent.pointerDown(clear, { pointerType: "mouse" });
+  fireEvent.mouseDown(clear);
+  fireEvent.mouseUp(clear);
+  fireEvent.click(clear, { detail: 1 });
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(4);
 });
 
 test("expiry while clearing preserves the busy button and its focus", async () => {
