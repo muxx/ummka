@@ -1297,23 +1297,15 @@ switch (ARGV[1]) {
         node.get_extents(Atspi.CoordType.SCREEN).width > 100,
       "the horizontal seek control",
     );
-    const timeline = slider.get_extents(Atspi.CoordType.SCREEN);
-    Gio.Subprocess.new(
-      [
-        "xdotool",
-        "mousemove",
-        String(timeline.x + Math.floor(timeline.width * 0.83)),
-        String(timeline.y + Math.floor(timeline.height / 2)),
-        "click",
-        "1",
-      ],
-      Gio.SubprocessFlags.NONE,
-    ).wait_check(null);
+    // WebKit can reposition the controls between an AT-SPI geometry read
+    // and an X11 click. Seek through the same native slider we observe.
+    const start = slider.get_minimum_value();
+    const range = slider.get_maximum_value() - start;
+    if (!slider.set_current_value(start + range * 0.83))
+      throw new Error("Cannot seek the paused movie");
     const pausedAtTarget = () => {
       const current = slider.get_current_value();
-      const fraction =
-        (current - slider.get_minimum_value()) /
-        (slider.get_maximum_value() - slider.get_minimum_value());
+      const fraction = (current - start) / range;
       const play = find(
         slider.get_application(),
         (n) =>

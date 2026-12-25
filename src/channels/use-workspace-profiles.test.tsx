@@ -1626,6 +1626,36 @@ test("a saved ownership observation supplies only a label and respects an immedi
   expect(view.result.current.mentionUsernames).toEqual({});
 });
 
+test("active status events do not move an earlier invalidation past a later lookup from another pane", () => {
+  const authors = accountProfilesFor(account().lifetime);
+  const reading = authors.begin([]);
+  const oldOrder = authors.nextMentionOrder();
+  authors.invalidateMentions(member.id);
+  const lookup = authors.nextMentionOrder();
+  authors.rememberMention("member", authors.nextMentionOrder(), member, true);
+  const owners = authors.selectMentionOwners(new Set(["member"]));
+  for (const updateAt of [101, 102]) {
+    authors.invalidateDirectory({
+      kind: "profileChanged",
+      userId: member.id,
+      username: "member",
+      active: true,
+      customStatus: "",
+      updateAt,
+    });
+  }
+  const receive = (name: string, order: number) =>
+    reading.observeMentionLookup(
+      new Map([[name, member.id]]),
+      order,
+      () => undefined,
+    );
+  expect(receive("member", lookup)).toBe(true);
+  expect(owners().get("member")?.profile).toBe(member);
+  expect(receive("other", lookup)).toBe(false);
+  expect(receive("member", oldOrder)).toBe(false);
+});
+
 test("only expired visible names refresh on resume and SQLite echoes never extend their lifetime", async () => {
   const connection = account();
   const authors = accountProfilesFor(connection.lifetime);
@@ -1657,6 +1687,20 @@ test("only expired visible names refresh on resume and SQLite echoes never exten
     await waitFor(() =>
       expect(view.result.current.unmatchedMentions?.has("member.")).toBe(true),
     );
+    const statusChanged = () =>
+      act(async () => {
+        authors.invalidateDirectory({
+          kind: "profileChanged",
+          userId: member.id,
+          username: "member",
+          active: true,
+          customStatus: "",
+          updateAt: 101,
+        });
+      });
+    clock.mockReturnValue(start + sixHours - 1000);
+    await statusChanged();
+    expect(connection.profileReads).toHaveBeenCalledTimes(1);
     clock.mockReturnValue(start + sixHours - 1);
     view.rerender(["member", "member.", "peer"]);
     await waitFor(() =>
@@ -1672,12 +1716,16 @@ test("only expired visible names refresh on resume and SQLite echoes never exten
       connection.profileReads.mock.calls.map(([q]) => q.usernames),
     ).toEqual([["member", "member."], ["peer"]]);
     clock.mockReturnValue(start + sixHours);
+    await statusChanged();
+    expect(connection.profileReads).toHaveBeenCalledTimes(2);
     await resume();
     expect(
       connection.profileReads.mock.calls.map(([q]) => q.usernames),
     ).toEqual([["member", "member."], ["peer"], ["member", "member."]]);
     expect(view.result.current.mentionUsernames?.member).toBe(member.id);
     expect(view.result.current.unmatchedMentions?.has("member.")).toBe(true);
+    await statusChanged();
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id);
     await act(async () => held.resolve([member]));
     await resume();
     expect(connection.profileReads).toHaveBeenCalledTimes(3);

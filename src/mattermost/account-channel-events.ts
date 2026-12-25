@@ -137,6 +137,7 @@ export type ChannelEventNotice =
       kind: "profileChanged";
       userId: string;
       username?: string;
+      active?: boolean;
       lastPictureUpdate?: number;
       updateAt?: number;
       customStatus?: string;
