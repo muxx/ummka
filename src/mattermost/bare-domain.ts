@@ -4,9 +4,27 @@ import zones from "../../vendor/iana/tlds.json" with { type: "json" };
 // https://data.iana.org/TLD/tlds-alpha-by-domain.txt (lowercase, space-separated).
 const knownZones = new Set(zones.split(" "));
 const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
-const host = /^([\p{L}\p{M}\d-]+(?:[.。．｡][\p{L}\p{M}\d-]+)+)(?::(\d+))?/u;
-const end =
-  /^(?:$|[\s/?#<>()[\]{}"'«»“”‘’、，。！？,]|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))/u;
+// In free text, an ideographic full stop can end a sentence immediately
+// before a domain. Only explicit URLs can safely interpret it as a dot.
+const host = /^([\p{L}\p{M}\p{Nd}-]+(?:\.[\p{L}\p{M}\p{Nd}-]+)+)(?::(\d+))?/u;
+export const fullWidthPunctuation =
+  /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
+const separator =
+  /[\s([{"'«“‘「『【：（［｛、，,。．｡]|&(?:nbsp|quot|apos|laquo|ldquo|lsquo|#34|#39|#160);/gu;
+export const afterDomainSeparator = new RegExp(`(?:${separator.source})$`, "u");
+const end = new RegExp(
+  String.raw`^(?:$|[\s/?#<>()[\]{}"'«»“”‘’｡,]|${fullWidthPunctuation.source}|&(?:nbsp|quot|apos|raquo|rdquo|rsquo|#34|#39|#160);|[.!?:;*_~]+(?=$|[\s<>)\]}"'»”’]))`,
+  "u",
+);
+
+export function nextDomain(source: string) {
+  for (const boundary of source.matchAll(separator)) {
+    const start = boundary.index + boundary[0].length;
+    if (source.startsWith("](", start - 2)) continue;
+    if (bareDomain(source.slice(start))) return start;
+  }
+  return source.length;
+}
 
 /** Match only the authority. Markdown still owns the path and its punctuation. */
 export function bareDomain(source: string) {
@@ -50,16 +68,13 @@ export function bareDomain(source: string) {
 // A selection can turn a literal (e.g. part of a path) into a standalone
 // domain. Escape the last dot so the quote retains the original meaning.
 const domainsInText = new RegExp(
-  String.raw`(?<![\p{L}\p{M}\d.。．｡-])${host.source.slice(1)}`,
+  String.raw`(?<![\p{L}\p{M}\p{Nd}.-])${host.source.slice(1)}`,
   "gu",
 );
 export function escapeBareDomains(value: string) {
   return value.replace(domainsInText, (candidate) =>
     bareDomain(candidate)
-      ? candidate.replace(
-          /[.。．｡](?=[^.。．｡]+$)/u,
-          (dot) => `&#${dot.charCodeAt(0)};`,
-        )
+      ? candidate.replace(/\.(?=[^.]+$)/u, "&#46;")
       : candidate,
   );
 }

@@ -608,6 +608,7 @@ test.each([
   ["Status.Example.ORG", "https://status.example.org/"],
   ["some.рф", "https://some.xn--p1ai/"],
   ["чтото.рф", "https://xn--n1aakbw.xn--p1ai/"],
+  ["موقع١.مصر", "https://xn--4gbrim1k.xn--wgbh1c/"],
   ["example.xn--p1ai", "https://example.xn--p1ai/"],
   ["example.technology", "https://example.technology/"],
   [
@@ -637,12 +638,51 @@ test.each([
 test.each([
   "README.MD deploy.sh build.zip main.py lib.rs Main.java demo.mov",
   "localhost host.local 10.0.0.1 v1.2.3 file.txt ./example.org",
-  "a..example.org bad-.example.org -example.org test_example.org",
+  "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
   "example.org:99999 ftp://example.org https://user:pass@example.org",
   "custom://host/(example.org) //example.org git:example.org",
   "a.".repeat(5000) + "com",
 ])("leaves non-addresses and malformed hosts intact (%#)", (source) => {
   expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test.each([
+  ["（", "）"],
+  ["「", "」"],
+  ["【", "】"],
+  ["次は。", "。"],
+  ["見て．", ""],
+  ["次は｡", ""],
+  ["&quot;", "&quot;."],
+  ["See &nbsp;", "&nbsp;now."],
+])("separates a domain from prose in %s … %s", (before, after) => {
+  const [block] = doc(before + "example.org" + after);
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(block.children.filter((node) => node.kind === "linkLabel")).toEqual([
+    {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/" },
+      children: [text("example.org")],
+    },
+  ]);
+});
+
+test("keeps preceding prose out of a domain with a path", () => {
+  expect(doc("次は。example.org/path")).toEqual([
+    paragraph(text("次は。"), {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/path" },
+      children: [text("example.org/path")],
+    }),
+  ]);
+});
+
+test("keeps each domain in a dense paragraph separate", () => {
+  const [block] = doc("example.org ".repeat(1300));
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(
+    block.children.filter((node) => node.kind === "linkLabel"),
+  ).toHaveLength(1300);
 });
 
 test("keeps domain boundaries in a quote, a list, a table and an inline formula", () => {

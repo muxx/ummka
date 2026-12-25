@@ -11,7 +11,12 @@ import {
 import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inline-rules.ts";
-import { bareDomain } from "./bare-domain.ts";
+import {
+  afterDomainSeparator,
+  bareDomain,
+  fullWidthPunctuation,
+  nextDomain,
+} from "./bare-domain.ts";
 
 // The pinned lexer expands tabs before applying space-delimited definition
 // grammar. Keep tabs intact for list indentation and consume the original span.
@@ -199,8 +204,6 @@ const bareUrlStart =
   /(?:www\d{0,3}\.(?![\w.+-]+@)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
 const bareWebStart = new RegExp("^" + bareUrlStart.source, "u");
 const schemeStart = /[a-zA-Z][a-zA-Z\d+.-]*:(?=[/\p{L}\d%+])/u;
-const fullWidthPunctuation =
-  /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
 // Only allow a complete number before prose. Never split off parameters.
 const phone = new RegExp(
   String.raw`[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’]|${fullWidthPunctuation.source}|[.,!?:;)"'\]_*~]+(?=\s|$))`,
@@ -364,6 +367,15 @@ class PostTokenizer extends Tokenizer {
     // A userinfo separator belongs to the whole authority, even after a
     // punctuation mark. The text rule keeps rejected schemes intact.
     if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
+    // The older host/path rule also allows ideographic dots. Don't turn
+    // the preceding sentence into a subdomain or accept an empty label.
+    const prefix = this.domains ? bareWebStart.exec(source)?.[0] : undefined;
+    if (
+      prefix?.endsWith("/") &&
+      (/(?:^|[.。．｡])(?:[.。．｡]|-)|-[.。．｡]/u.test(prefix) ||
+        (/[。．｡]/u.test(prefix) && nextDomain(prefix) < prefix.length))
+    )
+      return;
     return super.url(webCandidate(source));
   }
 
@@ -371,13 +383,15 @@ class PostTokenizer extends Tokenizer {
     if (
       this.lexer.state.inLink ||
       this.lexer.state.inRawBlock ||
-      (previous && !/[\s([{"'«“‘「『【：（［｛、，,]$/u.test(previous.raw))
+      (previous && !afterDomainSeparator.test(previous.raw))
     )
       return;
     const host = bareDomain(source);
     if (!host) return;
     // Let Marked trim a path with the same rules as an explicit HTTPS URL.
-    const candidate = /^[/?#]/u.test(source.slice(host.length)) ? source : host;
+    const candidate = /^[/?#]/u.test(source.slice(host.length))
+      ? (/^[^\s<]+/u.exec(source)?.[0] ?? host)
+      : host;
     const link = super.url(webCandidate("https://" + candidate));
     if (!link) return;
     const raw = link.raw.slice("https://".length);
@@ -396,6 +410,8 @@ class PostTokenizer extends Tokenizer {
     // so a domain within it cannot turn into a separate link.
     const raw = schemeText.exec(source)?.[0];
     if (raw) return { type: "text" as const, raw, text: raw };
+    if (this.domains && this.lexer instanceof PostLexer)
+      source = this.lexer.beforeDomain(source);
     const token = super.inlineText(source);
     if (!token) return;
     for (const boundary of token.raw.matchAll(
@@ -404,10 +420,7 @@ class PostTokenizer extends Tokenizer {
       const start = boundary.index + 1;
       if (start === token.raw.length) break;
       if (source.startsWith("](", start - 2)) continue;
-      if (
-        addressStart.test(source.slice(start)) ||
-        (this.domains && bareDomain(source.slice(start)))
-      )
+      if (addressStart.test(source.slice(start)))
         return super.inlineText(source.slice(0, start));
     }
     return token;
@@ -1391,9 +1404,11 @@ function addressLength(source: string) {
 class PostLexer extends Lexer {
   private remaining = "";
   private addressEnd = Infinity;
+  private domainRemaining = Infinity;
 
   override inlineTokens(src: string, tokens?: Token[]): Token[] {
-    const { remaining, addressEnd } = this;
+    const { remaining, addressEnd, domainRemaining } = this;
+    this.domainRemaining = Infinity;
     if (remaining.length > addressEnd) {
       const start = remaining.indexOf(src);
       this.addressEnd =
@@ -1406,7 +1421,17 @@ class PostLexer extends Lexer {
     } finally {
       this.remaining = remaining;
       this.addressEnd = addressEnd;
+      this.domainRemaining = domainRemaining;
     }
+  }
+
+  // Marked scans to the end of plain text. Stop it before the next domain
+  // and reuse that boundary across other inline tokens in the same run.
+  beforeDomain(source: string) {
+    if (this.state.inLink || this.state.inRawBlock) return source;
+    if (source.length <= this.domainRemaining)
+      this.domainRemaining = source.length - nextDomain(source);
+    return source.slice(0, source.length - this.domainRemaining);
   }
 
   inAddress(source: string) {
