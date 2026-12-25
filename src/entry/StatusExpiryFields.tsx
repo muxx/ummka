@@ -55,7 +55,7 @@ export function StatusExpiryFields({
         <label>
           {c.date}
           <input
-            type="date"
+            type={plainDate ? "text" : "date"}
             ref={(field) => {
               if (field) setPlainDate(field.type === "text");
             }}

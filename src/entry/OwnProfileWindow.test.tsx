@@ -1471,8 +1471,6 @@ test("retains the chosen instant through the repeated hour on a system with a te
     expect(screen.getByText("For example, 2027-01-31").id).toBe(
       field.getAttribute("aria-describedby"),
     );
-    // jsdom otherwise sanitizes the input as a date despite the fallback getter.
-    field.setAttribute("type", "text");
     fireEvent.change(field, { target: { value: "2026-11-01T" } });
     expect(field.value).toBe("2026-11-01T");
     expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
