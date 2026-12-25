@@ -8,7 +8,6 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
-import { CollectionRefresh } from "./CollectionLoading.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
 import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
@@ -27,6 +26,7 @@ import {
   useAccountHourCycle,
   useAccountTimeZone,
 } from "./display-preferences.ts";
+import { ListRefresh } from "./ListLoading.tsx";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -315,7 +315,7 @@ export function PostCollectionPane({
     online &&
     !["closed", "unauthorized", "session", "forbidden"].includes(state.status);
   const progress = (
-    <CollectionRefresh status={state.status} language={language} />
+    <ListRefresh active={state.status === "refreshing"} language={language} />
   );
   const busy = state.status === "loading" || state.status === "refreshing";
   const manualPage = Boolean(state.manualPage && !rows.length);
@@ -392,7 +392,7 @@ export function PostCollectionPane({
           </h2>
         </CollectionHeader>
       )}
-      <span className="collection-announcement" role="status">
+      <span className="list-announcement" role="status">
         {announcement}
       </span>
       <CollectionScroll
@@ -430,7 +430,7 @@ export function PostCollectionPane({
           heading={heading}
           load={() => void model.loadNewer()}
         />
-        <span className="collection-announcement" role="status">
+        <span className="list-announcement" role="status">
           {state.removing.length > 0 &&
             (kind === "all" ? text.removing : text.unpinning)}
         </span>

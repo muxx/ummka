@@ -33,6 +33,7 @@ import {
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
+import { checkListProgress } from "./list-progress.ts";
 import {
   checkThreadPermalink,
   openThreadFromMessageMenu,
@@ -437,6 +438,9 @@ export async function checkThreadInboxWindow(url: string) {
     openChannelNavigation(host, "Channels");
     click(await ui.findByRole("button", { name: /^Threads/ }));
     const followed = await ui.findByRole("tab", { name: "Followed threads" });
+    const header = followed.closest("main")?.querySelector("header");
+    if (!header) throw Error("Missing Threads header");
+    checkListProgress(header, false);
     await ui.findByRole("button", { name: /Release checklist/ });
     click(ui.getByRole("tab", { name: /Unread/ }));
     await ui.findByRole("button", { name: /Release checklist/ });

@@ -14,8 +14,8 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
-import { collectionCopy } from "./collection-copy.ts";
 import { draftCopy } from "./draft-copy.ts";
+import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { atListStart, firstVisibleRowIndex } from "./list-viewport.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
@@ -34,7 +34,6 @@ import {
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
@@ -45,6 +44,26 @@ import "./thread-inbox.css";
 
 type State = ReturnType<ThreadInboxModel["getSnapshot"]>;
 type ScrollPlace = ThreadInboxPlace["position"];
+
+function refreshingList(page: State["page"]) {
+  return page.status === "loading" && page.refreshing === true;
+}
+
+export function ThreadInboxRefresh({
+  state,
+  language,
+}: {
+  state: State;
+  language: EntryLanguage;
+}) {
+  return (
+    <ListRefresh
+      key={state.tab}
+      active={refreshingList(state.page)}
+      language={language}
+    />
+  );
+}
 
 function listPlace(list: HTMLElement): ScrollPlace {
   return atListStart(list.scrollTop) ? { top: 0, offset: 0 } : rowPlace(list);
@@ -611,8 +630,6 @@ export function ThreadInboxPane({
           ? workspace.offlineEmpty
           : workspace.network;
   const firstPage = page.rows === null;
-  const refreshing = page.refreshing === true && page.status === "loading";
-  const showRefresh = useDelayedVisibility(refreshing);
   const offline = page.status === "network" && !online;
   function rememberPageControl(control: HTMLButtonElement, activate = false) {
     const saved = restore.current;
@@ -920,15 +937,15 @@ export function ThreadInboxPane({
               }
             />
           ) : (
-            <PanelState
-              variant="pending"
+            <ListLoading
+              key={tab}
+              active={visible}
               ref={edge}
-              role="status"
               message={workspace.loadingHistory}
             />
           )
         ) : (
-          !refreshing &&
+          !refreshingList(page) &&
           (error || page.status === "loading" || page.nextBefore) && (
             <PageEdge
               surface="list"
@@ -956,13 +973,6 @@ export function ThreadInboxPane({
               )}
             </PageEdge>
           )
-        )}
-        {showRefresh && (
-          <PanelState
-            variant="refresh"
-            role="status"
-            message={collectionCopy[locale].updatingList}
-          />
         )}
         <span aria-live="polite" className="inbox-sr">
           {notice}

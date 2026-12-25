@@ -206,33 +206,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Use the workspace layout and physical margins even on WebViews without
-   container queries, safe-area variables or flex gap. */
-.channels-pane-head.collection-header,
-.post-collection-pane > .context-panel-header {
-  gap: 0;
-}
-.collection-header__back,
-.post-collection-pane .context-panel-header__back {
-  margin-right: 8px;
-}
-.collection-refresh,
-.collection-refresh + .pane-header-actions {
-  margin-left: 8px;
-}
-.collection-refresh + .pane-header-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0;
-}
-.collection-refresh + .pane-header-actions > button {
-  width: var(--pane-action-size, 32px);
-  height: var(--pane-action-size, 32px);
-}
-.collection-refresh + .pane-header-actions > button + button {
-  margin-left: var(--pane-action-gap, 2px);
-}
 [data-width-class="compact"] .collection-header,
 [data-width-class="compact"] .post-collection-pane > .context-panel-header {
   min-height: 52px;
@@ -240,7 +213,10 @@
   padding: 3px 16px 4px 0;
 }
 .post-collection-pane .context-panel-header__back[data-compact-only],
-[data-width-class="compact"] .collection-refresh + .pane-header-actions {
+[data-width-class="compact"]
+  .post-collection-pane
+  .list-refresh
+  + .pane-header-actions {
   display: none;
 }
 [data-width-class="compact"] .post-collection-pane .context-panel-header__back {

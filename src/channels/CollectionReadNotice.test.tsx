@@ -10,11 +10,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   type CollectionKind,
-  CollectionRefresh,
-} from "./CollectionLoading.tsx";
-import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+  CollectionReadNotice,
+} from "./CollectionReadNotice.tsx";
 import { CollectionScroll } from "./CollectionScroll.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { ListRefresh } from "./ListLoading.tsx";
 
 afterEach(() => {
   cleanup();
@@ -37,7 +37,7 @@ function Collection({
     <>
       <header>
         <h2 ref={heading}>Saved messages</h2>
-        <CollectionRefresh status={status} language="en" />
+        <ListRefresh active={status === "refreshing"} language="en" />
       </header>
       <CollectionScroll pane={list} label="Messages">
         <CollectionReadNotice
@@ -117,7 +117,7 @@ test("keeps a labelled dot on WebViews without ResizeObserver", () => {
   Object.defineProperty(header, "offsetWidth", { value: 480 });
   act(() => vi.advanceTimersByTime(5_000));
   expect(
-    header.querySelector(".collection-refresh[data-visible][data-narrow]"),
+    header.querySelector(".list-refresh[data-visible][data-narrow]"),
   ).toBeTruthy();
   expect(screen.getByText("Updating the list…").getAttribute("role")).toBe(
     "status",
@@ -130,7 +130,7 @@ test("fades from full opacity when motion is enabled after entry was skipped", (
   const preference = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal("matchMedia", () => preference);
   const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
-  const indicator = view.container.querySelector(".collection-refresh");
+  const indicator = view.container.querySelector(".list-refresh");
   const animate = vi.fn(() => ({ cancel: vi.fn(), onfinish: () => {} }));
   Object.defineProperty(indicator, "animate", { value: animate });
   act(() => vi.advanceTimersByTime(5_000));
@@ -217,7 +217,7 @@ test("refresh adapts to width and title clipping without restarting the timer", 
   const resize = mockHeaderResize();
   render(<Collection status="refreshing" refresh={vi.fn()} />);
   const header = screen.getByRole("banner");
-  const progress = header.querySelector(".collection-refresh");
+  const progress = header.querySelector(".list-refresh");
   let width = 400;
   Object.defineProperty(header, "offsetWidth", { get: () => width });
   act(() => vi.advanceTimersByTime(5_000));
@@ -244,7 +244,7 @@ test("refresh adapts to Expand and translations at fixed pane width without rest
     <ContextPanelHeader
       id="pins"
       title={language === "en" ? "Pinned messages" : "Закреплённые сообщения"}
-      progress={<CollectionRefresh language={language} status="refreshing" />}
+      progress={<ListRefresh language={language} active />}
       close={{ label: "Close", run: vi.fn() }}
     />
   );
@@ -252,7 +252,7 @@ test("refresh adapts to Expand and translations at fixed pane width without rest
   const header = screen.getByRole("banner");
   const title = screen.getByText("Pinned messages");
   const actions = screen.getByRole("button").parentElement;
-  const indicator = header.querySelector(".collection-refresh");
+  const indicator = header.querySelector(".list-refresh");
   const animate = vi.fn(() => ({ cancel: vi.fn() }));
   Object.defineProperty(indicator, "animate", { value: animate });
   Object.defineProperty(header, "offsetWidth", { value: 401 });
@@ -285,7 +285,7 @@ test.each([true, false])(
       Object.assign(new EventTarget(), { matches: motion }),
     );
     const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
-    const indicator = view.container.querySelector(".collection-refresh");
+    const indicator = view.container.querySelector(".list-refresh");
     const header = screen.getByRole("banner");
     let width = 414;
     Object.defineProperty(header, "offsetWidth", { get: () => width });
@@ -329,7 +329,7 @@ test("resizing an open collection keeps focus on its close or back button", () =
       closeLabel="Close collection"
       close={vi.fn()}
       compact={compact}
-      progress={<CollectionRefresh language="en" status="ready" />}
+      progress={<ListRefresh language="en" active={false} />}
     >
       <h2>Mentions</h2>
     </CollectionHeader>
@@ -351,7 +351,7 @@ test.each(["enter", "visible", "exit"])(
     const preference = Object.assign(new EventTarget(), { matches: true });
     vi.stubGlobal("matchMedia", () => preference);
     const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
-    const indicator = view.container.querySelector(".collection-refresh");
+    const indicator = view.container.querySelector(".list-refresh");
     const animate = vi.fn(() => ({
       effect: {
         getComputedTiming: () => ({ progress: phase === "enter" ? 0.25 : 1 }),
