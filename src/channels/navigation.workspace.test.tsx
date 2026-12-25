@@ -106,8 +106,13 @@ test.skipIf(isMobile)(
     });
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     const sound = await screen.findByRole("button", { name: "Sound Bing" });
+    sound.scrollIntoView = vi.fn();
     act(() => sound.focus());
     resize(732);
+    expect(sound.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+      block: "nearest",
+      inline: "nearest",
+    });
     expect(sound.isConnected).toBe(true);
     expect(document.activeElement).toBe(sound);
   },
