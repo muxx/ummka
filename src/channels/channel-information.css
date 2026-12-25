@@ -114,8 +114,22 @@ button.channel-member-row {
   font-size: 0.7rem;
   font-weight: 680;
 }
-.channel-member-list strong {
-  display: block;
+.member-identity {
+  flex: 1;
+  min-width: 0;
+}
+.member-identity__name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+/* WebView 51 ignores flex gap. A wrapped role starts at the name edge. */
+.member-identity__name > :not(:last-child) {
+  margin-right: 6px;
+}
+.member-identity__name strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.87rem;
   font-weight: 620;
 }
@@ -125,8 +139,8 @@ button.channel-member-row {
   color: var(--muted);
   font-size: 0.76rem;
 }
-.channel-member-guest {
-  margin-inline-start: 6px;
+.member-identity__role {
+  white-space: nowrap;
   color: var(--muted);
   font-weight: 500;
 }

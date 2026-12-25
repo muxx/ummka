@@ -12,6 +12,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelMembersPanel } from "./ChannelMembersPanel.tsx";
+import { HideGuestTags } from "./display-preferences.ts";
 import "./workspace-dom.test-utils.ts";
 
 type Props = ComponentProps<typeof ChannelMembersPanel>;
@@ -132,6 +133,38 @@ test("paginates at the visible boundary, deduplicates in server order and retrie
     { kind: "page", page: 1 },
   ]);
 });
+
+test("uses channel membership when a guest promotion races the profile read", async () => {
+  const { props, read } = setup();
+  read.mockResolvedValue({
+    members: [
+      { ...lin, schemeGuest: false },
+      { ...ada, schemeGuest: true },
+    ],
+    nextPage: null,
+  });
+  render(<ChannelMembersPanel {...props} />);
+  const guest = await screen.findByText("Guest");
+  expect(guest.closest("li")).toBe(screen.getByText("@ada").closest("li"));
+  expect(screen.getByText("@lin")).toBeTruthy();
+});
+
+test("hiding guest labels leaves the channel role and handle visible", async () => {
+  const { props, read } = setup();
+  read.mockResolvedValue({
+    members: [{ ...ada, schemeAdmin: true }, lin],
+    nextPage: null,
+  });
+  render(
+    <HideGuestTags value={true}>
+      <ChannelMembersPanel {...props} />
+    </HideGuestTags>,
+  );
+  await screen.findByText("@lin");
+  expect(screen.queryByText("Guest")).toBeNull();
+  expect(screen.getByText("Admin")).toBeTruthy();
+});
+
 test("keeps focus in the list when the last page contains only existing members", async () => {
   vi.stubGlobal(
     "IntersectionObserver",
@@ -302,7 +335,11 @@ test("shows role and removal based on their independent channel grants", async (
     screen.queryByRole("button", { name: "Remove from channel" }),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
-  await screen.findByText("Admin");
+  const admin = await screen.findByText("Admin");
+  expect(
+    admin.closest(".member-identity__name")?.querySelector("strong")
+      ?.textContent,
+  ).toBe("ada Example");
   expect(members).toHaveBeenCalledExactlyOnceWith(
     { channelId: props.channelId, userId: ada.profile.id },
     { kind: "role", admin: true },

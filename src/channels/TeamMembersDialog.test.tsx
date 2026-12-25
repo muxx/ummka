@@ -12,6 +12,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamMemberAction } from "../mattermost/team-membership-write.ts";
+import { HideGuestTags } from "./display-preferences.ts";
 import { TeamMembersDialog } from "./TeamMembersDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -33,7 +34,11 @@ type TeamManagement = NonNullable<
   ComponentProps<typeof TeamMembersDialog>["management"]
 >;
 
-function show(compact = false, management?: TeamManagement) {
+function show(
+  compact = false,
+  management?: TeamManagement,
+  hideGuests = false,
+) {
   const read = vi.fn<WorkspaceConnection["readTeamMemberDirectory"]>();
   const sessionIssue = vi.fn();
   render(<button type="button">Aurora team menu</button>);
@@ -47,20 +52,22 @@ function show(compact = false, management?: TeamManagement) {
     sessionIssue,
     open() {
       const view = render(
-        <TeamMembersDialog
-          account={{ readTeamMemberDirectory: read }}
-          management={management}
-          teamId={teamId}
-          name="Aurora"
-          nameFormat="full_name"
-          language="en"
-          compact={compact}
-          online
-          opener={opener}
-          close={() => view.unmount()}
-          chooseConversation={vi.fn()}
-          sessionIssue={sessionIssue}
-        />,
+        <HideGuestTags value={hideGuests}>
+          <TeamMembersDialog
+            account={{ readTeamMemberDirectory: read }}
+            management={management}
+            teamId={teamId}
+            name="Aurora"
+            nameFormat="full_name"
+            language="en"
+            compact={compact}
+            online
+            opener={opener}
+            close={() => view.unmount()}
+            chooseConversation={vi.fn()}
+            sessionIssue={sessionIssue}
+          />
+        </HideGuestTags>,
       );
       return within(screen.getByRole("dialog", { name: "Team members" }));
     },
@@ -70,6 +77,22 @@ function show(compact = false, management?: TeamManagement) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test("respects the server guest label setting for confirmed team roles", async () => {
+  const { read, open } = show(false, undefined, true);
+  read.mockResolvedValue({
+    members: [
+      {
+        profile: lin,
+        role: { kind: "known", schemeAdmin: false, schemeGuest: true },
+      },
+    ],
+    nextPage: null,
+  });
+  const roster = open();
+  await roster.findByText("@lin");
+  expect(roster.queryByText("Guest")).toBeNull();
 });
 
 test("lists the signed roster in server order and looks up a handle in the same team", async () => {
@@ -115,7 +138,7 @@ test("lists the signed roster in server order and looks up a handle in the same 
   const dialog = open();
   const search = dialog.getByRole("searchbox", { name: "Find a team member" });
   const admin = await dialog.findByText("Admin");
-  const name = admin.closest(".team-member-name");
+  const name = admin.closest(".member-identity__name");
   expect(name?.querySelector("strong")?.textContent).toBe("Vera");
   const more = await dialog.findByRole("button", { name: "Show more" });
   expect(observe).not.toHaveBeenCalledWith(more);

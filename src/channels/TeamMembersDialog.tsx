@@ -22,15 +22,14 @@ import type { TeamMemberAction } from "../mattermost/team-membership-write.ts";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { MemberActionDialog } from "./MemberActionDialog.tsx";
+import { MemberIdentity } from "./MemberIdentity.tsx";
 import { MemberRowAction } from "./MemberRowAction.tsx";
 import { observedMemberAction } from "./member-action-result.ts";
 import {
   type ProfileTriggerScope,
   useProfileTrigger,
 } from "./ParticipantProfileDialog.tsx";
-import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
-import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import { teamMemberManagementCopy } from "./team-member-management-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
@@ -51,8 +50,6 @@ export const teamMembersCopy = {
     denied: "You don’t have access to the team members.",
     empty: "No team members",
     noMatches: "No matches",
-    admin: "Admin",
-    guest: "Guest",
     close: "Close",
   },
   ru: {
@@ -65,8 +62,6 @@ export const teamMembersCopy = {
     denied: "У вас нет доступа к составу команды.",
     empty: "В команде пока нет участников",
     noMatches: "Совпадений нет",
-    admin: "Админ",
-    guest: "Гость",
     close: "Закрыть",
   },
 };
@@ -550,14 +545,6 @@ function TeamMemberRow({
       eligibility.remove ||
       management?.checks.has(profile.id));
   const name = teammateName(profile, nameFormat);
-  const label =
-    role.kind === "known"
-      ? role.schemeAdmin
-        ? text.admin
-        : role.schemeGuest
-          ? text.guest
-          : undefined
-      : undefined;
   return (
     <li
       className={canManage ? "channel-member-managed-row" : undefined}
@@ -577,20 +564,15 @@ function TeamMemberRow({
         {sourceDenied ? (
           text.profileUnavailable
         ) : (
-          <>
-            <span aria-hidden="true" className="timeline-avatar">
-              <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
-            </span>
-            <span>
-              <span className="team-member-name">
-                <strong>{name}</strong>
-                {label && (
-                  <small className="channel-member-guest">{label}</small>
-                )}
-              </span>
-              <span className="channel-member-handle">@{profile.username}</span>
-            </span>
-          </>
+          <MemberIdentity
+            profile={profile}
+            name={name}
+            language={language}
+            admin={role.kind === "known" && role.schemeAdmin}
+            guest={
+              role.kind === "known" && !role.schemeAdmin && role.schemeGuest
+            }
+          />
         )}
       </button>
       {canManage && (

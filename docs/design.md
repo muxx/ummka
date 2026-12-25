@@ -59,6 +59,10 @@ Settings sections share the same single-value picker, checkbox rows and secondar
 
 Use the same group for every Settings section. Start page titles, notes, group headings, labels, checkboxes and actions 8 px inside the pane. Keep that gutter for hover, focus and slow saves. Put checkbox help under its label. Use a 34 px minimum for checkbox rows and leave 10 px from a heading to the first control row. In narrow windows and on touchscreens use 44 px and 14 px respectively. Allow 16 px before plain content without a hit area. Keep the space from every divider to the next heading identical throughout the window, 24 px on desktop and 30 px in narrow windows or on touchscreens. Leave more visible space above a heading than below it, and at least as much below as between items. Keep the two columns of the shortcut list aligned across groups.
 
+### Channel and team members
+
+Align the muted Admin and Guest labels with the name baseline, 6 px after the name and any status emoji. When space runs out, wrap each label as a unit to the start of the name column. Keep the handle on its own line. Use the role of the current channel or team and respect hidden team roles and the server's guest label setting.
+
 ### Profile cards
 
 Open a profile beside the selected author, mention, system event participant or list entry on desktop. Use the same 328 px card and transparent backdrop in narrow desktop windows. When live updates move the source, keep the open popover aligned with it. Verify this by editing a neighboring message and comparing the resulting position with reopening the same profile. On phones, present the same content in the task sheet. Keep the name and dismissal controls in view while details scroll. Keep the name alone in the heading. Keep the shaded Bot and Guest badges beside the handle, before any administrator role. Place the primary action above the contact details. Reserve room for email while reading the profile. In a direct conversation, show the same status in its own information section only while it is active.
