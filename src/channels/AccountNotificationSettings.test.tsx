@@ -501,9 +501,14 @@ test("replacing a queued sound starts a fresh delay on the same control", async 
   const sound = await screen.findByRole("button", { name: "Sound Bing" });
   vi.useFakeTimers();
   try {
+    let previous: Element | undefined;
     for (const name of ["Ripple", "Crackle"]) {
       fireEvent.click(sound);
       fireEvent.click(screen.getByRole("option", { name }));
+      const announcement = screen.getByText("Saving “Sound”…");
+      expect(announcement).not.toBe(previous);
+      if (previous) expect(previous.isConnected).toBe(false);
+      previous = announcement;
       act(() => vi.advanceTimersByTime(999));
       expect(sound.getAttribute("aria-busy")).toBe("true");
       expect(sound.parentElement?.hasAttribute("data-slow")).toBe(false);
@@ -1179,58 +1184,71 @@ test("returning to notifications restores the same pending choice and deadline",
   }
 });
 
-test("reconnecting after an offline return restores the sound deadline and reports a refusal", async () => {
-  let refuse!: () => void;
-  const connection = {
-    readOwnNotificationSettings: vi.fn(async () => ({
-      desktopNotificationSound: "Bing",
-    })),
-    updateOwnNotification: vi.fn(
-      () =>
-        new Promise<never>((_, reject) => {
-          refuse = () =>
-            reject(new ResponseError(new Response(null, { status: 400 })));
-        }),
-    ),
-  };
-  const sessionIssue = vi.fn();
-  const panel = (online: boolean) => (
-    <AccountNotificationSettings
-      connection={connection}
-      collapsedThreads
-      language="en"
-      online={online}
-      sessionIssue={sessionIssue}
-    />
-  );
-  const first = render(panel(true));
-  const sound = await screen.findByRole("button", { name: "Sound Bing" });
-  vi.useFakeTimers();
-  try {
-    fireEvent.click(sound);
-    fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-    first.unmount();
-    const second = render(panel(false));
-    act(() => vi.advanceTimersByTime(1100));
-    second.rerender(panel(true));
-    const pending = screen.getByRole("button", { name: "Sound Ripple" });
-    expect(pending.getAttribute("aria-busy")).toBe("true");
-    expect(pending.closest("[data-slow=true]")).toBeTruthy();
-    await act(async () => refuse());
-    expect(
-      screen
-        .getByRole("button", { name: "Sound Bing" })
-        .hasAttribute("aria-busy"),
-    ).toBe(false);
-    const retry = screen.getByRole("button", { name: "Retry: Sound" });
-    expect(retry.hasAttribute("disabled")).toBe(false);
-    expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
-    fireEvent.click(retry);
-    expect(connection.updateOwnNotification).toHaveBeenCalledTimes(2);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+test.each(["online", "offline"])(
+  "an offline return restores the sound refusal received while %s",
+  async (when) => {
+    let refuse!: () => void;
+    const connection = {
+      readOwnNotificationSettings: vi.fn(async () => ({
+        desktopNotificationSound: "Bing",
+      })),
+      updateOwnNotification: vi.fn(
+        () =>
+          new Promise<never>((_, reject) => {
+            refuse = () =>
+              reject(new ResponseError(new Response(null, { status: 400 })));
+          }),
+      ),
+    };
+    const sessionIssue = vi.fn();
+    const panel = (online: boolean) => (
+      <AccountNotificationSettings
+        connection={connection}
+        collapsedThreads
+        language="en"
+        online={online}
+        sessionIssue={sessionIssue}
+      />
+    );
+    const first = render(panel(true));
+    const sound = await screen.findByRole("button", { name: "Sound Bing" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(sound);
+      fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+      first.unmount();
+      const second = render(panel(false));
+      act(() => vi.advanceTimersByTime(1100));
+      if (when === "online") {
+        second.rerender(panel(true));
+        const pending = screen.getByRole("button", { name: "Sound Ripple" });
+        expect(pending.getAttribute("aria-busy")).toBe("true");
+        expect(pending.closest("[data-slow=true]")).toBeTruthy();
+      }
+      await act(async () => refuse());
+      if (when === "offline") {
+        expect(
+          screen
+            .getByRole("button", { name: "Retry: Sound" })
+            .hasAttribute("disabled"),
+        ).toBe(true);
+        await act(async () => second.rerender(panel(true)));
+      }
+      expect(
+        screen
+          .getByRole("button", { name: "Sound Bing" })
+          .hasAttribute("aria-busy"),
+      ).toBe(false);
+      const retry = screen.getByRole("button", { name: "Retry: Sound" });
+      expect(retry.hasAttribute("disabled")).toBe(false);
+      expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+      fireEvent.click(retry);
+      expect(connection.updateOwnNotification).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("an issued change updates the offline cache even after its panel closes", async () => {
   const values = { desktopNotificationSound: "Bing" };

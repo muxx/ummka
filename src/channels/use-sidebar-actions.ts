@@ -43,6 +43,7 @@ type Action = {
 type Pending = Action & {
   slow?: boolean;
   slowTimer?: number;
+  rechecking?: boolean;
   phase: "writing" | "checking" | "retry";
   waitingForReceipt?: "queued" | "sent";
   projected: boolean;
@@ -219,7 +220,10 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       publish();
       return;
     }
-    if (op.phase === "retry" && op.target === "preferences") timePreference(op);
+    if (op.phase === "retry" && op.target === "preferences") {
+      op.rechecking = true;
+      timePreference(op);
+    }
     op.phase = "checking";
     publish();
     const teamRead = op.target !== "preferences";

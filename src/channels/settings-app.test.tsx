@@ -1523,11 +1523,17 @@ test.each([
       vi.useFakeTimers();
       try {
         await act(async () => vi.advanceTimersByTimeAsync(1100));
+        const result = check.closest(".settings-result");
         fireEvent.click(check);
+        expect(result?.isConnected).toBe(true);
+        expect(check.getAttribute("aria-busy")).toBe("true");
+        expect(check.hasAttribute("disabled")).toBe(true);
         await act(async () => vi.advanceTimersByTimeAsync(999));
         expect(clock.closest("[data-slow=true]")).toBeNull();
         await act(async () => vi.advanceTimersByTimeAsync(1));
         expect(clock.closest("[data-slow=true]")).toBeTruthy();
+        expect(check.closest(".settings-result")).toBe(result);
+        expect(check.isConnected).toBe(true);
         await act(async () => confirm());
       } finally {
         vi.useRealTimers();

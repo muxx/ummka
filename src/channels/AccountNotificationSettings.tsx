@@ -398,8 +398,8 @@ export function AccountNotificationSettings({
           >
             {changes
               .filter((item) => item.status === "pending")
-              .map(({ change, title }) => (
-                <span key={change.kind}>
+              .map(({ id, title }) => (
+                <span key={id}>
                   {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}{" "}
                 </span>
               ))}

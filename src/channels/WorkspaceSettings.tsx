@@ -808,12 +808,25 @@ function PreferenceFeedback({
     dialog,
   );
   const retries = operations.flatMap(({ key, operation }) =>
-    operation?.phase === "retry"
-      ? [{ key, retry: () => context.actions.retry(operation) }]
+    operation && (operation.phase === "retry" || operation.rechecking)
+      ? [
+          {
+            key,
+            busy: operation.phase === "checking",
+            retry: () => context.actions.retry(operation),
+          },
+        ]
       : [],
   );
-  if (section === "display" && accountLanguage?.verificationPending)
-    retries.push({ key: "accountLocale", retry: accountLanguage.check });
+  if (
+    section === "display" &&
+    (accountLanguage?.verificationPending || accountLanguage?.rechecking)
+  )
+    retries.push({
+      key: "accountLocale",
+      busy: Boolean(accountLanguage.rechecking),
+      retry: accountLanguage.check,
+    });
   const ru = language === "ru";
   const savedLanguage = languageResult?.options.tone === "success";
   return (
@@ -843,7 +856,7 @@ function PreferenceFeedback({
               : `Couldn’t save “${item.title}”.`}
           </p>
         ))}
-      {retries.map(({ key, retry }) => (
+      {retries.map(({ key, busy, retry }) => (
         <div key={key} className="settings-result" role="status">
           {ru
             ? `Не удалось подтвердить «${names[key]}».`
@@ -851,7 +864,8 @@ function PreferenceFeedback({
           <button
             type="button"
             className="form-action"
-            disabled={!context.online}
+            disabled={!context.online || busy}
+            aria-busy={busy || undefined}
             onClick={() => {
               beforeRetry();
               retry();

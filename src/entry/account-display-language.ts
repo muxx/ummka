@@ -17,7 +17,7 @@ type Connection = Pick<
   | "refreshAccountDisplayLanguage"
   | "updateAccountDisplayLanguage"
 >;
-type Phase = "saving" | "verify" | null;
+type Phase = "saving" | "verify" | "checking" | null;
 type SaveResult = { locale: EntryLanguage; confirmed: boolean };
 type Snapshot = {
   locale: string | null;
@@ -32,6 +32,7 @@ type DisplayLanguage = {
   changing: boolean;
   slow?: boolean;
   verificationPending: boolean;
+  rechecking?: boolean;
   result: SaveResult | null;
   takeResult: () => SaveResult | null;
   check: () => void;
@@ -79,7 +80,7 @@ function accountLanguageStore() {
       return;
     if (phase !== snapshot.phase) {
       window.clearTimeout(slowTimer);
-      if (phase === "saving") {
+      if (phase === "saving" || phase === "checking") {
         slowTimer = window.setTimeout(() => {
           snapshot = { ...snapshot, slow: true };
           for (const listener of listeners) listener();
@@ -90,7 +91,7 @@ function accountLanguageStore() {
       locale,
       phase,
       result,
-      slow: phase === "saving" && snapshot.slow,
+      slow: phase === snapshot.phase && snapshot.slow,
     };
     for (const listener of listeners) listener();
   }
@@ -183,7 +184,7 @@ function accountLanguageStore() {
         signal.addEventListener("abort", resume, { once: true });
         publish(snapshot.locale, "verify");
       });
-      if (!signal.aborted) publish(snapshot.locale, "saving");
+      if (!signal.aborted) publish(snapshot.locale, "checking");
     }
     return null;
   }
@@ -252,7 +253,7 @@ function accountLanguageStore() {
         if (signal.aborted) return false;
         if (saved !== null) {
           refreshAfterWrite = false;
-          publish(saved, "saving");
+          publish(saved, snapshot.phase);
         }
         confirmed = saved === locale;
         return confirmed;
@@ -354,6 +355,7 @@ export function useAccountDisplayLanguage(
     changing: phase !== null,
     slow,
     verificationPending: phase === "verify",
+    rechecking: phase === "checking",
     result,
     takeResult: store?.takeResult ?? noResult,
     check: () => store?.check(),

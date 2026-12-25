@@ -99,7 +99,7 @@ export function useAccountNotificationForm(
   const observer = useRef<{
     connection: Connection;
     controller: AbortController;
-    observing?: Change;
+    resume?: () => void;
   } | null>(null);
   const [snapshot, setSnapshot] = useState<{
     connection: Connection;
@@ -162,37 +162,36 @@ export function useAccountNotificationForm(
     observer.current = { connection, controller };
     latestProfile.current = undefined;
     setChanges([]);
-    return () => controller.abort();
-  }, [connection]);
-  useLayoutEffect(() => {
-    const active = observer.current;
     const current = issued.get(connection);
     const task = writes.get(connection);
-    if (
-      !online ||
-      !active ||
-      !current ||
-      !task ||
-      active.observing === current.entry
-    )
-      return;
-    const { entry, started } = current;
-    active.observing = entry;
-    serial.current = Math.max(serial.current, entry.id);
-    const { signal } = active.controller;
-    const timer = observePending(entry, started, signal);
-    void task.finally(() => {
-      window.clearTimeout(timer);
-      if (signal.aborted) return;
-      const result = current.result;
-      setChanges((items) =>
-        items.flatMap((item) => {
-          if (item.change !== entry.change) return [item];
-          return result ? [{ ...entry, status: result }] : [];
-        }),
-      );
-    });
-  }, [connection, online, observePending]);
+    // Always listen for the result, even if this panel opens offline. Show
+    // the cached value until reconnecting to a still-pending selection.
+    if (current && task) {
+      const active = observer.current;
+      const { entry, started } = current;
+      serial.current = Math.max(serial.current, entry.id);
+      let timer: number | undefined;
+      active.resume = () => {
+        timer = observePending(entry, started, controller.signal);
+      };
+      void task.finally(() => {
+        window.clearTimeout(timer);
+        if (controller.signal.aborted) return;
+        active.resume = undefined;
+        setChanges(
+          current.result ? [{ ...entry, status: current.result }] : [],
+        );
+      });
+    }
+    return () => controller.abort();
+  }, [connection, observePending]);
+  useLayoutEffect(() => {
+    const active = observer.current;
+    if (online && active?.connection === connection && active.resume) {
+      active.resume();
+      active.resume = undefined;
+    }
+  }, [connection, online]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new reader. The write observer lives until the panel changes account.
   useEffect(() => {
     const controller = new AbortController();
@@ -280,7 +279,6 @@ export function useAccountNotificationForm(
         return;
       }
       const operation: Issued = { entry, started };
-      active.observing = entry;
       issued.set(connection, operation);
       try {
         const profile = await connection.updateOwnNotification(change);
