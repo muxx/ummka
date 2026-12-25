@@ -5,7 +5,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  margin: -6px;
+  /* Keep a 10px gap inside the expiry group, including child margins. */
+  margin: calc(4px - var(--form-gap)) -6px -6px;
+}
+.own-status-fields > .own-status-date:not(:last-child) {
+  margin-bottom: 4px;
 }
 .own-status-date > label,
 .own-status-date > .window-select {
