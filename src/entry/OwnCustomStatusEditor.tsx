@@ -27,7 +27,11 @@ import {
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownStatusCopy } from "./own-status-copy.ts";
-import { StatusExpiryFields } from "./StatusExpiryFields.tsx";
+import {
+  type ExpiryParts,
+  expiryParts,
+  StatusExpiryFields,
+} from "./StatusExpiryFields.tsx";
 import { useOwnCustomStatusEditor } from "./use-own-custom-status-editor.ts";
 import "./own-custom-status.css";
 
@@ -42,7 +46,7 @@ type Draft = {
   emoji: string;
   text: string;
   when: StatusDuration | "keep";
-  exact: string;
+  exact: ExpiryParts;
   exactAt?: number;
   keptUntil?: number;
 };
@@ -112,8 +116,8 @@ export function OwnCustomStatusEditor({
     keptUntil: observed?.expiresAt ?? undefined,
     exact:
       model.current?.duration === "date_and_time" && original?.expiresAt
-        ? customStatusDateInput(original.expiresAt, timeZone)
-        : "",
+        ? expiryParts(customStatusDateInput(original.expiresAt, timeZone))
+        : expiryParts(),
     exactAt:
       model.current?.duration === "date_and_time"
         ? (original?.expiresAt ?? undefined)
@@ -132,7 +136,7 @@ export function OwnCustomStatusEditor({
       ? {
           ...values,
           when: "date_and_time",
-          exact: customStatusDateInput(values.keptUntil, timeZone),
+          exact: expiryParts(customStatusDateInput(values.keptUntil, timeZone)),
           exactAt: values.keptUntil,
         }
       : values;
@@ -243,7 +247,7 @@ export function OwnCustomStatusEditor({
       ? (original?.expiresAt ?? undefined)
       : draft.when === "date_and_time"
         ? draft.exactAt
-        : customStatusExpiry(draft.when, now, timeZone, language, draft.exact);
+        : customStatusExpiry(draft.when, now, timeZone, language, "");
   const dirty =
     has &&
     (original?.emoji !== emoji ||
@@ -291,7 +295,7 @@ export function OwnCustomStatusEditor({
         ? (original?.expiresAt ?? undefined)
         : draft.when === "date_and_time"
           ? end
-          : customStatusExpiry(draft.when, at, timeZone, language, draft.exact);
+          : customStatusExpiry(draft.when, at, timeZone, language, "");
     if (draft.when !== "" && (deadline === undefined || deadline <= at)) return;
     const duration =
       draft.when === "keep"
@@ -307,7 +311,7 @@ export function OwnCustomStatusEditor({
       }),
     });
   }
-  function chosenDate(exact: string, at = Date.now()) {
+  function chosenDate(exact: ExpiryParts, at = Date.now()) {
     return {
       exact,
       exactAt: customStatusExpiry(
@@ -315,7 +319,7 @@ export function OwnCustomStatusEditor({
         at,
         timeZone,
         language,
-        exact,
+        `${exact.date}T${exact.hour}:${exact.minute}`,
       ),
     };
   }
@@ -324,7 +328,7 @@ export function OwnCustomStatusEditor({
     // A local time can identify two instants when the clock moves back.
     if (previous?.exactAt !== undefined && previous.exactAt > at)
       return { exact: previous.exact, exactAt: previous.exactAt };
-    return chosenDate(nextCustomStatusDate(at, timeZone), at);
+    return chosenDate(expiryParts(nextCustomStatusDate(at, timeZone)), at);
   }
   const choose = (row: StatusSuggestion, keyboard: boolean) => {
     suggestionFocus.current = isMobile && !keyboard ? "save" : "text";
@@ -333,7 +337,7 @@ export function OwnCustomStatusEditor({
       text: row.text,
       when: row.duration,
       keptUntil: undefined,
-      exact: "",
+      exact: expiryParts(),
       exactAt: undefined,
       ...(row.duration === "date_and_time" && futureExact()),
     });
@@ -482,7 +486,7 @@ export function OwnCustomStatusEditor({
                     emoji: "",
                     text: "",
                     when: "today",
-                    exact: "",
+                    exact: expiryParts(),
                     exactAt: undefined,
                     keptUntil: undefined,
                   });
@@ -536,7 +540,12 @@ export function OwnCustomStatusEditor({
                   disabled={!editable}
                   invalid={invalidDate}
                   onChange={(value) => {
-                    if (value !== draft.exact) set(chosenDate(value));
+                    if (
+                      value.date !== draft.exact.date ||
+                      value.hour !== draft.exact.hour ||
+                      value.minute !== draft.exact.minute
+                    )
+                      set(chosenDate(value));
                   }}
                 />
               )}

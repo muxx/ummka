@@ -1471,7 +1471,15 @@ test("retains the chosen instant through the repeated hour on a system with a te
     expect(screen.getByText("For example, 2027-01-31").id).toBe(
       field.getAttribute("aria-describedby"),
     );
+    // jsdom otherwise sanitizes the input as a date despite the fallback getter.
+    field.setAttribute("type", "text");
+    fireEvent.change(field, { target: { value: "2026-11-01T" } });
+    expect(field.value).toBe("2026-11-01T");
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
     chooseTime("Minutes", "31");
+    fireEvent.change(field, { target: { value: "2026-11-01" } });
+    expect(button("Hours 1 AM")).toBeTruthy();
+    expect(button("Minutes 31")).toBeTruthy();
     expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
     act(() => vi.advanceTimersByTime(180000));
     expect(field.value).toBe("2026-11-01");

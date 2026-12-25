@@ -16,6 +16,17 @@ const minutes = choices(60);
 const military = choices(24);
 const twelve = choices(24, true);
 
+export type ExpiryParts = { date: string; hour: string; minute: string };
+
+// Split only a formatted instant. The fallback input may contain arbitrary text.
+export function expiryParts(value = ""): ExpiryParts {
+  return {
+    date: value.slice(0, 10),
+    hour: value.slice(11, 13) || "00",
+    minute: value.slice(14, 16) || "00",
+  };
+}
+
 export function StatusExpiryFields({
   language,
   hourCycle,
@@ -28,16 +39,15 @@ export function StatusExpiryFields({
   language: EntryLanguage;
   hourCycle?: "h12" | "h23";
   id: string;
-  exact: string;
+  exact: ExpiryParts;
   disabled: boolean;
   invalid: boolean;
-  onChange: (value: string) => void;
+  onChange: (value: ExpiryParts) => void;
 }) {
   const c = ownStatusCopy[language];
   const [plainDate, setPlainDate] = useState(false);
   // A cleared date must keep the independently chosen hour and minute.
-  const [date, time = "00:00"] = exact.split("T");
-  const [hour, minute] = time.split(":");
+  const { date, hour, minute } = exact;
   const useTwelve = hourCycle ? hourCycle === "h12" : language === "en";
   return (
     <>
@@ -57,7 +67,9 @@ export function StatusExpiryFields({
             }
             value={date}
             disabled={disabled}
-            onChange={(event) => onChange(`${event.target.value}T${time}`)}
+            onChange={(event) =>
+              onChange({ ...exact, date: event.target.value })
+            }
           />
         </label>
         <WindowSelect
@@ -65,14 +77,14 @@ export function StatusExpiryFields({
           value={hour}
           options={useTwelve ? twelve : military}
           disabled={disabled}
-          onChange={(next) => onChange(`${date}T${next}:${minute}`)}
+          onChange={(next) => onChange({ ...exact, hour: next })}
         />
         <WindowSelect
           label={c.minutes}
           value={minute}
           options={minutes}
           disabled={disabled}
-          onChange={(next) => onChange(`${date}T${hour}:${next}`)}
+          onChange={(next) => onChange({ ...exact, minute: next })}
         />
       </div>
       {plainDate && <small id={id + "-format"}>{c.dateFormat}</small>}

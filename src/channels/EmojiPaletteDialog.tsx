@@ -67,7 +67,14 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   modal.toggleAttribute("data-short", paneHeight < (form ? 240 : 160));
   let start = bounds.left;
   let end = right - margin;
-  if (besideDate) start = Math.max(start, date.left + 64);
+  if (besideDate) {
+    // The native calendar trigger sits at the right edge of the date input.
+    if (end - date.right >= 220) start = Math.max(start, date.right + gap);
+    else {
+      start = Math.max(start, date.left + 64);
+      end = Math.min(end, date.right - 44);
+    }
+  }
   if (form && (side || up)) {
     const buttons = heading?.querySelectorAll("button");
     const back = buttons?.item(0);
