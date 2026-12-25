@@ -332,6 +332,54 @@ test("checks only the original team's pending batch after reopening", async () =
   ]);
 });
 
+test("checking a partial invitation leaves the visible receipt and outstanding count in place", async () => {
+  const { open, account } = show();
+  const max = channelProfile({
+    id: "x".repeat(26),
+    username: "max",
+    firstName: "Max",
+  });
+  account.searchTeamMemberCandidates.mockResolvedValue([anna, mark, max]);
+  account.addTeamMembers.mockResolvedValue({
+    kind: "results",
+    results: new Map([
+      [anna.id, { kind: "added" }],
+      [
+        mark.id,
+        {
+          kind: "refused",
+          refusal: { status: 400, code: "fixture.refused", message: null },
+        },
+      ],
+      [max.id, { kind: "unconfirmed" }],
+    ]),
+  });
+  let release!: () => void;
+  account.readTeamInviteMemberships.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return new Set([max.id]);
+  });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  for (const name of [/Anna/, /Mark/, /Max/])
+    fireEvent.click(await dialog.findByRole("checkbox", { name }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  const check = await dialog.findByRole("button", { name: "Check" });
+  const receipt = dialog.getByText("Added: 1. Couldn’t add: 1.");
+  const count = dialog.getByText("Unconfirmed: 1");
+  fireEvent.click(check);
+  expect(check.getAttribute("aria-busy")).toBe("true");
+  expect(
+    dialog.getByText("Checking…").classList.contains("form-progress"),
+  ).toBe(true);
+  expect(receipt.isConnected && count.isConnected).toBe(true);
+  await act(async () => release());
+  expect(dialog.queryByText("Checking…")).toBeNull();
+  expect(dialog.queryByText("Unconfirmed: 1")).toBeNull();
+});
+
 test("checks only the uncertain recipient after a partial result", async () => {
   const { open, account, report } = show();
   account.addTeamMembers.mockResolvedValue({
@@ -420,6 +468,8 @@ test("a failed membership read keeps the batch pending and a partial read confir
     "Couldn’t check membership. Try again. Unconfirmed: 2",
   );
   fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+  expect(error.isConnected).toBe(true);
+  expect(dialog.getByText("Unconfirmed: 2")).toBeTruthy();
   await dialog.findByText("Unconfirmed: 1");
   expect(
     dialog.queryByText("Couldn’t check membership. Try again."),

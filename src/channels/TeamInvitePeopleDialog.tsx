@@ -800,7 +800,7 @@ export function TeamInvitePeopleDialog({
     const addresses = checking ? [] : [...memberEmails];
     const deliver = addresses.length > 0;
     const { controller, signal } = beginOperation(checking ? "check" : "add");
-    setCheckFailed(false);
+    let failedCheck = false;
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
@@ -871,7 +871,7 @@ export function TeamInvitePeopleDialog({
             signal.throwIfAborted();
             const issue = workspaceFailure(error, "network");
             if (issue === "session" || issue === "unauthorized") throw error;
-            setCheckFailed(true);
+            failedCheck = true;
           }
         }
         signal.throwIfAborted();
@@ -943,6 +943,7 @@ export function TeamInvitePeopleDialog({
       endOperation(controller, signal);
     }
     if (signal.aborted) return;
+    setCheckFailed(failedCheck);
     if (checking) publishMembership();
     const added = [...next.values()].filter(
       (value) => value === "added",
@@ -1065,12 +1066,8 @@ export function TeamInvitePeopleDialog({
       ? guestText.rechecking
       : "",
     invitingGuests && guestSelectionFailed ? guestText.recheckFailed : "",
-    !working && !invitingGuests && checkFailed ? text.checkFailed : "",
-    !working ||
-    working === "add" ||
-    (!invitingGuests && latestResult.revealPending)
-      ? countMessage
-      : "",
+    !invitingGuests && checkFailed ? text.checkFailed : "",
+    countMessage,
   ].filter(Boolean);
   function pickEmail(email: string, selected: boolean) {
     const next = new Set(pickedEmails);
@@ -1111,11 +1108,7 @@ export function TeamInvitePeopleDialog({
         {messages.map((message, index) => (
           <span
             key={message}
-            className={
-              working === "add" && message === progress
-                ? "form-progress"
-                : undefined
-            }
+            className={message === progress ? "form-progress" : undefined}
           >
             {index > 0 && " "}
             {message}
