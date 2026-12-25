@@ -106,6 +106,7 @@ export function OwnCustomStatusEditor({
     observed && (observed.expiresAt === null || observed.expiresAt > now)
       ? observed
       : undefined;
+  const [openedEmpty] = useState(!original);
   const values: Draft = {
     emoji: observed?.emoji ?? "",
     text: observed?.text ?? "",
@@ -239,6 +240,7 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
+  const reserveChoices = model.waiting && !edits ? openedEmpty : !has;
   const showWaiting = useDelayedVisibility(
     model.reading && !has && model.issue !== "disabled",
   );
@@ -438,7 +440,7 @@ export function OwnCustomStatusEditor({
       >
         <div
           tabIndex={-1}
-          data-empty={has ? undefined : ""}
+          data-reserve-choices={reserveChoices ? "" : undefined}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
           <label htmlFor={id + "-status"}>{c.field}</label>
@@ -679,11 +681,12 @@ export function OwnCustomStatusEditor({
             </p>
           )}
           <div className="own-profile-actions">
-            {original && !model.attempt && (
+            {(original || model.current === undefined) && !model.attempt && (
               <button
                 type="button"
                 ref={clearAction}
                 className="form-action own-status-clear"
+                style={original ? undefined : { visibility: "hidden" }}
                 disabled={
                   !editable || !workspace.online || model.current === undefined
                 }

@@ -171,6 +171,6 @@
 }
 
 /* Keep the header and actions still while either list is pending. */
-.own-status-fields[data-empty] {
+.own-status-fields[data-reserve-choices] {
   height: 490px;
 }

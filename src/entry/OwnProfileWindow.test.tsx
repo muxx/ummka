@@ -1367,6 +1367,58 @@ test.each([
   }
 });
 
+test("an uncached active profile keeps the initial layout until history settles", async () => {
+  const f = fixture({ customStatuses: true });
+  let finish!: () => void;
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+    duration: "",
+    status: { emoji: "eyes", text: "On duty", expiresAt: null },
+  });
+  f.connection.readRecentCustomStatuses = vi.fn().mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  click("Account");
+  click("Set a custom status");
+  const field = textBox("Status");
+  const fields = field.closest(".own-status-fields");
+  expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+  await act(async () => {});
+  expect(field.value).toBe("On duty");
+  expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+  expect((button("Clear status") as HTMLButtonElement).disabled).toBe(false);
+  await act(async () => finish());
+  expect(fields?.hasAttribute("data-reserve-choices")).toBe(false);
+});
+
+test("reconnecting after a failed profile read disables Retry and announces the active read", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockImplementation(() => new Promise<never>(() => {}));
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  vi.useFakeTimers();
+  try {
+    f.show({ online: false });
+    f.show({ online: true });
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    expect(retry.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(retry);
+    expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(2);
+    expect(
+      screen.getByText("Loading status…").classList.contains("form-progress"),
+    ).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("retrying a profile read keeps the feedback beside a typed draft", async () => {
   const f = fixture({ customStatuses: true });
   f.connection.readOwnCustomStatus = vi

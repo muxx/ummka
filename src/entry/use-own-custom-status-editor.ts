@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { UpdateUserCustomStatusRequest } from "../../vendor/mattermost/index.js";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
@@ -83,7 +83,7 @@ export function useOwnCustomStatusEditor(
   >("idle");
   const busy = phase !== "idle";
   const [attempt, setAttempt] = useState<Submission>();
-  const [retryingProfile, setRetryingProfile] = useState(false);
+  const [profilePending, setProfilePending] = useState(false);
   const [readCycle, setReadCycle] = useState(() => new AbortController());
   const lifetime = useRef<AbortController | null>(null);
   const working = useRef(false);
@@ -97,8 +97,9 @@ export function useOwnCustomStatusEditor(
       onDetach.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!online || current !== undefined) return;
+    setProfilePending(true);
     const controller = new AbortController();
     void withAbortSignals([controller.signal, readCycle.signal], (signal) =>
       afterSubmission(connection.lifetime, signal, (active) =>
@@ -107,7 +108,7 @@ export function useOwnCustomStatusEditor(
     )
       .then((result) => {
         if (controller.signal.aborted || readCycle.signal.aborted) return;
-        setRetryingProfile(false);
+        setProfilePending(false);
         setIssue(undefined);
         setCurrent(
           result &&
@@ -119,7 +120,7 @@ export function useOwnCustomStatusEditor(
       })
       .catch((error) => {
         if (controller.signal.aborted || readCycle.signal.aborted) return;
-        setRetryingProfile(false);
+        setProfilePending(false);
         const failure = workspaceFailure(error, "network");
         if (failure === "unauthorized" || failure === "session")
           sessionIssue(failure);
@@ -298,7 +299,7 @@ export function useOwnCustomStatusEditor(
     recent: Array.isArray(recent) ? recent : [],
     recentFailed: recent === null,
     waiting,
-    reading: waiting || (online && (retryingProfile || recent === "retry")),
+    reading: waiting || (online && (profilePending || recent === "retry")),
     issue:
       workspace.policy.server.value?.customUserStatusesEnabled !== true
         ? ("disabled" as const)
@@ -308,9 +309,9 @@ export function useOwnCustomStatusEditor(
     attempt,
     submit,
     retryRecent: () => setRecent("retry"),
-    retryingProfile,
+    retryingProfile: profilePending && issue === "load",
     retryProfile: () => {
-      setRetryingProfile(true);
+      if (!online || profilePending) return;
       readCycle.abort();
       setReadCycle(new AbortController());
     },
