@@ -300,8 +300,8 @@ export function useOwnCustomStatusEditor(
   // until both settle, without expanding it again on a later retry.
   const [opened, setOpened] = useState(false);
   useLayoutEffect(() => {
-    if (!reading) setOpened(true);
-  }, [reading]);
+    if (online && !reading) setOpened(true);
+  }, [online, reading]);
   return {
     current,
     recent: Array.isArray(recent) ? recent : [],

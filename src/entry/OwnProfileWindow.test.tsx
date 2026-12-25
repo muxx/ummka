@@ -1367,31 +1367,36 @@ test.each([
   }
 });
 
-test("an uncached active profile keeps the initial layout until history settles", async () => {
-  const f = fixture({ customStatuses: true });
-  let finish!: () => void;
-  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
-    duration: "",
-    status: { emoji: "eyes", text: "On duty", expiresAt: null },
-  });
-  f.connection.readRecentCustomStatuses = vi.fn().mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve([]);
-      }),
-  );
-  click("Account");
-  click("Set a custom status");
-  const field = textBox("Status");
-  const fields = field.closest(".own-status-fields");
-  expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
-  await act(async () => {});
-  expect(field.value).toBe("On duty");
-  expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
-  expect((button("Clear status") as HTMLButtonElement).disabled).toBe(false);
-  await act(async () => finish());
-  expect(fields?.hasAttribute("data-reserve-choices")).toBe(false);
-});
+test.each([true, false])(
+  "an uncached active profile keeps the initial layout until history settles (initially online: %s)",
+  async (online) => {
+    const f = fixture({ customStatuses: true });
+    let finish!: () => void;
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "",
+      status: { emoji: "eyes", text: "On duty", expiresAt: null },
+    });
+    f.connection.readRecentCustomStatuses = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([]);
+        }),
+    );
+    f.show({ online });
+    click("Account");
+    click("Set a custom status");
+    if (!online) f.show({ online: true });
+    const field = textBox("Status");
+    const fields = field.closest(".own-status-fields");
+    expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+    await act(async () => {});
+    expect(field.value).toBe("On duty");
+    expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+    expect((button("Clear status") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => finish());
+    expect(fields?.hasAttribute("data-reserve-choices")).toBe(false);
+  },
+);
 
 test("reconnecting after a failed profile read disables Retry and announces the active read", async () => {
   const f = fixture({ customStatuses: true });
@@ -1419,7 +1424,7 @@ test("reconnecting after a failed profile read disables Retry and announces the 
   }
 });
 
-test.each(["cleared", "failed"])(
+test.each(["cleared", "failed", "reconnected"])(
   "a cached status keeps the compact opening height while history waits (%s)",
   async (result) => {
     const f = fixture({
@@ -1433,7 +1438,7 @@ test.each(["cleared", "failed"])(
       },
     });
     f.connection.readOwnCustomStatus =
-      result === "cleared"
+      result !== "failed"
         ? vi.fn().mockResolvedValue(null)
         : vi.fn().mockRejectedValue(new Error());
     let finish!: () => void;
@@ -1447,13 +1452,15 @@ test.each(["cleared", "failed"])(
     style.textContent = ".own-status-fields { height: 194.5px; }";
     document.head.append(style);
     try {
+      if (result === "reconnected") f.show({ online: false });
       click("Account");
       click("On duty");
+      if (result === "reconnected") f.show({ online: true });
       const field = textBox("Status");
       const fields = field.closest<HTMLElement>(".own-status-fields");
       expect(field.value).toBe("On duty");
       await act(async () => {});
-      expect(field.value).toBe(result === "cleared" ? "" : "On duty");
+      expect(field.value).toBe(result !== "failed" ? "" : "On duty");
       expect(fields?.style.height).toBe(isMobile ? "" : "194.5px");
       await act(async () => finish());
       expect(fields?.style.height).toBe("");
