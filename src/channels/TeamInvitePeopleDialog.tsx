@@ -1065,7 +1065,9 @@ export function TeamInvitePeopleDialog({
       ? guestText.recheckFailed
       : "",
     !working && !invitingGuests && checkFailed ? text.checkFailed : "",
-    !working || (!invitingGuests && latestResult.revealPending)
+    !working ||
+    (working === "add" && !pending.size) ||
+    (!invitingGuests && latestResult.revealPending)
       ? countMessage
       : "",
   ].filter(Boolean);
@@ -1106,7 +1108,14 @@ export function TeamInvitePeopleDialog({
         aria-atomic="true"
       >
         {messages.map((message, index) => (
-          <span key={message}>
+          <span
+            key={message}
+            className={
+              working === "add" && message === progress
+                ? "form-progress"
+                : undefined
+            }
+          >
             {index > 0 && " "}
             {message}
           </span>

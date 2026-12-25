@@ -438,7 +438,11 @@ export function TeamAccessSettings({
           <p
             ref={feedback}
             id={`${id}-feedback`}
-            className="team-access-settings__status"
+            className={
+              working === "saving" && online && !unavailable
+                ? "form-progress"
+                : "team-access-settings__status"
+            }
             role="status"
           >
             {status}

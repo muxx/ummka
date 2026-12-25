@@ -1075,7 +1075,9 @@ test("a disabled email result survives a team switch during a mixed submission",
   );
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
   expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
-  expect(dialog.getByText("Adding…")).toBeTruthy();
+  expect(dialog.getByText("Adding…").classList.contains("form-progress")).toBe(
+    true,
+  );
   expect(
     dialog.getByText("Email invitations are turned off on this server."),
   ).toBeTruthy();
@@ -1171,7 +1173,7 @@ test.each([false, true])(
     expect(receipt.closest('[role="status"]')?.textContent).toBe(
       partial
         ? "Sending… Added to the team: 1. Unconfirmed: 1"
-        : "Sending… Added to the team: 1.",
+        : "Sending… Added to the team: 1. Selected: 1",
     );
     expect(report).not.toHaveBeenCalled();
     await act(async () =>
@@ -1238,7 +1240,9 @@ test("reports an unauthorized member request while email is still pending", asyn
   await waitFor(() =>
     expect(sessionIssue).toHaveBeenCalledExactlyOnceWith("unauthorized"),
   );
-  expect(dialog.getByText("Sending…")).toBeTruthy();
+  expect(dialog.getByText("Sending…").classList.contains("form-progress")).toBe(
+    true,
+  );
   await act(async () => finishEmail({ kind: "unconfirmed" }));
   expect(sessionIssue).toHaveBeenCalledExactlyOnceWith("unauthorized");
 });
