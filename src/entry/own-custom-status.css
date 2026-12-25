@@ -177,6 +177,7 @@
   }
   .own-status-editor .own-profile-actions .form-action {
     padding-inline: 5px;
+    min-width: 44px;
   }
 }
 .own-status-choice small,
