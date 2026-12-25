@@ -122,7 +122,10 @@ button.channel-member-row {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0 6px;
+}
+/* WebView 51 ignores flex gap. A wrapped role starts at the name edge. */
+.member-identity__name > :not(:last-child) {
+  margin-right: 6px;
 }
 .member-identity__name strong {
   min-width: 0;
