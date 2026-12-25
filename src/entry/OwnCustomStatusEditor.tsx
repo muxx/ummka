@@ -224,6 +224,8 @@ export function OwnCustomStatusEditor({
       field?.setSelectionRange(field.value.length, field.value.length);
     }
   });
+  const checking =
+    Boolean(model.attempt) && (model.phase === "checking" || !model.busy);
   const locked = model.busy || Boolean(model.attempt);
   const canType = !locked && model.issue !== "disabled";
   const editable =
@@ -278,6 +280,7 @@ export function OwnCustomStatusEditor({
       )
     : c.brief[""];
   function save() {
+    if (model.busy) return;
     rememberAction(primary.current, model.attempt?.value === null);
     if (model.attempt) {
       void model.submit(model.attempt.value, true);
@@ -413,6 +416,7 @@ export function OwnCustomStatusEditor({
       />
       <form
         className="modal-form"
+        data-writing={model.busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -606,18 +610,17 @@ export function OwnCustomStatusEditor({
           )}
         </div>
         <footer className="own-profile-footer">
-          <p role="status" className="window-form-status">
-            {!workspace.online
-              ? c.offline
-              : model.busy
-                ? model.phase === "checking"
-                  ? c.checking
-                  : model.phase === "clearing"
-                    ? c.clearing
-                    : c.saving
-                : expired
-                  ? c.expired
+          <span role="status" className="form-progress">
+            {model.phase === "checking"
+              ? c.checking
+              : model.phase === "clearing"
+                ? c.clearing
+                : model.phase === "saving"
+                  ? c.saving
                   : ""}
+          </span>
+          <p role="status" className="window-form-status">
+            {!workspace.online ? c.offline : expired ? c.expired : ""}
           </p>
           {model.issue && model.issue !== "emoji" && (
             <p role="alert" className="window-form-error">
@@ -640,15 +643,21 @@ export function OwnCustomStatusEditor({
             </p>
           )}
           <div className="own-profile-actions">
-            {original && !model.attempt && (
+            {original && !checking && (
               <button
                 type="button"
                 ref={clearAction}
                 className="form-action own-status-clear"
+                aria-busy={model.phase === "clearing" || undefined}
+                aria-disabled={model.busy || undefined}
                 disabled={
-                  !editable || !workspace.online || model.current === undefined
+                  !model.busy &&
+                  (!editable ||
+                    !workspace.online ||
+                    model.current === undefined)
                 }
                 onClick={() => {
+                  if (model.busy) return;
                   setPicker(undefined);
                   rememberAction(clearAction.current, true);
                   setEdits(draft);
@@ -666,11 +675,13 @@ export function OwnCustomStatusEditor({
               ref={primary}
               className="form-action"
               data-tone="primary"
-              disabled={
-                model.attempt ? model.busy || !workspace.online : !valid
+              aria-busy={
+                (model.busy && model.phase !== "clearing") || undefined
               }
+              aria-disabled={model.busy || undefined}
+              disabled={!model.busy && (checking ? !workspace.online : !valid)}
             >
-              {model.attempt && !model.busy ? c.check : c.save}
+              {checking ? c.check : c.save}
             </button>
           </div>
         </footer>

@@ -172,3 +172,12 @@
     opacity: 1;
   }
 }
+
+.own-status-editor [data-writing] .own-status-input,
+.own-status-editor [data-writing] .own-status-date input,
+.own-status-editor [data-writing] .window-select__trigger {
+  background: var(--surface);
+  color: var(--text);
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}

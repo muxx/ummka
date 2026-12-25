@@ -776,6 +776,7 @@ test("a lost status write is verified without sending it again, including an emo
   await screen.findByRole("button", { name: "Check" });
   expect(write).toHaveBeenCalledTimes(1);
   click("Check");
+  expect(button("Check").getAttribute("aria-busy")).toBe("true");
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "Custom status" })).toBeNull(),
   );
@@ -1177,8 +1178,22 @@ test.each(["Save", "Clear status"])(
     await screen.findByRole("button", { name: "Emoji: eyes. Choose another" });
     if (action === "Save")
       fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
-    button(action).focus();
+    const actionButton = button(action);
+    const clear = button("Clear status");
+    actionButton.focus();
     click(action);
+    expect(document.activeElement).toBe(actionButton);
+    expect(actionButton.getAttribute("aria-busy")).toBe("true");
+    expect(button("Clear status")).toBe(clear);
+    expect(button("Save").getAttribute("aria-disabled")).toBe("true");
+    expect(document.querySelector(".form-progress")?.textContent).toBe(
+      action === "Save" ? "Saving…" : "Clearing…",
+    );
+    click("Clear status");
+    const form = actionButton.closest("form");
+    if (!form) throw Error("Status form missing");
+    fireEvent.submit(form);
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
     await act(async () =>
       refuse(
         new StatusWriteRefusal(new Response(null, { status: 403 }), "refused"),

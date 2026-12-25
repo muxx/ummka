@@ -168,7 +168,7 @@ export function useOwnCustomStatusEditor(
     const active = submission.active;
     working.current = true;
     setPhase(verify ? "checking" : value === null ? "clearing" : "saving");
-    setIssue(undefined);
+    if (!verify) setIssue(undefined);
     const report = (issue: StatusEditorIssue) => {
       if (signal.aborted) reportDetached(issue);
       else setIssue(issue);
