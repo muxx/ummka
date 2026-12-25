@@ -244,7 +244,7 @@ export function OwnCustomStatusEditor({
     has = Boolean(emoji || text);
 
   const showWaiting = useDelayedVisibility(
-    model.waiting && !has && !model.issue,
+    model.waiting && !has && model.issue !== "disabled",
   );
   const focusedChoice = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -504,7 +504,7 @@ export function OwnCustomStatusEditor({
               aria-busy={
                 (workspace.online &&
                   model.current === undefined &&
-                  !model.issue) ||
+                  (!model.issue || model.retryingProfile)) ||
                 undefined
               }
               placeholder={c.placeholder}
@@ -565,6 +565,7 @@ export function OwnCustomStatusEditor({
                 aria-label={
                   model.recentFailed ? c.retry + " · " + c.field : undefined
                 }
+                disabled={model.retryingProfile || !workspace.online}
                 onClick={() => retry(model.retryProfile)}
               >
                 {c.retry}
