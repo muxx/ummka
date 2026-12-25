@@ -155,3 +155,20 @@
 .own-status-palette[data-short] .composer-emoji-search > svg {
   display: none;
 }
+
+/* Keep the header and actions still while either list is pending. */
+.own-status-fields[data-empty] {
+  height: 490px;
+}
+.own-status-wait {
+  color: var(--muted);
+  animation: own-status-wait 1s step-end;
+}
+@keyframes own-status-wait {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

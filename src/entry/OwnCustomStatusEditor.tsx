@@ -420,6 +420,7 @@ export function OwnCustomStatusEditor({
       >
         <div
           tabIndex={-1}
+          data-empty={has ? undefined : ""}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
           <label htmlFor={id + "-status"}>{c.field}</label>
@@ -572,6 +573,12 @@ export function OwnCustomStatusEditor({
                 </span>
               )}
             </>
+          ) : model.waiting ? (
+            !model.issue && (
+              <span className="own-status-wait" role="status">
+                {c.loading}
+              </span>
+            )
           ) : (
             <>
               {group(c.recent, model.recent)}
@@ -610,9 +617,7 @@ export function OwnCustomStatusEditor({
                     : c.saving
                 : expired
                   ? c.expired
-                  : model.current === undefined && !model.issue
-                    ? c.loading
-                    : ""}
+                  : ""}
           </p>
           {model.issue && model.issue !== "emoji" && (
             <p role="alert" className="window-form-error">

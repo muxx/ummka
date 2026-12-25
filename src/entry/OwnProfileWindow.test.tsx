@@ -1272,6 +1272,68 @@ test("the avatar menu uses the deadline alone for a timed emoji", () => {
   ).toBeNull();
 });
 
+test.each(["profile", "recent"])(
+  "the status editor waits for %s before revealing either group",
+  async (slow) => {
+    const f = fixture({ customStatuses: true });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    f.connection.readOwnCustomStatus = vi.fn(async () => {
+      if (slow === "profile") await gate;
+      return null;
+    });
+    f.connection.readRecentCustomStatuses = vi.fn(async () => {
+      if (slow === "recent") await gate;
+      return [
+        {
+          text: "In a meeting",
+          emoji: "calendar",
+          duration: "one_hour" as const,
+        },
+      ];
+    });
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    expect(f.connection.readOwnCustomStatus).toHaveBeenCalledOnce();
+    expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Suggestions")).toBeNull();
+    expect(screen.queryByText("In a meeting")).toBeNull();
+    const field = textBox("Status");
+    fireEvent.change(field, { target: { value: "Typing" } });
+    field.setSelectionRange(2, 2);
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(
+      slow === "profile",
+    );
+    await act(async () => release());
+    expect(field.value).toBe("Typing");
+    expect(field.selectionStart).toBe(2);
+    expect(screen.queryByText("Suggestions")).toBeNull();
+    fireEvent.change(field, { target: { value: "" } });
+    expect(screen.getAllByText("In a meeting")).toHaveLength(1);
+    expect(screen.getByText("Suggestions")).toBeTruthy();
+  },
+);
+
+test("a failed recent list leaves suggestions usable and retries only that read", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  await screen.findByText("Suggestions");
+  click("Retry");
+  await act(async () => {});
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledOnce();
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Suggestions")).toBeTruthy();
+});
+
 test("a reopened status editor keeps text typed before the previous write resolves", async () => {
   const f = fixture({ customStatuses: true });
   let release!: () => void;
@@ -1309,7 +1371,9 @@ test("a reopened status editor keeps text typed before the previous write resolv
   fireEvent.change(textBox("Status"), { target: { value: "Second" } });
   expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
   expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(1);
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(1);
   await act(async () => release());
+  expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
   await waitFor(() =>
     expect((button("Save") as HTMLButtonElement).disabled).toBe(false),
   );
