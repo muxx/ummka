@@ -20,17 +20,15 @@ import { MembersIcon } from "./ChannelInformationPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ChannelMemberPicker } from "./ChannelMemberPicker.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
-import { CustomStatusName } from "./CustomUserStatus.tsx";
 import type { Member, PageReading } from "./channel-list-reading.ts";
 import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { MemberActionDialog } from "./MemberActionDialog.tsx";
+import { MemberIdentity } from "./MemberIdentity.tsx";
 import { MemberRowAction } from "./MemberRowAction.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
-import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
-import { initials } from "./profile-initials.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -42,7 +40,6 @@ const copy = {
     title: "Members",
     close: "Close members",
     search: "Find a member",
-    guest: "Guest",
     loading: "Loading members…",
     empty: "No members",
     noMatches: (term: string) => `No members match “${term}”`,
@@ -54,7 +51,6 @@ const copy = {
     title: "Участники",
     close: "Закрыть участников",
     search: "Найти участника",
-    guest: "Гость",
     loading: "Загружаем участников…",
     empty: "Участников нет",
     noMatches: (term: string) => `Никого по запросу «${term}»`,
@@ -522,27 +518,14 @@ function MemberRow({
   });
   const name = teammateName(row.profile, nameFormat);
   const content = (
-    <>
-      <span aria-hidden="true" className="timeline-avatar">
-        <ProfileAvatar profile={row.profile}>{initials(name)}</ProfileAvatar>
-      </span>
-      <span>
-        <strong>
-          <CustomStatusName person={row.profile} language={language}>
-            {name}
-          </CustomStatusName>
-        </strong>
-        {(row.schemeGuest || row.profile.isGuest) && (
-          <small className="channel-member-guest">{copy[language].guest}</small>
-        )}
-        {row.schemeAdmin && (
-          <small className="channel-member-guest">
-            {channelMemberManagementCopy[language].admin}
-          </small>
-        )}
-        <span className="channel-member-handle">@{row.profile.username}</span>
-      </span>
-    </>
+    <MemberIdentity
+      profile={row.profile}
+      name={name}
+      language={language}
+      guest={row.schemeGuest || row.profile.isGuest}
+      admin={row.schemeAdmin}
+      showStatus
+    />
   );
   return (
     <li

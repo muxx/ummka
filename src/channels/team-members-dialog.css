@@ -15,19 +15,6 @@
   :is(.channel-member-row, .channel-member-action) {
   min-height: 44px;
 }
-.team-member-name {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 6px;
-}
-.team-member-name strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.team-member-name .channel-member-guest {
-  margin-inline-start: 0;
-}
 .team-member-picker[data-presentation="screen"] .channel-member-action {
   min-width: 44px;
 }
