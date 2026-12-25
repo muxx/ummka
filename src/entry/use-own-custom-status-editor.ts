@@ -291,7 +291,9 @@ export function useOwnCustomStatusEditor(
     current,
     recent: Array.isArray(recent) ? recent : [],
     recentFailed: recent === null,
-    waiting: online && (current === undefined || recent === undefined),
+    waiting:
+      online &&
+      ((current === undefined && issue !== "load") || recent === undefined),
     issue:
       workspace.policy.server.value?.customUserStatusesEnabled !== true
         ? ("disabled" as const)
@@ -300,11 +302,8 @@ export function useOwnCustomStatusEditor(
     phase,
     attempt,
     submit,
-    retry: () => {
-      if (issue !== "load") {
-        setRecent("retry");
-        return;
-      }
+    retryRecent: () => setRecent("retry"),
+    retryProfile: () => {
       setIssue(undefined);
       readCycle.abort();
       setReadCycle(new AbortController());
