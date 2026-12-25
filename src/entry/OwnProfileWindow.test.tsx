@@ -231,6 +231,10 @@ test.each(["warm", "partial", "cold"])(
     input("First name", "Vera");
     input("Position", "");
     click("Save");
+    expect(button("Save").getAttribute("aria-busy")).toBe("true");
+    expect(
+      screen.getByText("Saving…").classList.contains("form-progress"),
+    ).toBe(true);
     click("Save");
     expect(f.write.mock.calls.map(([fields]) => fields)).toEqual([
       { firstName: "Vera", position: "" },
@@ -331,6 +335,8 @@ test.each(["applied", "previous", "different"] as const)(
       },
     });
     click("Check");
+    const unknown = "We couldn’t confirm whether the profile was saved";
+    expect(screen.getByText(unknown)).toBeTruthy();
     if (outcome === "applied") {
       await waitFor(() =>
         expect(f.announce).toHaveBeenCalledWith("Profile saved", "success"),
@@ -338,6 +344,7 @@ test.each(["applied", "previous", "different"] as const)(
       expect(screen.queryByRole("dialog")).toBeNull();
     } else {
       await screen.findByRole("button", { name: "Save" });
+      expect(screen.queryByText(unknown)).toBeNull();
       expect(textBox("First name").value).toBe("Vera");
       expect(textBox("Last name").value).toBe("Lesnaya");
       if (outcome === "previous")
@@ -351,8 +358,111 @@ test.each(["applied", "previous", "different"] as const)(
     }
     expect(f.read).toHaveBeenCalledTimes(2);
     expect(f.write).toHaveBeenCalledOnce();
+    if (outcome !== "applied") {
+      const notice =
+        outcome === "previous"
+          ? "The profile did not change"
+          : "On the server now: “Third value”";
+      const row = screen.getByText(notice);
+      f.write.mockImplementationOnce(() => new Promise<never>(() => {}));
+      click("Save");
+      expect(screen.getByText(notice)).toBe(row);
+      expect(
+        screen.getByText("Saving…").closest('[aria-busy="true"]'),
+      ).toBeNull();
+    }
   },
 );
+
+test("going offline during a profile save keeps the footer stable until the answer", async () => {
+  const f = fixture();
+  let reject!: () => void;
+  f.write.mockImplementationOnce(
+    () =>
+      new Promise<never>((_, fail) => {
+        reject = () => fail(new TypeError("disconnected"));
+      }),
+  );
+  await open();
+  input("Nickname", "new name");
+  click("Save");
+  const notice = screen
+    .getByText("Saving…")
+    .parentElement?.querySelector(".window-form-status");
+  expect(notice?.textContent).toBe("");
+  for (const status of ["refreshing", "offline"] as const) {
+    f.show({
+      online: false,
+      policy: { ...f.workspace.policy, server: { status, value: null } },
+    });
+    expect(notice?.textContent).toBe("");
+  }
+  await act(async () => reject());
+  expect(notice?.textContent).toContain("You’re offline");
+
+  f.show({
+    online: true,
+    policy: {
+      ...f.workspace.policy,
+      server: { status: "refreshing", value: null },
+    },
+  });
+  const warning = screen.getByRole("alert");
+  expect(notice?.textContent).toBe("");
+  f.read.mockImplementationOnce(() => new Promise<never>(() => {}));
+  click("Check");
+  expect(notice?.textContent).toBe("");
+  expect(screen.getByRole("alert")).toBe(warning);
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(f.write).toHaveBeenCalledOnce();
+});
+
+test("a repeated failed profile check announces a fresh result after the pending interval", async () => {
+  const f = fixture();
+  f.write.mockRejectedValue(new TypeError("lost reply"));
+  await open();
+  input("Nickname", "new name");
+  click("Save");
+  await screen.findByRole("button", { name: "Check" });
+  f.read.mockRejectedValue(new TypeError("offline"));
+  click("Check");
+  const first = await screen.findByText(
+    "Couldn’t check the profile. Try again.",
+  );
+  click("Check");
+  expect(screen.getByRole("alert")).toBe(first);
+  await waitFor(() => expect(screen.getByRole("alert")).not.toBe(first));
+  expect(screen.getByRole("alert").textContent).toBe(first.textContent);
+});
+
+test("the previous notice remains until the field refusal read settles", async () => {
+  const f = fixture();
+  f.write
+    .mockRejectedValueOnce(new TypeError("lost reply"))
+    .mockRejectedValueOnce(refusal(provider, "locked"));
+  await open();
+  input("Last name", "Lesnaya");
+  click("Save");
+  await screen.findByRole("button", { name: "Check" });
+  click("Check");
+  const row = await screen.findByText("The profile did not change");
+  let settle!: (value: typeof initial) => void;
+  f.read.mockImplementationOnce(
+    () =>
+      new Promise<typeof initial>((resolve) => {
+        settle = resolve;
+      }),
+  );
+  click("Save");
+  await waitFor(() => expect(f.read).toHaveBeenCalledTimes(3));
+  expect(screen.getByText("The profile did not change")).toBe(row);
+  expect(button("Save").getAttribute("aria-busy")).toBe("true");
+  await act(async () => settle(initial));
+  expect(screen.queryByText("The profile did not change")).toBeNull();
+  expect(
+    screen.getByText(/This field is managed by your sign-in provider/),
+  ).toBeTruthy();
+});
 
 test.each([false, true])(
   "attributes provider 409 to a field only when the sent patch uniquely identifies it (%s)",

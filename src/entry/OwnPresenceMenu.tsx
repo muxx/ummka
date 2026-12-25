@@ -81,8 +81,18 @@ function deadline(minutes: number, now: number) {
 const choices = ["online", "away", "dnd", "invisible"] as const;
 type Confirmation = {
   choice: OwnPresenceChoice;
-  state: "confirm" | "denied" | "unknown" | "previous";
+  state: "confirm" | "denied" | "unknown" | "previous" | "checked";
+  observed?: PresenceRow;
 };
+
+// The original Out of Office confirmation has no alternative row.
+function samePresence(a?: PresenceRow, b?: PresenceRow) {
+  const badge = currentBadge(a) ?? "ooo";
+  return (
+    badge === (currentBadge(b) ?? "ooo") &&
+    (badge !== "dnd" || a?.dndEndTime === b?.dndEndTime)
+  );
+}
 
 export function OwnPresenceMenu({
   anchor,
@@ -115,8 +125,11 @@ export function OwnPresenceMenu({
   const [page, setPage] = useState<"list" | "duration">("list");
   const [plan, setPlan] = useState<Confirmation>();
   const [minutes, setMinutes] = useState(60);
-  const [inFlight, setInFlight] = useState<"write" | "read">();
-  const [failed, setFailed] = useState(false);
+  const [inFlight, setInFlight] = useState<{
+    operation: "write" | "read";
+    observed?: PresenceRow;
+  }>();
+  const [failures, setFailures] = useState(0);
   const pending = useRef<AbortController>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -139,12 +152,25 @@ export function OwnPresenceMenu({
   const live = connected && document.visibilityState === "visible";
   const busy = inFlight !== undefined;
   const step = plan ? "confirm" : page;
-  const now = useMinuteClock(
-    step === "duration" || (step === "list" && current === "dnd"),
-  );
+  const now = useMinuteClock(step === "duration" || current === "dnd");
   const locked = step === "confirm" && busy;
-  const latest = current ? observer.get(ownerId) : undefined;
-  const other = plan && !busy && latest?.status !== "ooo" ? latest : undefined;
+  // A failed poll clears the badge but leaves the last confirmed row cached.
+  const latest = current || plan ? observer.get(ownerId) : undefined;
+  const other = inFlight
+    ? inFlight.observed
+    : plan && latest?.status !== "ooo"
+      ? latest
+      : undefined;
+  // A new observation can retire a settled result. An uncertain write
+  // still needs Check unless the observer confirms the requested choice.
+  if (
+    plan &&
+    !busy &&
+    plan.state !== "confirm" &&
+    plan.state !== "unknown" &&
+    !samePresence(plan.observed, latest)
+  )
+    setPlan({ choice: plan.choice, state: "confirm" });
   const changed = Boolean(other);
   const alreadyApplied = Boolean(
     plan && other && confirmsChoice(other, plan.choice),
@@ -188,20 +214,25 @@ export function OwnPresenceMenu({
     target.addEventListener("blur", rememberNavigation);
     return () => target.removeEventListener("blur", rememberNavigation);
   }, [step, currentChoice]);
+  const focusSafe =
+    plan?.state === "confirm" || (changed && plan?.state !== "unknown");
   useLayoutEffect(() => {
     if (step !== "confirm") return;
-    const target =
-      changed || plan?.state === "confirm" ? safe.current : apply.current;
+    const target = focusSafe ? safe.current : apply.current;
     target?.focus({ preventScroll: true });
-  }, [step, plan?.state, changed]);
+  }, [step, focusSafe]);
   useLayoutEffect(() => {
     if (live && (available || step === "confirm")) return;
     if (!pending.current) return;
     pending.current.abort();
     pending.current = null;
     setInFlight(undefined);
-    if (inFlight === "write")
-      setPlan((previous) => previous && { ...previous, state: "unknown" });
+    if (inFlight?.operation === "write") {
+      const observed = inFlight.observed;
+      setPlan(
+        (previous) => previous && { ...previous, state: "unknown", observed },
+      );
+    }
   }, [live, available, step, inFlight]);
 
   const confirmObserved = useEffectEvent(() => {
@@ -221,7 +252,7 @@ export function OwnPresenceMenu({
   function goBack() {
     if (plan && pending.current) return;
     abortPending();
-    setFailed(false);
+    setFailures(0);
     if (plan) {
       setPlan(undefined);
     } else if (page === "list") back();
@@ -242,7 +273,6 @@ export function OwnPresenceMenu({
   }
   function choose(status: OwnPresenceChoice["status"], duration = minutes) {
     if (!available || !canConnect()) return;
-    setFailed(false);
     const choice: OwnPresenceChoice =
       status === "dnd"
         ? {
@@ -256,7 +286,7 @@ export function OwnPresenceMenu({
   function begin(operation: "write" | "read") {
     const controller = new AbortController();
     pending.current = controller;
-    setInFlight(operation);
+    setInFlight({ operation, observed: other });
     return controller;
   }
   function end(controller: AbortController) {
@@ -265,13 +295,32 @@ export function OwnPresenceMenu({
       setInFlight(undefined);
     }
   }
+  function until(seconds: number) {
+    const date = new Date(seconds * 1000);
+    if (Number.isNaN(date.getTime())) return text.dnd;
+    const time = text.until(clock.format(date));
+    if (date.toDateString() === new Date(now).toDateString()) return time;
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return (
+      time +
+      (date.toDateString() === tomorrow.toDateString()
+        ? text.tomorrow
+        : ", " + date.toLocaleDateString(language))
+    );
+  }
+  function confirmedStatus(row?: PresenceRow) {
+    const name = labels[currentBadge(row) ?? "ooo"];
+    if (row?.status !== "dnd") return name;
+    return (
+      name + " · " + (row.dndEndTime ? until(row.dndEndTime) : text.indefinite)
+    );
+  }
   function complete(row: PresenceRow, outOfOffice: boolean) {
     const badge = currentBadge(row);
-    if (outOfOffice && badge) announce(confirmation.success(labels[badge]));
+    if (outOfOffice && badge)
+      announce(confirmation.success(confirmedStatus(row)));
     close();
-  }
-  function confirmationState(state: Confirmation["state"]) {
-    setPlan((previous) => previous && { ...previous, state });
   }
   async function send(choice: OwnPresenceChoice) {
     if (!available || !canConnect()) return;
@@ -285,8 +334,13 @@ export function OwnPresenceMenu({
           error instanceof ResponseError && error.response.status === 403;
         const issue = directoryProblem(error);
         if (issue !== "session" && issue !== "unauthorized") {
-          if (plan) confirmationState(refused ? "denied" : "unknown");
-          else setFailed(true);
+          if (plan)
+            setPlan({
+              ...plan,
+              state: refused ? "denied" : "unknown",
+              observed: refused ? observer.get(ownerId) : other,
+            });
+          setFailures((count) => count + 1);
         }
       }
     } finally {
@@ -300,9 +354,23 @@ export function OwnPresenceMenu({
       const checked = await observer.refreshOwn(controller.signal);
       if (controller.signal.aborted) return;
       if (confirmsChoice(checked, choice)) complete(checked, true);
-      else if (checked.status === "ooo") confirmationState("previous");
+      else
+        setPlan(
+          (previous) =>
+            previous && {
+              ...previous,
+              observed: checked,
+              state: samePresence(previous.observed, checked)
+                ? "previous"
+                : "checked",
+            },
+        );
     } catch (error) {
-      if (!controller.signal.aborted) directoryProblem(error);
+      if (!controller.signal.aborted) {
+        const issue = directoryProblem(error);
+        if (issue !== "session" && issue !== "unauthorized")
+          setFailures((count) => count + 1);
+      }
     } finally {
       end(controller);
     }
@@ -310,31 +378,13 @@ export function OwnPresenceMenu({
 
   const durationDisabled = !available || !live || busy;
   const feedback =
-    step === "duration" && !live ? (
-      <p role="status">{confirmation.offline}</p>
-    ) : !available ? (
-      <p role="status">{text.unavailable}</p>
-    ) : busy ? (
-      <p role="status">{text.pending}</p>
-    ) : failed ? (
-      <p role="alert">{text.failed}</p>
-    ) : null;
+    step === "duration" && !live
+      ? confirmation.offline
+      : !available
+        ? text.unavailable
+        : "";
   if (!plan) {
     const list = page === "list";
-    function until(seconds: number) {
-      const date = new Date(seconds * 1000);
-      if (Number.isNaN(date.getTime())) return text.dnd;
-      const time = text.until(clock.format(date));
-      if (date.toDateString() === new Date(now).toDateString()) return time;
-      const tomorrow = new Date(now);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      return (
-        time +
-        (date.toDateString() === tomorrow.toDateString()
-          ? text.tomorrow
-          : ", " + date.toLocaleDateString(language))
-      );
-    }
     const dndDetail =
       latest?.status !== "dnd"
         ? text.dnd
@@ -383,6 +433,7 @@ export function OwnPresenceMenu({
                       : undefined
                 }
                 option={status}
+                busy={busy && lastChoice.current === status}
                 current={current === status}
                 unavailable={durationDisabled}
                 onClick={() => {
@@ -390,7 +441,7 @@ export function OwnPresenceMenu({
                   lastChoice.current = status;
                   if (status === "dnd") {
                     setMinutes(60);
-                    setFailed(false);
+                    setFailures(0);
                     setPage("duration");
                   } else choose(status === "invisible" ? "offline" : status);
                 }}
@@ -400,6 +451,7 @@ export function OwnPresenceMenu({
               <SidebarMenuItem
                 key={duration}
                 option={String(duration)}
+                busy={busy && minutes === duration}
                 icon="recent"
                 label={text.times[index]}
                 description={
@@ -412,7 +464,14 @@ export function OwnPresenceMenu({
                 }}
               />
             ))}
-        {feedback}
+        <p className={feedback ? undefined : "form-progress"} role="status">
+          {feedback || (busy ? text.pending : "")}
+        </p>
+        {!feedback && failures > 0 && (
+          <p key={failures} role="alert">
+            {text.failed}
+          </p>
+        )}
       </SidebarActionMenu>
     );
   }
@@ -446,31 +505,39 @@ export function OwnPresenceMenu({
     </WindowDialog>
   );
 
-  function renderConfirmation({ choice, state }: Confirmation) {
+  function renderConfirmation({
+    choice,
+    state,
+    observed: before,
+  }: Confirmation) {
     const status =
       labels[choice.status === "offline" ? "invisible" : choice.status];
     const time = choice.dndEndTime
       ? clock.format(choice.dndEndTime * 1000)
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
-    const checking = !other && state === "unknown";
     const observed = currentBadge(other);
-    const message =
-      inFlight === "write"
+    const checking = state === "unknown";
+    const progress =
+      inFlight?.operation === "write"
         ? text.pending
-        : inFlight === "read"
+        : inFlight?.operation === "read"
           ? confirmation.checking
-          : !live
-            ? confirmation.offline
-            : other
-              ? undefined
-              : state === "confirm"
-                ? undefined
-                : confirmation[state];
+          : state === "checked"
+            ? text.title + " " + confirmation.quote(confirmedStatus(before))
+            : "";
+    const message = !live
+      ? confirmation.offline
+      : state === "checked" || state === "confirm"
+        ? undefined
+        : state === "previous"
+          ? confirmation.previous(confirmedStatus(before))
+          : other && state === "denied"
+            ? text.failed
+            : confirmation[state];
     return (
       <form
         className="modal-form"
-        aria-busy={busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           if (!canConnect()) return;
@@ -482,7 +549,7 @@ export function OwnPresenceMenu({
         <div className="modal-scroll workspace-presence-fields">
           <p className="presence-confirm-note">
             {observed
-              ? confirmation.changed(confirmation.quote(labels[observed]))
+              ? confirmation.changed(confirmation.quote(confirmedStatus(other)))
               : confirmation.warning(
                   confirmation.quote(status) +
                     (choice.status === "dnd" ? confirmation.until(time) : ""),
@@ -490,13 +557,15 @@ export function OwnPresenceMenu({
           </p>
         </div>
         <footer>
+          <span className="form-progress" role="status">
+            {progress}
+          </span>
           {message && (
             <p
+              key={failures}
               className="presence-confirm-message"
               role={
-                live && !busy && (state === "denied" || checking)
-                  ? "alert"
-                  : "status"
+                live && (state === "denied" || checking) ? "alert" : "status"
               }
             >
               {message}
@@ -515,6 +584,7 @@ export function OwnPresenceMenu({
             <button
               className="entry-primary"
               ref={apply}
+              aria-busy={busy || undefined}
               type="submit"
               aria-disabled={
                 busy || !live || (!available && !checking) || undefined

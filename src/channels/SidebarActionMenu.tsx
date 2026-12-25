@@ -300,6 +300,7 @@ export function SidebarMenuItem({
   description,
   actionDescription,
   unavailable,
+  busy,
   current,
   tile,
   option,
@@ -313,6 +314,7 @@ export function SidebarMenuItem({
   description?: string;
   actionDescription?: string;
   unavailable?: boolean;
+  busy?: boolean;
   current?: boolean;
   tile?: boolean;
   option?: string;
@@ -339,6 +341,7 @@ export function SidebarMenuItem({
           .join(" ") || undefined
       }
       aria-disabled={unavailable || undefined}
+      aria-busy={busy || undefined}
       aria-current={current || undefined}
       disabled={disabled}
       onClick={(event) => {

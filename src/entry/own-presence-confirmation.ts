@@ -24,7 +24,7 @@ export const confirmationCopy = {
     denied:
       "Status did not change: the server refused the request. You remain Out of office.",
     unknown: "It’s unclear whether the status changed.",
-    previous: "Status did not change.",
+    previous: (status: string) => "Your status is still “" + status + "”.",
     offline: "You’re offline. You can change your status when you reconnect.",
     check: "Check",
     checking: "Checking status…",
@@ -46,7 +46,7 @@ export const confirmationCopy = {
     until: (time?: string) => (time ? ` до ${time}` : " до отключения"),
     denied: "Статус не сменился: сервер отклонил запрос. Остаётся «Вне офиса».",
     unknown: "Неизвестно, сменился ли статус.",
-    previous: "Статус не сменился.",
+    previous: (status: string) => "Ваш статус по-прежнему «" + status + "».",
     offline: "Нет связи. Сменить статус можно, когда она вернётся.",
     check: "Проверить",
     checking: "Проверяем статус…",

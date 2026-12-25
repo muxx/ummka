@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import {
@@ -89,7 +89,14 @@ export function OwnProfileEditor({
   const [draft, setDraft] = useState<ProfilePatch>({});
   const [phase, setPhase] = useState<Phase>("edit");
   const [confirm, setConfirm] = useState(false);
-  const [error, setError] = useState("");
+  // Preserve the alert during a retry, but announce even identical failures again.
+  const [error, setError] = useReducer(
+    (previous: { message: string; id: number }, message: string) => ({
+      message,
+      id: previous.id + 1,
+    }),
+    { message: "", id: 0 },
+  );
   const [status, setStatus] = useState("");
   const [conflicts, setConflicts] = useState<
     Partial<Record<ProfileField, Conflict>>
@@ -220,6 +227,7 @@ export function OwnProfileEditor({
         (field) => current.values[field] === started.before[field],
       );
       publish(current);
+      setError("");
       attempt.current = null;
       setPhase("edit");
       if (unchanged) {
@@ -257,6 +265,8 @@ export function OwnProfileEditor({
       return;
     }
     if (result.kind === "unconfirmed") {
+      setStatus("");
+      setConflicts({});
       setError(copy.unknown);
       setPhase("unknown");
       return;
@@ -278,9 +288,11 @@ export function OwnProfileEditor({
         failedRead(error, signal);
       }
       if (signal.aborted) return;
+      setError("");
       setConflicts({ [field]: { reason, current: value } });
       setFocusField(field);
     } else {
+      setConflicts({});
       setError(
         reason === "provider"
           ? copy.providerUnknown
@@ -289,6 +301,7 @@ export function OwnProfileEditor({
             : copy.refusal,
       );
     }
+    setStatus("");
     setPhase("edit");
   }
   async function submit() {
@@ -301,9 +314,6 @@ export function OwnProfileEditor({
     if (!started) return;
     const receipt = beginSave();
     writing.current = true;
-    setError("");
-    setStatus("");
-    setConflicts({});
     setPhase(checking ? "checking" : "saving");
     saveButton.current?.focus({ preventScroll: true });
     try {
@@ -404,16 +414,19 @@ export function OwnProfileEditor({
     );
   }
 
-  const notice =
+  const progress =
     phase === "saving"
       ? copy.saving
       : phase === "checking"
         ? copy.checking
-        : !online
-          ? copy.offline
-          : readStatus === "loading"
-            ? copy.loading
-            : status;
+        : "";
+  const notice = busy
+    ? status
+    : !online
+      ? copy.offline
+      : readStatus === "loading" && phase === "edit"
+        ? copy.loading
+        : status;
   return (
     <>
       <WindowDialog
@@ -442,7 +455,6 @@ export function OwnProfileEditor({
         <form
           noValidate
           className="modal-form"
-          aria-busy={busy || undefined}
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -465,12 +477,15 @@ export function OwnProfileEditor({
             {fieldContent("position")}
           </div>
           <footer className="own-profile-footer">
+            <span className="form-progress" role="status">
+              {progress}
+            </span>
             <p className="window-form-status" role="status">
               {notice}
             </p>
-            {error && (
-              <p className="window-form-error" role="alert">
-                {error}
+            {error.message && (
+              <p key={error.id} className="window-form-error" role="alert">
+                {error.message}
               </p>
             )}
             {online && readStatus === "failed" && phase === "edit" && (
@@ -490,6 +505,7 @@ export function OwnProfileEditor({
                 className="form-action"
                 data-tone="primary"
                 ref={saveButton}
+                aria-busy={busy || undefined}
                 aria-disabled={disabled || undefined}
               >
                 {phase === "unknown" || phase === "checking"
