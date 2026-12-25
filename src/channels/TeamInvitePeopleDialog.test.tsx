@@ -1171,6 +1171,7 @@ test.each([false, true])(
     expect(
       dialog.getByText(partial ? "Selected: 3" : "Selected: 2"),
     ).toBeTruthy();
+    expect(dialog.queryByText("Result unconfirmed")).toBeNull();
     await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
     const receipt = dialog.getByText("Added to the team: 1.");
     expect(receipt.closest('[role="status"]')?.textContent).toBe(
@@ -1383,6 +1384,36 @@ test.each(["batch", "address"] as const)(
     );
   },
 );
+
+test("a policy refresh does not turn a submitted selection into an earlier unconfirmed write", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockImplementation(() => new Promise<never>(() => {}));
+  const dialog = open();
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  let deny!: () => void;
+  account.searchTeamMemberCandidates.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        deny = () => reject(new TeamCandidatePolicyUnavailable());
+      }),
+  );
+  fireEvent.change(search, { target: { value: "restricted" } });
+  await waitFor(() =>
+    expect(account.searchTeamMemberCandidates).toHaveBeenLastCalledWith(
+      teamId,
+      "restricted",
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  await act(async () => deny());
+  expect(dialog.getByText("Selected: 1")).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(dialog.queryByText("Result unconfirmed")).toBeNull();
+});
 
 test("email-only submission after reopening keeps the earlier membership and check action", async () => {
   const { open, account } = show();

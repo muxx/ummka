@@ -250,6 +250,7 @@ export function TeamInvitePeopleDialog({
     failed: 0,
     revealPending: false,
   });
+  const [submitting, setSubmitting] = useState<ReadonlyMap<string, Profile>>();
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
@@ -618,9 +619,8 @@ export function TeamInvitePeopleDialog({
         (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
         (pickedEmails.size > 0 && !canSend));
   const checkBlocked = busy || invitingGuests || !pending.size;
-  // Only this submission is still counted as selected. A reopened picker may own an older write.
-  const unconfirmed =
-    pending.size - (working === "add" && !invitingGuests ? selected.size : 0);
+  // A later search can clear the selection. Only this picker's submitted batch is in flight here.
+  const unconfirmed = pending.size - (submitting?.size ?? 0);
   const showCheck = !invitingGuests && !choosingChannels && unconfirmed > 0;
   useLayoutEffect(() => {
     if (showCheck || !restoreCheckFocus.current) return;
@@ -823,11 +823,15 @@ export function TeamInvitePeopleDialog({
         ...result,
         revealPending: !checking && verified.size < recipients.size,
       });
-      if (!checking) setSelected(remaining);
+      if (!checking) {
+        setSubmitting(undefined);
+        setSelected(remaining);
+      }
     }
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
     if (!checking) {
+      setSubmitting(recipients);
       for (const [userId, profile] of recipients) pending.set(userId, profile);
       remaining.clear();
     }
@@ -931,6 +935,7 @@ export function TeamInvitePeopleDialog({
     } catch (error) {
       if (signal.aborted) return;
       teamInvites.write = undefined;
+      setSubmitting(undefined);
       verified.clear();
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
@@ -1017,7 +1022,8 @@ export function TeamInvitePeopleDialog({
     ...submitted,
     ...pending,
   ]);
-  const pickedCount = (invitingGuests ? 0 : selected.size) + pickedEmails.size;
+  const pickedCount =
+    (invitingGuests ? 0 : (submitting ?? selected).size) + pickedEmails.size;
   const atLimit = pickedCount >= teamMemberAdditionLimit;
   const countMessage =
     !invitingGuests && unconfirmed > 0
@@ -1058,9 +1064,7 @@ export function TeamInvitePeopleDialog({
     !working && invitingGuests && checkingGuestSelection
       ? guestText.rechecking
       : "",
-    !working && invitingGuests && guestSelectionFailed
-      ? guestText.recheckFailed
-      : "",
+    invitingGuests && guestSelectionFailed ? guestText.recheckFailed : "",
     !working && !invitingGuests && checkFailed ? text.checkFailed : "",
     !working ||
     working === "add" ||
@@ -1318,7 +1322,7 @@ export function TeamInvitePeopleDialog({
                   {person}
                   <small>@{profile.username}</small>
                   <small>
-                    {pending.has(userId)
+                    {pending.has(userId) && !submitting?.has(userId)
                       ? text.unknownRow
                       : outcome === "added"
                         ? text.confirmedRow
