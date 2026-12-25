@@ -1441,6 +1441,7 @@ test("the account emoticon checkbox changes rendered posts while preserving the 
 
 test.each([
   "refusal",
+  "403 response",
   "readback",
   "queued read",
   "mismatch",
@@ -1491,6 +1492,22 @@ test.each([
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
+    if (failure === "403 response") {
+      vi.useFakeTimers();
+      try {
+        await act(async () =>
+          loseResponse(new ResponseError(new Response(null, { status: 403 }))),
+        );
+        expect(dialog.getByRole("alert")).toBeTruthy();
+        await act(async () => vi.advanceTimersByTimeAsync(2600));
+        expect(dialog.queryByRole("alert")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+      fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+      expect(screen.queryByText("Could not confirm the change.")).toBeNull();
+      return;
+    }
     if (failure === "applied with lost response") {
       const verify = deferred();
       account.readWorkspaceSettings.mockImplementation(async () => {

@@ -195,7 +195,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
   }
   function reportWriteFailure(op: Pending) {
     if (!active) return;
-    op.onWriteFailure?.();
+    if (op.onWriteFailure) return op.onWriteFailure();
     active.report(sidebarCategoryCopy[active.language].commandFailed, {
       tone: "error",
       scope: op.verifyBeforeFeedback ? "account" : undefined,
