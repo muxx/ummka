@@ -1224,10 +1224,14 @@ test.each(["Save", "Clear status"])(
     expect(screen.getByRole("alert")).toBe(error);
     f.show({ online: false });
     expect(
+      screen.getByText("Offline").closest(".own-status-fields"),
+    ).toBeTruthy();
+    expect(
       document.querySelector(".own-profile-footer .window-form-status")
         ?.textContent,
     ).toBe("");
     f.show({ online: true });
+    expect(screen.queryByText("Offline")).toBeNull();
     expect(fireEvent.keyDown(actionButton, { key: " " })).toBe(false);
     fireEvent.pointerDown(inactive);
     await act(async () =>
@@ -1245,6 +1249,46 @@ test.each(["Save", "Clear status"])(
   },
 );
 
+test("a touch starting on unavailable Clear cannot become a delete after a refused save", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+    duration: "",
+    status: { emoji: "eyes", text: "Focus", expiresAt: null },
+  });
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  let refuse!: () => void;
+  f.connection.writeOwnCustomStatus = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        refuse = () =>
+          reject(
+            new StatusWriteRefusal(
+              new Response(null, { status: 403 }),
+              "refused",
+            ),
+          );
+      }),
+  );
+  click("Account");
+  click("Set a custom status");
+  await screen.findByRole("button", { name: "Emoji: eyes. Choose another" });
+  input("Status", "Edited");
+  click("Save");
+  const clear = button("Clear status");
+  fireEvent.touchStart(clear, { touches: [{ identifier: 1 }] });
+  await act(async () => refuse());
+  expect(fireEvent.touchEnd(clear)).toBe(false);
+  fireEvent.mouseDown(clear);
+  fireEvent.mouseUp(clear);
+  fireEvent.click(clear, { detail: 1 });
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
+  fireEvent.touchStart(clear, { touches: [{ identifier: 2 }] });
+  expect(fireEvent.touchEnd(clear)).toBe(true);
+  fireEvent.mouseDown(clear);
+  fireEvent.click(clear, { detail: 1 });
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+});
+
 test("expiry while clearing preserves the busy button and its focus", async () => {
   vi.useFakeTimers();
   try {
@@ -1254,8 +1298,12 @@ test("expiry while clearing preserves the busy button and its focus", async () =
       status: { emoji: "eyes", text: "Focus", expiresAt: Date.now() + 6000 },
     });
     f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    let lose!: () => void;
     f.connection.writeOwnCustomStatus = vi.fn(
-      () => new Promise<void>(() => {}),
+      () =>
+        new Promise<void>((_, reject) => {
+          lose = () => reject(new TypeError("lost reply"));
+        }),
     );
     click("Account");
     click("Set a custom status");
@@ -1271,6 +1319,16 @@ test("expiry while clearing preserves the busy button and its focus", async () =
     ).toBeTruthy();
     expect(clear.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(clear);
+    await act(async () => lose());
+    const notice = screen.getByText(/Your status expired/);
+    expect(notice.closest(".own-profile-footer")).toBeTruthy();
+    f.connection.readOwnCustomStatus = vi.fn(
+      () => new Promise<never>(() => {}),
+    );
+    click("Check");
+    expect(button("Check").getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByText(/Your status expired/)).toBe(notice);
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
   } finally {
     cleanup();
     vi.useRealTimers();

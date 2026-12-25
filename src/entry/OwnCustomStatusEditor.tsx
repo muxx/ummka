@@ -1,5 +1,6 @@
 import {
   type MouseEvent,
+  type TouchEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -183,16 +184,27 @@ export function OwnCustomStatusEditor({
   const [submitLayout, setSubmitLayout] = useState({
     clear: false,
     choices: false,
+    expired: false,
   });
   const clearAction = useRef<HTMLButtonElement>(null);
   // A refusal may enable the action between pressing and releasing it.
   const blockedPress = useRef<Element | null>(null);
-  function guardPress(event: MouseEvent) {
+  function guardPress(event: MouseEvent | TouchEvent) {
     const button =
       event.target instanceof Element ? event.target.closest("button") : null;
+    // A compatibility mousedown can follow a blocked tap after a refusal.
+    if (
+      event.type === "mousedown" &&
+      button &&
+      blockedPress.current === button
+    ) {
+      event.preventDefault();
+      return;
+    }
     blockedPress.current =
       button?.getAttribute("aria-disabled") === "true" ? button : null;
-    if (blockedPress.current) event.preventDefault();
+    if (blockedPress.current && event.type !== "touchstart")
+      event.preventDefault();
   }
   const submittedFocus = useRef<{
     button: HTMLButtonElement;
@@ -203,6 +215,7 @@ export function OwnCustomStatusEditor({
     setSubmitLayout({
       clear: Boolean(clearAction.current),
       choices: reserveChoices,
+      expired,
     });
     submittedFocus.current =
       button && document.activeElement === button ? { button, clear } : null;
@@ -466,6 +479,13 @@ export function OwnCustomStatusEditor({
         className="modal-form"
         data-writing={model.busy || undefined}
         onPointerDown={guardPress}
+        onTouchStart={guardPress}
+        onTouchCancel={() => {
+          blockedPress.current = null;
+        }}
+        onTouchEnd={(event) => {
+          if (blockedPress.current && event.cancelable) event.preventDefault();
+        }}
         onMouseDown={guardPress}
         onClickCapture={(event) => {
           if (
@@ -498,7 +518,12 @@ export function OwnCustomStatusEditor({
           data-reserve-choices={reserveChoices ? "" : undefined}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
-          <label htmlFor={id + "-status"}>{c.field}</label>
+          <div className="own-status-field-heading">
+            <label htmlFor={id + "-status"}>{c.field}</label>
+            {model.busy && !workspace.online && (
+              <small role="status">{c.offlinePending}</small>
+            )}
+          </div>
           <div className="own-status-input">
             <button
               type="button"
@@ -669,7 +694,7 @@ export function OwnCustomStatusEditor({
               {draft.when === "date_and_time" && plainDate && (
                 <small id={id + "-format"}>{c.dateFormat}</small>
               )}
-              {expired && model.busy ? (
+              {expired && model.busy && !submitLayout.expired ? (
                 <small role="status">{c.expiredPending}</small>
               ) : endLabel && !invalidDate ? (
                 <small>
@@ -721,7 +746,7 @@ export function OwnCustomStatusEditor({
           <p role="status" className="window-form-status">
             {!workspace.online && !model.busy
               ? c.offline
-              : expired && !model.busy
+              : expired && (!model.busy || submitLayout.expired)
                 ? c.expired
                 : ""}
           </p>

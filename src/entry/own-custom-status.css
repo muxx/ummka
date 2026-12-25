@@ -1,6 +1,15 @@
 .own-status-fields {
   align-content: start;
 }
+.own-status-field-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.own-status-field-heading small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
 .own-status-input {
   margin-top: -9px;
   min-height: var(--form-control-min, 37px);
