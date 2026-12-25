@@ -254,6 +254,13 @@ export function OwnCustomStatusEditor({
       original?.text !== text ||
       (draft.when !== "keep" &&
         (draft.when !== "" || original?.expiresAt !== null)));
+  const dateError = useRef<HTMLSpanElement>(null);
+  const revealValidation = useRef(false);
+  useLayoutEffect(() => {
+    if (!revealValidation.current) return;
+    revealValidation.current = false;
+    dateError.current?.scrollIntoView({ block: "nearest" });
+  });
   const invalidDate =
     draft.when === "date_and_time" && (end === undefined || end <= now);
   const valid =
@@ -544,8 +551,10 @@ export function OwnCustomStatusEditor({
                       value.date !== draft.exact.date ||
                       value.hour !== draft.exact.hour ||
                       value.minute !== draft.exact.minute
-                    )
+                    ) {
+                      revealValidation.current = true;
                       set(chosenDate(value));
+                    }
                   }}
                 />
               )}
@@ -562,6 +571,7 @@ export function OwnCustomStatusEditor({
                 <span
                   className="window-form-error"
                   role="status"
+                  ref={dateError}
                   id={id + "-date-error"}
                 >
                   {c.badDate}

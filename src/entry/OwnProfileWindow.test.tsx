@@ -1416,7 +1416,20 @@ test("selecting a custom expiry seeds a future time when the previous half-hour 
     expect(date().value).toBe("2026-12-08");
     expect(button("Hours 1 PM")).toBeTruthy();
     expect(button("Minutes 00")).toBeTruthy();
+    fireEvent.keyDown(button("Hours 1 PM"), { key: "ArrowDown" });
+    const hours = screen.getByRole("listbox");
+    fireEvent.keyDown(hours, { key: "Home" });
+    fireEvent.keyDown(hours, { key: "Enter" });
+    const warning = screen.getByText("Choose a future date and time.");
+    expect(document.activeElement).toBe(button("Hours 12 AM"));
+    for (const control of [button("Hours 12 AM"), button("Minutes 00")]) {
+      expect(control.getAttribute("aria-invalid")).toBe("true");
+      expect(control.getAttribute("aria-describedby")).toBe(warning.id);
+    }
+    expect(vi.mocked(warning.scrollIntoView).mock.contexts).toContain(warning);
     chooseTime("Hours", "2 PM");
+    expect(button("Hours 2 PM").hasAttribute("aria-invalid")).toBe(false);
+    expect(button("Minutes 00").hasAttribute("aria-describedby")).toBe(false);
     chooseTime("Minutes", "59");
     fireEvent.change(date(), { target: { value: "" } });
     expect((button("Save") as HTMLButtonElement).disabled).toBe(true);

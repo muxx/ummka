@@ -48,6 +48,7 @@ export function StatusExpiryFields({
   const [plainDate, setPlainDate] = useState(false);
   // A cleared date must keep the independently chosen hour and minute.
   const { date, hour, minute } = exact;
+  const error = invalid ? id + "-date-error" : undefined;
   const useTwelve = hourCycle ? hourCycle === "h12" : language === "en";
   return (
     <>
@@ -61,9 +62,8 @@ export function StatusExpiryFields({
             }}
             aria-invalid={invalid || undefined}
             aria-describedby={
-              [plainDate && id + "-format", invalid && id + "-date-error"]
-                .filter(Boolean)
-                .join(" ") || undefined
+              [plainDate && id + "-format", error].filter(Boolean).join(" ") ||
+              undefined
             }
             value={date}
             disabled={disabled}
@@ -74,6 +74,8 @@ export function StatusExpiryFields({
         </label>
         <WindowSelect
           label={c.hours}
+          invalid={invalid}
+          describedBy={error}
           value={hour}
           options={useTwelve ? twelve : military}
           disabled={disabled}
@@ -81,6 +83,8 @@ export function StatusExpiryFields({
         />
         <WindowSelect
           label={c.minutes}
+          invalid={invalid}
+          describedBy={error}
           value={minute}
           options={minutes}
           disabled={disabled}
