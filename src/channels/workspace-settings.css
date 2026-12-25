@@ -211,6 +211,7 @@
 .workspace-settings__panel .settings-note {
   margin: 0;
   padding: 0 var(--settings-inset);
+  overflow-wrap: break-word;
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
@@ -222,6 +223,7 @@
 }
 /* Margins keep space on either side of a wrap even before flex gap. */
 .account-security .settings-note > * {
+  min-width: 0;
   margin-bottom: 8px;
 }
 .account-security .settings-note > :not(:last-child) {
