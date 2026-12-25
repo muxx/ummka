@@ -1778,6 +1778,7 @@ export function ChannelsWorkspace({
   const pendingVisit = useRef<{
     id: string;
     source: WorkspaceVisit | undefined;
+    collectionKey?: number;
   } | null>(null);
   const settleCollection = useCommittedCallback(
     (key: number, switched: boolean) => {
@@ -1825,6 +1826,11 @@ export function ChannelsWorkspace({
     inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
     const source = returning ? undefined : visitSource();
+    const collectionKey =
+      workspaceCollection?.key ??
+      (source && pendingVisit.current?.source === source
+        ? pendingVisit.current.collectionKey
+        : undefined);
     let recordVisit: (() => void) | undefined;
     function leaveSource() {
       dismissDrafts();
@@ -1844,7 +1850,7 @@ export function ChannelsWorkspace({
       if (!returning && (position || search.panel)) search.dismiss();
       workspace.messages.clear();
       if (switchingChannel || drawerOpener) closeThread();
-      if (!returning && workspaceCollection && source) {
+      if (collectionKey !== undefined && source) {
         recordVisit = publishedReading?.changeBehindCollection(source).shown;
       } else if (!returning && (source?.channelId !== id || currentSection))
         recordVisit = publishedReading?.leave(
@@ -1852,7 +1858,8 @@ export function ChannelsWorkspace({
           { teamId: team.id, channelId: id },
           source,
         )?.shown;
-      pendingVisit.current = !returning && !retained ? { id, source } : null;
+      pendingVisit.current =
+        !returning && !retained ? { id, source, collectionKey } : null;
     }
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
@@ -1863,12 +1870,12 @@ export function ChannelsWorkspace({
       onSettled: (committedId) => {
         pendingVisit.current = null;
         if (!committedId) return;
-        if (!returning && workspaceCollection) {
+        if (!returning && collectionKey !== undefined) {
           const changed = source
             ? source.channelId !== committedId
             : switchingChannel;
           if (changed) recordVisit?.();
-          settleCollection(workspaceCollection.key, changed);
+          settleCollection(collectionKey, changed);
         } else recordVisit?.();
       },
       leaveSource: returning ? undefined : leaveSource,

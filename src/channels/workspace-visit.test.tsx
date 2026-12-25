@@ -1128,9 +1128,15 @@ test("rejecting a choice behind Saved leaves the panel opener unchanged", async 
   expect(command().visit?.channelId).toBe(home);
 });
 
-test.each([false, true])(
-  "a rejected second choice behind Saved restores the last committed channel (first accepted: %s)",
-  async (accepted) => {
+test.each([
+  { accepted: false, closeEarly: false, unread: true },
+  { accepted: true, closeEarly: false, unread: true },
+  { accepted: false, closeEarly: true, unread: true },
+  { accepted: true, closeEarly: true, unread: true },
+  { accepted: true, closeEarly: true, unread: false },
+])(
+  "a rejected second choice behind Saved restores the last committed channel ($accepted, close while pending: $closeEarly, unread: $unread)",
+  async ({ accepted, closeEarly, unread }) => {
     resizeWorkspace(1180);
     const { account } = boot();
     const read = account.readTeamSidebar.getMockImplementation();
@@ -1139,7 +1145,7 @@ test.each([false, true])(
     account.readTeamSidebar.mockImplementation(async (...args) => {
       const sidebar = await read(...args);
       const third = sidebar?.data.channels.find((c) => c.id === other);
-      if (third)
+      if (unread && third)
         Object.assign(third, {
           lastViewedAt: 1,
           mentionCount: 1,
@@ -1160,27 +1166,30 @@ test.each([false, true])(
       })
       .mockResolvedValueOnce(null);
     await clickButton(/^(# )?Third channel/);
-    await screen.findByRole("textbox", { name: "Message #Third channel…" });
+    if (unread)
+      await screen.findByRole("textbox", { name: "Message #Third channel…" });
     await waitFor(() =>
       expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
         winter,
         other,
       ),
     );
+    if (closeEarly) await clickButton("Close collection");
     await clickButton(/^(# )?Home$/);
     await act(async () => pending.resolve());
     await screen.findByText("Couldn’t save the selected channel.");
     expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
       accepted ? other : design,
     );
-    expect(panel.isConnected).toBe(true);
+    expect(panel.isConnected).toBe(!closeEarly);
     expect(
       screen.getByRole("textbox", {
         name: accepted ? "Message #Third channel…" : "Message #Design…",
       }),
     ).toBeTruthy();
-    await clickButton("Close collection");
+    if (!closeEarly) await clickButton("Close collection");
     expect(command().visit?.channelId).toBe(accepted ? design : home);
+    expect(command().visit?.surface).toBeUndefined();
     if (accepted) {
       await clickButton("Back: # Design");
       await screen.findByRole("textbox", { name: "Message #Design…" });

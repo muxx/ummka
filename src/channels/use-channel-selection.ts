@@ -155,9 +155,11 @@ export function useChannelSelection(
     } = {},
   ) {
     const { channelId, editKey, retry } = readSource();
-    const sequence = keepCollection
-      ? (collectionChoice.current ?? { initial: selected })
-      : null;
+    // Closing a panel does not cancel its pending sidebar write.
+    const sequence =
+      keepCollection || (leaveSource && collectionChoice.current)
+        ? (collectionChoice.current ?? { initial: selected })
+        : null;
     const version = invalidateChoice();
     collectionChoice.current = sequence;
     const owner = active.current;
