@@ -62,6 +62,7 @@ export function restoreDisclosurePosition(place: DisclosurePosition) {
 
 export type TimelineLayoutScroll = {
   disclosure(place: DisclosurePosition): void;
+  disclosureResized?(): void;
 };
 
 export const TimelineLayoutScrollOwner = createContext<
@@ -75,22 +76,34 @@ export function useDisclosureTransition(
     viewport: RefObject<HTMLElement | null>;
     content: RefObject<HTMLElement | null>;
     clipped: string;
+    height?: number;
+    actionVisible: boolean;
   },
 ) {
-  const restore =
-    useContext(TimelineLayoutScrollOwner)?.disclosure ??
-    restoreDisclosurePosition;
+  const owner = useContext(TimelineLayoutScrollOwner);
+  const height = clipping?.height;
+  const actionVisible = clipping?.actionVisible;
+  const previous = useRef({ height, actionVisible });
   const next = useRef<HTMLElement | undefined>(undefined);
   const position = useRef<(DisclosurePosition & { expanded: boolean }) | null>(
     null,
   );
 
   useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { height, actionVisible };
     const place = position.current;
-    if (place?.expanded !== expanded) return;
-    position.current = null;
-    restore(place);
-  }, [expanded, restore]);
+    if (place?.expanded === expanded) {
+      position.current = null;
+      (owner?.disclosure ?? restoreDisclosurePosition)(place);
+    } else if (
+      before.height !== height ||
+      before.actionVisible !== actionVisible
+    ) {
+      // The row observer can run a frame after the disclosure commits.
+      owner?.disclosureResized?.();
+    }
+  }, [expanded, owner, height, actionVisible]);
 
   return {
     onClick(event: MouseEvent<HTMLButtonElement>) {

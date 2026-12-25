@@ -462,10 +462,18 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.props.historical &&
       !edgeLoading(this.props.edgeReads);
     const reading = this.position.forContentResize(pane, followEnd);
-    if (reading) this.restore(pane, reading);
+    if (!reading) return false;
+    this.restore(pane, reading);
+    return true;
   }
 
   private readonly layoutScroll: TimelineLayoutScroll = {
+    disclosureResized: () => {
+      const pane = this.pane.current;
+      // Rebase even a truncated correction before the next row notification
+      // so its fractional remainder is counted only once.
+      if (pane && this.restoreContentLayout(pane)) this.rememberReading(pane);
+    },
     disclosure: (place) => {
       const pane = this.pane.current;
       if (place.pane !== pane) return;

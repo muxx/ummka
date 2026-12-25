@@ -2187,6 +2187,7 @@ test("keeps the title of the second card in place while the first card reflows",
 
 test.each([
   "following",
+  "reading below a message",
   "reading below an integration card",
   "scrolled away",
   "expanded the last post",
@@ -2195,23 +2196,12 @@ test.each([
   (reader) => {
     vi.stubGlobal("innerHeight", 1100);
     vi.stubGlobal("innerWidth", 680);
-    const observers = new Map<Element, ResizeObserverCallback>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private readonly callback: ResizeObserverCallback) {}
-        observe(element: Element) {
-          observers.set(element, this.callback);
-        }
-        unobserve(element: Element) {
-          observers.delete(element);
-        }
-        disconnect() {}
-      },
-    );
+    const observers = observeTimelineSizes();
+    const zoom = reader === "reading below a message" ? 1.25 : 1;
     const size = new DOMRect(0, 0, 800, 200);
     const readingCard = reader === "reading below an integration card";
     let refold = false;
+    let foldedDelta = 10;
     let scroll = 800;
     if (readingCard) {
       const createRange = document.createRange.bind(document);
@@ -2241,13 +2231,14 @@ test.each([
             ? new DOMRect(0, -900, 680, 720)
             : new DOMRect(
                 0,
-                800 +
+                (800 +
                   (document.querySelector(
                     '[data-post-id="earlier"] [data-folded]',
                   )
-                    ? 10
+                    ? foldedDelta
                     : 0) -
-                  scroll,
+                  scroll) *
+                  zoom,
                 680,
                 900,
               );
@@ -2270,13 +2261,14 @@ test.each([
     let contentHeight = 1000;
     let scrollWrites = 0;
     Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
       clientHeight: { value: 200 },
       scrollHeight: { get: () => contentHeight },
       scrollTop: {
         get: () => scroll,
         set: (value: number) => {
           scrollWrites++;
-          scroll = Math.min(value, contentHeight - 200);
+          scroll = Math.min(Math.trunc(value), contentHeight - 200);
         },
       },
     });
@@ -2300,8 +2292,18 @@ test.each([
 
     // The resize has already fitted the pane. A body can change its folded state
     // in the following commit, before the row ResizeObserver notification.
-    if (reader === "scrolled away" || readingCard) scroll = 700;
-    if (readingCard) {
+    const setFolded = (folded: boolean) => {
+      const body = earlier.querySelector(
+        readingCard ? ".published-card-body" : ".post-body-disclosure-content",
+      );
+      if (!body) throw Error("The earlier message body is missing");
+      refold = folded;
+      act(() => resize(body));
+      expect(body.parentElement?.hasAttribute("data-folded")).toBe(folded);
+    };
+    const readingBelow = reader.startsWith("reading below");
+    if (reader === "scrolled away" || readingBelow) scroll = 700;
+    if (readingBelow) {
       expect(earlier.querySelector("[data-folded]")).toBeNull();
       fireEvent.scroll(pane);
     }
@@ -2314,28 +2316,47 @@ test.each([
       expect(action.getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(action);
     } else {
-      const body = earlier.querySelector(
-        readingCard ? ".published-card-body" : ".post-body-disclosure-content",
-      );
-      if (!body) throw Error("The earlier message body is missing");
-      refold = true;
-      act(() => resize(body));
-      expect(body.parentElement?.hasAttribute("data-folded")).toBe(true);
+      setFolded(true);
       if (reader === "following") fireEvent.scroll(pane);
     }
-    resize(last);
-    expect(pane.scrollTop).toBe(
+    const expected =
       reader === "following"
         ? 800
-        : readingCard
+        : readingBelow
           ? 710
           : reader === "scrolled away"
             ? 700
-            : 780,
-    );
+            : 780;
+    // The pane can paint before the row observer runs.
+    expect(pane.scrollTop).toBe(expected);
+    if (readingBelow) {
+      // A second commit can beat both the scroll and row resize events.
+      setFolded(false);
+      expect(pane.scrollTop).toBe(700);
+      setFolded(true);
+      expect(pane.scrollTop).toBe(expected);
+    }
+    resize(last);
+    expect(pane.scrollTop).toBe(expected);
     const afterLayout = scrollWrites;
     resize(last);
     expect(scrollWrites).toBe(afterLayout);
+
+    if (readingBelow) {
+      // Closing the thread widens the channel and removes the action.
+      setFolded(false);
+      expect(pane.scrollTop).toBe(700);
+      resize(last);
+      expect(pane.scrollTop).toBe(700);
+
+      // WebKit can truncate a subpixel correction to the same scrollTop.
+      // The row observer must not count that fraction a second time.
+      foldedDelta = 0.35;
+      setFolded(true);
+      expect(pane.scrollTop).toBe(700);
+      resize(last);
+      expect(pane.scrollTop).toBe(700);
+    }
   },
 );
 
