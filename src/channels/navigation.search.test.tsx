@@ -1157,13 +1157,16 @@ test("only the visible search tab announces a slow first page", async () => {
   act(() => vi.advanceTimersByTime(999));
   expect(results.queryByText(/^Searching /)).toBeNull();
   act(() => vi.advanceTimersByTime(1));
-  expect(
-    results.getByText(/^Searching /).closest(".list-loading"),
-  ).toBeTruthy();
+  const caption = results.getByText(/^Searching /);
+  expect(caption.closest(".list-loading")).toBeTruthy();
+  expect(caption.getAttribute("role")).toBe("status");
+  expect(caption.closest('[aria-busy="true"]')).toBeNull();
   fireEvent.click(results.getByRole("button", { name: "Messages" }));
   expect(results.queryByText(/^Searching /)).toBeNull();
   act(() => vi.advanceTimersByTime(1000));
-  expect(results.getByText(/^Searching /)).toBeTruthy();
+  expect(
+    results.getByText(/^Searching /).closest('[aria-busy="true"]'),
+  ).toBeNull();
   await act(async () =>
     files.resolve({ items: [], isEnd: true, firstInaccessibleFileTime: 0 }),
   );
@@ -1210,6 +1213,32 @@ test.each(["before", "after", "away"])(
     expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
   },
 );
+
+test("losing connectivity during retry keeps keyboard focus in search", async () => {
+  const { account } = fixture();
+  const posts = pendingResult<typeof firstSearchPage>();
+  account.readPostSearchPage
+    .mockRejectedValueOnce(new TypeError("Disconnected"))
+    .mockReturnValueOnce(posts.promise);
+  const results = await search();
+  const retry = await results.findByRole("button", { name: "Try again" });
+  const edit = results.getByRole("button", { name: /Edit search,/ });
+  const online = vi.spyOn(navigator, "onLine", "get");
+  try {
+    retry.focus();
+    fireEvent.click(retry);
+    online.mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event("offline")));
+    expect(document.activeElement).toBe(edit);
+    online.mockReturnValue(true);
+    act(() => window.dispatchEvent(new Event("online")));
+    await act(async () => posts.resolve(firstSearchPage));
+    expect(document.activeElement).toBe(edit);
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
+  } finally {
+    online.mockRestore();
+  }
+});
 
 test("file continuation uses the header and resets when the user leaves the tab", async () => {
   const { account } = fixture();
@@ -1306,6 +1335,7 @@ test("search continuation keeps rows, waits before announcing and retries the sa
     results.getByText("Updating the list…").closest("header"),
   ).toBeTruthy();
   expect(document.activeElement).toBe(more);
+  expect(first.closest("ul")?.getAttribute("aria-busy")).toBe("true");
   vi.useRealTimers();
   expect(results.getByRole("button", { name: "First result" })).toBe(first);
   await act(async () => rejectPage(new TypeError("Disconnected")));

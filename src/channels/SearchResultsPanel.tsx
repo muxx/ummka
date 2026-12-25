@@ -318,10 +318,13 @@ export function SearchResultsPanel({
     if (
       !waiting ||
       waiting.kind !== selected ||
-      loading ||
       document.activeElement !== document.body
     )
       return;
+    if (loading || !online) {
+      editButton.current?.focus({ preventScroll: true });
+      return;
+    }
     const matches = list.current?.querySelectorAll<HTMLButtonElement>(
       ".search-open-result > button, .search-file-open",
     );
@@ -411,7 +414,6 @@ export function SearchResultsPanel({
         ref={list}
         data-update-content
         className="channels-pane-body search-result-list"
-        aria-busy={loading}
         data-first-read={firstRead || undefined}
       >
         {filesAllowed ? (
@@ -542,7 +544,7 @@ export function SearchResultsPanel({
             }
           />
         )}
-        {!scopeUnavailable && (issue || retrying) && online && (
+        {!scopeUnavailable && ((issue && online) || retrying) && (
           <PanelState
             variant="error"
             title={
@@ -595,7 +597,7 @@ export function SearchResultsPanel({
           <ListLoading key={selected} message={text.loading(scopeName)} />
         )}
         {hasRows && (
-          <ul>
+          <ul aria-busy={loading}>
             {selected === "posts"
               ? state?.posts.items.map((row) => (
                   <SearchPostResult

@@ -375,6 +375,9 @@
 .search-result-edge[data-retrying] .panel-state__message {
   visibility: hidden;
 }
+.search-result-list .panel-state__action {
+  min-height: 44px;
+}
 .search-result-list .panel-state__action[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
