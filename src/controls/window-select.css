@@ -17,7 +17,7 @@
   justify-content: space-between;
   width: 100%;
   min-width: 0;
-  height: 32px;
+  min-height: 32px;
   gap: 6px;
   padding: 0 8px;
   border: 1px solid var(--field-border);
@@ -200,8 +200,16 @@
   touch-action: none;
 }
 
+.window-dialog[data-platform] .window-select > .window-select__trigger {
+  min-height: 44px;
+}
+
+@media (any-pointer: coarse), (max-width: 740px) {
+  .window-select > .window-select__trigger {
+    min-height: 44px;
+  }
+}
 @media (pointer: coarse), (max-width: 740px) {
-  .window-select > .window-select__trigger,
   .window-select__option {
     min-height: 44px;
   }
