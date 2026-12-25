@@ -1223,9 +1223,7 @@ test.each(["Save", "Clear status"])(
     expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert")).toBe(error);
     f.show({ online: false });
-    expect(
-      screen.getByText("Offline").closest(".own-status-fields"),
-    ).toBeTruthy();
+    expect(screen.getByText("Offline").closest("header")).toBeTruthy();
     expect(
       document.querySelector(".own-profile-footer .window-form-status")
         ?.textContent,
@@ -1276,6 +1274,9 @@ test("a touch starting on unavailable Clear cannot become a delete after a refus
   click("Save");
   const clear = button("Clear status");
   fireEvent.touchStart(clear, { touches: [{ identifier: 1 }] });
+  fireEvent.mouseDown(button("Save"));
+  fireEvent.mouseUp(button("Save"));
+  fireEvent.click(button("Save"), { detail: 1 });
   await act(async () => refuse());
   expect(fireEvent.touchEnd(clear)).toBe(false);
   fireEvent.mouseDown(clear);
@@ -1287,6 +1288,13 @@ test("a touch starting on unavailable Clear cannot become a delete after a refus
   fireEvent.mouseDown(clear);
   fireEvent.click(clear, { detail: 1 });
   expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+  fireEvent.mouseDown(button("Save"));
+  fireEvent.mouseUp(document.body);
+  await act(async () => refuse());
+  fireEvent.mouseDown(button("Save"));
+  fireEvent.mouseUp(button("Save"));
+  fireEvent.click(button("Save"), { detail: 1 });
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(3);
 });
 
 test("expiry while clearing preserves the busy button and its focus", async () => {
@@ -1603,8 +1611,13 @@ test("an empty profile keeps the action row reserved until history returns", asy
   await act(async () => {});
   expect(clear?.isConnected).toBe(true);
   expect(clear?.disabled).toBe(true);
+  f.connection.writeOwnCustomStatus = vi.fn(() => new Promise<never>(() => {}));
+  input("Status", "Typing");
+  click("Save");
   await act(async () => finish());
-  expect(clear?.isConnected).toBe(false);
+  expect(clear?.isConnected).toBe(true);
+  expect(clear?.style.visibility).toBe("hidden");
+  expect(button("Save").getAttribute("aria-busy")).toBe("true");
 });
 
 test("an offline history retry preserves the failure and waits for an explicit retry", async () => {

@@ -1,6 +1,6 @@
 import {
   type MouseEvent,
-  type TouchEvent,
+  type PointerEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -19,6 +19,7 @@ import {
 } from "../channels/display-preferences.ts";
 import { useDelayedVisibility } from "../channels/use-delayed-visibility.ts";
 import { useMinuteClock } from "../channels/use-minute-clock.ts";
+import { firesTouchEvents } from "../controls/button-activation.ts";
 import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { CustomUserStatus } from "../mattermost/custom-user-status.ts";
@@ -189,23 +190,23 @@ export function OwnCustomStatusEditor({
   });
   const clearAction = useRef<HTMLButtonElement>(null);
   // A refusal may enable the action between pressing and releasing it.
-  const blockedPress = useRef<Element | null>(null);
-  function guardPress(event: MouseEvent | TouchEvent) {
-    const button =
-      event.target instanceof Element ? event.target.closest("button") : null;
-    // A compatibility mousedown can follow a blocked tap after a refusal.
-    if (
-      event.type === "mousedown" &&
-      button &&
-      blockedPress.current === button
-    ) {
-      event.preventDefault();
-      return;
-    }
-    blockedPress.current =
-      button?.getAttribute("aria-disabled") === "true" ? button : null;
-    if (blockedPress.current && event.type !== "touchstart")
-      event.preventDefault();
+  const blockedMouse = useRef<Element | null>(null);
+  const blockedTouch = useRef<Element | null>(null);
+  function unavailable(target: EventTarget) {
+    return target instanceof Element
+      ? target.closest("button[aria-disabled=true]")
+      : null;
+  }
+  function guardPress(event: MouseEvent | PointerEvent) {
+    const touch =
+      "pointerType" in event
+        ? event.pointerType === "touch"
+        : firesTouchEvents(event.nativeEvent);
+    const blocked = touch ? blockedTouch : blockedMouse;
+    // Compatibility mouse events arrive after touchend, possibly after the refusal.
+    if (!touch || event.type === "pointerdown")
+      blocked.current = unavailable(event.target);
+    if (blocked.current) event.preventDefault();
   }
   const submittedFocus = useRef<{
     button: HTMLButtonElement;
@@ -477,6 +478,15 @@ export function OwnCustomStatusEditor({
     >
       <OwnProfileHeading
         title={c.title}
+        detail={
+          <small
+            className="own-status-connectivity"
+            role="status"
+            data-reserve={c.offlinePending}
+          >
+            {model.busy && !workspace.online ? c.offlinePending : ""}
+          </small>
+        }
         id={id}
         back={back}
         dismiss={close}
@@ -487,24 +497,27 @@ export function OwnCustomStatusEditor({
         className="modal-form"
         data-writing={model.busy || undefined}
         onPointerDown={guardPress}
-        onTouchStart={guardPress}
+        onTouchStart={(event) => {
+          if (event.touches.length === 1)
+            blockedTouch.current = unavailable(event.target);
+        }}
         onTouchCancel={() => {
-          blockedPress.current = null;
+          blockedTouch.current = null;
         }}
         onTouchEnd={(event) => {
-          if (blockedPress.current && event.cancelable) event.preventDefault();
+          if (blockedTouch.current && event.cancelable) event.preventDefault();
         }}
         onMouseDown={guardPress}
         onClickCapture={(event) => {
-          if (
-            event.detail &&
-            event.target instanceof Node &&
-            blockedPress.current?.contains(event.target)
-          ) {
+          if (!event.detail || !(event.target instanceof Node)) return;
+          const source = firesTouchEvents(event.nativeEvent);
+          const touch = source ?? blockedTouch.current?.contains(event.target);
+          const blocked = touch ? blockedTouch : blockedMouse;
+          if (blocked.current?.contains(event.target)) {
             event.preventDefault();
             event.stopPropagation();
           }
-          blockedPress.current = null;
+          blocked.current = null;
         }}
         onKeyDown={(event) => {
           if (
@@ -526,12 +539,7 @@ export function OwnCustomStatusEditor({
           data-reserve-choices={reserveChoices ? "" : undefined}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
-          <div className="own-status-field-heading">
-            <label htmlFor={id + "-status"}>{c.field}</label>
-            {model.busy && !workspace.online && (
-              <small role="status">{c.offlinePending}</small>
-            )}
-          </div>
+          <label htmlFor={id + "-status"}>{c.field}</label>
           <div className="own-status-input">
             <button
               type="button"

@@ -1,14 +1,19 @@
 .own-status-fields {
   align-content: start;
 }
-.own-status-field-heading {
+.own-status-editor .own-profile-heading {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
 }
-.own-status-field-heading small {
-  color: var(--muted);
-  font-size: 0.8rem;
+.own-status-connectivity {
+  margin-inline-start: 6px;
+  white-space: nowrap;
+}
+.own-status-connectivity::after {
+  content: attr(data-reserve);
+  display: block;
+  height: 0;
+  visibility: hidden;
 }
 .own-status-input {
   margin-top: -9px;
