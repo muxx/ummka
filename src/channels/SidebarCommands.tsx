@@ -70,6 +70,7 @@ export function changeConversationLimit(
       target: "preferences",
       keys: ["limit"],
       ...feedback,
+      verifyBeforeFeedback: Boolean(feedback),
       previewPreferences: (current) => ({ ...current, limit: value }),
       write: (signal) =>
         connection.updateSidebarDisplaySetting(

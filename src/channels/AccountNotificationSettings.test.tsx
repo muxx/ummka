@@ -1469,25 +1469,28 @@ test("a mounted polite status region announces a choice from dispatch to confirm
         }),
     ),
   };
-  render(
+  const panel = (language: "ru" | "en") => (
     <AccountNotificationSettings
       connection={connection}
       collapsedThreads
-      language="en"
+      language={language}
       online
       sessionIssue={vi.fn()}
-    />,
+    />
   );
+  const view = render(panel("en"));
   const sound = await screen.findByRole("button", { name: "Sound Bing" });
   const [status, result] = screen.getAllByRole("status");
   expect(status.textContent).toBe("");
   fireEvent.click(sound);
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(status.textContent).toContain("Saving “Sound”");
+  view.rerender(panel("ru"));
+  expect(status.textContent).toContain("Сохраняем «Звук»");
   await act(async () => saved());
   expect(screen.getAllByRole("status")[0]).toBe(status);
   expect(status.textContent).toBe("");
-  expect(result.textContent).toContain("Saved “Sound”");
+  expect(result.textContent).toContain("Сохранено: Звук.");
 });
 
 test.each(["trigger", "picker", "checkbox"])(

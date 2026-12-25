@@ -109,8 +109,8 @@ export function AccountPreferenceSettings({
   desktop: boolean;
   linkPreviewsEnabled: boolean;
   emojiPickerEnabled: boolean;
-  saved: (key: string, title: string) => void;
-  failed: (key: string, title: string) => void;
+  saved: (key: string) => void;
+  failed: (key: string) => void;
 }) {
   const ru = language === "ru";
   const accountLanguage = useContext(AccountDisplayLanguage);
@@ -147,14 +147,15 @@ export function AccountPreferenceSettings({
   );
   const disabled = (kind: AccountDisplaySetting["kind"]) =>
     !context.online || !!context.actions.blocked([kind]);
-  function save(setting: AccountDisplaySetting, title: string) {
+  function save(setting: AccountDisplaySetting) {
     if (!context.online || (setting.kind === "nameFormat" && lockNames)) return;
     const { connection, actions } = context;
     actions.run({
       target: "preferences",
       keys: [setting.kind],
-      onVerified: () => saved(setting.kind, title),
-      onWriteFailure: () => failed(setting.kind, title),
+      onVerified: () => saved(setting.kind),
+      verifyBeforeFeedback: true,
+      onWriteFailure: () => failed(setting.kind),
       previewPreferences: (current) =>
         previewAccountDisplaySetting(current, setting),
       write: (signal) =>
@@ -195,8 +196,7 @@ export function AccountPreferenceSettings({
             [helpId, reason && offlineId].filter(Boolean).join(" ") || undefined
           }
           onChange={(event) => {
-            if (!unavailable)
-              save({ kind, value: event.target.checked }, title);
+            if (!unavailable) save({ kind, value: event.target.checked });
           }}
         />
         <span>
@@ -221,7 +221,7 @@ export function AccountPreferenceSettings({
         options={options.map(([value, label]) => ({ value, label }))}
         onChange={(value) => {
           const setting = mutation(value);
-          if (setting) save(setting, title);
+          if (setting) save(setting);
         }}
         busy={savingPreference(context.actions, kind)}
         slow={context.actions.blocked([kind])?.slow}
@@ -416,8 +416,8 @@ function AccountTimezoneSelect({
   context: AccountPreferenceContext;
   language: EntryLanguage;
   offlineId?: string;
-  saved: (key: string, title: string) => void;
-  failed: (key: string, title: string) => void;
+  saved: (key: string) => void;
+  failed: (key: string) => void;
 }) {
   const key = "accountTimezone";
   const title = accountPreferenceNames[language][key];
@@ -533,8 +533,8 @@ function AccountTimezoneSelect({
               connection.updateAccountDisplayTimezone(selection, signal),
             verify: async (signal) =>
               (await refresh(signal)).selection === selection || writeMismatch,
-            onVerified: () => saved(key, title),
-            onWriteFailure: () => failed(key, title),
+            onVerified: () => saved(key),
+            onWriteFailure: () => failed(key),
           });
         }}
       />

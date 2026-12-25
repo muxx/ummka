@@ -23,7 +23,6 @@ export type NotificationValues = Awaited<
 type Change = {
   id: number;
   change: OwnNotificationChange;
-  title: string;
   slow?: boolean;
   status: "pending" | "refused" | "verified" | "saved";
 };
@@ -260,7 +259,7 @@ export function useAccountNotificationForm(
       issued.delete(connection);
   }, [connection, profile, changes]);
   const disabled = !online || !ready || !profile;
-  function save(change: OwnNotificationChange, title: string) {
+  function save(change: OwnNotificationChange) {
     const active = observer.current;
     if (
       disabled ||
@@ -273,7 +272,6 @@ export function useAccountNotificationForm(
     const entry: Change = {
       id: ++serial.current,
       change,
-      title,
       status: "pending",
     };
     const started = performance.now();

@@ -1445,6 +1445,7 @@ test.each([
   "queued read",
   "mismatch",
   "lost write",
+  "applied with lost response",
 ] as const)(
   "settings keep parallel writes actionable after a %s",
   async (failure) => {
@@ -1490,6 +1491,32 @@ test.each([
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
+    if (failure === "applied with lost response") {
+      const verify = deferred();
+      account.readWorkspaceSettings.mockImplementation(async () => {
+        await verify.promise;
+        return {
+          ...settings,
+          preferences: {
+            ...settings.preferences,
+            display: { ...settings.preferences.display, linkPreviews: !before },
+          },
+          server: { ...settings.server, linkPreviewsEnabled: true },
+        };
+      });
+      await act(async () => loseResponse(new TypeError("Connection lost")));
+      expect(previews.checked).toBe(!before);
+      expect(previews.hasAttribute("aria-busy")).toBe(true);
+      await act(async () => verify.resolve());
+      await waitFor(() =>
+        expect(previews.hasAttribute("aria-busy")).toBe(false),
+      );
+      await dialog.findByText("Saved “Link previews”.");
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(previews.checked).toBe(!before);
+      expect(write).toHaveBeenCalledOnce();
+      return;
+    }
     if (failure === "mismatch" || failure === "lost write") {
       await act(async () => {
         if (failure === "mismatch") pending.get("linkPreviews")?.(true);
