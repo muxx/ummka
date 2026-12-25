@@ -30,6 +30,46 @@ function checkPixels(label: string, actual: number, expected: number) {
     throw Error(`${label}: expected ${expected} CSS px, got ${actual}`);
 }
 
+// Exercise the real header layout without holding a network request for five seconds.
+function checkCollectionProgress(row: HTMLElement) {
+  const header = row.closest("aside")?.querySelector("header");
+  const progress = header?.querySelector<HTMLElement>(".collection-refresh");
+  const frame = header?.closest(".channels-frame");
+  if (!header || !progress || !frame)
+    throw Error("Missing collection progress slot");
+  const compact = frame.clientWidth <= 740;
+  const visible = progress.hasAttribute("data-visible");
+  const narrow = progress.hasAttribute("data-narrow");
+  try {
+    progress.setAttribute("data-visible", "");
+    for (const dotOnly of [true, false]) {
+      progress.toggleAttribute("data-narrow", dotOnly);
+      const box = progress.getBoundingClientRect();
+      const bounds = header.getBoundingClientRect();
+      checkPixels(
+        "Collection progress center",
+        (box.top + box.bottom) / 2,
+        (bounds.top + bounds.bottom) / 2,
+      );
+      if (dotOnly) checkPixels("Collection progress dot", box.width, 6);
+      if (compact) {
+        checkPixels("Collection progress inset", bounds.right - box.right, 16);
+      } else {
+        const actions = header.querySelector(".pane-header-actions");
+        if (!actions) throw Error("Missing collection header actions");
+        checkPixels(
+          "Gap before collection actions",
+          actions.getBoundingClientRect().left - box.right,
+          8,
+        );
+      }
+    }
+  } finally {
+    progress.toggleAttribute("data-visible", visible);
+    progress.toggleAttribute("data-narrow", narrow);
+  }
+}
+
 function checkOverviewRowGap(overview: HTMLElement) {
   const section = overview.querySelector(
     ".channel-information-body > section:last-of-type",
@@ -263,6 +303,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       !row.getClientRects().length
     )
       throw Error("Wrong collection layout for the native window");
+    checkCollectionProgress(row);
     const item = row.closest("li");
     if (!item) throw Error("Saved message is outside the list");
     const removal = within(item).getByRole("button", {
@@ -763,6 +804,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     });
     if (document.activeElement !== pinsHeading(infoPins))
       throw Error("The first Pins response moved focus from its heading");
+    checkCollectionProgress(infoPin);
     click(infoPin);
     await ui.findByRole("button", { name: "Back to pinned messages" });
     await back("info-row");
@@ -891,6 +933,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
         name: /for @reader/,
       },
     );
+    checkCollectionProgress(mentioned);
     if (isAndroid && matchMedia("(width <= 740px)").matches) {
       const label = excerptLabel(mentioned);
       const avatar = label.querySelector(".mention-avatar");

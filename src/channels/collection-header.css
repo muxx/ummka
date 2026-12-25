@@ -1,11 +1,8 @@
-.channels-pane-head.collection-header {
-  min-height: var(--reading-heading-height);
-  padding: 10px var(--pane-action-inset);
-  gap: var(--pane-action-gap);
+.collection-header__back {
+  display: flex;
 }
 .collection-heading {
   flex: 1;
-  margin-inline-end: 6px;
   min-width: 0;
 }
 .collection-heading > div {
@@ -36,13 +33,7 @@
   line-height: 1.5;
 }
 @container (width <= 740px) {
-  .channels-pane-head.collection-header {
-    min-height: 53px;
-    padding-block: 4px;
-  }
   .collection-heading {
-    padding-inline-start: 3px;
-    margin-inline-end: 0;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -50,8 +41,5 @@
   }
   .collection-heading p {
     font-size: 0.7rem;
-  }
-  .collection-header .pane-size-toggle {
-    display: none;
   }
 }

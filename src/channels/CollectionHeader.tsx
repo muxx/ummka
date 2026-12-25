@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import "./context-panel.css";
 import "./collection-header.css";
 
 export function CollectionHeader({
@@ -12,7 +13,7 @@ export function CollectionHeader({
   closeLabel,
   close,
 }: {
-  progress?: ReactNode;
+  progress: ReactNode;
   icon: ReactNode;
   children: ReactNode;
   caption: ReactNode;
@@ -20,21 +21,27 @@ export function CollectionHeader({
   closeLabel: string;
   close: () => void;
 }) {
-  const closeButton = (
-    <button
-      key="close"
-      type="button"
-      className="channels-icon-action pane-header-action collection-close"
-      aria-label={closeLabel}
-      data-tooltip={closeLabel}
-      onClick={close}
+  const actions = (
+    <div
+      key="actions"
+      className={compact ? "collection-header__back" : "pane-header-actions"}
     >
-      <PaneActionIcon name={compact ? "back" : "close"} />
-    </button>
+      {!compact && <PaneSizeToggle />}
+      <button
+        key="close"
+        type="button"
+        className="channels-icon-action pane-header-action collection-close"
+        aria-label={closeLabel}
+        data-tooltip={closeLabel}
+        onClick={close}
+      >
+        <PaneActionIcon name={compact ? "back" : "close"} />
+      </button>
+    </div>
   );
   return (
     <header className="channels-pane-head collection-header">
-      {compact && closeButton}
+      {compact && actions}
       <div className="collection-heading">
         <div>
           {icon}
@@ -43,8 +50,7 @@ export function CollectionHeader({
         <p>{caption}</p>
       </div>
       {progress}
-      <PaneSizeToggle />
-      {!compact && closeButton}
+      {!compact && actions}
     </header>
   );
 }

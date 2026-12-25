@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   type CollectionKind,
   CollectionRefresh,
@@ -200,3 +201,25 @@ test.each([true, false])(
     } else expect(animate).not.toHaveBeenCalled();
   },
 );
+
+test("resizing an open collection keeps focus on its close or back button", () => {
+  const header = (compact: boolean) => (
+    <CollectionHeader
+      icon={null}
+      caption="Team"
+      closeLabel="Close collection"
+      close={vi.fn()}
+      compact={compact}
+      progress={<CollectionRefresh language="en" status="ready" />}
+    >
+      <h2>Mentions</h2>
+    </CollectionHeader>
+  );
+  const view = render(header(false));
+  const close = screen.getByRole("button", { name: "Close collection" });
+  close.focus();
+  view.rerender(header(true));
+  expect(document.activeElement).toBe(close);
+  view.rerender(header(false));
+  expect(document.activeElement).toBe(close);
+});
