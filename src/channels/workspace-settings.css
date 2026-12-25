@@ -548,16 +548,17 @@
 }
 
 .workspace-settings__panel
-  .window-select__trigger[aria-disabled="true"]:not([aria-busy]),
-.workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
-.workspace-settings__panel .settings-check[data-slow="true"] > * {
+  .window-select__trigger[aria-disabled="true"]:not([aria-busy]) {
   opacity: 0.6;
 }
-/* Keep focus outlines at full contrast while the value is dimmed. */
-@supports (border-color: color-mix(in srgb, black 60%, white)) {
-  .workspace-settings__panel [data-slow="true"] > .window-select__trigger {
-    border-color: color-mix(in srgb, var(--field-border) 60%, var(--canvas));
-  }
+/* Dim only the contents. Preserve the border, focus ring and text contrast. */
+.workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
+.workspace-settings__panel .settings-check[data-slow="true"] > * {
+  color: var(--pending-ink);
+  opacity: 0.6;
+}
+.workspace-settings__panel .settings-check[data-slow="true"] small {
+  color: inherit;
 }
 :root[data-keyboard-navigation] .settings-check[data-focused] {
   outline: 2px solid var(--keyboard-focus);

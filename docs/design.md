@@ -57,7 +57,7 @@ Align action groups at the start and place targets next to each other without ga
 
 Settings sections share the same single-value picker, checkbox rows and secondary action buttons. Keep their labels, focus, disabled states and touch targets consistent. Use a distinct control when its purpose changes, such as a color well, a theme mode selector or an action that discards edits.
 
-For account autosaves in Settings, keep the control at its normal opacity for one second, then dim it to 60% until the result arrives. Keep the focus ring and existing interaction rules. A brief dialog error uses the dialog placement of `FeedbackNotice` so workspace placement does not hide it.
+For account autosaves in Settings, keep the control at its normal opacity for one second, then dim it to 60% until the result arrives. Keep the standard field border, focus ring and existing interaction rules. Use the pending foreground so the dimmed value retains 4.5:1 contrast in both themes. A brief dialog error uses the dialog placement of `FeedbackNotice` so workspace placement does not hide it.
 
 Announce success to assistive technology only. After a confirmed failure, restore the confirmed value and show one brief error in the active dialog using `FeedbackNotice`. Repeated errors restart its display interval. Verify uncertain writes before reporting failure. Keep read recovery separate from saving.
 
