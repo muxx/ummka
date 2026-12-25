@@ -618,10 +618,9 @@ export function TeamInvitePeopleDialog({
         (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
         (pickedEmails.size > 0 && !canSend));
   const checkBlocked = busy || invitingGuests || !pending.size;
-  // Pending also contains recipients of the current request before it settles.
+  // Only this submission is still counted as selected. A reopened picker may own an older write.
   const unconfirmed =
-    pending.size -
-    (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+    pending.size - (working === "add" && !invitingGuests ? selected.size : 0);
   const showCheck = !invitingGuests && !choosingChannels && unconfirmed > 0;
   useLayoutEffect(() => {
     if (showCheck || !restoreCheckFocus.current) return;

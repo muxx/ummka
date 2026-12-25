@@ -1384,6 +1384,33 @@ test.each(["batch", "address"] as const)(
   },
 );
 
+test("email-only submission after reopening keeps the earlier membership and check action", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockImplementation(() => new Promise<never>(() => {}));
+  account.inviteTeamEmails.mockImplementation(
+    () => new Promise<never>(() => {}),
+  );
+  const first = open();
+  fireEvent.change(first.getByRole("searchbox"), { target: { value: "anna" } });
+  fireEvent.click(await first.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(first.getByRole("button", { name: "Add" }));
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  const reopened = open(teamId, false, true);
+  const search = reopened.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const check = reopened.getByRole("button", { name: "Check" });
+  const summary = reopened.getByText("Unconfirmed: 1");
+  fireEvent.click(reopened.getByRole("button", { name: "Invite" }));
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(reopened.getByText("Unconfirmed: 1")).toBe(summary);
+  expect(reopened.getByRole("button", { name: "Check" })).toBe(check);
+});
+
 test("another mail send preserves the preceding receipt and unresolved membership", async () => {
   const { open, account } = show();
   const address = "lin@example.test";
