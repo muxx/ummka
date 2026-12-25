@@ -220,6 +220,7 @@ export function OwnProfileEditor({
         (field) => current.values[field] === started.before[field],
       );
       publish(current);
+      setError("");
       attempt.current = null;
       setPhase("edit");
       if (unchanged) {
@@ -278,6 +279,7 @@ export function OwnProfileEditor({
         failedRead(error, signal);
       }
       if (signal.aborted) return;
+      setError("");
       setConflicts({ [field]: { reason, current: value } });
       setFocusField(field);
     } else {
@@ -301,7 +303,6 @@ export function OwnProfileEditor({
     if (!started) return;
     const receipt = beginSave();
     writing.current = true;
-    setError("");
     setStatus("");
     setConflicts({});
     setPhase(checking ? "checking" : "saving");
@@ -465,7 +466,10 @@ export function OwnProfileEditor({
             {fieldContent("position")}
           </div>
           <footer className="own-profile-footer">
-            <p className="window-form-status" role="status">
+            <p
+              className={busy ? "form-progress" : "window-form-status"}
+              role="status"
+            >
               {notice}
             </p>
             {error && (
@@ -490,6 +494,7 @@ export function OwnProfileEditor({
                 className="form-action"
                 data-tone="primary"
                 ref={saveButton}
+                aria-busy={busy || undefined}
                 aria-disabled={disabled || undefined}
               >
                 {phase === "unknown" || phase === "checking"

@@ -231,6 +231,10 @@ test.each(["warm", "partial", "cold"])(
     input("First name", "Vera");
     input("Position", "");
     click("Save");
+    expect(button("Save").getAttribute("aria-busy")).toBe("true");
+    expect(
+      screen.getByText("Saving…").classList.contains("form-progress"),
+    ).toBe(true);
     click("Save");
     expect(f.write.mock.calls.map(([fields]) => fields)).toEqual([
       { firstName: "Vera", position: "" },
@@ -331,6 +335,8 @@ test.each(["applied", "previous", "different"] as const)(
       },
     });
     click("Check");
+    const unknown = "We couldn’t confirm whether the profile was saved";
+    expect(screen.getByText(unknown)).toBeTruthy();
     if (outcome === "applied") {
       await waitFor(() =>
         expect(f.announce).toHaveBeenCalledWith("Profile saved", "success"),
@@ -338,6 +344,7 @@ test.each(["applied", "previous", "different"] as const)(
       expect(screen.queryByRole("dialog")).toBeNull();
     } else {
       await screen.findByRole("button", { name: "Save" });
+      expect(screen.queryByText(unknown)).toBeNull();
       expect(textBox("First name").value).toBe("Vera");
       expect(textBox("Last name").value).toBe("Lesnaya");
       if (outcome === "previous")

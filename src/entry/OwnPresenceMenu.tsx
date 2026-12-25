@@ -315,7 +315,9 @@ export function OwnPresenceMenu({
     ) : !available ? (
       <p role="status">{text.unavailable}</p>
     ) : busy ? (
-      <p role="status">{text.pending}</p>
+      <p role="status" className="form-progress">
+        {text.pending}
+      </p>
     ) : failed ? (
       <p role="alert">{text.failed}</p>
     ) : null;
@@ -383,6 +385,7 @@ export function OwnPresenceMenu({
                       : undefined
                 }
                 option={status}
+                busy={busy && lastChoice.current === status}
                 current={current === status}
                 unavailable={durationDisabled}
                 onClick={() => {
@@ -400,6 +403,7 @@ export function OwnPresenceMenu({
               <SidebarMenuItem
                 key={duration}
                 option={String(duration)}
+                busy={busy && minutes === duration}
                 icon="recent"
                 label={text.times[index]}
                 description={
@@ -492,7 +496,7 @@ export function OwnPresenceMenu({
         <footer>
           {message && (
             <p
-              className="presence-confirm-message"
+              className={busy ? "form-progress" : "presence-confirm-message"}
               role={
                 live && !busy && (state === "denied" || checking)
                   ? "alert"
@@ -515,6 +519,7 @@ export function OwnPresenceMenu({
             <button
               className="entry-primary"
               ref={apply}
+              aria-busy={busy || undefined}
               type="submit"
               aria-disabled={
                 busy || !live || (!available && !checking) || undefined

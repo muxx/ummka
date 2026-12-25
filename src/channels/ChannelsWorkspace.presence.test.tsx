@@ -153,6 +153,13 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   expect(fixture.writes[0].body).toEqual({ user_id: userId, status: "away" });
   expect(owner.dataset.tooltip).toContain("Online");
   expect(choices.getByRole("status").textContent).toContain("Updating");
+  expect(choices.getByRole("status").classList.contains("form-progress")).toBe(
+    true,
+  );
+  expect(away.getAttribute("aria-busy")).toBe("true");
+  expect(
+    choices.getByRole("button", { name: "Online" }).hasAttribute("aria-busy"),
+  ).toBe(false);
   fireEvent.click(away);
   expect(fixture.writes).toHaveLength(1);
   await act(async () => fixture.writes[0].reply(403));
