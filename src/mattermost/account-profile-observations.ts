@@ -278,7 +278,13 @@ export function createWarmAuthorProfiles() {
   }
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
-  type StaleClaims = Map<string, { order: number; retained?: string }>;
+  type StaleClaims = Map<
+    string,
+    {
+      order: number;
+      retained?: { name: string; through?: number };
+    }
+  >;
   function staleClaim(
     claims: StaleClaims | null,
     id: string,
@@ -287,7 +293,9 @@ export function createWarmAuthorProfiles() {
   ) {
     if (!claims) return true;
     const change = claims.get(id);
-    return change && change.order >= order && change.retained !== name;
+    const through =
+      change?.retained?.name === name ? change.retained.through : change?.order;
+    return through !== undefined && through >= order;
   }
   const reads = new Set<{
     saved: Map<string, boolean>;
@@ -931,11 +939,15 @@ export function createWarmAuthorProfiles() {
         if (!userId) read.staleClaims = null;
         else if (read.staleClaims) {
           const prior = read.staleClaims.get(userId);
-          // Never undo a rename or a revocation crossed by this same read.
+          // Keep the old cutoff for the matching spelling. A lookup started
+          // after a previous rename may have already confirmed this owner.
+          const through =
+            prior?.retained && prior.retained.name === retained
+              ? prior.retained.through
+              : prior?.order;
           read.staleClaims.set(userId, {
             order: observationOrder,
-            retained:
-              prior && prior.retained !== retained ? undefined : retained,
+            retained: retained ? { name: retained, through } : undefined,
           });
         }
       }
