@@ -1448,31 +1448,42 @@ test.each([
   }
 });
 
-test("an uncached active profile keeps the initial layout until history settles", async () => {
-  const f = fixture({ customStatuses: true });
-  let finish!: () => void;
-  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
-    duration: "",
-    status: { emoji: "eyes", text: "On duty", expiresAt: null },
-  });
-  f.connection.readRecentCustomStatuses = vi.fn().mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve([]);
-      }),
-  );
-  click("Account");
-  click("Set a custom status");
-  const field = textBox("Status");
-  const fields = field.closest(".own-status-fields");
-  expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
-  await act(async () => {});
-  expect(field.value).toBe("On duty");
-  expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
-  expect((button("Clear status") as HTMLButtonElement).disabled).toBe(false);
-  await act(async () => finish());
-  expect(fields?.hasAttribute("data-reserve-choices")).toBe(false);
-});
+test.each([false, true])(
+  "keep the opening layout when history settles (clearing: %s)",
+  async (clearing) => {
+    const f = fixture({ customStatuses: true });
+    let finish!: () => void;
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "",
+      status: { emoji: "eyes", text: "On duty", expiresAt: null },
+    });
+    f.connection.readRecentCustomStatuses = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([]);
+        }),
+    );
+    f.connection.writeOwnCustomStatus = vi.fn(
+      () => new Promise<void>(() => {}),
+    );
+    click("Account");
+    click("Set a custom status");
+    const field = textBox("Status");
+    const fields = field.closest(".own-status-fields");
+    expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+    await act(async () => {});
+    expect(field.value).toBe("On duty");
+    expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+    expect((button("Clear status") as HTMLButtonElement).disabled).toBe(false);
+    if (clearing) {
+      click("Clear status");
+      expect(button("Clear status").getAttribute("aria-busy")).toBe("true");
+      expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
+    }
+    await act(async () => finish());
+    expect(fields?.hasAttribute("data-reserve-choices")).toBe(clearing);
+  },
+);
 
 test("reconnecting after a failed profile read disables Retry and announces the active read", async () => {
   const f = fixture({ customStatuses: true });

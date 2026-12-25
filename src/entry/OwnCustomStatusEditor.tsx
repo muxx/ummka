@@ -180,7 +180,10 @@ export function OwnCustomStatusEditor({
       setPicker(undefined);
   }
   const primary = useRef<HTMLButtonElement>(null);
-  const [hadClear, setHadClear] = useState(false);
+  const [submitLayout, setSubmitLayout] = useState({
+    clear: false,
+    choices: false,
+  });
   const clearAction = useRef<HTMLButtonElement>(null);
   // A refusal may enable the action between pressing and releasing it.
   const blockedPress = useRef<Element | null>(null);
@@ -197,7 +200,10 @@ export function OwnCustomStatusEditor({
   } | null>(null);
   const suggestionFocus = useRef<"save" | "text" | null>(null);
   function rememberAction(button: HTMLButtonElement | null, clear: boolean) {
-    setHadClear(Boolean(clearAction.current));
+    setSubmitLayout({
+      clear: Boolean(clearAction.current),
+      choices: reserveChoices,
+    });
     submittedFocus.current =
       button && document.activeElement === button ? { button, clear } : null;
   }
@@ -260,7 +266,11 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
-  const reserveChoices = model.waiting && !edits ? openedEmpty : !has;
+  const reserveChoices = model.busy
+    ? submitLayout.choices
+    : model.waiting && !edits
+      ? openedEmpty
+      : !has;
   const showWaiting = useDelayedVisibility(
     model.reading && !has && model.issue !== "disabled",
   );
@@ -732,7 +742,7 @@ export function OwnCustomStatusEditor({
           )}
           <div className="own-profile-actions">
             {(model.busy
-              ? hadClear
+              ? submitLayout.clear
               : (original || reserveClear) && !checking) && (
               <button
                 type="button"
