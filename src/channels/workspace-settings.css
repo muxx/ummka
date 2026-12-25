@@ -549,11 +549,18 @@
 .account-notifications [data-slow="true"] {
   box-shadow: -5px 0 0 -1px var(--accent);
 }
-.workspace-settings__panel
-  :is(.window-select__trigger, .settings-check input)[aria-busy="true"]:not(
-    .account-notifications *
-  ) {
+.workspace-settings__panel .window-select__trigger[aria-busy="true"],
+.workspace-settings__panel .settings-check input[aria-busy="true"] {
   animation: setting-pending 0s 1s forwards;
+}
+.workspace-settings__panel
+  .account-notifications
+  .window-select__trigger[aria-busy="true"],
+.workspace-settings__panel
+  .account-notifications
+  .settings-check
+  input[aria-busy="true"] {
+  animation: none;
 }
 @keyframes setting-pending {
   to {
