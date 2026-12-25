@@ -551,15 +551,32 @@ test.each(["applied", "previous", "unknown"])(
       );
       expect(owner.dataset.tooltip).toContain("Out of office");
     } else {
-      await waitFor(() =>
-        expect(confirm.getByRole("alert").textContent).toContain("unclear"),
-      );
+      await waitFor(() => expect(confirm.getByRole("alert")).not.toBe(warning));
+      expect(confirm.getByRole("alert").textContent).toContain("unclear");
       expect(document.activeElement).toBe(
         confirm.getByRole("button", { name: "Check" }),
       );
     }
   },
 );
+
+test("a second Out of Office refusal announces the result without hiding the first during retry", async () => {
+  const fixture = presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  fireEvent.click(choices.getByRole("button", { name: "Away" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change to “Away”" }));
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  await act(async () => fixture.writes[0].reply(403));
+  const first = screen.getByRole("alert");
+  const retry = screen.getByRole("button", { name: "Retry: change to “Away”" });
+  fireEvent.click(retry);
+  await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  expect(screen.getByRole("alert")).toBe(first);
+  await act(async () => fixture.writes[1].reply(403));
+  expect(screen.getByRole("alert")).not.toBe(first);
+  expect(screen.getByRole("alert").textContent).toBe(first.textContent);
+  expect(document.activeElement).toBe(retry);
+});
 
 test("a confirmed refusal lets the owner explicitly retry, while a new observed status does not claim a source", async () => {
   const fixture = presenceFixture("ooo");

@@ -420,8 +420,9 @@ export function OwnProfileEditor({
       : phase === "checking"
         ? copy.checking
         : "";
-  const notice =
-    !online && phase !== "saving"
+  const notice = busy
+    ? status
+    : !online
       ? copy.offline
       : readStatus === "loading"
         ? copy.loading

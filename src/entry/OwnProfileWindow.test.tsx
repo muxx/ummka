@@ -374,6 +374,33 @@ test.each(["applied", "previous", "different"] as const)(
   },
 );
 
+test("going offline during a profile save keeps the footer stable until the answer", async () => {
+  const f = fixture();
+  let reject!: () => void;
+  f.write.mockImplementationOnce(
+    () =>
+      new Promise<never>((_, fail) => {
+        reject = () => fail(new TypeError("disconnected"));
+      }),
+  );
+  await open();
+  input("Nickname", "new name");
+  click("Save");
+  const notice = screen
+    .getByText("Saving…")
+    .parentElement?.querySelector(".window-form-status");
+  expect(notice?.textContent).toBe("");
+  for (const status of ["refreshing", "offline"] as const) {
+    f.show({
+      online: false,
+      policy: { ...f.workspace.policy, server: { status, value: null } },
+    });
+    expect(notice?.textContent).toBe("");
+  }
+  await act(async () => reject());
+  expect(notice?.textContent).toContain("You’re offline");
+});
+
 test("a repeated failed profile check announces a fresh result after the pending interval", async () => {
   const f = fixture();
   f.write.mockRejectedValue(new TypeError("lost reply"));

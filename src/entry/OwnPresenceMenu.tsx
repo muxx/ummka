@@ -285,7 +285,7 @@ export function OwnPresenceMenu({
         const issue = directoryProblem(error);
         if (issue !== "session" && issue !== "unauthorized") {
           if (plan) confirmationState(refused ? "denied" : "unknown");
-          else setFailures((count) => count + 1);
+          setFailures((count) => count + 1);
         }
       }
     } finally {
@@ -301,7 +301,11 @@ export function OwnPresenceMenu({
       if (confirmsChoice(checked, choice)) complete(checked, true);
       else if (checked.status === "ooo") confirmationState("previous");
     } catch (error) {
-      if (!controller.signal.aborted) directoryProblem(error);
+      if (!controller.signal.aborted) {
+        const issue = directoryProblem(error);
+        if (issue !== "session" && issue !== "unauthorized")
+          setFailures((count) => count + 1);
+      }
     } finally {
       end(controller);
     }
@@ -499,6 +503,7 @@ export function OwnPresenceMenu({
           </span>
           {message && (
             <p
+              key={failures}
               className="presence-confirm-message"
               role={
                 live && (state === "denied" || checking) ? "alert" : "status"
