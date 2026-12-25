@@ -557,7 +557,7 @@ test.each(["applied", "previous", "unknown", "different"])(
       expect(confirm.queryByText("Status did not change.")).toBeNull();
       expect(confirm.queryByRole("alert")).toBeNull();
     } else if (outcome === "previous") {
-      await confirm.findByText("Status did not change.");
+      await confirm.findByText("Your status is still “Out of office”.");
       expect(document.activeElement).toBe(
         confirm.getByRole("button", { name: "Change to “Online”" }),
       );
@@ -635,6 +635,7 @@ test.each([403, 503])(
 test.each([
   "an unchanged refresh",
   "a later Out of Office read",
+  "a verified unchanged Away status",
   "a failed check",
   "an overlapping Out of Office read",
   "a verified return to Out of Office",
@@ -667,6 +668,13 @@ test.each([
   await act(async () => fixture.writes[1].reply(503));
   const check = screen.getByRole("button", { name: "Check" });
   check.focus();
+  if (event === "a verified unchanged Away status") {
+    fixture.replyToRead("away");
+    await act(async () => fireEvent.click(check));
+    expect(screen.getByText("Your status is still “Away”.")).toBeTruthy();
+    expect(fixture.writes).toHaveLength(2);
+    return;
+  }
   if (event === "a poll after Check") {
     fixture.replyToRead("ooo");
     await act(async () => fireEvent.click(check));
@@ -743,8 +751,8 @@ test("a confirmed refusal lets the owner explicitly retry, while a new observed 
   expect(fixture.writes).toHaveLength(1);
 });
 
-test.each([true, false])(
-  "the readback distinguishes DND requests with a matching minute (%s)",
+test.each(["matching", "different", "indefinite"])(
+  "the readback reports the confirmed DND deadline (%s)",
   async (matches) => {
     const fixture = presenceFixture("ooo");
     const { choices } = await openPresence("Out of office");
@@ -757,15 +765,29 @@ test.each([true, false])(
     const requested = fixture.writes[0].body.dnd_end_time;
     const rounded = Math.floor(Number(requested) / 60) * 60;
     await act(async () => fixture.writes[0].reply(503));
-    fixture.replyToRead("dnd", rounded + (matches ? 0 : 60));
+    const confirmed =
+      matches === "indefinite"
+        ? 0
+        : rounded + (matches === "matching" ? 0 : 60);
+    fixture.replyToRead("dnd", confirmed);
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     await waitFor(() => expect(fixture.reads).toHaveLength(2));
-    if (matches)
+    if (matches === "matching")
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    else
+    else {
+      const dialog = await screen.findByRole("dialog", {
+        name: "Status already changed",
+      });
+      const expected = confirmed
+        ? ":" + String(new Date(confirmed * 1000).getMinutes()).padStart(2, "0")
+        : "Until you turn it off";
       expect(
-        await screen.findByRole("dialog", { name: "Status already changed" }),
-      ).toBeTruthy();
+        dialog.querySelector(".presence-confirm-note")?.textContent,
+      ).toContain(expected);
+      expect(within(dialog).getByRole("status").textContent).toContain(
+        expected,
+      );
+    }
     expect(fixture.writes).toHaveLength(1);
   },
 );

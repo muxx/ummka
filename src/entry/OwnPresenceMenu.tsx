@@ -152,9 +152,7 @@ export function OwnPresenceMenu({
   const live = connected && document.visibilityState === "visible";
   const busy = inFlight !== undefined;
   const step = plan ? "confirm" : page;
-  const now = useMinuteClock(
-    step === "duration" || (step === "list" && current === "dnd"),
-  );
+  const now = useMinuteClock(step === "duration" || current === "dnd");
   const locked = step === "confirm" && busy;
   // A failed poll clears the badge but leaves the last confirmed row cached.
   const latest = current || plan ? observer.get(ownerId) : undefined;
@@ -297,9 +295,31 @@ export function OwnPresenceMenu({
       setInFlight(undefined);
     }
   }
+  function until(seconds: number) {
+    const date = new Date(seconds * 1000);
+    if (Number.isNaN(date.getTime())) return text.dnd;
+    const time = text.until(clock.format(date));
+    if (date.toDateString() === new Date(now).toDateString()) return time;
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return (
+      time +
+      (date.toDateString() === tomorrow.toDateString()
+        ? text.tomorrow
+        : ", " + date.toLocaleDateString(language))
+    );
+  }
+  function confirmedStatus(row?: PresenceRow) {
+    const name = labels[currentBadge(row) ?? "ooo"];
+    if (row?.status !== "dnd") return name;
+    return (
+      name + " · " + (row.dndEndTime ? until(row.dndEndTime) : text.indefinite)
+    );
+  }
   function complete(row: PresenceRow, outOfOffice: boolean) {
     const badge = currentBadge(row);
-    if (outOfOffice && badge) announce(confirmation.success(labels[badge]));
+    if (outOfOffice && badge)
+      announce(confirmation.success(confirmedStatus(row)));
     close();
   }
   async function send(choice: OwnPresenceChoice) {
@@ -365,20 +385,6 @@ export function OwnPresenceMenu({
         : "";
   if (!plan) {
     const list = page === "list";
-    function until(seconds: number) {
-      const date = new Date(seconds * 1000);
-      if (Number.isNaN(date.getTime())) return text.dnd;
-      const time = text.until(clock.format(date));
-      if (date.toDateString() === new Date(now).toDateString()) return time;
-      const tomorrow = new Date(now);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      return (
-        time +
-        (date.toDateString() === tomorrow.toDateString()
-          ? text.tomorrow
-          : ", " + date.toLocaleDateString(language))
-      );
-    }
     const dndDetail =
       latest?.status !== "dnd"
         ? text.dnd
@@ -511,23 +517,24 @@ export function OwnPresenceMenu({
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
     const observed = currentBadge(other);
-    const checkedBadge = state === "checked" ? currentBadge(before) : undefined;
     const checking = state === "unknown";
     const progress =
       inFlight?.operation === "write"
         ? text.pending
         : inFlight?.operation === "read"
           ? confirmation.checking
-          : checkedBadge
-            ? text.title + " " + confirmation.quote(labels[checkedBadge])
+          : state === "checked"
+            ? text.title + " " + confirmation.quote(confirmedStatus(before))
             : "";
     const message = !live
       ? confirmation.offline
       : state === "checked" || state === "confirm"
         ? undefined
-        : other && state === "denied"
-          ? text.failed
-          : confirmation[state];
+        : state === "previous"
+          ? confirmation.previous(confirmedStatus(before))
+          : other && state === "denied"
+            ? text.failed
+            : confirmation[state];
     return (
       <form
         className="modal-form"
@@ -542,7 +549,7 @@ export function OwnPresenceMenu({
         <div className="modal-scroll workspace-presence-fields">
           <p className="presence-confirm-note">
             {observed
-              ? confirmation.changed(confirmation.quote(labels[observed]))
+              ? confirmation.changed(confirmation.quote(confirmedStatus(other)))
               : confirmation.warning(
                   confirmation.quote(status) +
                     (choice.status === "dnd" ? confirmation.until(time) : ""),
