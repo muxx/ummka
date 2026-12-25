@@ -1282,14 +1282,24 @@ test.each(["online", "offline", "closed"])(
   },
 );
 
-test.each(["before", "after"])(
-  "a response lost %s returning reports the checked server value",
+test.each(["before", "after", "failed verification"])(
+  "the pending sound stays visible through readback on return (%s)",
   async (when) => {
     let lose!: () => void;
+    let finish!: () => void;
     const connection = {
-      readOwnNotificationSettings: vi.fn(async () => ({
-        desktopNotificationSound: "Bing",
-      })),
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValueOnce({ desktopNotificationSound: "Bing" })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              finish = () =>
+                when === "failed verification"
+                  ? reject(new TypeError("failed"))
+                  : resolve({ desktopNotificationSound: "Bing" });
+            }),
+        ),
       updateOwnNotification: vi.fn(
         () =>
           new Promise<never>((_, reject) => {
@@ -1308,14 +1318,32 @@ test.each(["before", "after"])(
     );
     const first = render(panel);
     fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
-    fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-    first.unmount();
-    if (when === "before") await act(async () => lose());
-    render(panel);
-    if (when === "after") await act(async () => lose());
-    await screen.findByText(
-      "Checked “Sound”. Showing the server’s current setting.",
-    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+      first.unmount();
+      act(() => vi.advanceTimersByTime(700));
+      if (when === "before") await act(async () => lose());
+      render(panel);
+      if (when !== "before") await act(async () => lose());
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+      const sound = screen.getByRole("button", { name: "Sound Ripple" });
+      expect(sound.getAttribute("aria-busy")).toBe("true");
+      expect(sound.closest("[data-slow=true]")).toBeTruthy();
+      await act(async () => finish());
+      expect(sound.hasAttribute("aria-busy")).toBe(false);
+      expect(sound.closest("[data-slow=true]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    if (when === "failed verification")
+      expect(screen.getByRole("alert")).toBeTruthy();
+    else
+      expect(
+        screen.getByText(
+          "Checked “Sound”. Showing the server’s current setting.",
+        ),
+      ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
     expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
     expect(connection.updateOwnNotification).toHaveBeenCalledOnce();

@@ -169,7 +169,7 @@ export function useAccountNotificationForm(
     if (current?.result && current.result !== "unknown") {
       serial.current = Math.max(serial.current, current.entry.id);
       setChanges([{ ...current.entry, status: current.result }]);
-    } else if (current && task) {
+    } else if (current) {
       const active = observer.current;
       const { entry, started } = current;
       serial.current = Math.max(serial.current, entry.id);
@@ -177,14 +177,14 @@ export function useAccountNotificationForm(
       active.resume = () => {
         timer = observePending(entry, started, controller.signal);
       };
-      void task.finally(() => {
+      void task?.finally(() => {
+        // A lost reply leaves the signed read in charge of the result.
+        if (current.result === "unknown") return;
         window.clearTimeout(timer);
         if (controller.signal.aborted) return;
         active.resume = undefined;
         setChanges(
-          current.result && current.result !== "unknown"
-            ? [{ ...entry, status: current.result }]
-            : [],
+          current.result ? [{ ...entry, status: current.result }] : [],
         );
       });
     }
@@ -227,7 +227,13 @@ export function useAccountNotificationForm(
           markReady(true);
         }
       } catch (error) {
-        if (!controller.signal.aborted) readFailed(error);
+        if (controller.signal.aborted) return;
+        const operation = issued.get(connection);
+        if (operation?.result === "unknown")
+          setChanges((items) =>
+            items.filter((item) => item.change !== operation.entry.change),
+          );
+        readFailed(error);
       }
     })();
     return () => {
