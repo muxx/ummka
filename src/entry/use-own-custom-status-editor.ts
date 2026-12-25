@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { UpdateUserCustomStatusRequest } from "../../vendor/mattermost/index.js";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
@@ -55,6 +55,20 @@ function matches(read: OwnCustomStatus | null, wanted: Write) {
   );
 }
 
+async function afterSubmission<T>(
+  account: AbortSignal,
+  signal: AbortSignal,
+  read: (signal: AbortSignal) => Promise<T>,
+) {
+  // Both snapshots must include the preceding write, even on a quick reopen.
+  const pending = latestSubmissions.get(account)?.pending;
+  if (pending) {
+    await pending.catch(() => {});
+    signal.throwIfAborted();
+  }
+  return read(signal);
+}
+
 export function useOwnCustomStatusEditor(
   workspace: TeamWorkspace,
   completed: (cleared: boolean, detached: boolean) => void,
@@ -62,14 +76,14 @@ export function useOwnCustomStatusEditor(
 ) {
   const { connection, online, sessionIssue } = workspace;
   const [current, setCurrent] = useState<OwnCustomStatus | null | undefined>();
-  const [recent, setRecent] = useState<StatusSuggestion[]>([]);
-  const [recentFailed, setRecentFailed] = useState(false);
+  const [recent, setRecent] = useState<StatusSuggestion[] | null | "retry">();
   const [issue, setIssue] = useState<StatusEditorIssue>();
   const [phase, setPhase] = useState<
     "idle" | "saving" | "clearing" | "checking"
   >("idle");
   const busy = phase !== "idle";
   const [attempt, setAttempt] = useState<Submission>();
+  const [profilePending, setProfilePending] = useState(false);
   const [readCycle, setReadCycle] = useState(() => new AbortController());
   const lifetime = useRef<AbortController | null>(null);
   const working = useRef(false);
@@ -83,23 +97,18 @@ export function useOwnCustomStatusEditor(
       onDetach.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!online || current !== undefined) return;
+    setProfilePending(true);
     const controller = new AbortController();
-    void withAbortSignals(
-      [controller.signal, readCycle.signal],
-      async (signal) => {
-        const pending = latestSubmissions.get(connection.lifetime)?.pending;
-        if (pending) {
-          // The submitting editor reports the outcome. This form needs the current server state.
-          await pending.catch(() => {});
-          signal.throwIfAborted();
-        }
-        return connection.readOwnCustomStatus(signal);
-      },
+    void withAbortSignals([controller.signal, readCycle.signal], (signal) =>
+      afterSubmission(connection.lifetime, signal, (active) =>
+        connection.readOwnCustomStatus(active),
+      ),
     )
       .then((result) => {
         if (controller.signal.aborted || readCycle.signal.aborted) return;
+        setProfilePending(false);
         setIssue(undefined);
         setCurrent(
           result &&
@@ -111,6 +120,7 @@ export function useOwnCustomStatusEditor(
       })
       .catch((error) => {
         if (controller.signal.aborted || readCycle.signal.aborted) return;
+        setProfilePending(false);
         const failure = workspaceFailure(error, "network");
         if (failure === "unauthorized" || failure === "session")
           sessionIssue(failure);
@@ -119,26 +129,25 @@ export function useOwnCustomStatusEditor(
     return () => controller.abort();
   }, [connection, current, online, readCycle, sessionIssue]);
   useEffect(() => {
-    if (!online) return;
+    if (!online || (recent !== undefined && recent !== "retry")) return;
     const controller = new AbortController();
-    void withAbortSignals([controller.signal, readCycle.signal], (signal) =>
-      connection.readRecentCustomStatuses(signal),
+    void afterSubmission(connection.lifetime, controller.signal, (active) =>
+      connection.readRecentCustomStatuses(active),
     )
       .then((rows) => {
-        if (!controller.signal.aborted && !readCycle.signal.aborted) {
+        if (!controller.signal.aborted) {
           setRecent(rows);
-          setRecentFailed(false);
         }
       })
       .catch((error) => {
-        if (controller.signal.aborted || readCycle.signal.aborted) return;
+        if (controller.signal.aborted) return;
         const failure = workspaceFailure(error, "network");
         if (failure === "unauthorized" || failure === "session")
           sessionIssue(failure);
-        else setRecentFailed(true);
+        else setRecent(null);
       });
     return () => controller.abort();
-  }, [connection, online, readCycle, sessionIssue]);
+  }, [connection, online, recent, sessionIssue]);
 
   async function submit(value: Write, verify = false) {
     const signal = lifetime.current?.signal;
@@ -282,10 +291,24 @@ export function useOwnCustomStatusEditor(
       if (!signal.aborted) setPhase("idle");
     }
   }
+  const choicesPending =
+    online &&
+    ((current === undefined && issue !== "load") || recent === undefined);
+  const reading =
+    choicesPending || (online && (profilePending || recent === "retry"));
+  // A retry can outlive the other initial read. Keep the opening layout
+  // until both settle, without expanding it again on a later retry.
+  const [opened, setOpened] = useState(false);
+  useLayoutEffect(() => {
+    if (online && !reading) setOpened(true);
+  }, [online, reading]);
   return {
     current,
-    recent,
-    recentFailed,
+    recent: Array.isArray(recent) ? recent : [],
+    recentFailed: recent === null,
+    choicesPending: choicesPending || (!opened && reading),
+    waiting: !opened,
+    reading,
     issue:
       workspace.policy.server.value?.customUserStatusesEnabled !== true
         ? ("disabled" as const)
@@ -294,7 +317,10 @@ export function useOwnCustomStatusEditor(
     phase,
     attempt,
     submit,
-    retry: () => {
+    retryRecent: () => setRecent("retry"),
+    retryingProfile: profilePending && issue === "load",
+    retryProfile: () => {
+      if (!online || profilePending) return;
       readCycle.abort();
       setReadCycle(new AbortController());
     },

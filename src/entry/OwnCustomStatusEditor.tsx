@@ -10,6 +10,7 @@ import {
   useAccountHourCycle,
   useAccountTimeZone,
 } from "../channels/display-preferences.ts";
+import { useDelayedVisibility } from "../channels/use-delayed-visibility.ts";
 import { useMinuteClock } from "../channels/use-minute-clock.ts";
 import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
@@ -109,6 +110,7 @@ export function OwnCustomStatusEditor({
     observed && (observed.expiresAt === null || observed.expiresAt > now)
       ? observed
       : undefined;
+  const [openedEmpty] = useState(!original);
   const values: Draft = {
     emoji: observed?.emoji ?? "",
     text: observed?.text ?? "",
@@ -161,6 +163,16 @@ export function OwnCustomStatusEditor({
     else input.current?.focus({ preventScroll: true });
     return () => node?.close();
   }, []);
+  const fields = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const area = fields.current;
+    if (!area || openedEmpty || isMobile) return;
+    // Freeze the compact desktop layout before a profile error or a remote
+    // clear can resize it. The mobile form already fills the viewport.
+    if (model.waiting && !area.style.height)
+      area.style.height = getComputedStyle(area).height;
+    if (!model.waiting && !model.busy) area.style.height = "";
+  }, [model.waiting, model.busy, openedEmpty]);
   const paletteHost = useRef<HTMLDivElement>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -242,6 +254,31 @@ export function OwnCustomStatusEditor({
   const count = Array.from(draft.text).length,
     has = Boolean(emoji || text);
 
+  const reserveClear =
+    !original && (model.waiting || model.current === undefined);
+  const reserveChoices = model.waiting ? openedEmpty : !has;
+  const showWaiting = useDelayedVisibility(
+    model.reading && !has && model.issue !== "disabled",
+  );
+  const focusedChoice = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const previous = focusedChoice.current;
+    if (
+      previous &&
+      (!previous.isConnected || previous.matches(":disabled")) &&
+      (document.activeElement === document.body ||
+        document.activeElement === previous)
+    )
+      revealInput();
+  });
+  function revealInput() {
+    input.current?.focus({ preventScroll: true });
+    input.current?.scrollIntoView({ block: "nearest" });
+  }
+  function retry(read: () => void) {
+    revealInput();
+    read();
+  }
   const end =
     draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
@@ -394,6 +431,9 @@ export function OwnCustomStatusEditor({
           dismissOutsidePalette(event.target);
       }}
       onFocusCapture={(event) => {
+        focusedChoice.current = event.target.closest(
+          ".own-status-choice, .own-status-fields > p > button",
+        );
         if (document.documentElement.hasAttribute("data-keyboard-navigation"))
           dismissOutsidePalette(event.target);
         if (
@@ -424,6 +464,8 @@ export function OwnCustomStatusEditor({
       >
         <div
           tabIndex={-1}
+          ref={fields}
+          data-reserve-choices={reserveChoices ? "" : undefined}
           className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
           <label htmlFor={id + "-status"}>{c.field}</label>
@@ -463,6 +505,16 @@ export function OwnCustomStatusEditor({
               id={id + "-status"}
               value={draft.text}
               readOnly={!canType}
+              aria-busy={
+                (workspace.online &&
+                  model.current === undefined &&
+                  (!model.issue || model.retryingProfile)) ||
+                undefined
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && event.repeat)
+                  event.preventDefault();
+              }}
               placeholder={c.placeholder}
               autoComplete="off"
               onChange={(event) => {
@@ -513,6 +565,41 @@ export function OwnCustomStatusEditor({
               </span>
             </small>
           )}
+          {model.issue === "load" && (
+            <p role="alert" className="window-form-error">
+              {c.errors.load}{" "}
+              <button
+                type="button"
+                aria-label={
+                  model.recentFailed ? c.retry + " · " + c.field : undefined
+                }
+                disabled={model.retryingProfile || !workspace.online}
+                onClick={() => retry(model.retryProfile)}
+              >
+                {c.retry}
+              </button>
+            </p>
+          )}
+          {!has && model.recentFailed && (
+            <p role="status">
+              {c.recentFailed}{" "}
+              <button
+                type="button"
+                aria-label={
+                  model.issue === "load"
+                    ? c.retry + " · " + c.recent
+                    : undefined
+                }
+                disabled={!workspace.online}
+                onClick={() => retry(model.retryRecent)}
+              >
+                {c.retry}
+              </button>
+            </p>
+          )}
+          <span className="form-progress" role="status">
+            {showWaiting ? c.loading : ""}
+          </span>
           {has ? (
             <>
               <WindowSelect<Draft["when"]>
@@ -553,17 +640,9 @@ export function OwnCustomStatusEditor({
                 draft.when === "" && <small>{c.noDeadline}</small>
               )}
             </>
-          ) : (
+          ) : model.choicesPending ? null : (
             <>
               {group(c.recent, model.recent)}
-              {model.recentFailed && (
-                <p role="status">
-                  {c.recentFailed}{" "}
-                  <button type="button" onClick={model.retry}>
-                    {c.retry}
-                  </button>
-                </p>
-              )}
               {group(
                 c.suggested,
                 presets
@@ -591,11 +670,9 @@ export function OwnCustomStatusEditor({
                     : c.saving
                 : expired
                   ? c.expired
-                  : model.current === undefined && !model.issue
-                    ? c.loading
-                    : ""}
+                  : ""}
           </p>
-          {model.issue && model.issue !== "emoji" && (
+          {model.issue && model.issue !== "emoji" && model.issue !== "load" && (
             <p role="alert" className="window-form-error">
               {c.errors[model.issue]}{" "}
               {model.issue === "changed" &&
@@ -608,22 +685,16 @@ export function OwnCustomStatusEditor({
                       .filter(Boolean)
                       .join(" · ")
                   : c.noStatus)}{" "}
-              {model.issue === "load" && (
-                <button type="button" onClick={model.retry}>
-                  {c.retry}
-                </button>
-              )}
             </p>
           )}
           <div className="own-profile-actions">
-            {original && !model.attempt && (
+            {(original || reserveClear) && !model.attempt && (
               <button
                 type="button"
                 ref={clearAction}
                 className="form-action own-status-clear"
-                disabled={
-                  !editable || !workspace.online || model.current === undefined
-                }
+                style={reserveClear ? { visibility: "hidden" } : undefined}
+                disabled={reserveClear || !editable || !workspace.online}
                 onClick={() => {
                   setPicker(undefined);
                   rememberAction(clearAction.current, true);
@@ -634,20 +705,22 @@ export function OwnCustomStatusEditor({
                 {c.clear}
               </button>
             )}
-            <button type="button" className="form-action" onClick={back}>
-              {c.cancel}
-            </button>
-            <button
-              type="submit"
-              ref={primary}
-              className="form-action"
-              data-tone="primary"
-              disabled={
-                model.attempt ? model.busy || !workspace.online : !valid
-              }
-            >
-              {model.attempt && !model.busy ? c.check : c.save}
-            </button>
+            <div className="own-status-decisions">
+              <button type="button" className="form-action" onClick={back}>
+                {c.cancel}
+              </button>
+              <button
+                type="submit"
+                ref={primary}
+                className="form-action"
+                data-tone="primary"
+                disabled={
+                  model.attempt ? model.busy || !workspace.online : !valid
+                }
+              >
+                {model.attempt && !model.busy ? c.check : c.save}
+              </button>
+            </div>
           </div>
         </footer>
       </form>

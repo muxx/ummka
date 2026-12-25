@@ -191,6 +191,22 @@
 .own-status-editor .own-profile-actions {
   flex-wrap: wrap;
 }
+.own-status-decisions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: inherit;
+}
+@media (max-width: 740px) {
+  .own-status-fields > p > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.own-status-editor[data-platform] .own-status-fields > p > button {
+  min-width: 44px;
+  min-height: 44px;
+}
 .own-status-editor[data-platform] .own-status-input > button:first-child {
   width: 46px;
 }
@@ -245,4 +261,14 @@
 }
 .own-status-palette[data-short] .composer-emoji-search > svg {
   display: none;
+}
+
+/* Reserve the whole form so a wrapped Clear action or an offline notice
+   takes space from the scroll area without moving Cancel and Save. */
+.own-status-editor:not([data-presentation])
+  .modal-form:has(> .own-status-fields[data-reserve-choices]) {
+  height: 560px;
+}
+.own-status-fields[data-reserve-choices] {
+  flex: 1;
 }
