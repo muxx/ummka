@@ -25,6 +25,7 @@ type Change = {
   id: number;
   change: OwnNotificationChange;
   title: string;
+  acknowledge: () => void;
   slow?: boolean;
   status: "pending" | "refused" | "saved";
 };
@@ -293,11 +294,11 @@ export function useAccountNotificationForm(
   useLayoutEffect(() => {
     if (!profile || !changes.some((item) => item.status !== "pending")) return;
     for (const item of changes) {
-      if (item.status === "saved") saved(item.change.kind, item.title);
+      if (item.status === "saved") item.acknowledge();
       else if (item.status === "refused") onSaveError();
     }
     setChanges((items) => items.filter((item) => item.status === "pending"));
-  }, [profile, changes, onSaveError, saved]);
+  }, [profile, changes, onSaveError]);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -313,6 +314,7 @@ export function useAccountNotificationForm(
       id: ++serial.current,
       change,
       title,
+      acknowledge: () => saved(change.kind, title),
       status: "pending",
     };
     const started = performance.now();
@@ -327,11 +329,7 @@ export function useAccountNotificationForm(
         )
           return items;
         return [
-          ...items.filter(
-            (item) =>
-              item.change.kind !== change.kind &&
-              (item.status === "pending" || item.status === "refused"),
-          ),
+          ...items.filter((item) => item.change.kind !== change.kind),
           { ...entry, status },
         ];
       });
@@ -417,7 +415,7 @@ export function useAccountNotificationForm(
         }
       } finally {
         if (signal.aborted && operation.result === "saved") {
-          saved(change.kind, title);
+          entry.acknowledge();
           operation.result = undefined;
         }
       }

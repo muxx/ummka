@@ -1099,12 +1099,27 @@ test("a language save can be checked and acknowledged in the active team", async
   expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
 });
 
-test.each([true, false])(
-  "the language save result waits while another settings picker is open (confirmed %s)",
+async function openSection(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  switchSection(dialog, name);
+  return dialog;
+}
+function switchSection(dialog: ReturnType<typeof within>, name: string) {
+  const back = dialog.queryByRole("button", { name: "Back" });
+  if (back) fireEvent.click(back);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name }) ?? dialog.getByRole("button", { name }),
+  );
+}
+test.each([true, false, "reopen"] as const)(
+  "language save results belong to the sending dialog (%s)",
   checkLanguageResult,
   8000,
 );
-async function checkLanguageResult(confirmed: boolean) {
+async function checkLanguageResult(confirmed: boolean | "reopen") {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
@@ -1124,14 +1139,7 @@ async function checkLanguageResult(confirmed: boolean) {
     updateAccountDisplayLanguage: write,
   });
   await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Settings" }),
-  );
-  fireEvent.click(
-    dialog.queryByRole("tab", { name: "Display" }) ??
-      dialog.getByRole("button", { name: "Display" }),
-  );
+  const dialog = await openSection("Display");
   const locale = await dialog.findByRole("button", {
     name: "Language Español (not supported)",
   });
@@ -1142,6 +1150,14 @@ async function checkLanguageResult(confirmed: boolean) {
   );
   fireEvent.click(language.getByRole("option", { name: "English" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  if (confirmed === "reopen") {
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    const next = await openSection("Display");
+    await act(async () => finishWrite());
+    await next.findByRole("button", { name: "Language English" });
+    expect(next.queryByText("Saved “Language”.")).toBeNull();
+    return;
+  }
   await waitFor(
     () => expect(locale.parentElement?.getAttribute("data-slow")).toBe("true"),
     {
@@ -1699,48 +1715,34 @@ test.each([200, 403, 408])(
 async function checkLateSound(status: number) {
   const { account } = publishedConversation("Settings");
   const pending = deferred();
+  let sound = "Bing";
   const write = vi.fn(async () => {
     await pending.promise;
-    if (status === 200) return { desktopNotificationSound: "Ripple" };
-    throw new ResponseError(new Response(null, { status }));
+    if (status !== 200) throw new ResponseError(new Response(null, { status }));
+    sound = "Ripple";
+    return { desktopNotificationSound: sound };
   });
-  const expected = status === 200 ? "Ripple" : "Bing";
   Object.assign(account, {
-    readOwnNotificationSettings: vi
-      .fn()
-      .mockResolvedValueOnce({ desktopNotificationSound: "Bing" })
-      .mockResolvedValue({ desktopNotificationSound: expected }),
+    readOwnNotificationSettings: async () => ({
+      desktopNotificationSound: sound,
+    }),
     updateOwnNotification: write,
   });
   await openSyntheticDesign();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Settings" }),
-  );
-  function section(name: string) {
-    const back = dialog.queryByRole("button", { name: "Back" });
-    if (back) fireEvent.click(back);
-    fireEvent.click(
-      dialog.queryByRole("tab", { name }) ??
-        dialog.getByRole("button", { name }),
-    );
-  }
-  section("Notifications");
+  const dialog = await openSection("Notifications");
   stubPlayback();
   fireEvent.click(await dialog.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-  section("Display");
+  switchSection(dialog, "Display");
   expect(dialog.queryByRole("button", { name: "Sound Ripple" })).toBeNull();
   await act(async () => pending.resolve());
   const result = status === 200 ? "Saved “Sound”." : "Couldn’t save settings.";
   const notice = await dialog.findByText(result);
-  expect(
-    notice.closest(
-      status === 200 ? ".workspace-announcement" : ".dialog-feedback",
-    ),
-  ).toBeTruthy();
-  section("Notifications");
-  await dialog.findByRole("button", { name: `Sound ${expected}` });
+  const container =
+    status === 200 ? ".workspace-announcement" : ".dialog-feedback";
+  expect(notice.closest(container)).toBeTruthy();
+  switchSection(dialog, "Notifications");
+  await dialog.findByRole("button", { name: `Sound ${sound}` });
   expect(dialog.getByText(result)).toBe(notice);
   expect(write).toHaveBeenCalledOnce();
 }

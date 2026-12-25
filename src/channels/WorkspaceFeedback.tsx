@@ -15,7 +15,7 @@ import {
 } from "../controls/FeedbackNotice.tsx";
 import { openDialog, watchDialogs } from "../controls/open-dialog.ts";
 import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
-import { accountLanguageLabel, type EntryLanguage } from "../entry/language.ts";
+import type { EntryLanguage } from "../entry/language.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -124,113 +124,43 @@ function useExpiry(
   }, [message, expire]);
 }
 
-type PreferenceResult = {
-  key: string;
-  title: string;
-  expires?: number;
-};
-
-export function useSettingsResults(
-  dialog: RefObject<HTMLDialogElement | null>,
-  language: EntryLanguage,
-) {
-  const [results, setResults] = useState<PreferenceResult[]>([]);
-  const saved = useCallback((key: string, title: string) => {
-    setResults((previous) => [
-      ...previous.filter((item) => item.key !== key),
-      { key, title },
-    ]);
-  }, []);
-  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
-  useEffect(() => {
-    if (!dialog.current || activeDialog !== dialog.current) return;
-    if (results.some((item) => !item.expires)) {
-      const expires = Date.now() + workspaceFeedbackDuration;
-      setResults((items) =>
-        items.map((item) => (item.expires ? item : { ...item, expires })),
-      );
-    }
-  }, [activeDialog, dialog, results]);
-  const firstExpiry = results[0]?.expires;
-  useEffect(() => {
-    if (firstExpiry === undefined) return;
-    const timer = window.setTimeout(
-      () =>
-        setResults((current) =>
-          current.filter((item) => !item.expires || item.expires > firstExpiry),
-        ),
-      Math.max(0, firstExpiry - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [firstExpiry]);
-  return {
-    saved,
-    activeDialog,
-    announcements: (
-      <div
-        className="workspace-announcement"
-        role="status"
-        aria-live="polite"
-        aria-atomic="false"
-        aria-relevant="additions"
-      >
-        {results.map(
-          (item) =>
-            item.expires && (
-              <span key={item.key + item.expires}>
-                {language === "ru"
-                  ? `Сохранена настройка «${item.title}».`
-                  : `Saved “${item.title}”.`}
-              </span>
-            ),
-        )}
-      </div>
-    ),
-  };
-}
-
 export function reportSettingsError(
   report: ReportWorkspaceFeedback,
   language: EntryLanguage,
 ) {
-  report(
+  const message =
     language === "ru"
       ? "Не удалось сохранить настройки."
-      : "Couldn’t save settings.",
-    {
-      key: "settingsSave",
-      scope: "account",
-      tone: "error",
-    },
-  );
+      : "Couldn’t save settings.";
+  report(message, { key: "settingsSave", scope: "account", tone: "error" });
 }
 
-export function SettingsSaveError({
-  account,
-  dialog,
-}: {
-  account: FeedbackOwner["account"];
-  dialog: RefObject<HTMLDialogElement | null>;
-}) {
-  const shared = useMemo(() => noticeFor(account), [account]);
-  const current = useSyncExternalStore(shared.subscribe, shared.get);
+function useInlineAccountFeedback(
+  account: FeedbackOwner["account"] | null,
+  key: string,
+  dialog: RefObject<HTMLDialogElement | null>,
+) {
+  const shared = useMemo(() => account && noticeFor(account), [account]);
+  const current = useSyncExternalStore(
+    shared?.subscribe ?? ignoreDialogs,
+    shared?.get ?? emptyNotice,
+  );
   const pending =
-    current?.shown && current.options.key === "settingsSave" ? current : null;
+    current?.shown && current.options.key === key ? current : null;
   const active = useSyncExternalStore(
     pending ? watchDialogs : ignoreDialogs,
     pending ? openDialog : emptyNotice,
   );
   const message = active !== null && active === dialog.current ? pending : null;
   useLayoutEffect(() => {
-    if (message) shared.markInline(message);
+    if (message) shared?.markInline(message);
   }, [message, shared]);
   useLayoutEffect(
     () => () => {
-      const last = shared.get();
-      if (last?.shownInline && last.options.key === "settingsSave")
-        shared.expire(last);
+      const last = shared?.get();
+      if (last?.shownInline && last.options.key === key) shared?.expire(last);
     },
-    [shared],
+    [shared, key],
   );
   // Keep the alert node in the inert parent. Only time in the active dialog counts.
   const remaining = useRef({ sequence: 0, ms: 0 });
@@ -243,13 +173,23 @@ export function SettingsSaveError({
       };
     const budget = remaining.current;
     const start = performance.now();
-    const timer = window.setTimeout(() => shared.expire(message), budget.ms);
+    const timer = window.setTimeout(() => shared?.expire(message), budget.ms);
     return () => {
       window.clearTimeout(timer);
       budget.ms -= performance.now() - start;
     };
   }, [message, shared]);
-  const shown = pending?.shownInline ? pending : message;
+  return pending?.shownInline ? pending : message;
+}
+
+export function SettingsSaveError({
+  account,
+  dialog,
+}: {
+  account: FeedbackOwner["account"];
+  dialog: RefObject<HTMLDialogElement | null>;
+}) {
+  const shown = useInlineAccountFeedback(account, "settingsSave", dialog);
   return (
     shown && (
       <FeedbackNotice inDialog key={shown.sequence} tone="error" role="alert">
@@ -287,10 +227,8 @@ export function useWorkspaceFeedback(
     );
   }, []);
   const dialogOpen = useSyncExternalStore(
-    accountNotice?.shown || languageResult?.confirmed
-      ? watchDialogs
-      : ignoreDialogs,
-    hasDialog,
+    accountNotice?.shown ? watchDialogs : ignoreDialogs,
+    () => Boolean(accountNotice?.shown && hasDialog()),
   );
   const showAccount =
     accountNotice?.shown &&
@@ -368,24 +306,8 @@ export function useWorkspaceFeedback(
   );
   useEffect(() => {
     if (!languageResult || !language || account.lifetime?.aborted) return;
-    if (languageResult.confirmed && dialogOpen) return;
-    const result = takeResult?.();
-    if (!result) return;
-    if (!result.confirmed) {
-      reportSettingsError(report, language);
-    } else {
-      const name = accountLanguageLabel[result.locale];
-      report(
-        result.locale === "ru"
-          ? `Сохранена настройка «${name}».`
-          : `Saved “${name}”.`,
-        {
-          announcementOnly: true,
-          tone: "success",
-        },
-      );
-    }
-  }, [account, language, languageResult, report, takeResult, dialogOpen]);
+    if (takeResult?.()) reportSettingsError(report, language);
+  }, [account, language, languageResult, report, takeResult]);
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;
     const keepActive = (current: FeedbackMessage | null) =>

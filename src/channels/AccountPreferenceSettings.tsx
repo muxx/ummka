@@ -96,6 +96,7 @@ export function AccountPreferenceSettings({
   desktop,
   linkPreviewsEnabled,
   emojiPickerEnabled,
+  languageSaved,
   saved,
   failed,
 }: {
@@ -109,6 +110,7 @@ export function AccountPreferenceSettings({
   desktop: boolean;
   linkPreviewsEnabled: boolean;
   emojiPickerEnabled: boolean;
+  languageSaved: (locale: EntryLanguage) => void;
   saved: (key: string, title: string) => void;
   failed: () => void;
 }) {
@@ -394,6 +396,7 @@ export function AccountPreferenceSettings({
         {accountLanguage && (
           <AccountLanguageSelect
             preference={accountLanguage}
+            languageSaved={languageSaved}
             language={language}
             offlineId={reason && offlineId}
           />
@@ -570,10 +573,12 @@ function AccountTimezoneSelect({
 
 function AccountLanguageSelect({
   preference,
+  languageSaved,
   language,
   offlineId,
 }: {
   preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
+  languageSaved: (locale: EntryLanguage) => void;
   language: EntryLanguage;
   offlineId?: string;
 }) {
@@ -638,7 +643,7 @@ function AccountLanguageSelect({
       describedBy={offlineId}
       commitUnchanged={!locale}
       onChange={(value) => {
-        if (isEntryLanguage(value)) void change(value);
+        if (isEntryLanguage(value)) void change(value, languageSaved);
       }}
     />
   );

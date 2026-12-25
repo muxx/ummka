@@ -16,6 +16,7 @@ import AppearanceEditor, {
 import { AppearanceMark } from "../appearance/AppearanceMark";
 import { windowAppearance } from "../appearance/window";
 import { isMobile, usesCommandKey } from "../build-platform";
+import { openDialog, watchDialogs } from "../controls/open-dialog";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { DesktopStatusSettings } from "../desktop/DesktopStatus";
@@ -56,9 +57,15 @@ import {
   type ReportWorkspaceFeedback,
   reportSettingsError,
   SettingsSaveError,
-  useSettingsResults,
+  workspaceFeedbackDuration,
 } from "./WorkspaceFeedback";
 import "./workspace-settings.css";
+
+type PreferenceResult = {
+  key: string;
+  title: string;
+  expires?: number;
+};
 
 const sectionIcons = {
   notifications: "bell",
@@ -147,21 +154,9 @@ export default function WorkspaceSettings({
     () => new WeakMap<object, OwnAccountSecurity>(),
   );
   const dialog = useRef<HTMLDialogElement>(null);
-  const { saved, announcements, activeDialog } = useSettingsResults(
-    dialog,
-    language,
-  );
-  const { result: localeResult, takeResult } =
-    useContext(AccountDisplayLanguage) ?? {};
-
-  useEffect(() => {
-    if (!dialog.current || activeDialog !== dialog.current) return;
-    if (localeResult?.confirmed && takeResult?.()?.confirmed)
-      saved(
-        "accountLocale",
-        accountPreferenceNames[localeResult.locale].accountLocale,
-      );
-  }, [activeDialog, localeResult, takeResult, saved]);
+  const { saved, announcements } = useSettingsResults(dialog, language);
+  const languageSaved = (locale: EntryLanguage) =>
+    saved("accountLocale", accountPreferenceNames[locale].accountLocale);
   const failed = () => reportSettingsError(report, language);
   const text = labels[language],
     id = useId();
@@ -422,6 +417,7 @@ export default function WorkspaceSettings({
             {(active === "display" || active === "messages") && (
               <AccountPreferenceSettings
                 page={active}
+                languageSaved={languageSaved}
                 context={preferenceContext}
                 preferences={preferences}
                 displayTimezone={displayTimezone}
@@ -541,6 +537,7 @@ export default function WorkspaceSettings({
                 key={active}
                 context={preferenceContext}
                 section={active}
+                languageSaved={languageSaved}
                 language={language}
                 beforeRetry={focusSection}
               />
@@ -552,6 +549,64 @@ export default function WorkspaceSettings({
       {announcements}
     </WindowDialog>
   );
+}
+
+export function useSettingsResults(
+  dialog: RefObject<HTMLDialogElement | null>,
+  language: EntryLanguage,
+) {
+  const ru = language === "ru";
+  const [results, setResults] = useState<PreferenceResult[]>([]);
+  const saved = useCallback((key: string, title: string) => {
+    setResults((previous) => [
+      ...previous.filter((item) => item.key !== key),
+      { key, title },
+    ]);
+  }, []);
+  const activeDialog = useSyncExternalStore(watchDialogs, openDialog);
+  useEffect(() => {
+    if (!dialog.current || activeDialog !== dialog.current) return;
+    if (results.some((item) => !item.expires)) {
+      const expires = Date.now() + workspaceFeedbackDuration;
+      setResults((items) =>
+        items.map((item) => (item.expires ? item : { ...item, expires })),
+      );
+    }
+  }, [activeDialog, dialog, results]);
+  const firstExpiry = results[0]?.expires;
+  useEffect(() => {
+    if (firstExpiry === undefined) return;
+    const timer = window.setTimeout(
+      () =>
+        setResults((current) =>
+          current.filter((item) => !item.expires || item.expires > firstExpiry),
+        ),
+      Math.max(0, firstExpiry - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [firstExpiry]);
+  return {
+    saved,
+    announcements: (
+      <div
+        className="workspace-announcement"
+        role="status"
+        aria-live="polite"
+        aria-atomic="false"
+        aria-relevant="additions"
+      >
+        {results
+          .filter((item) => item.expires)
+          .map((item) => (
+            <span key={item.key + item.expires}>
+              {ru
+                ? `Сохранена настройка «${item.title}».`
+                : `Saved “${item.title}”.`}
+            </span>
+          ))}
+      </div>
+    ),
+  };
 }
 
 function KeyboardShortcuts({
@@ -790,10 +845,12 @@ function PreferenceFeedback({
   context,
   section,
   language,
+  languageSaved,
   beforeRetry,
 }: {
   context: AccountPreferenceContext;
   section: "messages" | "display" | "sidebar";
+  languageSaved: (locale: EntryLanguage) => void;
   language: EntryLanguage;
   beforeRetry: () => void;
 }) {
@@ -840,7 +897,7 @@ function PreferenceFeedback({
     retries.push({
       key: "accountLocale",
       busy: Boolean(accountLanguage.rechecking),
-      retry: accountLanguage.check,
+      retry: () => accountLanguage.check(languageSaved),
     });
   const ru = language === "ru";
   return (

@@ -18,6 +18,7 @@ type Connection = Pick<
   | "updateAccountDisplayLanguage"
 >;
 type Phase = "saving" | "verify" | "checking" | null;
+type Acknowledge = (locale: EntryLanguage) => void;
 type SaveResult = { locale: EntryLanguage; confirmed: boolean };
 type Snapshot = {
   locale: string | null;
@@ -35,8 +36,11 @@ type DisplayLanguage = {
   rechecking?: boolean;
   result: SaveResult | null;
   takeResult: () => SaveResult | null;
-  check: () => void;
-  change: (locale: EntryLanguage) => Promise<boolean>;
+  check: (acknowledge?: Acknowledge) => void;
+  change: (
+    locale: EntryLanguage,
+    acknowledge?: Acknowledge,
+  ) => Promise<boolean>;
 };
 const initialLanguage: Snapshot = {
   locale: null,
@@ -65,6 +69,7 @@ function accountLanguageStore() {
   let refreshing = false;
   let refreshQueued = false;
   let refreshAfterWrite = false;
+  let acknowledge: Acknowledge | undefined;
   let resumeVerification: (() => void) | undefined;
 
   function publish(
@@ -224,10 +229,12 @@ function accountLanguageStore() {
     refreshOnFocus() {
       void refresh();
     },
-    check() {
-      if (online) resumeVerification?.();
+    check(onConfirmed?: Acknowledge) {
+      if (!online || !resumeVerification) return;
+      acknowledge = onConfirmed;
+      resumeVerification();
     },
-    async change(locale: EntryLanguage) {
+    async change(locale: EntryLanguage, onConfirmed?: Acknowledge) {
       const active = connection;
       if (
         !active ||
@@ -237,6 +244,7 @@ function accountLanguageStore() {
         snapshot.phase
       )
         return false;
+      acknowledge = onConfirmed;
       const supersededRead = refreshing;
       revision++;
       publish(snapshot.locale, "saving", null);
@@ -264,8 +272,12 @@ function accountLanguageStore() {
       } catch {
         return false;
       } finally {
-        if (!signal.aborted)
-          publish(snapshot.locale, null, { locale, confirmed });
+        if (!signal.aborted) {
+          if (confirmed) acknowledge?.(locale);
+          const failure = confirmed ? null : { locale, confirmed };
+          publish(snapshot.locale, null, failure);
+        }
+        acknowledge = undefined;
         if (refreshAfterWrite || supersededRead) {
           refreshAfterWrite = false;
           void refresh(true);
@@ -362,13 +374,13 @@ export function useAccountDisplayLanguage(
     rechecking: phase === "checking",
     result,
     takeResult: store?.takeResult ?? noResult,
-    check: () => store?.check(),
-    change: async (locale) =>
+    check: (acknowledge) => store?.check(acknowledge),
+    change: async (locale, acknowledge) =>
       Boolean(
         store &&
           canChange &&
           (!availableLanguages || availableLanguages.includes(locale)) &&
-          (await store.change(locale)),
+          (await store.change(locale, acknowledge)),
       ),
   };
 }
