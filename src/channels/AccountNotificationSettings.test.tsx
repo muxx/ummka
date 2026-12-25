@@ -27,7 +27,7 @@ import "./workspace-dom.test-utils";
 function AccountNotificationSettings(
   props: Omit<ComponentProps<typeof NotificationPanel>, "onSaveError">,
 ) {
-  const account = useRef({}).current;
+  const account: object = props.connection;
   const dialog = useRef<HTMLDialogElement>(null);
   const { report } = useWorkspaceFeedback(account, "team");
   return (

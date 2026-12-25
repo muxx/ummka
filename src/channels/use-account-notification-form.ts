@@ -370,8 +370,13 @@ export function useAccountNotificationForm(
           error.response.status < 500 &&
           error.response.status !== 408
         ) {
-          operation.result = "refused";
-          if (!signal.aborted) finish("refused");
+          // The account reporter outlives this section. A detached write
+          // has no remaining queued choice and must not replay on return.
+          if (signal.aborted) onSaveError();
+          else {
+            operation.result = "refused";
+            finish("refused");
+          }
           return;
         }
         operation.result = "unknown";

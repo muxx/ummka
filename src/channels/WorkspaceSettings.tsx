@@ -16,6 +16,7 @@ import AppearanceEditor, {
 import { AppearanceMark } from "../appearance/AppearanceMark";
 import { windowAppearance } from "../appearance/window";
 import { isMobile, usesCommandKey } from "../build-platform";
+import { openDialog, watchDialogs } from "../controls/open-dialog";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { DesktopStatusSettings } from "../desktop/DesktopStatus";
@@ -161,14 +162,23 @@ export default function WorkspaceSettings({
       { key, title, expires },
     ]);
   }, []);
-  const localeResult = useContext(AccountDisplayLanguage)?.result;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { result: localeResult, takeResult } =
+    useContext(AccountDisplayLanguage) ?? {};
   useEffect(() => {
-    if (localeResult?.confirmed)
-      saved(
-        "accountLocale",
-        accountPreferenceNames[localeResult.locale].accountLocale,
-      );
-  }, [localeResult, saved]);
+    if (!localeResult?.confirmed) return;
+    function announce() {
+      if (!dialog.current || openDialog() !== dialog.current) return;
+      const result = takeResult?.();
+      if (result?.confirmed)
+        saved(
+          "accountLocale",
+          accountPreferenceNames[result.locale].accountLocale,
+        );
+    }
+    announce();
+    return watchDialogs(announce);
+  }, [localeResult, takeResult, saved]);
   const firstExpiry = results[0]?.expires;
   useEffect(() => {
     if (firstExpiry === undefined) return;
@@ -183,7 +193,6 @@ export default function WorkspaceSettings({
   }, [firstExpiry]);
   const text = labels[language],
     id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const focusSection = () => panel.current?.focus({ preventScroll: true });
   const [active, select] = useState<Section | null>(

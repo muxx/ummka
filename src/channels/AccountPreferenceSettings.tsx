@@ -177,21 +177,19 @@ export function AccountPreferenceSettings({
     help?: string,
   ) {
     const unavailable = disabled(kind);
+    const busy = savingPreference(context.actions, kind) || undefined;
     const helpId = help ? `${offlineId}-${kind}` : undefined;
     return (
       <label
         className="settings-check"
         data-disabled={unavailable || undefined}
-        data-slow={
-          (savingPreference(context.actions, kind) &&
-            context.actions.blocked([kind])?.slow) ||
-          undefined
-        }
+        data-busy={busy}
+        data-slow={(busy && context.actions.blocked([kind])?.slow) || undefined}
       >
         <input
           type="checkbox"
           checked={checked}
-          aria-busy={savingPreference(context.actions, kind) || undefined}
+          aria-busy={busy}
           aria-disabled={unavailable || undefined}
           aria-label={title}
           aria-describedby={

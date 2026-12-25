@@ -1099,18 +1099,30 @@ test("a language save can be checked and acknowledged in the active team", async
   expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
 });
 
-test("the language save result waits while another settings picker is open", async () => {
+test.each([true, false])(
+  "the language save result waits while another settings picker is open (confirmed %s)",
+  checkLanguageResult,
+  8000,
+);
+async function checkLanguageResult(confirmed: boolean) {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
   const { account } = publishedConversation("Release ready");
-  let refuseWrite!: () => void;
-  const pendingWrite = new Promise<string>((_, reject) => {
-    refuseWrite = () =>
-      reject(new ResponseError(new Response(null, { status: 403 })));
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<string>((resolve, reject) => {
+    finishWrite = () =>
+      confirmed
+        ? resolve("en")
+        : reject(new ResponseError(new Response(null, { status: 403 })));
   });
   const write = vi.fn(() => pendingWrite);
-  Object.assign(account, { updateAccountDisplayLanguage: write });
+  // Keep the effective UI language unchanged so translated choices do not close Time.
+  Object.assign(account, {
+    readCachedAccountDisplayLanguage: async () => "es",
+    refreshAccountDisplayLanguage: async () => "es",
+    updateAccountDisplayLanguage: write,
+  });
   await openSyntheticDesign();
   fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
   const dialog = within(
@@ -1121,14 +1133,14 @@ test("the language save result waits while another settings picker is open", asy
       dialog.getByRole("button", { name: "Display" }),
   );
   const locale = await dialog.findByRole("button", {
-    name: "Language English",
+    name: "Language Español (not supported)",
   });
   await waitFor(() => expect(locale.getAttribute("aria-disabled")).toBeNull());
   fireEvent.click(locale);
   const language = within(
     await screen.findByRole("listbox", { name: "Language" }),
   );
-  fireEvent.click(language.getByRole("option", { name: "Русский" }));
+  fireEvent.click(language.getByRole("option", { name: "English" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
   await waitFor(
     () => expect(locale.parentElement?.getAttribute("data-slow")).toBe("true"),
@@ -1146,23 +1158,24 @@ test("the language save result waits while another settings picker is open", asy
   );
   expect(
     dialog
-      .getByRole("button", { name: "Language English" })
+      .getByRole("button", { name: "Language Español (not supported)" })
       .parentElement?.getAttribute("data-slow"),
   ).toBe("true");
   fireEvent.click(
     dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
   );
   const time = within(await screen.findByRole("listbox", { name: "Time" }));
-  await act(async () => refuseWrite());
+  await act(async () => finishWrite());
   await act(async () => {
     await new Promise<void>((resolve) =>
       window.setTimeout(resolve, workspaceFeedbackDuration + 1),
     );
   });
-  expect(dialog.queryByText("Couldn’t save settings.")).toBeNull();
+  const result = confirmed ? "Saved “Language”." : "Couldn’t save settings.";
+  expect(dialog.queryByText(result)).toBeNull();
   fireEvent.click(time.getByRole("option", { selected: true }));
-  await dialog.findByText("Couldn’t save settings.");
-}, 8000);
+  await dialog.findByText(result);
+}
 
 test.skipIf(!isAndroid)(
   "keeps the team icon check with the signed-in account across saved-server switches",
@@ -1682,6 +1695,46 @@ test.each([25, 40])(
     expect(write).toHaveBeenCalledOnce();
   },
 );
+test("a late sound refusal reaches the active section exactly once", async () => {
+  const { account } = publishedConversation("Settings");
+  const pending = deferred();
+  const write = vi.fn(async () => {
+    await pending.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  Object.assign(account, {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValue({ desktopNotificationSound: "Bing" }),
+    updateOwnNotification: write,
+  });
+  await openSyntheticDesign();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  function section(name: string) {
+    const back = dialog.queryByRole("button", { name: "Back" });
+    if (back) fireEvent.click(back);
+    fireEvent.click(
+      dialog.queryByRole("tab", { name }) ??
+        dialog.getByRole("button", { name }),
+    );
+  }
+  section("Notifications");
+  stubPlayback();
+  fireEvent.click(await dialog.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  section("Display");
+  expect(dialog.queryByRole("button", { name: "Sound Ripple" })).toBeNull();
+  await act(async () => pending.resolve());
+  const error = await dialog.findByText("Couldn’t save settings.");
+  section("Notifications");
+  await dialog.findByRole("button", { name: "Sound Bing" });
+  expect(dialog.getByText("Couldn’t save settings.")).toBe(error);
+  expect(write).toHaveBeenCalledOnce();
+});
+
 test("the Settings gear reopens a confirmed notification choice while offline", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),

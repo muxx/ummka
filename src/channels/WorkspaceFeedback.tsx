@@ -51,8 +51,19 @@ const emptyFeedback: FeedbackState = { notice: null, announcement: null };
 
 function createAccountNotice(lifetime?: AbortSignal) {
   let current: FeedbackMessage | null = null;
+  let afterError: FeedbackMessage | null = null;
   const listeners = new Set<() => void>();
   function publish(value: FeedbackMessage | null) {
+    if (
+      current?.shown &&
+      current.options.tone === "error" &&
+      value?.shown &&
+      value.options.tone !== "error"
+    ) {
+      afterError = value;
+      return;
+    }
+    if (!value) afterError = null;
     current = value;
     for (const listener of listeners) listener();
   }
@@ -61,7 +72,11 @@ function createAccountNotice(lifetime?: AbortSignal) {
     get: () => current,
     publish,
     expire(value: FeedbackMessage) {
-      if (value === current) publish({ ...value, shown: false });
+      if (value !== current || !value.shown) return;
+      const next = afterError;
+      afterError = null;
+      current = null;
+      publish(next ?? { ...value, shown: false });
     },
     markInline(value: FeedbackMessage) {
       if (value === current && !value.shownInline)
@@ -190,8 +205,10 @@ export function useWorkspaceFeedback(
     );
   }, []);
   const dialogOpen = useSyncExternalStore(
-    accountNotice?.shown ? watchDialogs : ignoreDialogs,
-    () => Boolean(accountNotice?.shown && hasDialog()),
+    accountNotice?.shown || languageResult?.confirmed
+      ? watchDialogs
+      : ignoreDialogs,
+    hasDialog,
   );
   const showAccount =
     accountNotice?.shown &&
@@ -269,11 +286,12 @@ export function useWorkspaceFeedback(
   );
   useEffect(() => {
     if (!languageResult || !language || account.lifetime?.aborted) return;
+    if (languageResult.confirmed && dialogOpen) return;
     const result = takeResult?.();
     if (!result) return;
     if (!result.confirmed) {
       reportSettingsError(report, language);
-    } else if (!hasDialog()) {
+    } else {
       const name = accountLanguageLabel[result.locale];
       report(
         result.locale === "ru"
@@ -285,7 +303,7 @@ export function useWorkspaceFeedback(
         },
       );
     }
-  }, [account, language, languageResult, report, takeResult]);
+  }, [account, language, languageResult, report, takeResult, dialogOpen]);
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;
     const keepActive = (current: FeedbackMessage | null) =>

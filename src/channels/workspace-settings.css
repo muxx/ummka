@@ -308,10 +308,7 @@
     grid-row: 1 / span 2;
   }
 }
-.workspace-settings__panel
-  .window-select__trigger[aria-disabled="true"]:not([aria-busy]),
-.workspace-settings__panel [data-slow="true"] > .window-select__trigger,
-.workspace-settings__panel .settings-check[data-slow="true"] {
+.settings-check[data-disabled]:not([data-busy]) {
   opacity: 0.6;
 }
 .workspace-settings__panel .window-select__reason {
@@ -364,9 +361,6 @@
   .settings-check:not([data-disabled]):hover {
     background: var(--row-hover);
   }
-}
-.settings-check[data-disabled]:not(:has(input[aria-busy])) {
-  opacity: 0.6;
 }
 .settings-check[data-disabled] {
   cursor: default;
@@ -553,12 +547,39 @@
   }
 }
 
+.workspace-settings__panel
+  .window-select__trigger[aria-disabled="true"]:not([aria-busy]),
+.workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
+.workspace-settings__panel .settings-check[data-slow="true"] > * {
+  opacity: 0.6;
+}
+/* Keep focus outlines at full contrast while the value is dimmed. */
+.workspace-settings__panel [data-slow="true"] > .window-select__trigger {
+  border-color: color-mix(in srgb, var(--field-border) 60%, var(--canvas));
+}
+:root[data-keyboard-navigation]
+  .workspace-settings__panel
+  .settings-check[data-slow="true"]
+  > input:focus {
+  opacity: 1;
+}
 .workspace-settings__panel .window-select__trigger[aria-busy] {
   color: var(--text);
 }
 
 .workspace-settings > .workspace-feedback {
   position: absolute;
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: 10px;
   max-width: calc(100% - 24px);
+}
+.workspace-settings[data-platform="android"] > .workspace-feedback {
+  bottom: calc(10px + var(--android-navigation-bottom, 0px));
+}
+@supports (bottom: env(safe-area-inset-bottom)) {
+  .workspace-settings[data-platform] > .workspace-feedback {
+    bottom: calc(
+      10px +
+      var(--android-navigation-bottom, var(--window-dialog-safe-bottom))
+    );
+  }
 }
