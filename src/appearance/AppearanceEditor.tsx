@@ -139,10 +139,10 @@ export default function AppearanceEditor({
     (role) => saved[role].toLowerCase() !== auroraColors[mode][role],
   );
   return (
-    <>
-      <div ref={fields} className="appearance-fields modal-scroll">
-        {isDesktop && <DesktopZoom language={language} />}
-        <h3>{text.theme}</h3>
+    <div ref={fields} className="appearance-fields modal-scroll">
+      {isDesktop && <DesktopZoom language={language} />}
+      <section className="settings-group">
+        <h4>{text.theme}</h4>
         <div className="appearance-card">
           <span className="appearance-swatch" aria-hidden="true" />
           <div>
@@ -153,7 +153,9 @@ export default function AppearanceEditor({
             </small>
           </div>
         </div>
-        <h3>{text.mode}</h3>
+      </section>
+      <section className="settings-group">
+        <h4>{text.mode}</h4>
         <fieldset className="appearance-modes" aria-label={text.mode}>
           {(["system", "light", "dark"] as const).map((value) => (
             <button
@@ -173,7 +175,9 @@ export default function AppearanceEditor({
             </button>
           ))}
         </fieldset>
-        <h3>{text.heading}</h3>
+      </section>
+      <section className="settings-group">
+        <h4>{text.heading}</h4>
         <div className="appearance-colors">
           {editableRoles.map((role) => (
             <label key={role}>
@@ -197,7 +201,7 @@ export default function AppearanceEditor({
           {error?.message ??
             (applied?.key === paletteKey ? applied.message : "")}
         </p>
-      </div>
+      </section>
       <footer className="appearance-actions">
         <button
           className="form-action"
@@ -233,6 +237,6 @@ export default function AppearanceEditor({
           {text.reset}
         </button>
       </footer>
-    </>
+    </div>
   );
 }

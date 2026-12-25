@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -217,6 +218,10 @@ export function UpdateSettings({
 }) {
   const update = useContext(Updates);
   const ru = language === "ru";
+  const analyticsHelp = useId();
+  const analyticsTitle = ru
+    ? "Отправлять аналитику использования приложения"
+    : "Share app usage analytics";
   const notice = update?.settingsNotice;
   const checkButton = useRef<HTMLButtonElement>(null);
   const actionRef = useFocusOnRemoval(checkButton);
@@ -225,7 +230,7 @@ export function UpdateSettings({
       ref={update?.settingsRef}
       className="settings-group settings-updates"
     >
-      <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
+      <h4>{ru ? "Версия и обновления" : "Version and updates"}</h4>
       <p>
         {targetPlatform === "linux"
           ? ru
@@ -296,6 +301,8 @@ export function UpdateSettings({
               >
                 <input
                   type="checkbox"
+                  aria-label={analyticsTitle}
+                  aria-describedby={analyticsHelp}
                   checked={update.statistics.enabled}
                   aria-disabled={
                     update.statistics.status === "saving" || undefined
@@ -304,16 +311,16 @@ export function UpdateSettings({
                     if (update.statistics.status !== "saving")
                       void update.saveStatistics(event.currentTarget.checked);
                   }}
-                />{" "}
-                {ru
-                  ? "Отправлять аналитику использования приложения"
-                  : "Share app usage analytics"}
+                />
+                <span>
+                  <span>{analyticsTitle}</span>
+                  <small id={analyticsHelp}>
+                    {ru
+                      ? "Статистика по версиям приложения и операционным системам. Данные аккаунта и переписка не отправляются."
+                      : "Usage statistics by app version and operating system. Account details and conversations are never sent."}
+                  </small>
+                </span>
               </label>
-              <p>
-                {ru
-                  ? "Статистика по версиям приложения и операционным системам. Данные аккаунта и переписка не отправляются."
-                  : "Usage statistics by app version and operating system. Account details and conversations are never sent."}
-              </p>
               {update.statistics.status === "failed" && (
                 <p role="alert">
                   {ru

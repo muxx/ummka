@@ -675,6 +675,7 @@ test("the app usage setting persists opt-out and manual updates remain available
     );
     const box = screen.getByRole<HTMLInputElement>("checkbox", {
       name: "Share app usage analytics",
+      description: /Usage statistics by app version/,
     });
     expect(box.checked).toBe(true);
     box.focus();

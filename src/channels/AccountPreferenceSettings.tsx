@@ -241,49 +241,51 @@ export function AccountPreferenceSettings({
         ? "code"
         : "enter";
     return (
-      <div className="settings-fields" data-page="messages">
+      <>
         {offline}
-        <h4>{label("Редактор", "Composer")}</h4>
-        {select(
-          "send",
-          names.send,
-          current,
-          [
+        <section className="settings-group" data-page="messages">
+          <h4>{label("Редактор", "Composer")}</h4>
+          {select(
+            "send",
+            names.send,
+            current,
             [
-              "enter",
-              label(
-                "Enter, новая строка — Shift+Enter",
-                "Enter, new line with Shift+Enter",
-              ),
+              [
+                "enter",
+                label(
+                  "Enter, новая строка — Shift+Enter",
+                  "Enter, new line with Shift+Enter",
+                ),
+              ],
+              [
+                "mod",
+                label(
+                  `${mod}+Enter, Enter — новая строка`,
+                  `${mod}+Enter, new line with Enter`,
+                ),
+              ],
+              [
+                "code",
+                label(
+                  `${mod}+Enter только в блоке кода`,
+                  `${mod}+Enter in code blocks only`,
+                ),
+              ],
             ],
-            [
-              "mod",
-              label(
-                `${mod}+Enter, Enter — новая строка`,
-                `${mod}+Enter, new line with Enter`,
-              ),
-            ],
-            [
-              "code",
-              label(
-                `${mod}+Enter только в блоке кода`,
-                `${mod}+Enter in code blocks only`,
-              ),
-            ],
-          ],
-          (value) => {
-            if (value === "enter" || value === "mod" || value === "code")
-              return { kind: "send", value };
-          },
-        )}
-      </div>
+            (value) => {
+              if (value === "enter" || value === "mod" || value === "code")
+                return { kind: "send", value };
+            },
+          )}
+        </section>
+      </>
     );
   }
   return (
-    <div className="settings-fields">
+    <>
       {offline}
       {preferences && display ? (
-        <>
+        <section className="settings-group">
           <h4>{label("Сообщения", "Messages")}</h4>
           {desktop &&
             toggle(
@@ -323,79 +325,82 @@ export function AccountPreferenceSettings({
                 value: value === "collapsed",
               }),
             )}
-          <h4>{label("Люди и время", "People and time")}</h4>
-          {select(
-            "nameFormat",
-            names.nameFormat,
-            preferences.nameFormat,
-            [
-              ["full_name", label("Имя и фамилия", "Full name")],
-              [
-                "nickname_full_name",
-                label("Псевдоним, иначе имя", "Nickname or full name"),
-              ],
-              ["username", label("Логин", "Username")],
-            ],
-            (value) => {
-              if (
-                value === "username" ||
-                value === "full_name" ||
-                value === "nickname_full_name"
-              )
-                return { kind: "nameFormat", value };
-            },
-            lockNames
-              ? label(
-                  "Задаёт администратор сервера",
-                  "Set by your server administrator",
-                )
-              : undefined,
-          )}
-          {toggle(
-            "postPresence",
-            names.postPresence,
-            display.showPostPresence !== false,
-            label(
-              "В сети, отошёл, не беспокоить",
-              "Online, away, do not disturb",
-            ),
-          )}
-          {select(
-            "clock",
-            names.clock,
-            display.useMilitaryTime ? "24" : "12",
-            [
-              ["24", label("24 часа · 16:05", "24-hour · 16:05")],
-              ["12", label("12 часов · 4:05 PM", "12-hour · 4:05 PM")],
-            ],
-            (value) => ({ kind: "clock", value: value === "24" }),
-          )}
-        </>
+        </section>
       ) : (
-        <>
-          {missingPreferences}
-          <h4>{label("Люди и время", "People and time")}</h4>
-        </>
+        missingPreferences
       )}
-      {displayTimezone && (
-        <AccountTimezoneSelect
-          preference={displayTimezone}
-          cached={cachedTimezone}
-          context={context}
-          language={language}
-          offlineId={reason && offlineId}
-          saved={saved}
-          failed={failed}
-        />
-      )}
-      {accountLanguage && (
-        <AccountLanguageSelect
-          preference={accountLanguage}
-          language={language}
-          offlineId={reason && offlineId}
-        />
-      )}
-    </div>
+      <section className="settings-group">
+        <h4>{label("Люди и время", "People and time")}</h4>
+        {preferences && display && (
+          <>
+            {select(
+              "nameFormat",
+              names.nameFormat,
+              preferences.nameFormat,
+              [
+                ["full_name", label("Имя и фамилия", "Full name")],
+                [
+                  "nickname_full_name",
+                  label("Псевдоним, иначе имя", "Nickname or full name"),
+                ],
+                ["username", label("Логин", "Username")],
+              ],
+              (value) => {
+                if (
+                  value === "username" ||
+                  value === "full_name" ||
+                  value === "nickname_full_name"
+                )
+                  return { kind: "nameFormat", value };
+              },
+              lockNames
+                ? label(
+                    "Задаёт администратор сервера",
+                    "Set by your server administrator",
+                  )
+                : undefined,
+            )}
+            {toggle(
+              "postPresence",
+              names.postPresence,
+              display.showPostPresence !== false,
+              label(
+                "В сети, отошёл, не беспокоить",
+                "Online, away, do not disturb",
+              ),
+            )}
+            {select(
+              "clock",
+              names.clock,
+              display.useMilitaryTime ? "24" : "12",
+              [
+                ["24", label("24 часа · 16:05", "24-hour · 16:05")],
+                ["12", label("12 часов · 4:05 PM", "12-hour · 4:05 PM")],
+              ],
+              (value) => ({ kind: "clock", value: value === "24" }),
+            )}
+          </>
+        )}
+        {displayTimezone && (
+          <AccountTimezoneSelect
+            preference={displayTimezone}
+            cached={cachedTimezone}
+            context={context}
+            language={language}
+            offlineId={reason && offlineId}
+            saved={saved}
+            failed={failed}
+          />
+        )}
+        {accountLanguage && (
+          <AccountLanguageSelect
+            preference={accountLanguage}
+            language={language}
+            offlineId={reason && offlineId}
+          />
+        )}
+      </section>
+    </>
   );
 }
 
@@ -551,7 +556,7 @@ function AccountTimezoneSelect({
             className="form-action"
             onClick={(event) => {
               event.currentTarget
-                .closest("section")
+                .closest<HTMLElement>(".workspace-settings__panel")
                 ?.focus({ preventScroll: true });
               retry((previous) => previous + 1);
             }}

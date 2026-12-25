@@ -38,8 +38,8 @@ export function DesktopZoom({ language }: { language: EntryLanguage }) {
     );
   }
   return (
-    <div className="desktop-zoom">
-      <h3>{ru ? "Масштаб интерфейса" : "Interface zoom"}</h3>
+    <div className="settings-group desktop-zoom">
+      <h4>{ru ? "Масштаб интерфейса" : "Interface zoom"}</h4>
       <div>
         {button("zoom-out", "")}
         <span aria-live="polite">{value}%</span>

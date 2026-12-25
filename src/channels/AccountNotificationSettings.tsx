@@ -275,7 +275,7 @@ export function AccountNotificationSettings({
     groups.sort((a, b) => Number(b[2] === "push") - Number(a[2] === "push"));
   return (
     <>
-      <div className="settings-fields account-notifications">
+      <div className="account-notifications">
         {!online && (
           <p className="settings-offline" role="status">
             {ru ? "Нет подключения к серверу." : "You’re offline."}
@@ -314,7 +314,7 @@ export function AccountNotificationSettings({
               if (route && delivery?.[route] !== true) {
                 const disabled = delivery?.[route] === false;
                 return (
-                  <section key={title}>
+                  <section className="settings-group" key={title}>
                     <h4
                       ref={route === "push" ? mobileHeading : undefined}
                       tabIndex={route === "push" ? -1 : undefined}
@@ -341,6 +341,7 @@ export function AccountNotificationSettings({
               return (
                 known.length > 0 && (
                   <section
+                    className="settings-group"
                     key={title}
                     onFocusCapture={
                       route === "push"

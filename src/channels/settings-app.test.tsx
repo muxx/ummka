@@ -79,11 +79,28 @@ test.each([false, true])(
     const display = findSection("Display");
     if (!display) throw Error("Missing Display");
     fireEvent.click(display);
-    await dialog.findByText("People and time");
+    const people = await dialog.findByRole("heading", {
+      name: "People and time",
+    });
+    const group = people.closest(".settings-group");
+    expect(group?.querySelectorAll("h4")).toHaveLength(1);
+    expect(group?.querySelector(".window-select")).toBeTruthy();
     const clickToReply = dialog.queryByRole<HTMLInputElement>("checkbox", {
       name: "Open threads by clicking a message",
     });
     expect(clickToReply?.checked).toBe(isMobile ? undefined : true);
+    if (clickToReply) {
+      const row = clickToReply.closest("label");
+      if (!row) throw Error("Missing check row");
+      row.scrollIntoView = vi.fn();
+      act(() => clickToReply.focus());
+      fireEvent.resize(window);
+      expect(row.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+        block: "nearest",
+        inline: "nearest",
+      });
+      expect(document.activeElement).toBe(clickToReply);
+    }
     expect(Boolean(dialog.queryByRole("button", { name: /^Images / }))).toBe(
       !isMobile,
     );
@@ -686,8 +703,13 @@ test("the time zone list retries separately, searches server choices and keeps a
   expect(error.getAttribute("aria-live")).toBe("polite");
   expect(picker.getAttribute("aria-describedby")).toBe(error.id);
   expect(picker.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  const retry = dialog.getByRole("button", { name: "Retry" });
+  act(() => retry.focus());
+  fireEvent.click(retry);
   await waitFor(() => expect(picker.hasAttribute("aria-disabled")).toBe(false));
+  expect(document.activeElement).toBe(
+    picker.closest(".workspace-settings__panel"),
+  );
   expect(picker.hasAttribute("aria-describedby")).toBe(false);
   expect(loading.textContent).toBe("");
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -8,8 +8,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px 16px;
-  min-block-size: 40px;
-  padding: 6px 8px;
   border-radius: 6px;
 }
 .account-security__text {
@@ -28,9 +26,4 @@
   font-size: 0.8rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-@media (max-width: 740px) {
-  .account-security__row {
-    min-block-size: 44px;
-  }
 }

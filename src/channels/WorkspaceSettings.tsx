@@ -243,6 +243,19 @@ export default function WorkspaceSettings({
         )
         ?.focus();
   }, [compact, active]);
+  // A desktop zoom step can shrink the pane without changing the layout.
+  useEffect(() => {
+    if (isMobile) return;
+    function revealFocus() {
+      const field = panel.current?.querySelector(":focus-visible");
+      (field?.closest(".settings-check") ?? field)?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
+    window.addEventListener("resize", revealFocus);
+    return () => window.removeEventListener("resize", revealFocus);
+  }, []);
   const previousCompact = useRef(compact);
   useLayoutEffect(() => {
     const resized = previousCompact.current !== compact;
@@ -420,47 +433,53 @@ export default function WorkspaceSettings({
                 <UpdateSettings language={language} saveDrafts={saveDrafts} />
               </>
             )}
-            {active === "sidebar" &&
-              (sidebar ? (
-                <WindowSelect
-                  label={text.limit}
-                  busy={savingPreference(sidebar.actions, "limit")}
-                  slow={sidebar.actions.blocked(["limit"])?.slow}
-                  hint={
-                    language === "ru"
-                      ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
-                      : "Unread conversations and the open conversation always stay visible. You can also change this under Show in the Direct Messages menu."
-                  }
-                  value={String(sidebar.limit)}
-                  options={[
-                    ...new Set<number>([...conversationLimits, sidebar.limit]),
-                  ]
-                    .sort((a, b) => a - b)
-                    .map((n) => ({
-                      label: String(n),
-                      value: String(n),
-                    }))}
-                  disabled={
-                    !sidebar.online || !!sidebar.actions.blocked(["limit"])
-                  }
-                  disabledReason={
-                    !sidebar.online ? text.unavailable : undefined
-                  }
-                  onChange={(value) => {
-                    const limit = conversationLimits.find(
-                      (n) => String(n) === value,
-                    );
-                    if (limit)
-                      changeConversationLimit(sidebar, limit, {
-                        onWriteFailure: () =>
-                          feedback("limit", text.limit, false),
-                        onVerified: () => feedback("limit", text.limit, true),
-                      });
-                  }}
-                />
-              ) : (
-                <p className="settings-note">{text.unavailable}</p>
-              ))}
+            {active === "sidebar" && (
+              <div className="settings-group">
+                {sidebar ? (
+                  <WindowSelect
+                    label={text.limit}
+                    busy={savingPreference(sidebar.actions, "limit")}
+                    slow={sidebar.actions.blocked(["limit"])?.slow}
+                    hint={
+                      language === "ru"
+                        ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
+                        : "Unread conversations and the open conversation always stay visible. You can also change this under Show in the Direct Messages menu."
+                    }
+                    value={String(sidebar.limit)}
+                    options={[
+                      ...new Set<number>([
+                        ...conversationLimits,
+                        sidebar.limit,
+                      ]),
+                    ]
+                      .sort((a, b) => a - b)
+                      .map((n) => ({
+                        label: String(n),
+                        value: String(n),
+                      }))}
+                    disabled={
+                      !sidebar.online || !!sidebar.actions.blocked(["limit"])
+                    }
+                    disabledReason={
+                      !sidebar.online ? text.unavailable : undefined
+                    }
+                    onChange={(value) => {
+                      const limit = conversationLimits.find(
+                        (n) => String(n) === value,
+                      );
+                      if (limit)
+                        changeConversationLimit(sidebar, limit, {
+                          onWriteFailure: () =>
+                            feedback("limit", text.limit, false),
+                          onVerified: () => feedback("limit", text.limit, true),
+                        });
+                    }}
+                  />
+                ) : (
+                  <p className="settings-note">{text.unavailable}</p>
+                )}
+              </div>
+            )}
             {active === "display" && (
               <p
                 className={
