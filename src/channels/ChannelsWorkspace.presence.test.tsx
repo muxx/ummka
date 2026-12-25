@@ -534,6 +534,7 @@ test.each(["applied", "previous", "unknown", "different"])(
       outcome === "unknown" ? 503 : 0,
     );
     const warning = confirm.getByRole("alert");
+    const announcement = confirm.getByRole("status");
     fireEvent.click(confirm.getByRole("button", { name: "Check" }));
     expect(confirm.getByRole("alert")).toBe(warning);
     expect(
@@ -552,6 +553,7 @@ test.each(["applied", "previous", "unknown", "different"])(
       await confirm.findByText(
         "Current status is “Away”. Automatic replies are off.",
       );
+      expect(announcement.textContent).toContain("Away");
       expect(confirm.queryByText("Status did not change.")).toBeNull();
       expect(confirm.queryByRole("alert")).toBeNull();
     } else if (outcome === "previous") {
@@ -636,6 +638,8 @@ test.each([
   "a failed check",
   "an overlapping Out of Office read",
   "a verified return to Out of Office",
+  "a poll after Check",
+  "a refusal following an Out of Office poll",
 ])("an uncertain change from Away stays read-only after %s", async (event) => {
   const fixture = presenceFixture("ooo");
   const { choices } = await openPresence("Out of office");
@@ -649,11 +653,28 @@ test.each([
   await screen.findByText(away);
   fireEvent.click(action);
   await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  if (event === "a refusal following an Out of Office poll") {
+    await act(async () => fixture.readStatus("ooo"));
+    await act(async () => fixture.writes[1].reply(403));
+    expect(screen.getByRole("alert").textContent).toContain("server refused");
+    expect(
+      screen.getByRole("button", { name: "Retry: change to “Online”" }),
+    ).toBeTruthy();
+    return;
+  }
   const overlap = event === "an overlapping Out of Office read";
   if (overlap) await act(async () => fixture.readStatus("ooo"));
   await act(async () => fixture.writes[1].reply(503));
   const check = screen.getByRole("button", { name: "Check" });
   check.focus();
+  if (event === "a poll after Check") {
+    fixture.replyToRead("ooo");
+    await act(async () => fireEvent.click(check));
+    await act(async () => fixture.readStatus("away"));
+    expect(screen.getByText(away)).toBeTruthy();
+    expect(screen.queryByText("Status did not change.")).toBeNull();
+    return;
+  }
   if (event === "a verified return to Out of Office") {
     fixture.replyToRead("ooo");
     await act(async () => fireEvent.click(check));

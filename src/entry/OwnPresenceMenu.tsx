@@ -81,9 +81,18 @@ function deadline(minutes: number, now: number) {
 const choices = ["online", "away", "dnd", "invisible"] as const;
 type Confirmation = {
   choice: OwnPresenceChoice;
-  state: "confirm" | "denied" | "unknown" | "previous";
+  state: "confirm" | "denied" | "unknown" | "previous" | "checked";
   observed?: PresenceRow;
 };
+
+// The original Out of Office confirmation has no alternative row.
+function samePresence(a?: PresenceRow, b?: PresenceRow) {
+  const badge = currentBadge(a) ?? "ooo";
+  return (
+    badge === (currentBadge(b) ?? "ooo") &&
+    (badge !== "dnd" || a?.dndEndTime === b?.dndEndTime)
+  );
+}
 
 export function OwnPresenceMenu({
   anchor,
@@ -154,6 +163,16 @@ export function OwnPresenceMenu({
     : plan && latest?.status !== "ooo"
       ? latest
       : undefined;
+  // A new observation can retire a settled result. An uncertain write
+  // still needs Check unless the observer confirms the requested choice.
+  if (
+    plan &&
+    !busy &&
+    plan.state !== "confirm" &&
+    plan.state !== "unknown" &&
+    !samePresence(plan.observed, latest)
+  )
+    setPlan({ choice: plan.choice, state: "confirm" });
   const changed = Boolean(other);
   const alreadyApplied = Boolean(
     plan && other && confirmsChoice(other, plan.choice),
@@ -299,7 +318,7 @@ export function OwnPresenceMenu({
             setPlan({
               ...plan,
               state: refused ? "denied" : "unknown",
-              observed: other,
+              observed: refused ? observer.get(ownerId) : other,
             });
           setFailures((count) => count + 1);
         }
@@ -316,7 +335,16 @@ export function OwnPresenceMenu({
       if (controller.signal.aborted) return;
       if (confirmsChoice(checked, choice)) complete(checked, true);
       else
-        setPlan((previous) => previous && { ...previous, state: "previous" });
+        setPlan(
+          (previous) =>
+            previous && {
+              ...previous,
+              observed: checked,
+              state: samePresence(previous.observed, checked)
+                ? "previous"
+                : "checked",
+            },
+        );
     } catch (error) {
       if (!controller.signal.aborted) {
         const issue = directoryProblem(error);
@@ -483,21 +511,19 @@ export function OwnPresenceMenu({
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
     const observed = currentBadge(other);
-    // A poll can confirm the requested choice, but only Check can resolve
-    // an uncertain write to a different value. Compare with the pre-write row.
-    const superseded =
-      observed !== currentBadge(before) ||
-      (observed === "dnd" && other?.dndEndTime !== before?.dndEndTime);
+    const checkedBadge = state === "checked" ? currentBadge(before) : undefined;
     const checking = state === "unknown";
     const progress =
       inFlight?.operation === "write"
         ? text.pending
         : inFlight?.operation === "read"
           ? confirmation.checking
-          : "";
+          : checkedBadge
+            ? text.title + " " + confirmation.quote(labels[checkedBadge])
+            : "";
     const message = !live
       ? confirmation.offline
-      : (!checking && superseded) || state === "confirm"
+      : state === "checked" || state === "confirm"
         ? undefined
         : other && state === "denied"
           ? text.failed
