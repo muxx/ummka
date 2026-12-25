@@ -1514,9 +1514,14 @@ test.each([
   }
 });
 
-test.each([false, true])(
-  "keep the opening layout when history settles (clearing: %s)",
-  async (clearing) => {
+test.each([
+  { online: true, clearing: false },
+  { online: true, clearing: true },
+  { online: false, clearing: false },
+  { online: false, clearing: true },
+])(
+  "keep the opening layout when history settles (initially online: $online, clearing: $clearing)",
+  async ({ online, clearing }) => {
     const f = fixture({ customStatuses: true });
     let finish!: () => void;
     f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
@@ -1532,8 +1537,10 @@ test.each([false, true])(
     f.connection.writeOwnCustomStatus = vi.fn(
       () => new Promise<void>(() => {}),
     );
+    f.show({ online });
     click("Account");
     click("Set a custom status");
+    if (!online) f.show({ online: true });
     const field = textBox("Status");
     const fields = field.closest(".own-status-fields");
     expect(fields?.hasAttribute("data-reserve-choices")).toBe(true);
@@ -1575,6 +1582,100 @@ test("reconnecting after a failed profile read disables Retry and announces the 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test.each(["cleared", "failed", "reconnected"])(
+  "a cached status keeps the compact opening height while history waits (%s)",
+  async (result) => {
+    const f = fixture({
+      customStatuses: true,
+      cached: {
+        ...identity,
+        customStatus: {
+          updateAt: 5,
+          status: { emoji: "eyes", text: "On duty", expiresAt: null },
+        },
+      },
+    });
+    f.connection.readOwnCustomStatus =
+      result !== "failed"
+        ? vi.fn().mockResolvedValue(null)
+        : vi.fn().mockRejectedValue(new Error());
+    let finish!: () => void;
+    f.connection.readRecentCustomStatuses = vi.fn(
+      () =>
+        new Promise<[]>((resolve) => {
+          finish = () => resolve([]);
+        }),
+    );
+    const style = document.createElement("style");
+    style.textContent = ".own-status-fields { height: 194.5px; }";
+    document.head.append(style);
+    try {
+      if (result === "reconnected") f.show({ online: false });
+      click("Account");
+      click("On duty");
+      if (result === "reconnected") f.show({ online: true });
+      const field = textBox("Status");
+      const fields = field.closest<HTMLElement>(".own-status-fields");
+      expect(field.value).toBe("On duty");
+      await act(async () => {});
+      expect(field.value).toBe(result !== "failed" ? "" : "On duty");
+      expect(fields?.style.height).toBe(isMobile ? "" : "194.5px");
+      await act(async () => finish());
+      expect(fields?.style.height).toBe("");
+    } finally {
+      style.remove();
+    }
+  },
+);
+
+test("history arriving during profile retry keeps the draft anchored and held Enter cannot submit", async () => {
+  const f = fixture({ customStatuses: true });
+  let finish!: () => void;
+  let retryDone!: () => void;
+  f.connection.readOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockImplementation(
+      () =>
+        new Promise<null>((resolve) => {
+          retryDone = () => resolve(null);
+        }),
+    );
+  f.connection.readRecentCustomStatuses = vi.fn(
+    () =>
+      new Promise<[]>((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  f.connection.writeOwnCustomStatus = vi.fn();
+  click("Account");
+  click("Set a custom status");
+  input("Status", "Typing");
+  const field = textBox("Status");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await act(async () => finish());
+  expect(
+    field.closest(".own-status-fields")?.hasAttribute("data-reserve-choices"),
+  ).toBe(true);
+  await act(async () => retryDone());
+  expect(document.activeElement).toBe(field);
+  expect(
+    field.closest(".own-status-fields")?.hasAttribute("data-reserve-choices"),
+  ).toBe(false);
+  expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false);
+  expect(f.connection.writeOwnCustomStatus).not.toHaveBeenCalled();
+  fireEvent.keyUp(field, { key: "Enter" });
+  expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
+  const form = field.closest("form");
+  if (!form) throw new Error("Missing status form");
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce(),
+  );
 });
 
 test("a typed draft retains the opening layout when profile fails before history", async () => {
@@ -1630,8 +1731,10 @@ test("an offline history retry preserves the failure and waits for an explicit r
   click("Account");
   click("Set a custom status");
   const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
   f.show({ online: false });
   expect(retry.hasAttribute("disabled")).toBe(true);
+  expect(document.activeElement).toBe(textBox("Status"));
   fireEvent.click(retry);
   f.show({ online: true });
   await act(async () => {});
@@ -1640,6 +1743,21 @@ test("an offline history retry preserves the failure and waits for an explicit r
   click("Retry");
   await act(async () => {});
   expect(f.connection.readRecentCustomStatuses).toHaveBeenCalledTimes(2);
+});
+
+test("going offline from history Retry returns keyboard input to the draft", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockRejectedValue(new Error());
+  click("Account");
+  click("Set a custom status");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  f.show({ online: false });
+  await userEvent.setup().keyboard("Typing");
+  expect(textBox("Status").value).toBe("Typing");
 });
 
 test("retrying a profile read keeps the feedback beside a typed draft", async () => {

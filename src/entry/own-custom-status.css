@@ -124,6 +124,18 @@
 .own-status-editor .own-profile-actions {
   flex-wrap: wrap;
 }
+.own-status-decisions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: inherit;
+}
+@media (max-width: 740px) {
+  .own-status-fields > p > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .own-status-editor[data-platform] .own-status-fields > p > button {
   min-width: 44px;
   min-height: 44px;

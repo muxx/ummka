@@ -291,15 +291,24 @@ export function useOwnCustomStatusEditor(
       if (!signal.aborted) setPhase("idle");
     }
   }
-  const waiting =
+  const choicesPending =
     online &&
     ((current === undefined && issue !== "load") || recent === undefined);
+  const reading =
+    choicesPending || (online && (profilePending || recent === "retry"));
+  // A retry can outlive the other initial read. Keep the opening layout
+  // until both settle, without expanding it again on a later retry.
+  const [opened, setOpened] = useState(false);
+  useLayoutEffect(() => {
+    if (online && !reading) setOpened(true);
+  }, [online, reading]);
   return {
     current,
     recent: Array.isArray(recent) ? recent : [],
     recentFailed: recent === null,
-    waiting,
-    reading: waiting || (online && (profilePending || recent === "retry")),
+    choicesPending,
+    waiting: !opened && reading,
+    reading,
     issue:
       workspace.policy.server.value?.customUserStatusesEnabled !== true
         ? ("disabled" as const)
