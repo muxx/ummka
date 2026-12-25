@@ -162,26 +162,13 @@ function mountSidebarDrafts(
       notify();
     });
   }
-  return { account, entry, publish, readWorkingDrafts };
-}
-
-test.skipIf(!buildPlatform.targetPlatform).each(["empty", "local", "error"])(
-  "an open draft list waits for a confirmed snapshot after its last local draft disappears (%s)",
-  async (answer) => {
-    const { account, readWorkingDrafts, publish } = mountSidebarDrafts(
-      Promise.resolve(draftList([channelDraft])),
-    );
-    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
-    const pane = await screen.findByRole("region", { name: "Drafts" });
-    const ui = within(pane);
-    await ui.findByRole("button", { name: /Channel draft/ });
+  async function forgetSnapshot() {
     const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
     if (!notify) throw Error("Missing draft subscription");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    pane.focus();
     readWorkingDrafts.mockResolvedValue({
       ...draftList([]),
       server: { kind: "unloaded" },
@@ -189,6 +176,43 @@ test.skipIf(!buildPlatform.targetPlatform).each(["empty", "local", "error"])(
     await act(async () => {
       notify();
     });
+    return notify;
+  }
+  return { account, entry, publish, readWorkingDrafts, forgetSnapshot };
+}
+
+test.skipIf(!isAndroid)(
+  "the draft loading delay restarts when Channels closes",
+  async () => {
+    const { forgetSnapshot } = mountSavedChannelDraft();
+    await screen.findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const ui = within(await screen.findByRole("region", { name: "Drafts" }));
+    await ui.findByRole("button", { name: /Channel draft/ });
+    await forgetSnapshot();
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    act(() => vi.advanceTimersByTime(1500));
+    fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+    act(() => vi.advanceTimersByTime(999));
+    expect(ui.queryByText("Loading drafts…")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(ui.getByText("Loading drafts…")).toBeTruthy();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform).each(["empty", "local", "error"])(
+  "an open draft list waits for a confirmed snapshot after its last local draft disappears (%s)",
+  async (answer) => {
+    const { account, readWorkingDrafts, publish, forgetSnapshot } =
+      mountSidebarDrafts(Promise.resolve(draftList([channelDraft])));
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const pane = await screen.findByRole("region", { name: "Drafts" });
+    const ui = within(pane);
+    await ui.findByRole("button", { name: /Channel draft/ });
+    pane.focus();
+    const notify = await forgetSnapshot();
     expect(ui.queryByText("No drafts")).toBeNull();
     expect(ui.queryByRole("button", { name: /Channel draft/ })).toBeNull();
     const reads = readWorkingDrafts.mock.calls.length;
