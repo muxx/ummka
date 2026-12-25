@@ -1,11 +1,10 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import {
-  type CollectionKind,
-  CollectionLoading,
-} from "./CollectionLoading.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+
+export type CollectionKind = "all" | "pins" | "mentions" | "reactions";
 
 export function CollectionReadNotice({
   kind,
@@ -107,7 +106,7 @@ export function CollectionReadNotice({
   }, [denied, failed, heading, kind, list, loading, refreshing]);
   return (
     <>
-      <span className="collection-announcement" role="status">
+      <span className="list-announcement" role="status">
         {announcement}
       </span>
       {denied && (
@@ -124,7 +123,18 @@ export function CollectionReadNotice({
           }
         />
       )}
-      {loading && <CollectionLoading kind={kind} language={language} />}
+      {loading && (
+        <ListLoading
+          message={
+            {
+              all: text.loadingSaved,
+              pins: text.loading,
+              mentions: text.loadingMentions,
+              reactions: text.loadingReactions,
+            }[kind]
+          }
+        />
+      )}
       {(refreshing || failed) && (
         <PanelState
           variant={
@@ -169,7 +179,7 @@ export function CollectionReadNotice({
         />
       )}
       {coldFailure && (
-        <span className="collection-announcement" role="alert">
+        <span className="list-announcement" role="alert">
           {text.firstReadAnnouncement(name, reason)}
         </span>
       )}

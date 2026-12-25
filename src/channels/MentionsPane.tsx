@@ -2,7 +2,6 @@ import { memo, type ReactNode, useEffect, useId, useMemo, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
-import { CollectionRefresh } from "./CollectionLoading.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
 import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
@@ -15,6 +14,7 @@ import {
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { useAccountTimeZone } from "./display-preferences.ts";
+import { ListRefresh } from "./ListLoading.tsx";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import type { openMentionList } from "./mention-list.ts";
 import { PageEdge } from "./PageEdge.tsx";
@@ -118,7 +118,7 @@ export function MentionsPane({
   close: () => void;
 }) {
   const progress = (
-    <CollectionRefresh status={state.status} language={language} />
+    <ListRefresh active={state.status === "refreshing"} language={language} />
   );
   const text = mentionCopy[language],
     common = collectionCopy[language];

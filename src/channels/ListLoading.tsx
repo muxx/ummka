@@ -1,30 +1,25 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useLayoutEffect, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelState } from "./PanelState.tsx";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
-import "./collection-loading.css";
+import "./list-loading.css";
 
-export type CollectionKind = "all" | "pins" | "mentions" | "reactions";
-
-export function CollectionLoading({
-  kind,
-  language,
+export function ListLoading({
+  message,
+  active = true,
+  ref,
 }: {
-  kind: CollectionKind;
-  language: EntryLanguage;
+  message: string;
+  active?: boolean;
+  ref?: Ref<HTMLDivElement>;
 }) {
-  const text = collectionCopy[language];
-  const visible = useDelayedVisibility(true);
-  const message = {
-    all: text.loadingSaved,
-    pins: text.loading,
-    mentions: text.loadingMentions,
-    reactions: text.loadingReactions,
-  }[kind];
-  // CollectionScroll tracks the pending state even before the caption appears.
+  const visible = useDelayedVisibility(active);
+  // Keep the focus target and live region mounted before the caption appears.
   return (
     <PanelState
+      ref={ref}
+      className="list-loading"
       variant="pending"
       quiet={!visible}
       role="status"
@@ -64,14 +59,14 @@ function fadeProgress(node: HTMLElement, setFading: (value: boolean) => void) {
   };
 }
 
-export function CollectionRefresh({
-  status,
+export function ListRefresh({
+  active,
   language,
 }: {
-  status: string;
+  active: boolean;
   language: EntryLanguage;
 }) {
-  const visible = useDelayedVisibility(status === "refreshing", 5_000);
+  const visible = useDelayedVisibility(active, 5_000);
   const [fading, setFading] = useState(false);
   const displayed = visible || fading;
   const indicator = useRef<HTMLSpanElement>(null);
@@ -85,7 +80,7 @@ export function CollectionRefresh({
     const measure = () => {
       node.removeAttribute("data-narrow");
       const title =
-        header.querySelector("h2 > span") ?? header.querySelector("h2");
+        header.querySelector("h2 > span") ?? header.querySelector("h1, h2");
       if (
         header.offsetWidth <= 400 ||
         (title && title.scrollWidth > title.clientWidth)
@@ -112,17 +107,17 @@ export function CollectionRefresh({
 
   return (
     <>
-      <span className="collection-announcement" role="status">
+      <span className="list-announcement" role="status">
         {visible && text.updatingList}
       </span>
       <span
         ref={indicator}
-        className="collection-refresh"
+        className="list-refresh"
         aria-hidden="true"
         data-visible={visible || undefined}
         data-fading={fading || undefined}
       >
-        <span className="collection-refresh__label">{text.updating}</span>
+        <span className="list-refresh__label">{text.updating}</span>
       </span>
     </>
   );

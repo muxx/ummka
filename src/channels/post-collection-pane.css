@@ -336,15 +336,6 @@
   min-width: 0;
 }
 
-.collection-announcement {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .collection-edge--action:has(> [data-collection-page="newer"])
   ~ .collection-edge--action:has(> [data-collection-page="older"]) {
   margin-block-start: 46px;

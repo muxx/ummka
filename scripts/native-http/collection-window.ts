@@ -288,6 +288,16 @@ export function collectionWindowFixture() {
         notify_props: { channel: "false", mention_keys: "" },
         timezone: { useAutomaticTimezone: "false", manualTimezone: "UTC" },
       });
+    } else if (path === `teams/${team}/posts/search`) {
+      assert.deepEqual(await requestJson(req), {
+        terms: "from:reader",
+        is_or_search: false,
+        include_deleted_channels: true,
+        time_zone_offset: 0,
+        page: 0,
+        per_page: 20,
+      });
+      send({ ...posts([]), matches: {} }, "POST");
     } else if (path === "posts/search") {
       const query = await requestJson(req);
       assert(

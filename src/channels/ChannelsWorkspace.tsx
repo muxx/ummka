@@ -218,7 +218,11 @@ import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { threadSubscriptionFeedbackKey } from "./ThreadActions.tsx";
-import { inboxListPlace, ThreadInboxPane } from "./ThreadInboxPane.tsx";
+import {
+  inboxListPlace,
+  ThreadInboxPane,
+  ThreadInboxRefresh,
+} from "./ThreadInboxPane.tsx";
 import {
   type OpenThreadSession,
   ReplyOpening,
@@ -4733,25 +4737,33 @@ export function ChannelsWorkspace({
               )
             : inbox.visible
               ? (id, ref) => (
-                  <div className="inbox-heading panel-heading">
-                    <div>
-                      <ThreadMark />
-                      <h1
-                        className="panel-heading__title"
-                        id={id}
-                        ref={ref}
-                        tabIndex={-1}
-                      >
-                        {inboxText.title}
-                      </h1>
-                    </div>
-                    <span className="panel-heading__detail">
-                      <span role="status" aria-atomic="true">
-                        {threadRead.status}
+                  <>
+                    <div className="inbox-heading panel-heading">
+                      <div>
+                        <ThreadMark />
+                        <h1
+                          className="panel-heading__title"
+                          id={id}
+                          ref={ref}
+                          tabIndex={-1}
+                        >
+                          {inboxText.title}
+                        </h1>
+                      </div>
+                      <span className="panel-heading__detail">
+                        <span role="status" aria-atomic="true">
+                          {threadRead.status}
+                        </span>
+                        {!threadRead.status && inboxText.description}
                       </span>
-                      {!threadRead.status && inboxText.description}
-                    </span>
-                  </div>
+                    </div>
+                    {inbox.state && (
+                      <ThreadInboxRefresh
+                        state={inbox.state}
+                        language={language}
+                      />
+                    )}
+                  </>
                 )
               : !directoryOpen && channel && !historyDenied
                 ? (id, ref) => (

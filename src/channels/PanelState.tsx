@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode, Ref } from "react";
 import "./panel-styles.css";
 
 export function PanelState({
+  className,
   variant,
   title,
   titleRef,
@@ -11,6 +12,7 @@ export function PanelState({
   quiet,
   ref,
 }: {
+  className?: string;
   variant: "pending" | "empty" | "error" | "offline" | "refresh" | "stale";
   title?: ReactNode;
   titleRef?: Ref<HTMLHeadingElement>;
@@ -22,7 +24,7 @@ export function PanelState({
 }) {
   return (
     <div
-      className={`panel-state panel-state--${variant}`}
+      className={`panel-state panel-state--${variant}${className ? ` ${className}` : ""}`}
       data-quiet={quiet || undefined}
       role={title ? role : undefined}
       tabIndex={ref ? -1 : undefined}

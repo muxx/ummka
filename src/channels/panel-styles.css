@@ -167,7 +167,7 @@
 }
 .panel-state--pending::before,
 .panel-state--refresh::before,
-.collection-refresh::before {
+.list-refresh::before {
   flex: none;
   content: "";
   width: 6px;
