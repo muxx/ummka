@@ -118,10 +118,14 @@ test.each([
     act(() => vi.advanceTimersByTime(900));
     first.unmount();
     const second = open();
+    const status = second.container.querySelector(
+      '.panel-state--pending [role="status"]',
+    );
+    expect(status?.textContent).toBe("");
     act(() => vi.advanceTimersByTime(999));
     expect(screen.queryByText(label)).toBeNull();
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.getByText(label).getAttribute("role")).toBe("status");
+    expect(screen.getByText(label)).toBe(status);
     second.rerender(
       <Collection kind={kind} status="ready" refresh={vi.fn()} />,
     );
@@ -171,7 +175,9 @@ test.each([true, false])(
   (motion) => {
     vi.useFakeTimers();
     mockHeaderResize();
-    vi.stubGlobal("matchMedia", () => ({ matches: motion }));
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: motion }),
+    );
     const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
     const indicator = view.container.querySelector(".collection-refresh");
     const animation = {
@@ -223,3 +229,32 @@ test("resizing an open collection keeps focus on its close or back button", () =
   view.rerender(header(false));
   expect(document.activeElement).toBe(close);
 });
+
+test.each(["enter", "visible", "exit"])(
+  "enabling reduced motion during %s cancels progress fades",
+  (phase) => {
+    vi.useFakeTimers();
+    mockHeaderResize();
+    const preference = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => preference);
+    const view = render(<Collection status="refreshing" refresh={vi.fn()} />);
+    const indicator = view.container.querySelector(".collection-refresh");
+    const animate = vi.fn(() => ({
+      effect: {
+        getComputedTiming: () => ({ progress: phase === "enter" ? 0.25 : 1 }),
+      },
+      cancel: vi.fn(),
+    }));
+    Object.defineProperty(indicator, "animate", { value: animate });
+    act(() => vi.advanceTimersByTime(5_000));
+    const finish = () =>
+      view.rerender(<Collection status="ready" refresh={vi.fn()} />);
+    if (phase === "exit") finish();
+    preference.matches = false;
+    preference.dispatchEvent(new Event("change"));
+    expect(animate.mock.results.at(-1)?.value.cancel).toHaveBeenCalled();
+    if (phase !== "exit") finish();
+    expect(animate).toHaveBeenCalledTimes(phase === "exit" ? 2 : 1);
+    expect(indicator?.hasAttribute("data-fading")).toBe(false);
+  },
+);

@@ -28,32 +28,36 @@ export function CollectionLoading({
       variant="pending"
       quiet={!visible}
       role="status"
-      message={visible ? message : undefined}
+      message={visible ? message : ""}
     />
   );
 }
 
 // A reversed CSS transition shortens the fade when a request finishes mid-entry.
 function fadeProgress(node: HTMLElement) {
-  if (
-    !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches ||
-    !node.animate
-  )
-    return;
-  const entry = node.animate(
-    { opacity: [0, 1] },
-    { duration: 240, fill: "both" },
-  );
+  const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)");
+  if (!motion?.matches || !node.animate) return;
+
+  let fade = node.animate({ opacity: [0, 1] }, { duration: 240, fill: "both" });
+  const stop = () => {
+    motion.removeEventListener("change", stop);
+    fade.cancel();
+    node.removeAttribute("data-fading");
+  };
+  motion.addEventListener("change", stop);
   return () => {
-    const opacity = entry.effect?.getComputedTiming().progress ?? 0;
-    entry.cancel();
-    if (!node.isConnected || !opacity) return;
+    const opacity = fade.effect?.getComputedTiming().progress ?? 0;
+    if (!node.isConnected || !motion.matches || !opacity) {
+      stop();
+      return;
+    }
+    fade.cancel();
     node.setAttribute("data-fading", "");
-    const exit = node.animate(
+    fade = node.animate(
       { opacity: [opacity, 0] },
       { duration: 160, fill: "backwards" },
     );
-    exit.onfinish = () => node.removeAttribute("data-fading");
+    fade.onfinish = stop;
   };
 }
 

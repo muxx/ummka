@@ -5,7 +5,8 @@
   text-align: center;
 }
 .collection-rows > .panel-state--pending[data-quiet] {
-  visibility: hidden;
+  /* Keep the empty status in the accessibility tree before its text arrives. */
+  opacity: 0;
 }
 .collection-rows > .panel-state--pending .panel-state__message,
 .collection-refresh {
