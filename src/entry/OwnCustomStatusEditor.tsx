@@ -1,4 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isMobile } from "../build-platform.ts";
 import { ComposerEmojiPicker } from "../channels/ComposerEmojiPicker.tsx";
 import {
@@ -175,6 +181,15 @@ export function OwnCustomStatusEditor({
   const primary = useRef<HTMLButtonElement>(null);
   const [hadClear, setHadClear] = useState(false);
   const clearAction = useRef<HTMLButtonElement>(null);
+  // A refusal may enable the action between pressing and releasing it.
+  const blockedPress = useRef<Element | null>(null);
+  function guardPress(event: MouseEvent) {
+    const button =
+      event.target instanceof Element ? event.target.closest("button") : null;
+    blockedPress.current =
+      button?.getAttribute("aria-disabled") === "true" ? button : null;
+    if (blockedPress.current) event.preventDefault();
+  }
   const submittedFocus = useRef<{
     button: HTMLButtonElement;
     clear: boolean;
@@ -438,17 +453,24 @@ export function OwnCustomStatusEditor({
       <form
         className="modal-form"
         data-writing={model.busy || undefined}
-        onPointerDown={(event) => {
+        onPointerDown={guardPress}
+        onMouseDown={guardPress}
+        onClickCapture={(event) => {
           if (
-            model.busy &&
-            event.target instanceof Element &&
-            event.target.closest('button[aria-disabled="true"]')
-          )
+            event.detail &&
+            event.target instanceof Node &&
+            blockedPress.current?.contains(event.target)
+          ) {
             event.preventDefault();
+            event.stopPropagation();
+          }
+          blockedPress.current = null;
         }}
         onKeyDown={(event) => {
           if (
-            event.repeat &&
+            (event.repeat ||
+              (event.target instanceof HTMLButtonElement &&
+                event.target.getAttribute("aria-disabled") === "true")) &&
             (event.key === "Enter" ||
               (event.key === " " && event.target instanceof HTMLButtonElement))
           )
@@ -685,7 +707,7 @@ export function OwnCustomStatusEditor({
                   : ""}
           </span>
           <p role="status" className="window-form-status">
-            {!workspace.online
+            {!workspace.online && !model.busy
               ? c.offline
               : expired && !model.busy
                 ? c.expired

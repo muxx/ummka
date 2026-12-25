@@ -1194,6 +1194,7 @@ test.each(["Save", "Clear status"])(
     expect(actionButton.getAttribute("aria-busy")).toBe("true");
     expect(button("Clear status")).toBe(clear);
     const inactive = button(action === "Save" ? "Clear status" : "Save");
+    expect(fireEvent.mouseDown(inactive)).toBe(false);
     expect(fireEvent.pointerDown(inactive)).toBe(false);
     fireEvent.click(inactive);
     expect(document.activeElement).toBe(actionButton);
@@ -1221,6 +1222,26 @@ test.each(["Save", "Clear status"])(
     click(action);
     expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert")).toBe(error);
+    f.show({ online: false });
+    expect(
+      document.querySelector(".own-profile-footer .window-form-status")
+        ?.textContent,
+    ).toBe("");
+    f.show({ online: true });
+    expect(fireEvent.keyDown(actionButton, { key: " " })).toBe(false);
+    fireEvent.pointerDown(inactive);
+    await act(async () =>
+      refuse(
+        new StatusWriteRefusal(new Response(null, { status: 403 }), "refused"),
+      ),
+    );
+    fireEvent.keyUp(actionButton, { key: " " });
+    fireEvent.pointerUp(inactive);
+    fireEvent.click(inactive, { detail: 1 });
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+    fireEvent.mouseDown(actionButton);
+    fireEvent.click(actionButton, { detail: 1 });
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(3);
   },
 );
 
