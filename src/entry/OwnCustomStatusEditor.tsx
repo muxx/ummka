@@ -105,7 +105,14 @@ export function OwnCustomStatusEditor({
   );
   const observed = model.current === undefined ? cached : model.current?.status;
   const [edits, setEdits] = useState<Partial<Draft>>();
+  // Relative choices stop moving once the request has a concrete deadline.
+  const sent = model.attempt?.value?.expiresAt;
+  const presetDeadline =
+    sent && edits?.when !== "keep" && edits?.when !== "date_and_time"
+      ? Date.parse(sent)
+      : undefined;
   const deadlines = [
+    presetDeadline,
     edits?.keptUntil,
     edits?.exactAt,
     observed?.expiresAt,
@@ -344,7 +351,8 @@ export function OwnCustomStatusEditor({
       ? (original?.expiresAt ?? undefined)
       : draft.when === "date_and_time"
         ? draft.exactAt
-        : customStatusExpiry(draft.when, now, timeZone, language, "");
+        : (presetDeadline ??
+          customStatusExpiry(draft.when, now, timeZone, language, ""));
   const dirty =
     has &&
     (original?.emoji !== emoji ||
@@ -354,9 +362,10 @@ export function OwnCustomStatusEditor({
   const invalidDate =
     draft.when === "date_and_time" && (end === undefined || end <= now);
   const expiredDuringSubmit =
-    model.busy &&
-    ((expired && !submitLayout.expired) ||
-      (invalidDate && !submitLayout.invalidDate));
+    (presetDeadline !== undefined && presetDeadline <= now) ||
+    (model.busy &&
+      ((expired && !submitLayout.expired) ||
+        (invalidDate && !submitLayout.invalidDate)));
   const valid =
     editable &&
     workspace.online &&

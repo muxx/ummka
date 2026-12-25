@@ -1384,6 +1384,48 @@ test("a touch starting on unavailable Clear cannot become a delete after a refus
   expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(4);
 });
 
+test.each([
+  ["End of today", "2026-12-13T00:00:00.000Z"],
+  ["End of this week", "2026-12-12T23:59:59.999Z"],
+  ["30 minutes", "2026-12-13T00:29:00.000Z"],
+])(
+  "a pending %s save uses the deadline sent to the server",
+  async (label, expiresAt) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-12T23:59:55Z"));
+      const f = fixture({ customStatuses: true, timeZone: "UTC" });
+      f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+      f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+      f.connection.writeOwnCustomStatus = vi.fn(
+        () => new Promise<never>(() => {}),
+      );
+      click("Account");
+      click("Set a custom status");
+      await act(async () => {});
+      input("Status", "Focus");
+      fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+      fireEvent.click(screen.getByRole("option", { name: label }));
+      click("Save");
+      expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ expiresAt }),
+      );
+      act(() => vi.advanceTimersByTime(6000));
+      if (label === "30 minutes") {
+        expect(screen.getByText(/^Visible /).textContent).toContain("12:29");
+        act(() => vi.advanceTimersByTime(29 * 60000));
+      }
+      expect(button("Save").getAttribute("aria-busy")).toBe("true");
+      expect(screen.getByText("Your status expired.").tagName).toBe("SMALL");
+      expect(screen.queryByText(/^Visible /)).toBeNull();
+      expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("the pending custom deadline uses the same notice line when it expires", async () => {
   vi.useFakeTimers();
   try {
