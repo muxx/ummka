@@ -92,6 +92,33 @@ test.each([
 );
 
 test.skipIf(isMobile)(
+  "a height-only resize reveals the last focused Settings tab",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    resizeWorkspace(1180);
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const settings = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.keyDown(settings.getByRole("tab", { name: "Notifications" }), {
+      key: "End",
+    });
+    const tab = settings.getByRole("tab", { name: "Application" });
+    expect(document.activeElement).toBe(tab);
+    tab.scrollIntoView = vi.fn();
+    fireEvent.resize(window);
+    expect(tab.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+    expect(document.activeElement).toBe(tab);
+  },
+);
+
+test.skipIf(isMobile)(
   "zoom keeps focus in the default notification panel",
   async () => {
     vi.stubGlobal("matchMedia", () =>

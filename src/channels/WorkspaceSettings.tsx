@@ -244,8 +244,10 @@ export default function WorkspaceSettings({
         ?.focus();
   }, [compact, active]);
   const revealFocus = useCallback(() => {
-    const field = panel.current?.querySelector(":focus-visible");
-    (field?.closest(".settings-check") ?? field)?.scrollIntoView({
+    const field = dialog.current?.querySelector(
+      ".workspace-settings__body :focus-visible",
+    );
+    (field?.closest(".settings-check") ?? field)?.scrollIntoView?.({
       block: "nearest",
       inline: "nearest",
     });
