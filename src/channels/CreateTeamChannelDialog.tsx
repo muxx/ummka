@@ -58,6 +58,7 @@ export function CreateTeamChannelDialog({
   const [selected, setSelected] = useState<Kind>(createPublic ? "O" : "P");
   const [header, setHeader] = useState("");
   const [purpose, setPurpose] = useState("");
+  const [receipt, setReceipt] = useState(0);
   const [phase, setPhase] = useState<Phase>("editing");
   const [issue, setIssue] = useState<Issue | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -143,7 +144,6 @@ export function CreateTeamChannelDialog({
     if (issue === "taken" || submitted.current) return;
     submitted.current = kind;
     setIssue(null);
-    setRefusal(null);
     setPhase("sending");
     const result = await operation.current?.submit(
       {
@@ -156,6 +156,7 @@ export function CreateTeamChannelDialog({
       online,
       permitted,
     );
+    setRefusal(null);
     switch (result?.kind) {
       case "applied":
         readMembership();
@@ -168,6 +169,7 @@ export function CreateTeamChannelDialog({
         setPhase("unknown");
         break;
       case "refused":
+        setReceipt((previous) => previous + 1);
         submitted.current = null;
         if (
           result.refusal.code ===
@@ -181,21 +183,19 @@ export function CreateTeamChannelDialog({
     }
   }
   const status =
-    phase === "sending"
-      ? text.sending
-      : phase === "checking"
-        ? text.checking
-        : phase === "unknown"
-          ? text.unknown
-          : !online
-            ? phase === "known"
-              ? text.createdOffline
-              : text.offline
-            : phase === "known"
-              ? text.failed
-              : refusal === null
-                ? ""
-                : text.refused(refusal);
+    phase === "checking"
+      ? text.checking
+      : phase === "unknown"
+        ? text.unknown
+        : !online && phase !== "sending"
+          ? phase === "known"
+            ? text.createdOffline
+            : text.offline
+          : phase === "known"
+            ? text.failed
+            : refusal === null
+              ? ""
+              : text.refused(refusal);
   const blocked = busy || (!online && phase !== "unknown");
   return (
     <WindowDialog
@@ -218,7 +218,6 @@ export function CreateTeamChannelDialog({
       </header>
       <form
         noValidate
-        aria-busy={busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           void create();
@@ -328,6 +327,9 @@ export function CreateTeamChannelDialog({
           </label>
         </div>
         <footer>
+          <span className="form-progress" role="status">
+            {phase === "sending" && text.sending}
+          </span>
           <p
             role="status"
             className="window-form-status"
@@ -338,7 +340,7 @@ export function CreateTeamChannelDialog({
               undefined
             }
           >
-            {status}
+            {status && <span key={receipt}>{status}</span>}
           </p>
           <button type="button" onClick={close}>
             {text.cancel}

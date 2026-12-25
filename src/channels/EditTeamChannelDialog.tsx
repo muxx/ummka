@@ -56,6 +56,7 @@ export function EditTeamChannelDialog({
   const kind = channel.kind;
   const [initial] = useState<ChannelProperties>(channel);
   const [draft, setDraft] = useState(initial);
+  const [receipt, setReceipt] = useState(0);
   const [phase, setPhase] = useState<Phase>("editing");
   const [status, setStatus] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -115,6 +116,7 @@ export function EditTeamChannelDialog({
 
   const addressLocked = initial.name === "town-square";
   const busy = phase === "sending" || phase === "checking";
+  const offline = !online && phase !== "sending";
   const frozen = busy || phase === "verify";
   const fieldLabels = {
     displayName: labels.title,
@@ -161,10 +163,10 @@ export function EditTeamChannelDialog({
       }
     }
     setIssue(null);
-    setConflict(null);
-    setStatus("");
     setPhase("sending");
     const result = await operation.current?.save(changes);
+    setConflict(null);
+    setStatus("");
     switch (result?.kind) {
       case "applied":
         setConfirmed(true);
@@ -176,6 +178,7 @@ export function EditTeamChannelDialog({
         setPhase("verify");
         break;
       case "refused":
+        setReceipt((previous) => previous + 1);
         if (
           result.refusal.code ===
           "store.sql_channel.save_channel.exists.app_error"
@@ -211,7 +214,6 @@ export function EditTeamChannelDialog({
       </header>
       <form
         noValidate
-        aria-busy={busy || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -284,22 +286,25 @@ export function EditTeamChannelDialog({
           })}
         </div>
         <footer>
+          <span className="form-progress" role="status">
+            {phase === "sending" && text.sending}
+          </span>
           <p
             role="status"
             className="window-form-status"
-            data-problem={(Boolean(status) && !busy && online) || undefined}
+            data-problem={
+              (Boolean(status) && phase !== "checking" && !offline) || undefined
+            }
           >
-            {phase === "sending"
-              ? text.sending
-              : phase === "checking"
-                ? text.checking
-                : !online
-                  ? text.offline
-                  : status}
+            {phase === "checking"
+              ? text.checking
+              : offline
+                ? text.offline
+                : status && <span key={receipt}>{status}</span>}
           </p>
           <button type="button" onClick={close}>
             <StableActionLabel labels={[labels.close, labels.cancel]}>
-              {phase === "conflict" ? labels.close : labels.cancel}
+              {conflict ? labels.close : labels.cancel}
             </StableActionLabel>
           </button>
           <button
@@ -316,7 +321,7 @@ export function EditTeamChannelDialog({
                 ? confirmed
                   ? text.refresh
                   : text.verify
-                : phase === "conflict"
+                : conflict
                   ? text.again
                   : text.save}
             </StableActionLabel>
