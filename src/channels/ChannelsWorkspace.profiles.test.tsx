@@ -1633,6 +1633,68 @@ test("a punctuated person stays clickable when returning before the next usernam
   }
 });
 
+test.each([userId, "v".repeat(26)])(
+  "active profile updates keep a verified mention and do not request its owner (%s)",
+  async (id) => {
+    const person = channelProfile({
+      id,
+      username: "reader",
+      firstName: "Morgan",
+      updateAt: 100,
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ping @reader now" },
+      directProfile: person,
+      additionalProfiles: [person],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("reader") ? [person] : [],
+    );
+    const lookups = () =>
+      account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+        q.usernames.includes("reader"),
+      ).length;
+    const mention = await screen.findByRole("button", { name: "@Morgan" });
+    expect(lookups()).toBe(1);
+    mention.focus();
+    let updateAt = 100;
+    for (const customStatus of [
+      '{"emoji":"eye"}',
+      '{"emoji":"coffee"}',
+      "",
+      "",
+    ]) {
+      await act(async () =>
+        account.deliverAccountNotice({
+          kind: "profileChanged",
+          userId: id,
+          username: "reader",
+          active: true,
+          updateAt: ++updateAt,
+          customStatus,
+          lastPictureUpdate: updateAt,
+        }),
+      );
+      expect(lookups()).toBe(1);
+      expect(screen.getByRole("button", { name: "@Morgan" })).toBe(mention);
+      expect(document.activeElement).toBe(mention);
+    }
+    await act(async () =>
+      account.deliverAccountNotice({
+        kind: "profileChanged",
+        userId: id,
+        username: "reader",
+        active: false,
+      }),
+    );
+    await waitFor(() => expect(lookups()).toBe(2));
+  },
+);
+
 test("an active reader reuses verified mentions across channels and rechecks just the changed user", async () => {
   const person = channelProfile({ id: "v".repeat(26), username: "vera" });
   const sam = channelProfile({ id: "s".repeat(26), username: "sam" });
