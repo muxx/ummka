@@ -120,18 +120,15 @@ test("an announced workspace error gets its display interval after suggestions c
   expect(notice.getAttribute("data-shown")).toBe("false");
 });
 
-test("an account success waits for a settings error to expire", () => {
+test("a late settings error stays out of the workspace", () => {
   vi.useFakeTimers();
   const account = {};
   const { result } = renderHook(() => useWorkspaceFeedback(account, "team"));
   act(() => reportSettingsError(result.current.report, "en"));
-  act(() => vi.advanceTimersByTime(1800));
+  expect(result.current.notice).toBeNull();
   act(() =>
     result.current.report("Muted.", { scope: "account", tone: "success" }),
   );
-  act(() => vi.advanceTimersByTime(799));
-  expect(result.current.notice?.message).toBe("Couldn’t save settings.");
-  act(() => vi.advanceTimersByTime(1));
   expect(result.current.notice?.message).toBe("Muted.");
   act(() => vi.advanceTimersByTime(workspaceFeedbackDuration));
   expect(result.current.notice?.shown).toBe(false);

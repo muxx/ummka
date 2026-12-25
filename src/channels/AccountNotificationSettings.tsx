@@ -61,9 +61,7 @@ export function AccountNotificationSettings({
       saved,
     );
   const pending = (kind: string) =>
-    changes.find(
-      (item) => item.change.kind === kind && item.status === "pending",
-    );
+    changes.find((item) => item.change.kind === kind);
   const mobileHeading = useRef<HTMLHeadingElement>(null);
   const mobileControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -414,13 +412,11 @@ export function AccountNotificationSettings({
             aria-live="polite"
             aria-atomic="true"
           >
-            {changes
-              .filter((item) => item.status === "pending")
-              .map(({ id, title }) => (
-                <span key={id}>
-                  {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}{" "}
-                </span>
-              ))}
+            {changes.map(({ id, title }) => (
+              <span key={id}>
+                {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}{" "}
+              </span>
+            ))}
           </div>
         </div>
       )}

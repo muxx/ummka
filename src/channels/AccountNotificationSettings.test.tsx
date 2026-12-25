@@ -1363,7 +1363,9 @@ test.each(["online", "offline", "closed"])(
           .getByRole("button", { name: "Sound Bing" })
           .hasAttribute("aria-busy"),
       ).toBe(false);
-      expect(screen.getByText("Couldn’t save settings.")).toBeTruthy();
+      expect(Boolean(screen.queryByText("Couldn’t save settings."))).toBe(
+        when !== "closed",
+      );
       expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
       fireEvent.click(screen.getByRole("button", { name: "Sound Bing" }));
       fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
@@ -1487,7 +1489,7 @@ test("reopening cannot retry a sound superseded by an offline selection", async 
   expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
 });
 
-test("a refusal delivered after leaving notifications is shown only on the next visit", async () => {
+test("a refusal delivered after closing Settings does not replay", async () => {
   const connection = {
     readOwnNotificationSettings: async () => ({
       desktopNotificationSound: "Bing",
@@ -1510,9 +1512,6 @@ test("a refusal delivered after leaving notifications is shown only on the next 
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   first.unmount();
   await act(async () => {});
-  const second = render(panel);
-  await screen.findByText("Couldn’t save settings.");
-  second.unmount();
   render(panel);
   await screen.findByRole("button", { name: "Sound Bing" });
   expect(screen.queryByText("Couldn’t save settings.")).toBeNull();

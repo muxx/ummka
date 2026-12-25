@@ -27,7 +27,6 @@ type Change = {
   title: string;
   acknowledge: () => void;
   slow?: boolean;
-  status: "pending" | "refused" | "saved";
 };
 
 // Reopening a window waits for all the selections already committed by this account.
@@ -37,7 +36,7 @@ const writes = new WeakMap<Connection, Promise<void>>();
 type Issued = {
   entry: Change;
   started: number;
-  result?: "saved" | "refused" | "unknown";
+  unknown?: boolean;
   verification?: { profile: NotificationValues } | { error: unknown };
 };
 const issued = new WeakMap<Connection, Issued>();
@@ -51,8 +50,7 @@ function displayValues(profile: NotificationValues, changes: Change[]) {
     pushThreads: accountThreadLevel(profile.pushThreads),
     channel: profile.channel || "false",
   };
-  for (const { change, status } of changes) {
-    if (status !== "pending") continue;
+  for (const { change } of changes) {
     switch (change.kind) {
       case "sound":
         values.desktopSound = String(change.value !== "Off");
@@ -165,10 +163,7 @@ export function useAccountNotificationForm(
     (entry: Change, started: number, signal: AbortSignal) => {
       const delay = 1000 - (performance.now() - started);
       setChanges((items) => [
-        ...items.filter(
-          (item) =>
-            item.status !== "pending" || item.change.kind !== entry.change.kind,
-        ),
+        ...items.filter((item) => item.change.kind !== entry.change.kind),
         delay > 0 ? entry : { ...entry, slow: true },
       ]);
       if (delay <= 0) return;
@@ -192,10 +187,7 @@ export function useAccountNotificationForm(
     const task = writes.get(connection);
     // Always listen for the result, even if this panel opens offline. Show
     // the cached value until reconnecting to a still-pending selection.
-    if (current?.result && current.result !== "unknown") {
-      serial.current = Math.max(serial.current, current.entry.id);
-      setChanges([{ ...current.entry, status: current.result }]);
-    } else if (current) {
+    if (current && task) {
       const active = observer.current;
       const { entry, started } = current;
       serial.current = Math.max(serial.current, entry.id);
@@ -205,13 +197,11 @@ export function useAccountNotificationForm(
       };
       void task?.finally(() => {
         // A lost reply leaves the signed read in charge of the result.
-        if (current.result === "unknown") return;
+        if (current.unknown) return;
         window.clearTimeout(timer);
         if (controller.signal.aborted) return;
         active.resume = undefined;
-        setChanges(
-          current.result ? [{ ...entry, status: current.result }] : [],
-        );
+        setChanges([]);
       });
     }
     return () => controller.abort();
@@ -246,22 +236,19 @@ export function useAccountNotificationForm(
         if (!controller.signal.aborted) {
           accept(profile);
           const operation = issued.get(connection);
-          if (operation?.result === "unknown") {
-            const status = readback(profile, operation.entry.change);
-            operation.result = status;
-            setChanges((items) => [
-              ...items.filter(
-                (item) => item.change.kind !== operation.entry.change.kind,
-              ),
-              { ...operation.entry, status },
-            ]);
+          if (operation?.unknown) {
+            issued.delete(connection);
+            setChanges([]);
+            if (readback(profile, operation.entry.change) === "saved")
+              operation.entry.acknowledge();
+            else onSaveError();
           }
           markReady(true);
         }
       } catch (error) {
         if (controller.signal.aborted) return;
         const operation = issued.get(connection);
-        if (operation?.result === "unknown")
+        if (operation?.unknown)
           setChanges((items) =>
             items.filter((item) => item.change !== operation.entry.change),
           );
@@ -276,29 +263,7 @@ export function useAccountNotificationForm(
     snapshot?.connection === connection
       ? snapshot.profile
       : confirmed.get(connection);
-  // Consume a settled outcome only once a panel has rendered it. The user
-  // may leave and return entirely between dispatch and the next read.
-  useEffect(() => {
-    const current = issued.get(connection);
-    if (
-      profile &&
-      current?.result &&
-      changes.some(
-        (item) =>
-          item.change === current.entry.change &&
-          item.status === current.result,
-      )
-    )
-      issued.delete(connection);
-  }, [connection, profile, changes]);
-  useLayoutEffect(() => {
-    if (!profile || !changes.some((item) => item.status !== "pending")) return;
-    for (const item of changes) {
-      if (item.status === "saved") item.acknowledge();
-      else if (item.status === "refused") onSaveError();
-    }
-    setChanges((items) => items.filter((item) => item.status === "pending"));
-  }, [profile, changes, onSaveError]);
+  const latest = useRef(new Map<string, OwnNotificationChange>());
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -315,24 +280,17 @@ export function useAccountNotificationForm(
       change,
       title,
       acknowledge: () => saved(change.kind, title),
-      status: "pending",
     };
+    latest.current.set(change.kind, change);
     const started = performance.now();
     const timer = observePending(entry, started, signal);
-    function finish(status: Change["status"]) {
-      setChanges((items) => {
-        // A newer selection for the same field already owns its result.
-        if (
-          !items.some(
-            (item) => item.status === "pending" && item.change === change,
-          )
-        )
-          return items;
-        return [
-          ...items.filter((item) => item.change.kind !== change.kind),
-          { ...entry, status },
-        ];
-      });
+    function finish(result: "saved" | "refused") {
+      if (!signal.aborted) {
+        if (latest.current.get(change.kind) !== change) return;
+        setChanges((items) => items.filter((item) => item.change !== change));
+      }
+      if (result === "saved") entry.acknowledge();
+      else onSaveError();
     }
     const commit = async () => {
       if (signal.aborted) return;
@@ -359,12 +317,8 @@ export function useAccountNotificationForm(
       issued.set(connection, operation);
       try {
         const profile = await connection.updateOwnNotification(change);
-        operation.result = "saved";
-        if (signal.aborted) {
-          confirmed.set(connection, profile);
-          return;
-        }
-        accept(profile);
+        if (signal.aborted) confirmed.set(connection, profile);
+        else accept(profile);
         finish("saved");
       } catch (error) {
         const issue = workspaceFailure(error, "network");
@@ -378,33 +332,19 @@ export function useAccountNotificationForm(
           error.response.status < 500 &&
           error.response.status !== 408
         ) {
-          // The account reporter outlives this section. A detached write
-          // has no remaining queued choice and must not replay on return.
-          if (signal.aborted) onSaveError();
-          else {
-            operation.result = "refused";
-            finish("refused");
-          }
+          finish("refused");
           return;
         }
-        operation.result = "unknown";
         // A lost response can follow a successful write. Reconcile before another selection.
         try {
           // The connection owns verification even after the section closes.
           const value = await connection.readOwnNotificationSettings();
           operation.verification = { profile: value };
-          operation.result = readback(value, change);
-          if (signal.aborted) {
-            confirmed.set(connection, value);
-            if (operation.result === "refused") {
-              operation.result = undefined;
-              onSaveError();
-            }
-          } else {
-            accept(value);
-            finish(operation.result);
-          }
+          if (signal.aborted) confirmed.set(connection, value);
+          else accept(value);
+          finish(readback(value, change));
         } catch (readError) {
+          operation.unknown = true;
           operation.verification = { error: readError };
           if (!signal.aborted) {
             setChanges((items) =>
@@ -412,11 +352,6 @@ export function useAccountNotificationForm(
             );
             readFailed(readError);
           }
-        }
-      } finally {
-        if (signal.aborted && operation.result === "saved") {
-          entry.acknowledge();
-          operation.result = undefined;
         }
       }
     };
@@ -426,7 +361,7 @@ export function useAccountNotificationForm(
     void task.finally(() => {
       window.clearTimeout(timer);
       const current = issued.get(connection);
-      if (current?.entry === entry && !current.result)
+      if (current?.entry === entry && !current.unknown)
         issued.delete(connection);
       if (writes.get(connection) === task) writes.delete(connection);
     });
@@ -436,9 +371,7 @@ export function useAccountNotificationForm(
     profile,
     available: (kind: string) =>
       canChange(kind, profile, pushEnabled, collapsedThreads),
-    failed:
-      failed &&
-      (issued.get(connection)?.result === "unknown" ? "check" : "retry"),
+    failed: failed && (issued.get(connection)?.unknown ? "check" : "retry"),
     disabled,
     retry: () => setAttempt((i) => i + 1),
     save,

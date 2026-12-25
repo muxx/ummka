@@ -1488,14 +1488,7 @@ test.each([
       server: { ...settings.server, linkPreviewsEnabled: true },
     });
     await openSyntheticDesign();
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = within(
-      await screen.findByRole("dialog", { name: "Settings" }),
-    );
-    fireEvent.click(
-      dialog.queryByRole("tab", { name: "Display" }) ??
-        dialog.getByRole("button", { name: "Display" }),
-    );
+    const dialog = await openSection("Display");
     const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
       name: "Link previews",
     });
@@ -1505,6 +1498,9 @@ test.each([
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(previews.getAttribute("aria-disabled")).toBe("true");
     expect(previews.checked).toBe(!before);
+    expect(
+      previews.closest(".settings-check[data-focused][data-busy]"),
+    ).toBeTruthy();
     expect(document.activeElement).toBe(previews);
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);
@@ -1733,9 +1729,17 @@ async function checkLateSound(status: number) {
   stubPlayback();
   fireEvent.click(await dialog.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-  switchSection(dialog, "Display");
+  const target =
+    dialog.queryByRole("button", { name: "Back" }) ??
+    dialog.getByRole("tab", { name: "Display" });
+  await act(async () => {
+    pending.resolve();
+    await write.mock.results[0].value.catch(() => {});
+    fireEvent.click(target);
+  });
+  const display = dialog.queryByRole("button", { name: "Display" });
+  if (display) fireEvent.click(display);
   expect(dialog.queryByRole("button", { name: "Sound Ripple" })).toBeNull();
-  await act(async () => pending.resolve());
   const result = status === 200 ? "Saved “Sound”." : "Couldn’t save settings.";
   const notice = await dialog.findByText(result);
   const container =

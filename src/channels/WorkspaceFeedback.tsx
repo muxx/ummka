@@ -51,19 +51,9 @@ const emptyFeedback: FeedbackState = { notice: null, announcement: null };
 
 function createAccountNotice(lifetime?: AbortSignal) {
   let current: FeedbackMessage | null = null;
-  let afterError: FeedbackMessage | null = null;
   const listeners = new Set<() => void>();
   function publish(value: FeedbackMessage | null) {
-    if (
-      current?.shown &&
-      current.options.tone === "error" &&
-      value?.shown &&
-      value.options.tone !== "error"
-    ) {
-      afterError = value;
-      return;
-    }
-    if (!value) afterError = null;
+    if (value?.options.key === "settingsSave" && !listeners.size) return;
     current = value;
     for (const listener of listeners) listener();
   }
@@ -72,11 +62,7 @@ function createAccountNotice(lifetime?: AbortSignal) {
     get: () => current,
     publish,
     expire(value: FeedbackMessage) {
-      if (value !== current || !value.shown) return;
-      const next = afterError;
-      afterError = null;
-      current = null;
-      publish(next ?? { ...value, shown: false });
+      if (value === current) publish({ ...value, shown: false });
     },
     markInline(value: FeedbackMessage) {
       if (value === current && !value.shownInline)
@@ -95,12 +81,16 @@ const accountNotices = new WeakMap<
   object,
   ReturnType<typeof createAccountNotice>
 >();
-function noticeFor(account: FeedbackOwner["account"]) {
+const settingsNotices: typeof accountNotices = new WeakMap();
+function noticeFor(
+  account: FeedbackOwner["account"],
+  notices = accountNotices,
+) {
   const key = account.lifetime ?? account;
-  let notice = accountNotices.get(key);
+  let notice = notices.get(key);
   if (!notice) {
     notice = createAccountNotice(account.lifetime);
-    accountNotices.set(key, notice);
+    notices.set(key, notice);
   }
   return notice;
 }
@@ -140,7 +130,10 @@ function useInlineAccountFeedback(
   key: string,
   dialog: RefObject<HTMLDialogElement | null>,
 ) {
-  const shared = useMemo(() => account && noticeFor(account), [account]);
+  const shared = useMemo(
+    () => account && noticeFor(account, settingsNotices),
+    [account],
+  );
   const current = useSyncExternalStore(
     shared?.subscribe ?? ignoreDialogs,
     shared?.get ?? emptyNotice,
@@ -158,7 +151,7 @@ function useInlineAccountFeedback(
   useLayoutEffect(
     () => () => {
       const last = shared?.get();
-      if (last?.shownInline && last.options.key === key) shared?.expire(last);
+      if (last?.shown && last.options.key === key) shared?.expire(last);
     },
     [shared, key],
   );
@@ -264,7 +257,9 @@ export function useWorkspaceFeedback(
         shown: true,
       };
       if (options.scope === "account") {
-        shared.publish(next);
+        if (options.key === "settingsSave")
+          noticeFor(owner.account, settingsNotices).publish(next);
+        else shared.publish(next);
         return;
       }
       if (
