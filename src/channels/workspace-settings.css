@@ -14,10 +14,6 @@
   min-width: 44px;
   min-height: 44px;
 }
-.workspace-settings header > h2 {
-  flex: 1;
-  min-width: 0;
-}
 .workspace-settings__body {
   display: grid;
   grid-template-columns: 212px minmax(0, 1fr);
@@ -132,6 +128,10 @@
 
 /* Section pane */
 .workspace-settings__panel {
+  --settings-inset: 8px;
+  --settings-row-height: 34px;
+  --settings-group-top: 24px;
+  --settings-heading-gap: 10px;
   container-type: inline-size;
   min-width: 0;
   overflow: auto;
@@ -158,53 +158,84 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  align-content: start;
   overscroll-behavior: contain;
 }
 
-/* Section and group titles */
-.workspace-settings .workspace-settings__panel > h3 {
-  margin: 0 0 16px;
+/* The gutter belongs to hover, focus and slow saves. Content shares one edge. */
+.workspace-settings__panel > h3 {
+  margin: 0;
+  padding: 0 var(--settings-inset);
   font-size: 1.05rem;
 }
-.workspace-settings__panel .settings-group > h3,
-.workspace-settings__panel .appearance-fields h3,
-.workspace-settings__panel .settings-fields > h4,
-.workspace-settings__panel .settings-group > h4,
-.workspace-settings__panel .settings-fields > section > h4 {
-  margin: 0 0 4px;
+
+/* Allow for the padding inside control rows. Plain lists have no hit area. */
+.settings-group {
+  min-width: 0;
+  padding-top: var(--settings-group-top);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-group ~ .settings-group {
+  margin-top: 20px;
+  border-top: 1px solid var(--divider);
+}
+.settings-group > h4 {
+  margin: 0 var(--settings-inset) var(--settings-heading-gap);
   font-size: 0.84rem;
   font-weight: 650;
   line-height: normal;
 }
-.workspace-settings .workspace-settings__panel[data-notification-editor] > h3 {
-  margin-bottom: 4px;
+.settings-group--untitled {
+  padding-top: 16px;
 }
-.workspace-settings__panel .appearance-fields h3:not(:first-child) {
-  margin-top: 16px;
-  padding-top: 8px;
-  border-top: 1px solid var(--divider);
+.workspace-settings__panel .panel-state,
+.appearance-fields .settings-group {
+  padding-left: var(--settings-inset);
+  padding-right: var(--settings-inset);
 }
-.workspace-settings__panel .settings-fields > h4 ~ h4 {
-  margin-top: 14px;
-  padding-top: 8px;
-  border-top: 1px solid var(--divider);
+.appearance-fields > .settings-group,
+.settings-shortcuts > .settings-group,
+.settings-group--plain,
+.settings-group.settings-updates {
+  --settings-heading-gap: 16px;
+}
+.workspace-settings__panel .window-select,
+.settings-check,
+.settings-values > div,
+.workspace-settings__panel .account-security__row {
+  min-height: var(--settings-row-height);
+  padding: 4px var(--settings-inset);
 }
 
 /* Notes, loading and connection states */
 .workspace-settings__panel .settings-note {
   margin: 0;
+  padding: 0 var(--settings-inset);
+  overflow-wrap: break-word;
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
 }
+.account-security .settings-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+/* Margins keep space on either side of a wrap even before flex gap. */
+.account-security .settings-note > * {
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.account-security .settings-note > :not(:last-child) {
+  margin-right: 8px;
+}
 .workspace-settings__panel > .settings-note,
 .workspace-settings__panel .account-notifications > .settings-note {
-  margin-bottom: 14px;
+  margin-top: 4px;
 }
 .account-notifications > p[role="status"],
 .account-notifications > [role="alert"] {
-  margin: 12px 0 0;
+  margin: 12px var(--settings-inset) 0;
   font-size: 0.88rem;
 }
 .account-notifications > [role="alert"] {
@@ -212,8 +243,8 @@
 }
 /* Without a connection account settings stay visible but read-only. */
 .workspace-settings__panel p.settings-offline {
-  margin: 0 0 16px;
-  padding: 9px 12px;
+  margin: 16px 0 0;
+  padding: 9px var(--settings-inset);
   border: 1px solid var(--strong-divider);
   border-radius: 8px;
   background: var(--surface);
@@ -225,36 +256,16 @@
   margin-top: 12px;
 }
 .workspace-settings__panel > p[role="alert"] {
-  margin: 12px 0 0;
+  margin: 12px var(--settings-inset) 0;
   color: var(--error);
   font-size: 0.82rem;
   line-height: 1.45;
 }
 .workspace-settings__panel .settings-group > p[role="alert"] {
-  margin: 0;
+  margin: 0 var(--settings-inset);
   color: var(--error);
   font-size: 0.82rem;
   line-height: 1.45;
-}
-
-/* Groups: a title, rows two pixels apart, a rule above every later group. */
-.workspace-settings__panel .settings-fields,
-.workspace-settings__panel .settings-group,
-.account-notifications > section {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  margin: 0;
-}
-.account-notifications > section ~ section {
-  margin-top: 14px;
-  padding-top: 8px;
-  border-top: 1px solid var(--divider);
-}
-.workspace-settings__panel .settings-group + .settings-group {
-  margin-top: 16px;
-  padding-top: 8px;
-  border-top: 1px solid var(--divider);
 }
 
 /* Select rows: label and reason on the left, the field on the right. */
@@ -263,11 +274,9 @@
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 6px 8px;
 }
 .workspace-settings__panel
-  .settings-fields[data-page="messages"]
+  .settings-group[data-page="messages"]
   .window-select {
   --settings-picker-width: 292px;
 }
@@ -311,32 +320,39 @@
 
 /* Check rows */
 .settings-check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 6px 8px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: start;
   border-radius: 6px;
   font-size: 0.88rem;
   line-height: 1.4;
 }
 .settings-check > span {
-  display: grid;
-  gap: 2px;
   min-width: 0;
 }
 .settings-check small {
   display: block;
+  margin-top: 2px;
   color: var(--muted);
   font-size: 0.8rem;
   line-height: 1.4;
 }
 .settings-check input {
-  flex: none;
   width: 17px;
   height: 17px;
-  margin: 0;
+  margin: 2px 10px 0 0;
   accent-color: var(--accent);
+}
+/* Android 7 WebView predates grid and flex gap. */
+@supports not (display: grid) {
+  .settings-check {
+    display: flex;
+    align-items: flex-start;
+  }
+  .settings-check input {
+    flex: none;
+  }
 }
 .settings-check:not([data-disabled]) {
   cursor: pointer;
@@ -350,21 +366,25 @@
   opacity: 0.6;
   cursor: default;
 }
-.workspace-settings[data-presentation="screen"] .settings-check {
-  min-height: 44px;
+@media (max-width: 740px), (any-pointer: coarse) {
+  .workspace-settings__panel {
+    --settings-row-height: 44px;
+    --settings-heading-gap: 14px;
+    --settings-group-top: 30px;
+  }
 }
 
 /* Notification rows */
-.account-notifications > section > p {
+.account-notifications .settings-group > p {
   margin: 0;
-  padding: 6px 8px;
+  padding: 0 var(--settings-inset);
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
 }
-.account-notifications > section > div > small {
+.account-notifications .settings-group > div > small {
   display: block;
-  padding: 0 8px 6px;
+  padding: 0 var(--settings-inset) 6px;
   color: var(--muted);
   font-size: 0.8rem;
   line-height: 1.4;
@@ -379,8 +399,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px 16px;
-  min-height: 40px;
-  padding: 6px 8px;
   font-size: 0.88rem;
   line-height: 1.4;
 }
@@ -396,25 +414,17 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   column-gap: 18px;
-  padding-top: 4px;
 }
-.workspace-settings__body[data-compact] .settings-shortcuts {
-  padding-top: 12px;
-}
-.workspace-settings__panel .settings-shortcuts > .settings-group {
+.settings-shortcuts > .settings-group {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  gap: 12px normal;
-  padding-inline: 8px;
-}
-.settings-shortcuts > .settings-group + .settings-group {
-  margin-top: 20px;
-  padding-top: 24px;
+  column-gap: normal;
 }
 .settings-shortcuts .settings-group > * {
   grid-column: 1 / -1;
 }
 .settings-shortcuts dl {
+  padding: 0 var(--settings-inset);
   display: grid;
   grid-template-columns: subgrid;
   row-gap: 12px;
@@ -445,6 +455,7 @@
 .settings-notification-feedback {
   flex: none;
   max-height: 35%;
+  padding: 0 var(--settings-inset);
   overflow-y: auto;
   color: var(--muted);
   font-size: 0.82rem;
@@ -468,7 +479,7 @@
   margin-inline-start: 8px;
 }
 .workspace-settings__panel .settings-result {
-  margin: 12px 0 0;
+  margin: 12px var(--settings-inset) 0;
   color: var(--muted);
   font-size: 0.82rem;
   line-height: 1.45;
@@ -480,16 +491,25 @@
 /* Application: version and updates */
 .workspace-settings__panel .settings-updates {
   justify-items: start;
-  gap: 8px;
+}
+.workspace-settings__panel .settings-updates > button {
+  display: block;
+}
+.workspace-settings__panel .settings-updates > :not(.settings-check) {
+  margin-left: var(--settings-inset);
+  margin-right: var(--settings-inset);
 }
 .workspace-settings__panel .settings-updates p {
-  margin: 0;
+  margin-top: 0;
+  margin-bottom: 0;
   font-size: 0.84rem;
   line-height: 1.45;
 }
-.workspace-settings__panel .settings-updates > h3 + p {
+.workspace-settings__panel .settings-updates > :not(h4) + * {
+  margin-top: 8px;
+}
+.workspace-settings__panel .settings-updates > h4 + p {
   font-size: 0.88rem;
-  font-weight: 620;
 }
 .workspace-settings__panel .settings-updates .settings-check {
   justify-self: stretch;
@@ -503,6 +523,17 @@
   flex: 0 1 auto;
   padding: 0;
 }
+.appearance-fields .settings-group > h4 {
+  margin-left: 0;
+  margin-right: 0;
+}
+.appearance-fields .desktop-zoom {
+  display: flex;
+  row-gap: var(--settings-heading-gap);
+}
+.appearance-fields .desktop-zoom > h4 {
+  margin-bottom: 0;
+}
 .workspace-settings__panel .appearance-modes,
 .workspace-settings__panel .appearance-colors {
   max-width: 420px;
@@ -513,7 +544,7 @@
 .workspace-settings__panel .appearance-actions {
   flex-wrap: wrap;
   gap: 8px;
-  padding: 6px 0 0;
+  padding: 10px var(--settings-inset) 0;
 }
 
 /* Phone: 44px targets for colour labels and section buttons. */
@@ -529,19 +560,14 @@
 
 @media (max-width: 740px) {
   .workspace-settings__panel {
-    padding: 12px 15px 14px;
+    padding: 4px 15px 14px;
   }
-  .workspace-settings__panel .window-select,
-  .settings-check,
-  .settings-values > div {
-    min-height: 44px;
+  .workspace-settings__panel > .settings-note,
+  .workspace-settings__panel .account-notifications > .settings-note {
+    margin-top: 8px;
   }
   .settings-check {
     font-size: 0.95rem;
-  }
-  .settings-check input {
-    align-self: flex-start;
-    margin-top: 2px;
   }
 }
 

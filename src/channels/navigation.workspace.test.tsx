@@ -92,6 +92,64 @@ test.each([
 );
 
 test.skipIf(isMobile)(
+  "a height-only resize reveals the last focused Settings tab",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    resizeWorkspace(1180);
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const settings = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.keyDown(settings.getByRole("tab", { name: "Notifications" }), {
+      key: "End",
+    });
+    const tab = settings.getByRole("tab", { name: "Application" });
+    expect(document.activeElement).toBe(tab);
+    tab.scrollIntoView = vi.fn();
+    fireEvent.resize(window);
+    expect(tab.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+    expect(document.activeElement).toBe(tab);
+  },
+);
+
+test.skipIf(isMobile)(
+  "resizing with Apply focused keeps the palette validation message visible",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    resizeWorkspace(320);
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const settings = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(settings.getByRole("button", { name: "Appearance" }));
+    const navigation = settings.getByLabelText<HTMLInputElement>("Navigation");
+    fireEvent.change(settings.getByLabelText("Selected channel"), {
+      target: { value: navigation.value },
+    });
+    const apply = settings.getByRole("button", { name: "Apply colors" });
+    act(() => apply.focus());
+    fireEvent.click(apply);
+    const message = settings.getByText(/selected channel blends/);
+    const revealMessage = vi.fn();
+    message.scrollIntoView = revealMessage;
+    apply.scrollIntoView = vi.fn();
+    fireEvent.resize(window);
+    expect(apply.scrollIntoView).toHaveBeenCalledBefore(revealMessage);
+    expect(revealMessage).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(apply);
+  },
+);
+
+test.skipIf(isMobile)(
   "zoom keeps focus in the default notification panel",
   async () => {
     vi.stubGlobal("matchMedia", () =>
@@ -106,8 +164,13 @@ test.skipIf(isMobile)(
     });
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     const sound = await screen.findByRole("button", { name: "Sound Bing" });
+    sound.scrollIntoView = vi.fn();
     act(() => sound.focus());
     resize(732);
+    expect(sound.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+      block: "nearest",
+      inline: "nearest",
+    });
     expect(sound.isConnected).toBe(true);
     expect(document.activeElement).toBe(sound);
   },

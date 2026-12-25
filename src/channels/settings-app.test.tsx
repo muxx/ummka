@@ -45,6 +45,7 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
+import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
 
 test.each([false, true])(
   "settings follow platform composer behavior and server link previews %s",
@@ -52,6 +53,7 @@ test.each([false, true])(
     vi.stubGlobal("matchMedia", () =>
       Object.assign(new EventTarget(), { matches: false }),
     );
+    const resize = resizeWorkspace(738);
     const { account } = publishedConversation("Settings availability");
     Object.assign(account, {
       readOwnNotificationSettings: vi
@@ -79,11 +81,36 @@ test.each([false, true])(
     const display = findSection("Display");
     if (!display) throw Error("Missing Display");
     fireEvent.click(display);
-    await dialog.findByText("People and time");
+    const people = await dialog.findByRole("heading", {
+      name: "People and time",
+    });
+    expect(
+      dialog.getByRole("heading", { name: "Settings", level: 2 }),
+    ).toBeTruthy();
+    expect(
+      dialog.getByRole("heading", { name: "Display", level: 3 }),
+    ).toBeTruthy();
+    const group = people.closest(".settings-group");
+    expect(group?.querySelectorAll("h4")).toHaveLength(1);
+    expect(group?.querySelector(".window-select")).toBeTruthy();
     const clickToReply = dialog.queryByRole<HTMLInputElement>("checkbox", {
       name: "Open threads by clicking a message",
     });
     expect(clickToReply?.checked).toBe(isMobile ? undefined : true);
+    if (clickToReply) {
+      const row = clickToReply.closest("label");
+      if (!row) throw Error("Missing check row");
+      row.scrollIntoView = vi.fn();
+      act(() => clickToReply.focus());
+      fireEvent.resize(window);
+      expect(row.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+        block: "nearest",
+        inline: "nearest",
+      });
+      resize(942);
+      expect(row.scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(clickToReply);
+    }
     expect(Boolean(dialog.queryByRole("button", { name: /^Images / }))).toBe(
       !isMobile,
     );
@@ -557,7 +584,10 @@ test.each(["missing display block", "failed settings read"] as const)(
       dialog.queryByRole("tab", { name: "Display" }) ??
         dialog.getByRole("button", { name: "Display" }),
     );
-    await dialog.findByText("Some account settings haven’t loaded yet.");
+    const notice = await dialog.findByText(
+      "Some account settings haven’t loaded yet.",
+    );
+    expect(notice.matches(".settings-note[role=status]")).toBe(true);
     const picker = await dialog.findByRole("button", {
       name: "Time zone Vladivostok",
     });
@@ -686,8 +716,13 @@ test("the time zone list retries separately, searches server choices and keeps a
   expect(error.getAttribute("aria-live")).toBe("polite");
   expect(picker.getAttribute("aria-describedby")).toBe(error.id);
   expect(picker.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  const retry = dialog.getByRole("button", { name: "Retry" });
+  act(() => retry.focus());
+  fireEvent.click(retry);
   await waitFor(() => expect(picker.hasAttribute("aria-disabled")).toBe(false));
+  expect(document.activeElement).toBe(
+    picker.closest(".workspace-settings__panel"),
+  );
   expect(picker.hasAttribute("aria-describedby")).toBe(false);
   expect(loading.textContent).toBe("");
   vi.useFakeTimers({ toFake: ["Date"] });
