@@ -89,6 +89,11 @@ export function CollectionRefresh({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(header);
+    // Expand can appear without resizing the pane. The same group holds Back in compact mode.
+    const actions = header.querySelector(
+      ".pane-header-actions, .collection-header__back",
+    );
+    if (actions) observer.observe(actions);
     const fadeOut = fadeProgress(node);
     return () => {
       observer.disconnect();

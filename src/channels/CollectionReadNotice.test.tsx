@@ -13,6 +13,7 @@ import {
   CollectionRefresh,
 } from "./CollectionLoading.tsx";
 import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 
 afterEach(() => {
   cleanup();
@@ -135,17 +136,24 @@ test.each([
 
 function mockHeaderResize() {
   let resize = () => {};
+  const observed = new Set<Element>();
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(callback: () => void) {
         resize = callback;
       }
-      observe() {}
-      disconnect() {}
+      observe(element: Element) {
+        observed.add(element);
+      }
+      disconnect() {
+        observed.clear();
+      }
     },
   );
-  return () => resize();
+  return (element: Element | null) => {
+    if (element && observed.has(element)) resize();
+  };
 }
 
 test("refresh adapts to width and title clipping without restarting the timer", () => {
@@ -159,15 +167,44 @@ test("refresh adapts to width and title clipping without restarting the timer", 
   act(() => vi.advanceTimersByTime(5_000));
   expect(progress?.hasAttribute("data-narrow")).toBe(true);
   width = 480;
-  resize();
+  resize(header);
   expect(progress?.hasAttribute("data-narrow")).toBe(false);
   const title = screen.getByRole("heading");
   Object.defineProperty(title, "scrollWidth", { value: 250 });
-  resize();
+  resize(header);
   expect(progress?.hasAttribute("data-narrow")).toBe(true);
   expect(screen.getByText("Updating the list…").getAttribute("role")).toBe(
     "status",
   );
+});
+
+test("refresh yields space to Expand at a fixed pane width and reclaims it on collapse", () => {
+  vi.useFakeTimers();
+  const resize = mockHeaderResize();
+  render(
+    <ContextPanelHeader
+      id="pins"
+      title="Pinned messages"
+      progress={<CollectionRefresh language="en" status="refreshing" />}
+      close={{ label: "Close", run: vi.fn() }}
+    />,
+  );
+  const header = screen.getByRole("banner");
+  const title = screen.getByText("Pinned messages");
+  const actions = screen.getByRole("button").parentElement;
+  const indicator = header.querySelector(".collection-refresh");
+  Object.defineProperty(header, "offsetWidth", { value: 401 });
+  let available = 140;
+  Object.defineProperty(title, "clientWidth", { get: () => available });
+  Object.defineProperty(title, "scrollWidth", { value: 140 });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  available = 137;
+  resize(actions);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+  available = 140;
+  resize(actions);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
 });
 
 test.each([true, false])(
