@@ -1356,7 +1356,8 @@ test("a touch starting on unavailable Clear cannot become a delete after a refus
   fireEvent.mouseUp(button("Save"));
   fireEvent.click(button("Save"), { detail: 1 });
   await act(async () => refuse());
-  expect(fireEvent.touchEnd(clear)).toBe(false);
+  // An uncancellable touch can still dispatch a compatibility click.
+  expect(fireEvent.touchEnd(clear, { cancelable: false })).toBe(true);
   fireEvent.mouseDown(clear);
   fireEvent.mouseUp(clear);
   fireEvent.click(clear, { detail: 1 });
@@ -1376,11 +1377,58 @@ test("a touch starting on unavailable Clear cannot become a delete after a refus
   fireEvent.touchStart(clear, { touches: [{ identifier: 3 }] });
   await act(async () => refuse());
   expect(fireEvent.touchEnd(clear)).toBe(false);
-  fireEvent.pointerDown(clear, { pointerType: "mouse" });
+  // No PointerEvent or sourceCapabilities on this input path.
   fireEvent.mouseDown(clear);
   fireEvent.mouseUp(clear);
   fireEvent.click(clear, { detail: 1 });
   expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(4);
+});
+
+test("the pending custom deadline uses the same notice line when it expires", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-08T12:29:55Z"));
+    const f = fixture({
+      customStatuses: true,
+      cached: { ...identity, timeZone: "UTC" },
+    });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    let refuse!: () => void;
+    f.connection.writeOwnCustomStatus = vi.fn(
+      () =>
+        new Promise<never>((_, reject) => {
+          refuse = () =>
+            reject(
+              new StatusWriteRefusal(
+                new Response(null, { status: 403 }),
+                "refused",
+              ),
+            );
+        }),
+    );
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    input("Status", "Focus");
+    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Choose date and time" }),
+    );
+    chooseTime("Hours", "12 PM");
+    chooseTime("Minutes", "30");
+    click("Save");
+    expect(button("Save").getAttribute("aria-busy")).toBe("true");
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.queryByText("Choose a future date and time.")).toBeNull();
+    expect(screen.getByText("Your status expired.").tagName).toBe("SMALL");
+    await act(async () => refuse());
+    expect(screen.getByText("Choose a future date and time.")).toBeTruthy();
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });
 
 test("expiry while clearing preserves the busy button and its focus", async () => {

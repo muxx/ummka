@@ -202,6 +202,7 @@ export function OwnCustomStatusEditor({
     choices: false,
     choicesPending: false,
     saveDisabled: false,
+    invalidDate: false,
     expired: false,
   });
   const clearAction = useRef<HTMLButtonElement>(null);
@@ -241,6 +242,7 @@ export function OwnCustomStatusEditor({
       choices: reserveChoices,
       choicesPending: model.choicesPending,
       saveDisabled: Boolean(primary.current?.disabled),
+      invalidDate,
       expired,
     });
     submittedFocus.current =
@@ -351,6 +353,10 @@ export function OwnCustomStatusEditor({
         (draft.when !== "" || original?.expiresAt !== null)));
   const invalidDate =
     draft.when === "date_and_time" && (end === undefined || end <= now);
+  const expiredDuringSubmit =
+    model.busy &&
+    ((expired && !submitLayout.expired) ||
+      (invalidDate && !submitLayout.invalidDate));
   const valid =
     editable &&
     workspace.online &&
@@ -532,7 +538,13 @@ export function OwnCustomStatusEditor({
         }}
         onTouchEnd={(event) => {
           touchEnded.current = !event.touches?.length;
-          if (blockedTouch.current && event.cancelable) event.preventDefault();
+          if (blockedTouch.current && event.cancelable) {
+            event.preventDefault();
+            // Canceling the last touch suppresses its compatibility click.
+            // A mouse-only press may arrive next with no pointer metadata.
+            if (touchEnded.current && event.nativeEvent.defaultPrevented)
+              blockedTouch.current = null;
+          }
         }}
         onMouseDown={guardPress}
         onClickCapture={(event) => {
@@ -721,11 +733,11 @@ export function OwnCustomStatusEditor({
                   today={customStatusDateInput(now, timeZone).slice(0, 10)}
                   exact={draft.exact}
                   disabled={!editable}
-                  invalid={invalidDate}
+                  invalid={invalidDate && !expiredDuringSubmit}
                   onChange={(value) => set(chosenDate(value))}
                 />
               )}
-              {expired && model.busy && !submitLayout.expired ? (
+              {expiredDuringSubmit ? (
                 <small role="status">{c.expiredPending}</small>
               ) : endLabel && !invalidDate ? (
                 <small>
