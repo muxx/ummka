@@ -299,7 +299,14 @@ export default function WorkspaceSettings({
             <SidebarActionIcon name="back" />
           </button>
         )}
-        <h2 id={id}>{compact && active ? text[active] : text.title}</h2>
+        {compact && active ? (
+          <>
+            <h2 className="workspace-announcement">{text.title}</h2>
+            <h3 id={id}>{text[active]}</h3>
+          </>
+        ) : (
+          <h2 id={id}>{text.title}</h2>
+        )}
         <button
           type="button"
           disabled={installing}

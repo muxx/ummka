@@ -14,10 +14,6 @@
   min-width: 44px;
   min-height: 44px;
 }
-.workspace-settings header > h2 {
-  flex: 1;
-  min-width: 0;
-}
 .workspace-settings__body {
   display: grid;
   grid-template-columns: 212px minmax(0, 1fr);

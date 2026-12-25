@@ -47,7 +47,11 @@
   background: var(--surface);
   box-shadow: inset 0 -1px var(--divider);
 }
-.appearance-dialog header h2 {
+.appearance-dialog header h2,
+.appearance-dialog header h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 1rem;
   line-height: 1.35;
   letter-spacing: -0.026em;

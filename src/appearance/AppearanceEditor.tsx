@@ -96,7 +96,7 @@ export default function AppearanceEditor({
   language: EntryLanguage;
 }) {
   const text = copy[language];
-  const fields = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const { settings, mode } = useSyncExternalStore(
     windowAppearance.subscribe,
     windowAppearance.getSnapshot,
@@ -118,9 +118,11 @@ export default function AppearanceEditor({
     setError(null);
   }
   useLayoutEffect(() => {
-    const scroll = fields.current;
-    if (scroll && (error || applied?.key === paletteKey))
-      scroll.scrollTop = scroll.scrollHeight;
+    if (error || applied?.key === paletteKey)
+      feedback.current?.scrollIntoView?.({
+        block: "nearest",
+        inline: "nearest",
+      });
   }, [error, applied, paletteKey]);
   function edit(action: () => void) {
     setApplied(null);
@@ -139,7 +141,7 @@ export default function AppearanceEditor({
     (role) => saved[role].toLowerCase() !== auroraColors[mode][role],
   );
   return (
-    <div ref={fields} className="appearance-fields modal-scroll">
+    <div className="appearance-fields modal-scroll">
       {isDesktop && <DesktopZoom language={language} />}
       <section className="settings-group">
         <h4>{text.theme}</h4>
@@ -195,6 +197,7 @@ export default function AppearanceEditor({
           ))}
         </div>
         <p
+          ref={feedback}
           role="status"
           data-saved={(!error && applied?.key === paletteKey) || undefined}
         >

@@ -84,6 +84,12 @@ test.each([false, true])(
     const people = await dialog.findByRole("heading", {
       name: "People and time",
     });
+    expect(
+      dialog.getByRole("heading", { name: "Settings", level: 2 }),
+    ).toBeTruthy();
+    expect(
+      dialog.getByRole("heading", { name: "Display", level: 3 }),
+    ).toBeTruthy();
     const group = people.closest(".settings-group");
     expect(group?.querySelectorAll("h4")).toHaveLength(1);
     expect(group?.querySelector(".window-select")).toBeTruthy();
