@@ -617,6 +617,8 @@ test.each([
   ["www．example.org/path", "https://www.example.org/path"],
   ["www2｡example.org/path", "https://www2.example.org/path"],
   ["www．sub．example.org/path", "https://www.sub.example.org/path"],
+  ["status｡example.org", "https://status.example.org/"],
+  ["ホーム。example.org/path", "https://xn--ydkk7f.example.org/path"],
   ["status．example.org", "https://status.example.org/"],
   ["status．example.org?q=1", "https://status.example.org/?q=1"],
   ["status．example．org#top", "https://status.example.org/#top"],
@@ -669,7 +671,7 @@ test.each([
   "./www．example.org/path ../status．example.org/path docs/www．example.org/path",
   "./folder/[example.org] ../folder/[example.org/path] docs/[чтото.рф]",
   "Contact a@sub。example.org, a@sub｡example.org or a@sub．example.org now.",
-  "Contact a@col·legi。example.org or a@カタ・カナ｡example.org now.",
+  "Contact a@col·legi。example.org or a@カタ・カナ｡example.org or a@カタ･カナ。example.org now.",
   "a·b.cat a・b.jp",
   "a..example.org bad-.example.org -example.org test_example.org a..example.org/path",
   "example.org:99999 ftp://example.org https://user:pass@example.org",
@@ -812,6 +814,29 @@ test.each(["\u00a0", "&nbsp;", "&#160;", "&#xA0;", "&#0160;"])(
         ),
       ]);
     }
+  },
+);
+
+test.each(["http", "https"])(
+  "starts a separate %s link after a query and a sentence stop",
+  (scheme) => {
+    const next = scheme + "://example.net";
+    expect(doc("See example.org?q=1。" + next)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: "https://example.org/?q=1" },
+          children: [text("example.org?q=1")],
+        },
+        text("。"),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: next + "/" },
+          children: [text(next)],
+        },
+      ),
+    ]);
   },
 );
 

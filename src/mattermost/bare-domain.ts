@@ -4,15 +4,19 @@ import zones from "../../vendor/iana/tlds.json" with { type: "json" };
 // https://data.iana.org/TLD/tlds-alpha-by-domain.txt (lowercase, space-separated).
 const knownZones = new Set(zones.split(" "));
 const fileExtensions = new Set(["md", "sh", "zip", "py", "rs", "java", "mov"]);
-// Keep Unicode label separators in path links. After CJK text an
-// ideographic stop can introduce the next sentence instead.
+
 // IDNA contextual punctuation (RFC 5892, Appendix A). URL handles joiners.
 const label =
-  /(?:[\p{L}\p{M}\p{Nd}\p{Join_Control}-]|(?<=l)·(?=l)|͵(?=\p{Script=Greek})|(?<=\p{Script=Hebrew})[׳״]|・)+/u;
-const firstDot =
-  /[.．｡]|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])。/u;
-const pathHost = String.raw`${label.source}(?:${firstDot.source})${label.source}(?:[.。．｡]${label.source})*(?=(?::\d+)?/)`;
-const plainHost = String.raw`(?:www\d{0,3}[。．｡])?${label.source}(?:[.．]${label.source})+`;
+  /(?:[\p{L}\p{M}\p{Nd}\p{Join_Control}-]|(?<=l)·(?=l)|͵(?=\p{Script=Greek})|(?<=\p{Script=Hebrew})[׳״]|[・･])+/u;
+// Distinguish a stop after running CJK prose from a separator inside
+// a host. Katakana names with paths keep the legacy full authority.
+const afterProse = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Hangul}]/u;
+function hostPattern(stops: string) {
+  const firstDot = String.raw`(?:[.．]|(?<!${afterProse.source})[${stops}])`;
+  return String.raw`${label.source}${firstDot}${label.source}(?:[.．${stops}]${label.source})*`;
+}
+const pathHost = String.raw`${hostPattern("。｡")}(?=(?::\d+)?/)`;
+const plainHost = String.raw`(?:www\d{0,3}。)?${hostPattern("｡")}`;
 const simple = new RegExp(String.raw`^(${plainHost})(?::(\d+))?`, "iu");
 const host = new RegExp(
   String.raw`^(${pathHost}|${plainHost})(?::(\d+))?`,
@@ -66,12 +70,12 @@ export function bareDomain(source: string) {
   const [authority, name, port] = match;
   if (port && Number(port) > 65535) return;
   if (
-    name.includes("・") &&
+    /[・･]/u.test(name) &&
     name
       .split(/[.。．｡]/u)
       .some(
         (part) =>
-          part.includes("・") &&
+          /[・･]/u.test(part) &&
           !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(part),
       )
   )

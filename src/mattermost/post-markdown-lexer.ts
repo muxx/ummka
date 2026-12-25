@@ -237,14 +237,18 @@ function webCandidate(source: string, hostLength?: number) {
         return source.slice(0, i);
     }
     if (
-      (query &&
-        !(hostLength && char === "。" && bareDomain(source.slice(i + 1)))) ||
       groups["("] ||
       groups["["] ||
       groups["{"] ||
       !fullWidthPunctuation.test(char)
     )
       continue;
+    if (query) {
+      // Keep punctuation in a search term unless another address follows.
+      if (!hostLength || char !== "。") continue;
+      const next = source.slice(i + 1);
+      if (!/^https?:\/\//iu.test(next) && !bareDomain(next)) continue;
+    }
     if (authority && /[。．]/u.test(char)) continue;
     return source.slice(0, i);
   }
