@@ -183,6 +183,7 @@ export function OwnCustomStatusEditor({
   const primary = useRef<HTMLButtonElement>(null);
   const [submitLayout, setSubmitLayout] = useState({
     clear: false,
+    reserveClear: false,
     choices: false,
     expired: false,
   });
@@ -214,6 +215,7 @@ export function OwnCustomStatusEditor({
   function rememberAction(button: HTMLButtonElement | null, clear: boolean) {
     setSubmitLayout({
       clear: Boolean(clearAction.current),
+      reserveClear,
       choices: reserveChoices,
       expired,
     });
@@ -262,7 +264,9 @@ export function OwnCustomStatusEditor({
       field?.setSelectionRange(field.value.length, field.value.length);
     }
   });
-  const reserveClear = !original && model.current === undefined;
+  const reserveClear = model.busy
+    ? submitLayout.reserveClear
+    : !original && (model.waiting || model.current === undefined);
   const checking =
     Boolean(model.attempt) && (model.phase === "checking" || !model.busy);
   const locked = model.busy || Boolean(model.attempt);
@@ -281,7 +285,7 @@ export function OwnCustomStatusEditor({
 
   const reserveChoices = model.busy
     ? submitLayout.choices
-    : model.waiting && !edits
+    : model.waiting
       ? openedEmpty
       : !has;
   const showWaiting = useDelayedVisibility(
@@ -294,10 +298,14 @@ export function OwnCustomStatusEditor({
       !focusedChoice.current.isConnected &&
       document.activeElement === document.body
     )
-      input.current?.focus({ preventScroll: true });
+      revealInput();
   });
-  function retry(read: () => void) {
+  function revealInput() {
     input.current?.focus({ preventScroll: true });
+    input.current?.scrollIntoView({ block: "nearest" });
+  }
+  function retry(read: () => void) {
+    revealInput();
     read();
   }
   const end =
@@ -641,6 +649,7 @@ export function OwnCustomStatusEditor({
                     ? c.retry + " · " + c.recent
                     : undefined
                 }
+                disabled={!workspace.online}
                 onClick={() => retry(model.retryRecent)}
               >
                 {c.retry}
@@ -778,9 +787,7 @@ export function OwnCustomStatusEditor({
                 aria-disabled={model.busy || undefined}
                 disabled={
                   !model.busy &&
-                  (!editable ||
-                    !workspace.online ||
-                    model.current === undefined)
+                  (reserveClear || !editable || !workspace.online)
                 }
                 onClick={() => {
                   if (model.busy) return;
