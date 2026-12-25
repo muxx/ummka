@@ -10,7 +10,7 @@ import {
   formerDirectoryChannel,
   seedDirectoryDeparture,
 } from "./directory-departure.ts";
-import { checkListProgress } from "./list-progress.ts";
+import { checkListProgress, checkPixels } from "./list-progress.ts";
 
 export async function checkAvailableDirectoryWindow(
   host: HTMLElement,
@@ -76,6 +76,19 @@ async function checkDirectoryForAccount(
   // The unfiltered page contains the same channel. Wait for the search result,
   // even when a fast response never displays a loading caption.
   if (potential.isConnected) throw Error("Search retained the unfiltered row");
+  // The pending region already occupies its final position before the text appears.
+  const pane = filter.closest(".directory-scroll");
+  const pending = pane?.querySelector(".list-loading");
+  if (!pane || !pending) throw Error("Missing directory search progress");
+  const lastControl = pane.querySelector(".directory-create-action") ?? filter;
+  const box = pending.getBoundingClientRect();
+  checkPixels(
+    "Directory search center",
+    (box.top + box.bottom) / 2,
+    (lastControl.getBoundingClientRect().bottom +
+      pane.getBoundingClientRect().bottom) /
+      2,
+  );
   const result = await catalog.findByRole("button", {
     name: "Release Notes",
   });

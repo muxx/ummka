@@ -30,28 +30,33 @@
 .directory-scroll:first-child .channel-directory {
   padding-block-start: 15px;
 }
-/* Center below the last control, independent of the list's bottom padding. */
-.channel-directory[data-loading] {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-  padding-bottom: 0;
-}
-.channel-directory > .list-loading {
-  flex: 1;
-  min-height: auto;
-  margin-top: 12px;
-}
-/* The inline retry keeps its focus target while progress moves to the header. */
-.channel-directory > .panel-state--refresh[data-quiet] {
-  overflow: hidden;
-}
 .channel-directory h2 {
   margin: 0 0 12px;
   font-size: 1rem;
 }
 .directory-search {
   position: relative;
+}
+/* Center below the last control, independent of the list's bottom padding. */
+.channel-directory[data-loading] {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-block: 0;
+}
+.channel-directory[data-loading] > .directory-search {
+  margin-top: 12px;
+}
+.channel-directory[data-loading] > h2 {
+  margin-bottom: 0;
+}
+.channel-directory > .list-loading {
+  flex: 1;
+  min-height: auto;
+}
+/* The inline retry keeps its focus target while progress moves to the header. */
+.channel-directory > .panel-state--refresh[data-quiet] {
+  overflow: hidden;
 }
 .directory-search > svg {
   position: absolute;
