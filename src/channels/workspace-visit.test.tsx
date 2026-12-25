@@ -1134,6 +1134,7 @@ test.each([
   { accepted: false, closeEarly: true, unread: true },
   { accepted: true, closeEarly: true, unread: true },
   { accepted: true, closeEarly: true, unread: false },
+  { accepted: true, closeEarly: false, unread: false },
 ])(
   "a rejected second choice behind Saved restores the last committed channel ($accepted, close while pending: $closeEarly, unread: $unread)",
   async ({ accepted, closeEarly, unread }) => {
@@ -1198,12 +1199,23 @@ test.each([
         screen.getByRole("textbox", { name: "Message #Design…" }),
       ).toBeTruthy();
     if (closeEarly) await clickButton("Close collection");
-    await clickButton(unread ? /^(# )?Home$/ : /^(# )?Design$/);
+    await clickButton(
+      unread
+        ? /^(# )?Home$/
+        : closeEarly
+          ? /^(# )?Design$/
+          : /^(# )?Third channel$/,
+    );
     await act(async () => pending.resolve());
     await screen.findByText("Couldn’t save the selected channel.");
     expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
       accepted ? other : design,
     );
+    if (!unread && !closeEarly)
+      expect(account.selectSidebarChannel.mock.calls.slice(-2)).toEqual([
+        [winter, other],
+        [winter, other],
+      ]);
     expect(panel.isConnected).toBe(!closeEarly);
     expect(
       screen.getByRole("textbox", {
@@ -1409,6 +1421,52 @@ test.each(["Reactions", "Mentions", "Saved messages"])(
     await clickButton(/^Back$/);
     await clickButton("Back: # Design");
     await screen.findByRole("textbox", { name: "Message #Design…" });
+    await screen.findByRole("button", { name: "Back: # Home" });
+  },
+);
+
+test.each(["accept", "reject", "close"])(
+  "a reaction row waits for the pending channel choice (%s)",
+  async (outcome) => {
+    resizeWorkspace(1180);
+    const { account } = boot();
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [{ at: 100, post: { ...root, message: "Read reaction" } }],
+      next: null,
+    });
+    await openDesign();
+    await clickButton("Reactions to my messages");
+    await screen.findByRole("button", { name: /Read reaction/ });
+    const pending = deferred();
+    const select = account.selectSidebarChannel.getMockImplementation();
+    if (!select) throw Error("No sidebar");
+    account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return outcome === "reject" ? null : select(...args);
+    });
+    await room("Third channel");
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+        winter,
+        other,
+      ),
+    );
+    await clickButton(/Read reaction/);
+    if (outcome === "close") await clickButton("Reactions to my messages");
+    await act(async () => pending.resolve());
+    if (outcome !== "close") {
+      await clickButton("Back to reactions");
+      await screen.findByRole("textbox", {
+        name:
+          outcome === "reject" ? "Message #Design…" : "Message #Third channel…",
+      });
+      await clickButton(/^Back$/);
+    }
+    if (outcome !== "reject") {
+      await clickButton("Back: # Design");
+      await screen.findByRole("textbox", { name: "Message #Design…" });
+    }
     await screen.findByRole("button", { name: "Back: # Home" });
   },
 );

@@ -1775,7 +1775,15 @@ export function ChannelsWorkspace({
     draftField,
     closeRoute,
   });
+  type PendingRow = {
+    args: Parameters<
+      ReturnType<typeof workspaceResultOpening>["openCollectionRow"]
+    >;
+    signal: AbortSignal;
+  };
+  const [readyRow, setReadyRow] = useState<PendingRow>();
   const pendingVisit = useRef<{
+    row?: PendingRow;
     id: string;
     source: WorkspaceVisit | undefined;
     collectionKey?: number;
@@ -1878,6 +1886,7 @@ export function ChannelsWorkspace({
       focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
       onSettled: (committedId) => {
+        if (pendingVisit.current?.row) setReadyRow(pendingVisit.current.row);
         pendingVisit.current = null;
         if (!committedId) return;
         if (
@@ -3458,6 +3467,26 @@ export function ChannelsWorkspace({
     channelTitle,
     teamName,
     readChannelPlace,
+  });
+  function openCollectionRow(...args: PendingRow["args"]) {
+    const pending = pendingVisit.current;
+    if (
+      pending &&
+      workspaceCollection &&
+      pending.collectionKey === workspaceCollection.key
+    ) {
+      // Opening a row interrupts history. First commit the switch and render
+      // the conversation that will own the return to this list.
+      pending.row = { args, signal: collections.beginActivation(args[0]) };
+    } else resultOpening.openCollectionRow(...args);
+  }
+  useLayoutEffect(() => {
+    if (!readyRow) return;
+    setReadyRow(undefined);
+    if (readyRow.signal.aborted) return;
+    collections.abort();
+    if (workspaceCollection && readyRow.args[1].isConnected)
+      resultOpening.openCollectionRow(...readyRow.args);
   });
   const labels = conversationLabels(
     channel,
@@ -5055,7 +5084,7 @@ export function ChannelsWorkspace({
               tabs={activityTabs}
               reading={collections.reading}
               restore={collections.restore}
-              openRow={resultOpening.openCollectionRow}
+              openRow={openCollectionRow}
               close={() => collections.close()}
             />
           ) : collections.view &&
@@ -5082,7 +5111,7 @@ export function ChannelsWorkspace({
                   ? `# ${room.title}`
                   : room.title;
               }}
-              openRow={resultOpening.openCollectionRow}
+              openRow={openCollectionRow}
               restore={collections.restore}
               reading={collections.reading}
               close={() => collections.close()}
@@ -5120,7 +5149,7 @@ export function ChannelsWorkspace({
               savedIds={knownSaves.ids}
               restore={collections.restore}
               reading={collections.reading}
-              openRow={resultOpening.openCollectionRow}
+              openRow={openCollectionRow}
               back={pinsFromInfo ? backFromPins : undefined}
               close={closeCollection}
             />

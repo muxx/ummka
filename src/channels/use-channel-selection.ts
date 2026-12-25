@@ -238,11 +238,10 @@ export function useChannelSelection(
         const ownsPage =
           deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
-          if (!deferredSwitch || sequence) {
-            const restore = sequence?.acknowledged ?? sequence?.initial;
+          const restore = sequence?.acknowledged ?? sequence?.initial;
+          if (!deferredSwitch || sequence)
             setSelected(restore ? { id: restore, focus: false } : null);
-          }
-          setChoiceFailed(outcome ? { exclude: id } : {});
+          setChoiceFailed(outcome && restore !== id ? { exclude: id } : {});
           if (outcome) retry();
         } else if (selectOnCommit) {
           setExplicitList(null);
