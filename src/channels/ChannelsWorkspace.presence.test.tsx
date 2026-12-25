@@ -507,7 +507,7 @@ test("going back keeps the chosen duration, and keeping Out of Office closes the
   expect(writes).toHaveLength(0);
 });
 
-test.each(["applied", "previous", "unknown"])(
+test.each(["applied", "previous", "unknown", "different"])(
   "checking an unknown Out of Office reply reads the owner once (%s)",
   async (outcome) => {
     const fixture = presenceFixture("ooo");
@@ -525,7 +525,11 @@ test.each(["applied", "previous", "unknown"])(
     await act(async () => fixture.writes[0].reply(503));
     expect(confirm.getByRole("alert").textContent).toContain("unclear");
     fixture.replyToRead(
-      outcome === "applied" ? "online" : "ooo",
+      outcome === "applied"
+        ? "online"
+        : outcome === "different"
+          ? "away"
+          : "ooo",
       0,
       outcome === "unknown" ? 503 : 0,
     );
@@ -544,6 +548,12 @@ test.each(["applied", "previous", "unknown"])(
       expect(
         screen.getByText("Status is “Online”. Automatic replies turned off."),
       ).toBeTruthy();
+    } else if (outcome === "different") {
+      await confirm.findByText(
+        "Current status is “Away”. Automatic replies are off.",
+      );
+      expect(confirm.queryByText("Status did not change.")).toBeNull();
+      expect(confirm.queryByRole("alert")).toBeNull();
     } else if (outcome === "previous") {
       await confirm.findByText("Status did not change.");
       expect(document.activeElement).toBe(
@@ -593,6 +603,13 @@ test.each([403, 503])(
     const observed = await screen.findByText(
       "Current status is “Away”. Automatic replies are off.",
     );
+    if (code === 503) {
+      expect(screen.getByRole("button", { name: "Check" })).toBe(action);
+      await act(async () => fireEvent.click(action));
+      expect(fixture.writes).toHaveLength(1);
+      expect(screen.queryByText("Status did not change.")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
     fireEvent.click(action);
     await waitFor(() => expect(fixture.writes).toHaveLength(2));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -615,6 +632,7 @@ test.each([403, 503])(
 
 test.each([
   "an unchanged refresh",
+  "a later Out of Office read",
   "a failed check",
   "an overlapping Out of Office read",
   "a verified return to Out of Office",
@@ -639,7 +657,7 @@ test.each([
   if (event === "a verified return to Out of Office") {
     fixture.replyToRead("ooo");
     await act(async () => fireEvent.click(check));
-    await screen.findByText("Status did not change.");
+    expect(screen.queryByText("Status did not change.")).toBeNull();
     fixture.replyToRead("ooo", 0, 503);
     await act(async () => fixture.readStatus("ooo"));
     expect(
@@ -649,13 +667,16 @@ test.each([
     expect(fixture.writes).toHaveLength(2);
     return;
   }
-  if (event === "an unchanged refresh") {
+  const later = event === "a later Out of Office read";
+  if (later) {
+    await act(async () => fixture.readStatus("ooo"));
+  } else if (event === "an unchanged refresh") {
     await act(async () => fixture.readStatus("away"));
   } else if (!overlap) {
     fixture.replyToRead("away", 0, 503);
     await act(async () => fireEvent.click(check));
   }
-  if (!overlap) expect(screen.getByText(away)).toBeTruthy();
+  if (!overlap && !later) expect(screen.getByText(away)).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toContain("unclear");
   expect(screen.getByRole("button", { name: "Check" })).toBe(
     document.activeElement,

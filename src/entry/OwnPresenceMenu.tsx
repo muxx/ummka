@@ -197,12 +197,13 @@ export function OwnPresenceMenu({
     target.addEventListener("blur", rememberNavigation);
     return () => target.removeEventListener("blur", rememberNavigation);
   }, [step, currentChoice]);
+  const focusSafe =
+    plan?.state === "confirm" || (changed && plan?.state !== "unknown");
   useLayoutEffect(() => {
     if (step !== "confirm") return;
-    const target =
-      changed || plan?.state === "confirm" ? safe.current : apply.current;
+    const target = focusSafe ? safe.current : apply.current;
     target?.focus({ preventScroll: true });
-  }, [step, plan?.state, changed]);
+  }, [step, focusSafe]);
   useLayoutEffect(() => {
     if (live && (available || step === "confirm")) return;
     if (!pending.current) return;
@@ -210,12 +211,12 @@ export function OwnPresenceMenu({
     pending.current = null;
     setInFlight(undefined);
     if (inFlight?.operation === "write") {
-      const observed = observer.get(ownerId);
+      const observed = inFlight.observed;
       setPlan(
         (previous) => previous && { ...previous, state: "unknown", observed },
       );
     }
-  }, [live, available, step, inFlight, observer, ownerId]);
+  }, [live, available, step, inFlight]);
 
   const confirmObserved = useEffectEvent(() => {
     if (other) complete(other, true);
@@ -282,13 +283,6 @@ export function OwnPresenceMenu({
     if (outOfOffice && badge) announce(confirmation.success(labels[badge]));
     close();
   }
-  function confirmationState(
-    state: Confirmation["state"],
-    observed = observer.get(ownerId),
-  ) {
-    // Only a later observation can supersede an uncertain write.
-    setPlan((previous) => previous && { ...previous, state, observed });
-  }
   async function send(choice: OwnPresenceChoice) {
     if (!available || !canConnect()) return;
     const controller = begin("write");
@@ -301,7 +295,12 @@ export function OwnPresenceMenu({
           error instanceof ResponseError && error.response.status === 403;
         const issue = directoryProblem(error);
         if (issue !== "session" && issue !== "unauthorized") {
-          if (plan) confirmationState(refused ? "denied" : "unknown");
+          if (plan)
+            setPlan({
+              ...plan,
+              state: refused ? "denied" : "unknown",
+              observed: other,
+            });
           setFailures((count) => count + 1);
         }
       }
@@ -316,7 +315,8 @@ export function OwnPresenceMenu({
       const checked = await observer.refreshOwn(controller.signal);
       if (controller.signal.aborted) return;
       if (confirmsChoice(checked, choice)) complete(checked, true);
-      else confirmationState("previous", checked);
+      else
+        setPlan((previous) => previous && { ...previous, state: "previous" });
     } catch (error) {
       if (!controller.signal.aborted) {
         const issue = directoryProblem(error);
@@ -483,11 +483,12 @@ export function OwnPresenceMenu({
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
     const observed = currentBadge(other);
+    // A poll can confirm the requested choice, but only Check can resolve
+    // an uncertain write to a different value. Compare with the pre-write row.
     const superseded =
-      observed !==
-        currentBadge(before?.status === "ooo" ? undefined : before) ||
+      observed !== currentBadge(before) ||
       (observed === "dnd" && other?.dndEndTime !== before?.dndEndTime);
-    const checking = !superseded && state === "unknown";
+    const checking = state === "unknown";
     const progress =
       inFlight?.operation === "write"
         ? text.pending
@@ -496,7 +497,7 @@ export function OwnPresenceMenu({
           : "";
     const message = !live
       ? confirmation.offline
-      : superseded || state === "confirm"
+      : (!checking && superseded) || state === "confirm"
         ? undefined
         : other && state === "denied"
           ? text.failed
