@@ -174,13 +174,14 @@ test.each([
   ["near append", 39, 648],
   ["near append", 40, 648],
   ["outside follow distance", 41, 439],
+  ["wheel during zoom", 39.5, 439.7],
   ["near reflow", 9, 471],
   ["near reflow", 40, 440],
   ["reader moved", 0, 400],
   ["historical", 0, 480],
   ["hidden", 0, 480],
 ] as const)(
-  "a card grows and a post arrives before resize delivery: %s at %i CSS pixels",
+  "a card grows and a post arrives before resize delivery: %s at %s CSS pixels",
   (scenario, distance, expected) => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
@@ -199,9 +200,11 @@ test.each([
     });
     const view = render(<ChannelTimeline {...base} page={window(false)} />);
     const pane = screen.getByRole("region", { name: "Channel messages" });
+    let zoom = 1;
     let top = 480;
     let height = 800;
     Object.defineProperties(pane, {
+      currentCSSZoom: { get: () => zoom },
       clientHeight: { value: 320 },
       scrollHeight: {
         get: () =>
@@ -219,13 +222,19 @@ test.each([
     );
     const row = within(pane).getByRole("article");
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, -top, 500, height),
+      () => new DOMRect(0, -top * zoom, 500, height * zoom),
     );
     vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
       (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
     );
     top -= distance;
     fireEvent.scroll(pane);
+    if (scenario === "wheel during zoom") {
+      zoom = 1.25;
+      fireEvent.wheel(pane, { deltaY: -1 });
+      top -= 0.8;
+      fireEvent.scroll(pane);
+    }
     height += 120;
     if (scenario === "reader moved") top -= 80;
     if (scenario === "hidden")
@@ -237,7 +246,7 @@ test.each([
         page={window(scenario !== "near reflow")}
       />,
     );
-    expect(top).toBe(expected);
+    expect(top).toBeCloseTo(expected);
   },
 );
 

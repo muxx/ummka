@@ -420,9 +420,10 @@ test.each([
   { name: "39 CSS pixels", pixels: 39 },
   { name: "40 CSS pixels", pixels: 40 },
   { name: "41 CSS pixels", pixels: 41 },
+  { name: "a wheel step during zoom", pixels: 39.5, wheel: true },
 ])(
   "a signed reply preserves the reader's append decision after $name",
-  async ({ pixels }) => {
+  async ({ pixels, wheel }) => {
     const { account, openThread, deliver } = liveWorkspace();
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     const thread = within(await openThread());
@@ -441,7 +442,7 @@ test.each([
       ...page,
       replies: [reply, peer],
     });
-    const zoom = pixels === null ? 1 : 4;
+    let zoom = pixels === null || wheel ? 1 : 4;
     vi.stubGlobal("devicePixelRatio", 2.625);
     let extent = 800;
     const height = () =>
@@ -449,7 +450,7 @@ test.each([
     const start = pixels === null ? 160 : 600 - pixels;
     let offset = start;
     Object.defineProperties(pane, {
-      currentCSSZoom: { value: zoom },
+      currentCSSZoom: { get: () => zoom },
       clientHeight: { value: 200 },
       scrollHeight: { get: height },
       scrollTop: {
@@ -476,10 +477,16 @@ test.each([
       expect(offset).toBe(120);
       extent = 800;
     }
+    if (wheel) {
+      zoom = 1.25;
+      fireEvent.wheel(pane, { deltaY: -1 });
+      pane.scrollTop -= 0.8;
+      fireEvent.scroll(pane);
+    }
     await deliver(liveReply);
     await thread.findByText(peer.message);
     expect(offset).toBeCloseTo(
-      pixels !== null && pixels <= 40 ? 840 : start,
+      wheel ? start - 0.8 : pixels !== null && pixels <= 40 ? 840 : start,
       4,
     );
   },

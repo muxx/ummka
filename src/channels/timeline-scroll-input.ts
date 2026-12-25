@@ -5,6 +5,7 @@ import type {
   WheelEvent,
 } from "react";
 import {
+  beginTimelineInput,
   matchesTimelineWheel,
   pendingTimelineMovement,
 } from "./timeline-viewport.ts";
@@ -16,6 +17,7 @@ export function startsTimelineDrag(
   const pane = event.currentTarget;
   // A touch on the pane may start a pinch. Wait for one-finger movement.
   if (event.target !== pane || event.pointerType === "touch") return false;
+  beginTimelineInput(pane);
   // Overlay scrollbars hit the pane inside clientWidth. Give a direct
   // press ownership before the browser delivers any movement.
   if (centering) return true;
@@ -79,6 +81,7 @@ export function createTimelineScrollInput(
       !chainsToTimeline(pane, target, delta)
     )
       return;
+    beginTimelineInput(pane);
     onScroll(pane, target, delta);
   }
   return {

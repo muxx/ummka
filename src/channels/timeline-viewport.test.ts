@@ -58,7 +58,7 @@ test.each([
     restoreTimelineAnchor(
       pane,
       row,
-      { top, offset: correction.remainder * zoom },
+      { top, offset: correction.remainder },
       correction,
     );
     expect(top).toBeCloseTo(start);
@@ -273,7 +273,7 @@ test.each([1, 1.25, 2])(
       new DOMRect(0, 40 + (600 - pane.scrollTop) * zoom, 300, 80 * zoom);
     restoreTimelineAnchor(pane, row, {
       top: pane.scrollTop,
-      offset: 480 * zoom,
+      offset: 480,
       keepVisible: true,
     });
     expect(row.getBoundingClientRect().bottom).toBeCloseTo(
@@ -281,7 +281,7 @@ test.each([1, 1.25, 2])(
     );
     restoreTimelineAnchor(pane, row, {
       top: pane.scrollTop,
-      offset: 110 * zoom,
+      offset: 110,
       keepVisible: true,
     });
     expect(pane.scrollTop).toBeCloseTo(490);
@@ -309,7 +309,7 @@ test.each([1, 1.25, 2])(
     for (height of [316, 275, 420]) {
       restoreTimelineAnchor(pane, row, {
         top: pane.scrollTop,
-        offset: 2 * zoom,
+        offset: 2,
         keepVisible: true,
       });
       expect(pane.scrollTop).toBeCloseTo(566);
