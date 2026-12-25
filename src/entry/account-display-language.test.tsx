@@ -64,6 +64,56 @@ test("keeps the initial confirmed language when focus and a failed refresh arriv
   expect(apply).toHaveBeenLastCalledWith("ru");
 });
 
+test("returning to an account preserves the language save deadline", async () => {
+  const account = createAccountDisplayLanguages().bind(server, user);
+  let finish!: () => void;
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi.fn(async () => "en"),
+    updateAccountDisplayLanguage: vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = () => resolve("ru");
+        }),
+    ),
+  };
+  const mount = () =>
+    renderHook(() =>
+      useSessionLanguage(
+        connection,
+        { online: true, ...confirmedPolicy },
+        undefined,
+        account,
+      ),
+    );
+  vi.useFakeTimers();
+  try {
+    const first = mount();
+    await act(async () => {});
+    act(() => {
+      void first.result.current.change("ru");
+    });
+    act(() => vi.advanceTimersByTime(700));
+    first.unmount();
+    const next = mount();
+    act(() => vi.advanceTimersByTime(299));
+    expect(next.result.current.slow).toBe(false);
+    act(() => vi.advanceTimersByTime(1));
+    expect(next.result.current.slow).toBe(true);
+    next.unmount();
+    const last = mount();
+    expect(last.result.current.slow).toBe(true);
+    await act(async () => finish());
+    expect(last.result.current.slow).toBe(false);
+    expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+    last.unmount();
+  } finally {
+    account.close();
+    vi.useRealTimers();
+  }
+});
+
 test("keeps the delayed cached language and starts the signed read after a refused save", async () => {
   let resolveCache!: (locale: string) => void;
   let rejectWrite!: (cause: Error) => void;

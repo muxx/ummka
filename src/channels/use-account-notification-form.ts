@@ -32,7 +32,12 @@ type Change = {
 const confirmed = new WeakMap<Connection, NotificationValues>();
 const writes = new WeakMap<Connection, Promise<void>>();
 // Only the dispatched choice survives closing the panel. Queued work is cancelled.
-const issued = new WeakMap<Connection, { entry: Change; started: number }>();
+type Issued = {
+  entry: Change;
+  started: number;
+  result?: "saved" | "refused";
+};
+const issued = new WeakMap<Connection, Issued>();
 
 function displayValues(profile: NotificationValues, changes: Change[]) {
   const values = {
@@ -94,6 +99,7 @@ export function useAccountNotificationForm(
   const observer = useRef<{
     connection: Connection;
     controller: AbortController;
+    observing?: Change;
   } | null>(null);
   const [snapshot, setSnapshot] = useState<{
     connection: Connection;
@@ -156,24 +162,37 @@ export function useAccountNotificationForm(
     observer.current = { connection, controller };
     latestProfile.current = undefined;
     setChanges([]);
-    const current = policy.current.online && issued.get(connection);
-    const task = writes.get(connection);
-    if (current && task) {
-      const timer = observePending(
-        current.entry,
-        current.started,
-        controller.signal,
-      );
-      void task.finally(() => {
-        window.clearTimeout(timer);
-        if (!controller.signal.aborted)
-          setChanges((items) =>
-            items.filter((item) => item.change !== current.entry.change),
-          );
-      });
-    }
     return () => controller.abort();
-  }, [connection, observePending]);
+  }, [connection]);
+  useLayoutEffect(() => {
+    const active = observer.current;
+    const current = issued.get(connection);
+    const task = writes.get(connection);
+    if (
+      !online ||
+      !active ||
+      !current ||
+      !task ||
+      active.observing === current.entry
+    )
+      return;
+    const { entry, started } = current;
+    active.observing = entry;
+    serial.current = Math.max(serial.current, entry.id);
+    const { signal } = active.controller;
+    const timer = observePending(entry, started, signal);
+    void task.finally(() => {
+      window.clearTimeout(timer);
+      if (signal.aborted) return;
+      const result = current.result;
+      setChanges((items) =>
+        items.flatMap((item) => {
+          if (item.change !== entry.change) return [item];
+          return result ? [{ ...entry, status: result }] : [];
+        }),
+      );
+    });
+  }, [connection, online, observePending]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new reader. The write observer lives until the panel changes account.
   useEffect(() => {
     const controller = new AbortController();
@@ -243,7 +262,7 @@ export function useAccountNotificationForm(
         ];
       });
     }
-    async function commit() {
+    const commit = async () => {
       if (signal.aborted) return;
       const current = policy.current;
       if (
@@ -260,9 +279,12 @@ export function useAccountNotificationForm(
         finish("refused");
         return;
       }
+      const operation: Issued = { entry, started };
+      active.observing = entry;
+      issued.set(connection, operation);
       try {
-        issued.set(connection, { entry, started });
         const profile = await connection.updateOwnNotification(change);
+        operation.result = "saved";
         if (signal.aborted) {
           confirmed.set(connection, profile);
           return;
@@ -270,10 +292,9 @@ export function useAccountNotificationForm(
         accept(profile);
         finish("saved");
       } catch (error) {
-        if (signal.aborted) return;
         const issue = workspaceFailure(error, "network");
         if (issue === "session" || issue === "unauthorized") {
-          readFailed(error);
+          if (!signal.aborted) readFailed(error);
           return;
         }
         if (
@@ -282,9 +303,11 @@ export function useAccountNotificationForm(
           error.response.status < 500 &&
           error.response.status !== 408
         ) {
-          finish("refused");
+          operation.result = "refused";
+          if (!signal.aborted) finish("refused");
           return;
         }
+        if (signal.aborted) return;
         // A lost response can follow a successful write. Reconcile before another selection.
         try {
           const value = await connection.readOwnNotificationSettings(signal);
@@ -301,7 +324,7 @@ export function useAccountNotificationForm(
           }
         }
       }
-    }
+    };
     const previous = writes.get(connection);
     const task = previous ? previous.then(commit) : commit();
     writes.set(connection, task);

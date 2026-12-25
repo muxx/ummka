@@ -5,7 +5,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { useDelayedVisibility } from "../channels/use-delayed-visibility.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
 import type { ServerPolicy } from "../mattermost/workspace-preferences.ts";
@@ -23,6 +22,7 @@ type SaveResult = { locale: EntryLanguage; confirmed: boolean };
 type Snapshot = {
   locale: string | null;
   phase: Phase;
+  slow: boolean;
   result: SaveResult | null;
 };
 type DisplayLanguage = {
@@ -37,7 +37,12 @@ type DisplayLanguage = {
   check: () => void;
   change: (locale: EntryLanguage) => Promise<boolean>;
 };
-const initialLanguage: Snapshot = { locale: null, phase: null, result: null };
+const initialLanguage: Snapshot = {
+  locale: null,
+  phase: null,
+  result: null,
+  slow: false,
+};
 const readInitialLanguage = () => initialLanguage;
 const noSubscription = () => () => {};
 const noResult = () => null;
@@ -51,6 +56,7 @@ function accountLanguageStore() {
   const { signal } = session;
   const listeners = new Set<() => void>();
   let snapshot = initialLanguage;
+  let slowTimer: number | undefined;
   let connection: Connection | null = null;
   let initialized = false;
   let online = false;
@@ -71,7 +77,21 @@ function accountLanguageStore() {
       snapshot.result === result
     )
       return;
-    snapshot = { locale, phase, result };
+    if (phase !== snapshot.phase) {
+      window.clearTimeout(slowTimer);
+      if (phase === "saving") {
+        slowTimer = window.setTimeout(() => {
+          snapshot = { ...snapshot, slow: true };
+          for (const listener of listeners) listener();
+        }, 1000);
+      }
+    }
+    snapshot = {
+      locale,
+      phase,
+      result,
+      slow: phase === "saving" && snapshot.slow,
+    };
     for (const listener of listeners) listener();
   }
 
@@ -197,6 +217,7 @@ function accountLanguageStore() {
       }
     },
     close() {
+      window.clearTimeout(slowTimer);
       session.abort();
     },
     refreshOnFocus() {
@@ -300,7 +321,7 @@ export function useAccountDisplayLanguage(
   account: ReturnType<typeof accountLanguageStore>,
 ): DisplayLanguage {
   const store = connection ? account : null;
-  const { locale, phase, result } = useSyncExternalStore(
+  const { locale, phase, result, slow } = useSyncExternalStore(
     store?.subscribe ?? noSubscription,
     store?.get ?? readInitialLanguage,
   );
@@ -331,7 +352,7 @@ export function useAccountDisplayLanguage(
     availableLanguages,
     canChange,
     changing: phase !== null,
-    slow: useDelayedVisibility(phase === "saving"),
+    slow,
     verificationPending: phase === "verify",
     result,
     takeResult: store?.takeResult ?? noResult,
