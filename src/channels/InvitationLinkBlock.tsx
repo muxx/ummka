@@ -1,6 +1,8 @@
 import type { RefObject } from "react";
 import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { teamInviteUrl } from "../mattermost/team-invite-link.ts";
+import { ListLoading } from "./ListLoading.tsx";
 import { CodeCopy } from "./PublishedCodeReader.tsx";
 import "./published-post.css";
 
@@ -44,6 +46,40 @@ export function InvitationLinkBlock({
         </pre>
       </section>
       <CodeCopy source={url} locale={language} kind="link" />
+    </div>
+  );
+}
+
+// Match the confirmed address's line breaks without exposing a selectable URL.
+// Mattermost invite IDs are 26 ASCII letters or digits. Keep URL punctuation.
+export function InvitationLinkLoading({
+  serverUrl,
+  message,
+}: {
+  serverUrl: string;
+  message: string;
+}) {
+  const shape = teamInviteUrl(serverUrl, "x".repeat(26)).replace(
+    /[a-z0-9]/gi,
+    "x",
+  );
+  return (
+    <div className="invitation-link-loading">
+      <div
+        className="post-code-desktop invitation-link-block"
+        aria-hidden="true"
+      >
+        <section>
+          <pre dir="ltr">
+            <code data-measure={shape} />
+          </pre>
+        </section>
+        {/* On older WebViews the control occupies its own row below the URL. */}
+        <div className="post-code-copy">
+          <span className="post-code-copy-button" />
+        </div>
+      </div>
+      <ListLoading message={message} />
     </div>
   );
 }

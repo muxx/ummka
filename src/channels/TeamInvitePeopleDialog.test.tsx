@@ -88,6 +88,7 @@ function show() {
       );
       const picker = () => (
         <TeamInvitePeopleDialog
+          serverUrl="https://chat.example.test/team/chat"
           account={account}
           teamId={team}
           name="Winter"
@@ -1938,3 +1939,50 @@ test("shows the currently selected channel count before resending a guest invita
   expect(account.inviteTeamGuests).toHaveBeenCalledOnce();
   expect(invite.getAttribute("aria-disabled")).toBe("true");
 });
+
+test.each([999, 1000])(
+  "the invitation reserves space without offering a link after %i ms",
+  async (ms) => {
+    const { account, open } = show();
+    const url =
+      "https://chat.example.test/team/chat/signup_user_complete/?id=" +
+      "a".repeat(26);
+    let resolve!: (url: string) => void;
+    account.readTeamInviteLink.mockImplementation(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const dialog = open(teamId, true);
+      const input = dialog.getByRole("searchbox");
+      input.focus();
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      expect(Boolean(dialog.queryByText("Loading the invite link…"))).toBe(
+        ms === 1000,
+      );
+      expect(dialog.queryByRole("region", { name: "Invite link" })).toBeNull();
+      expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
+      const meter = document.querySelector(
+        ".invite-people-dialog__link [aria-hidden=true] code",
+      );
+      expect(meter?.getAttribute("data-measure")).toBe(
+        url.replace(/[a-z0-9]/gi, "x"),
+      );
+      expect(meter?.textContent).toBe("");
+      await act(async () => resolve(url));
+      expect(dialog.queryByText("Loading the invite link…")).toBeNull();
+      expect(meter?.isConnected).toBe(false);
+      expect(
+        dialog.getByRole("region", { name: "Invite link" }).textContent,
+      ).toBe(url);
+      expect(dialog.getByRole("button", { name: "Copy link" })).toBeTruthy();
+      expect(document.activeElement).toBe(input);
+      expect(account.readTeamInviteLink).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

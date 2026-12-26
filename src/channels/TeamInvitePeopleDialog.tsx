@@ -28,7 +28,10 @@ import {
   teamMemberAdditionLimit,
 } from "../mattermost/team-member-addition.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
-import { InvitationLinkBlock } from "./InvitationLinkBlock.tsx";
+import {
+  InvitationLinkBlock,
+  InvitationLinkLoading,
+} from "./InvitationLinkBlock.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -135,6 +138,7 @@ type Connection = Pick<
 
 export function TeamInvitePeopleDialog({
   account,
+  serverUrl,
   teamId,
   name,
   nameFormat,
@@ -156,6 +160,7 @@ export function TeamInvitePeopleDialog({
   sessionIssue,
 }: {
   account: Connection;
+  serverUrl: string;
   teamId: string;
   name: string;
   nameFormat: NameFormat;
@@ -1170,6 +1175,11 @@ export function TeamInvitePeopleDialog({
               url={link.shown.url}
               language={language}
               focusOnRemoval={heading}
+            />
+          ) : link.shown.kind === "loading" ? (
+            <InvitationLinkLoading
+              serverUrl={serverUrl}
+              message={linkText.loading}
             />
           ) : (
             <p role="status">{linkText[link.shown.kind]}</p>

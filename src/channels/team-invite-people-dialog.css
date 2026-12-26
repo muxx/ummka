@@ -164,3 +164,22 @@
   :is(.recipient-picker__search, .invite-people-dialog__primary)[hidden] {
   display: none;
 }
+
+.invitation-link-loading {
+  position: relative;
+  min-width: 0;
+}
+.invitation-link-loading .invitation-link-block {
+  visibility: hidden;
+}
+.invitation-link-loading code::before {
+  content: attr(data-measure);
+}
+.invitation-link-loading > .panel-state.list-loading {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 0;
+}
