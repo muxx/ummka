@@ -304,10 +304,7 @@ export function ChannelMembersPanel({
         close={{ label: t.close, run: close }}
         actions={<PaneSizeToggle />}
       />
-      <div
-        className="channel-member-body"
-        aria-busy={controls.loading || undefined}
-      >
+      <div className="channel-member-body" {...controls.listAttributes}>
         {canManage && (
           <div className="channel-member-management">
             {management?.members && (

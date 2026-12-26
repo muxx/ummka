@@ -186,6 +186,36 @@ test("keeps focus in the list when the last page contains only existing members"
   ).toBeNull();
   expect(document.activeElement).toBe(screen.getAllByRole("listitem").at(-1));
 });
+test("typing during a slow member search keeps one delay and leaves the field focused", async () => {
+  vi.useFakeTimers();
+  const { props, read } = setup();
+  let resolve!: (p: Page) => void;
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockReturnValueOnce(new Promise<never>(() => {}))
+    .mockReturnValueOnce(
+      new Promise<Page>((done) => {
+        resolve = done;
+      }),
+    );
+  render(<ChannelMembersPanel {...props} />);
+  await act(async () => {});
+  const field = screen.getByRole("searchbox");
+  field.focus();
+  fireEvent.change(field, { target: { value: "li" } });
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  fireEvent.change(field, { target: { value: "lin" } });
+  await act(() => vi.advanceTimersByTimeAsync(399));
+  expect(screen.queryByText("Loading members…")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByText("Loading members…")).toBeTruthy();
+  await act(async () => resolve({ members: [lin], nextPage: null }));
+  expect(screen.getByText("@lin")).toBeTruthy();
+  expect(screen.queryByText("Loading members…")).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 test("a new search cancels in-flight reads; an old response cannot replace the current query", async () => {
   vi.useFakeTimers();
   const { props, read } = setup();
@@ -553,6 +583,31 @@ test("keeps the scrolled position when a focused member is above the next-page b
   await screen.findByText("@eve");
   expect(pane.scrollTop).toBe(720);
   expect(document.activeElement).toBe(action);
+});
+
+test("the member picker delays its first status but shows an early result immediately", async () => {
+  const { props, read } = setup();
+  const { api, candidates } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  let finish!: () => void;
+  candidates.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ profiles: [lin.profile], nextPage: null });
+      }),
+  );
+  render(<ChannelMembersPanel {...props} management={api} />);
+  const add = await screen.findByRole("button", { name: "Add members" });
+  vi.useFakeTimers();
+  fireEvent.click(add);
+  const picker = within(screen.getByRole("dialog", { name: "Add members" }));
+  act(() => vi.advanceTimersByTime(500));
+  expect(picker.queryByText("Loading people…")).toBeNull();
+  await act(async () => finish());
+  expect(picker.getByRole("checkbox")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(picker.queryByText("Loading people…")).toBeNull();
+  expect(candidates).toHaveBeenCalledOnce();
 });
 
 test("announces a pending candidate page and offers a retry after the read failed", async () => {

@@ -189,7 +189,7 @@ export function ChannelMemberPicker({
       <div
         ref={scroll}
         className="modal-scroll recipient-picker__results"
-        aria-busy={controls.loading || undefined}
+        {...controls.listAttributes}
       >
         {controls.top}
         {visible.map((profile) => (

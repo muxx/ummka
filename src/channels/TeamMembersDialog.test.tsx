@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -77,6 +78,26 @@ function show(
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test("the team roster reports a slow first read without moving focus", () => {
+  const { read, open } = show(true);
+  read.mockReturnValue(new Promise<never>(() => {}));
+  vi.useFakeTimers();
+  try {
+    const roster = open();
+    const active = document.activeElement;
+    act(() => vi.advanceTimersByTime(999));
+    expect(roster.queryByText("Loading team members…")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(roster.getByText("Loading team members…").getAttribute("role")).toBe(
+      "status",
+    );
+    expect(document.activeElement).toBe(active);
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("respects the server guest label setting for confirmed team roles", async () => {

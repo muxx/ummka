@@ -40,3 +40,27 @@
 .channel-bookmark-body {
   overflow-anchor: none;
 }
+
+.channel-files-body[data-list-loading],
+.channel-bookmark-body[data-list-loading],
+.channel-member-body[data-list-loading] .channel-member-results {
+  flex: 1;
+}
+.channel-files-body[data-list-loading],
+.channel-bookmark-body[data-list-loading],
+.channel-member-body[data-list-loading] {
+  padding-block-end: 0;
+}
+.recipient-picker__results[data-list-loading] {
+  /* Balance the search field's 8px bottom margin. */
+  padding-block: 0 8px;
+}
+[data-list-loading] .channel-list-state {
+  height: 100%;
+}
+[data-list-loading] .list-loading {
+  padding-block: 0;
+}
+.recipient-picker__results[data-list-loading] .list-loading {
+  padding-inline: 0;
+}

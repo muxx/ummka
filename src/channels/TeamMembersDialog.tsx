@@ -414,7 +414,7 @@ export function TeamMembersDialog({
           <div
             ref={scroll}
             className="modal-scroll recipient-picker__results"
-            aria-busy={controls.loading || undefined}
+            {...controls.listAttributes}
           >
             {controls.top}
             {online && rows.length > 0 && (

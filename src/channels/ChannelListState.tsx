@@ -1,6 +1,8 @@
-import type { RefObject } from "react";
+import { type RefObject, useContext } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { SidePanelVisible } from "./ChannelsFrame.tsx";
+import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import "./channel-list-state.css";
 
@@ -34,11 +36,20 @@ export const channelListCopy = {
   },
 };
 
-type Notice = {
-  variant: "pending" | "empty" | "error" | "offline" | "stale";
-  title?: string;
-  message?: string;
-};
+type Notice =
+  | { variant: "loading"; message: string }
+  | {
+      variant: "pending" | "empty" | "error" | "offline" | "stale";
+      title?: string;
+      message?: string;
+    };
+
+// A busy ancestor would defer the first-read announcement until it disappears.
+export function channelListAttributes(notice: Notice | null, loading: boolean) {
+  return notice?.variant === "loading"
+    ? { "data-list-loading": true }
+    : { "aria-busy": loading || undefined };
+}
 
 export function ChannelListStatus({
   notice,
@@ -62,11 +73,15 @@ export function ChannelListStatus({
   };
 }) {
   const t = channelListCopy[language];
+  const visible = useContext(SidePanelVisible);
   return (
     <>
       <span className="channel-list-announcement" role="status">
         {announcement ||
-          (notice && notice.variant !== "pending" && !retry?.running
+          (notice &&
+          notice.variant !== "loading" &&
+          notice.variant !== "pending" &&
+          !retry?.running
             ? `${[notice.title, notice.message].filter(Boolean).join(". ")}.`
             : "")}
       </span>
@@ -76,27 +91,31 @@ export function ChannelListStatus({
           data-edge={edge || undefined}
           id={stateId}
         >
-          <PanelState
-            {...notice}
-            titleRef={notice.title ? heading : undefined}
-            action={
-              retry && (
-                <PanelRetry
-                  ref={retry.button}
-                  aria-busy={retry.running || undefined}
-                  aria-disabled={retry.running || undefined}
-                  onKeyDown={(event) =>
-                    guardButtonActivation(event, retry.running)
-                  }
-                  onClick={() => {
-                    if (!retry.running) retry.read();
-                  }}
-                >
-                  {retry.running ? t.retrying : t.retry}
-                </PanelRetry>
-              )
-            }
-          />
+          {notice.variant === "loading" ? (
+            <ListLoading active={visible} message={notice.message} />
+          ) : (
+            <PanelState
+              {...notice}
+              titleRef={notice.title ? heading : undefined}
+              action={
+                retry && (
+                  <PanelRetry
+                    ref={retry.button}
+                    aria-busy={retry.running || undefined}
+                    aria-disabled={retry.running || undefined}
+                    onKeyDown={(event) =>
+                      guardButtonActivation(event, retry.running)
+                    }
+                    onClick={() => {
+                      if (!retry.running) retry.read();
+                    }}
+                  >
+                    {retry.running ? t.retrying : t.retry}
+                  </PanelRetry>
+                )
+              }
+            />
+          )}
         </div>
       )}
     </>
