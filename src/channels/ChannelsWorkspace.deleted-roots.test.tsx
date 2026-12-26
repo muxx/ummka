@@ -777,7 +777,12 @@ test("a deleted Inbox row stays redacted across selection and reentry and reopen
   account.refreshChannelHistory.mockReturnValueOnce(access.promise);
   const placeholder = screen.getByRole("button", { name: "Message deleted" });
   fireEvent.click(placeholder);
-  const opening = await pane.findByText("Opening discussion…");
+  expect(pane.queryByText("Loading messages…")).toBeNull();
+  const opening = await pane.findByText(
+    "Loading messages…",
+    {},
+    { timeout: 2000 },
+  );
   expect(opening.getAttribute("role")).toBe("status");
   expect(
     opening.closest(".channels-pane-body > .reading-pane-loading"),

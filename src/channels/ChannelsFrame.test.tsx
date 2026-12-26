@@ -39,6 +39,7 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { PaneVisible } from "./pane-visible.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
+import { ReadingPaneLoading, ThreadRefreshing } from "./ReadingPaneLoading.tsx";
 import { AvatarPresenceScope } from "./use-visible-avatar-presence.ts";
 
 beforeEach(() => {
@@ -141,6 +142,99 @@ test("list progress counts uninterrupted time in each visible pane, including it
   expect(main.queryByText(refresh)).toBeNull();
   tick(1000);
   expect(main.getByText(refresh)).toBeTruthy();
+});
+
+test("thread handoffs share one wait while a new destination or a hidden pane resets it", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const props = frame();
+  const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const layout = (id: string, root = false, drawerOpen = false) => (
+    <ChannelsFrame
+      {...props}
+      compact
+      drawerOpen={drawerOpen}
+      thread={{
+        id,
+        title: "Thread",
+        close: vi.fn(),
+        content: root ? (
+          <section>
+            Original question
+            <ReadingPaneLoading message="Waiting for messages" />
+          </section>
+        ) : (
+          <ReadingPaneLoading message="Waiting for messages" />
+        ),
+      }}
+    />
+  );
+  const view = render(layout("one"));
+  const caption = () => screen.queryByText("Waiting for messages");
+  tick(700);
+  view.rerender(layout("one", true));
+  expect(screen.getByText("Original question")).toBeTruthy();
+  tick(299);
+  expect(caption()).toBeNull();
+  tick(1);
+  expect(caption()).toBeTruthy();
+  view.rerender(layout("two"));
+  expect(caption()).toBeNull();
+  tick(1000);
+  expect(caption()).toBeTruthy();
+  view.rerender(layout("two", true));
+  expect(caption()).toBeTruthy();
+  view.rerender(layout("two", true, true));
+  tick(5000);
+  expect(caption()).toBeNull();
+  view.rerender(layout("two", true));
+  tick(999);
+  expect(caption()).toBeNull();
+  tick(1);
+  expect(caption()).toBeTruthy();
+});
+
+test("readable history keeps its header link and independent channel and reply checks", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const props = frame();
+  const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const layout = (id: string, active = true) => (
+    <ChannelsFrame
+      {...props}
+      refreshingChannel
+      thread={{
+        id,
+        title: "Thread",
+        subtitle: "# General",
+        openChannel: vi.fn(),
+        close: vi.fn(),
+        content: <section>Saved reply{active && <ThreadRefreshing />}</section>,
+      }}
+    />
+  );
+  const view = render(layout("one"));
+  const markers = () =>
+    document.querySelectorAll("header .list-refresh[data-visible]");
+  tick(4999);
+  expect(markers()).toHaveLength(0);
+  view.rerender(layout("two"));
+  const link = screen.getByRole("button", { name: "# General" });
+  link.focus();
+  tick(1);
+  expect(markers()).toHaveLength(1);
+  expect(markers()[0].closest("main")).toBeTruthy();
+  tick(4999);
+  expect(markers()).toHaveLength(2);
+  expect(document.activeElement).toBe(link);
+  expect(screen.getByText("Saved reply")).toBeTruthy();
+  view.rerender(layout("two", false));
+  expect(markers()).toHaveLength(1);
+  expect(document.activeElement).toBe(link);
 });
 
 function PresenceProbe({ label }: { label: string }) {
@@ -1304,3 +1398,60 @@ test("the account keeps one tooltip and opens from the emoji before the avatar",
   expect(account.hasAttribute("data-custom-status")).toBe(false);
   expect(account.dataset.tooltip).toBe("Alex");
 });
+
+test.each(["search", "dialog"])(
+  "full-screen %s resets both reading timers without changing the open thread",
+  async (cover) => {
+    vi.stubGlobal("innerWidth", 700);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const props = frame();
+    const search = {
+      queryKey: "search",
+      content: "Search results",
+      collapse: vi.fn(),
+    };
+    const thread = {
+      id: "one",
+      title: "Thread",
+      close: vi.fn(),
+      content: <ReadingPaneLoading message="Waiting for replies" />,
+    };
+    const layout = (covered: boolean) => (
+      <ChannelsFrame
+        {...props}
+        refreshingChannel
+        thread={thread}
+        searchDrawer={covered ? search : undefined}
+      />
+    );
+    const view = render(layout(false));
+    const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const modal = document.createElement("dialog");
+    modal.setAttribute("data-covers-viewport", "");
+    onTestFinished(() => modal.remove());
+    const setCovered = async (open: boolean) => {
+      if (cover === "search") view.rerender(layout(open));
+      else
+        await act(async () => {
+          modal.open = open;
+          if (open) document.body.append(modal);
+        });
+    };
+    tick(900);
+    await setCovered(true);
+    tick(5500);
+    await setCovered(false);
+    tick(999);
+    expect(screen.queryByText("Waiting for replies")).toBeNull();
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+    tick(1);
+    expect(screen.getByText("Waiting for replies")).toBeTruthy();
+    tick(3999);
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+    tick(1);
+    expect(screen.getByText("Updating messages…")).toBeTruthy();
+  },
+);

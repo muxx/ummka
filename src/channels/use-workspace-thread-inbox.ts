@@ -98,7 +98,6 @@ export function useWorkspaceThreadInbox(
   }, []);
   const [selection, setSelection] = useState<Selection | null>(null);
   const reopeningRow = useRef<ThreadInboxRow>(null);
-  const [slowRoot, setSlowRoot] = useState<string>();
   const opening = useRef<Opening>(null);
   const preparing = useRef<Opening>(null);
   const [pendingChannelRoot, setPendingChannelRoot] = useState<string>();
@@ -751,16 +750,6 @@ export function useWorkspaceThreadInbox(
   useEffect(() => {
     if (online) resumeAccessRead();
   }, [online]);
-  const refreshing =
-    active?.localReady && active.refreshing !== false ? active.id : undefined;
-  useEffect(() => {
-    if (!refreshing) return;
-    const timer = setTimeout(() => setSlowRoot(refreshing), 1_000);
-    return () => {
-      clearTimeout(timer);
-      setSlowRoot(undefined);
-    };
-  }, [refreshing]);
   const localRead = useCallback((id: string, ready: boolean) => {
     setSelection((prior) =>
       prior?.id === id &&
@@ -776,7 +765,6 @@ export function useWorkspaceThreadInbox(
     );
   }, []);
   const finishOpening = useCallback((id: string) => {
-    setSlowRoot(undefined);
     setSelection((prior) =>
       prior?.id === id && prior.refreshing !== false
         ? { ...prior, refreshing: false }
@@ -841,7 +829,6 @@ export function useWorkspaceThreadInbox(
     pause,
     resume,
     choose,
-    slow: active?.id !== undefined && active.id === slowRoot,
     localRead,
     finishOpening,
     registerWindow,

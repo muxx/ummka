@@ -1409,7 +1409,7 @@ test("a missing root keeps the reply editor closed and a later history limit ove
   fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
   const pane = await screen.findByRole("complementary", { name: "Thread" });
   await waitFor(() => expect(connection.readThreadPage).toHaveBeenCalled());
-  expect(within(pane).getAllByText("Loading messages…")).toHaveLength(1);
+  expect(within(pane).queryByText("Loading messages…")).toBeNull();
   expect(within(pane).queryByText(reply.message)).toBeNull();
   expect(within(pane).queryByRole("textbox")).toBeNull();
   await act(async () =>
@@ -1467,3 +1467,34 @@ test.each([false, true])(
     await screen.findByRole("complementary", { name: "Thread" });
   },
 );
+
+test("keeps one wait across a late root and a selected reply until the first page", async ({
+  onTestFinished,
+}) => {
+  const account = mount(false);
+  const local = deferred<LocalPost>();
+  const first = deferred<typeof page>();
+  account.readSavedPost.mockReturnValue(local.promise);
+  account.readThreadPage.mockReturnValue(first.promise);
+  const row = (await screen.findByText(reply.message)).closest("article");
+  if (!row) throw Error("Missing channel reply");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  await act(async () => {
+    fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  });
+  const pane = within(screen.getByRole("complementary", { name: "Thread" }));
+  act(() => vi.advanceTimersByTime(1000));
+  expect(pane.getByText("Loading messages…")).toBeTruthy();
+  await act(async () =>
+    local.resolve({ ...root, rootId: null, messageSource: null }),
+  );
+  expect(pane.getByText(root.message)).toBeTruthy();
+  const selected = pane.getByText(reply.message);
+  expect(pane.getAllByText("Loading messages…")).toHaveLength(1);
+  await act(async () => first.resolve(page));
+  expect(pane.queryByText("Loading messages…")).toBeNull();
+  expect(pane.getByText(reply.message)).toBe(selected);
+});

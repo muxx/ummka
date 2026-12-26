@@ -149,7 +149,6 @@ import { PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
-import { ReadingPaneLoading } from "./PanelState.tsx";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
@@ -184,6 +183,7 @@ import {
   GlobalBack,
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { workspaceWidthClass } from "./pane-widths.ts";
 import { type QuoteDraft, usePostActionScope } from "./post-action-scope.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
@@ -193,6 +193,7 @@ import {
   readingCollection,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
+import { ReadingPaneLoading } from "./ReadingPaneLoading.tsx";
 import {
   LocalCollectionBar,
   ResultTraversalBar,
@@ -386,6 +387,7 @@ function ConversationRoute({
   children: ReactNode;
 }) {
   const mentions = useContext(PublishedMentionProfiles);
+  const paneVisible = useContext(PaneVisible);
   return (
     <div
       hidden={hidden}
@@ -393,7 +395,7 @@ function ConversationRoute({
       style={style}
     >
       <PublishedMentionProfiles value={hidden ? null : mentions}>
-        {children}
+        <PaneVisible value={paneVisible && !hidden}>{children}</PaneVisible>
       </PublishedMentionProfiles>
     </div>
   );
@@ -2636,13 +2638,15 @@ export function ChannelsWorkspace({
     : activeThread;
   // Reserve the final layout while the channel window checks the root.
   // Only a confirmed focus may mount the thread and its reply editor.
+  const historyPending =
+    timeline.status === "loading" || timeline.status === "refreshing";
   const pendingReply =
     settings?.collapsedThreads &&
     focusRequest?.post.rootId &&
     focusRequest.post.channelId === chosen &&
     focusRequest.requestId !== closedRequest &&
     !timeline.focus &&
-    (timeline.status === "loading" || timeline.status === "refreshing")
+    historyPending
       ? focusRequest.post
       : undefined;
   const paneId = selection?.id ?? activeThread?.id ?? pendingReply?.id;
@@ -4721,6 +4725,12 @@ export function ChannelsWorkspace({
             </>
           ))
         }
+        refreshingChannel={
+          onChannelPage &&
+          !pendingReply &&
+          !historyDenied &&
+          timeline.historyCheck
+        }
         channelHeading={
           draftVisible
             ? (id, ref) => (
@@ -5466,9 +5476,9 @@ export function ChannelsWorkspace({
             ? {
                 id: threadPaneId,
                 title: text.thread,
-                status:
-                  threadActionStatus ||
-                  (inbox.slow ? inboxText.refreshingWindow : undefined),
+                status: threadActionStatus,
+                refreshAllowed:
+                  !selection?.issue && selection?.refreshing !== false,
                 subtitle:
                   selection && panePost
                     ? inboxRoomName(panePost.channelId)
@@ -5664,7 +5674,7 @@ export function ChannelsWorkspace({
                     typing={!!connection.incomingTyping}
                   />
                 ) : (
-                  <ReadingPaneLoading message={inboxText.opening} />
+                  <ReadingPaneLoading message={text.loadingHistory} />
                 ),
               }
             : undefined
@@ -5801,9 +5811,7 @@ export function ChannelsWorkspace({
             sessionIssue={sessionIssue}
           />
         </ConversationRoute>
-        <ConversationRoute
-          hidden={directoryOpen || inbox.visible || draftVisible}
-        >
+        <ConversationRoute hidden={!onChannelPage}>
           {intentionalList && !inbox.visible && (
             <section className="close-conversation-empty">
               <button
@@ -5914,9 +5922,7 @@ export function ChannelsWorkspace({
               waitingMessage={
                 pendingReply
                   ? null
-                  : !timeline.page &&
-                      (timeline.status === "loading" ||
-                        timeline.status === "refreshing")
+                  : !timeline.page && historyPending
                     ? text.loadingHistory
                     : undefined
               }

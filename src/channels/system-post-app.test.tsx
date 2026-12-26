@@ -8214,12 +8214,15 @@ test.each([
     await act(async () => address.resolve());
     await waitFor(() => expect(account.readChannelWindow).toHaveBeenCalled());
     const pane = screen.getByRole("complementary", { name: "Thread" });
-    expect(within(pane).getByText("Loading messages…")).toBeTruthy();
+    expect(within(pane).queryByText("Loading messages…")).toBeNull();
+    expect(
+      pane.querySelector(".reading-pane-loading [data-quiet]"),
+    ).toBeTruthy();
     expect(
       screen
         .getAllByRole("status")
         .filter((node) => node.textContent === "Loading messages…"),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(
       pane.querySelector(
         ".thread-window > .draft-opening[inert] textarea:disabled",

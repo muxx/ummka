@@ -29,6 +29,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
+import { ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -41,9 +42,11 @@ import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { PaneVisible } from "./pane-visible.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { ThreadOpening, ThreadProgress } from "./ReadingPaneLoading.tsx";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
 import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
+import type { VisibilityTrigger } from "./use-delayed-visibility.ts";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
 import {
   type OwnPresence,
@@ -102,6 +105,7 @@ type FrameProps = {
   children: ReactNode;
   searchTrigger?: ReactNode;
   toolbar?: ReactNode;
+  refreshingChannel?: VisibilityTrigger;
   channelHeading?: (
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
@@ -133,6 +137,7 @@ type FrameProps = {
     title: string;
     subtitle?: string;
     status?: string;
+    refreshAllowed?: boolean;
     openChannel?: (origin: HTMLButtonElement) => void;
     unavailable?: boolean;
     controlsRef?: (node: HTMLDivElement | null) => void;
@@ -236,6 +241,7 @@ export function ChannelsFrame({
   searchTrigger,
   toolbar,
   channelHeading,
+  refreshingChannel,
   sidePanel,
   searchDrawer,
   standalonePanel,
@@ -289,7 +295,7 @@ export function ChannelsFrame({
     watchDialogs,
     hasOpenScreenDialog,
   );
-  const presenceVisible = !readingObscured && !covered;
+  const workspaceVisible = !readingObscured && !covered;
   const [searchCoveredAreas, setSearchCoveredAreas] = useState<
     readonly HTMLElement[]
   >(uncoveredReadingAreas);
@@ -305,6 +311,9 @@ export function ChannelsFrame({
   const chrome = useDesktopWindowChrome();
   const channelId = channel?.id;
   const openThread = thread?.id;
+  const [threadPhase, setThreadPhase] = useState<
+    "opening" | "refreshing" | null
+  >(null);
   const replyRef = thread?.replyRef;
   const retainOpener = thread?.retainOpener;
   const showingPanel = Boolean(sidePanel) && !sidePanelHidden;
@@ -443,6 +452,9 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
+  const threadVisible = !compact || visiblePage === "thread";
+  const showChannelProgress =
+    refreshingChannel !== undefined && channel && !workspaceSection;
   const panelVisible =
     !sidePanelHidden && (!compact || visiblePage === "details");
   const conversationVisible =
@@ -450,6 +462,9 @@ export function ChannelsFrame({
     (compact
       ? visiblePage === "conversation"
       : !(singleThread && visiblePage === "thread"));
+  const showConversation = workspaceVisible && conversationVisible;
+  const showPanel = workspaceVisible && panelVisible;
+  const showThread = workspaceVisible && threadVisible;
   useLayoutEffect(() => {
     onConversationVisibilityChange?.(conversationVisible);
   }, [conversationVisible, onConversationVisibilityChange]);
@@ -933,7 +948,7 @@ export function ChannelsFrame({
           <div className="channels-pane-body">
             <AvatarPresenceScope
               value={
-                presenceVisible && (!compact || visiblePage === "navigation")
+                workspaceVisible && (!compact || visiblePage === "navigation")
                   ? uncoveredReadingAreas
                   : false
               }
@@ -952,7 +967,7 @@ export function ChannelsFrame({
           />
         )}
         <PublishedMentionProfiles value={conversationVisible ? mentions : null}>
-          <PaneVisible value={conversationVisible}>
+          <PaneVisible value={showConversation}>
             <main
               className="channels-conversation"
               data-surface="message"
@@ -974,6 +989,7 @@ export function ChannelsFrame({
             >
               <header
                 className="channels-pane-head"
+                data-reading={showChannelProgress || undefined}
                 data-directory={directoryOpen ? "" : undefined}
                 data-inbox={inboxPlaceholder ? "" : undefined}
               >
@@ -1003,6 +1019,14 @@ export function ChannelsFrame({
                     {channel?.title ?? emptyTitle}
                   </h1>
                 )}
+                {showChannelProgress && (
+                  <ListRefresh
+                    key={channel.id}
+                    active={refreshingChannel}
+                    language={language}
+                    history
+                  />
+                )}
                 {informationButton && (
                   <div className="pane-header-actions">{informationButton}</div>
                 )}
@@ -1011,11 +1035,7 @@ export function ChannelsFrame({
               {!returnInThread && resultReturn}
               <div className="channels-conversation-body">
                 <AvatarPresenceScope
-                  value={
-                    presenceVisible && conversationVisible
-                      ? searchCoveredAreas
-                      : false
-                  }
+                  value={showConversation ? searchCoveredAreas : false}
                 >
                   {children}
                 </AvatarPresenceScope>
@@ -1048,12 +1068,8 @@ export function ChannelsFrame({
           }
         >
           <PublishedMentionProfiles value={panelVisible ? mentions : null}>
-            <AvatarPresenceScope
-              value={
-                presenceVisible && panelVisible ? searchCoveredAreas : false
-              }
-            >
-              <PaneVisible value={panelVisible}>{sidePanel}</PaneVisible>
+            <AvatarPresenceScope value={showPanel ? searchCoveredAreas : false}>
+              <PaneVisible value={showPanel}>{sidePanel}</PaneVisible>
             </AvatarPresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
@@ -1110,6 +1126,17 @@ export function ChannelsFrame({
                     </p>
                   )}
                 </div>
+                {showThread && (
+                  <ListRefresh
+                    key={thread.id}
+                    language={language}
+                    history
+                    active={
+                      threadPhase === "refreshing" &&
+                      thread.refreshAllowed !== false
+                    }
+                  />
+                )}
                 {thread.controlsRef && (
                   <div
                     className="thread-follow-slot"
@@ -1122,16 +1149,21 @@ export function ChannelsFrame({
               {returnInThread && resultReturn}
               <div className="channels-pane-body">
                 <PublishedMentionProfiles
-                  value={!compact || visiblePage === "thread" ? mentions : null}
+                  value={threadVisible ? mentions : null}
                 >
                   <AvatarPresenceScope
-                    value={
-                      presenceVisible && (!compact || visiblePage === "thread")
-                        ? searchCoveredAreas
-                        : false
-                    }
+                    value={showThread ? searchCoveredAreas : false}
                   >
-                    {thread.content}
+                    <PaneVisible value={showThread}>
+                      <ThreadProgress value={setThreadPhase}>
+                        <ThreadOpening
+                          key={thread.id}
+                          waiting={threadPhase === "opening"}
+                        >
+                          {thread.content}
+                        </ThreadOpening>
+                      </ThreadProgress>
+                    </PaneVisible>
                   </AvatarPresenceScope>
                 </PublishedMentionProfiles>
               </div>

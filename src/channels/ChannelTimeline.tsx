@@ -35,13 +35,13 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { PageEdge } from "./PageEdge.tsx";
-import { ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
+import { ReadingPaneLoading } from "./ReadingPaneLoading.tsx";
 import {
   restoreDisclosurePosition,
   type TimelineLayoutScroll,

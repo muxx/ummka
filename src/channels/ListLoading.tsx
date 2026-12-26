@@ -3,7 +3,10 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelState } from "./PanelState.tsx";
 import { PaneVisible } from "./pane-visible.ts";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
+import {
+  useDelayedVisibility,
+  type VisibilityTrigger,
+} from "./use-delayed-visibility.ts";
 import { useListHeaderFit } from "./use-list-header-fit.ts";
 import "./list-loading.css";
 
@@ -18,6 +21,18 @@ export function ListLoading({
 }) {
   const paneVisible = useContext(PaneVisible);
   const visible = useDelayedVisibility(paneVisible && active);
+  return <LoadingStatus visible={visible} message={message} ref={ref} />;
+}
+
+export function LoadingStatus({
+  visible,
+  message,
+  ref,
+}: {
+  visible: boolean;
+  message: string;
+  ref?: Ref<HTMLDivElement>;
+}) {
   // Keep the focus target and live region mounted before the caption appears.
   return (
     <PanelState
@@ -62,7 +77,11 @@ function fadeProgress(node: HTMLElement, setFading: (value: boolean) => void) {
   };
 }
 
-type RefreshProps = { active: boolean; language: EntryLanguage };
+type RefreshProps = {
+  active: VisibilityTrigger;
+  language: EntryLanguage;
+  history?: boolean;
+};
 
 export function ListRefresh(props: RefreshProps) {
   // Leaving the pane ends its animation as well as its timer.
@@ -70,7 +89,7 @@ export function ListRefresh(props: RefreshProps) {
   return visible ? <VisibleListRefresh {...props} /> : null;
 }
 
-function VisibleListRefresh({ active, language }: RefreshProps) {
+function VisibleListRefresh({ active, language, history }: RefreshProps) {
   const visible = useDelayedVisibility(active, 5_000);
   const [fading, setFading] = useState(false);
   const displayed = visible || fading;
@@ -84,16 +103,19 @@ function VisibleListRefresh({ active, language }: RefreshProps) {
   return (
     <>
       <span className="list-announcement" role="status">
-        {visible && text.updatingList}
+        {visible && (history ? text.updatingHistory : text.updatingList)}
       </span>
       <span
         ref={indicator}
         className="list-refresh"
+        data-history={history || undefined}
         aria-hidden="true"
         data-visible={visible || undefined}
         data-fading={fading || undefined}
       >
-        <span className="list-refresh__label">{text.updating}</span>
+        <span className="list-refresh__label">
+          {(!history || displayed) && text.updating}
+        </span>
       </span>
     </>
   );

@@ -539,3 +539,98 @@ test("a lost reply reaction keeps its original thread and retries only the read"
   expect(account.addOwnReaction).toHaveBeenCalledTimes(1);
   expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
 });
+
+test.for(["online", "reconnect", "retry", "paging"])(
+  "returning to a retained channel reports a slow latest check above its saved row (%s)",
+  async (mode, { onTestFinished }) => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
+    const account = mount(true);
+    if (mode === "paging")
+      account.readChannelWindow.mockResolvedValue({
+        posts: [localRoot()],
+        older: { kind: "more", postId: root.id },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      });
+    await screen.findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    if (mode === "reconnect") account.setOnline(false);
+    const generalButton = screen.getByRole("button", { name: "General" });
+    const signed = deferred<{ kind: "applied" }>();
+    const local = deferred<void>();
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local reader");
+    account.readChannelWindow.mockImplementation(async (...args) => {
+      if (mode !== "reconnect") await local.promise;
+      return read(...args);
+    });
+    account.refreshChannelHistory.mockClear().mockReturnValue(signed.promise);
+    if (mode === "retry")
+      account.refreshChannelHistory.mockRejectedValueOnce(new Error("network"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await act(async () => {
+      fireEvent.click(generalButton);
+    });
+    const row = screen.getByText(root.message);
+    if (mode === "reconnect") {
+      act(() => vi.advanceTimersByTime(5500));
+      expect(account.refreshChannelHistory).not.toHaveBeenCalled();
+      expect(screen.queryByText("Updating messages…")).toBeNull();
+      await act(async () => account.setOnline(true));
+    }
+    if (mode === "retry") {
+      await act(async () => local.resolve());
+      act(() => vi.advanceTimersByTime(5500));
+      expect(screen.queryByText("Updating messages…")).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      expect(account.refreshChannelHistory).toHaveBeenCalledTimes(2);
+    }
+    expect(account.refreshChannelHistory.mock.lastCall?.[0]).toMatchObject({
+      kind: "latest",
+      channelId: general,
+    });
+    act(() => vi.advanceTimersByTime(4999));
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+    if (mode === "retry") {
+      const previous = account.refreshChannelHistory.mock.lastCall?.[1];
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      expect(previous?.aborted).toBe(true);
+      expect(account.refreshChannelHistory).toHaveBeenCalledTimes(3);
+      act(() => vi.advanceTimersByTime(4999));
+      expect(screen.queryByText("Updating messages…")).toBeNull();
+      expect(screen.getByText(root.message)).toBe(row);
+    }
+    if (mode === "paging") {
+      const signal = account.refreshChannelHistory.mock.lastCall?.[1];
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Show earlier messages" }),
+        );
+      });
+      expect(signal?.aborted).toBe(true);
+      act(() => vi.advanceTimersByTime(5100));
+      expect(screen.queryByText("Updating messages…")).toBeNull();
+      expect(screen.getByText(root.message)).toBe(row);
+      return;
+    }
+    act(() => vi.advanceTimersByTime(1));
+    expect(
+      screen.getByText("Updating messages…").closest("header"),
+    ).toBeTruthy();
+    expect(screen.getByText(root.message)).toBe(row);
+    expect(screen.queryByText("Loading messages…")).toBeNull();
+    await act(async () => {
+      local.resolve();
+      signed.resolve({ kind: "applied" });
+    });
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+  },
+);

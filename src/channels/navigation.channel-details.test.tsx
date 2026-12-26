@@ -1862,3 +1862,49 @@ test.each(["Saved messages", "Mentions and reactions"] as const)(
     expect(pane.queryByText(/Late (saved|mention)/)).toBeNull();
   },
 );
+
+test.skipIf(isMobile).for(["pins", "directory"])(
+  "counts only visible channel time when opening %s on desktop",
+  async (destination, { onTestFinished }) => {
+    resizeWorkspace(1180);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { account } = fixture();
+    account.readChannelWindow.mockReturnValue(new Promise(() => {}));
+    await act(async () => {});
+    const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    tick(900);
+    if (destination === "pins") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Channel menu, Home" }),
+      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: "Pinned messages" }),
+        );
+      });
+      expect(
+        screen.getByRole("complementary", { name: "Pinned messages" }),
+      ).toBeTruthy();
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Channel directory" }),
+        );
+      });
+      expect(screen.getByRole("main", { name: "Directory" })).toBeTruthy();
+      tick(5500);
+      await act(async () => {
+        fireEvent.keyDown(window, { key: "Escape" });
+      });
+    }
+    const main = within(screen.getByRole("main", { name: "Home" }));
+    tick(destination === "pins" ? 99 : 999);
+    expect(main.queryByText("Loading messages…")).toBeNull();
+    tick(1);
+    expect(main.getByText("Loading messages…")).toBeTruthy();
+  },
+);
