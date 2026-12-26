@@ -8,11 +8,13 @@ import {
 export function checkReceiptPosition(host: HTMLElement) {
   for (const order of ["single", "stable", "earlier", "later"] as const)
     checkReceipt(host, order);
+  checkReceipt(host, "later", true);
 }
 
 function checkReceipt(
   host: HTMLElement,
   order: "single" | "stable" | "earlier" | "later",
+  grow = false,
 ) {
   const pane = document.createElement("section");
   pane.className = "timeline-scroll thread-feed";
@@ -26,8 +28,8 @@ function checkReceipt(
     return node;
   }
   try {
-    block(0, true);
-    const first = block(204.5);
+    const start = block(0, true);
+    const first = block(grow ? 204 : 204.5);
     block(450);
     const neighbor = block(44);
     const sending = block(57);
@@ -66,10 +68,16 @@ function checkReceipt(
     sending.dataset.postId = published.id;
     if (order === "earlier" && other) sending.after(other);
     if (order === "later" && other) sending.before(other);
+    if (grow) sending.style.height = "58px";
     setTimelineScrollTop(pane, pane.scrollHeight);
     const limit = pane.scrollTop;
     restore?.();
     setTimelineScrollTop(pane, pane.scrollHeight);
+    if (grow) {
+      if (!restore || start.style.marginBottom || pane.scrollTop !== limit)
+        throw Error("A receipt compensated for content growth");
+      return;
+    }
     if (
       !restore ||
       ((order === "single" || order === "stable") &&

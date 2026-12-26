@@ -333,7 +333,10 @@ test.each([1, 1.25])(
     document.body.append(pane);
     vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(960);
     let y = 255.5,
-      height = 57;
+      height = 57,
+      below = 0;
+    end.getBoundingClientRect = () =>
+      new DOMRect(0, y * zoom + height + below, 180, 0);
     row.getBoundingClientRect = () =>
       new DOMRect(
         0,
@@ -367,6 +370,16 @@ test.each([1, 1.25])(
       y -= 0.25;
       later?.();
       expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
+      const growth = captureReceiptPosition(
+        pane,
+        [peer, published, second],
+        [published, second],
+      );
+      below += 1;
+      y -= 1 / zoom;
+      expect(growth).toBeDefined();
+      growth?.();
+      expect(start.style.marginBottom).toBe("-0.25px");
       row.dataset.postId = published.id;
       const changed = captureReceiptPosition(
         pane,

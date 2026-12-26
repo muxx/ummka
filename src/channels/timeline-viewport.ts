@@ -419,7 +419,8 @@ export function captureReceiptPosition(
   const viewport = pane.getBoundingClientRect();
   // After a manual scroll, preserve the reader's visible row. The
   // outgoing article may already be below the viewport.
-  const row = withinEndDistance(pane, 0)
+  const atEnd = withinEndDistance(pane, 0);
+  const row = atEnd
     ? receiptEndAnchor(pane, previous, next)
     : firstVisibleTimelineRow(
         pane.querySelectorAll<HTMLElement>("article[data-post-id]"),
@@ -432,6 +433,11 @@ export function captureReceiptPosition(
   )?.id;
   if (!targetId) return;
   const before = row.getBoundingClientRect();
+  const end = pane.lastElementChild;
+  if (!(end instanceof HTMLElement)) return;
+  const remaining = atEnd
+    ? end.getBoundingClientRect().top - before.top
+    : undefined;
   const zoom = pane.currentCSSZoom ?? 1;
   return () => {
     if (
@@ -450,19 +456,23 @@ export function captureReceiptPosition(
     const after = confirmed.getBoundingClientRect();
     const bounds = pane.getBoundingClientRect();
     if (
+      end !== pane.lastElementChild ||
+      // After a reorder, a stable neighbor can hide growth below it.
+      // Only compensate rounding when the entire suffix kept its height.
+      (remaining !== undefined &&
+        Math.abs(end.getBoundingClientRect().top - after.top - remaining) >
+          0.01) ||
       after.height !== before.height ||
       bounds.height !== viewport.height ||
       bounds.width !== viewport.width
     )
       return;
     const shift = (before.top - viewport.top - (after.top - bounds.top)) / zoom;
-    const start = pane.firstElementChild,
-      end = pane.lastElementChild;
+    const start = pane.firstElementChild;
     if (
       !shift ||
       Math.abs(shift) > scrollRangeRounding(pane) ||
-      !(start instanceof HTMLElement) ||
-      !(end instanceof HTMLElement)
+      !(start instanceof HTMLElement)
     )
       return;
     const offset = (parseFloat(start.style.marginBottom) || 0) + shift;
