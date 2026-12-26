@@ -1268,6 +1268,7 @@ test("ordinary warm bookmark refresh retries automatically at the next open", as
   }
   await act(async () => check.reject(new TypeError("Read incomplete")));
   await screen.findByText("Update failed: no response");
+  expect(screen.getByText("# Releases")).toBeTruthy();
   expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(2);
   app.rerender(null);
   app.rerender(panel);

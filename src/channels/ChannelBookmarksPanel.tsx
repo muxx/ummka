@@ -24,6 +24,7 @@ import { FileIcon } from "./ChannelFilesPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import {
   ChannelListRefresh,
+  ChannelListRetry,
   ChannelListStatus,
   channelListAttributes,
   channelListCopy,
@@ -62,7 +63,6 @@ export const bookmarkCopy = {
     noFeature: "This server doesn’t offer channel bookmarks",
     loading: "Loading bookmarks…",
     updating: "Updating bookmarks…",
-    updateFailed: "Update failed: no response",
     updateAnnouncement:
       "Bookmarks couldn’t update. The server didn’t return the list",
     updated: "Bookmarks updated",
@@ -83,7 +83,6 @@ export const bookmarkCopy = {
     noFeature: "На этом сервере их нет",
     loading: "Загружаем закладки…",
     updating: "Обновляем закладки…",
-    updateFailed: "Не обновились: нет ответа",
     updateAnnouncement: "Закладки не обновились. Сервер не вернул список",
     updated: "Закладки обновлены",
     openLink: "Открыть ссылку",
@@ -767,32 +766,26 @@ export function ChannelBookmarksPanel(props: Props) {
         title={t.title}
         subtitle={props.name}
         progress={
-          !updateRetry &&
-          !showWriteCheck && (
-            <ChannelListRefresh
-              active={refreshing && revisiting}
+          updateRetry ? (
+            <ChannelListRetry
               language={language}
+              button={refreshButton}
+              running={retrying}
+              read={() => repeat(refreshButton.current)}
             />
+          ) : (
+            !showWriteCheck && (
+              <ChannelListRefresh
+                active={refreshing && revisiting}
+                language={language}
+              />
+            )
           )
         }
         status={
-          (updateRetry || showWriteCheck) && (
-            <>
-              <span className="panel-text--secondary">
-                {updateRetry ? t.updateFailed : t.updating}
-              </span>
-              {updateRetry && (
-                <button
-                  type="button"
-                  ref={refreshButton}
-                  aria-disabled={retrying || undefined}
-                  aria-busy={retrying || undefined}
-                  onClick={() => repeat(refreshButton.current)}
-                >
-                  {retrying ? listText.retrying : listText.retry}
-                </button>
-              )}
-            </>
+          !updateRetry &&
+          showWriteCheck && (
+            <span className="panel-text--secondary">{t.updating}</span>
           )
         }
         back={{

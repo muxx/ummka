@@ -174,7 +174,6 @@ export function ChannelMemberPicker({
         heading={heading}
         title={t.add}
         subtitle={channelName}
-        status={controls.headerStatus}
         progress={controls.progress}
         dialog
         close={{ label: t.cancel, run: dismiss, disabled: busy, compact: true }}

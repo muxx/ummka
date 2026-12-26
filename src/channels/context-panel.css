@@ -217,8 +217,42 @@
   /* The collection pane already reserves both safe-area insets. */
   padding: 3px 16px 4px 0;
 }
+.context-panel-header[data-list-progress] {
+  container-type: inline-size;
+}
 [data-width-class="compact"]
   .channel-context-pane
   > .context-panel-header[data-list-progress] {
   padding-right: 16px;
+}
+
+.context-panel-header > .channel-list-retry {
+  align-items: center;
+  flex-wrap: nowrap;
+  margin: 0;
+  gap: 6px;
+  max-width: 48%;
+}
+.channel-list-retry > [aria-hidden] {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--error);
+}
+.channel-list-retry > .panel-text--secondary {
+  display: none;
+}
+@container (min-width: 660px) {
+  .channel-list-retry > .panel-text--secondary {
+    display: block;
+    color: var(--error);
+  }
 }

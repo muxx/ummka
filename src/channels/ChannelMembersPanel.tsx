@@ -293,7 +293,6 @@ export function ChannelMembersPanel({
         icon={<MembersIcon />}
         title={t.title}
         subtitle={name}
-        status={controls.headerStatus}
         progress={controls.progress}
         back={{
           label: activeManagement
