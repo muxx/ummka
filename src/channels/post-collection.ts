@@ -12,8 +12,8 @@ import {
   forgetPostChannel,
 } from "./collection-window.ts";
 import {
+  canRetainRows,
   collectionReadFailure,
-  mayKeepCache,
   workspaceFailure,
 } from "./workspace-data.ts";
 
@@ -44,10 +44,6 @@ type Removal =
   | "session";
 type Continuation = "none" | "available" | "loading" | "network" | "storage";
 type Refresh = { result: Promise<void>; writes?: Map<string, boolean> };
-
-function canRetainRows(status: ReturnType<typeof collectionReadFailure>) {
-  return status === "unknown" || mayKeepCache(status);
-}
 
 export function newestCollectionItems(items: Collection["items"]) {
   return [...items].sort((a, b) => (b.createAt ?? 0) - (a.createAt ?? 0));

@@ -93,7 +93,7 @@ test("the list keeps a local result on search failure and ignores a retired sear
   account.readReceivedReactions.mockResolvedValue(page([item("a", 1)]));
   account.refreshReceivedReactions.mockRejectedValueOnce(new Error("network"));
   await model.revalidate(true);
-  expect(model.getSnapshot().status).toBe("network");
+  expect(model.getSnapshot().status).toBe("unknown");
   expect(order()).toEqual(["a"]);
   let resolve!: () => void;
   account.refreshReceivedReactions.mockImplementationOnce(
@@ -381,3 +381,21 @@ test.each(["traversal", "reading"])(
     model.close();
   },
 );
+
+test("warm reactions identify only a confirmed connection failure", async () => {
+  const { model, account, order } = fixture();
+  account.readReceivedReactions.mockResolvedValue(page([item("a", 1)]));
+  account.refreshReceivedReactions
+    .mockRejectedValueOnce(
+      new TypeError("Native REST request failed", { cause: "network" }),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    );
+  await model.revalidate(true);
+  expect(model.getSnapshot().status).toBe("network");
+  await model.revalidate(true);
+  expect(model.getSnapshot().status).toBe("unknown");
+  expect(order()).toEqual(["a"]);
+  model.close();
+});

@@ -81,8 +81,10 @@ export function useListHeaderFit<T extends HTMLElement>(
         ".pane-header-actions, .collection-header__back",
       );
       if (actions) observer.observe(actions);
-    } else if (onFit) measure();
-    else node.setAttribute("data-narrow", "");
+    } else if (onFit) {
+      measure();
+      window.addEventListener("resize", measure);
+    } else node.setAttribute("data-narrow", "");
     // A rename can change text overflow without resizing either box.
     const names = labels && observer ? new MutationObserver(measure) : null;
     if (labels)
@@ -92,6 +94,7 @@ export function useListHeaderFit<T extends HTMLElement>(
         subtree: true,
       });
     return () => {
+      window.removeEventListener("resize", measure);
       observer?.disconnect();
       names?.disconnect();
     };

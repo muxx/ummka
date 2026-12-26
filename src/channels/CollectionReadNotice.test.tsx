@@ -126,7 +126,7 @@ test.each([true, false])(
   },
 );
 
-test.each(["all", "pins"] as const)(
+test.each(["all", "pins", "mentions", "reactions"] as const)(
   "compact %s distinguishes a connection failure from a server error",
   (kind) => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
@@ -147,7 +147,7 @@ test.each(["mentions", "reactions"] as const)(
   "a generic %s failure has the same reason in speech and details",
   (kind) => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
-    render(<Collection kind={kind} status="network" refresh={vi.fn()} />);
+    render(<Collection kind={kind} status="unknown" refresh={vi.fn()} />);
     expect(screen.getByRole("status").textContent).toMatch(
       /couldn’t update\. Showing the previous response$/,
     );
@@ -182,13 +182,64 @@ test.each(["toggleAttribute", "ResizeObserver"])(
   },
 );
 
+test("resizing an open warning without ResizeObserver preserves the compact action", () => {
+  vi.stubGlobal("ResizeObserver", undefined);
+  const width = vi
+    .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+    .mockReturnValue(850);
+  render(<Collection status="unknown" refresh={vi.fn()} />);
+  const retry = screen.getByRole("button", { name: /Retry update:/ });
+  retry.focus();
+  width.mockReturnValue(320);
+  fireEvent(window, new Event("resize"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Couldn’t update the list" }),
+  );
+  expect(screen.queryByRole("button", { name: /Retry update:/ })).toBeNull();
+  width.mockReturnValue(850);
+  fireEvent(window, new Event("resize"));
+  expect(screen.getByRole("button", { name: /Retry update:/ })).toBe(retry);
+});
+
+test.each([true, false])(
+  "dismissing the dialog does not repeat the live result (retry %s)",
+  (retry) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    const panel = (status: string) => (
+      <Collection status={status} refresh={vi.fn()} />
+    );
+    const view = render(panel("unknown"));
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("couldn’t update");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t update the list" }),
+    );
+    if (retry) {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      view.rerender(panel("refreshing"));
+      view.rerender(panel("storage"));
+      expect(
+        screen.getByRole("dialog", {
+          name: "Couldn’t read the list on this device",
+        }),
+      ).toBeTruthy();
+    }
+    expect(status.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(status.textContent).toBe("");
+    view.rerender(panel("refreshing"));
+    view.rerender(panel("unknown"));
+    expect(status.textContent).toContain("couldn’t update");
+  },
+);
+
 test("the compact retry stays available after storage failure and closes on success", () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
   const retry = vi.fn();
   const panel = (status: string) => (
     <Collection kind="reactions" status={status} refresh={retry} />
   );
-  const view = render(panel("network"));
+  const view = render(panel("unknown"));
   const info = screen.getByRole("button", { name: "Couldn’t update the list" });
   info.focus();
   fireEvent.click(info);

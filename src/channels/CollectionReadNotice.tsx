@@ -57,12 +57,11 @@ export function useCollectionReadNotice({
       : status === "unknown"
         ? ""
         : text.readNetwork;
-  const knowsNetworkFailure = kind === "all" || kind === "pins";
-  // Mentions and Reactions also use "network" for unknown server errors.
-  const refreshReason =
-    status === "storage" || knowsNetworkFailure ? reason : "";
   const coldFailure =
-    knowsNetworkFailure && !hasResponse && failed && status !== "storage";
+    (kind === "all" || kind === "pins") &&
+    !hasResponse &&
+    failed &&
+    status !== "storage";
   const failureText =
     kind === "pins" && status === "storage"
       ? text.storage
@@ -90,7 +89,7 @@ export function useCollectionReadNotice({
     visible,
     {
       retryLabel: text.retryUpdate(name),
-      reason: refreshReason || text.updateFailed,
+      reason: reason || text.updateFailed,
       detail: text.previousResults,
     },
     "collection",
@@ -114,7 +113,7 @@ export function useCollectionReadNotice({
   }, [denied, heading, list]);
   const announcement =
     header.announcement && !retrying
-      ? text.updateFailedAnnouncement(name, refreshReason)
+      ? text.updateFailedAnnouncement(name, reason)
       : header.announcement || (updated && online && text.updated(name));
   return {
     progress: header.indicator ?? (

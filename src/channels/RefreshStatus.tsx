@@ -133,6 +133,12 @@ export function useRefreshStatus(
   }, [inset, busy]);
 
   const reason = text.reason;
+  // The dialog has its own live heading. Closing it is not a new result.
+  const result = failure && visible ? (busy ? text.busy : reason) : undefined;
+  const [reported, setReported] = useState<string>();
+  useLayoutEffect(() => {
+    if (reported !== result) setReported(undefined);
+  }, [reported, result]);
   useLayoutEffect(() => {
     if (!failure || !visible || below) setDetails(undefined);
     if (details && below && visible && failure) {
@@ -188,7 +194,7 @@ export function useRefreshStatus(
   );
   return {
     description,
-    announcement: visible && !details && (busy ? text.busy : reason),
+    announcement: !details && reported !== result && result,
     indicator: (
       <>
         <div
@@ -234,6 +240,7 @@ export function useRefreshStatus(
             text={text}
             failure={failure}
             dismiss={() => {
+              setReported(result);
               setDetails(undefined);
               (busy && !compact ? retry : opener).current?.focus({
                 preventScroll: true,
