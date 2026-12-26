@@ -4338,3 +4338,48 @@ test("recovery protects visible rows and the requested newer extent in a full ch
   expect(view.result.current.edges).toEqual({});
   expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
 });
+
+test("a failed check followed by a storage error has a single local retry", async () => {
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(end(root));
+  native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([root.id], true);
+  native.readChannelWindow.mockRejectedValueOnce("history_storage_unavailable");
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.notice).toBe("storage");
+  const local = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockClear().mockReturnValueOnce(local.promise);
+  act(() => {
+    void view.result.current.retry();
+  });
+  expect(view.result.current.retryingRefresh).toBe(true);
+  act(() => {
+    void view.result.current.retry();
+  });
+  await act(async () => local.resolve(end(root)));
+  expect(native.readChannelWindow).toHaveBeenCalledOnce();
+  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  expect(view.result.current.retryingRefresh).toBe(false);
+  expect(view.result.current.notice).toBeNull();
+});
+
+test("a live cutoff during a failed check keeps only permitted messages on retry failure", async () => {
+  const native = account();
+  const saved = end(root, { ...old, createAt: 20 });
+  native.readChannelWindow.mockResolvedValue(saved);
+  native.refreshChannelHistory.mockRejectedValue(Error("network"));
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([root.id], true);
+  const local = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockReturnValueOnce(local.promise);
+  act(() => view.result.current.restrictHistory({ kind: "cutoff", time: 50 }));
+  expect(view.result.current.page?.posts).toEqual([root]);
+  await act(async () => view.result.current.retry());
+  await act(async () => local.resolve(saved));
+  expect(view.result.current.page?.posts).toEqual([root]);
+  expect(view.result.current.firstInaccessiblePostTime).toBe(50);
+  expect(view.result.current.notice).toBe("network");
+});

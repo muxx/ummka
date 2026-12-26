@@ -407,6 +407,7 @@ export function createTimelineReader(
   let projection:
     | {
         controller: AbortController;
+        retry: boolean;
         observations: PageObservations;
       }
     | undefined;
@@ -731,7 +732,10 @@ export function createTimelineReader(
     changed = false;
     const operation = new AbortController();
     const observations = pageObservations();
-    projection = { controller: operation, observations };
+    const retry =
+      retryChange && (state.status === "network" || state.status === "storage");
+    projection = { controller: operation, observations, retry };
+    if (retry) notify();
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
@@ -871,7 +875,10 @@ export function createTimelineReader(
         } else clearPage(failure);
       }
     } finally {
-      if (projection?.controller === operation) projection = undefined;
+      if (projection?.controller === operation) {
+        projection = undefined;
+        if (retry) notify();
+      }
       if (changed) void readChanges(extend);
     }
   }
@@ -1596,7 +1603,11 @@ export function createTimelineReader(
         // The parallel SQLite read may have confirmed a stricter cutoff.
         if (state.status === "inaccessible") return;
         if (edge) failEdge(edge, historyPageFailure(error, online));
-        else if (returnPlace || savedWasShown)
+        else if (
+          returnPlace ||
+          savedWasShown ||
+          (retry && state.page?.posts.length && !needsProof)
+        )
           publish({ ...state, notice: failure, refreshNotice: true });
         else clearPage(failure);
       } else clearPage(failure);
@@ -1717,15 +1728,18 @@ export function createTimelineReader(
     },
     getSnapshot: () => state,
     get retryingRefresh() {
-      return !!pending?.retry;
+      return !!pending?.retry || !!projection?.retry;
     },
-    historyCheck: () =>
-      online &&
-      state.page &&
-      pending?.request === "channel" &&
-      !pending.controller.signal.aborted
-        ? pending.controller.signal
-        : false,
+    historyCheck() {
+      const check =
+        pending?.request === "channel"
+          ? pending
+          : projection?.retry
+            ? projection
+            : undefined;
+      const signal = check?.controller.signal;
+      return online && state.page && signal && !signal.aborted ? signal : false;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -1822,6 +1836,7 @@ export function createTimelineReader(
     retry() {
       if (typeof pending?.request === "object" || pending?.retry) return;
       if (!retryChange) return read(undefined, !!state.page?.posts.length);
+      if (projection) return;
       changed = true;
       return readChanges();
     },
