@@ -69,20 +69,30 @@
 .context-panel-header[data-list-progress] .context-panel-header__back {
   margin-right: 8px;
 }
-.list-refresh,
-.list-refresh + .pane-header-actions {
+.list-refresh:not([data-history]),
+.list-refresh:not([data-history]) + .pane-header-actions {
   margin-left: 8px;
 }
-.list-refresh + .pane-header-actions {
+.list-refresh:not([data-history]) + .pane-header-actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: 0;
 }
-.list-refresh + .pane-header-actions > button + button {
+.list-refresh:not([data-history]) + .pane-header-actions > button + button {
   margin-left: var(--pane-action-gap, 2px);
 }
-.list-refresh + .pane-header-actions:not([data-compact-close]) > button {
+.list-refresh:not([data-history])
+  + .pane-header-actions:not([data-compact-close])
+  > button {
   width: var(--pane-action-size, 32px);
   height: var(--pane-action-size, 32px);
+}
+
+/* Reading headers already space their actions. */
+.channels-thread-head > .list-refresh[data-history] {
+  margin-inline: calc(8px - var(--pane-action-gap, 2px));
+}
+.reading-pane-loading .panel-state.list-loading {
+  min-height: 0;
 }

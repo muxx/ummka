@@ -944,7 +944,11 @@ test("shows the cold root and returns to retained replies while the inbox revali
   };
   let pane = await select(/Review this build/);
   expect(await pane.findByText(/Review/)).toBeTruthy();
-  const loading = await pane.findByText("Loading messages…");
+  const loading = await pane.findByText(
+    "Loading messages…",
+    {},
+    { timeout: 2000 },
+  );
   expect(loading.getAttribute("role")).toBe("status");
   expect(loading.closest(".reading-pane-loading")).toBeTruthy();
   expect(account.readThreadPage).not.toHaveBeenCalled();
@@ -986,8 +990,18 @@ test("shows the cold root and returns to retained replies while the inbox revali
     ]),
   );
 
-  pane = await select(/Review this build/);
-  const originalLine = await pane.findByText("Confirmed edit while parked");
+  const reopen = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  await act(async () => {
+    fireEvent.click(reopen);
+  });
+  pane = within(screen.getByRole("complementary", { name: "Thread" }));
+  const originalLine = pane.getByText("Confirmed edit while parked");
   expect(pane.queryByText("Original cached answer")).toBeNull();
   expect(pane.queryByText("Reply awaiting deletion")).toBeNull();
   expect(pane.queryByText(archivedA.message)).toBeNull();
@@ -995,12 +1009,20 @@ test("shows the cold root and returns to retained replies while the inbox revali
   expect(pane.queryByText("Loading messages…")).toBeNull();
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
   await act(async () => warm.resolve());
-  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(3));
+  expect(account.readThreadPage).toHaveBeenCalledTimes(3);
   expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
     direction: "down",
     cursor: { id: unobservedA.id, createAt: unobservedA.createAt },
   });
-  await pane.findByText("Updating…", {}, { timeout: 1800 });
+  act(() => {
+    vi.advanceTimersByTime(4999);
+  });
+  expect(pane.queryByText("Updating messages…")).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(pane.getByText("Updating messages…").closest("header")).toBeTruthy();
+  vi.useRealTimers();
   const viewport = pane.getByRole("region", { name: "Replies" });
   Object.defineProperties(viewport, {
     clientHeight: { value: 160 },

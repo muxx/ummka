@@ -233,11 +233,19 @@ const view = {
 };
 
 test("shows one panel loading status until the first page arrives", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const { connection } = account([]);
   const props = { ...view, connection, offline: false };
   const { rerender } = render(
     <ConversationTimeline {...props} waitingMessage="Loading messages…" />,
   );
+  expect(screen.queryByText("Loading messages…")).toBeNull();
+  act(() => vi.advanceTimersByTime(999));
+  expect(screen.queryByText("Loading messages…")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
   const status = screen.getByText("Loading messages…");
   expect(status.getAttribute("role")).toBe("status");
   expect(status.closest(".panel-state--pending")).toBeTruthy();

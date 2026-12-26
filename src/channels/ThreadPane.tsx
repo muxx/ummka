@@ -47,7 +47,7 @@ import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OutgoingRecoveryActions } from "./OutgoingRowActions.tsx";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PageEdge } from "./PageEdge.tsx";
-import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
+import { PanelRetry, PanelState } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
   PrivateMessages,
@@ -61,6 +61,7 @@ import type {
   PublishedLinkLanding,
   PublishedReadingOrigin,
 } from "./published-reading-history.ts";
+import { ReadingPaneLoading, ThreadRefreshing } from "./ReadingPaneLoading.tsx";
 import {
   affectsThreadAccess,
   readSavedThread,
@@ -1885,6 +1886,15 @@ function ThreadContent({
             : undefined
         }
       >
+        {online &&
+          reader.hasStoredWindow &&
+          refreshed !== reader &&
+          !inaccessible &&
+          !deletedRoot &&
+          !localFailure &&
+          !retryObservation &&
+          state.up.status !== "error" &&
+          state.down.status !== "error" && <ThreadRefreshing />}
         <ThreadFeed
           onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}

@@ -13,13 +13,21 @@ export function useListHeaderFit<T extends HTMLElement>(
     const header = row?.closest("header") ?? row;
     if (!node || !row || !header || !displayed) return;
     const labels = row.querySelector(
-      ".context-panel-header__labels, .collection-heading, .panel-heading, .search-drawer-heading",
+      ".context-panel-header__labels, .collection-heading, .panel-heading, .search-drawer-heading, .thread-heading, .collection-channel-menu",
     );
     const measure = () => {
       node.removeAttribute("data-narrow");
       const title =
-        row.querySelector("h2 > span") ?? row.querySelector("h1, h2");
-      const subtitle = labels?.querySelector("p, .panel-heading__detail");
+        labels?.querySelector(".conversation-heading-title > bdi") ??
+        row.querySelector("h2 > span") ??
+        row.querySelector("h1, h2");
+      const subtitle =
+        labels?.querySelector(
+          ".thread-heading-context > button, .conversation-heading-description bdi",
+        ) ??
+        labels?.querySelector(
+          "p, .panel-heading__detail, .conversation-heading-description",
+        );
       if (
         header.offsetWidth <= 400 ||
         node.scrollWidth > node.clientWidth ||
@@ -37,6 +45,7 @@ export function useListHeaderFit<T extends HTMLElement>(
       measure();
       observer.observe(header);
       if (row !== header) observer.observe(row);
+      if (labels) observer.observe(labels);
       // Expand can appear without resizing the pane.
       const actions = row.querySelector(
         ".pane-header-actions, .collection-header__back",

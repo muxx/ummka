@@ -1409,7 +1409,7 @@ test("a missing root keeps the reply editor closed and a later history limit ove
   fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
   const pane = await screen.findByRole("complementary", { name: "Thread" });
   await waitFor(() => expect(connection.readThreadPage).toHaveBeenCalled());
-  expect(within(pane).getAllByText("Loading messages…")).toHaveLength(1);
+  expect(within(pane).queryByText("Loading messages…")).toBeNull();
   expect(within(pane).queryByText(reply.message)).toBeNull();
   expect(within(pane).queryByRole("textbox")).toBeNull();
   await act(async () =>

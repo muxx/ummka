@@ -149,7 +149,6 @@ import { PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
-import { ReadingPaneLoading } from "./PanelState.tsx";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
@@ -193,6 +192,7 @@ import {
   readingCollection,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
+import { ReadingPaneLoading } from "./ReadingPaneLoading.tsx";
 import {
   LocalCollectionBar,
   ResultTraversalBar,
@@ -4721,6 +4721,15 @@ export function ChannelsWorkspace({
             </>
           ))
         }
+        refreshingChannel={
+          onChannelPage &&
+          online &&
+          !pendingReply &&
+          !historyDenied &&
+          !!timeline.page &&
+          timeline.status === "refreshing" &&
+          !timeline.notice
+        }
         channelHeading={
           draftVisible
             ? (id, ref) => (
@@ -5466,9 +5475,9 @@ export function ChannelsWorkspace({
             ? {
                 id: threadPaneId,
                 title: text.thread,
-                status:
-                  threadActionStatus ||
-                  (inbox.slow ? inboxText.refreshingWindow : undefined),
+                status: threadActionStatus,
+                refreshAllowed:
+                  !selection?.issue && selection?.refreshing !== false,
                 subtitle:
                   selection && panePost
                     ? inboxRoomName(panePost.channelId)
@@ -5664,7 +5673,7 @@ export function ChannelsWorkspace({
                     typing={!!connection.incomingTyping}
                   />
                 ) : (
-                  <ReadingPaneLoading message={inboxText.opening} />
+                  <ReadingPaneLoading message={text.loadingHistory} />
                 ),
               }
             : undefined
