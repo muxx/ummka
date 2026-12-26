@@ -2685,6 +2685,14 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         },
       };
     }
+    // The pre-paint fit consumes a status-only resize. Its observer
+    // notification can repeat the same size, rounded by CSS zoom.
+    const resized =
+      size &&
+      !change &&
+      (!pane.style.height ||
+        Math.abs(Number.parseFloat(pane.style.height) - size.height) >= 1 ||
+        Math.abs(Number.parseFloat(pane.style.width) - size.width) >= 1);
     if (size?.width && size.height) {
       pane.style.width = `${size.width}px`;
       pane.style.height = `${size.height}px`;
@@ -2693,7 +2701,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // A first jump adds the return bar above the already mounted feed.
     // Keep the focused target centered when the frame changes height.
     const target =
-      size &&
+      resized &&
       typeof this.props.arrivalRequest === "object" &&
       this.openingLink &&
       this.postRow(pane, this.openingLink);
