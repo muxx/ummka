@@ -7,6 +7,7 @@ import {
 } from "./ChannelListPosition.tsx";
 import {
   ChannelListStatus,
+  channelListAttributes,
   channelListCopy,
   channelListError,
   channelListOffline,
@@ -22,6 +23,7 @@ export function useChannelListControls<Row>({
   search,
   hidden,
   automatic = true,
+  inline = false,
   online,
   language,
   copy,
@@ -34,6 +36,7 @@ export function useChannelListControls<Row>({
   search?: RefObject<HTMLInputElement | null>;
   hidden?: boolean;
   automatic?: boolean;
+  inline?: boolean;
   online: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
@@ -210,7 +213,8 @@ export function useChannelListControls<Row>({
         ? channelListError(language, edge)
         : !warm && loading
           ? {
-              variant: "pending" as const,
+              variant:
+                edge || inline ? ("pending" as const) : ("loading" as const),
               message: edge ? t.loadingMore : copy.loading,
             }
           : exhausted
@@ -262,7 +266,7 @@ export function useChannelListControls<Row>({
 
   const showRetry = warm && (failed || retrying);
   return {
-    loading,
+    listAttributes: channelListAttributes(notice, loading),
     empty: exhausted,
     notice,
     headerStatus: (showRetry || showRefresh) && (

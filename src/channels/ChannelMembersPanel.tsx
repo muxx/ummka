@@ -118,6 +118,7 @@ export function ChannelMembersPanel({
   const t = copy[language];
   const title = useId();
   const stateId = useId();
+  const loadingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const manageButton = useRef<HTMLButtonElement>(null);
@@ -276,6 +277,7 @@ export function ChannelMembersPanel({
       message: term ? t.hint : undefined,
     },
   });
+  const describeLoading = fieldLocked && controls.notice?.variant === "loading";
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
@@ -304,10 +306,7 @@ export function ChannelMembersPanel({
         close={{ label: t.close, run: close }}
         actions={<PaneSizeToggle />}
       />
-      <div
-        className="channel-member-body"
-        aria-busy={controls.loading || undefined}
-      >
+      <div className="channel-member-body" {...controls.listAttributes}>
         {canManage && (
           <div className="channel-member-management">
             {management?.members && (
@@ -333,6 +332,11 @@ export function ChannelMembersPanel({
             </button>
           </div>
         )}
+        {describeLoading && (
+          <span id={loadingId} hidden>
+            {t.loading}
+          </span>
+        )}
         {(!controls.empty || term) && (
           <label className="channel-member-search">
             <svg
@@ -355,7 +359,11 @@ export function ChannelMembersPanel({
               readOnly={fieldLocked}
               aria-disabled={fieldLocked || undefined}
               aria-describedby={
-                fieldLocked && controls.notice ? stateId : undefined
+                fieldLocked && controls.notice
+                  ? describeLoading
+                    ? loadingId
+                    : stateId
+                  : undefined
               }
               aria-label={t.search}
               placeholder={t.search}

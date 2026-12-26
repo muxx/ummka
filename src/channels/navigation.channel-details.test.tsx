@@ -1487,6 +1487,73 @@ test("restores a confirmed member filter and forgets it when cleared before a ne
   );
 });
 
+test.each([
+  ["Members", "Loading members…"],
+  ["Channel files", "Loading files…"],
+  ["Channel bookmarks", "Loading bookmarks…"],
+] as const)(
+  "delays %s progress until the panel has been visible for one second",
+  async (section, caption) => {
+    resizeWorkspace(390);
+    const { account } = fixture();
+    const read =
+      section === "Members"
+        ? account.readChannelMemberDirectory
+        : section === "Channel files"
+          ? account.readFileSearchPage
+          : account.readChannelBookmarks;
+    read.mockReturnValue(new Promise<never>(() => {}));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Channel info" }),
+    );
+    const open = within(
+      await screen.findByRole("complementary", { name: "About this channel" }),
+    ).getByRole("button", {
+      name: section === "Members" ? /^Members/ : section,
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        fireEvent.click(open);
+      });
+      const pane = within(screen.getByRole("complementary", { name: section }));
+      const status = pane
+        .getAllByRole("status")
+        .find((node) => node.closest(".list-loading"));
+      expect(status?.textContent).toBe("");
+      if (section === "Members") {
+        const input = pane.getByRole("searchbox", { description: caption });
+        const description = document.getElementById(
+          input.getAttribute("aria-describedby") ?? "",
+        );
+        expect(description?.hidden).toBe(true);
+        expect(description?.closest('[role="status"]')).toBeNull();
+      }
+      expect(status?.closest('[aria-busy="true"]')).toBeNull();
+      if (isAndroid) {
+        act(() => vi.advanceTimersByTime(600));
+        fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+        act(() => vi.advanceTimersByTime(1500));
+        expect(status?.textContent).toBe("");
+        fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+      }
+      const focus = document.activeElement;
+      act(() => vi.advanceTimersByTime(999));
+      expect(status?.textContent).toBe("");
+      act(() => vi.advanceTimersByTime(1));
+      expect(status?.textContent).toBe(caption);
+      if (section === "Members")
+        expect(
+          pane.getByRole("searchbox", { description: caption }),
+        ).toBeTruthy();
+      expect(document.activeElement).toBe(focus);
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("forgets the opened section when the same channel ID is present in a different team", async () => {
   const { account } = fixture();
   const ada = {
@@ -1518,7 +1585,12 @@ test("forgets the opened section when the same channel ID is present in a differ
   account.readChannelMemberDirectory.mockReturnValueOnce(new Promise(() => {}));
   const another = await open();
   expect(another.queryByText("@ada")).toBeNull();
-  expect(another.getByText("Loading members…")).toBeTruthy();
+  expect(
+    another.getByRole("searchbox", { description: "Loading members…" }),
+  ).toBeTruthy();
+  expect(another.getByRole("searchbox").getAttribute("aria-disabled")).toBe(
+    "true",
+  );
   expect(
     account.readChannelMemberDirectory.mock.calls.map(([id]) => id),
   ).toEqual([other, other]);

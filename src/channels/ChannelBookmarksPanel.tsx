@@ -24,6 +24,7 @@ import { FileIcon } from "./ChannelFilesPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import {
   ChannelListStatus,
+  channelListAttributes,
   channelListCopy,
   channelListError,
   channelListOffline,
@@ -745,7 +746,7 @@ export function ChannelBookmarksPanel(props: Props) {
       : !visible && (failed || retrying)
         ? channelListError(language, false)
         : !visible && loading
-          ? { variant: "pending" as const, message: t.loading }
+          ? { variant: "loading" as const, message: t.loading }
           : visible?.current.length === 0
             ? {
                 variant: "empty" as const,
@@ -810,7 +811,7 @@ export function ChannelBookmarksPanel(props: Props) {
           className="channel-bookmark-body"
           ref={body}
           data-channel-files=""
-          aria-busy={loading || undefined}
+          {...channelListAttributes(notice, loading)}
         >
           {visible && (
             <EditableBookmarks

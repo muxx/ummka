@@ -492,6 +492,8 @@ export function TeamInvitePeopleDialog({
     sessionIssue,
   });
   const controls = useChannelListControls({
+    // Search results share the scroll area with the selected email addresses.
+    inline: true,
     reading,
     scroll,
     heading,
@@ -1234,7 +1236,7 @@ export function TeamInvitePeopleDialog({
       <div
         className="recipient-picker__results"
         hidden={memberLinkOnly}
-        aria-busy={controls.loading || undefined}
+        {...controls.listAttributes}
       >
         {!invitingGuests && canAdd && online && controls.headerStatus && (
           <div className="context-panel-header__status">

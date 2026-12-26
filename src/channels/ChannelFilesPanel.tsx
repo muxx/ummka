@@ -181,7 +181,7 @@ export function ChannelFilesPanel(props: Props) {
           className="channel-files-body"
           ref={body}
           data-channel-files=""
-          aria-busy={controls.loading || undefined}
+          {...controls.listAttributes}
         >
           {reading.state.pages.some((page) => (page.inaccessible ?? 0) > 0) && (
             <p className="channel-file-retention">

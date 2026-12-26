@@ -57,6 +57,7 @@ import "./frame.css";
 import "./message-metadata-link.css";
 
 export const ConversationPaneVisible = createContext(true);
+export const SidePanelVisible = createContext(true);
 const uncoveredReadingAreas: readonly HTMLElement[] = [];
 
 type FrameLabels = {
@@ -444,6 +445,8 @@ export function ChannelsFrame({
   const geometry = panes.geometry;
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
+  const panelVisible =
+    !sidePanelHidden && (!compact || visiblePage === "details");
   const conversationVisible =
     !(showingPanel && standalonePanel) &&
     (compact
@@ -1046,23 +1049,15 @@ export function ChannelsFrame({
               : null
           }
         >
-          <PublishedMentionProfiles
-            value={
-              !sidePanelHidden && (!compact || visiblePage === "details")
-                ? mentions
-                : null
-            }
-          >
+          <PublishedMentionProfiles value={panelVisible ? mentions : null}>
             <AvatarPresenceScope
               value={
-                presenceVisible &&
-                !sidePanelHidden &&
-                (!compact || visiblePage === "details")
-                  ? searchCoveredAreas
-                  : false
+                presenceVisible && panelVisible ? searchCoveredAreas : false
               }
             >
-              {sidePanel}
+              <SidePanelVisible value={panelVisible}>
+                {sidePanel}
+              </SidePanelVisible>
             </AvatarPresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
