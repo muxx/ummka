@@ -1862,3 +1862,32 @@ test.each(["Saved messages", "Mentions and reactions"] as const)(
     expect(pane.queryByText(/Late (saved|mention)/)).toBeNull();
   },
 );
+
+test.skipIf(isMobile)(
+  "a visible channel keeps its original delay beside pinned messages",
+  async ({ onTestFinished }) => {
+    resizeWorkspace(1180);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { account } = fixture();
+    account.readChannelWindow.mockReturnValue(new Promise(() => {}));
+    await act(async () => {});
+    const main = within(screen.getByRole("main"));
+    act(() => vi.advanceTimersByTime(900));
+    fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Pinned messages" }),
+      );
+    });
+    expect(
+      screen.getByRole("complementary", { name: "Pinned messages" }),
+    ).toBeTruthy();
+    act(() => vi.advanceTimersByTime(99));
+    expect(main.queryByText("Loading messages…")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(main.getByText("Loading messages…")).toBeTruthy();
+  },
+);

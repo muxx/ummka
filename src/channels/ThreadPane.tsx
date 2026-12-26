@@ -1780,10 +1780,19 @@ function ThreadContent({
         typing={!!connection.incomingTyping}
       />
     );
+  const firstRead = !deletedRoot && online && !reader.hasStoredWindow;
+  // A reply from the channel can be readable before either side of its
+  // context has arrived. Keep progress below it so the target stays put.
+  const waitingAroundReply =
+    firstRead &&
+    !reader.hasReadPage() &&
+    post.rootId &&
+    state.replies.length === 1 &&
+    state.replies[0].id === post.id &&
+    initialReplyRead(state.up) &&
+    initialReplyRead(state.down);
   const waitingForReplies =
-    !deletedRoot &&
-    online &&
-    !reader.hasStoredWindow &&
+    firstRead &&
     state.replies.length === 0 &&
     (waitingForMark ||
       (!reader.hasReadPage() && state.up.status === "ready") ||
@@ -2049,6 +2058,9 @@ function ThreadContent({
               {renderReply}
             </TimelineDays>
           </OutgoingRecoveryActions>
+          {waitingAroundReply && (
+            <ReadingPaneLoading message={workspace.loadingHistory} />
+          )}
           {!deletedRoot &&
             state.root &&
             state.up.status === "end" &&
@@ -2253,6 +2265,10 @@ function approachThreadEdge(
   if (capacity()) void reader.more(direction, capacity);
 }
 
+function initialReplyRead(edge: WindowState[Direction]) {
+  return edge.status === "loading" && edge.initial && !edge.retrying;
+}
+
 function ThreadEdge({
   reader,
   direction,
@@ -2353,8 +2369,7 @@ function ThreadEdge({
     return null;
   // An initial read around an available post can have two requests.
   // Only an actual gap needs an inline progress indicator.
-  if (!gap && edge.status === "loading" && edge.initial && !edge.retrying)
-    return null;
+  if (!gap && initialReplyRead(edge)) return null;
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.

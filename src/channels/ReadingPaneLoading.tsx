@@ -43,13 +43,7 @@ export function ThreadRefreshing() {
   return null;
 }
 
-export function ReadingPaneLoading({
-  message,
-  active,
-}: {
-  message: string;
-  active?: boolean;
-}) {
+export function ReadingPaneLoading({ message }: { message: string }) {
   const thread = useThreadProgress("opening");
   const visible = useContext(ShowStatus);
   return (
@@ -57,7 +51,7 @@ export function ReadingPaneLoading({
       {thread ? (
         <LoadingStatus visible={visible} message={message} />
       ) : (
-        <ListLoading message={message} active={active} />
+        <ListLoading message={message} />
       )}
     </div>
   );

@@ -1146,7 +1146,7 @@ export function ChannelTimeline({
         {!ordered.length &&
           waitingMessage !== null &&
           (waitingMessage !== undefined ? (
-            <ReadingPaneLoading message={waitingMessage} active={visible} />
+            <ReadingPaneLoading message={waitingMessage} />
           ) : (
             (page || !limited) && (
               <p className="timeline-empty">
