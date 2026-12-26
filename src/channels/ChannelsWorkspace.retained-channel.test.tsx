@@ -597,6 +597,17 @@ test.for(["online", "reconnect", "retry", "paging"])(
     });
     act(() => vi.advanceTimersByTime(4999));
     expect(screen.queryByText("Updating messages…")).toBeNull();
+    if (mode === "retry") {
+      const previous = account.refreshChannelHistory.mock.lastCall?.[1];
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      expect(previous?.aborted).toBe(true);
+      expect(account.refreshChannelHistory).toHaveBeenCalledTimes(3);
+      act(() => vi.advanceTimersByTime(4999));
+      expect(screen.queryByText("Updating messages…")).toBeNull();
+      expect(screen.getByText(root.message)).toBe(row);
+    }
     if (mode === "paging") {
       const signal = account.refreshChannelHistory.mock.lastCall?.[1];
       await act(async () => {

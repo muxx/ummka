@@ -1701,13 +1701,13 @@ export function createTimelineReader(
       return firstChannelUnread(state.page, boundary);
     },
     getSnapshot: () => state,
-    checkingHistory: () =>
-      Boolean(
-        online &&
-          state.page &&
-          pending?.request === "channel" &&
-          !pending.controller.signal.aborted,
-      ),
+    historyCheck: () =>
+      online &&
+      state.page &&
+      pending?.request === "channel" &&
+      !pending.controller.signal.aborted
+        ? pending.controller.signal
+        : false,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

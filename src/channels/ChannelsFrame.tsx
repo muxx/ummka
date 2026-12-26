@@ -46,6 +46,7 @@ import { ThreadOpening, ThreadProgress } from "./ReadingPaneLoading.tsx";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
 import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
+import type { VisibilityTrigger } from "./use-delayed-visibility.ts";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
 import {
   type OwnPresence,
@@ -104,7 +105,7 @@ type FrameProps = {
   children: ReactNode;
   searchTrigger?: ReactNode;
   toolbar?: ReactNode;
-  refreshingChannel?: boolean;
+  refreshingChannel?: VisibilityTrigger;
   channelHeading?: (
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,

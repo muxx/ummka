@@ -3,7 +3,10 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelState } from "./PanelState.tsx";
 import { PaneVisible } from "./pane-visible.ts";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
+import {
+  useDelayedVisibility,
+  type VisibilityTrigger,
+} from "./use-delayed-visibility.ts";
 import { useListHeaderFit } from "./use-list-header-fit.ts";
 import "./list-loading.css";
 
@@ -75,7 +78,7 @@ function fadeProgress(node: HTMLElement, setFading: (value: boolean) => void) {
 }
 
 type RefreshProps = {
-  active: boolean;
+  active: VisibilityTrigger;
   language: EntryLanguage;
   history?: boolean;
 };

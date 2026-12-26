@@ -1,14 +1,21 @@
 import { useLayoutEffect, useState } from "react";
 
-export function useDelayedVisibility(refreshing: boolean, delayMs = 1000) {
-  const [visible, setVisible] = useState(false);
+// A stable operation identity restarts the delay even if React batches
+// cancellation and replacement without rendering an inactive frame.
+export type VisibilityTrigger = boolean | object;
+
+export function useDelayedVisibility(
+  active: VisibilityTrigger,
+  delayMs = 1000,
+) {
+  const [shown, setShown] = useState<VisibilityTrigger>(false);
   useLayoutEffect(() => {
-    if (!refreshing) {
-      setVisible(false);
+    if (!active) {
+      setShown(false);
       return;
     }
-    const timer = window.setTimeout(() => setVisible(true), delayMs);
+    const timer = window.setTimeout(() => setShown(() => active), delayMs);
     return () => window.clearTimeout(timer);
-  }, [refreshing, delayMs]);
-  return refreshing && visible;
+  }, [active, delayMs]);
+  return !!active && shown === active;
 }

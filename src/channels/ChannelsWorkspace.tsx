@@ -4729,7 +4729,7 @@ export function ChannelsWorkspace({
           onChannelPage &&
           !pendingReply &&
           !historyDenied &&
-          timeline.checkingHistory
+          timeline.historyCheck
         }
         channelHeading={
           draftVisible
