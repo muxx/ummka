@@ -25,7 +25,7 @@ type Props = {
   dismiss: WorkspaceConnection["dismissPendingPost"];
   resend: WorkspaceConnection["resendPost"];
   refresh: () => void;
-  accepted?: DraftSendContext["acceptedReply"];
+  beginReply?: DraftSendContext["beginReply"];
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
@@ -71,7 +71,7 @@ function OutgoingRowActions({
   dismiss,
   resend,
   refresh,
-  accepted,
+  beginReply,
   sessionIssue,
 }: Props) {
   const scope = useContext(PostActionScope);
@@ -106,6 +106,7 @@ function OutgoingRowActions({
     button.closest("article")?.focus({ preventScroll: true });
     setAsking(false);
     try {
+      const accepted = beginReply?.();
       const result = await resend(
         { pendingId: post.pendingId, attempt: post.attempt },
         { kind: "despiteUnknownDelivery" },

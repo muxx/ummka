@@ -34,7 +34,7 @@ type Props = {
   placement: OutgoingPlacement;
   locale: EntryLanguage;
   enabled?: boolean;
-  accepted?: DraftSendContext["acceptedReply"];
+  beginReply?: DraftSendContext["beginReply"];
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
@@ -179,7 +179,7 @@ export function useConversationOutgoing({
   placement,
   locale,
   enabled = true,
-  accepted,
+  beginReply,
   sessionIssue,
 }: Props) {
   const [pages, setPages] = useState(1);
@@ -337,7 +337,7 @@ export function useConversationOutgoing({
       dismiss: connection.dismissPendingPost,
       resend: connection.resendPost,
       refresh: () => retry.current?.(),
-      accepted,
+      beginReply,
       sessionIssue,
     },
     localNotice: enabled && (

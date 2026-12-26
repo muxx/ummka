@@ -30,7 +30,7 @@ type PreparedDraft = NonNullable<
 type Route = Awaited<ReturnType<typeof resolveComposerSubmission>>;
 type OtherRoute = Exclude<Route, { kind: "post" }>;
 export type DraftSendContext = {
-  acceptedReply?: (postId: string, pendingId?: string) => void;
+  beginReply?: () => (postId: string, pendingId?: string) => void;
   signal?: AbortSignal;
   post: VisiblePostContext;
   resolveAttempt: (
@@ -123,13 +123,14 @@ export function useDraftSend(
   }
   async function post(prepared: PreparedDraft) {
     const input = field.current;
+    const accepted = context?.beginReply?.();
     const result = await prepared.submitPost();
     if (result.kind === "sending") {
       const stillVisible = () => input?.isConnected && field.current === input;
       void result.completion.then(
         (outcome) => {
           if (outcome.kind === "accepted" && outcome.post.id && stillVisible())
-            context?.acceptedReply?.(outcome.post.id, result.post?.pendingId);
+            accepted?.(outcome.post.id, result.post?.pendingId);
           if (outcome.kind === "unauthorized" && stillVisible())
             sessionIssue("unauthorized");
         },

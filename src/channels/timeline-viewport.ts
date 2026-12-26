@@ -352,6 +352,104 @@ function sameRow(a: RowIdentity, b: RowIdentity) {
   );
 }
 
+// A receipt can evict a fractional-height row from the opposite end
+// of a bounded window. The engine rounds its new scroll limit. Keep the
+// last line at its previous screen coordinate without moving that limit.
+export function captureReceiptPosition(
+  pane: HTMLElement,
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+) {
+  const local = previous.at(-1);
+  const published = next.at(-1);
+  // Start each new send at the natural end so successive fractional
+  // receipts cannot accumulate a permanent inset.
+  if (published?.outgoing && (!local || !sameRow(local, published))) {
+    const start = pane.firstElementChild,
+      end = pane.lastElementChild;
+    if (
+      start instanceof HTMLElement &&
+      end instanceof HTMLElement &&
+      start.style.marginBottom &&
+      withinEndDistance(pane, 0)
+    )
+      return () => {
+        start.style.marginBottom = "";
+        end.style.marginTop = "";
+      };
+    return;
+  }
+  if (
+    !local ||
+    !published?.localId ||
+    published.outgoing ||
+    // The local receipt and the bounded history projection may be
+    // delivered in separate commits.
+    !(local.outgoing
+      ? published.localId === local.id
+      : local.id === published.id && previous[0]?.id !== next[0]?.id) ||
+    !pane.clientHeight ||
+    pane.scrollTop <= 0
+  )
+    return;
+  const viewport = pane.getBoundingClientRect();
+  // After a manual scroll, preserve the reader's visible row. The
+  // outgoing article may already be below the viewport.
+  const row = withinEndDistance(pane, 0)
+    ? pane.querySelector<HTMLElement>(
+        `[data-post-id="${CSS.escape(local.id)}"]`,
+      )
+    : firstVisibleTimelineRow(
+        pane.querySelectorAll<HTMLElement>("article[data-post-id]"),
+        viewport,
+      )?.row;
+  const id = row?.dataset.postId;
+  if (!row || !id) return;
+  const targetId = id === local.id ? published.id : id;
+  const before = row.getBoundingClientRect();
+  const zoom = pane.currentCSSZoom ?? 1;
+  return () => {
+    if (
+      !pane.isConnected ||
+      pane.scrollTop <= 0 ||
+      (pane.currentCSSZoom ?? 1) !== zoom
+    )
+      return;
+    const confirmed =
+      row.isConnected && row.dataset.postId === targetId
+        ? row
+        : pane.querySelector<HTMLElement>(
+            `[data-post-id="${CSS.escape(targetId)}"]`,
+          );
+    if (!confirmed) return;
+    const after = confirmed.getBoundingClientRect();
+    const bounds = pane.getBoundingClientRect();
+    if (
+      after.height !== before.height ||
+      bounds.height !== viewport.height ||
+      bounds.width !== viewport.width
+    )
+      return;
+    const shift = (before.top - viewport.top - (after.top - bounds.top)) / zoom;
+    const start = pane.firstElementChild,
+      end = pane.lastElementChild;
+    if (
+      !shift ||
+      Math.abs(shift) > scrollRangeRounding(pane) ||
+      !(start instanceof HTMLElement) ||
+      !(end instanceof HTMLElement)
+    )
+      return;
+    const offset = (parseFloat(start.style.marginBottom) || 0) + shift;
+    if (Math.abs(offset) > scrollRangeRounding(pane)) return;
+    // Transfer only the rounding remainder between the two zero-height
+    // markers. Their separation, scroll range and reading order stay intact.
+    start.style.marginBottom = `${offset}px`;
+    end.style.marginTop = `${-offset}px`;
+    return true;
+  };
+}
+
 /** An ordinary layout update keeps its existing anchor. Only an append chooses a new position. */
 export function appendedMessagePosition(
   pane: HTMLElement,

@@ -4265,7 +4265,7 @@ export function ChannelsWorkspace({
   function composer(
     rootId?: string,
     reader?: ReturnType<typeof openThreadReplyWindow>,
-    acceptedReply?: DraftSendContext["acceptedReply"],
+    beginReply?: DraftSendContext["beginReply"],
     deletedRoot?: true,
     typingAuthor: import("./TimelinePost.tsx").TimelineAuthor = author,
   ) {
@@ -4390,7 +4390,7 @@ export function ChannelsWorkspace({
           search.fromCommand,
           leaveCommand.submit,
           reader,
-          acceptedReply,
+          beginReply,
         )}
         label={rootId ? draftCopy[language].reply : labels.composer()}
         language={language}

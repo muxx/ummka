@@ -65,6 +65,7 @@ import {
 } from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
+  captureReceiptPosition,
   focusOutsideTimelinePost,
   measureTimeline,
   measureTimelineFrame,
@@ -188,6 +189,7 @@ type ScrollProps = {
   onScrollIntent?: () => void;
 };
 type ScrollSnapshot = ReadingSnapshot & {
+  receipt?: ReturnType<typeof captureReceiptPosition>;
   focused?: HTMLElement;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
   edge?: { direction: TimelineDirection; gapId?: string };
@@ -571,6 +573,9 @@ class TimelineScroller extends Component<ScrollProps> {
     );
     return {
       ...reading,
+      receipt: !historical
+        ? captureReceiptPosition(pane, previous.messages, this.props.messages)
+        : undefined,
       // Post actions manage their own focus during local edits and reactions.
       focused:
         previous.page !== this.props.page ||
@@ -615,6 +620,8 @@ class TimelineScroller extends Component<ScrollProps> {
     this.hiddenPlace = undefined;
     if (reading) {
       this.restore(pane, reading);
+      if (snapshot !== "hidden" && snapshot.receipt?.())
+        this.position.resetCorrection();
       if (this.viewportChanged()) this.position.preserveUntilFit(pane, reading);
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
@@ -775,9 +782,17 @@ class TimelineScroller extends Component<ScrollProps> {
           aria-label={this.props.label}
         >
           <TimelineLayoutScrollOwner value={this.layoutScroll}>
-            <span aria-hidden="true" className="timeline-range-marker" />
+            <span
+              key={"start-" + this.props.channelId}
+              aria-hidden="true"
+              className="timeline-range-marker"
+            />
             {this.props.children}
-            <span aria-hidden="true" className="timeline-range-marker" />
+            <span
+              key={"end-" + this.props.channelId}
+              aria-hidden="true"
+              className="timeline-range-marker"
+            />
           </TimelineLayoutScrollOwner>
         </section>
         {this.props.jump}

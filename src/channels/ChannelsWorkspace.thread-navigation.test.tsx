@@ -932,8 +932,8 @@ test.each([
   },
 );
 
-test.each(["receipt", "outbox"] as const)(
-  "brings an accepted reply into view when the %s arrives first",
+test.each(["receipt", "outbox", "scroll", "undelivered scroll"] as const)(
+  "only follows an accepted reply without subsequent reader movement (%s first)",
   async (first) => {
     const connection = mount(true);
     const own = {
@@ -1000,6 +1000,14 @@ test.each(["receipt", "outbox"] as const)(
     } else {
       await showOutgoing();
       expect(feed.scrollTop).toBe(80);
+      if (first === "scroll" || first === "undelivered scroll") {
+        feed.scrollTop = 42;
+        if (first === "scroll") fireEvent.scroll(feed);
+        await acknowledge();
+        expect(feed.scrollTop).toBe(42);
+        expect(document.activeElement).toBe(editor);
+        return;
+      }
       await acknowledge();
     }
     expect(feed.scrollTop).toBe(feed.scrollHeight);

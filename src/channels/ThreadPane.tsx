@@ -131,6 +131,7 @@ import {
 } from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
+  captureReceiptPosition,
   focusOutsideTimelinePost,
   isReadingVisible,
   isTimelineLayoutScroll,
@@ -144,6 +145,7 @@ import {
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelineScrollCorrection,
+  trackTimelineReader,
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
@@ -282,7 +284,7 @@ type Props = {
   renderComposer: (
     rootId: string,
     reader: Reader,
-    acceptedReply?: DraftSendContext["acceptedReply"],
+    beginReply?: DraftSendContext["beginReply"],
     deletedRoot?: true,
     typingAuthor?: TimelineAuthor,
   ) => ReactNode;
@@ -1615,9 +1617,15 @@ function ThreadContent({
           unseenReply?.reader === reader
         ? unseenReply.id
         : undefined);
-  function acceptedReply(postId: string, pendingId?: string) {
-    following?.acceptedReply();
-    feedRef.current?.showAcceptedReply(postId, pendingId);
+  function beginReply() {
+    const feed = feedRef.current;
+    const pane = feed?.getScrollPane();
+    const mayFollow = pane && trackTimelineReader(pane);
+    return (postId: string, pendingId?: string) => {
+      following?.acceptedReply();
+      if (feed && feed === feedRef.current && mayFollow?.())
+        feed.showAcceptedReply(postId, pendingId);
+    };
   }
   const outgoing = useConversationOutgoing({
     connection,
@@ -1633,7 +1641,7 @@ function ThreadContent({
         : "afterGap",
     locale,
     enabled: canReply,
-    accepted: acceptedReply,
+    beginReply,
     sessionIssue,
   });
   // Only inline sends can be the visible end. A reply after a real gap
@@ -1804,7 +1812,7 @@ function ThreadContent({
       ? renderComposer(
           reader.rootId,
           reader,
-          acceptedReply,
+          beginReply,
           deletedRoot || undefined,
           resolve,
         )
@@ -2457,6 +2465,7 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  receipt?: ReturnType<typeof captureReceiptPosition>;
   jumpFocused: boolean;
   rootFocused: boolean;
   followsReply: boolean;
@@ -3063,6 +3072,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       }
     }
     return {
+      receipt: !openingAnchor
+        ? captureReceiptPosition(pane, previous.messages, this.props.messages)
+        : undefined,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focusOwner &&
@@ -3362,6 +3374,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeOpeningEnd();
     this.placeUnread();
     this.placeAcceptedReply();
+    if (snapshot.receipt?.()) this.lastCorrection = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;

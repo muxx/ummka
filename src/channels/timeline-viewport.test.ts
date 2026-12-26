@@ -4,6 +4,7 @@ import { unreadViewportPosition } from "./live-unread.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
+  captureReceiptPosition,
   isWithinFollowDistance,
   measureTimeline,
   positionTimelineTarget,
@@ -316,3 +317,99 @@ test.each([1, 1.25, 2])(
     }
   },
 );
+
+test.each([1, 1.25])(
+  "a receipt keeps the fractional end position at zoom %s",
+  (zoom) => {
+    const pane = viewport(0, zoom);
+    const start = document.createElement("span"),
+      end = document.createElement("span");
+    const row = document.createElement("article");
+    const local = { id: "draft", outgoing: {}, createAt: 1 };
+    const published = { id: "sent", localId: local.id, createAt: 2 };
+    const peer = { id: "peer", createAt: 0 };
+    row.dataset.postId = local.id;
+    pane.append(start, row, end);
+    document.body.append(pane);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(960);
+    let y = 255.5,
+      height = 57;
+    row.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        (y + (parseFloat(start.style.marginBottom) || 0)) * zoom,
+        180,
+        height,
+      );
+    try {
+      expect(
+        captureReceiptPosition(
+          pane,
+          [local],
+          [{ ...published, localId: "other" }],
+        ),
+      ).toBeUndefined();
+      const receipt = captureReceiptPosition(pane, [local], [published]);
+      row.dataset.postId = published.id;
+      y += 0.5;
+      receipt?.();
+      expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
+      expect(start.style.marginBottom).toBe("-0.5px");
+      expect(end.style.marginTop).toBe("0.5px");
+      expect(pane.scrollTop).toBe(960);
+      const later = captureReceiptPosition(
+        pane,
+        [peer, published],
+        [published],
+      );
+      y -= 0.25;
+      later?.();
+      expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
+      const changed = captureReceiptPosition(
+        pane,
+        [peer, published],
+        [published],
+      );
+      height += 1;
+      y -= 1;
+      changed?.();
+      expect(start.style.marginBottom).toBe("-0.25px");
+      captureReceiptPosition(
+        pane,
+        [published],
+        [published, { ...local, id: "next" }],
+      )?.();
+      expect(start.style.marginBottom).toBe("");
+      expect(end.style.marginTop).toBe("");
+    } finally {
+      pane.remove();
+    }
+  },
+);
+
+test("a delayed receipt corrects the visible neighbor without taking the reader to the end", () => {
+  const pane = viewport(0.5);
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 320, 320);
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(960);
+  pane.innerHTML =
+    '<span></span><article data-post-id="reader"></article><article data-post-id="local"></article><span></span>';
+  const neighbor = pane.querySelector("article");
+  if (!neighbor) throw Error("Missing neighbor");
+  const start = pane.firstElementChild as HTMLElement;
+  let y = -10;
+  neighbor.getBoundingClientRect = () =>
+    new DOMRect(0, y + (parseFloat(start.style.marginBottom) || 0), 200, 80);
+  const old = { id: "reader", createAt: 1 };
+  const local = { id: "local", createAt: 2, outgoing: {} };
+  const sent = { id: "published", localId: local.id, createAt: 3 };
+  document.body.append(pane);
+  try {
+    const restore = captureReceiptPosition(pane, [old, local], [old, sent]);
+    y += 0.25;
+    restore?.();
+    expect(pane.scrollTop).toBe(959.5);
+    expect(neighbor.getBoundingClientRect().top).toBe(-10);
+  } finally {
+    pane.remove();
+  }
+});
