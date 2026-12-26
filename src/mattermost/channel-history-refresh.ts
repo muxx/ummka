@@ -4,7 +4,11 @@ import type {
   PostList,
   PostsApi,
 } from "../../vendor/mattermost/index.js";
-import { channelHistoryPage, historyPageSize } from "./channel-history-page.ts";
+import {
+  channelHistoryPage,
+  historyPageSize,
+  maxHistoryPageSize,
+} from "./channel-history-page.ts";
 import {
   attachCommittedPostFields,
   type ChannelMentionSnapshots,
@@ -111,7 +115,7 @@ function checkRequest(request: ChannelRefreshRequest) {
     const { older, newer } = request;
     if (
       ![older, newer].every((n) => Number.isInteger(n) && n >= 0) ||
-      1 + older + newer > 200
+      1 + older + newer > maxHistoryPageSize
     )
       throw new RangeError("Expected an unread window of at most 200 posts.");
     return;
@@ -132,7 +136,7 @@ function checkRequest(request: ChannelRefreshRequest) {
   )
     throw new TypeError("Invalid parent of focused reply.");
   const size = request.perPage ?? historyPageSize;
-  if (!Number.isInteger(size) || size < 1 || size > 200)
+  if (!Number.isInteger(size) || size < 1 || size > maxHistoryPageSize)
     throw new RangeError("Expected a channel page size between 1 and 200.");
 }
 

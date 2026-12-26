@@ -1,0 +1,304 @@
+import {
+  type FocusEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  DialogCloseButton,
+  prefersActionSheet,
+  useModalDialog,
+  WindowDialog,
+} from "../controls/WindowDialog.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
+import type { TimelineViewport } from "./timeline-viewport.ts";
+import { useListHeaderFit } from "./use-list-header-fit.ts";
+import { workspaceCopy } from "./workspace-copy.ts";
+import "./channel-refresh-status.css";
+
+export type ChannelRefreshFailure = {
+  viewport: TimelineViewport;
+  busy?: AbortSignal;
+  storage: boolean;
+  retry: () => void;
+};
+
+const copy = {
+  en: {
+    short: "Not updated",
+    failed: "Messages not updated",
+    reason: "Couldn’t check for new messages",
+    detail:
+      "Showing messages saved on this device. New messages and edits may be missing.",
+    busy: "Checking…",
+    updated: "Messages updated",
+    close: "Close",
+  },
+  ru: {
+    short: "Не обновлено",
+    failed: "Сообщения не обновлены",
+    reason: "Не удалось проверить новые сообщения",
+    detail:
+      "Показана переписка с устройства. Здесь может не быть новых сообщений и правок.",
+    busy: "Проверяем…",
+    updated: "Сообщения обновлены",
+    close: "Закрыть",
+  },
+};
+
+export function useChannelRefreshStatus(
+  failure: ChannelRefreshFailure | undefined,
+  refreshedViewport: TimelineViewport | undefined,
+  language: EntryLanguage,
+  visible: boolean,
+) {
+  const text = copy[language];
+  const description = useId();
+  const previous = useRef<ChannelRefreshFailure | undefined>(undefined);
+  const [updated, setUpdated] = useState<TimelineViewport>();
+  useLayoutEffect(() => {
+    const last = previous.current;
+    // A compact thread can hide the channel while the check finishes.
+    // Consume a pending result only on return to the same reader.
+    if (visible || failure) previous.current = failure;
+    if (!visible || failure || !refreshedViewport) setUpdated(undefined);
+    else if (
+      last?.busy &&
+      !last.busy.aborted &&
+      last.viewport === refreshedViewport
+    )
+      setUpdated(refreshedViewport);
+  }, [failure, refreshedViewport, visible]);
+  const [fit, setFit] = useState<"full" | "compact" | "below">("full");
+  const indicator = useListHeaderFit<HTMLDivElement>(
+    !!failure && visible,
+    language,
+    setFit,
+  );
+  const [details, setDetails] = useState<HTMLButtonElement>();
+  const retry = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const focused = useRef<TimelineViewport | null>(null);
+  const below = fit === "below";
+  const compact = fit === "compact";
+  const busy = !!failure?.busy;
+  const inset = below && visible ? failure?.viewport : undefined;
+  const bar = useRef<HTMLDivElement>(null);
+  const previousInset = useRef<TimelineViewport | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The retry caption can change the height of the bar.
+  useLayoutEffect(() => {
+    // The title can move the action onto its own row in a nested layout
+    // commit. Fit before the next animation frame samples the new origin.
+    (inset ?? previousInset.current)?.fitBeforePaint?.(bar.current);
+    previousInset.current = inset;
+  }, [inset, busy]);
+
+  const reason = failure?.storage
+    ? workspaceCopy[language].storage
+    : text.reason;
+
+  useLayoutEffect(() => {
+    if (!failure || !visible || below) setDetails(undefined);
+    if (details && below && visible && failure) {
+      retry.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!focused.current) return;
+    const active = document.activeElement;
+    const disappearing =
+      (compact && active === retry.current) ||
+      ((below || (busy && !compact)) && active === opener.current);
+    if ((active === document.body || disappearing) && visible) {
+      const target = failure
+        ? compact
+          ? opener.current
+          : retry.current
+        : focused.current.current;
+      target?.focus({ preventScroll: true });
+    }
+    if (!failure || !visible) focused.current = null;
+  }, [failure, visible, below, compact, details, busy]);
+
+  if (!failure)
+    return {
+      description,
+      announcement:
+        visible && updated && updated === refreshedViewport && text.updated,
+    };
+  function remember() {
+    if (failure) focused.current = failure.viewport;
+  }
+  function forget(event: FocusEvent) {
+    if (event.relatedTarget) focused.current = null;
+  }
+  const action = (measureOnly = false) => (
+    <button
+      type="button"
+      ref={measureOnly ? undefined : retry}
+      disabled={measureOnly}
+      aria-hidden={measureOnly || compact || undefined}
+      className="channel-refresh-retry"
+      onFocus={remember}
+      onBlur={forget}
+      aria-disabled={busy || undefined}
+      onKeyDown={(e) => guardButtonActivation(e, busy)}
+      onClick={
+        busy
+          ? undefined
+          : (event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              failure.retry();
+            }
+      }
+    >
+      {busy ? text.busy : workspaceCopy[language].retry}
+    </button>
+  );
+  return {
+    description,
+    announcement: visible && !details && (busy ? text.busy : reason),
+    indicator: (
+      <>
+        <div
+          ref={indicator}
+          className="channel-refresh"
+          data-fit={fit}
+          data-busy={busy || undefined}
+        >
+          <button
+            type="button"
+            className="channel-refresh-info"
+            ref={opener}
+            aria-hidden={below || (busy && !compact) || undefined}
+            aria-label={busy ? text.busy : compact ? reason : undefined}
+            aria-describedby={compact || busy ? undefined : description}
+            aria-haspopup="dialog"
+            onFocus={remember}
+            onBlur={forget}
+            aria-disabled={busy || undefined}
+            onKeyDown={(e) => guardButtonActivation(e, busy)}
+            onClick={
+              busy ? undefined : (event) => setDetails(event.currentTarget)
+            }
+          >
+            <PaneActionIcon name="warning" />
+            <span>{text.short}</span>
+          </button>
+          {/* Measure the complete toolbar even while the live action is below. */}
+          {action(below)}
+        </div>
+        {details && !below && visible && (
+          <RefreshDetails
+            owner={details}
+            onFocus={remember}
+            language={language}
+            reason={reason}
+            failure={failure}
+            dismiss={() => {
+              setDetails(undefined);
+              (busy && !compact ? retry : opener).current?.focus({
+                preventScroll: true,
+              });
+            }}
+          />
+        )}
+      </>
+    ),
+    bar: below && (
+      <div
+        ref={bar}
+        className="channel-refresh-bar"
+        data-reading-inset=""
+        data-busy={busy || undefined}
+      >
+        {!busy && (
+          <>
+            <PaneActionIcon name="warning" />
+            <span>{failure.storage ? reason : text.failed}</span>
+          </>
+        )}
+        {action()}
+      </div>
+    ),
+  };
+}
+
+function RefreshDetails({
+  owner,
+  onFocus,
+  language,
+  reason,
+  failure,
+  dismiss,
+}: {
+  owner: HTMLButtonElement;
+  onFocus: () => void;
+  language: EntryLanguage;
+  reason: string;
+  failure: ChannelRefreshFailure;
+  dismiss: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  function close() {
+    // A native modal keeps the header inert until it closes.
+    dialog.current?.close();
+    dismiss();
+  }
+  const title = useId();
+  const text = copy[language];
+  useModalDialog(dialog, retry, { preventScroll: true });
+  useLayoutEffect(() => {
+    if (dialog.current)
+      return observeAnchoredMenu(
+        dialog.current,
+        () => ({ element: owner, align: "right" }),
+        { actionSheet: prefersActionSheet },
+      );
+  }, [owner]);
+  return createPortal(
+    <WindowDialog
+      ref={dialog}
+      onFocus={onFocus}
+      presentation="actions"
+      className="modal-layout channel-refresh-details"
+      aria-labelledby={title}
+      onBackdropDismiss={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="modal-scroll">
+        <header>
+          <h2 id={title} aria-live="polite">
+            {failure.busy ? text.busy : reason}
+          </h2>
+          <DialogCloseButton
+            label={text.close}
+            className="channels-icon-action"
+            onClick={close}
+          />
+        </header>
+        <p>{text.detail}</p>
+        <button
+          type="button"
+          className="form-action"
+          data-tone="primary"
+          ref={retry}
+          aria-disabled={!!failure.busy || undefined}
+          onKeyDown={(e) => guardButtonActivation(e, !!failure.busy)}
+          onClick={failure.busy ? undefined : failure.retry}
+        >
+          {failure.busy ? text.busy : workspaceCopy[language].retry}
+        </button>
+      </div>
+    </WindowDialog>,
+    document.body,
+  );
+}
