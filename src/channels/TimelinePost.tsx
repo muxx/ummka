@@ -859,6 +859,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
           as="div"
           className="timeline-avatar"
           post={!post.outgoing && post.fromWebhook === false ? post : undefined}
+          outgoingUserId={post.outgoing ? post.userId : undefined}
           profile={profile}
           language={locale}
         >

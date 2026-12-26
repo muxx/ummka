@@ -31,6 +31,7 @@ import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   pendingTimelineMovement,
   setTimelineScrollTop,
+  type TimelineViewport,
   trackTimelineReader,
 } from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
@@ -4018,5 +4019,64 @@ test.each([
       expect(control.getBoundingClientRect().top).toBe(10);
     }
     expect(row.getBoundingClientRect().top).toBe(expected);
+  },
+);
+
+test.each([1, 1.25])(
+  "a notice above the scrollport keeps the reading anchor before resize delivery at zoom %s",
+  (zoom) => {
+    const observers = observeTimelineSizes();
+    const viewport: TimelineViewport = {
+      current: null,
+      fitBeforePaint: undefined,
+    };
+    const view = render(
+      <div className="channels-conversation">
+        <div data-reading-inset="" />
+        <ChannelTimeline
+          {...base}
+          viewport={viewport}
+          page={page(post("reading", 1))}
+        />
+      </div>,
+    );
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    const frame = pane.parentElement;
+    const bar = view.container.querySelector<HTMLElement>(
+      "[data-reading-inset]",
+    );
+    if (!frame || !bar) throw Error("Missing reading area");
+    const row = within(pane).getByRole("article");
+    let inset = 0;
+    Object.defineProperty(bar, "offsetHeight", { get: () => inset });
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
+      scrollHeight: { value: 1200 },
+      currentCSSZoom: { value: zoom },
+    });
+    Object.defineProperty(frame, "currentCSSZoom", { value: zoom });
+    frame.getBoundingClientRect = () =>
+      new DOMRect(0, inset * zoom, 320 * zoom, (300 - inset) * zoom);
+    pane.getBoundingClientRect = () =>
+      new DOMRect(0, inset * zoom, 320 * zoom, pane.clientHeight * zoom);
+    row.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        (560 + inset - pane.scrollTop) * zoom,
+        320 * zoom,
+        80 * zoom,
+      );
+    viewport.fitBeforePaint?.(inset ? bar : null);
+    pane.scrollTop = 420;
+    fireEvent.scroll(pane);
+    for (const next of [50, 49, 0]) {
+      inset = next;
+      viewport.fitBeforePaint?.(inset ? bar : null);
+      expect(row.getBoundingClientRect().top).toBe(140 * zoom);
+      notifyTimelineResize(observers, frame);
+      expect(row.getBoundingClientRect().top).toBe(140 * zoom);
+    }
+    view.unmount();
+    expect(viewport.fitBeforePaint).toBeUndefined();
   },
 );

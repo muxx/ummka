@@ -72,6 +72,7 @@ function channelReadSource(request: ChannelPageRequest) {
 
 /** Capture the order and boundaries with the request that produced them, before merging pages. */
 export const historyPageSize = 60;
+export const maxHistoryPageSize = 200;
 
 export function channelHistoryPage(
   request: ChannelPageRequest,

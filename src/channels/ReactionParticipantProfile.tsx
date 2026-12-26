@@ -378,13 +378,12 @@ function useParticipantPresence(
     const update = (
       issue?: Parameters<Parameters<typeof store.watch>[1]>[0],
     ) => {
-      const row = issue ? undefined : store.get(id);
-      const value = currentBadge(row);
+      const row = store.get(id);
       setResult({
         store,
         id,
         value: {
-          badge: !self && value === "invisible" ? "offline" : value,
+          badge: currentBadge(row, self),
           lastActivityAt: row?.lastActivityAt,
         },
       });

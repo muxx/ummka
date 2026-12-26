@@ -2,7 +2,9 @@ import type { RefObject } from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
-export type TimelineViewport = RefObject<HTMLElement | null>;
+export type TimelineViewport = RefObject<HTMLElement | null> & {
+  fitBeforePaint?: (inset: HTMLElement | null) => void;
+};
 // Store offsets in the same local CSS pixels as scrollTop. The scale of
 // the bounding rectangles can change between capture and restoration.
 type Anchor = { id: string; offset: number; published: boolean };

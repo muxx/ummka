@@ -24,6 +24,7 @@ import {
 export type ReadingSnapshot = {
   place: TimelinePlace | null;
   fragment?: ReadingFragment;
+  insetChange?: number;
 };
 
 type ReadingContext = {
@@ -270,7 +271,7 @@ export class ChannelReadingPosition {
         reading.node,
         {
           top: place.top,
-          offset: reading.offset,
+          offset: reading.offset - (returnTo ? 0 : (snapshot.insetChange ?? 0)),
           keepVisible:
             !!linkedPost && reading.node.dataset.postId === linkedPost,
         },

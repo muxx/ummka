@@ -1159,7 +1159,10 @@ test("the account button announces the owner's confirmed status and keeps keyboa
     ).toBe(account);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(visits).toHaveLength(7);
-    await act(async () => visits[6].reply([]));
+    await act(async () => visits[6].reply([], 503));
+    expect(account.querySelector('[data-presence="ooo"]')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await act(async () => visits[7].reply([]));
     expect(account.hasAttribute("aria-description")).toBe(false);
     expect(account.hasAttribute("aria-describedby")).toBe(false);
     expect(account.querySelector("[data-presence]")).toBeNull();
@@ -1200,7 +1203,7 @@ test("the visible connected owner is rechecked on resume and late results from t
     fireEvent(document, new Event("visibilitychange"));
     await act(async () => {});
     expect(first.visits).toHaveLength(2);
-    expect(account.querySelector("[data-presence]")).toBeNull();
+    expect(account.querySelector('[data-presence="dnd"]')).toBeTruthy();
     visibility.mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
     expect(first.visits[1].signal.aborted).toBe(true);
@@ -1238,6 +1241,7 @@ test("the visible connected owner is rechecked on resume and late results from t
     rerender(<ChannelsFrame {...props} accountPresence={next.source} />);
     await act(async () => {});
     expect(next.visits).toHaveLength(2);
+    expect(account.querySelector('[data-presence="away"]')).toBeTruthy();
     await act(async () =>
       next.visits[1].reply([statusRow(next.source.userId, "ooo")]),
     );
@@ -1455,3 +1459,41 @@ test.each(["search", "dialog"])(
     expect(screen.getByText("Updating messages…")).toBeTruthy();
   },
 );
+
+test("announce a covered retry only on return to the same visit", () => {
+  const props = frame();
+  const viewport = { current: null };
+  const retry = {
+    viewport,
+    storage: false,
+    retry: vi.fn(),
+    busy: new AbortController().signal,
+  };
+  const layout = (covered: boolean, pending: boolean, ready = viewport) => (
+    <ChannelsFrame
+      {...props}
+      compact
+      refreshFailure={pending ? retry : undefined}
+      refreshedViewport={pending ? undefined : ready}
+      thread={
+        covered
+          ? {
+              id: "one",
+              title: "Thread",
+              close: vi.fn(),
+              content: <section>Reply</section>,
+            }
+          : undefined
+      }
+    />
+  );
+  const view = render(layout(false, true));
+  view.rerender(layout(true, true));
+  view.rerender(layout(true, false));
+  expect(screen.queryByText("Messages updated")).toBeNull();
+  view.rerender(layout(false, false));
+  expect(screen.getByText("Messages updated")).toBeTruthy();
+  view.rerender(layout(true, true));
+  view.rerender(layout(false, false, { current: null }));
+  expect(screen.queryByText("Messages updated")).toBeNull();
+});

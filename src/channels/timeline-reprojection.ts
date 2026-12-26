@@ -1,3 +1,4 @@
+import { maxHistoryPageSize } from "../mattermost/channel-history-page.ts";
 import {
   type LocalChannelWindow,
   localHistoryWindowLimit,
@@ -137,8 +138,10 @@ export async function readRevisitedTimeline(
   signal: AbortSignal,
   online: boolean,
   observer: RevisitedWindowObserver,
+  retryWindow?: LocalChannelWindow,
 ) {
-  const read = () => readCommittedTimeline(account, scope, position, signal);
+  const read = () =>
+    readCommittedTimeline(account, scope, position, signal, retryWindow);
   const saved = await read();
   const page = saved.page;
   if (!online || position === "latest" || !page) return saved;
@@ -154,13 +157,21 @@ export async function readRevisitedTimeline(
       : page.older.kind === "more"
         ? { kind: "after" as const, postId: page.older.postId }
         : { kind: "latest" as const };
-  await refreshRevisitedHistory(
+  // The local span can exceed a single server page. The recount helper
+  // checks any event missing from that page individually.
+  const recount = await refreshRevisitedHistory(
     account,
-    { ...scope, ...cursor, perPage: page.posts.length },
+    {
+      ...scope,
+      ...cursor,
+      perPage: Math.min(page.posts.length, maxHistoryPageSize),
+    },
     events,
     signal,
     observer.restrict,
   );
   signal.throwIfAborted();
+  if (retryWindow && recount === null)
+    throw new Error("Event count check failed");
   return read();
 }

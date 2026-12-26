@@ -305,6 +305,8 @@ class TimelineScroller extends Component<ScrollProps> {
   );
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
+  private readingInset = 0;
+  private insetElement: HTMLElement | null = null;
   private observedContent = new Set<Element>();
   private readonly centering = new PostCentering();
   private clearArrival?: () => void;
@@ -409,9 +411,28 @@ class TimelineScroller extends Component<ScrollProps> {
     this.position.remember(pane, this.readingContext());
   }
 
+  private readonly fitBeforePaint = (inset: HTMLElement | null) => {
+    this.insetElement = inset;
+    const pane = this.pane.current;
+    const frame = this.frame.current;
+    if (!pane || !frame) return;
+    this.fitPane(pane, measureTimelineFrame(frame));
+    this.rememberReading(pane);
+  };
+
+  private connectViewport(
+    viewport: TimelineViewport | undefined,
+    pane: HTMLElement | null,
+  ) {
+    if (!viewport) return;
+    viewport.current = pane;
+    if ("fitBeforePaint" in viewport)
+      viewport.fitBeforePaint = pane ? this.fitBeforePaint : undefined;
+  }
+
   componentDidMount() {
     const pane = this.pane.current;
-    if (this.props.viewport) this.props.viewport.current = pane;
+    this.connectViewport(this.props.viewport, pane);
     const frame = this.frame.current;
     if (!pane || !frame) return;
     const size = measureTimelineFrame(frame);
@@ -501,9 +522,11 @@ class TimelineScroller extends Component<ScrollProps> {
     { width, height }: Pick<DOMRectReadOnly, "width" | "height">,
   ) {
     if (!width || !height) return;
+    const inset = this.insetElement?.offsetHeight ?? 0;
     const inline = `${width}px`;
     const block = `${height}px`;
     if (
+      this.readingInset === inset &&
       pane.style.width === inline &&
       pane.style.height === block &&
       !this.viewportChanged()
@@ -515,13 +538,17 @@ class TimelineScroller extends Component<ScrollProps> {
     const dragged = movement && !this.position.isLayoutScroll(pane);
     if (dragged) this.linkedPost = undefined;
     const reading = this.position.beforeLayout(pane, this.readingContext());
+    // A notice above the scrollport changes both its origin and height.
+    // Rebase the existing anchor once, alongside the normal resize correction.
+    const insetChange = this.fittedViewport ? inset - this.readingInset : 0;
+    this.readingInset = inset;
     pane.style.width = inline;
     pane.style.height = block;
     this.fittedViewport = {
       width: window.innerWidth,
       height: window.innerHeight,
     };
-    this.restore(pane, reading);
+    this.restore(pane, { ...reading, insetChange });
     if (dragged) this.handleReaderMovement(pane, movement);
   }
 
@@ -529,7 +556,7 @@ class TimelineScroller extends Component<ScrollProps> {
     this.finishFocusScroll();
     this.cancelArrival();
     this.resize?.disconnect();
-    if (this.props.viewport) this.props.viewport.current = null;
+    this.connectViewport(this.props.viewport, null);
   }
 
   // Measure the previous DOM immediately before React replaces it.
@@ -606,8 +633,8 @@ class TimelineScroller extends Component<ScrollProps> {
       this.position.discardSample();
     }
     if (previous.viewport !== this.props.viewport) {
-      if (previous.viewport) previous.viewport.current = null;
-      if (this.props.viewport) this.props.viewport.current = pane;
+      this.connectViewport(previous.viewport, null);
+      this.connectViewport(this.props.viewport, pane);
     }
     if (!pane) return;
     this.watchContent(pane);

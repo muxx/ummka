@@ -28,6 +28,10 @@ import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
+import {
+  type ChannelRefreshFailure,
+  useChannelRefreshStatus,
+} from "./ChannelRefreshStatus.tsx";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
@@ -106,6 +110,8 @@ type FrameProps = {
   searchTrigger?: ReactNode;
   toolbar?: ReactNode;
   refreshingChannel?: VisibilityTrigger;
+  refreshFailure?: ChannelRefreshFailure;
+  refreshedViewport?: ChannelRefreshFailure["viewport"];
   channelHeading?: (
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
@@ -242,6 +248,8 @@ export function ChannelsFrame({
   toolbar,
   channelHeading,
   refreshingChannel,
+  refreshFailure,
+  refreshedViewport,
   sidePanel,
   searchDrawer,
   standalonePanel,
@@ -264,7 +272,7 @@ export function ChannelsFrame({
 }: FrameProps) {
   const presence = useOwnPresence(accountPresence);
   const accountReady = accountName.trim();
-  const status = accountReady ? presence : undefined;
+  const status = accountReady ? presence?.badge : undefined;
   const statusLabel = status && workspaceCopy[language].presence[status];
   const statusDescription = useId();
   const profileDescription = accountDescription ?? labels.account;
@@ -463,6 +471,12 @@ export function ChannelsFrame({
       ? visiblePage === "conversation"
       : !(singleThread && visiblePage === "thread"));
   const showConversation = workspaceVisible && conversationVisible;
+  const refreshStatus = useChannelRefreshStatus(
+    refreshFailure,
+    refreshedViewport,
+    language,
+    showConversation,
+  );
   const showPanel = workspaceVisible && panelVisible;
   const showThread = workspaceVisible && threadVisible;
   useLayoutEffect(() => {
@@ -1019,18 +1033,27 @@ export function ChannelsFrame({
                     {channel?.title ?? emptyTitle}
                   </h1>
                 )}
-                {showChannelProgress && (
-                  <ListRefresh
-                    key={channel.id}
-                    active={refreshingChannel}
-                    language={language}
-                    history
-                  />
-                )}
+                {refreshStatus.indicator ??
+                  (showChannelProgress && (
+                    <ListRefresh
+                      key={channel.id}
+                      active={refreshingChannel}
+                      language={language}
+                      history
+                    />
+                  ))}
                 {informationButton && (
                   <div className="pane-header-actions">{informationButton}</div>
                 )}
               </header>
+              <span
+                id={refreshStatus.description}
+                className="list-announcement"
+                role="status"
+              >
+                {refreshStatus.announcement}
+              </span>
+              {refreshStatus.bar}
               {conversationNotice}
               {!returnInThread && resultReturn}
               <div className="channels-conversation-body">
@@ -1195,7 +1218,7 @@ export function ChannelsFrame({
           </PublishedMentionProfiles>
         </SearchDrawerLayer>
       )}
-      {accountMenu?.(status)}
+      {accountMenu?.(presence?.ready ? status : undefined)}
     </div>
   );
 }

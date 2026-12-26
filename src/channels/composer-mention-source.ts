@@ -31,7 +31,9 @@ export function composerMentionSource(
     },
     channelPermission: permission(channel, "use_channel_mentions"),
     groupPermission: permission(channel, "use_group_mentions"),
-    presence: connection.presence,
+    presence: policy.server.value?.userStatusesEnabled
+      ? connection.presence
+      : undefined,
     channels: {
       joined,
       search: connection.searchChannelDirectory,
