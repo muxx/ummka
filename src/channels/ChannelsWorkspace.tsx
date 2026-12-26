@@ -2636,13 +2636,15 @@ export function ChannelsWorkspace({
     : activeThread;
   // Reserve the final layout while the channel window checks the root.
   // Only a confirmed focus may mount the thread and its reply editor.
+  const historyPending =
+    timeline.status === "loading" || timeline.status === "refreshing";
   const pendingReply =
     settings?.collapsedThreads &&
     focusRequest?.post.rootId &&
     focusRequest.post.channelId === chosen &&
     focusRequest.requestId !== closedRequest &&
     !timeline.focus &&
-    (timeline.status === "loading" || timeline.status === "refreshing")
+    historyPending
       ? focusRequest.post
       : undefined;
   const paneId = selection?.id ?? activeThread?.id ?? pendingReply?.id;
@@ -4727,7 +4729,7 @@ export function ChannelsWorkspace({
           !pendingReply &&
           !historyDenied &&
           !!timeline.page &&
-          timeline.status === "refreshing" &&
+          historyPending &&
           !timeline.notice
         }
         channelHeading={
@@ -5923,9 +5925,7 @@ export function ChannelsWorkspace({
               waitingMessage={
                 pendingReply
                   ? null
-                  : !timeline.page &&
-                      (timeline.status === "loading" ||
-                        timeline.status === "refreshing")
+                  : !timeline.page && historyPending
                     ? text.loadingHistory
                     : undefined
               }

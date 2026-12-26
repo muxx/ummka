@@ -452,6 +452,7 @@ export function ChannelsFrame({
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   const threadVisible = !compact || visiblePage === "thread";
+  const showThreadProgress = threadVisible && !covered;
   const panelVisible =
     !sidePanelHidden && (!compact || visiblePage === "details");
   const conversationVisible =
@@ -961,7 +962,7 @@ export function ChannelsFrame({
           />
         )}
         <PublishedMentionProfiles value={conversationVisible ? mentions : null}>
-          <PaneVisible value={conversationVisible}>
+          <PaneVisible value={conversationVisible && !covered}>
             <main
               className="channels-conversation"
               data-surface="message"
@@ -1072,7 +1073,9 @@ export function ChannelsFrame({
                 presenceVisible && panelVisible ? searchCoveredAreas : false
               }
             >
-              <PaneVisible value={panelVisible}>{sidePanel}</PaneVisible>
+              <PaneVisible value={panelVisible && !covered}>
+                {sidePanel}
+              </PaneVisible>
             </AvatarPresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
@@ -1129,7 +1132,7 @@ export function ChannelsFrame({
                     </p>
                   )}
                 </div>
-                {threadVisible && (
+                {showThreadProgress && (
                   <ListRefresh
                     key={thread.id}
                     language={language}
@@ -1161,7 +1164,7 @@ export function ChannelsFrame({
                         : false
                     }
                   >
-                    <PaneVisible value={threadVisible}>
+                    <PaneVisible value={showThreadProgress}>
                       <ThreadProgress value={setThreadPhase}>
                         <ThreadOpening
                           key={thread.id}

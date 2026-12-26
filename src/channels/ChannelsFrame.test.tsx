@@ -1398,3 +1398,46 @@ test("the account keeps one tooltip and opens from the emoji before the avatar",
   expect(account.hasAttribute("data-custom-status")).toBe(false);
   expect(account.dataset.tooltip).toBe("Alex");
 });
+
+test("full-screen search resets both reading timers without changing the open thread", () => {
+  vi.stubGlobal("innerWidth", 700);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const props = frame();
+  const search = {
+    queryKey: "search",
+    content: "Search results",
+    collapse: vi.fn(),
+  };
+  const thread = {
+    id: "one",
+    title: "Thread",
+    close: vi.fn(),
+    content: <ReadingPaneLoading message="Waiting for replies" />,
+  };
+  const layout = (covered: boolean) => (
+    <ChannelsFrame
+      {...props}
+      refreshingChannel
+      thread={thread}
+      searchDrawer={covered ? search : undefined}
+    />
+  );
+  const view = render(layout(false));
+  const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  tick(900);
+  view.rerender(layout(true));
+  tick(5500);
+  view.rerender(layout(false));
+  tick(999);
+  expect(screen.queryByText("Waiting for replies")).toBeNull();
+  expect(screen.queryByText("Updating messages…")).toBeNull();
+  tick(1);
+  expect(screen.getByText("Waiting for replies")).toBeTruthy();
+  tick(3999);
+  expect(screen.queryByText("Updating messages…")).toBeNull();
+  tick(1);
+  expect(screen.getByText("Updating messages…")).toBeTruthy();
+});
