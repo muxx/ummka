@@ -3,22 +3,27 @@ import {
   setTimelineScrollTop,
 } from "../../src/channels/timeline-viewport.ts";
 
-// Use the real scroll clamp. The oldest row has a fractional height,
-// while the outgoing article and the preceding reply keep their sizes.
+// Use the native scroll clamp. The oldest row has a fractional height.
+// A receipt can move a send to either side of another pending send.
 export function checkReceiptPosition(host: HTMLElement) {
-  for (const order of ["single", "stable", "earlier", "later"] as const)
-    checkReceipt(host, order);
-  checkReceipt(host, "later", true);
+  checkReceipt(host, [0], [0]);
+  checkReceipt(host, [0, 1], [0]);
+  checkReceipt(host, [1, 0], [0]);
+  checkReceipt(host, [1, 0], [1]);
+  // The middle row keeps its index, but two receipts cross it.
+  checkReceipt(host, [2, 1, 0], [0, 2]);
+  checkReceipt(host, [1, 0], [0], true);
 }
 
 function checkReceipt(
   host: HTMLElement,
-  order: "single" | "stable" | "earlier" | "later",
+  order: number[],
+  receipts: number[],
   grow = false,
 ) {
   const pane = document.createElement("section");
   pane.className = "timeline-scroll thread-feed";
-  pane.style.cssText = "width:240px;height:180px";
+  pane.style.cssText = "width:240px;height:220px";
   host.append(pane);
   function block(height: number, marker = false) {
     const node = document.createElement(marker ? "span" : "article");
@@ -31,44 +36,40 @@ function checkReceipt(
     const start = block(0, true);
     const first = block(grow ? 204 : 204.5);
     block(450);
-    const neighbor = block(44);
-    const sending = block(57);
-    const other = order !== "single" ? block(49) : undefined;
-    block(0, true);
     const stable = { id: "neighbor", createAt: 0 };
-    const pending = {
-      id: "pending",
-      outgoing: {},
-      createAt: order === "earlier" ? 4 : 1,
-    };
-    const published = {
-      id: "posted",
-      localId: pending.id,
-      createAt: order === "later" ? 5 : 2,
-    };
-    const second = { id: "second", outgoing: {}, createAt: 3 };
-    sending.dataset.postId = pending.id;
+    const neighbor = block(44);
     neighbor.dataset.postId = stable.id;
-    if (other) other.dataset.postId = second.id;
-    if (order === "earlier" && other) sending.before(other);
-    function rows(post: typeof pending | typeof published) {
-      return other
-        ? [stable, ...[post, second].sort((a, b) => a.createAt - b.createAt)]
-        : [stable, post];
-    }
+    const pending = order.map((_, i) => ({
+      id: `pending-${i}`,
+      outgoing: {},
+      createAt: i + 1,
+    }));
+    const nodes = pending.map((row, i) => {
+      const node = block(57 - i * 8);
+      node.dataset.postId = row.id;
+      return node;
+    });
+    const end = block(0, true);
+    const next = order.map((i, index) =>
+      receipts.includes(i)
+        ? { id: `posted-${i}`, localId: pending[i].id, createAt: index + 1 }
+        : pending[i],
+    );
     setTimelineScrollTop(pane, pane.scrollHeight);
     const previous = neighbor.getBoundingClientRect().top;
-    const before = (other ?? sending).getBoundingClientRect().top;
+    const tail = nodes[nodes.length - 1];
+    const before = tail.getBoundingClientRect().top;
     const restore = captureReceiptPosition(
       pane,
-      rows(pending),
-      rows(published),
+      [stable, ...pending],
+      [stable, ...next],
     );
     first.remove();
-    sending.dataset.postId = published.id;
-    if (order === "earlier" && other) sending.after(other);
-    if (order === "later" && other) sending.before(other);
-    if (grow) sending.style.height = "58px";
+    order.forEach((i, index) => {
+      nodes[i].dataset.postId = next[index].id;
+      end.before(nodes[i]);
+    });
+    if (grow) nodes[0].style.height = "58px";
     setTimelineScrollTop(pane, pane.scrollHeight);
     const limit = pane.scrollTop;
     restore?.();
@@ -80,9 +81,8 @@ function checkReceipt(
     }
     if (
       !restore ||
-      ((order === "single" || order === "stable") &&
-        Math.abs(before - (other ?? sending).getBoundingClientRect().top) >
-          0.05) ||
+      (order.at(-1) === order.length - 1 &&
+        Math.abs(before - tail.getBoundingClientRect().top) > 0.05) ||
       Math.abs(previous - neighbor.getBoundingClientRect().top) > 0.05 ||
       pane.scrollTop !== limit
     )

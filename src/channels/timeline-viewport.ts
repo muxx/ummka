@@ -370,20 +370,29 @@ function hasReceipt(
   );
 }
 
-// The server time can reorder a pair of sends. Measure the nearest
-// surviving row at the same distance (in rows) from the end.
+// A receipt can cross another send without changing that send's index.
+// Use a row only when the same messages are below it in both projections.
 function receiptEndAnchor(
   pane: HTMLElement,
   previous: readonly RowIdentity[],
   next: readonly RowIdentity[],
 ) {
   const count = Math.min(previous.length, next.length);
+  const unmatched = new Set<string>();
+  function visit(row: RowIdentity) {
+    // Each attempt appears once in each projection, pending or published.
+    const id = row.localId ?? row.id;
+    if (!unmatched.delete(id)) unmatched.add(id);
+  }
   for (let offset = 1; offset <= count; offset++) {
     const row = previous[previous.length - offset];
-    if (!sameRow(row, next[next.length - offset])) continue;
-    return pane.querySelector<HTMLElement>(
-      `[data-post-id="${CSS.escape(row.id)}"]`,
-    );
+    const projected = next[next.length - offset];
+    if (!unmatched.size && sameRow(row, projected))
+      return pane.querySelector<HTMLElement>(
+        `[data-post-id="${CSS.escape(row.id)}"]`,
+      );
+    visit(row);
+    visit(projected);
   }
 }
 
