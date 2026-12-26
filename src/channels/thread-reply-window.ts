@@ -125,7 +125,7 @@ interface ReplyWindow {
   earlier?: StoredThreadSeed;
   supersededEnd?: { membershipAt: number; replyId?: string };
   isFollowing?: boolean;
-  followingChecked?: boolean;
+  followingCheck?: "unknown" | "refresh-failed";
   savedAuthorsPrepared?: boolean;
   unavailable?:
     | "deleted"
@@ -608,10 +608,19 @@ export function openThreadReplyWindow(
       !requests.up &&
       !requests.down &&
       next.isFollowing === undefined &&
-      !next.followingChecked
-    )
-      publish({ ...next, followingChecked: true });
-    else if (next !== state) publish(next);
+      !next.followingCheck
+    ) {
+      // The same opening check can report its error in the header or
+      // at a remote gap. Neither needs a second subscription warning.
+      const refreshFailed =
+        next.refreshFailure ||
+        failedReads.up?.kind === "retained" ||
+        failedReads.down?.kind === "retained";
+      publish({
+        ...next,
+        followingCheck: refreshFailed ? "refresh-failed" : "unknown",
+      });
+    } else if (next !== state) publish(next);
   }
   function stop(
     reason?: ReplyWindow["unavailable"] | "missing",

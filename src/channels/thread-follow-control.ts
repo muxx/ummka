@@ -126,10 +126,12 @@ export function openThreadFollowControl(
     if (typeof page.isFollowing === "boolean") {
       if (state.phase !== "ready" || state.value !== page.isFollowing)
         publish({ value: page.isFollowing, phase: "ready" });
-    } else if (state.phase === "pending" && page.followingChecked) {
+    } else if (state.phase === "pending" && page.followingCheck) {
       publish({
         phase: "unknown",
-        ...(page.refreshFailure && { unknownFromRefresh: true }),
+        ...(page.followingCheck === "refresh-failed" && {
+          unknownFromRefresh: true,
+        }),
       });
     }
   }

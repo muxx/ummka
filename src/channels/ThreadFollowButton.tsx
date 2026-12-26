@@ -92,7 +92,7 @@ export function ThreadFollowButton({
           : value
             ? text.off
             : text.on;
-  // The failed history check is already explained in this header. Leave
+  // The header or page edge already explains the failed check. Leave
   // Check subscription available without a second automatic notice.
   const detail =
     check && !online

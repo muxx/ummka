@@ -20,7 +20,7 @@ import {
   mount,
 } from "./workspace-thread-mount.test-utils.tsx";
 
-async function savedThread(inbox: boolean) {
+async function openSavedThread(inbox: boolean, gap = false) {
   const account = mount(true, true, { writable: true });
   const root = inbox ? inboxRow(account) : localRoot();
   const saved = {
@@ -36,7 +36,7 @@ async function savedThread(inbox: boolean) {
     root,
     replies: [saved],
     up: { kind: "end" },
-    down: { kind: "end" },
+    down: gap ? { kind: "remote", cursor: saved } : { kind: "end" },
   });
   account.readThreadPage.mockRejectedValueOnce(Error("network"));
   if (inbox)
@@ -48,6 +48,11 @@ async function savedThread(inbox: boolean) {
   );
   const pane = await screen.findByRole("complementary", { name: "Thread" });
   const row = await within(pane).findByText(reply.message);
+  return { account, pane, row };
+}
+
+async function savedThread(inbox: boolean) {
+  const { account, pane, row } = await openSavedThread(inbox);
   const info = await waitFor(() => {
     const el = pane.querySelector<HTMLButtonElement>(".channel-refresh-info");
     if (!el) throw Error("Missing check result");
@@ -188,17 +193,32 @@ test.each([
   },
 );
 
-test("an unknown subscription from the same check only shows its own error after an explicit request", async () => {
-  const { account, pane } = await savedThread(false);
-  const thread = within(pane);
-  const check = thread.getByRole("button", { name: "Check subscription" });
-  expect(thread.queryByText("The subscription status is unknown.")).toBeNull();
-  account.readThreadPage.mockRejectedValueOnce(Error("offline"));
-  fireEvent.click(check);
-  await thread.findByText("The subscription status is unknown.");
-  expect(account.readThreadPage.mock.calls[1][0].purpose).toBe("subscription");
-  expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
-});
+test.each([false, true])(
+  "a failed saved check only reports an unknown subscription on explicit request (gap %s)",
+  async (gap) => {
+    const { account, pane } = await openSavedThread(false, gap);
+    const thread = within(pane);
+    const check = await thread.findByRole("button", {
+      name: "Check subscription",
+    });
+    expect(
+      thread.queryByText("The subscription status is unknown."),
+    ).toBeNull();
+    const action = () =>
+      pane.querySelector(
+        gap ? ".thread-feed .page-edge__action" : ".channel-refresh-info",
+      );
+    expect(action()).toBeTruthy();
+    expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+    account.readThreadPage.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(check);
+    await thread.findByText("The subscription status is unknown.");
+    expect(account.readThreadPage.mock.calls[1][0].purpose).toBe(
+      "subscription",
+    );
+    expect(action()).toBeTruthy();
+  },
+);
 
 test.each([false, true])(
   "Threads resumes a visible local page when the opening check fails (page retry %s)",
