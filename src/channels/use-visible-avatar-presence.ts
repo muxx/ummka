@@ -59,32 +59,37 @@ export function useVisibleAvatarPresence(
       scope.some((area) => area.contains(element))
     )
       return;
-    let stop: (() => void) | undefined;
     const update: Parameters<typeof observer.watch>[1] = (issue) => {
       const badge = currentBadge(observer.get(userId), self);
-      setResult(badge ? { userId, observer, badge } : undefined);
+      setResult((previous) => {
+        if (!badge) return undefined;
+        if (
+          previous?.observer === observer &&
+          previous.userId === userId &&
+          previous.badge === badge
+        )
+          return previous;
+        return { userId, observer, badge };
+      });
       if (issue === "session" || issue === "unauthorized")
         sessionIssue?.(issue);
     };
-    // IntersectionObserver runs after layout. Paint a known badge before
-    // the first frame without subscribing offscreen rows to polling.
-    const stopCache = observer.observeCache(userId, update);
+    // Intersection callbacks can arrive after the first visible frame.
+    // Keep the cache live even offscreen, but poll only while visible.
+    let polling = false;
+    let stop = observer.observeCache(userId, update);
     update();
     const unobserve = observeAvatarVisibility(element, (visible) => {
-      stopCache();
-      if (visible && !stop && !observer.closed) {
-        stop = observer.watch([userId], update);
-        update();
-      } else if (!visible || observer.closed) {
-        stop?.();
-        stop = undefined;
-        setResult(undefined);
-      }
+      if (observer.closed || visible === polling) return;
+      stop();
+      polling = visible;
+      stop = visible
+        ? observer.watch([userId], update)
+        : observer.observeCache(userId, update);
     });
     return () => {
       unobserve();
-      stopCache();
-      stop?.();
+      stop();
       setResult(undefined);
     };
   }, [observer, self, sessionIssue, userId, scope]);
