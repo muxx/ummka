@@ -1099,6 +1099,21 @@ test("a language save can be checked and acknowledged in the active team", async
   expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
 });
 
+async function openSection(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  switchSection(dialog, name);
+  return dialog;
+}
+function switchSection(dialog: ReturnType<typeof within>, name: string) {
+  const back = dialog.queryByRole("button", { name: "Back" });
+  if (back) fireEvent.click(back);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name }) ?? dialog.getByRole("button", { name }),
+  );
+}
 test("the language save result waits while another settings picker is open", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -1426,10 +1441,12 @@ test("the account emoticon checkbox changes rendered posts while preserving the 
 
 test.each([
   "refusal",
+  "403 response",
   "readback",
   "queued read",
   "mismatch",
   "lost write",
+  "applied with lost response",
 ] as const)(
   "settings keep parallel writes actionable after a %s",
   async (failure) => {
@@ -1458,14 +1475,7 @@ test.each([
       server: { ...settings.server, linkPreviewsEnabled: true },
     });
     await openSyntheticDesign();
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = within(
-      await screen.findByRole("dialog", { name: "Settings" }),
-    );
-    fireEvent.click(
-      dialog.queryByRole("tab", { name: "Display" }) ??
-        dialog.getByRole("button", { name: "Display" }),
-    );
+    const dialog = await openSection("Display");
     const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
       name: "Link previews",
     });
@@ -1475,10 +1485,55 @@ test.each([
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(previews.getAttribute("aria-disabled")).toBe("true");
     expect(previews.checked).toBe(!before);
+    expect(
+      previews.closest(".settings-check[data-focused][data-busy]"),
+    ).toBeTruthy();
     expect(document.activeElement).toBe(previews);
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
+    if (failure === "403 response") {
+      vi.useFakeTimers();
+      try {
+        await act(async () =>
+          loseResponse(new ResponseError(new Response(null, { status: 403 }))),
+        );
+        expect(dialog.getByRole("alert")).toBeTruthy();
+        await act(async () => vi.advanceTimersByTimeAsync(2600));
+        expect(dialog.queryByRole("alert")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+      fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+      expect(screen.queryByText("Could not confirm the change.")).toBeNull();
+      return;
+    }
+    if (failure === "applied with lost response") {
+      const verify = deferred();
+      account.readWorkspaceSettings.mockImplementation(async () => {
+        await verify.promise;
+        return {
+          ...settings,
+          preferences: {
+            ...settings.preferences,
+            display: { ...settings.preferences.display, linkPreviews: !before },
+          },
+          server: { ...settings.server, linkPreviewsEnabled: true },
+        };
+      });
+      await act(async () => loseResponse(new TypeError("Connection lost")));
+      expect(previews.checked).toBe(!before);
+      expect(previews.hasAttribute("aria-busy")).toBe(true);
+      await act(async () => verify.resolve());
+      await waitFor(() =>
+        expect(previews.hasAttribute("aria-busy")).toBe(false),
+      );
+      await dialog.findByText("Saved “Link previews”.");
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(previews.checked).toBe(!before);
+      expect(write).toHaveBeenCalledOnce();
+      return;
+    }
     if (failure === "mismatch" || failure === "lost write") {
       await act(async () => {
         if (failure === "mismatch") pending.get("linkPreviews")?.(true);

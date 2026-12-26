@@ -23,6 +23,23 @@ describe.each(["light", "dark"] as const)("Aurora %s", (mode) => {
     }
   });
 
+  test("slow settings remain legible at 60% opacity", () => {
+    const p = resolvePalette(mode);
+    const ink = p["pending-ink"];
+    for (const background of [p.canvas, p["row-hover"]]) {
+      const bytes = [1, 3, 5].map((i) => {
+        const base = Number.parseInt(background.slice(i, i + 2), 16);
+        const value = Number.parseInt(ink.slice(i, i + 2), 16);
+        return Math.round(0.6 * value + 0.4 * base)
+          .toString(16)
+          .padStart(2, "0");
+      });
+      expect(contrast(`#${bytes.join("")}`, background)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
+  });
+
   test("profile presence fills contrast against the card", () => {
     for (const presence of [auroraColors[mode].presence, "#ffffff"]) {
       const p = resolvePalette(mode, { ...auroraColors[mode], presence });

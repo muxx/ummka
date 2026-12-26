@@ -308,7 +308,7 @@
     grid-row: 1 / span 2;
   }
 }
-.workspace-settings__panel .window-select__trigger[aria-disabled="true"] {
+.settings-check[data-disabled]:not([data-busy]) {
   opacity: 0.6;
 }
 .workspace-settings__panel .window-select__reason {
@@ -363,7 +363,6 @@
   }
 }
 .settings-check[data-disabled] {
-  opacity: 0.6;
   cursor: default;
 }
 @media (max-width: 740px), (any-pointer: coarse) {
@@ -571,28 +570,103 @@
   }
 }
 
-.settings-check[data-disabled][data-slow="true"] {
-  opacity: 1;
-}
-.settings-check[data-disabled][data-slow="true"] > * {
+.workspace-settings__panel
+  .window-select__trigger[aria-disabled="true"]:not([aria-busy]) {
   opacity: 0.6;
 }
-
-/* The marker stays outside the value and leaves the focus outline intact. */
-.workspace-settings__panel [data-slow="true"] {
-  position: relative;
+/* Dim only the contents. Preserve the border, focus ring and text contrast. */
+.workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
+.workspace-settings__panel .settings-check[data-slow="true"] > span {
+  color: var(--pending-ink);
+  opacity: 0.6;
 }
-.workspace-settings__panel [data-slow="true"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  border-left: 3px solid var(--accent);
-  pointer-events: none;
+@supports (accent-color: black) {
+  .workspace-settings__panel .settings-check[data-slow="true"] > input {
+    color: var(--pending-ink);
+    accent-color: currentColor;
+    opacity: 0.6;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:not(:checked),
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked {
+    position: relative;
+    background: currentColor;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    left: 5px;
+    width: 4px;
+    height: 9px;
+    border: solid var(--canvas);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+}
+.workspace-settings__panel .settings-check[data-slow="true"] small {
+  color: inherit;
 }
 @media (forced-colors: active) {
-  .workspace-settings__panel [data-slow="true"]::before {
-    border-left-color: Highlight;
+  .workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
+  .workspace-settings__panel .settings-check[data-slow="true"] > span,
+  .workspace-settings__panel .settings-check[data-slow="true"] > input {
+    opacity: 1;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:not(:checked),
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked {
+    -webkit-appearance: auto;
+    appearance: auto;
+    background: revert;
+    border: revert;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked::after {
+    content: none;
+  }
+}
+:root[data-keyboard-navigation] .settings-check[data-focused] {
+  outline: 2px solid var(--keyboard-focus);
+  outline-offset: -2px;
+}
+:root[data-keyboard-navigation] .settings-check > input:focus {
+  outline: none;
+}
+.workspace-settings__panel .window-select__trigger[aria-busy] {
+  color: var(--text);
+}
+
+.workspace-settings > .dialog-feedback {
+  bottom: 10px;
+  max-width: calc(100% - 24px);
+}
+.workspace-settings[data-platform="android"] > .dialog-feedback {
+  bottom: calc(10px + var(--android-navigation-bottom, 0px));
+}
+@supports (bottom: env(safe-area-inset-bottom)) {
+  .workspace-settings[data-platform] > .dialog-feedback {
+    bottom: calc(
+      10px +
+      var(--android-navigation-bottom, var(--window-dialog-safe-bottom))
+    );
   }
 }

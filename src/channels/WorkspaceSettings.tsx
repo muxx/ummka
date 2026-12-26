@@ -60,7 +60,6 @@ import "./workspace-settings.css";
 
 type PreferenceResult = {
   key: string;
-  title: string;
   expires: number;
   saved: boolean;
 };
@@ -149,26 +148,7 @@ export default function WorkspaceSettings({
   const [confirmedSecurity] = useState(
     () => new WeakMap<object, OwnAccountSecurity>(),
   );
-  const [results, setResults] = useState<PreferenceResult[]>([]);
-  function feedback(key: string, title: string, saved: boolean) {
-    const expires = Date.now() + workspaceFeedbackDuration;
-    setResults((previous) => [
-      ...previous.filter((item) => item.key !== key),
-      { key, title, expires, saved },
-    ]);
-  }
-  const firstExpiry = results[0]?.expires;
-  useEffect(() => {
-    if (firstExpiry === undefined) return;
-    const timer = window.setTimeout(
-      () =>
-        setResults((current) =>
-          current.filter((item) => item.expires > firstExpiry),
-        ),
-      Math.max(0, firstExpiry - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [firstExpiry]);
+  const { feedback, failures, announcements } = useSettingsResults(language);
   const text = labels[language],
     id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -387,6 +367,16 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
+            onFocus={(event) =>
+              event.target
+                .closest(".settings-check")
+                ?.setAttribute("data-focused", "")
+            }
+            onBlur={(event) =>
+              event.target
+                .closest(".settings-check")
+                ?.removeAttribute("data-focused")
+            }
             tabIndex={active === "shortcuts" ? 0 : -1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
@@ -423,8 +413,8 @@ export default function WorkspaceSettings({
                 cachedTimezone={cachedTimezone}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
-                failed={(key, title) => feedback(key, title, false)}
-                saved={(key, title) => feedback(key, title, true)}
+                failed={(key) => feedback(key, false)}
+                saved={(key) => feedback(key, true)}
                 emojiPickerEnabled={server?.emojiPickerEnabled === true}
                 linkPreviewsEnabled={server?.linkPreviewsEnabled === true}
                 desktop={!isMobile}
@@ -487,9 +477,8 @@ export default function WorkspaceSettings({
                       );
                       if (limit)
                         changeConversationLimit(sidebar, limit, {
-                          onWriteFailure: () =>
-                            feedback("limit", text.limit, false),
-                          onVerified: () => feedback("limit", text.limit, true),
+                          onWriteFailure: () => feedback("limit", false),
+                          onVerified: () => feedback("limit", true),
                         });
                     }}
                   />
@@ -538,7 +527,7 @@ export default function WorkspaceSettings({
                 context={preferenceContext}
                 section={active}
                 language={language}
-                failures={results.filter((item) => !item.saved)}
+                failures={failures}
                 beforeRetry={focusSection}
                 dialog={dialog}
               />
@@ -546,6 +535,41 @@ export default function WorkspaceSettings({
           </section>
         )}
       </div>
+      {announcements}
+    </WindowDialog>
+  );
+}
+
+function useSettingsResults(language: EntryLanguage) {
+  const ru = language === "ru";
+  const [results, setResults] = useState<PreferenceResult[]>([]);
+  const titles: Record<string, string> = {
+    ...accountPreferenceNames[language],
+    limit: labels[language].limit,
+  };
+  function feedback(key: string, saved: boolean) {
+    const expires = Date.now() + workspaceFeedbackDuration;
+    setResults((previous) => [
+      ...previous.filter((item) => item.key !== key),
+      { key, expires, saved },
+    ]);
+  }
+  const firstExpiry = results[0]?.expires;
+  useEffect(() => {
+    if (firstExpiry === undefined) return;
+    const timer = window.setTimeout(
+      () =>
+        setResults((current) =>
+          current.filter((item) => item.expires > firstExpiry),
+        ),
+      Math.max(0, firstExpiry - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [firstExpiry]);
+  return {
+    feedback,
+    failures: results.filter((item) => !item.saved),
+    announcements: (
       <div
         className="workspace-announcement"
         role="status"
@@ -558,13 +582,13 @@ export default function WorkspaceSettings({
           .map((item) => (
             <span key={item.key + item.expires}>
               {ru
-                ? `Сохранена настройка «${item.title}».`
-                : `Saved “${item.title}”.`}
+                ? `Сохранена настройка «${titles[item.key]}».`
+                : `Saved “${titles[item.key]}”.`}
             </span>
           ))}
       </div>
-    </WindowDialog>
-  );
+    ),
+  };
 }
 
 function KeyboardShortcuts({
@@ -830,7 +854,7 @@ function PreferenceFeedback({
       : section === "sidebar"
         ? ["limit"]
         : ["send"];
-  const names = {
+  const names: Record<string, string> = {
     ...accountPreferenceNames[language],
     limit: labels[language].limit,
   };
@@ -889,8 +913,8 @@ function PreferenceFeedback({
         .map((item) => (
           <p key={item.key} className="settings-result" role="alert">
             {ru
-              ? `Не удалось сохранить «${item.title}».`
-              : `Couldn’t save “${item.title}”.`}
+              ? `Не удалось сохранить «${names[item.key]}».`
+              : `Couldn’t save “${names[item.key]}”.`}
           </p>
         ))}
       {retries.map(({ key, busy, retry }) => (

@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import "../channels/workspace-dom.test-utils.ts";
+import { readFileSync } from "node:fs";
 import { FeedbackNotice } from "./FeedbackNotice";
 import { measureFeedbackSafeArea } from "./feedback-notice.test-utils.ts";
 
@@ -252,4 +253,25 @@ test("an older result stays retired after a newer confirmation expires", async (
   await waitFor(() =>
     expect(boundary.hasAttribute("data-feedback-covered")).toBe(false),
   );
+});
+
+test("a dialog error does not enter workspace notice placement", () => {
+  const dialog = (shown: boolean) => (
+    <dialog open>
+      <style>{readFileSync("src/controls/feedback-notice.css", "utf8")}</style>
+      <FeedbackNotice inDialog role="alert" tone="error" shown={shown}>
+        Failed
+      </FeedbackNotice>
+    </dialog>
+  );
+  const { rerender } = render(dialog(true));
+  const notice = screen.getByRole("alert");
+  expect(notice.classList.contains("dialog-feedback")).toBe(true);
+  expect(notice.classList.contains("workspace-feedback")).toBe(false);
+  expect(notice.getAttribute("data-feedback-error")).toBe("true");
+  expect(getComputedStyle(notice).opacity).toBe("1");
+  rerender(dialog(false));
+  expect(screen.getByText("Failed")).toBe(notice);
+  expect(notice.getAttribute("aria-hidden")).toBe("true");
+  expect(getComputedStyle(notice).opacity).toBe("0");
 });

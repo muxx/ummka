@@ -76,13 +76,11 @@ export function AccountNotificationSettings({
     mobileControl.current = null;
   }, [delivery?.push]);
   const labels = notificationCopy[language];
-  function deviceTitle(kind: string, title: string) {
-    if (kind === "desktop" || kind === "desktopThreads")
-      return (ru ? "На компьютере · " : "Desktop · ") + title;
-    if (kind === "push" || kind === "pushThreads")
-      return (ru ? "На телефоне · " : "Mobile · ") + title;
-    return title;
-  }
+  const titles = notificationTitles(language);
+  const rowsWithTitles = changes.map((item) => ({
+    ...item,
+    title: titles[item.change.kind],
+  }));
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
@@ -113,7 +111,7 @@ export function AccountNotificationSettings({
           disabled={disabled}
           onChange={(value) => {
             if (value === "all" || value === "mention" || value === "none")
-              void save({ kind, value }, deviceTitle(kind, title));
+              void save({ kind, value });
           }}
         />
         {suggested && (
@@ -136,6 +134,7 @@ export function AccountNotificationSettings({
       <label
         className="settings-check"
         data-disabled={disabled || undefined}
+        data-busy={Boolean(pending(kind)) || undefined}
         data-slow={pending(kind)?.slow}
       >
         <input
@@ -151,12 +150,7 @@ export function AccountNotificationSettings({
           aria-describedby={
             kind !== "channel" ? `notification-help-${kind}` : undefined
           }
-          onChange={(event) =>
-            void save(
-              { kind, value: event.target.checked },
-              deviceTitle(kind, title),
-            )
-          }
+          onChange={(event) => void save({ kind, value: event.target.checked })}
         />
         <span>
           <span>{title}</span>
@@ -210,7 +204,7 @@ export function AccountNotificationSettings({
           preview(choice === "Off" ? "off" : choice);
           // A refused write can restore Off while the preview is still playing.
           if (choice === "Off" && !enabled) return;
-          void save({ kind: "sound", value: choice }, title);
+          void save({ kind: "sound", value: choice });
         }}
       />
     );
@@ -230,47 +224,7 @@ export function AccountNotificationSettings({
         true: "On",
         false: "Off",
       };
-  const groups: [
-    string,
-    [keyof NotificationValues, string][],
-    ("push" | "email")?,
-  ][] = [
-    [
-      ru ? "На компьютере" : "Desktop",
-      [
-        ["desktop", ru ? "Уведомлять о" : "Notify me about"],
-        [
-          "desktopThreads",
-          ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
-        ],
-        ["desktopSound", ru ? "Звук" : "Sound"],
-      ],
-    ],
-    [
-      ru ? "На телефоне" : "Mobile",
-      [
-        ["push", ru ? "Уведомлять о" : "Notify me about"],
-        [
-          "pushThreads",
-          ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
-        ],
-      ],
-      "push",
-    ],
-    [
-      ru ? "Упоминания" : "Mentions",
-      [
-        ["firstName", ru ? "По имени" : "First name"],
-        ["channel", "@channel, @here, @all"],
-        ["mentionKeys", ru ? "Ключевые слова" : "Keywords"],
-      ],
-    ],
-    [
-      ru ? "Почта" : "Email",
-      [["email", ru ? "Письма об активности" : "Email notifications"]],
-      "email",
-    ],
-  ];
+  const groups = notificationGroups(ru);
   if (isMobile)
     groups.sort((a, b) => Number(b[2] === "push") - Number(a[2] === "push"));
   return (
@@ -401,7 +355,7 @@ export function AccountNotificationSettings({
             aria-live="polite"
             aria-atomic="true"
           >
-            {changes
+            {rowsWithTitles
               .filter((item) => item.status === "pending")
               .map(({ id, title }) => (
                 <span key={id}>
@@ -410,7 +364,7 @@ export function AccountNotificationSettings({
               ))}
           </div>
           <div role="status" aria-live="polite" aria-atomic="true">
-            {changes.map(({ id, title, status }) => {
+            {rowsWithTitles.map(({ id, title, status }) => {
               if (status === "saved")
                 return (
                   <p key={id} data-state="done">
@@ -428,7 +382,7 @@ export function AccountNotificationSettings({
               return null;
             })}
           </div>
-          {changes
+          {rowsWithTitles
             .filter((item) => item.status === "refused")
             .map(({ id, change, title }) => {
               return (
@@ -447,7 +401,7 @@ export function AccountNotificationSettings({
                     }
                     onClick={() => {
                       beforeRetry?.();
-                      save(change, title);
+                      save(change);
                     }}
                   >
                     {ru ? "Повторить" : "Retry"}
@@ -459,4 +413,66 @@ export function AccountNotificationSettings({
       )}
     </>
   );
+}
+
+function notificationGroups(ru: boolean) {
+  const groups: [
+    string,
+    [keyof NotificationValues, string][],
+    ("push" | "email")?,
+  ][] = [
+    [
+      ru ? "На компьютере" : "Desktop",
+      [
+        ["desktop", ru ? "Уведомлять о" : "Notify me about"],
+        [
+          "desktopThreads",
+          ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
+        ],
+        ["desktopSound", ru ? "Звук" : "Sound"],
+      ],
+    ],
+    [
+      ru ? "На телефоне" : "Mobile",
+      [
+        ["push", ru ? "Уведомлять о" : "Notify me about"],
+        [
+          "pushThreads",
+          ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
+        ],
+      ],
+      "push",
+    ],
+    [
+      ru ? "Упоминания" : "Mentions",
+      [
+        ["firstName", ru ? "По имени" : "First name"],
+        ["channel", "@channel, @here, @all"],
+        ["mentionKeys", ru ? "Ключевые слова" : "Keywords"],
+      ],
+    ],
+    [
+      ru ? "Почта" : "Email",
+      [["email", ru ? "Письма об активности" : "Email notifications"]],
+      "email",
+    ],
+  ];
+  return groups;
+}
+
+function notificationTitles(language: EntryLanguage) {
+  const titles: Record<string, string> = {};
+  for (const [device, rows] of notificationGroups(language === "ru")) {
+    for (const [key, title] of rows) {
+      const prefix =
+        key === "desktop" ||
+        key === "desktopThreads" ||
+        key === "push" ||
+        key === "pushThreads"
+          ? `${device} · `
+          : "";
+      titles[key === "desktopSound" ? "sound" : key] = prefix + title;
+    }
+  }
+  return titles;
 }

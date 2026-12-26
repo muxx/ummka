@@ -66,6 +66,14 @@
   bottom: var(--feedback-stack-bottom);
   pointer-events: none;
 }
+.dialog-feedback {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 2;
+}
+.dialog-feedback,
 .workspace-feedback {
   display: flex;
   align-items: center;
@@ -82,14 +90,17 @@
   font-size: 0.8rem;
   box-shadow: var(--feedback-shadow);
 }
+.dialog-feedback[data-shown],
 .workspace-feedback[data-shown] {
   opacity: 0;
   transition: opacity 0.16s ease-out;
 }
+.dialog-feedback[data-shown="true"],
 .workspace-feedback[data-shown="true"] {
   opacity: 1;
 }
 @starting-style {
+  .dialog-feedback[data-shown="true"],
   .workspace-feedback[data-shown="true"] {
     opacity: 0;
   }
@@ -102,6 +113,7 @@
   stroke-width: 2.4;
 }
 @media (prefers-reduced-motion: reduce) {
+  .dialog-feedback[data-shown],
   .workspace-feedback[data-shown] {
     transition: none;
   }
