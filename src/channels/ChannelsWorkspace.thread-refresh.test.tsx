@@ -696,3 +696,60 @@ test.each(["ready", "error", "closed", "offline", "reconnected"])(
     }
   },
 );
+
+test.each(["up", "down", "neither"] as const)(
+  "a mark retry checks both signed pages at an earlier unread boundary (%s failed)",
+  async (failed) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+    const { account, teamRead } = liveWorkspace();
+    const root = inboxRow(account);
+    const saved = {
+      ...reply,
+      rootId: root.id,
+      channelId: root.channelId,
+      createAt: 250,
+      updateAt: 250,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root,
+      replies: [saved],
+      up: { kind: "remote", cursor: saved },
+      down: { kind: "end" },
+    });
+    account.readFollowedThreadState
+      .mockRejectedValueOnce(TypeError("offline"))
+      .mockResolvedValue({
+        id: root.id,
+        lastViewedAt: 200,
+        unreadReplies: 1,
+        unreadMentions: 0,
+        following: true,
+      });
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === failed) throw TypeError("offline");
+      return {
+        ...page,
+        root: { ...root, rootId: "", messageSource: undefined },
+        replies:
+          direction === "up" ? [] : [{ ...saved, messageSource: undefined }],
+      };
+    });
+    const pane = await openStaleSelection(account, teamRead);
+    const thread = within(pane);
+    fireEvent.click(await thread.findByRole("button", { name: "Try again" }));
+    if (failed === "neither") {
+      await thread.findByText("Messages updated");
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+      return;
+    }
+    const feed = within(thread.getByLabelText("Replies"));
+    await feed.findByRole("button", { name: /Try again$/ });
+    expect(
+      account.readThreadPage.mock.calls.map(([q]) => q.direction).sort(),
+    ).toEqual(["down", "up"]);
+    expect(thread.queryByText("Messages updated")).toBeNull();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);

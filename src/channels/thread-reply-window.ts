@@ -2225,6 +2225,15 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
+    // open() settles even when one side of the signed window needs a retry.
+    // A separate SQLite continuation can fail without invalidating the check.
+    hasCheckedOpening: () =>
+      readReplies &&
+      (!openingAtUnread ||
+        readForwardPage ||
+        unread?.lastViewedAt === Number.MAX_SAFE_INTEGER) &&
+      failedReads.up?.kind !== "initial" &&
+      failedReads.down?.kind !== "initial",
     jumpToLatest: (
       attempt: AbortSignal,
       online: boolean,

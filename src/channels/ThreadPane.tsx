@@ -1983,7 +1983,7 @@ function ThreadContent({
           (!check ||
             reader.hasLocalEdge(check.direction) ||
             !hasPageRetry(state[check.direction])) &&
-          (showCheck || (refreshed === reader && reader.hasReadPage()) ? (
+          (showCheck || (refreshed === reader && reader.hasCheckedOpening()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
             refreshed !== reader && !pageFailed && <ThreadRefreshing />
