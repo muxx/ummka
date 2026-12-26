@@ -259,6 +259,31 @@ test("nested progress uses the full header breakpoint and checks the title insid
   expect(indicator?.hasAttribute("data-narrow")).toBe(true);
 });
 
+test("the refresh caption gives the channel subtitle room before it gets clipped", () => {
+  vi.useFakeTimers();
+  const resize = mockHeaderResize();
+  render(
+    <ContextPanelHeader
+      id="bookmarks"
+      title="Channel bookmarks"
+      subtitle="Release coordination and weekly operations reviews with us"
+      progress={<ListRefresh language="en" active />}
+    />,
+  );
+  const header = screen.getByRole("banner");
+  const name = screen.getByText(/^Release coordination/);
+  const indicator = header.querySelector(".list-refresh");
+  Object.defineProperty(header, "offsetWidth", { value: 479 });
+  Object.defineProperty(name, "scrollWidth", { value: 324 });
+  let available = 278;
+  Object.defineProperty(name, "clientWidth", { get: () => available });
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+  available = 324;
+  resize(header);
+  expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+});
+
 test("refresh adapts to Expand and translations at fixed pane width without restarting the fade", () => {
   vi.useFakeTimers();
   const resize = mockHeaderResize();

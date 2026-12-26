@@ -706,6 +706,7 @@ test("rereads the first candidate page after a confirmed partial add", async () 
   const picker = within(
     await screen.findByRole("dialog", { name: "Add members" }),
   );
+  const destination = picker.getByText(props.name);
   fireEvent.click(
     await picker.findByRole("checkbox", { name: /candidate0 Example/ }),
   );
@@ -716,6 +717,7 @@ test("rereads the first candidate page after a confirmed partial add", async () 
   await picker.findByRole("button", { name: "Show more people" });
   fireEvent.click(picker.getByRole("button", { name: "Add" }));
   await picker.findByText(/Added 1 of 2/);
+  expect(picker.getByText(props.name)).toBe(destination);
   await picker.findByRole("checkbox", { name: /candidate100 Example/ });
   expect(
     picker.queryByRole("checkbox", { name: /candidate0 Example/ }),

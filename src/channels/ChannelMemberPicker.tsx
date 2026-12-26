@@ -33,6 +33,7 @@ const candidateId = (profile: ChannelProfile) => profile.id;
 export function ChannelMemberPicker({
   account,
   channelId,
+  channelName,
   teamId,
   language,
   nameFormat,
@@ -44,6 +45,7 @@ export function ChannelMemberPicker({
 }: {
   account: Account;
   channelId: string;
+  channelName: string;
   teamId: string;
   language: EntryLanguage;
   nameFormat: NameFormat;
@@ -171,6 +173,7 @@ export function ChannelMemberPicker({
         id={title}
         heading={heading}
         title={t.add}
+        subtitle={channelName}
         status={controls.headerStatus}
         progress={controls.progress}
         dialog

@@ -432,6 +432,7 @@ export function ChannelMembersPanel({
         <ChannelMemberPicker
           account={management.account}
           channelId={channelId}
+          channelName={name}
           teamId={management.teamId}
           language={language}
           nameFormat={nameFormat}

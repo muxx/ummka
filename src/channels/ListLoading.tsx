@@ -82,8 +82,10 @@ export function ListRefresh({
       node.removeAttribute("data-narrow");
       const title =
         row.querySelector("h2 > span") ?? row.querySelector("h1, h2");
+      const subtitle = row.querySelector(".context-panel-header__subtitle");
       if (
         header.offsetWidth <= 400 ||
+        (subtitle && subtitle.scrollWidth > subtitle.clientWidth) ||
         (title &&
           (title.scrollWidth > title.clientWidth ||
             title.clientHeight >
