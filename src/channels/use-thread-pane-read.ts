@@ -230,6 +230,7 @@ export function useThreadPaneRead(
     [inbox, rootId, sessionIssue],
   );
 
+  const retryObservation = useCallback(() => setObservation(undefined), []);
   const manualObserved =
     manual?.status === "confirmed" || manual?.status === "checked";
   useEffect(() => {
@@ -654,7 +655,7 @@ export function useThreadPaneRead(
     markFromPost,
     retryObservation:
       observation === null && !manualObserved && !denied
-        ? () => setObservation(undefined)
+        ? retryObservation
         : undefined,
     pending: Boolean(
       inbox &&

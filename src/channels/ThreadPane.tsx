@@ -1716,20 +1716,43 @@ function ThreadContent({
     }),
     [feedRef],
   );
+  // Only a blocking mark lookup belongs to the saved history status.
+  // Permalinks can read their page independently of the mark.
+  const markFailure = waitingForMark ? retryObservation : undefined;
+  const [retryingMark, setRetryingMark] = useState<Reader>();
   const check = state.refreshFailure;
+  const pageFailed =
+    state.up.status === "error" || state.down.status === "error";
+  const checkingMark =
+    retryingMark === reader &&
+    online &&
+    !markFailure &&
+    !check &&
+    !pageFailed &&
+    refreshed !== reader;
+  useEffect(() => {
+    if (retryingMark && !checkingMark) setRetryingMark(undefined);
+  }, [retryingMark, checkingMark]);
+  const showCheck = !!(check || markFailure || checkingMark);
   const refreshStatus = useMemo(
     () =>
-      check
+      showCheck
         ? {
             failure: {
               viewport,
-              storage: check.storage,
-              busy: check.busy,
-              retry: () => void reader.retryRefresh(),
+              storage: check?.storage ?? false,
+              // One manual action spans the mark and the subsequent page.
+              busy: checkingMark ? reader.signal : check?.busy,
+              retry: () => {
+                if (markFailure) {
+                  setRetryingMark(reader);
+                  markFailure();
+                } else void reader.retryRefresh();
+              },
             },
           }
         : { refreshed: viewport },
-    [check, reader, viewport],
+    [showCheck, check, checkingMark, markFailure, reader, viewport],
   );
   const playedSelectionMotion = useRef(false);
   const offset = reader.hasStoredWindow
@@ -1939,13 +1962,10 @@ function ThreadContent({
           !deletedRoot &&
           !localFailure &&
           (!check || !hasPageRetry(state[check.direction])) &&
-          (check || (refreshed === reader && reader.hasReadPage()) ? (
+          (showCheck || (refreshed === reader && reader.hasReadPage()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
-            !retryObservation &&
-            refreshed !== reader &&
-            state.up.status !== "error" &&
-            state.down.status !== "error" && <ThreadRefreshing />
+            refreshed !== reader && !pageFailed && <ThreadRefreshing />
           ))}
         <ThreadFeed
           onJumpToLatest={onJumpToLatest}
@@ -2062,13 +2082,13 @@ function ThreadContent({
                 {formatReplyCount(shownReplyCount, locale)}
               </p>
             )}
-          {!deletedRoot && online && waitingForMark && retryObservation ? (
+          {firstRead && markFailure ? (
             <PanelState
               variant="error"
               role="alert"
               message={workspace.network}
               action={
-                <PanelRetry ref={restoreRetryFocus} onClick={retryObservation}>
+                <PanelRetry ref={restoreRetryFocus} onClick={markFailure}>
                   {workspace.retry}
                 </PanelRetry>
               }

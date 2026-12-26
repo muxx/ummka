@@ -20,7 +20,11 @@ import {
   mount,
 } from "./workspace-thread-mount.test-utils.tsx";
 
-async function openSavedThread(inbox: boolean, gap = false) {
+async function openSavedThread(
+  inbox: boolean,
+  gap = false,
+  failure: "history" | "mark" = "history",
+) {
   const account = mount(true, true, { writable: true });
   const root = inbox ? inboxRow(account) : localRoot();
   const saved = {
@@ -38,7 +42,9 @@ async function openSavedThread(inbox: boolean, gap = false) {
     up: { kind: "end" },
     down: gap ? { kind: "remote", cursor: saved } : { kind: "end" },
   });
-  account.readThreadPage.mockRejectedValueOnce(Error("network"));
+  if (failure === "mark")
+    account.readFollowedThreadState.mockRejectedValueOnce(TypeError("network"));
+  else account.readThreadPage.mockRejectedValueOnce(Error("network"));
   if (inbox)
     fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
   fireEvent.click(
@@ -295,5 +301,85 @@ test.each([false, true])(
     expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
     expect(account.readThreadPage).toHaveBeenCalledTimes(1);
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["success", "mark failure", "history failure", "gap", "closed"])(
+  "a saved thread keeps a single retry across the mark and history requests (%s)",
+  async (outcome) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+    const { account, pane, row } = await openSavedThread(
+      false,
+      outcome === "gap",
+      "mark",
+    );
+    const thread = within(pane);
+    const feed = thread.getByLabelText("Replies");
+    const retry = await thread.findByRole("button", { name: "Try again" });
+    expect(feed.contains(retry)).toBe(false);
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    const mark =
+      deferred<Awaited<ReturnType<typeof account.readFollowedThreadState>>>();
+    const history = deferred<typeof page>();
+    account.readFollowedThreadState.mockReturnValueOnce(mark.promise);
+    account.readThreadPage.mockReturnValueOnce(history.promise);
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
+    );
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    if (outcome === "closed") {
+      fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+      await act(async () => mark.reject(TypeError("network")));
+      expect(screen.queryByText("Messages updated")).toBeNull();
+      expect(
+        screen.queryByRole("complementary", { name: "Thread" }),
+      ).toBeNull();
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome === "mark failure") {
+      await act(async () => mark.reject(TypeError("network")));
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+    } else {
+      await act(async () =>
+        mark.resolve({
+          id: localRoot().id,
+          lastViewedAt: 202,
+          unreadReplies: 0,
+          unreadMentions: 0,
+          following: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(1),
+      );
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      expect(thread.queryByText("Messages updated")).toBeNull();
+      if (outcome === "success") {
+        await act(async () => history.resolve(page));
+        await thread.findByText("Messages updated");
+        expect(document.activeElement).toBe(feed);
+        expect(thread.getByText(reply.message)).toBe(row);
+        return;
+      }
+      await act(async () => history.reject(TypeError("network")));
+    }
+    expect(thread.queryByText("Messages updated")).toBeNull();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    expect(thread.getByText(reply.message)).toBe(row);
+    if (outcome === "gap") {
+      expect(pane.querySelector(".channel-refresh-info")).toBeNull();
+      expect(
+        within(feed).getByRole("button", { name: /Try again$/ }),
+      ).toBeTruthy();
+    } else {
+      expect(thread.getByRole("button", { name: "Try again" })).toBe(retry);
+      expect(document.activeElement).toBe(retry);
+      expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    }
   },
 );
