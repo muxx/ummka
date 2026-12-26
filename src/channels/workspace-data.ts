@@ -51,6 +51,12 @@ export function collectionReadFailure(error: unknown) {
     : issue;
 }
 
+export function canRetainRows(
+  status: ReturnType<typeof collectionReadFailure>,
+) {
+  return status === "unknown" || mayKeepCache(status);
+}
+
 export function workspaceFailure(
   error: unknown,
   source: "storage" | "network",

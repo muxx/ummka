@@ -414,6 +414,41 @@ test.each(["ready", "cancel", "slow"])(
   },
 );
 
+test("retry stays busy across a failed local reaction read until the server settles", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [{ post: { ...root, message: "Cached reaction" }, at: 70 }],
+    next: null,
+  });
+  let finish!: (result: "updated") => void;
+  account.refreshReceivedReactions
+    .mockRejectedValueOnce(new Error("network"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Couldn’t update the list" }),
+  );
+  const retry = screen.getByRole("button", { name: "Try again" });
+  account.readReceivedReactions.mockRejectedValueOnce(new Error("storage"));
+  fireEvent.click(retry);
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(retry);
+  expect(account.refreshReceivedReactions).toHaveBeenCalledTimes(2);
+  await act(async () => finish("updated"));
+  expect(await screen.findByText("Reactions updated")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("a slow reaction refresh shows progress above usable rows after the collection delay", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();

@@ -9,7 +9,7 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
-import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+import { useCollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
   CollectionScroll,
@@ -26,7 +26,6 @@ import {
   useAccountHourCycle,
   useAccountTimeZone,
 } from "./display-preferences.ts";
-import { ListRefresh } from "./ListLoading.tsx";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -314,9 +313,6 @@ export function PostCollectionPane({
   const canRead =
     online &&
     !["closed", "unauthorized", "session", "forbidden"].includes(state.status);
-  const progress = (
-    <ListRefresh active={state.status === "refreshing"} language={language} />
-  );
   const busy = state.status === "loading" || state.status === "refreshing";
   const manualPage = Boolean(state.manualPage && !rows.length);
   const nextFailed =
@@ -345,6 +341,16 @@ export function PostCollectionPane({
     }
     retryRows.current = null;
   }, [nextFailed, rows, state.continuation]);
+  const { progress, notice } = useCollectionReadNotice({
+    kind,
+    status: state.status,
+    hasResponse: state.value !== null,
+    online,
+    language,
+    list,
+    heading,
+    refresh,
+  });
   return (
     <aside className="post-collection-pane" aria-labelledby={headingId}>
       {kind === "pins" ? (
@@ -406,16 +412,7 @@ export function PostCollectionPane({
         }}
         keepTop={Boolean(state.newer)}
       >
-        <CollectionReadNotice
-          kind={kind}
-          status={state.status}
-          hasResponse={state.value !== null}
-          online={online}
-          language={language}
-          list={list}
-          heading={heading}
-          refresh={refresh}
-        />
+        {notice}
         <CollectionPageBoundary
           kind="all"
           direction="newer"
@@ -443,7 +440,7 @@ export function PostCollectionPane({
             {missingReturn?.id && text.removedOnReturn}
           </p>
         )}
-        {!online && state.value && state.status !== "network" && (
+        {!online && state.value && (
           <PanelState variant="stale" role="status" message={text.offline} />
         )}
         {kind === "pins" && state.status === "forbidden" && (

@@ -1,5 +1,9 @@
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
-import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
+import {
+  canRetainRows,
+  collectionReadFailure,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 type Account = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
@@ -15,12 +19,13 @@ export type ReceivedPost = Page["items"][number]["post"] & {
 type State = {
   items: ReceivedPost[];
   hasResponse: boolean;
+  revalidating: boolean;
   status:
     | "idle"
     | "loading"
     | "ready"
     | "refreshing"
-    | ReturnType<typeof workspaceFailure>;
+    | ReturnType<typeof collectionReadFailure>;
   next: Page["next"];
   edge: "idle" | "loading" | "storage";
 };
@@ -53,6 +58,7 @@ export function openReactionList(
   const initial: State = {
     items: [],
     hasResponse: false,
+    revalidating: false,
     status: "idle",
     next: null,
     edge: "idle",
@@ -88,11 +94,15 @@ export function openReactionList(
     return task;
   }
   function failed(error: unknown, source: "storage" | "network", more = false) {
-    const status = workspaceFailure(error, source);
-    if (!mayKeepCache(status)) {
+    const status =
+      source === "network" && state.items.length
+        ? collectionReadFailure(error)
+        : workspaceFailure(error, source);
+    if (!canRetainRows(status)) {
       suspend();
       publish({
         status,
+        revalidating: false,
         items: [],
         next: null,
         hasResponse: false,
@@ -197,7 +207,7 @@ export function openReactionList(
         }
       }
       received = true;
-      let status = state.status;
+      let status: State["status"] = state.status;
       if (status === "storage") status = "ready";
       else if (status === "loading" || status === "refreshing")
         status = !refreshing
@@ -237,11 +247,10 @@ export function openReactionList(
     return task.finally(() => {
       if (refreshing !== task) return;
       refreshing = undefined;
-      if (
+      const ready =
         state.hasResponse &&
-        (state.status === "loading" || state.status === "refreshing")
-      )
-        publish({ status: "ready" });
+        (state.status === "loading" || state.status === "refreshing");
+      publish({ revalidating: false, status: ready ? "ready" : state.status });
     });
   }
   async function refresh(online: boolean) {
@@ -250,6 +259,7 @@ export function openReactionList(
     stop = account.subscribeToReactionActivity(() => void rebuild());
     publish({
       status: state.hasResponse ? "refreshing" : "loading",
+      revalidating: true,
       edge: "idle",
     });
     await rebuild();

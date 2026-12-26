@@ -28,7 +28,7 @@ export type HistoryRefreshFailure = {
   retry: () => void;
 };
 
-const copy = {
+const refreshCopy = {
   en: {
     short: "Not updated",
     failed: "Messages not updated",
@@ -57,8 +57,8 @@ export function useHistoryRefreshStatus(
   language: EntryLanguage,
   visible: boolean,
 ) {
-  const text = copy[language];
-  const description = useId();
+  const text = refreshCopy[language];
+
   const previous = useRef<HistoryRefreshFailure | undefined>(undefined);
   const [updated, setUpdated] = useState<TimelineViewport>();
   useLayoutEffect(() => {
@@ -74,7 +74,41 @@ export function useHistoryRefreshStatus(
     )
       setUpdated(refreshedViewport);
   }, [failure, refreshedViewport, visible]);
-  const [fit, setFit] = useState<"full" | "compact" | "below">("full");
+  const status = useRefreshStatus(
+    failure && { ...failure, busy: !!failure.busy },
+    language,
+    visible,
+    {
+      reason: failure?.storage ? workspaceCopy[language].storage : text.reason,
+      detail: text.detail,
+    },
+    "history",
+  );
+  return failure
+    ? status
+    : {
+        ...status,
+        announcement:
+          visible && updated && updated === refreshedViewport && text.updated,
+      };
+}
+
+type RefreshAction = Omit<HistoryRefreshFailure, "busy"> & { busy: boolean };
+type RefreshCopy = { reason: string; detail: string; retryLabel?: string };
+
+export function useRefreshStatus(
+  failure: RefreshAction | undefined,
+  language: EntryLanguage,
+  visible: boolean,
+  message: RefreshCopy,
+  layout: "history" | "collection",
+) {
+  const text = { ...refreshCopy[language], ...message };
+  const description = useId();
+  const [measured, setFit] = useState<"full" | "compact" | "below">("full");
+  // Collection titles already truncate. A second row would push the list down.
+  const fit =
+    measured === "below" && layout === "collection" ? "compact" : measured;
   const indicator = useListHeaderFit<HTMLDivElement>(
     !!failure && visible,
     language,
@@ -98,10 +132,13 @@ export function useHistoryRefreshStatus(
     previousInset.current = inset;
   }, [inset, busy]);
 
-  const reason = failure?.storage
-    ? workspaceCopy[language].storage
-    : text.reason;
-
+  const reason = text.reason;
+  // The dialog has its own live heading. Closing it is not a new result.
+  const result = failure && visible ? (busy ? text.busy : reason) : undefined;
+  const [reported, setReported] = useState<string>();
+  useLayoutEffect(() => {
+    if (reported !== result) setReported(undefined);
+  }, [reported, result]);
   useLayoutEffect(() => {
     if (!failure || !visible || below) setDetails(undefined);
     if (details && below && visible && failure) {
@@ -124,12 +161,7 @@ export function useHistoryRefreshStatus(
     if (!failure || !visible) focused.current = null;
   }, [failure, visible, below, compact, details, busy]);
 
-  if (!failure)
-    return {
-      description,
-      announcement:
-        visible && updated && updated === refreshedViewport && text.updated,
-    };
+  if (!failure) return { announcement: undefined };
   function remember() {
     if (failure) focused.current = failure.viewport;
   }
@@ -141,6 +173,7 @@ export function useHistoryRefreshStatus(
       type="button"
       ref={measureOnly ? undefined : retry}
       disabled={measureOnly}
+      aria-label={busy ? undefined : text.retryLabel}
       aria-hidden={measureOnly || compact || undefined}
       className="channel-refresh-retry"
       onFocus={remember}
@@ -160,10 +193,15 @@ export function useHistoryRefreshStatus(
     </button>
   );
   return {
-    description,
-    announcement: visible && !details && (busy ? text.busy : reason),
+    announcement: !details && reported !== result && result,
     indicator: (
       <>
+        {/* Dismissing details silences the live region, but the opener still needs its reason. */}
+        {!compact && !busy && !below && (
+          <span hidden id={description}>
+            {layout === "history" ? reason : `${reason}. ${text.detail}`}
+          </span>
+        )}
         <div
           ref={indicator}
           className="channel-refresh"
@@ -183,7 +221,14 @@ export function useHistoryRefreshStatus(
             aria-disabled={busy || undefined}
             onKeyDown={(e) => guardButtonActivation(e, busy)}
             onClick={
-              busy ? undefined : (event) => setDetails(event.currentTarget)
+              busy
+                ? undefined
+                : (event) => {
+                    // WebKit can leave the prior heading focused after a pointer
+                    // click. Give the modal a return target owned by this status.
+                    event.currentTarget.focus({ preventScroll: true });
+                    setDetails(event.currentTarget);
+                  }
             }
           >
             <PaneActionIcon name="warning" />
@@ -197,9 +242,10 @@ export function useHistoryRefreshStatus(
             owner={details}
             onFocus={remember}
             language={language}
-            reason={reason}
+            text={text}
             failure={failure}
             dismiss={() => {
+              setReported(result);
               setDetails(undefined);
               (busy && !compact ? retry : opener).current?.focus({
                 preventScroll: true,
@@ -232,15 +278,15 @@ function RefreshDetails({
   owner,
   onFocus,
   language,
-  reason,
+  text,
   failure,
   dismiss,
 }: {
   owner: HTMLButtonElement;
   onFocus: () => void;
   language: EntryLanguage;
-  reason: string;
-  failure: HistoryRefreshFailure;
+  text: typeof refreshCopy.en;
+  failure: RefreshAction;
   dismiss: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -251,7 +297,6 @@ function RefreshDetails({
     dismiss();
   }
   const title = useId();
-  const text = copy[language];
   useModalDialog(dialog, retry, { preventScroll: true });
   useLayoutEffect(() => {
     if (dialog.current)
@@ -277,7 +322,7 @@ function RefreshDetails({
       <div className="modal-scroll">
         <header>
           <h2 id={title} aria-live="polite">
-            {failure.busy ? text.busy : reason}
+            {failure.busy ? text.busy : text.reason}
           </h2>
           <DialogCloseButton
             label={text.close}

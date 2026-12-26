@@ -5,13 +5,14 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import "./workspace-dom.test-utils.ts";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelListRetry } from "./ChannelListState.tsx";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   type CollectionKind,
-  CollectionReadNotice,
+  useCollectionReadNotice,
 } from "./CollectionReadNotice.tsx";
 import { CollectionScroll } from "./CollectionScroll.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
@@ -20,6 +21,7 @@ import { PaneVisible } from "./pane-visible.ts";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -28,30 +30,35 @@ function Collection({
   status,
   refresh,
   kind = "all",
+  online = true,
+  hasResponse = true,
 }: {
   kind?: CollectionKind;
+  online?: boolean;
+  hasResponse?: boolean;
   status: string;
   refresh: () => void;
 }) {
   const list = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const { progress, notice } = useCollectionReadNotice({
+    kind,
+    status,
+    hasResponse,
+    online,
+    language: "en",
+    list,
+    heading,
+    refresh,
+  });
   return (
     <>
       <header>
         <h2 ref={heading}>Saved messages</h2>
-        <ListRefresh active={status === "refreshing"} language="en" />
+        {progress}
       </header>
       <CollectionScroll pane={list} label="Messages">
-        <CollectionReadNotice
-          kind={kind}
-          status={status}
-          hasResponse
-          online
-          language="en"
-          list={list}
-          heading={heading}
-          refresh={refresh}
-        />
+        {notice}
         <button type="button" data-collection-post="saved">
           Preserved message
         </button>
@@ -61,41 +68,49 @@ function Collection({
 }
 
 test.each(["all", "pins", "mentions", "reactions"] as const)(
-  "keeps %s rows and retry focus while delaying refresh for five seconds",
+  "keeps %s rows fixed with one immediate retry and a delayed background refresh",
   (kind) => {
     vi.useFakeTimers();
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
     mockHeaderResize();
     const refresh = vi.fn();
-    const view = render(
-      <Collection kind={kind} status="network" refresh={refresh} />,
+    const panel = (status: string) => (
+      <Collection kind={kind} status={status} refresh={refresh} />
     );
+    const view = render(panel("ready"));
     const row = screen.getByRole("button", { name: "Preserved message" });
-    const retry = screen.getByRole("button", { name: /Retry update:/ });
-    retry.focus();
-    fireEvent.click(retry);
-    expect(refresh).toHaveBeenCalledOnce();
     const region = screen.getByRole("region", { name: "Messages" });
-    view.rerender(
-      <Collection kind={kind} status="refreshing" refresh={refresh} />,
-    );
-    expect(document.activeElement).toBe(region);
+    row.focus();
+    view.rerender(panel("refreshing"));
     act(() => vi.advanceTimersByTime(4_999));
     expect(screen.queryByText("Updating the list…")).toBeNull();
-    expect(screen.getByRole("button", { name: "Preserved message" })).toBe(row);
     act(() => vi.advanceTimersByTime(1));
     expect(
       screen.getByText("Updating the list…").closest("header"),
     ).toBeTruthy();
-    expect(document.activeElement).toBe(region);
-    view.rerender(<Collection kind={kind} status="ready" refresh={refresh} />);
-    expect(screen.queryByText("Updating the list…")).toBeNull();
+    view.rerender(panel("network"));
     expect(document.activeElement).toBe(row);
+    expect(region.querySelector(".panel-state")).toBeNull();
+    const retry = screen.getByRole("button", { name: /Retry update:/ });
+    expect(retry.closest("header")).toBeTruthy();
+    fireEvent.click(retry);
+    view.rerender(panel("refreshing"));
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    view.rerender(panel("ready"));
+    expect(screen.getByRole("button", { name: "Preserved message" })).toBe(row);
+    expect(document.activeElement).toBe(region);
   },
 );
 
 test.each([true, false])(
-  "restores Retry on repeat failure only if focus stayed on the list (%s)",
+  "keeps Retry on repeat failure only if focus stayed on the action (%s)",
   (stayed) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
     const panel = (status: string) => (
       <Collection status={status} refresh={vi.fn()} />
     );
@@ -108,6 +123,198 @@ test.each([true, false])(
     expect(document.activeElement).toBe(
       stayed ? screen.getByRole("button", { name: /Retry update:/ }) : row,
     );
+  },
+);
+
+test.each(["all", "pins", "mentions", "reactions"] as const)(
+  "compact %s distinguishes a connection failure from a server error",
+  (kind) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    const panel = (status: string) => (
+      <Collection kind={kind} status={status} refresh={vi.fn()} />
+    );
+    const view = render(panel("network"));
+    fireEvent.click(screen.getByRole("button", { name: "No connection" }));
+    expect(screen.getByRole("dialog", { name: "No connection" })).toBeTruthy();
+    view.rerender(panel("unknown"));
+    expect(
+      screen.getByRole("dialog", { name: "Couldn’t update the list" }),
+    ).toBeTruthy();
+  },
+);
+
+test.each(["mentions", "reactions"] as const)(
+  "a generic %s failure has the same reason in speech and details",
+  (kind) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    render(<Collection kind={kind} status="unknown" refresh={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toMatch(
+      /couldn’t update\. Showing the previous response$/,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t update the list" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Couldn’t update the list" }),
+    ).toBeTruthy();
+  },
+);
+
+test.each(["toggleAttribute", "ResizeObserver"])(
+  "compact retry opens without %s",
+  (api) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    const retry = vi.fn();
+    const original = Element.prototype.toggleAttribute;
+    if (api === "ResizeObserver") vi.stubGlobal(api, undefined);
+    else Reflect.deleteProperty(Element.prototype, api);
+    try {
+      render(<Collection kind="all" status="unknown" refresh={retry} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Couldn’t update the list" }),
+      );
+      fireEvent(window, new Event("resize"));
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(retry).toHaveBeenCalledOnce();
+    } finally {
+      Element.prototype.toggleAttribute = original;
+    }
+  },
+);
+
+test("resizing an open warning without ResizeObserver preserves the compact action", () => {
+  vi.stubGlobal("ResizeObserver", undefined);
+  const width = vi
+    .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+    .mockReturnValue(850);
+  render(<Collection status="unknown" refresh={vi.fn()} />);
+  const retry = screen.getByRole("button", { name: /Retry update:/ });
+  retry.focus();
+  width.mockReturnValue(320);
+  fireEvent(window, new Event("resize"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Couldn’t update the list" }),
+  );
+  expect(screen.queryByRole("button", { name: /Retry update:/ })).toBeNull();
+  width.mockReturnValue(850);
+  fireEvent(window, new Event("resize"));
+  expect(screen.getByRole("button", { name: /Retry update:/ })).toBe(retry);
+});
+
+test.each([true, false])(
+  "dismissing the dialog does not repeat the live result (retry %s)",
+  (retry) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    const panel = (status: string) => (
+      <Collection status={status} refresh={vi.fn()} />
+    );
+    const view = render(panel("unknown"));
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("couldn’t update");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t update the list" }),
+    );
+    if (retry) {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      view.rerender(panel("refreshing"));
+      view.rerender(panel("storage"));
+      expect(
+        screen.getByRole("dialog", {
+          name: "Couldn’t read the list on this device",
+        }),
+      ).toBeTruthy();
+    }
+    expect(status.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(status.textContent).toBe("");
+    view.rerender(panel("refreshing"));
+    view.rerender(panel("unknown"));
+    expect(status.textContent).toContain("couldn’t update");
+  },
+);
+
+test("the compact retry stays available after storage failure and closes on success", () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+  const retry = vi.fn();
+  const panel = (status: string) => (
+    <Collection kind="reactions" status={status} refresh={retry} />
+  );
+  const view = render(panel("unknown"));
+  const info = screen.getByRole("button", { name: "Couldn’t update the list" });
+  info.focus();
+  fireEvent.click(info);
+  const action = screen.getByRole("button", { name: "Try again" });
+  fireEvent.click(action);
+  view.rerender(panel("refreshing"));
+  fireEvent.click(action);
+  expect(retry).toHaveBeenCalledOnce();
+  view.rerender(panel("storage"));
+  expect(action.getAttribute("aria-disabled")).toBeNull();
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "Showing previous results.",
+  );
+  expect(
+    screen
+      .getAllByRole("status")
+      .map((el) => el.textContent)
+      .join(""),
+  ).toBe("");
+  fireEvent.click(action);
+  view.rerender(panel("refreshing"));
+  view.rerender(panel("ready"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Reactions updated").getAttribute("role")).toBe(
+    "status",
+  );
+  expect(retry).toHaveBeenCalledTimes(2);
+});
+
+test("offline and hidden panels do not offer a stale request or announce a false success", () => {
+  const panel = (visible: boolean, online: boolean, status: string) => (
+    <PaneVisible.Provider value={visible}>
+      <Collection
+        kind="mentions"
+        status={status}
+        online={online}
+        refresh={vi.fn()}
+      />
+    </PaneVisible.Provider>
+  );
+  const view = render(panel(true, true, "network"));
+  expect(view.container.querySelector("header .channel-refresh")).toBeTruthy();
+  for (const props of [
+    [false, true, "network"],
+    [true, false, "network"],
+    [true, false, "refreshing"],
+    [true, false, "ready"],
+  ] as const) {
+    view.rerender(panel(props[0], props[1], props[2]));
+    expect(view.container.querySelector(".channel-refresh")).toBeNull();
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((el) => el.textContent)
+        .join(""),
+    ).toBe("");
+  }
+});
+
+test.each(["all", "pins", "mentions", "reactions"] as const)(
+  "keeps %s first-read errors inside the list",
+  (kind) => {
+    const retry = vi.fn();
+    render(
+      <Collection
+        kind={kind}
+        status="network"
+        hasResponse={false}
+        refresh={retry}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Try again" });
+    expect(button.closest(".collection-rows")).toBeTruthy();
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledOnce();
   },
 );
 

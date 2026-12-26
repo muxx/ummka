@@ -873,10 +873,27 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       throw Error("A failed update lost the confirmed pin or reported offline");
     if (document.activeElement !== pin)
       throw Error("A failed Pins update moved focus from the remembered row");
-    click(pins.getByRole("button", { name: "Retry update: Pinned messages" }));
-    await pins.findByText("Pinned messages updated");
-    if (document.activeElement !== pin)
-      throw Error("Retry did not focus the confirmed pinned row");
+    const list = pins.getByRole("region", { name: "Side panel contents" });
+    const position = pin.getBoundingClientRect().top;
+    const direct = pins.queryByRole("button", {
+      name: "Retry update: Pinned messages",
+    });
+    if (direct) click(direct);
+    else {
+      click(pins.getByRole("button", { name: "Couldn’t update the list" }));
+      const dialog = await within(document.body).findByRole("dialog", {
+        name: "Couldn’t update the list",
+      });
+      click(within(dialog).getByRole("button", { name: "Try again" }));
+    }
+    await pins.findByText("Pinned messages updated", {}, { timeout: 10000 });
+    if (document.activeElement !== list)
+      throw Error("Retry did not restore focus to the pinned list");
+    if (
+      !pin.isConnected ||
+      Math.abs(pin.getBoundingClientRect().top - position) > 1
+    )
+      throw Error("Retry moved the confirmed pinned row");
     if (!pins.queryByText("Saved by you"))
       throw Error("Confirmed personal marker missing in pins");
     click(pin);

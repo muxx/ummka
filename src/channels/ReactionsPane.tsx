@@ -8,7 +8,7 @@ import {
 } from "react";
 import { type EntryLanguage, formatList } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
-import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+import { useCollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
   CollectionScroll,
@@ -18,7 +18,6 @@ import {
   useCollectionReading,
 } from "./CollectionScroll.tsx";
 import { collectionCopy } from "./collection-copy.ts";
-import { ListRefresh } from "./ListLoading.tsx";
 import { mentionCopy } from "./MentionsPane.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -280,9 +279,6 @@ export function ReactionsPane({
     heading,
   );
   const initial = useRef(restore);
-  const progress = (
-    <ListRefresh active={state.status === "refreshing"} language={language} />
-  );
   useCollectionReading(
     list,
     heading,
@@ -300,6 +296,18 @@ export function ReactionsPane({
       return;
     return observeCollectionEdge(list.current, edge.current, readNext);
   }, [readNext, state.next, state.status, state.edge]);
+  const { progress, notice } = useCollectionReadNotice({
+    kind: "reactions",
+    // A failed device read can still be recovered by the same server request.
+    status:
+      state.revalidating && state.items.length ? "refreshing" : state.status,
+    hasResponse: state.items.length > 0,
+    online,
+    language,
+    list,
+    heading,
+    refresh: () => void model.revalidate(online),
+  });
   return (
     <aside
       className="mentions-pane reactions-pane"
@@ -328,16 +336,7 @@ export function ReactionsPane({
         {!online && state.items.length > 0 && (
           <PanelState variant="stale" role="status" message={text.offline} />
         )}
-        <CollectionReadNotice
-          kind="reactions"
-          status={state.status}
-          hasResponse={state.items.length > 0}
-          online={online}
-          language={language}
-          list={list}
-          heading={heading}
-          refresh={() => void model.revalidate(online)}
-        />
+        {notice}
         {state.items.map((post) => {
           const at = post.receivedAt;
           const fresh = seenThrough !== null && at > seenThrough;

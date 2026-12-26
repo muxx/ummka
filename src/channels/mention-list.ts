@@ -1,6 +1,10 @@
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { collectionWindow, forgetPostChannel } from "./collection-window.ts";
-import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
+import {
+  canRetainRows,
+  collectionReadFailure,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 type Account = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
@@ -8,7 +12,7 @@ type Account = Pick<
 >;
 type Reader = Awaited<ReturnType<Account["openRecentMentions"]>>;
 type Page = Awaited<ReturnType<Reader["readPage"]>>;
-type Failure = ReturnType<typeof workspaceFailure>;
+type Failure = ReturnType<typeof collectionReadFailure>;
 
 export function openMentionList(account: Account, archivedChannels: boolean) {
   const listeners = new Set<() => void>();
@@ -59,7 +63,10 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
     const newer = direction === "newer";
     const page = first ? 0 : newer ? start - 1 : state.nextPage;
     if (closed || pending || page === null || page < 0) return;
-    const retry = state.status === "network" || state.status === "storage";
+    const retry =
+      state.status === "network" ||
+      state.status === "storage" ||
+      state.status === "unknown";
     const warmEmptyControl = Boolean(
       (warm && state.hasResponse) || state.manualPage,
     );
@@ -188,7 +195,10 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       });
     } catch (error) {
       if (signal.aborted) return;
-      const status = workspaceFailure(error, "network");
+      const status =
+        first && state.hasResponse
+          ? collectionReadFailure(error)
+          : workspaceFailure(error, "network");
       if (
         !first &&
         state.hasResponse &&
@@ -197,7 +207,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
         publish(
           newer ? { ...state, newer: status } : { ...state, edge: status },
         );
-      else if (mayKeepCache(status)) publish({ ...state, status });
+      else if (canRetainRows(status)) publish({ ...state, status });
       else {
         reader = undefined;
         filterKey = undefined;

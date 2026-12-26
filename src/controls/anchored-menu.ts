@@ -49,7 +49,8 @@ export function observeAnchoredMenu(
     const previousFocus = document.activeElement;
     const sheet = actionSheet?.();
     const anchor = sheet ? undefined : getAnchor();
-    menu.toggleAttribute("data-anchored-menu-positioned", !!anchor);
+    if (anchor) menu.setAttribute("data-anchored-menu-positioned", "");
+    else menu.removeAttribute("data-anchored-menu-positioned");
     if (sheet) {
       menu.style.removeProperty("left");
       menu.style.removeProperty("top");
@@ -107,27 +108,30 @@ export function observeAnchoredMenu(
     }
   }
   position();
-  const observer = new ResizeObserver((entries) => {
-    position();
-    if (scrollport && entries.some((entry) => entry.target === scrollport))
-      revealFocusedAction(scrollport);
-  });
-  observer.observe(menu);
-  if (background) {
-    observer.observe(background);
-    // The composer and feed can trade space without resizing their pane.
-    for (const child of background.children) observer.observe(child);
+  let observer: ResizeObserver | undefined;
+  if (typeof ResizeObserver === "function") {
+    observer = new ResizeObserver((entries) => {
+      position();
+      if (scrollport && entries.some((entry) => entry.target === scrollport))
+        revealFocusedAction(scrollport);
+    });
+    observer.observe(menu);
+    if (background) {
+      observer.observe(background);
+      // The composer and feed can trade space without resizing their pane.
+      for (const child of background.children) observer.observe(child);
+    }
+    if (scrollport) observer.observe(scrollport);
+    const anchor = getAnchor();
+    if (anchor) observer.observe(anchor.element);
   }
-  if (scrollport) observer.observe(scrollport);
-  const anchor = getAnchor();
-  if (anchor) observer.observe(anchor.element);
   window.addEventListener("resize", position);
   viewport?.addEventListener("resize", position);
   viewport?.addEventListener("scroll", position);
   return () => {
     restoreScrollbars?.();
     menu.removeAttribute("data-anchored-menu-positioned");
-    observer.disconnect();
+    observer?.disconnect();
     window.removeEventListener("resize", position);
     viewport?.removeEventListener("resize", position);
     viewport?.removeEventListener("scroll", position);

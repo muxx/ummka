@@ -24,10 +24,10 @@ export const collectionCopy = {
       `${name} couldn’t load. ${reason}.`,
     firstReadAnnouncement: (name: string, reason: string) =>
       `${name} couldn’t load${reasonSuffix(reason)}`,
+    updateFailed: "Couldn’t update the list",
+    previousResults: "Showing previous results.",
     retryUpdate: (name: string) => `Retry update: ${name}`,
     updated: (name: string) => `${name} updated`,
-    updateFailed: (reason: string) =>
-      `The list couldn’t update${reasonSuffix(reason)}. Showing the previous response.`,
     updateFailedAnnouncement: (name: string, reason: string) =>
       `${name} couldn’t update${reasonSuffix(reason)}. Showing the previous response`,
     removing: "Removing from saved…",
@@ -115,10 +115,10 @@ export const collectionCopy = {
       `${name} не загрузились. ${reason}.`,
     firstReadAnnouncement: (name: string, reason: string) =>
       `${name} не загрузились${reasonSuffix(reason)}`,
+    updateFailed: "Не удалось обновить список",
+    previousResults: "Показаны прежние данные.",
     retryUpdate: (name: string) => `Повторить обновление: ${name}`,
     updated: (name: string) => `${name} обновлены`,
-    updateFailed: (reason: string) =>
-      `Список не обновился${reasonSuffix(reason)}. Показаны прежние данные.`,
     updateFailedAnnouncement: (name: string, reason: string) =>
       `${name} не обновились${reasonSuffix(reason)}. Показан прежний ответ`,
     removing: "Убираем из сохранённых…",

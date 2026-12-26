@@ -118,7 +118,7 @@ test("reopening uses the last answer and the new query ignores a closed response
   finish(page([row("b", "late")], null));
   await abandoned;
   expect(list.getSnapshot()).toMatchObject({
-    status: "network",
+    status: "unknown",
     items: previous.items,
     nextPage: previous.nextPage,
   });
@@ -383,4 +383,30 @@ test("a confirmed channel denial removes old and late mentions from that channel
   list.setChannelDenied(privateRoom.channelId, false);
   await list.revalidate();
   expect(list.getSnapshot().items).toEqual([privateRoom, publicRoom]);
+});
+
+test("warm mentions identify only a confirmed connection failure", async () => {
+  const saved = page([row("a", "previous")], null);
+  const readPage = vi
+    .fn()
+    .mockResolvedValueOnce(saved)
+    .mockRejectedValueOnce(
+      new TypeError("Native REST request failed", { cause: "network" }),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    );
+  const list = openMentionList(
+    { openRecentMentions: async () => ({ readPage, filterKey: "mentions" }) },
+    true,
+  );
+  await list.refresh();
+  await list.revalidate();
+  expect(list.getSnapshot().status).toBe("network");
+  await list.retry();
+  expect(list.getSnapshot()).toMatchObject({
+    status: "unknown",
+    items: saved.items,
+  });
+  list.close();
 });
