@@ -1418,7 +1418,8 @@ function ThreadContent({
   // The actual reads are asynchronous and can finish in either order.
   useLayoutEffect(() => {
     let active = true;
-    if (online && mayOpen) {
+    if (!online) reader.cancelQueuedCheck();
+    else if (mayOpen) {
       if (confirmedRoot) reader.confirmRoot(confirmedRoot);
       void reader
         .open(

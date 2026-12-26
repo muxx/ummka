@@ -3387,7 +3387,7 @@ test.each([true, false])(
   },
 );
 
-test.each(["after", "during", "after local failure"])(
+test.each(["after", "during", "after local failure", "disconnect"])(
   "a failed check keeps saved replies pageable (%s)",
   async (timing) => {
     const parent = { ...root, rootId: null, messageSource: null };
@@ -3428,8 +3428,18 @@ test.each(["after", "during", "after local failure"])(
       expect(reads.mock.calls[1][0]).toEqual(reads.mock.calls[0][0]);
     }
     const paging = failed ? view.retry("down") : view.more("down");
-    const pending = timing === "during" ? view.retryRefresh() : undefined;
+    const disconnect = timing === "disconnect";
+    const pending =
+      timing === "during" || disconnect ? view.retryRefresh() : undefined;
+    if (disconnect) view.cancelQueuedCheck();
     await paging;
+    if (disconnect) {
+      await pending;
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(view.getSnapshot().refreshFailure?.busy).toBeUndefined();
+      await view.open();
+      expect(reads).toHaveBeenCalledTimes(2);
+    }
     expect(messages(view)).toEqual(["a", "b"]);
     if (!pending) {
       expect(reads).toHaveBeenCalledTimes(failed ? 2 : 1);

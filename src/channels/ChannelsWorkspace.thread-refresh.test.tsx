@@ -541,7 +541,7 @@ async function openStaleSelection(
   return screen.findByRole("complementary", { name: "Thread" });
 }
 
-test.each(["ready", "error", "closed"])(
+test.each(["ready", "error", "closed", "offline", "reconnected"])(
   "a mark retry waits for the signed page when SQLite owns the newer edge (%s)",
   async (outcome) => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
@@ -601,6 +601,10 @@ test.each(["ready", "error", "closed"])(
     expect(account.readThreadPage).not.toHaveBeenCalled();
     if (outcome === "closed")
       fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+    if (outcome === "offline" || outcome === "reconnected")
+      await act(async () => account.setOnline(false));
+    if (outcome === "reconnected")
+      await act(async () => account.setOnline(true));
     await act(async () =>
       outcome === "error"
         ? continuation.reject(Error("storage"))
@@ -610,9 +614,30 @@ test.each(["ready", "error", "closed"])(
       expect(account.readThreadPage).not.toHaveBeenCalled();
       return;
     }
+    if (outcome === "offline") {
+      await thread.findByText("Saved reply 125");
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      await act(async () => account.setOnline(true));
+    }
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(1),
     );
+    if (outcome === "offline" || outcome === "reconnected") {
+      expect(account.readThreadPage.mock.calls[0][0]).toMatchObject({
+        direction: "down",
+        cursor: { id: rows[124].id },
+      });
+      await act(async () =>
+        history.resolve({
+          ...page,
+          root: { ...root, rootId: "" },
+          replies: [rows[125]],
+        }),
+      );
+      expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      return;
+    }
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     expect(thread.queryByText("Messages updated")).toBeNull();
     if (outcome === "error") {

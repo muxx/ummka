@@ -1384,14 +1384,33 @@ export function openThreadReplyWindow(
       });
     return pending;
   }
-  async function checkRetained(direction: Direction) {
+  // A disconnect cancels only the continuation, not the SQLite page.
+  // Reconnecting before that page settles can queue a new check on it.
+  let queuedCheck: Promise<void> | undefined;
+  function cancelQueuedCheck() {
+    if (!queuedCheck) return;
+    queuedCheck = undefined;
+    opened = undefined;
+  }
+  function afterPage(
+    pending: Promise<void>,
+    check: () => Promise<void> | undefined,
+  ) {
+    const { signal } = pageReads;
+    const queued = pending.then(() => {
+      if (queuedCheck !== queued) return;
+      queuedCheck = undefined;
+      if (!signal.aborted && !lifetime.signal.aborted) return check();
+    });
+    queuedCheck = queued;
+    return queued;
+  }
+  function checkRetained(direction: Direction): Promise<void> {
     // The mark or destination may arrive while the user is paging through
     // stored replies. Recompute the signed query from the resulting cursor.
-    const { signal } = pageReads;
-    while (localEdges[direction]?.local && requests[direction]) {
-      await requests[direction];
-      if (signal.aborted || lifetime.signal.aborted) return;
-    }
+    const pending = requests[direction];
+    if (localEdges[direction]?.local && pending)
+      return afterPage(pending, () => checkRetained(direction));
     return load(direction, state[direction].status, "retained");
   }
   function retryRefresh(): Promise<void> {
@@ -1407,8 +1426,8 @@ export function openThreadReplyWindow(
       // Do not swallow a click during local paging or check a stale cursor.
       const { signal } = pageReads;
       publish({ ...state, refreshFailure: { ...failure, busy: signal } });
-      return pending.then(() => {
-        if (!signal.aborted && state.refreshFailure?.direction === direction)
+      return afterPage(pending, () => {
+        if (state.refreshFailure?.direction === direction)
           return retryRefresh();
       });
     }
@@ -1683,6 +1702,7 @@ export function openThreadReplyWindow(
     });
   }
   function cancelPages() {
+    queuedCheck = undefined;
     servedEdges.clear();
     ahead.cancel();
     pageReads.abort();
@@ -2219,6 +2239,7 @@ export function openThreadReplyWindow(
       beforePublish?: (lastId?: string) => void,
     ) => trackRead(jump(attempt, { target, beforePublish })),
     retryRefresh,
+    cancelQueuedCheck,
     verifyEnd() {
       if (
         state.refreshFailure ||
