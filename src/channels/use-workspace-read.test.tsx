@@ -708,7 +708,8 @@ test.each(["same", "other team", "new connection", "default"] as const)(
     if (change === "other team" || change === "new connection")
       expect(result.current.state.value).toBeNull();
     await waitFor(() => expect(result.current.state.status).toBe("storage"));
-    expect(result.current.state.value).toBe(
+    expect(result.current.state.value).toBeNull();
+    expect(result.current.storageFallback).toBe(
       change === "same" ? "confirmed" : null,
     );
     expect(result.current.confirmation).toBeUndefined();
@@ -736,6 +737,7 @@ test("an empty read replaces the retained directory even if the subsequent read 
   rerender(true);
   await waitFor(() => expect(result.current.state.status).toBe("storage"));
   expect(result.current.state.value).toBeNull();
+  expect(result.current.storageFallback).toBeNull();
   expect(result.current.confirmation).toBeUndefined();
   unmount();
 });
@@ -760,6 +762,7 @@ test("a denial invalidates a prior directory even after another observer restore
   act(() => result.current.access.observe(null));
   await waitFor(() => expect(result.current.state.status).toBe("storage"));
   expect(result.current.state.value).toBeNull();
+  expect(result.current.storageFallback).toBeNull();
   unmount();
 });
 
@@ -786,7 +789,8 @@ test("a replacement directory wins over an older device read", async () => {
   expect(result.current.confirmation).toBe(2);
   act(() => result.current.retry());
   await waitFor(() => expect(result.current.state.status).toBe("storage"));
-  expect(result.current.state.value).toBe("verified");
+  expect(result.current.state.value).toBeNull();
+  expect(result.current.storageFallback).toBe("verified");
   expect(result.current.confirmation).toBeUndefined();
   unmount();
 });

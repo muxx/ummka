@@ -96,6 +96,7 @@ export function useWorkspaceRead<T, Confirmation>(
     request: typeof request;
     revision: number;
     state: WorkspaceRead<T>;
+    storageFallback: T | null;
     confirmation?: Confirmation;
   } | null>(null);
   const record = useCallback(
@@ -124,12 +125,13 @@ export function useWorkspaceRead<T, Confirmation>(
       setResult((previous) => ({
         request,
         revision,
-        state:
+        state,
+        storageFallback:
           retain &&
           previous?.request.access === access &&
           previous.revision === revision
-            ? { ...state, value: previous.state.value }
-            : state,
+            ? (previous.state.value ?? previous.storageFallback)
+            : null,
         confirmation,
       }));
     },
@@ -186,6 +188,8 @@ export function useWorkspaceRead<T, Confirmation>(
         : { value: null, status: "loading" }));
   return {
     state,
+    // Display only. Never supply the fallback to mutation or permission checks.
+    storageFallback: denied ? null : (scoped?.storageFallback ?? null),
     confirmation: denied ? undefined : current?.confirmation,
     retry,
     publish,

@@ -1106,3 +1106,54 @@ test("reopening the team roster after a renewed signed grant shows the confirmed
     ),
   ).toBeTruthy();
 });
+
+test("a failed directory reread cannot supply the open guest invitation on reconnect", async () => {
+  const account = mount(true, true, {
+    leaveRule: "town-square",
+    directoryPermissions: ["invite_guest", "manage_public_channel_members"],
+    serverPolicy: {
+      status: "ready",
+      value: workspaceServerPolicy(
+        { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+        { IsLicensed: "true", GuestAccounts: "true" },
+      ),
+    },
+  });
+  const eligible = new Map([
+    [general, false],
+    [design, false],
+  ]);
+  const policies = account.readGuestInviteChannelPolicies;
+  policies.mockResolvedValue(eligible);
+  const email = "guest@example.test";
+  account.inviteTeamGuests.mockResolvedValue({
+    kind: "results",
+    results: new Map([[email, "accepted"]]),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  await picker.findByRole("button", { name: "Change" });
+  const address = picker.getByRole("searchbox", {
+    name: "Guest email address",
+  });
+  fireEvent.change(address, { target: { value: email } });
+  fireEvent.keyDown(address, { key: "Enter" });
+  const invite = picker.getByRole("button", { name: "Invite" });
+  await waitFor(() =>
+    expect(invite.getAttribute("aria-disabled")).toBe("false"),
+  );
+
+  await act(async () => account.setOnline(false));
+  const reads = policies.mock.calls.length;
+  account.readTeamSidebar.mockRejectedValueOnce(Error("storage"));
+  await act(async () => account.setOnline(true));
+  await waitFor(() =>
+    expect(policies.mock.calls.length).toBeGreaterThan(reads),
+  );
+  fireEvent.click(invite);
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+  expect(invite.getAttribute("aria-disabled")).toBe("true");
+});

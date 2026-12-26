@@ -54,6 +54,7 @@ export type DirectoryFocus = "previous" | "filter";
 export function TeamChannelDirectory({
   canBrowse,
   creation,
+  joinedFallback,
   visible = true,
   initial,
   ref,
@@ -66,6 +67,7 @@ export function TeamChannelDirectory({
     createPrivate: boolean;
     choose: (id: string) => void;
   };
+  joinedFallback?: TeamSidebar | null;
   visible?: boolean;
   initial?: DirectoryVisit;
   ref?: Ref<(focus: DirectoryFocus) => boolean>;
@@ -90,11 +92,15 @@ export function TeamChannelDirectory({
     canBrowse &&
     !["forbidden", "unauthorized", "session"].includes(props.state.status);
   const available = eligible && tab === "available";
+  const joinedState =
+    joinedFallback && !props.state.value
+      ? { ...props.state, value: joinedFallback }
+      : props.state;
   useDirectoryProgress(
     props.onProgress,
     "joined",
     visible && !available,
-    props.online && !!props.state.value && props.state.status === "refreshing",
+    props.online && !!joinedState.value && props.state.status === "refreshing",
   );
   const text = directoryCopy[props.language];
   const createText = createTeamChannelCopy[props.language];
@@ -235,7 +241,7 @@ export function TeamChannelDirectory({
   const joined = (
     <JoinedChannelDirectory
       language={props.language}
-      state={props.state}
+      state={joinedState}
       choose={props.choose}
       retry={props.refresh}
       headingVisible={!eligible}
