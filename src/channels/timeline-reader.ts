@@ -1185,7 +1185,7 @@ export function createTimelineReader(
     }
     let recoverEdge: TimelineDirection | undefined;
     let savedWasShown = false;
-    let recounted = false;
+    let checkedWindow = false;
     const revisit = {
       restrict: restrictHistory,
       canRequest: () => !leftRange("remote"),
@@ -1218,7 +1218,6 @@ export function createTimelineReader(
     };
     function reprojectVisiblePage() {
       if (!savedWasShown || !pane?.clientHeight) return false;
-      recounted = true;
       // The reader can scroll or open another row during the count request.
       // Let the ordinary committed-history observer resolve its current anchors.
       changed = true;
@@ -1492,6 +1491,7 @@ export function createTimelineReader(
           },
           retry,
         );
+        checkedWindow = true;
         if (signal.aborted || reprojectVisiblePage()) return;
         if (moved()) return deferBookmark();
         if (result.positionLost || !result.page) clearPage("positionLost");
@@ -1524,6 +1524,7 @@ export function createTimelineReader(
           revisit,
           retry,
         );
+        checkedWindow = true;
         if (signal.aborted || reprojectVisiblePage()) return;
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
@@ -1629,6 +1630,7 @@ export function createTimelineReader(
       }
     } catch (error) {
       if (signal.aborted) return;
+      checkedWindow = false;
       const failure = workspaceFailure(error, "network");
       if (failure === "network" || failure === "storage") {
         // The parallel SQLite read may have confirmed a stricter cutoff.
@@ -1669,12 +1671,17 @@ export function createTimelineReader(
       )
         await readChanges(recoverEdge);
       else if (changed) void readChanges(recoverEdge);
-      // An intermediate projection can fail and recover during a recount.
-      // Settle the header from the final local result only.
+      // Movement and recounts can both replace the original window.
+      // Settle the header from the check and the final local result.
       if (manualRetry === signal && !signal.aborted && state.page) {
         if (retryChange && state.notice === "storage")
           publish({ ...state, refreshFailure: "storage" });
-        else if (recounted && state.status === "ready" && !state.notice)
+        else if (
+          checkedWindow &&
+          state.refreshFailure &&
+          state.status === "ready" &&
+          !state.notice
+        )
           publish({ ...state, refreshFailure: undefined });
       }
       finishRetry(signal);

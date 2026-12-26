@@ -4532,3 +4532,30 @@ test("paging during a provisional retry keeps the original failed check", async 
   expect(view.result.current.retryingRefresh).toBe(false);
   expect(view.result.current.refreshFailure).toBe("network");
 });
+
+test("a successful retry follows a moved reading anchor and clears the previous failure", async () => {
+  const native = account();
+  const saved = end(root, old);
+  native.readChannelWindow.mockResolvedValue(saved);
+  native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([root.id]);
+  const local = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockReturnValueOnce(local.promise);
+  await act(async () => {
+    void view.result.current.retry();
+  });
+  expect(native.readChannelWindow.mock.lastCall?.[0]).toMatchObject({
+    kind: "around",
+    postId: root.id,
+  });
+  view.result.current.viewport.current = viewport([old.id]);
+  await act(async () => local.resolve(saved));
+  expect(native.readChannelWindow.mock.lastCall?.[0]).toMatchObject({
+    kind: "around",
+    postId: old.id,
+  });
+  expect(view.result.current.retryingRefresh).toBe(false);
+  expect(view.result.current.refreshFailure).toBeUndefined();
+});
