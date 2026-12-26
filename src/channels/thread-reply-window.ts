@@ -1784,7 +1784,15 @@ export function openThreadReplyWindow(
       publish({
         ...state,
         ...view,
-        refreshFailure: undefined,
+        // A saved permalink changes the cursor but cannot confirm the
+        // earlier check. Release the cancelled request and retry here.
+        refreshFailure:
+          !signed && state.refreshFailure
+            ? {
+                direction: empty ? "up" : "down",
+                storage: state.refreshFailure.storage,
+              }
+            : undefined,
         earlier: undefined,
         supersededEnd,
         isFollowing: observedFollowing(signed?.page.root.isFollowing, stamp),

@@ -3419,3 +3419,50 @@ test("a failed remote continuation still belongs to the gap", async () => {
   await view.retry("down");
   expect(view.getSnapshot().down.status).toBe("end");
 });
+
+test.each([false, true])(
+  "a local permalink jump keeps the failed check actionable (retry pending %s)",
+  async (inFlight) => {
+    const parent = { ...root, rootId: null, messageSource: null };
+    const target = local("o", 130);
+    const recent = local("x", 150);
+    const seed = {
+      root: parent,
+      replies: [target],
+      up: { status: "end" as const },
+      down: { status: "end" as const },
+    };
+    const request = pendingPage();
+    const reads = vi.fn().mockRejectedValueOnce(Error("network"));
+    if (inFlight) reads.mockReturnValueOnce(request.promise);
+    reads.mockResolvedValueOnce(page([target]));
+    const view = openThreadReplyWindow(
+      {
+        readThreadPage: reads,
+        readJumpWindow: async () => ({ kind: "ready", seed }),
+      },
+      scope,
+      undefined,
+      parent,
+      { ...seed, replies: [local("a", 140), recent] },
+    );
+    await view.open();
+    const old = inFlight ? view.retryRefresh() : undefined;
+    await Promise.resolve();
+    expect(await view.jumpToPost(target, new AbortController().signal)).toBe(
+      true,
+    );
+    request.resolve(page([recent]));
+    await old;
+    expect(view.getSnapshot().refreshFailure).toMatchObject({
+      direction: "down",
+    });
+    expect(view.getSnapshot().refreshFailure?.busy).toBeUndefined();
+    expect(view.hasReadPage()).toBe(false);
+    await view.retryRefresh();
+    expect(reads).toHaveBeenCalledTimes(inFlight ? 3 : 2);
+    expect(reads.mock.calls.at(-1)?.[0].cursor).toBeUndefined();
+    expect(view.getSnapshot().refreshFailure).toBeUndefined();
+    expect(messages(view)).toEqual(["o"]);
+  },
+);

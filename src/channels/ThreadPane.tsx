@@ -2669,6 +2669,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       const fragment = place.fragment;
       place = {
         ...place,
+        // The follow tolerance is for arriving replies. A status row
+        // must preserve even a small gap the reader left at the end.
+        atEnd:
+          place.atEnd &&
+          pane.scrollTop >= pane.scrollHeight - pane.clientHeight,
         top: Math.max(0, place.top + change),
         offset: (place.offset ?? 0) - change,
         fragment: fragment && {

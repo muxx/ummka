@@ -110,9 +110,15 @@ test("a late retry cannot announce success in a closed thread", async () => {
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
-test.each([1, 1.25])(
-  "a long channel name keeps the visible reply aligned through the fallback bar at zoom %s",
-  async (zoom) => {
+test.each([
+  [1, 420],
+  [1.25, 420],
+  [1, 895],
+  [1.25, 895],
+  [1.25, 900],
+])(
+  "a long channel name keeps the visible reply aligned through the fallback bar at zoom %s and scrollTop %s",
+  async (zoom, top) => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
       function (this: HTMLElement) {
@@ -128,7 +134,17 @@ test.each([1, 1.25])(
       throw Error("Missing thread or status");
     let inset = 0;
     Object.defineProperty(bar, "offsetHeight", { get: () => inset });
+    let scrollTop = 0;
     Object.defineProperties(feed, {
+      scrollTop: {
+        get: () => Math.min(scrollTop, feed.scrollHeight - feed.clientHeight),
+        set: (value: number) => {
+          scrollTop = Math.max(
+            0,
+            Math.min(value, feed.scrollHeight - feed.clientHeight),
+          );
+        },
+      },
       clientHeight: { get: () => Number.parseFloat(feed.style.height) || 300 },
       scrollHeight: { value: 1200 },
       currentCSSZoom: { value: zoom },
@@ -141,11 +157,11 @@ test.each([1, 1.25])(
     article.getBoundingClientRect = () =>
       new DOMRect(
         0,
-        (560 + inset - feed.scrollTop) * zoom,
+        (top + 140 + inset - feed.scrollTop) * zoom,
         320 * zoom,
         80 * zoom,
       );
-    feed.scrollTop = 420;
+    feed.scrollTop = top;
     fireEvent.scroll(feed);
     const request = deferred<typeof page>();
     account.readThreadPage.mockReturnValueOnce(request.promise);

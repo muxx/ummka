@@ -197,9 +197,15 @@ test.each(scrollPaths)(longThreadTitle, async (path) => {
   if (path === "scroll") feed.scrollTop = feed.scrollHeight - feed.clientHeight;
   fireEvent.scroll(feed);
   if (path === "repeat after error") {
-    await pane.findByText(/Couldn’t load later replies/);
+    const info = await pane.findByRole("button", {
+      name: "Couldn’t check for new messages",
+    });
     expect(sentAt).toHaveLength(0);
-    fireEvent.click(button);
+    fireEvent.click(info);
+    const details = await screen.findByRole("dialog", {
+      name: "Couldn’t check for new messages",
+    });
+    fireEvent.click(within(details).getByRole("button", { name: "Try again" }));
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(3),
     );
