@@ -23,7 +23,8 @@ import { FeedbackNotice } from "../controls/FeedbackNotice";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
-import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
+import { ChannelsFrame } from "./ChannelsFrame";
+import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { CodePreview, PublishedCodeReader } from "./PublishedCodeReader.tsx";
@@ -36,6 +37,7 @@ import {
   PublishedReaderWindow,
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { AvatarPresenceScope } from "./use-visible-avatar-presence.ts";
 
@@ -85,6 +87,61 @@ function frame() {
     ),
   };
 }
+
+test("list progress counts uninterrupted time in each visible pane, including its heading", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const props = frame();
+  const layout = (compact: boolean, drawerOpen = false) => (
+    <ChannelsFrame
+      {...props}
+      compact={compact}
+      drawerOpen={drawerOpen}
+      channelHeading={() => <ListRefresh active language="en" />}
+      sidePanel={
+        <aside>
+          <ListRefresh active language="en" />
+          <ListLoading message="Loading saved" />
+        </aside>
+      }
+    >
+      <ListLoading message="Loading channels" />
+    </ChannelsFrame>
+  );
+  const view = render(layout(false));
+  const main = within(screen.getByRole("main"));
+  const panel = within(screen.getByRole("complementary"));
+  const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const refresh = "Updating the list…";
+  tick(700);
+  view.rerender(layout(true));
+  tick(300);
+  expect(panel.getByText("Loading saved")).toBeTruthy();
+  tick(4000);
+  expect(panel.getByText(refresh)).toBeTruthy();
+  expect(main.queryByText("Loading channels")).toBeNull();
+  expect(main.queryByText(refresh)).toBeNull();
+  view.rerender(layout(true, true));
+  tick(5100);
+  expect(panel.queryByText("Loading saved")).toBeNull();
+  expect(panel.queryByText(refresh)).toBeNull();
+  view.rerender(layout(true));
+  tick(999);
+  expect(panel.queryByText("Loading saved")).toBeNull();
+  tick(1);
+  expect(panel.getByText("Loading saved")).toBeTruthy();
+  view.rerender(layout(false));
+  tick(3999);
+  expect(panel.queryByText(refresh)).toBeNull();
+  tick(1);
+  expect(panel.getByText(refresh)).toBeTruthy();
+  expect(main.getByText("Loading channels")).toBeTruthy();
+  expect(main.queryByText(refresh)).toBeNull();
+  tick(1000);
+  expect(main.getByText(refresh)).toBeTruthy();
+});
 
 function PresenceProbe({ label }: { label: string }) {
   const scope = useContext(AvatarPresenceScope);
@@ -845,13 +902,13 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
     const props = {
       ...frame(),
       children: (
-        <ConversationPaneVisible.Consumer>
+        <PaneVisible.Consumer>
           {(visible) => (
             <button type="button" data-visible={visible}>
               Open replies
             </button>
           )}
-        </ConversationPaneVisible.Consumer>
+        </PaneVisible.Consumer>
       ),
       inboxPlaceholder: {
         title: "Discussion",

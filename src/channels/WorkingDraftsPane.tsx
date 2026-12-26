@@ -1,6 +1,5 @@
 import {
   type RefObject,
-  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -8,7 +7,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import { ConversationPaneVisible, ThreadMark } from "./ChannelsFrame.tsx";
+import { ThreadMark } from "./ChannelsFrame.tsx";
 import {
   type CollectionReadingPlace,
   CollectionScroll,
@@ -504,7 +503,6 @@ export function WorkingDraftsPane({
     void offered.select(which).then((result) => show(result, attempt));
   }
 
-  const visible = useContext(ConversationPaneVisible);
   const status = source.state.status;
   return (
     <div className="working-drafts-viewport">
@@ -513,9 +511,7 @@ export function WorkingDraftsPane({
           className="working-drafts-list panel-column"
           data-loading={status === "loading" || undefined}
         >
-          {status === "loading" && (
-            <ListLoading active={visible} message={text.loading} />
-          )}
+          {status === "loading" && <ListLoading message={text.loading} />}
           {status === "forbidden" && (
             <PanelState variant="error" title={text.denied} role="alert" />
           )}

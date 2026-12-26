@@ -1,7 +1,8 @@
-import { type Ref, useLayoutEffect, useState } from "react";
+import { type Ref, useContext, useLayoutEffect, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelState } from "./PanelState.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { useListHeaderFit } from "./use-list-header-fit.ts";
 import "./list-loading.css";
@@ -15,7 +16,8 @@ export function ListLoading({
   active?: boolean;
   ref?: Ref<HTMLDivElement>;
 }) {
-  const visible = useDelayedVisibility(active);
+  const paneVisible = useContext(PaneVisible);
+  const visible = useDelayedVisibility(paneVisible && active);
   // Keep the focus target and live region mounted before the caption appears.
   return (
     <PanelState
@@ -60,13 +62,15 @@ function fadeProgress(node: HTMLElement, setFading: (value: boolean) => void) {
   };
 }
 
-export function ListRefresh({
-  active,
-  language,
-}: {
-  active: boolean;
-  language: EntryLanguage;
-}) {
+type RefreshProps = { active: boolean; language: EntryLanguage };
+
+export function ListRefresh(props: RefreshProps) {
+  // Leaving the pane ends its animation as well as its timer.
+  const visible = useContext(PaneVisible);
+  return visible ? <VisibleListRefresh {...props} /> : null;
+}
+
+function VisibleListRefresh({ active, language }: RefreshProps) {
   const visible = useDelayedVisibility(active, 5_000);
   const [fading, setFading] = useState(false);
   const displayed = visible || fading;

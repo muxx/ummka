@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  createContext,
   type ReactNode,
   type RefObject,
   useContext,
@@ -40,6 +39,7 @@ import {
 } from "./PaneWidthControls.tsx";
 import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
 import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
@@ -56,8 +56,6 @@ import { workspaceCopy } from "./workspace-copy.ts";
 import "./frame.css";
 import "./message-metadata-link.css";
 
-export const ConversationPaneVisible = createContext(true);
-export const SidePanelVisible = createContext(true);
 const uncoveredReadingAreas: readonly HTMLElement[] = [];
 
 type FrameLabels = {
@@ -954,64 +952,64 @@ export function ChannelsFrame({
           />
         )}
         <PublishedMentionProfiles value={conversationVisible ? mentions : null}>
-          <main
-            className="channels-conversation"
-            data-surface="message"
-            aria-labelledby={headingId}
-            onFocusCapture={(event) => {
-              if (event.currentTarget.contains(event.target))
-                lastConversationControl.current = event.target;
-            }}
-            onClickCapture={(event) => {
-              if (event.target instanceof Element) {
-                const control = event.target.closest<HTMLElement>(
-                  "button, a[href], [tabindex]",
-                );
-                // A dialog portaled from the feed bubbles here in React.
-                if (control && event.currentTarget.contains(control))
-                  lastConversationControl.current = control;
-              }
-            }}
-          >
-            <header
-              className="channels-pane-head"
-              data-directory={directoryOpen ? "" : undefined}
-              data-inbox={inboxPlaceholder ? "" : undefined}
+          <PaneVisible value={conversationVisible}>
+            <main
+              className="channels-conversation"
+              data-surface="message"
+              aria-labelledby={headingId}
+              onFocusCapture={(event) => {
+                if (event.currentTarget.contains(event.target))
+                  lastConversationControl.current = event.target;
+              }}
+              onClickCapture={(event) => {
+                if (event.target instanceof Element) {
+                  const control = event.target.closest<HTMLElement>(
+                    "button, a[href], [tabindex]",
+                  );
+                  // A dialog portaled from the feed bubbles here in React.
+                  if (control && event.currentTarget.contains(control))
+                    lastConversationControl.current = control;
+                }
+              }}
             >
-              {compact && visiblePage === "conversation" && globalBack}
-              {!(globalBack && (isMobile || conversationBack)) && (
-                <button
-                  type="button"
-                  className="channels-mobile-back channels-icon-action"
-                  aria-label={conversationBack?.label ?? labels.navigation}
-                  onClick={(event) =>
-                    conversationBack
-                      ? conversationBack.run()
-                      : onNavigation(event.currentTarget)
-                  }
-                >
-                  {conversationBack ? (
-                    <Chevron direction="back" />
-                  ) : (
-                    <ChannelListIcon />
-                  )}
-                </button>
-              )}
-              {channelHeading ? (
-                channelHeading(headingId, heading)
-              ) : (
-                <h1 id={headingId} ref={heading} tabIndex={-1}>
-                  {channel?.title ?? emptyTitle}
-                </h1>
-              )}
-              {informationButton && (
-                <div className="pane-header-actions">{informationButton}</div>
-              )}
-            </header>
-            {conversationNotice}
-            {!returnInThread && resultReturn}
-            <div className="channels-conversation-body">
-              <ConversationPaneVisible value={conversationVisible}>
+              <header
+                className="channels-pane-head"
+                data-directory={directoryOpen ? "" : undefined}
+                data-inbox={inboxPlaceholder ? "" : undefined}
+              >
+                {compact && visiblePage === "conversation" && globalBack}
+                {!(globalBack && (isMobile || conversationBack)) && (
+                  <button
+                    type="button"
+                    className="channels-mobile-back channels-icon-action"
+                    aria-label={conversationBack?.label ?? labels.navigation}
+                    onClick={(event) =>
+                      conversationBack
+                        ? conversationBack.run()
+                        : onNavigation(event.currentTarget)
+                    }
+                  >
+                    {conversationBack ? (
+                      <Chevron direction="back" />
+                    ) : (
+                      <ChannelListIcon />
+                    )}
+                  </button>
+                )}
+                {channelHeading ? (
+                  channelHeading(headingId, heading)
+                ) : (
+                  <h1 id={headingId} ref={heading} tabIndex={-1}>
+                    {channel?.title ?? emptyTitle}
+                  </h1>
+                )}
+                {informationButton && (
+                  <div className="pane-header-actions">{informationButton}</div>
+                )}
+              </header>
+              {conversationNotice}
+              {!returnInThread && resultReturn}
+              <div className="channels-conversation-body">
                 <AvatarPresenceScope
                   value={
                     presenceVisible && conversationVisible
@@ -1021,10 +1019,10 @@ export function ChannelsFrame({
                 >
                   {children}
                 </AvatarPresenceScope>
-              </ConversationPaneVisible>
-            </div>
-            {composer}
-          </main>
+              </div>
+              {composer}
+            </main>
+          </PaneVisible>
         </PublishedMentionProfiles>
         {adjustable &&
           !panes.expanded &&
@@ -1055,9 +1053,7 @@ export function ChannelsFrame({
                 presenceVisible && panelVisible ? searchCoveredAreas : false
               }
             >
-              <SidePanelVisible value={panelVisible}>
-                {sidePanel}
-              </SidePanelVisible>
+              <PaneVisible value={panelVisible}>{sidePanel}</PaneVisible>
             </AvatarPresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (

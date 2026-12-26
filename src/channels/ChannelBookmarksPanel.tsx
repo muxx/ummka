@@ -23,7 +23,6 @@ import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { FileIcon } from "./ChannelFilesPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import {
-  ChannelListRefresh,
   ChannelListRetry,
   ChannelListStatus,
   channelListAttributes,
@@ -41,6 +40,7 @@ import {
   withinPlace,
 } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
+import { ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFilePreview } from "./PublishedAttachments.tsx";
@@ -777,7 +777,7 @@ export function ChannelBookmarksPanel(props: Props) {
           revisiting && updateRetry ? (
             updateRetry
           ) : (
-            <ChannelListRefresh
+            <ListRefresh
               active={revisiting && refreshing}
               language={language}
             />

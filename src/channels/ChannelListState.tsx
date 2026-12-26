@@ -1,8 +1,7 @@
-import { type RefObject, useContext, useId } from "react";
+import { type RefObject, useId } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
-import { SidePanelVisible } from "./ChannelsFrame.tsx";
-import { ListLoading, ListRefresh } from "./ListLoading.tsx";
+import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { useListHeaderFit } from "./use-list-header-fit.ts";
 import "./channel-list-state.css";
@@ -50,18 +49,6 @@ export function channelListAttributes(notice: Notice | null, loading: boolean) {
   return notice?.variant === "loading"
     ? { "data-list-loading": true }
     : { "aria-busy": loading || undefined };
-}
-
-export function ChannelListRefresh({
-  active,
-  language,
-}: {
-  active: boolean;
-  language: EntryLanguage;
-}) {
-  const visible = useContext(SidePanelVisible);
-  // Leaving the pane ends its animation as well as its timer.
-  return visible ? <ListRefresh active={active} language={language} /> : null;
 }
 
 export function ChannelListRetry({
@@ -141,7 +128,6 @@ export function ChannelListStatus({
   };
 }) {
   const t = channelListCopy[language];
-  const visible = useContext(SidePanelVisible);
   return (
     <>
       <span className="channel-list-announcement" role="status">
@@ -160,7 +146,7 @@ export function ChannelListStatus({
           id={stateId}
         >
           {notice.variant === "loading" ? (
-            <ListLoading active={visible} message={notice.message} />
+            <ListLoading message={notice.message} />
           ) : (
             <PanelState
               {...notice}
