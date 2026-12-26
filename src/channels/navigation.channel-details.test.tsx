@@ -1521,6 +1521,14 @@ test.each([
         .getAllByRole("status")
         .find((node) => node.closest(".list-loading"));
       expect(status?.textContent).toBe("");
+      if (section === "Members") {
+        const input = pane.getByRole("searchbox", { description: caption });
+        const description = document.getElementById(
+          input.getAttribute("aria-describedby") ?? "",
+        );
+        expect(description?.hidden).toBe(true);
+        expect(description?.closest('[role="status"]')).toBeNull();
+      }
       expect(status?.closest('[aria-busy="true"]')).toBeNull();
       if (isAndroid) {
         act(() => vi.advanceTimersByTime(600));
@@ -1531,9 +1539,13 @@ test.each([
       }
       const focus = document.activeElement;
       act(() => vi.advanceTimersByTime(999));
-      expect(pane.queryByText(caption)).toBeNull();
+      expect(status?.textContent).toBe("");
       act(() => vi.advanceTimersByTime(1));
-      expect(pane.getByText(caption)).toBe(status);
+      expect(status?.textContent).toBe(caption);
+      if (section === "Members")
+        expect(
+          pane.getByRole("searchbox", { description: caption }),
+        ).toBeTruthy();
       expect(document.activeElement).toBe(focus);
       expect(read).toHaveBeenCalledOnce();
     } finally {
@@ -1573,7 +1585,9 @@ test("forgets the opened section when the same channel ID is present in a differ
   account.readChannelMemberDirectory.mockReturnValueOnce(new Promise(() => {}));
   const another = await open();
   expect(another.queryByText("@ada")).toBeNull();
-  expect(another.queryByText("Loading members…")).toBeNull();
+  expect(
+    another.getByRole("searchbox", { description: "Loading members…" }),
+  ).toBeTruthy();
   expect(another.getByRole("searchbox").getAttribute("aria-disabled")).toBe(
     "true",
   );
