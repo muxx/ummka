@@ -2348,6 +2348,13 @@ function ThreadEdge({
   useEffect(() => {
     if (canPageRemote && pendingTail !== undefined) void reader.more("down");
   }, [canPageRemote, pendingTail, reader]);
+  // The initial intersection may have joined the opening check. Observe
+  // again when it fails, so a still-visible local page can resume.
+  const { refreshFailure } = reader.getSnapshot();
+  const localFailure =
+    local && refreshFailure?.direction === direction
+      ? refreshFailure
+      : undefined;
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
@@ -2358,6 +2365,7 @@ function ThreadEdge({
     const target = marker.current;
     if (
       hold ||
+      localFailure?.busy ||
       pendingTail !== undefined ||
       (!canPageRemote && !local) ||
       edge.status !== "ready" ||
@@ -2401,6 +2409,7 @@ function ThreadEdge({
     pendingTail,
     hold,
     warm,
+    localFailure,
   ]);
   if (
     edge.status === "end" ||

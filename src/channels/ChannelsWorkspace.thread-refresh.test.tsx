@@ -6,7 +6,13 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { localRoot, page, reply } from "./workspace-thread.test-utils.ts";
+import { observePageMarkers } from "./workspace-dom.test-utils.ts";
+import {
+  inboxItem,
+  localRoot,
+  page,
+  reply,
+} from "./workspace-thread.test-utils.ts";
 import {
   deferred,
   inboxRow,
@@ -188,4 +194,64 @@ test("an unknown subscription from the same check only shows its own error after
   await thread.findByText("The subscription status is unknown.");
   expect(account.readThreadPage.mock.calls[1][0].purpose).toBe("subscription");
   expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
+});
+
+test("Threads resumes a visible local page when the opening check fails", async () => {
+  const markers = observePageMarkers();
+  const account = mount(true, true, { writable: true });
+  const root = inboxRow(account);
+  const rows = Array.from({ length: 126 }, (_, i) => ({
+    ...reply,
+    id: String(i + 1).padStart(26, "r"),
+    rootId: root.id,
+    channelId: root.channelId,
+    createAt: 201 + i,
+    updateAt: 201 + i,
+    messageSource: null,
+    message: `Saved reply ${i + 1}`,
+  }));
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      {
+        ...inboxItem(root),
+        replyCount: rows.length,
+        lastReplyAt: rows[125].createAt,
+        lastViewedAt: rows[125].createAt,
+        unreadReplies: 0,
+      },
+    ],
+    nextBefore: null,
+  });
+  account.readThreadWindow.mockImplementation(async ({ position }) => {
+    const after = position.kind === "after";
+    return {
+      kind: "ready",
+      root,
+      replies: after ? rows.slice(120) : rows.slice(0, 120),
+      up: { kind: "end" },
+      down: after ? { kind: "end" } : { kind: "local", cursor: rows[119] },
+    };
+  });
+  const check = deferred<typeof page>();
+  account.readThreadPage.mockReturnValueOnce(check.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await within(pane).findByText(rows[119].message);
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(1));
+  const edge = pane.querySelector('[data-thread-edge="down"]');
+  const enter = edge && markers.get(edge);
+  if (!edge || !enter) throw Error("Missing local edge");
+  await act(async () => enter());
+  expect(within(pane).queryByText(rows[125].message)).toBeNull();
+  await act(async () => check.reject(Error("network")));
+  // A stationary edge only gets another initial report from a new observer.
+  const resume = markers.get(edge);
+  if (resume && resume !== enter) await act(async () => resume());
+  expect(await within(pane).findByText(rows[125].message)).toBeTruthy();
+  expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
+  expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
