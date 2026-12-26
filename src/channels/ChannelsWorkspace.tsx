@@ -900,6 +900,7 @@ export function ChannelsWorkspace({
     online,
     read,
     refresh,
+    { retainOnStorageFailure: true },
   );
   const roles = useTeamRoles(
     connection,

@@ -395,3 +395,31 @@ test.each(["channel", "thread"])(
     expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   },
 );
+
+test("the joined directory keeps a focused filter and matches through a failed device reread", async () => {
+  const account = mount(true);
+  await screen.findByRole("textbox", { name: "Message #General…" });
+  fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+  const field = await screen.findByRole<HTMLInputElement>("searchbox", {
+    name: "Find a channel",
+  });
+  fireEvent.change(field, { target: { value: "Des" } });
+  field.focus();
+  const pane = within(screen.getByRole("region", { name: "My channels" }));
+  const row = pane.getByRole("button", { name: /Design/ });
+  const requests = account.refreshTeamSidebar.mock.calls.length;
+  account.readTeamSidebar.mockRejectedValueOnce(Error("storage"));
+  await act(async () => account.setOnline(false));
+  await pane.findByText("Couldn’t read or save the data on this device.");
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Des");
+  expect(pane.getByRole("button", { name: /Design/ })).toBe(row);
+  const reads = account.readTeamSidebar.mock.calls.length;
+  fireEvent.click(pane.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(pane.queryByRole("alert")).toBeNull());
+  expect(account.readTeamSidebar).toHaveBeenCalledTimes(reads + 1);
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(requests);
+  expect(field.value).toBe("Des");
+  expect(row.isConnected).toBe(true);
+});
