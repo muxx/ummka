@@ -1693,7 +1693,17 @@ export function createTimelineReader(
       // Movement and recounts can both replace the original window.
       // Settle the header from the check and the final local result.
       if (manualRetry === signal && !signal.aborted && state.page) {
-        if (retryChange && state.notice === "storage")
+        // The channel may have become covered during reconciliation itself.
+        if (
+          changed &&
+          !pane?.clientHeight &&
+          (checkedWindow ||
+            (state.status === "ready" &&
+              !state.notice &&
+              !state.refreshFailure))
+        )
+          deferredBookmark = signal;
+        else if (retryChange && state.notice === "storage")
           publish({ ...state, refreshFailure: "storage" });
         else if (
           checkedWindow &&

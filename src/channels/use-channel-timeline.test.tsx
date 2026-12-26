@@ -4339,7 +4339,7 @@ test("recovery protects visible rows and the requested newer extent in a full ch
   expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
 });
 
-test.each(["success", "storage"])(
+test.each(["success", "storage", "covered"])(
   "one manual retry repairs storage, checks the server and finishes pending live reads (%s)",
   async (outcome) => {
     const native = account();
@@ -4377,6 +4377,30 @@ test.each(["success", "storage"])(
     await act(async () => server.resolve({ kind: "applied" }));
     expect(native.readChannelWindow).toHaveBeenCalledTimes(3);
     expect(view.result.current.retryingRefresh).toBe(true);
+    if (outcome === "covered") {
+      const resize = trackResize();
+      try {
+        let height = 0;
+        Object.defineProperty(
+          view.result.current.viewport.current,
+          "clientHeight",
+          { get: () => height },
+        );
+        await act(async () => replacement.resolve(end(root)));
+        const final = deferred<LocalChannelWindow>();
+        native.readChannelWindow.mockReturnValueOnce(final.promise);
+        height = 100;
+        await act(async () => resize());
+        expect(view.result.current.retryingRefresh).toBe(true);
+        await act(async () => final.reject("history_storage_unavailable"));
+        expect(view.result.current.retryingRefresh).toBe(false);
+        expect(view.result.current.refreshFailure).toBe("storage");
+        expect(view.result.current.page?.posts).toEqual([root]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      return;
+    }
     if (outcome === "storage") {
       await act(async () => replacement.reject("history_storage_unavailable"));
       expect(view.result.current.retryingRefresh).toBe(false);
