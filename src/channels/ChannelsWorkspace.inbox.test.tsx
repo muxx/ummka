@@ -1528,6 +1528,7 @@ test("one inbox controller serves repeated entry and revisits to both ready tabs
 test.each([0, 1])(
   "keeps confirmed mention counts across a failed refresh (urgent %i)",
   async (urgent) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
     const { account, teamRead } = liveWorkspace();
     const counts = {
       total: 4,
@@ -1558,9 +1559,10 @@ test.each([0, 1])(
       name: "Retry loading counts",
     });
     expect(
-      screen.getByText(
-        "Counts could not be updated. The server rejected the request.",
-      ),
+      screen.getByRole("button", {
+        name: "Not updated",
+        description: /The server rejected the request/,
+      }),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name })).toBe(trigger);
     button.focus();
@@ -1569,7 +1571,7 @@ test.each([0, 1])(
     await waitFor(() =>
       expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(3),
     );
-    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(trigger.contains(badge)).toBe(true);
     await act(async () =>
       retry.resolve({
@@ -1579,9 +1581,7 @@ test.each([0, 1])(
       }),
     );
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("tab", { name: "Followed threads" }),
-      ),
+      expect(document.activeElement).toBe(screen.getByRole("tabpanel")),
     );
     expect(trigger.querySelector(".workspace-count")).toBeNull();
     expect(trigger.querySelector(".workspace-unread")).toBeTruthy();

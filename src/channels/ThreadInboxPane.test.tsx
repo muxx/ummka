@@ -1,3 +1,4 @@
+import "./workspace-dom.test-utils.ts";
 import {
   act,
   cleanup,
@@ -7,8 +8,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   type FollowedPageRead,
   publishFollowedThreads,
@@ -64,16 +66,24 @@ function Harness({
   place?: ThreadInboxPlace;
 }) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  const scroller = useRef<HTMLDivElement>(null);
   const [applied, didRestoreViewport] = useState<ThreadInboxPlace>();
   return (
     <>
       <header>
         <h1>Threads</h1>
         {visible !== false && (
-          <ThreadInboxRefresh state={state} language="en" />
+          <ThreadInboxRefresh
+            model={model}
+            scroller={scroller}
+            online
+            state={state}
+            language="en"
+          />
         )}
       </header>
       <ThreadInboxPane
+        scroller={scroller}
         model={model}
         visible={visible}
         selected={place?.id}
@@ -116,17 +126,18 @@ afterEach(() => {
 });
 function setup(place?: ThreadInboxPlace, restoring = false, timeZone?: string) {
   const read = vi.fn<FollowedPageRead>();
+  const totals = vi.fn(async () => ({
+    total: 11,
+    totalUnreadThreads: 2,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  }));
   const model = openThreadInbox(
     {
       publishFollowedThreads: publishFollowedThreads.bind({
         readFollowedThreads: read,
       }),
-      readFollowedThreadTotals: async () => ({
-        total: 11,
-        totalUnreadThreads: 2,
-        totalUnreadMentions: 0,
-        totalUnreadUrgentMentions: 0,
-      }),
+      readFollowedThreadTotals: totals,
     },
     team,
   );
@@ -151,6 +162,7 @@ function setup(place?: ThreadInboxPlace, restoring = false, timeZone?: string) {
   return {
     model,
     read,
+    totals,
     setVisible: (visible: boolean) =>
       view.rerender(<Harness model={model} visible={visible} />),
     finishedReturn: () =>
@@ -292,11 +304,14 @@ test("a confirmed empty list stays visible while refreshing and reports failures
     fail(Error("network"));
     await refresh;
   });
-  expect(status.textContent).toBe("");
-  expect(screen.getByRole("alert").textContent).toContain(
-    "Couldn’t update discussions.",
-  );
-  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(status.isConnected).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    within(screen.getByRole("banner")).getByRole("button", {
+      name: "Couldn’t update discussions",
+    }),
+  ).toBeTruthy();
+  expect(empty.isConnected).toBe(true);
   act(() => model.close());
 });
 
@@ -1077,5 +1092,139 @@ test("return navigation applies the saved position after fetching its anchor pag
   );
   finishedReturn();
   expect(top).toBe(90);
+  act(() => model.close());
+});
+
+test.each(["list", "count"] as const)(
+  "a shared retry waits for both reads and retries only the remaining %s failure",
+  async (remaining) => {
+    const { model, read, totals } = setup();
+    const page = { items: [item("a", "Retained row")], nextBefore: null };
+    read.mockResolvedValue(page);
+    await act(() => model.show("followed"));
+    const list = screen.getByRole("tabpanel");
+    list.scrollTop = 129;
+    const row = screen.getByRole("button", { name: /Retained row/ });
+    row.focus();
+    read.mockRejectedValueOnce(Error("offline"));
+    totals.mockRejectedValueOnce(Error("offline"));
+    await act(() => model.refreshReadState());
+    expect(document.activeElement).toBe(row);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Retry loading counts" }),
+    ).toBeNull();
+    const trigger = screen.getByRole("button", {
+      name: "Couldn’t update threads",
+    });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    let fail!: (e: Error) => void;
+    const held = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    if (remaining === "list") read.mockReturnValueOnce(held);
+    else totals.mockReturnValueOnce(held);
+    await act(async () => {
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+    });
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(totals).toHaveBeenCalledTimes(3);
+    await act(async () => fail(Error("offline")));
+    expect(
+      screen.getByRole("dialog", {
+        name:
+          remaining === "list"
+            ? "Couldn’t update discussions"
+            : "Couldn’t update the unread count",
+      }),
+    ).toBe(dialog);
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(list);
+    expect(read).toHaveBeenCalledTimes(remaining === "list" ? 4 : 3);
+    expect(totals).toHaveBeenCalledTimes(remaining === "count" ? 4 : 3);
+    expect(list.scrollTop).toBe(129);
+    act(() => model.close());
+  },
+);
+
+test("an automatic retry keeps open details and leaves another tab free of the list failure", async () => {
+  const { model, read, totals } = setup();
+  const page = { items: [item("a", "Retained row")], nextBefore: null };
+  read.mockResolvedValue(page);
+  await act(() => model.show("followed"));
+  read.mockRejectedValueOnce(Error("offline"));
+  await act(() => model.refreshReadState());
+  const trigger = screen.getByRole("button", {
+    name: "Couldn’t update discussions",
+  });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog");
+  let fail!: (error: string) => void;
+  read.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  let request!: Promise<void>;
+  await act(async () => {
+    request = model.refreshReadState();
+  });
+  expect(screen.getByRole("dialog", { name: "Checking…" })).toBe(dialog);
+  await act(async () => {
+    fail("history_storage_unavailable");
+    await request;
+  });
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(dialog.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(trigger);
+  await act(() => model.show("unread"));
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update discussions" }),
+  ).toBeNull();
+  expect(totals).toHaveBeenCalledTimes(3);
+  act(() => model.close());
+});
+
+test("access loss while retrying dismisses details and removes retained rows", async () => {
+  const { model, read } = setup();
+  read
+    .mockResolvedValueOnce({
+      items: [item("a", "Private discussion")],
+      nextBefore: null,
+    })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  await act(() => model.show("followed"));
+  await act(() => model.refreshReadState());
+  fireEvent.click(
+    screen.getByRole("button", { name: "Couldn’t update discussions" }),
+  );
+  expect(
+    screen.getByRole("button", { name: /Private discussion/ }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Try again",
+    }),
+  );
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Private discussion/ }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update discussions" }),
+  ).toBeNull();
   act(() => model.close());
 });
