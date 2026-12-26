@@ -17,14 +17,14 @@ type State = {
   status:
     | "idle"
     | "loading"
-    | "refreshing"
     | "ready"
     | "closed"
     | ReturnType<typeof workspaceFailure>;
   items: readonly Row[];
   hasResponse: boolean;
   hasMore: boolean;
-  failed?: Operation;
+  refreshing?: true;
+  refreshFailure?: "storage" | "network";
 };
 
 export function availableDirectoryChannels(
@@ -50,7 +50,7 @@ export function openChannelDirectoryList(
   };
   let pages = 0;
   let pending:
-    | { controller: AbortController; result: Promise<void> }
+    | { controller: AbortController; result: Promise<void>; previous: State }
     | undefined;
 
   function publish(next: State) {
@@ -83,7 +83,14 @@ export function openChannelDirectoryList(
       }
       pages = page;
       next = {
-        status: "ready",
+        // A shorter confirmed range can retire a failed continuation.
+        status:
+          refresh &&
+          hasMore &&
+          (state.status === "network" || state.status === "storage")
+            ? state.status
+            : "ready",
+        refreshFailure: refresh ? undefined : state.refreshFailure,
         items: [...items.values()],
         hasResponse: true,
         hasMore,
@@ -91,7 +98,10 @@ export function openChannelDirectoryList(
     } catch (error) {
       if (signal.aborted) return;
       const status = workspaceFailure(error, "network");
-      if (mayKeepCache(status)) next = { ...state, status, failed: operation };
+      if (mayKeepCache(status))
+        next = refresh
+          ? { ...state, refreshing: undefined, refreshFailure: status }
+          : { ...state, status };
       else {
         pages = 0;
         next = { status, items: [], hasResponse: false, hasMore: false };
@@ -107,12 +117,12 @@ export function openChannelDirectoryList(
     const result = Promise.resolve().then(() =>
       read(operation, controller.signal),
     );
-    pending = { controller, result };
-    publish({
-      ...state,
-      status: operation === "refresh" ? "refreshing" : "loading",
-      failed: undefined,
-    });
+    pending = { controller, result, previous: state };
+    publish(
+      operation === "refresh"
+        ? { ...state, refreshing: true }
+        : { ...state, status: "loading" },
+    );
     return result;
   }
 
@@ -138,12 +148,15 @@ export function openChannelDirectoryList(
       if (state.hasResponse) return start("refresh");
     },
     retry() {
-      return state.failed ? start(state.failed) : pending?.result;
+      return state.status === "network" || state.status === "storage"
+        ? start("page")
+        : pending?.result;
     },
     pause() {
       if (!pending) return;
+      const { previous } = pending;
       cancel();
-      publish({ ...state, status: state.hasResponse ? "ready" : "idle" });
+      publish(previous);
     },
     close() {
       if (state.status === "closed") return;

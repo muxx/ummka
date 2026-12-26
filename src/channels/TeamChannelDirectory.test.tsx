@@ -772,3 +772,94 @@ test.each(["page", "search"])(
     expect(screen.getByText("Release notes")).toBeTruthy();
   },
 );
+
+test.each(["page", "refresh"])(
+  "separate retries survive reentry and recover the %s first",
+  async (first) => {
+    const { account, update } = setup();
+    const next = room("d", "Design");
+    const read = account.readChannelDirectoryPage;
+    read
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockRejectedValueOnce(Error("offline"))
+      .mockImplementation(async ({ page }) => ({
+        items: page ? [next] : [available],
+        hasMore: !page,
+      }));
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    await act(async () => atEdge());
+    update({ visible: false });
+    update({});
+    const lower = await screen.findByRole("button", {
+      name: "Retry loading more channels",
+    });
+    const upper = screen.getByRole("button", {
+      name: "Retry updating channels",
+    });
+    await act(async () => atEdge());
+    expect(read).toHaveBeenCalledTimes(3);
+    const retry = first === "page" ? lower : upper;
+    retry.focus();
+    await act(async () => {
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+    if (first === "page") {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Design" }),
+      );
+      fireEvent.click(upper);
+    } else {
+      expect(lower.isConnected).toBe(true);
+      fireEvent.click(lower);
+    }
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText("Design")).toBeTruthy();
+    expect(read.mock.calls.map(([q]) => q.page)).toEqual(
+      first === "page" ? [0, 1, 0, 1, 0, 1] : [0, 1, 0, 0, 1],
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
+test("a failed refresh leaves an explicit continuation without resuming the observer", async () => {
+  const { account, update } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockResolvedValueOnce({ items: [available], hasMore: true })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ items: [room("d", "Design")], hasMore: false });
+  browse();
+  await screen.findByRole("button", { name: "Load more channels" });
+  update({ visible: false });
+  update({});
+  const top = await screen.findByRole("button", { name: "Try again" });
+  await act(async () => atEdge());
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Load more channels" }));
+  await screen.findByRole("button", { name: "Design" });
+  expect(read.mock.calls.map(([q]) => q.page)).toEqual([0, 0, 1]);
+  expect(top.isConnected).toBe(true);
+});
+
+test("a page retry respects a later move to the filter", async () => {
+  const { account } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockResolvedValueOnce({ items: [available], hasMore: true })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ items: [room("d", "Design")], hasMore: false });
+  browse();
+  await screen.findByRole("button", { name: "Load more channels" });
+  await act(async () => atEdge());
+  const retry = screen.getByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  const filter = screen.getByRole("searchbox");
+  filter.focus();
+  await screen.findByRole("button", { name: "Design" });
+  expect(document.activeElement).toBe(filter);
+});

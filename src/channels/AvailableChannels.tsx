@@ -144,14 +144,15 @@ export function AvailableChannels({
     if (!model) return;
     if (!visible) refreshOnReturn.current = "visit";
     if (!active || !online || !membershipKnown || denied) {
-      // pause() keeps the confirmed rows and resets the status to ready.
+      // pause() keeps the confirmed rows and restores prior failures.
       // Remember only the interrupted refresh, never a continuation or join.
-      const reading = query ? model.search : model.list;
       if (
         active &&
         !denied &&
         !retryReason &&
-        reading.getSnapshot().status === "refreshing"
+        (query
+          ? model.search.getSnapshot().status === "refreshing"
+          : model.list.getSnapshot().refreshing)
       )
         refreshOnReturn.current = { query };
       model.list.pause();
@@ -178,7 +179,7 @@ export function AvailableChannels({
       const page = model.list.getSnapshot();
       if (reenter && page.hasResponse) void model.list.refresh();
       else if (page.status === "idle") void model.list.more();
-      else if (reenter && page.failed) void model.list.retry();
+      else if (reenter) void model.list.retry();
     }
   }, [
     active,
@@ -200,6 +201,8 @@ export function AvailableChannels({
       !button ||
       !model ||
       page?.status !== "ready" ||
+      page.refreshing ||
+      page.refreshFailure ||
       !page.hasMore
     )
       return;
@@ -220,6 +223,11 @@ export function AvailableChannels({
     const before = retryRows.current;
     if (!before || !active || status === "loading" || denied) return;
     retryRows.current = null;
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement !== region.current
+    )
+      return;
     const first = rows.find((row) => !before.has(row.id));
     const target =
       first &&
@@ -246,7 +254,7 @@ export function AvailableChannels({
     searching ? search?.hasResponse : page?.hasResponse,
   );
   const failed = status === "network" || status === "storage";
-  const refreshing = status === "refreshing";
+  const refreshing = searching ? status === "refreshing" : !!page?.refreshing;
   useDirectoryProgress(
     onProgress,
     "available",
@@ -259,22 +267,29 @@ export function AvailableChannels({
       !hasResponse &&
       (status === "loading" || status === "idle")
     : !["offline", "network", "storage"].includes(state.status);
-  const refreshFailed =
-    hasResponse && failed && (searching || page?.failed === "refresh");
+  const refreshFailure = searching
+    ? hasResponse && failed
+      ? status
+      : null
+    : page?.refreshFailure;
+  const refreshDisabled = refreshing || status === "loading";
   useLayoutEffect(() => {
     if (!active || !refreshing) setRetryReason(null);
   }, [active, refreshing]);
-  const refreshIssue = refreshFailed ? status : refreshing ? retryReason : null;
+  const refreshIssue = refreshing ? retryReason : refreshFailure;
   const tail = !!page?.hasMore && !searching;
   function retryDirectory() {
-    if (!hasResponse || (!refreshFailed && !searching))
-      retryRows.current = new Set(rows.map((r) => r.id));
-    if (refreshFailed) setRetryReason(status);
+    // Park focus while the retry button is replaced. Otherwise DirectoryPosition
+    // restores it to the first visible row before the new rows arrive.
+    if (document.activeElement === edge.current)
+      region.current?.focus({ preventScroll: true });
+    retryRows.current = new Set(rows.map((r) => r.id));
     void (searching ? model?.search.retry() : model?.list.retry());
   }
   const content = active && (
     <section
       ref={region}
+      tabIndex={-1}
       className="channel-directory panel-column"
       data-loading={firstRead || undefined}
       aria-label={text.available}
@@ -336,7 +351,7 @@ export function AvailableChannels({
           {hasResponse && (!online || refreshIssue) && (
             <PanelState
               variant="stale"
-              role={online && refreshFailed ? "alert" : "status"}
+              role={online && !refreshing ? "alert" : "status"}
               message={
                 !online
                   ? text.offlineResponse
@@ -350,13 +365,20 @@ export function AvailableChannels({
                 online &&
                 refreshIssue && (
                   <PanelRetry
-                    aria-disabled={refreshing || undefined}
+                    aria-label={
+                      failed && !searching ? text.retryRefresh : undefined
+                    }
+                    aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
-                      guardButtonActivation(event, refreshing)
+                      guardButtonActivation(event, refreshDisabled)
                     }
                     onClick={() => {
-                      if (!refreshing) retryDirectory();
+                      if (refreshDisabled) return;
+                      setRetryReason(refreshIssue);
+                      void (searching
+                        ? model?.search.retry()
+                        : model?.list.refresh());
                     }}
                   >
                     {common.retry}
@@ -416,39 +438,42 @@ export function AvailableChannels({
           {rows.length > 0 && !tail && !searching && (
             <p role="status">{text.end}</p>
           )}
-          {((tail && (status === "ready" || refreshing)) ||
-            (online &&
-              hasResponse &&
-              (status === "loading" || (failed && !refreshFailed)))) && (
-            <PageEdge
-              surface="list"
-              loading={status === "loading"}
-              failed={failed}
-              description={
-                failed
-                  ? status === "storage"
-                    ? common.storage
-                    : common.network
-                  : status === "loading"
-                    ? text.loading
-                    : undefined
-              }
-            >
-              {status !== "loading" && (
-                <button
-                  className="page-edge__action text-action"
-                  type="button"
-                  ref={edge}
-                  disabled={!online || refreshing}
-                  onClick={
-                    failed ? retryDirectory : () => void model?.list.more()
-                  }
-                >
-                  {failed ? common.retry : text.more}
-                </button>
-              )}
-            </PageEdge>
-          )}
+          {tail &&
+            hasResponse &&
+            (status === "ready" ||
+              (online && (status === "loading" || failed))) && (
+              <PageEdge
+                surface="list"
+                loading={status === "loading"}
+                failed={failed}
+                description={
+                  failed
+                    ? status === "storage"
+                      ? common.storage
+                      : text.moreError
+                    : status === "loading"
+                      ? text.loading
+                      : undefined
+                }
+              >
+                {status !== "loading" && (
+                  <button
+                    className="page-edge__action text-action"
+                    type="button"
+                    ref={edge}
+                    aria-label={
+                      failed && refreshFailure ? text.retryPage : undefined
+                    }
+                    disabled={!online || refreshing}
+                    onClick={
+                      failed ? retryDirectory : () => void model?.list.more()
+                    }
+                  >
+                    {failed ? common.retry : text.more}
+                  </button>
+                )}
+              </PageEdge>
+            )}
           {active && selected && (
             <DirectoryJoinDialog
               key={`${teamId}:${selected.id}`}
@@ -485,7 +510,7 @@ export function AvailableChannels({
         online,
         status,
         hasResponse,
-        refreshFailed,
+        refreshIssue,
         tail,
       ]}
     >
