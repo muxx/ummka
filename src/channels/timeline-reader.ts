@@ -1346,8 +1346,11 @@ export function createTimelineReader(
           | Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>
           | undefined;
         if (online) {
+          // On reconnect the saved window is already visible. Keep its rows
+          // while reporting the signed check, without repeating the preview.
+          if (state.page && state.status === "offline")
+            publish({ ...state, status: "refreshing" });
           const previewCutoff = confirmedCutoff;
-          // An offline return already projected SQLite before reconnecting.
           const preview =
             returnPlace?.atBottom &&
             state.latest &&

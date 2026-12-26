@@ -540,45 +540,55 @@ test("a lost reply reaction keeps its original thread and retries only the read"
   expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
-test("returning to a retained channel reports a slow latest check above its saved row", async ({
-  onTestFinished,
-}) => {
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
-  const account = mount(true);
-  await screen.findByText(root.message);
-  fireEvent.click(screen.getByRole("button", { name: "Design" }));
-  await screen.findByRole("heading", { name: "Design" });
-  const generalButton = screen.getByRole("button", { name: "General" });
-  const signed = deferred<{ kind: "applied" }>();
-  const local = deferred<void>();
-  const read = account.readChannelWindow.getMockImplementation();
-  if (!read) throw Error("Missing local reader");
-  account.readChannelWindow.mockImplementation(async (...args) => {
-    await local.promise;
-    return read(...args);
-  });
-  account.refreshChannelHistory.mockReturnValue(signed.promise);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  await act(async () => {
-    fireEvent.click(generalButton);
-  });
-  const row = screen.getByText(root.message);
-  expect(account.refreshChannelHistory.mock.lastCall?.[0]).toMatchObject({
-    kind: "latest",
-    channelId: general,
-  });
-  act(() => vi.advanceTimersByTime(4999));
-  expect(screen.queryByText("Updating messages…")).toBeNull();
-  act(() => vi.advanceTimersByTime(1));
-  expect(screen.getByText("Updating messages…").closest("header")).toBeTruthy();
-  expect(screen.getByText(root.message)).toBe(row);
-  expect(screen.queryByText("Loading messages…")).toBeNull();
-  await act(async () => {
-    local.resolve();
-    signed.resolve({ kind: "applied" });
-  });
-  expect(screen.queryByText("Updating messages…")).toBeNull();
-});
+test.for(["online", "reconnect"])(
+  "returning to a retained channel reports a slow latest check above its saved row (%s)",
+  async (mode, { onTestFinished }) => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
+    const account = mount(true);
+    await screen.findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    if (mode === "reconnect") account.setOnline(false);
+    const generalButton = screen.getByRole("button", { name: "General" });
+    const signed = deferred<{ kind: "applied" }>();
+    const local = deferred<void>();
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local reader");
+    account.readChannelWindow.mockImplementation(async (...args) => {
+      if (mode === "online") await local.promise;
+      return read(...args);
+    });
+    account.refreshChannelHistory.mockClear().mockReturnValue(signed.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await act(async () => {
+      fireEvent.click(generalButton);
+    });
+    const row = screen.getByText(root.message);
+    if (mode === "reconnect") {
+      act(() => vi.advanceTimersByTime(5500));
+      expect(account.refreshChannelHistory).not.toHaveBeenCalled();
+      expect(screen.queryByText("Updating messages…")).toBeNull();
+      await act(async () => account.setOnline(true));
+    }
+    expect(account.refreshChannelHistory.mock.lastCall?.[0]).toMatchObject({
+      kind: "latest",
+      channelId: general,
+    });
+    act(() => vi.advanceTimersByTime(4999));
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(
+      screen.getByText("Updating messages…").closest("header"),
+    ).toBeTruthy();
+    expect(screen.getByText(root.message)).toBe(row);
+    expect(screen.queryByText("Loading messages…")).toBeNull();
+    await act(async () => {
+      local.resolve();
+      signed.resolve({ kind: "applied" });
+    });
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+  },
+);
