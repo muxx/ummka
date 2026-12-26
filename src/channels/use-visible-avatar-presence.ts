@@ -68,8 +68,10 @@ export function useVisibleAvatarPresence(
     };
     // IntersectionObserver runs after layout. Paint a known badge before
     // the first frame without subscribing offscreen rows to polling.
+    const stopCache = observer.observeCache(userId, update);
     update();
     const unobserve = observeAvatarVisibility(element, (visible) => {
+      stopCache();
       if (visible && !stop && !observer.closed) {
         stop = observer.watch([userId], update);
         update();
@@ -81,6 +83,7 @@ export function useVisibleAvatarPresence(
     });
     return () => {
       unobserve();
+      stopCache();
       stop?.();
       setResult(undefined);
     };

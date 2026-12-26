@@ -610,3 +610,27 @@ test("explicit read cancellation, even before a slot opens, cannot publish after
   await flush();
   expect(presence.get(ownerId)).toBeUndefined();
 });
+
+test("cache listeners see replacement and eviction without extending polling", async () => {
+  const { presence, visits } = fixture();
+  const changed = vi.fn(() => presence.get(id(1))?.status);
+  const unsubscribe = presence.observeCache(id(1), changed);
+  presence.setActive(true);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(visits).toHaveLength(0);
+  const stop = presence.watch([id(1)], vi.fn());
+  await flush();
+  visits[0].reply([row(id(1))]);
+  await flush();
+  expect(changed).toHaveLastReturnedWith("dnd");
+  await vi.advanceTimersByTimeAsync(60_000);
+  visits[1].reply([]);
+  await flush();
+  expect(changed).toHaveLastReturnedWith(undefined);
+  stop();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(visits).toHaveLength(2);
+  unsubscribe();
+  presence.close();
+  expect(changed).toHaveBeenCalledTimes(2);
+});

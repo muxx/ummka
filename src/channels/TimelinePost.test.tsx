@@ -716,6 +716,15 @@ test.each([false, true])(
       expect(badge()).toBeNull();
       ui.rerender(view({ ...post, fromWebhook: true }));
       expect(badge()).toBeNull();
+      ui.rerender(view(pending));
+      expect(badge()).toBe("away");
+      act(() => presence.close());
+      expect(badge()).toBeNull();
+      expect(
+        ui.container
+          .querySelector(".timeline-avatar")
+          ?.hasAttribute("aria-label"),
+      ).toBe(false);
       expect(watch).not.toHaveBeenCalled();
       expect(fetchApi).toHaveBeenCalledTimes(1);
     } finally {

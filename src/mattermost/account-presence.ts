@@ -16,7 +16,11 @@ export type OwnPresenceChoice =
 
 type UserPresence = Readonly<Required<Status>>;
 type Issue = "network" | "failed" | "unauthorized" | "session";
-type Watch = { ids: Set<string>; changed: (issue?: Issue) => void };
+type Watch = {
+  poll: boolean;
+  ids: Set<string>;
+  changed: (issue?: Issue) => void;
+};
 type Readback = {
   controller: AbortController;
   signal: AbortSignal;
@@ -179,7 +183,7 @@ export function accountPresence(config: Configuration, ownerId: string) {
     const previous = wanted;
     wanted = new Set();
     for (const watch of watches) {
-      for (const id of watch.ids) wanted.add(id);
+      if (watch.poll) for (const id of watch.ids) wanted.add(id);
     }
     if (!active || !wanted.size) {
       stop();
@@ -201,6 +205,22 @@ export function accountPresence(config: Configuration, ownerId: string) {
       for (const id of wanted) if (!previous.has(id)) queued.add(id);
     }
     queueMicrotask(() => void readNext());
+  }
+
+  function subscribe(
+    ids: readonly string[],
+    changed: Watch["changed"],
+    poll: boolean,
+  ) {
+    if (closed) throw Error("Mattermost presence observation is closed.");
+    if (!ids.every(isMattermostId))
+      throw TypeError("Invalid Mattermost presence user ID.");
+    const watch: Watch = { ids: new Set(ids), changed, poll };
+    watches.add(watch);
+    if (poll) update();
+    return () => {
+      if (watches.delete(watch) && poll) update();
+    };
   }
 
   return {
@@ -301,15 +321,10 @@ export function accountPresence(config: Configuration, ownerId: string) {
       return cache.get(userId);
     },
     watch(ids: readonly string[], changed: Watch["changed"]) {
-      if (closed) throw Error("Mattermost presence observation is closed.");
-      if (!ids.every(isMattermostId))
-        throw TypeError("Invalid Mattermost presence user ID.");
-      const watch: Watch = { ids: new Set(ids), changed };
-      watches.add(watch);
-      update();
-      return () => {
-        if (watches.delete(watch)) update();
-      };
+      return subscribe(ids, changed, true);
+    },
+    observeCache(id: string, changed: () => void) {
+      return subscribe([id], () => changed(), false);
     },
     setActive(value: boolean) {
       if (closed || active === value) return;
