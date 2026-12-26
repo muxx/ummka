@@ -1863,9 +1863,9 @@ test.each(["Saved messages", "Mentions and reactions"] as const)(
   },
 );
 
-test.skipIf(isMobile)(
-  "a visible channel keeps its original delay beside pinned messages",
-  async ({ onTestFinished }) => {
+test.skipIf(isMobile).for(["pins", "directory"])(
+  "counts only visible channel time when opening %s on desktop",
+  async (destination, { onTestFinished }) => {
     resizeWorkspace(1180);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => {
@@ -1874,20 +1874,37 @@ test.skipIf(isMobile)(
     const { account } = fixture();
     account.readChannelWindow.mockReturnValue(new Promise(() => {}));
     await act(async () => {});
-    const main = within(screen.getByRole("main"));
-    act(() => vi.advanceTimersByTime(900));
-    fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));
-    await act(async () => {
+    const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    tick(900);
+    if (destination === "pins") {
       fireEvent.click(
-        screen.getByRole("menuitem", { name: "Pinned messages" }),
+        screen.getByRole("button", { name: "Channel menu, Home" }),
       );
-    });
-    expect(
-      screen.getByRole("complementary", { name: "Pinned messages" }),
-    ).toBeTruthy();
-    act(() => vi.advanceTimersByTime(99));
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: "Pinned messages" }),
+        );
+      });
+      expect(
+        screen.getByRole("complementary", { name: "Pinned messages" }),
+      ).toBeTruthy();
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Channel directory" }),
+        );
+      });
+      expect(screen.getByRole("main", { name: "Directory" })).toBeTruthy();
+      tick(5500);
+      await act(async () => {
+        fireEvent.keyDown(window, { key: "Escape" });
+      });
+    }
+    const main = within(screen.getByRole("main", { name: "Home" }));
+    tick(destination === "pins" ? 99 : 999);
     expect(main.queryByText("Loading messages…")).toBeNull();
-    act(() => vi.advanceTimersByTime(1));
+    tick(1);
     expect(main.getByText("Loading messages…")).toBeTruthy();
   },
 );

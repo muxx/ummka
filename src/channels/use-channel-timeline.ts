@@ -56,6 +56,10 @@ export function useChannelTimeline(
     setCurrent(owner);
   const { reader } = current;
   const state = useSyncExternalStore(reader.subscribe, reader.getSnapshot);
+  const checkingHistory = useSyncExternalStore(
+    reader.subscribe,
+    reader.checkingHistory,
+  );
   useLayoutEffect(() => () => reader.stop(), [reader]);
   useLayoutEffect(() => reader.watchChanges(), [reader]);
   useLayoutEffect(() => reader.setVisible(visible), [visible, reader]);
@@ -70,6 +74,7 @@ export function useChannelTimeline(
   }, [state.status, reader]);
   return {
     ...state,
+    checkingHistory,
     initialUnreadId: reader.initialUnreadId,
     viewport: reader.viewport,
     getSnapshot: reader.getSnapshot,

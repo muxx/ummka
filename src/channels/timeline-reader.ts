@@ -1204,6 +1204,12 @@ export function createTimelineReader(
       changed = true;
       return true;
     }
+    // A retry can start without changing the saved snapshot. Paging and
+    // jumps can abort that check before publishing their own result.
+    if (!edge && online) {
+      signal.addEventListener("abort", notify, { once: true });
+      if (state.page) notify();
+    }
     try {
       if (edge && state.page) {
         const page = state.page;
@@ -1346,11 +1352,8 @@ export function createTimelineReader(
           | Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>
           | undefined;
         if (online) {
-          // On reconnect the saved window is already visible. Keep its rows
-          // while reporting the signed check, without repeating the preview.
-          if (state.page && state.status === "offline")
-            publish({ ...state, status: "refreshing" });
           const previewCutoff = confirmedCutoff;
+          // An offline return already projected SQLite before reconnecting.
           const preview =
             returnPlace?.atBottom &&
             state.latest &&
@@ -1595,8 +1598,10 @@ export function createTimelineReader(
           deferredBookmark = true;
         checkingSavedCounts = undefined;
       }
+      signal.removeEventListener("abort", notify);
       if (pending?.controller === operation) {
         pending = undefined;
+        if (!edge && state.page) notify();
       }
       if (changed) void readChanges(recoverEdge);
       startPrefetch();
@@ -1696,6 +1701,13 @@ export function createTimelineReader(
       return firstChannelUnread(state.page, boundary);
     },
     getSnapshot: () => state,
+    checkingHistory: () =>
+      Boolean(
+        online &&
+          state.page &&
+          pending?.request === "channel" &&
+          !pending.controller.signal.aborted,
+      ),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

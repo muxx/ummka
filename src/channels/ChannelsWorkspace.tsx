@@ -183,6 +183,7 @@ import {
   GlobalBack,
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { workspaceWidthClass } from "./pane-widths.ts";
 import { type QuoteDraft, usePostActionScope } from "./post-action-scope.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
@@ -386,6 +387,7 @@ function ConversationRoute({
   children: ReactNode;
 }) {
   const mentions = useContext(PublishedMentionProfiles);
+  const paneVisible = useContext(PaneVisible);
   return (
     <div
       hidden={hidden}
@@ -393,7 +395,7 @@ function ConversationRoute({
       style={style}
     >
       <PublishedMentionProfiles value={hidden ? null : mentions}>
-        {children}
+        <PaneVisible value={paneVisible && !hidden}>{children}</PaneVisible>
       </PublishedMentionProfiles>
     </div>
   );
@@ -4725,12 +4727,9 @@ export function ChannelsWorkspace({
         }
         refreshingChannel={
           onChannelPage &&
-          online &&
           !pendingReply &&
           !historyDenied &&
-          !!timeline.page &&
-          historyPending &&
-          !timeline.notice
+          timeline.checkingHistory
         }
         channelHeading={
           draftVisible
@@ -5812,9 +5811,7 @@ export function ChannelsWorkspace({
             sessionIssue={sessionIssue}
           />
         </ConversationRoute>
-        <ConversationRoute
-          hidden={directoryOpen || inbox.visible || draftVisible}
-        >
+        <ConversationRoute hidden={!onChannelPage}>
           {intentionalList && !inbox.visible && (
             <section className="close-conversation-empty">
               <button
