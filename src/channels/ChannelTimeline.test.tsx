@@ -2733,6 +2733,12 @@ function checkClampedOffset(change: "viewport grows" | "message shrinks") {
       },
     },
   });
+  // The range probe must clamp just like the pane above. JSDOM itself
+  // has no layout and would return the requested offset unchanged.
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+    (_, requested) =>
+      Math.min(requested, Math.max(0, contentHeight - pane.clientHeight)),
+  );
   vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
     () => new DOMRect(0, 0, 390, pane.clientHeight),
   );

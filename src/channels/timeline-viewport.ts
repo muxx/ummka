@@ -13,7 +13,11 @@ type Anchor = { id: string; offset: number; published: boolean };
 // movement, even when a layout pass samples it before the scroll event.
 const scrollOffsets = new WeakMap<
   HTMLElement,
-  { top: number; zoom: number; readerTop: number; movement: number }
+  ReturnType<typeof timelineRange> & {
+    zoom: number;
+    readerTop: number;
+    movement: number;
+  }
 >();
 
 // Sample without consuming the reader's direction. A tap or editor correction
@@ -22,38 +26,35 @@ function scrollRecord(pane: HTMLElement) {
   const top = pane.scrollTop;
   const previous = scrollOffsets.get(pane);
   const zoom = pane.currentCSSZoom ?? 1;
-  if (
-    previous &&
-    (previous.top === top || isTimelineZoomSnap(pane, previous, top, zoom))
-  ) {
-    previous.top = top;
-    previous.zoom = zoom;
-    return previous;
-  }
   let movement = 0;
   if (previous) {
-    // A shorter scroll range can clamp the offset without reader input.
-    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-    const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
-    if (clamp(top) === clamp(previous.top)) {
-      previous.top = top;
-      previous.zoom = zoom;
+    if (previous.top === top && previous.zoom === zoom) return previous;
+    // The true end can exceed the rounded CSSOM range. A one-pixel
+    // movement at a fixed scale is automatic only on an actual clamp.
+    if (previous.top === top || isTimelineLayoutScroll(pane, previous)) {
+      Object.assign(previous, timelineRange(pane, top), { zoom });
       return previous;
     }
     // During a drag, an intervening app write can be on the other side
     // of the pointer. Compare consecutive reader positions until delivery.
     const from = previous.movement ? previous.readerTop : previous.top;
-    movement = clamp(top) - clamp(from) || previous.movement;
+    movement = top - from || previous.movement;
   }
-  const record = { top, zoom, readerTop: top, movement };
+  const record = {
+    ...timelineRange(pane, top),
+    zoom,
+    readerTop: top,
+    movement,
+  };
   scrollOffsets.set(pane, record);
   return record;
 }
 
 export function trackTimelineReader(pane: HTMLElement) {
   const opening = scrollRecord(pane);
+  Object.assign(opening, timelineRange(pane, opening.top));
   return () =>
-    scrollOffsets.get(pane) === opening && opening.top === pane.scrollTop;
+    scrollOffsets.get(pane) === opening && scrollRecord(pane) === opening;
 }
 
 function timelineExtent(pane: HTMLElement) {
@@ -90,24 +91,34 @@ export function beginTimelineInput(pane: HTMLElement) {
   inputZoom.set(pane, pane.currentCSSZoom ?? 1);
 }
 
-export function recordTimelineScroll(
-  pane: HTMLElement,
-  withinFollowDistance = isWithinFollowDistance(pane),
-) {
-  const top = pane.scrollTop;
+function timelineRange(pane: HTMLElement, top: number) {
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  const sample = {
+  return {
     top,
     maxTop,
-    zoom: pane.currentCSSZoom ?? 1,
-    withinFollowDistance,
     extent:
       top >= maxTop - scrollRangeRounding(pane)
         ? timelineExtent(pane)
         : undefined,
   };
+}
+
+export function recordTimelineScroll(
+  pane: HTMLElement,
+  withinFollowDistance = isWithinFollowDistance(pane),
+) {
+  const top = pane.scrollTop;
+  const sample = {
+    ...timelineRange(pane, top),
+    zoom: pane.currentCSSZoom ?? 1,
+    withinFollowDistance,
+  };
   const offset = scrollOffsets.get(pane);
-  if (offset?.top === top) offset.zoom = sample.zoom;
+  if (offset?.top === top) {
+    offset.zoom = sample.zoom;
+    offset.maxTop = sample.maxTop;
+    offset.extent = sample.extent;
+  }
   inputZoom.delete(pane);
   observedScroll.set(pane, sample);
   return sample;
@@ -117,7 +128,7 @@ export function recordTimelineScroll(
 // Only a smaller scroll range can clamp an offset that the reader already chose.
 export function isTimelineRangeClamp(
   pane: HTMLElement,
-  previous?: ReturnType<typeof recordTimelineScroll>,
+  previous?: ReturnType<typeof timelineRange>,
 ) {
   if (!previous) return false;
   const top = pane.scrollTop;
@@ -154,7 +165,7 @@ export function isTimelineZoomSnap(
 
 export function isTimelineLayoutScroll(
   pane: HTMLElement,
-  previous?: ReturnType<typeof recordTimelineScroll>,
+  previous?: ReturnType<typeof timelineRange> & { zoom: number },
 ) {
   return (
     !!previous &&
@@ -227,7 +238,7 @@ export function observeTimelineOffset(pane: HTMLElement) {
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   const record = scrollRecord(pane);
   pane.scrollTop = top;
-  record.top = pane.scrollTop;
+  Object.assign(record, timelineRange(pane, pane.scrollTop));
 }
 
 // Only the linked article (including its controls) receives automatic focus.

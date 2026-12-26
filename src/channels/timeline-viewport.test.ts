@@ -7,8 +7,10 @@ import {
   captureReceiptPosition,
   isWithinFollowDistance,
   measureTimeline,
+  observeTimelineOffset,
   positionTimelineTarget,
   restoreTimelineAnchor,
+  trackTimelineReader,
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 
@@ -429,3 +431,29 @@ test("a delayed receipt corrects the visible neighbor without taking the reader 
     pane.remove();
   }
 });
+
+test.each([true, false])(
+  "only a real range clamp preserves a held reply's reader at 125% (scroll delivered: %s)",
+  (delivered) => {
+    const pane = viewport(-0.8, 1.25);
+    const end = document.createElement("span");
+    pane.append(document.createElement("span"), end);
+    let maximum = 960.8;
+    end.getBoundingClientRect = () => new DOMRect(0, maximum * 1.25, 0, 0);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, requested) => Math.min(requested, maximum),
+    );
+    for (const shrank of [true, false]) {
+      maximum = 960.8;
+      pane.scrollTop = maximum;
+      observeTimelineOffset(pane);
+      const stayed = trackTimelineReader(pane);
+      if (shrank) maximum = 960;
+      pane.scrollTop = 960;
+      if (delivered) observeTimelineOffset(pane);
+      expect(stayed()).toBe(shrank);
+      if (!delivered)
+        expect(observeTimelineOffset(pane)).toBeCloseTo(shrank ? 0 : -0.8);
+    }
+  },
+);

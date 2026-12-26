@@ -938,6 +938,7 @@ test.each([
   "scroll",
   "undelivered scroll",
   "draft scroll",
+  "last pixel",
 ] as const)(
   "only follows an accepted reply without subsequent reader movement (%s first)",
   async (first) => {
@@ -972,16 +973,34 @@ test.each([
     const editor = await thread.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Reply in thread…",
     });
-    Object.defineProperties(feed, {
-      clientHeight: { value: 300 },
-      scrollHeight: {
-        get: () => (within(feed).queryByText(own.message) ? 740 : 700),
-      },
-      scrollTop: {
-        value: 80,
-        writable: true,
-      },
-    });
+    if (first === "last pixel") {
+      let top = 252.8;
+      Object.defineProperties(feed, {
+        currentCSSZoom: { value: 1.25 },
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 552 },
+        scrollTop: {
+          get: () => top,
+          set: (value: number) => {
+            top = Math.min(value, 252.8);
+          },
+        },
+      });
+      vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+        (_, value) => Math.min(value, 252.8),
+      );
+      fireEvent.scroll(feed);
+    } else
+      Object.defineProperties(feed, {
+        clientHeight: { value: 300 },
+        scrollHeight: {
+          get: () => (within(feed).queryByText(own.message) ? 740 : 700),
+        },
+        scrollTop: {
+          value: 80,
+          writable: true,
+        },
+      });
     fireEvent.wheel(feed, { deltaY: -100 });
     editor.focus();
     const writing = deferred<void>();
@@ -1013,6 +1032,16 @@ test.each([
       );
       fireEvent.focus(window);
       await within(feed).findByText(own.message);
+    }
+    if (first === "last pixel") {
+      await showOutgoing();
+      expect(feed.scrollTop).toBe(252.8);
+      fireEvent.wheel(feed, { deltaY: -1 });
+      feed.scrollTop = 252;
+      fireEvent.scroll(feed);
+      await acknowledge();
+      expect(feed.scrollTop).toBe(252);
+      return;
     }
     if (first === "receipt") {
       await acknowledge();
