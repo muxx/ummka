@@ -4,6 +4,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { SidePanelVisible } from "./ChannelsFrame.tsx";
 import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { useListHeaderFit } from "./use-list-header-fit.ts";
 import "./channel-list-state.css";
 
 export const channelListCopy = {
@@ -78,6 +79,10 @@ export function ChannelListRetry({
 }) {
   const text = channelListCopy[language];
   const reason = useId();
+  const feedback = useListHeaderFit<HTMLDivElement>(
+    !inline && !running,
+    language,
+  );
   const content = (
     <>
       {(!running || inline) && (
@@ -100,7 +105,10 @@ export function ChannelListRetry({
   );
   if (inline) return content;
   return (
-    <div className="context-panel-header__status channel-list-retry">
+    <div
+      ref={feedback}
+      className="context-panel-header__status channel-list-retry"
+    >
       {!running && (
         <span aria-hidden="true" data-tooltip={text.updateFailed}>
           !

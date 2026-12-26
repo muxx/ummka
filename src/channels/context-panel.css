@@ -86,7 +86,9 @@
 [data-width-class="compact"]
   .context-panel-header:not(.context-panel-header--dialog)
   > .context-panel-header__back {
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 44px;
   height: 44px;
 }
@@ -217,9 +219,6 @@
   /* The collection pane already reserves both safe-area insets. */
   padding: 3px 16px 4px 0;
 }
-.context-panel-header[data-list-progress] {
-  container-type: inline-size;
-}
 [data-width-class="compact"]
   .channel-context-pane
   > .context-panel-header[data-list-progress] {
@@ -229,13 +228,20 @@
 .context-panel-header > .channel-list-retry {
   align-items: center;
   flex-wrap: nowrap;
-  margin: 0;
-  gap: 6px;
-  max-width: 48%;
+  margin: 0 0 0 8px;
+  gap: 0;
+  flex: none;
+}
+.channel-list-retry + .pane-header-actions {
+  margin-left: 8px;
+}
+.channel-list-retry > span + * {
+  margin-left: 6px;
 }
 .channel-list-retry > [aria-hidden] {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   box-sizing: border-box;
   flex: none;
   width: 16px;
@@ -248,11 +254,9 @@
   color: var(--error);
 }
 .channel-list-retry > .panel-text--secondary {
-  display: none;
+  color: var(--error);
+  white-space: nowrap;
 }
-@container (min-width: 660px) {
-  .channel-list-retry > .panel-text--secondary {
-    display: block;
-    color: var(--error);
-  }
+.channel-list-retry[data-narrow] > .panel-text--secondary {
+  display: none;
 }

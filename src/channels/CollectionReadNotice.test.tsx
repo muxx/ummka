@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelListRefresh } from "./ChannelListState.tsx";
+import { ChannelListRefresh, ChannelListRetry } from "./ChannelListState.tsx";
 import { SidePanelVisible } from "./ChannelsFrame.tsx";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
@@ -475,3 +475,40 @@ test.each(["enter", "visible", "exit"])(
     expect(indicator?.hasAttribute("data-fading")).toBe(false);
   },
 );
+
+test("the header retry keeps its description when only the warning icon fits", () => {
+  const resize = mockHeaderResize();
+  render(
+    <ContextPanelHeader
+      id="members"
+      title="Members"
+      subtitle="# Releases"
+      progress={
+        <ChannelListRetry
+          button={{ current: null }}
+          running={false}
+          read={vi.fn()}
+          language="en"
+        />
+      }
+    />,
+  );
+  const header = screen.getByRole("banner");
+  const button = screen.getByRole("button", { name: "Try again" });
+  const reason = screen.getByText("Update failed: no response");
+  const feedback = button.parentElement;
+  let width = 390;
+  Object.defineProperty(header, "offsetWidth", { get: () => width });
+  resize(header);
+  expect(feedback?.hasAttribute("data-narrow")).toBe(true);
+  expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+  width = 480;
+  resize(header);
+  expect(feedback?.hasAttribute("data-narrow")).toBe(false);
+  expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+  Object.defineProperty(screen.getByText("# Releases"), "scrollWidth", {
+    value: 300,
+  });
+  resize(header);
+  expect(feedback?.hasAttribute("data-narrow")).toBe(true);
+});
