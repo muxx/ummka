@@ -2398,11 +2398,12 @@ function ThreadEdge({
   }, [canPageRemote, pendingTail, reader]);
   // The initial intersection may have joined the opening check. Observe
   // again when it fails, so a still-visible local page can resume.
-  const { refreshFailure } = reader.getSnapshot();
+  const { refreshFailure, checkingLocal } = reader.getSnapshot();
   const localFailure =
     local && refreshFailure?.direction === direction
       ? refreshFailure
       : undefined;
+  const checking = checkingLocal === direction || !!localFailure?.busy;
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
@@ -2505,7 +2506,7 @@ function ThreadEdge({
           edge.status === "ready")
           ? {
               label: text.more,
-              busy: edge.status === "loading" || !!localFailure?.busy,
+              busy: edge.status === "loading" || checking,
               run: () => {
                 if (failed)
                   void reader.retry(direction, local ? capacity : undefined);

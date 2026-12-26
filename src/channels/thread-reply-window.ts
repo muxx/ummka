@@ -114,6 +114,8 @@ type Edge =
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
+  // The first signed check can own a saved edge before any refresh failure.
+  checkingLocal?: Direction;
   // A failed check of an already readable interval is not a missing page.
   refreshFailure?: {
     direction: Direction;
@@ -550,6 +552,8 @@ export function openThreadReplyWindow(
             };
           });
   function publish(next: ReplyWindow) {
+    if (next.checkingLocal && !requests[next.checkingLocal])
+      next = { ...next, checkingLocal: undefined };
     const failure = next.refreshFailure;
     if (
       failure &&
@@ -620,7 +624,8 @@ export function openThreadReplyWindow(
         ...next,
         followingCheck: refreshFailed ? "refresh-failed" : "unknown",
       });
-    } else if (next !== state) publish(next);
+    } else if (next !== state || next.checkingLocal === direction)
+      publish(next);
   }
   function stop(
     reason?: ReplyWindow["unavailable"] | "missing",
@@ -1366,6 +1371,8 @@ export function openThreadReplyWindow(
         ...state,
         refreshFailure: { ...state.refreshFailure, busy: signal },
       });
+    else if (kind === "retained" && localEdges[direction]?.local)
+      publish({ ...state, checkingLocal: direction });
     else if (kind !== "retained")
       publish({
         ...state,

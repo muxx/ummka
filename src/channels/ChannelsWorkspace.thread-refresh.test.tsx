@@ -616,9 +616,17 @@ test.each(["ready", "error", "closed"])(
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     expect(thread.queryByText("Messages updated")).toBeNull();
     if (outcome === "error") {
-      await act(async () => history.reject(TypeError("network")));
       const feed = thread.getByLabelText("Replies");
       const local = within(feed).getByRole("button", { name: /Try again$/ });
+      expect(local.getAttribute("aria-disabled")).toBe("true");
+      const reads = account.readThreadWindow.mock.calls.length;
+      local.focus();
+      fireEvent.click(local);
+      expect(document.activeElement).toBe(local);
+      expect(account.readThreadWindow).toHaveBeenCalledTimes(reads);
+      await act(async () => history.reject(TypeError("network")));
+      expect(document.activeElement).toBe(local);
+      expect(local.hasAttribute("aria-disabled")).toBe(false);
       continuation = deferred<void>();
       const boundary = local.closest("[data-thread-edge]");
       local.focus();
