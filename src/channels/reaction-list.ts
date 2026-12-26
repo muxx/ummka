@@ -15,6 +15,7 @@ export type ReceivedPost = Page["items"][number]["post"] & {
 type State = {
   items: ReceivedPost[];
   hasResponse: boolean;
+  revalidating: boolean;
   status:
     | "idle"
     | "loading"
@@ -53,6 +54,7 @@ export function openReactionList(
   const initial: State = {
     items: [],
     hasResponse: false,
+    revalidating: false,
     status: "idle",
     next: null,
     edge: "idle",
@@ -93,6 +95,7 @@ export function openReactionList(
       suspend();
       publish({
         status,
+        revalidating: false,
         items: [],
         next: null,
         hasResponse: false,
@@ -237,11 +240,10 @@ export function openReactionList(
     return task.finally(() => {
       if (refreshing !== task) return;
       refreshing = undefined;
-      if (
+      const ready =
         state.hasResponse &&
-        (state.status === "loading" || state.status === "refreshing")
-      )
-        publish({ status: "ready" });
+        (state.status === "loading" || state.status === "refreshing");
+      publish({ revalidating: false, status: ready ? "ready" : state.status });
     });
   }
   async function refresh(online: boolean) {
@@ -250,6 +252,7 @@ export function openReactionList(
     stop = account.subscribeToReactionActivity(() => void rebuild());
     publish({
       status: state.hasResponse ? "refreshing" : "loading",
+      revalidating: true,
       edge: "idle",
     });
     await rebuild();

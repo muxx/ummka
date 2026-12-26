@@ -126,6 +126,23 @@ test.each([true, false])(
   },
 );
 
+test.each(["all", "pins"] as const)(
+  "compact %s distinguishes a connection failure from a server error",
+  (kind) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    const panel = (status: string) => (
+      <Collection kind={kind} status={status} refresh={vi.fn()} />
+    );
+    const view = render(panel("network"));
+    fireEvent.click(screen.getByRole("button", { name: "No connection" }));
+    expect(screen.getByRole("dialog", { name: "No connection" })).toBeTruthy();
+    view.rerender(panel("unknown"));
+    expect(
+      screen.getByRole("dialog", { name: "Couldn’t update the list" }),
+    ).toBeTruthy();
+  },
+);
+
 test("the compact retry stays available after storage failure and closes on success", () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
   const retry = vi.fn();

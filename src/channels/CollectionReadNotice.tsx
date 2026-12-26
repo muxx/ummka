@@ -57,12 +57,9 @@ export function useCollectionReadNotice({
       : status === "unknown"
         ? ""
         : text.readNetwork;
+  const knowsNetworkFailure = kind === "all" || kind === "pins";
   const coldFailure =
-    kind !== "mentions" &&
-    kind !== "reactions" &&
-    !hasResponse &&
-    failed &&
-    status !== "storage";
+    knowsNetworkFailure && !hasResponse && failed && status !== "storage";
   const failureText =
     kind === "pins" && status === "storage"
       ? text.storage
@@ -90,7 +87,10 @@ export function useCollectionReadNotice({
     visible,
     {
       retryLabel: text.retryUpdate(name),
-      reason: status === "storage" ? reason : text.updateFailed,
+      reason:
+        status === "storage" || (knowsNetworkFailure && status === "network")
+          ? reason
+          : text.updateFailed,
       detail: text.previousResults,
     },
     "collection",

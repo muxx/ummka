@@ -298,7 +298,9 @@ export function ReactionsPane({
   }, [readNext, state.next, state.status, state.edge]);
   const { progress, notice } = useCollectionReadNotice({
     kind: "reactions",
-    status: state.status,
+    // A failed device read can still be recovered by the same server request.
+    status:
+      state.revalidating && state.items.length ? "refreshing" : state.status,
     hasResponse: state.items.length > 0,
     online,
     language,
