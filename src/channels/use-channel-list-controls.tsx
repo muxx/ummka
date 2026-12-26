@@ -6,7 +6,6 @@ import {
   revealChannelListItem,
 } from "./ChannelListPosition.tsx";
 import {
-  ChannelListRefresh,
   ChannelListRetry,
   ChannelListStatus,
   channelListAttributes,
@@ -14,6 +13,7 @@ import {
   channelListError,
   channelListOffline,
 } from "./ChannelListState.tsx";
+import { ListRefresh } from "./ListLoading.tsx";
 import type { useChannelListPages } from "./use-channel-list-pages.ts";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { useNextPageButton } from "./use-next-page-button.ts";
@@ -282,10 +282,7 @@ export function useChannelListControls<Row>({
     progress:
       !inline &&
       (retry || (
-        <ChannelListRefresh
-          active={warm && loading && !hidden}
-          language={language}
-        />
+        <ListRefresh active={warm && loading && !hidden} language={language} />
       )),
     headerStatus:
       inline &&

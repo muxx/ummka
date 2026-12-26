@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import { ListLoading, ListRefresh } from "./ListLoading.tsx";
@@ -21,6 +20,7 @@ import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import {
   type OpenListThreadFollowing,
   ThreadActions,
@@ -269,7 +269,7 @@ export function ThreadInboxPane({
   author: TimelineAuthor;
   channel: (id: string) => string | undefined;
 }) {
-  const paneVisible = useContext(ConversationPaneVisible);
+  const paneVisible = useContext(PaneVisible);
   const visible = paneVisible && routeVisible;
   const { tab, page, totals, awaitingEarlier } = state;
   const text = threadInboxCopy[locale],
@@ -939,7 +939,7 @@ export function ThreadInboxPane({
           ) : (
             <ListLoading
               key={tab}
-              active={visible}
+              active={routeVisible}
               ref={edge}
               message={workspace.loadingHistory}
             />

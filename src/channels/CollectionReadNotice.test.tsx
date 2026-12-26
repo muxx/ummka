@@ -7,8 +7,7 @@ import {
 } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelListRefresh, ChannelListRetry } from "./ChannelListState.tsx";
-import { SidePanelVisible } from "./ChannelsFrame.tsx";
+import { ChannelListRetry } from "./ChannelListState.tsx";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   type CollectionKind,
@@ -17,6 +16,7 @@ import {
 import { CollectionScroll } from "./CollectionScroll.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 
 afterEach(() => {
   cleanup();
@@ -341,11 +341,11 @@ test("returning immediately from Channels never shows the previous refresh fade"
     Object.assign(new EventTarget(), { matches: true }),
   );
   const panel = (visible: boolean) => (
-    <SidePanelVisible value={visible}>
+    <PaneVisible value={visible}>
       <header>
-        <ChannelListRefresh active language="en" />
+        <ListRefresh active language="en" />
       </header>
-    </SidePanelVisible>
+    </PaneVisible>
   );
   const view = render(panel(true));
   const header = screen.getByRole("banner");
