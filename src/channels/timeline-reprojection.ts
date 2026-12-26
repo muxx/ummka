@@ -137,6 +137,7 @@ export async function readRevisitedTimeline(
   signal: AbortSignal,
   online: boolean,
   observer: RevisitedWindowObserver,
+  manualRetry = false,
 ) {
   const read = () => readCommittedTimeline(account, scope, position, signal);
   const saved = await read();
@@ -154,7 +155,7 @@ export async function readRevisitedTimeline(
       : page.older.kind === "more"
         ? { kind: "after" as const, postId: page.older.postId }
         : { kind: "latest" as const };
-  await refreshRevisitedHistory(
+  const recount = await refreshRevisitedHistory(
     account,
     { ...scope, ...cursor, perPage: page.posts.length },
     events,
@@ -162,5 +163,7 @@ export async function readRevisitedTimeline(
     observer.restrict,
   );
   signal.throwIfAborted();
+  if (manualRetry && recount === null)
+    throw new Error("Event count check failed");
   return read();
 }

@@ -4339,45 +4339,57 @@ test("recovery protects visible rows and the requested newer extent in a full ch
   expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
 });
 
-test("one manual retry repairs storage, checks the server and finishes pending live reads", async () => {
-  const native = account();
-  native.readChannelWindow.mockResolvedValue(end(root));
-  native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
-  const view = open(native);
-  await waitFor(() => expect(view.result.current.status).toBe("network"));
-  view.result.current.viewport.current = viewport([root.id], true);
-  native.readChannelWindow.mockRejectedValueOnce("history_storage_unavailable");
-  await act(async () => native.notify(channelId));
-  expect(view.result.current.notice).toBe("storage");
-  const local = deferred<LocalChannelWindow>();
-  const server = deferred<{ kind: "applied" }>();
-  const replacement = deferred<LocalChannelWindow>();
-  native.refreshChannelHistory.mockReturnValueOnce(server.promise);
-  native.readChannelWindow
-    .mockClear()
-    .mockReturnValueOnce(local.promise)
-    .mockResolvedValueOnce(end(root))
-    .mockReturnValueOnce(replacement.promise);
-  act(() => {
-    void view.result.current.retry();
-  });
-  expect(view.result.current.retryingRefresh).toBe(true);
-  act(() => {
-    void view.result.current.retry();
-  });
-  await act(async () => native.notify(channelId));
-  await act(async () => local.resolve(end(root)));
-  expect(view.result.current.retryingRefresh).toBe(true);
-  expect(native.readChannelWindow).toHaveBeenCalledOnce();
-  expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
-  await act(async () => server.resolve({ kind: "applied" }));
-  expect(native.readChannelWindow).toHaveBeenCalledTimes(3);
-  expect(view.result.current.retryingRefresh).toBe(true);
-  await act(async () => replacement.resolve(end(root)));
-  expect(view.result.current.retryingRefresh).toBe(false);
-  expect(view.result.current.refreshFailure).toBeUndefined();
-  expect(view.result.current.notice).toBeNull();
-});
+test.each(["success", "storage"])(
+  "one manual retry repairs storage, checks the server and finishes pending live reads (%s)",
+  async (outcome) => {
+    const native = account();
+    native.readChannelWindow.mockResolvedValue(end(root));
+    native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+    const view = open(native);
+    await waitFor(() => expect(view.result.current.status).toBe("network"));
+    view.result.current.viewport.current = viewport([root.id], true);
+    native.readChannelWindow.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => native.notify(channelId));
+    expect(view.result.current.notice).toBe("storage");
+    const local = deferred<LocalChannelWindow>();
+    const server = deferred<{ kind: "applied" }>();
+    const replacement = deferred<LocalChannelWindow>();
+    native.refreshChannelHistory.mockReturnValueOnce(server.promise);
+    native.readChannelWindow
+      .mockClear()
+      .mockReturnValueOnce(local.promise)
+      .mockResolvedValueOnce(end(root))
+      .mockReturnValueOnce(replacement.promise);
+    act(() => {
+      void view.result.current.retry();
+    });
+    expect(view.result.current.retryingRefresh).toBe(true);
+    act(() => {
+      void view.result.current.retry();
+    });
+    await act(async () => native.notify(channelId));
+    await act(async () => local.resolve(end(root)));
+    expect(view.result.current.retryingRefresh).toBe(true);
+    expect(native.readChannelWindow).toHaveBeenCalledOnce();
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
+    await act(async () => server.resolve({ kind: "applied" }));
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(3);
+    expect(view.result.current.retryingRefresh).toBe(true);
+    if (outcome === "storage") {
+      await act(async () => replacement.reject("history_storage_unavailable"));
+      expect(view.result.current.retryingRefresh).toBe(false);
+      expect(view.result.current.refreshFailure).toBe("storage");
+      expect(view.result.current.page?.posts).toEqual([root]);
+      return;
+    }
+    await act(async () => replacement.resolve(end(root)));
+    expect(view.result.current.retryingRefresh).toBe(false);
+    expect(view.result.current.refreshFailure).toBeUndefined();
+    expect(view.result.current.notice).toBeNull();
+  },
+);
 
 test("a live local read cannot confirm a failed channel check", async () => {
   const native = account();
@@ -4412,34 +4424,74 @@ test("a live cutoff during a failed check keeps only permitted messages on retry
   expect(view.result.current.notice).toBe("network");
 });
 
-test("a manual retry stays busy while checking saved event counts", async () => {
+test.each(["storage", "network", "concurrent"])(
+  "a manual retry stays busy while checking saved event counts (%s)",
+  async (outcome) => {
+    const native = account();
+    const recount = deferred<{ kind: "applied" }>();
+    const saved = {
+      ...end(root, { ...newer, type: "system_displayname_change" }),
+      firstInaccessiblePostTime: 0,
+    };
+    native.refreshChannelHistory
+      .mockRejectedValueOnce(Error("network"))
+      .mockResolvedValueOnce({ kind: "applied" })
+      .mockReturnValueOnce(recount.promise);
+    native.readChannelWindow.mockResolvedValue(saved);
+    const view = open(native, {
+      request: retained(
+        { ...end(root, old), firstInaccessiblePostTime: 0 },
+        [],
+      ),
+    });
+    const pane = viewport([root.id], true);
+    pane.scrollTop = 294;
+    view.result.current.viewport.current = pane;
+    await waitFor(() => expect(view.result.current.notice).toBe("network"));
+    act(() => {
+      void view.result.current.retry();
+    });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory).toHaveBeenCalledTimes(3),
+    );
+    expect(view.result.current.page?.posts).toEqual(saved.posts);
+    expect(view.result.current.retryingRefresh).toBe(true);
+    if (outcome === "concurrent") {
+      const live = deferred<LocalChannelWindow>();
+      native.readChannelWindow.mockReturnValueOnce(live.promise);
+      act(() => native.notify(channelId));
+      native.refreshChannelHistory.mock.calls[2][2]?.(newer.id);
+      await act(async () => recount.resolve({ kind: "applied" }));
+      expect(view.result.current.retryingRefresh).toBe(true);
+      await act(async () => live.resolve(saved));
+      expect(view.result.current.retryingRefresh).toBe(false);
+      expect(view.result.current.refreshFailure).toBeUndefined();
+      return;
+    }
+    await act(async () =>
+      recount.reject(
+        outcome === "network" ? "network" : "history_storage_unavailable",
+      ),
+    );
+    expect(view.result.current.retryingRefresh).toBe(false);
+    expect(view.result.current.refreshFailure).toBe(outcome);
+  },
+);
+
+test("retry after a cutoff with an older visible anchor reads around it", async () => {
   const native = account();
-  const recount = deferred<{ kind: "applied" }>();
-  const saved = {
-    ...end(root, { ...newer, type: "system_displayname_change" }),
-    firstInaccessiblePostTime: 0,
-  };
-  native.refreshChannelHistory
-    .mockRejectedValueOnce(Error("network"))
-    .mockResolvedValueOnce({ kind: "applied" })
-    .mockReturnValueOnce(recount.promise);
-  native.readChannelWindow.mockResolvedValue(saved);
-  const view = open(native, {
-    request: retained({ ...end(root, old), firstInaccessiblePostTime: 0 }, []),
-  });
-  const pane = viewport([root.id], true);
-  pane.scrollTop = 294;
-  view.result.current.viewport.current = pane;
-  await waitFor(() => expect(view.result.current.notice).toBe("network"));
-  act(() => {
-    void view.result.current.retry();
-  });
-  await waitFor(() =>
-    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(3),
+  native.readChannelWindow.mockResolvedValue(end(root));
+  native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([root.id]);
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "latest" ? end(newer) : page(root),
   );
-  expect(view.result.current.page?.posts).toEqual(saved.posts);
-  expect(view.result.current.retryingRefresh).toBe(true);
-  await act(async () => recount.reject("history_storage_unavailable"));
-  expect(view.result.current.retryingRefresh).toBe(false);
-  expect(view.result.current.notice).toBe("storage");
+  await act(async () =>
+    view.result.current.restrictHistory({ kind: "cutoff", time: 50 }),
+  );
+  await act(async () => view.result.current.retry());
+  expect(view.result.current.page?.posts).toEqual([root]);
+  expect(view.result.current.firstInaccessiblePostTime).toBe(50);
 });

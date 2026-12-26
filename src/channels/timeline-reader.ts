@@ -703,11 +703,18 @@ export function createTimelineReader(
     changed = true;
   }
 
-  async function readChanges(extend?: TimelineDirection) {
+  // A saved event recount can finish while a live commit is being read.
+  // Join that projection, including any replacement at the current anchors.
+  let projecting = Promise.resolve();
+  function readChanges(extend?: TimelineDirection): Promise<void> {
+    if (!projection) projecting = projectChanges(extend);
+    return projecting;
+  }
+
+  async function projectChanges(extend?: TimelineDirection): Promise<void> {
     if (
       !changed ||
       needsProof ||
-      projection ||
       pending ||
       online === undefined ||
       !channelId ||
@@ -868,7 +875,14 @@ export function createTimelineReader(
         const failure = workspaceFailure(error, "storage");
         if (failure === "storage") {
           retryChange = true;
-          publish({ ...state, notice: failure });
+          publish({
+            ...state,
+            notice: failure,
+            refreshFailure:
+              manualRetry && !manualRetry.aborted
+                ? failure
+                : state.refreshFailure,
+          });
         } else clearPage(failure);
       }
     } finally {
@@ -1353,7 +1367,12 @@ export function createTimelineReader(
               : 0,
           );
         }
-      } else if (returnPlace || needsProof || confirmedCutoff) {
+      } else if (
+        returnPlace ||
+        needsProof ||
+        confirmedCutoff ||
+        (retry && pane?.clientHeight && position(pane) !== "latest")
+      ) {
         if (needsProof && !online) {
           publish({ ...empty("offline"), notice: "forbidden" });
           return;
@@ -1449,7 +1468,8 @@ export function createTimelineReader(
         const place = returnPlace;
         // A compact thread can cover a channel scrolled away from its
         // parked end. Reproject at the real anchors once it is measurable.
-        const covered = () => place?.atBottom && pane && !pane.clientHeight;
+        const covered = () =>
+          (retry || place?.atBottom) && pane && !pane.clientHeight;
         if (covered()) return deferBookmark();
         const saved: ReadingPosition =
           !place || (place.atBottom && state.latest)
@@ -1457,11 +1477,12 @@ export function createTimelineReader(
             : place.anchors
                 .filter(({ published }) => published)
                 .map(({ id }) => id);
-        const before = place && pane?.clientHeight ? position(pane) : saved;
+        const before =
+          (retry || place) && pane?.clientHeight ? position(pane) : saved;
         const moved = () =>
           Boolean(
             covered() ||
-              (place &&
+              ((retry || place) &&
                 pane?.clientHeight &&
                 !sameReading(before, position(pane))),
           );
@@ -1475,6 +1496,7 @@ export function createTimelineReader(
             restrict: revisit.restrict,
             showSaved: (page) => revisit.showSaved(page, moved),
           },
+          retry,
         );
         if (signal.aborted || reprojectVisiblePage()) return;
         if (moved()) return deferBookmark();
@@ -1506,6 +1528,7 @@ export function createTimelineReader(
           signal,
           online,
           revisit,
+          retry,
         );
         if (signal.aborted || reprojectVisiblePage()) return;
         if (result.positionLost || !result.page) clearPage("positionLost");
@@ -1641,10 +1664,13 @@ export function createTimelineReader(
       }
       // A concurrent commit can invalidate the saved projection. Keep the
       // same retry until the replacement at the current anchors settles.
-      if (changed) {
-        const updated = readChanges(recoverEdge);
-        if (retry) await updated;
-      }
+      if (
+        retry &&
+        !signal.aborted &&
+        (changed || (projection && !projection.controller.signal.aborted))
+      )
+        await readChanges(recoverEdge);
+      else if (changed) void readChanges(recoverEdge);
       finishRetry(signal);
       startPrefetch();
     }
