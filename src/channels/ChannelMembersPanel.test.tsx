@@ -216,6 +216,40 @@ test("typing during a slow member search keeps one delay and leaves the field fo
   expect(read).toHaveBeenCalledTimes(3);
 });
 
+test("a failed roster refresh keeps the header retry accessible throughout another read", async () => {
+  const { props, read } = setup();
+  const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+  let finish!: (page: Page) => void;
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+  const row = await screen.findByText("@ada");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await act(async () => {
+    refresh.current?.(props.channelId);
+  });
+  const subtitle = screen.getByText("Releases");
+  const retry = screen.getByRole("button", { name: "Try again" });
+  fireEvent.click(retry);
+  act(() => vi.advanceTimersByTime(6000));
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(retry);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(screen.getByText("@ada")).toBe(row);
+  expect(screen.getByText("Releases")).toBe(subtitle);
+  await act(async () => finish({ members: [ada], nextPage: null }));
+  expect(retry.isConnected).toBe(false);
+  expect(screen.getByText("Releases")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 test("a new search cancels in-flight reads; an old response cannot replace the current query", async () => {
   vi.useFakeTimers();
   const { props, read } = setup();
@@ -375,6 +409,58 @@ test("shows role and removal based on their independent channel grants", async (
     { kind: "role", admin: true },
     expect.any(AbortSignal),
   );
+});
+
+test("a failed partial-add refresh keeps the picker destination and retry focus", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  const page = {
+    profiles: [lin.profile, member("eve").profile],
+    nextPage: null,
+  };
+  let finish!: (value: typeof page) => void;
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  members
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockResolvedValueOnce({ kind: "unconfirmed" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  const picker = await screen.findByRole("dialog", { name: "Add members" });
+  const subtitle = within(picker).getByText("Releases");
+  fireEvent.click(
+    await within(picker).findByRole("checkbox", { name: /lin Example/ }),
+  );
+  fireEvent.click(
+    await within(picker).findByRole("checkbox", { name: /eve Example/ }),
+  );
+  const add = picker.querySelector<HTMLButtonElement>("footer button");
+  if (!add) throw Error("Missing add action");
+  fireEvent.click(add);
+  const retry = await within(picker).findByRole("button", {
+    name: "Try again",
+  });
+  expect(subtitle.isConnected).toBe(true);
+  fireEvent.click(retry);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(within(picker).getByText("Releases")).toBe(subtitle);
+  await act(async () => finish(page));
+  expect(retry.isConnected).toBe(false);
+  expect(
+    within(picker).getByRole<HTMLInputElement>("checkbox", {
+      name: /eve Example/,
+    }).checked,
+  ).toBe(true);
+  expect(candidates).toHaveBeenCalledTimes(3);
 });
 
 test("keeps the failed candidates selected after a partial add", async () => {
@@ -674,6 +760,7 @@ test("rereads the first candidate page after a confirmed partial add", async () 
   const picker = within(
     await screen.findByRole("dialog", { name: "Add members" }),
   );
+  const destination = picker.getByText(props.name);
   fireEvent.click(
     await picker.findByRole("checkbox", { name: /candidate0 Example/ }),
   );
@@ -684,6 +771,7 @@ test("rereads the first candidate page after a confirmed partial add", async () 
   await picker.findByRole("button", { name: "Show more people" });
   fireEvent.click(picker.getByRole("button", { name: "Add" }));
   await picker.findByText(/Added 1 of 2/);
+  expect(picker.getByText(props.name)).toBe(destination);
   await picker.findByRole("checkbox", { name: /candidate100 Example/ });
   expect(
     picker.queryByRole("checkbox", { name: /candidate0 Example/ }),

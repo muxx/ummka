@@ -62,11 +62,11 @@
    container queries, safe-area variables or flex gap. */
 .channels-pane-head[data-inbox],
 .channels-pane-head.collection-header,
-.post-collection-pane > .context-panel-header {
+.context-panel-header[data-list-progress] {
   gap: 0;
 }
 .collection-header__back,
-.post-collection-pane .context-panel-header__back {
+.context-panel-header[data-list-progress] .context-panel-header__back {
   margin-right: 8px;
 }
 .list-refresh,
@@ -79,10 +79,10 @@
   align-items: center;
   gap: 0;
 }
-.list-refresh + .pane-header-actions > button {
-  width: var(--pane-action-size, 32px);
-  height: var(--pane-action-size, 32px);
-}
 .list-refresh + .pane-header-actions > button + button {
   margin-left: var(--pane-action-gap, 2px);
+}
+.list-refresh + .pane-header-actions:not([data-compact-close]) > button {
+  width: var(--pane-action-size, 32px);
+  height: var(--pane-action-size, 32px);
 }

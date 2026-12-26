@@ -156,7 +156,7 @@ export function ChannelFilesPanel(props: Props) {
         icon={<FileIcon />}
         title={t.title}
         subtitle={props.name}
-        status={controls.headerStatus}
+        progress={controls.progress}
         back={{
           label:
             channelPanelBack[props.language][

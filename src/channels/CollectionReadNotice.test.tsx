@@ -7,6 +7,8 @@ import {
 } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChannelListRefresh, ChannelListRetry } from "./ChannelListState.tsx";
+import { SidePanelVisible } from "./ChannelsFrame.tsx";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   type CollectionKind,
@@ -259,6 +261,111 @@ test("nested progress uses the full header breakpoint and checks the title insid
   expect(indicator?.hasAttribute("data-narrow")).toBe(true);
 });
 
+test.each(["channel", "collection", "pane", "search"])(
+  "refresh preserves a renamed %s subtitle without restarting its clock",
+  async (kind) => {
+    vi.useFakeTimers();
+    const resize = mockHeaderResize();
+    const panel = (subtitle: string) => {
+      const progress = <ListRefresh language="en" active />;
+      if (kind === "collection")
+        return (
+          <CollectionHeader
+            icon={null}
+            caption={subtitle}
+            closeLabel="Close collection"
+            close={vi.fn()}
+            compact={false}
+            progress={progress}
+          >
+            <h2>Mentions</h2>
+          </CollectionHeader>
+        );
+      if (kind === "pane")
+        return (
+          <header>
+            <div className="panel-heading">
+              <h1>Directory</h1>
+              <p className="panel-heading__detail">{subtitle}</p>
+            </div>
+            {progress}
+          </header>
+        );
+      if (kind === "search")
+        return (
+          <header>
+            <div className="search-drawer-heading">
+              <h2>Results</h2>
+              <p>{subtitle}</p>
+            </div>
+            {progress}
+          </header>
+        );
+      return (
+        <ContextPanelHeader
+          id="bookmarks"
+          title="Channel bookmarks"
+          subtitle={subtitle}
+          progress={progress}
+        />
+      );
+    };
+    const view = render(panel("Releases"));
+    const header = screen.getByRole("banner");
+    const name = screen.getByText("Releases");
+    const indicator = header.querySelector(".list-refresh");
+    Object.defineProperty(header, "offsetWidth", { value: 479 });
+    Object.defineProperty(name, "scrollWidth", {
+      get: () => (name.textContent === "Releases" ? 65 : 324),
+    });
+    let available = 278;
+    Object.defineProperty(name, "clientWidth", { get: () => available });
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+    await act(async () =>
+      view.rerender(
+        panel("Release coordination and weekly operations reviews with us"),
+      ),
+    );
+    expect(indicator?.hasAttribute("data-visible")).toBe(true);
+    expect(indicator?.hasAttribute("data-narrow")).toBe(true);
+    available = 324;
+    resize(header);
+    expect(indicator?.hasAttribute("data-narrow")).toBe(false);
+  },
+);
+
+test("returning immediately from Channels never shows the previous refresh fade", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: true }),
+  );
+  const panel = (visible: boolean) => (
+    <SidePanelVisible value={visible}>
+      <header>
+        <ChannelListRefresh active language="en" />
+      </header>
+    </SidePanelVisible>
+  );
+  const view = render(panel(true));
+  const header = screen.getByRole("banner");
+  const indicator = header.querySelector(".list-refresh");
+  const animation = {
+    effect: { getComputedTiming: () => ({ progress: 1 }) },
+    cancel: vi.fn(),
+  };
+  Object.defineProperty(indicator, "animate", { value: () => animation });
+  act(() => vi.advanceTimersByTime(5300));
+  expect(screen.getByText("Updating the list…")).toBeTruthy();
+  view.rerender(panel(false));
+  view.rerender(panel(true));
+  expect(header.querySelector("[data-fading], [data-visible]")).toBeNull();
+  act(() => vi.advanceTimersByTime(4999));
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Updating the list…")).toBeTruthy();
+});
+
 test("refresh adapts to Expand and translations at fixed pane width without restarting the fade", () => {
   vi.useFakeTimers();
   const resize = mockHeaderResize();
@@ -407,3 +514,40 @@ test.each(["enter", "visible", "exit"])(
     expect(indicator?.hasAttribute("data-fading")).toBe(false);
   },
 );
+
+test("the header retry keeps its description when only the warning icon fits", () => {
+  const resize = mockHeaderResize();
+  render(
+    <ContextPanelHeader
+      id="members"
+      title="Members"
+      subtitle="# Releases"
+      progress={
+        <ChannelListRetry
+          button={{ current: null }}
+          running={false}
+          read={vi.fn()}
+          language="en"
+        />
+      }
+    />,
+  );
+  const header = screen.getByRole("banner");
+  const button = screen.getByRole("button", { name: "Try again" });
+  const reason = screen.getByText("Update failed: no response");
+  const feedback = button.parentElement;
+  let width = 390;
+  Object.defineProperty(header, "offsetWidth", { get: () => width });
+  resize(header);
+  expect(feedback?.hasAttribute("data-narrow")).toBe(true);
+  expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+  width = 480;
+  resize(header);
+  expect(feedback?.hasAttribute("data-narrow")).toBe(false);
+  expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+  Object.defineProperty(screen.getByText("# Releases"), "scrollWidth", {
+    value: 300,
+  });
+  resize(header);
+  expect(feedback?.hasAttribute("data-narrow")).toBe(true);
+});

@@ -6,6 +6,8 @@ import {
   revealChannelListItem,
 } from "./ChannelListPosition.tsx";
 import {
+  ChannelListRefresh,
+  ChannelListRetry,
   ChannelListStatus,
   channelListAttributes,
   channelListCopy,
@@ -183,7 +185,7 @@ export function useChannelListControls<Row>({
     warm,
   ]);
 
-  const showRefresh = useDelayedVisibility(warm && loading);
+  const showInlineRefresh = useDelayedVisibility(inline && warm && loading);
   function repeat(button: HTMLButtonElement | null) {
     if (!button || retrying) return;
     button.focus({ preventScroll: true });
@@ -264,30 +266,33 @@ export function useChannelListControls<Row>({
     );
   }
 
-  const showRetry = warm && (failed || retrying);
+  const retry = warm && (failed || retrying) && (
+    <ChannelListRetry
+      language={language}
+      button={headerRetry}
+      running={retrying}
+      read={() => repeat(headerRetry.current)}
+      inline={inline}
+    />
+  );
   return {
     listAttributes: channelListAttributes(notice, loading),
     empty: exhausted,
     notice,
-    headerStatus: (showRetry || showRefresh) && (
-      <>
-        <span className="panel-text--secondary">
-          {showRetry ? t.updateFailed : t.updating}
-        </span>
-        {showRetry && (
-          <button
-            ref={headerRetry}
-            type="button"
-            aria-busy={retrying || undefined}
-            aria-disabled={retrying || undefined}
-            onKeyDown={(event) => guardButtonActivation(event, retrying)}
-            onClick={() => repeat(headerRetry.current)}
-          >
-            {retrying ? t.retrying : t.retry}
-          </button>
-        )}
-      </>
-    ),
+    progress:
+      !inline &&
+      (retry || (
+        <ChannelListRefresh
+          active={warm && loading && !hidden}
+          language={language}
+        />
+      )),
+    headerStatus:
+      inline &&
+      (retry ||
+        (showInlineRefresh && (
+          <span className="panel-text--secondary">{t.updating}</span>
+        ))),
     top: (
       <>
         {above && statusBlock}

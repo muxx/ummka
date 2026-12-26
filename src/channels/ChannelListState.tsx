@@ -1,9 +1,10 @@
-import { type RefObject, useContext } from "react";
+import { type RefObject, useContext, useId } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { SidePanelVisible } from "./ChannelsFrame.tsx";
-import { ListLoading } from "./ListLoading.tsx";
+import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { useListHeaderFit } from "./use-list-header-fit.ts";
 import "./channel-list-state.css";
 
 export const channelListCopy = {
@@ -49,6 +50,73 @@ export function channelListAttributes(notice: Notice | null, loading: boolean) {
   return notice?.variant === "loading"
     ? { "data-list-loading": true }
     : { "aria-busy": loading || undefined };
+}
+
+export function ChannelListRefresh({
+  active,
+  language,
+}: {
+  active: boolean;
+  language: EntryLanguage;
+}) {
+  const visible = useContext(SidePanelVisible);
+  // Leaving the pane ends its animation as well as its timer.
+  return visible ? <ListRefresh active={active} language={language} /> : null;
+}
+
+export function ChannelListRetry({
+  language,
+  running,
+  button,
+  read,
+  inline = false,
+}: {
+  language: EntryLanguage;
+  running: boolean;
+  button: RefObject<HTMLButtonElement | null>;
+  read: () => void;
+  inline?: boolean;
+}) {
+  const text = channelListCopy[language];
+  const reason = useId();
+  const feedback = useListHeaderFit<HTMLDivElement>(
+    !inline && !running,
+    language,
+  );
+  const content = (
+    <>
+      {(!running || inline) && (
+        <span className="panel-text--secondary" id={reason}>
+          {text.updateFailed}
+        </span>
+      )}
+      <button
+        ref={button}
+        type="button"
+        aria-describedby={!running || inline ? reason : undefined}
+        aria-busy={running || undefined}
+        aria-disabled={running || undefined}
+        onKeyDown={(event) => guardButtonActivation(event, running)}
+        onClick={read}
+      >
+        {running ? text.retrying : text.retry}
+      </button>
+    </>
+  );
+  if (inline) return content;
+  return (
+    <div
+      ref={feedback}
+      className="context-panel-header__status channel-list-retry"
+    >
+      {!running && (
+        <span aria-hidden="true" data-tooltip={text.updateFailed}>
+          !
+        </span>
+      )}
+      {content}
+    </div>
+  );
 }
 
 export function ChannelListStatus({

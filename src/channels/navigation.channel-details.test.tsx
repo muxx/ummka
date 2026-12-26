@@ -1363,6 +1363,7 @@ test.each([
 ] as const)(
   "keeps the confirmed empty %s until a delayed denial and clears that reading",
   async (section, empty, denied) => {
+    if (isAndroid) resizeWorkspace(390);
     const { account } = fixture();
     let reject!: (error: ResponseError) => void;
     const failure = new Promise<never>((_, fail) => {
@@ -1421,11 +1422,38 @@ test.each([
     const first = await open().findByRole("heading", { name: empty });
     back();
     expect(first.isConnected).toBe(false);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const returned = open();
+    try {
+      expect(document.activeElement).toBe(
+        returned.getByRole("heading", { name: section }),
+      );
+
+      const header = returned
+        .getByRole("heading", { name: section })
+        .closest("header");
+      const title = header?.querySelector(".context-panel-header__subtitle");
+      expect(title?.textContent).toContain("Home");
+      if (isAndroid) {
+        act(() => vi.advanceTimersByTime(4000));
+        fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+        act(() => vi.advanceTimersByTime(5500));
+        expect(returned.queryByText("Updating the list…")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+      }
+      const focus = document.activeElement;
+      act(() => vi.advanceTimersByTime(4999));
+      expect(returned.queryByText("Updating the list…")).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(returned.getByText("Updating the list…").closest("header")).toBe(
+        header,
+      );
+      expect(title?.isConnected).toBe(true);
+      expect(document.activeElement).toBe(focus);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(returned.getByRole("heading", { name: empty })).toBeTruthy();
-    expect(document.activeElement).toBe(
-      returned.getByRole("heading", { name: section }),
-    );
     await waitFor(() => expect(read()).toHaveBeenCalledTimes(2));
     await act(async () => {
       reject(new ResponseError(new Response(null, { status: 403 })));

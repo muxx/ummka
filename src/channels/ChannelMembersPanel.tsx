@@ -293,7 +293,7 @@ export function ChannelMembersPanel({
         icon={<MembersIcon />}
         title={t.title}
         subtitle={name}
-        status={controls.headerStatus}
+        progress={controls.progress}
         back={{
           label: activeManagement
             ? memberText.done
@@ -431,6 +431,7 @@ export function ChannelMembersPanel({
         <ChannelMemberPicker
           account={management.account}
           channelId={channelId}
+          channelName={name}
           teamId={management.teamId}
           language={language}
           nameFormat={nameFormat}

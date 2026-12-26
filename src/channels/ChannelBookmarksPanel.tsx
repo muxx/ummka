@@ -23,6 +23,8 @@ import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { FileIcon } from "./ChannelFilesPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import {
+  ChannelListRefresh,
+  ChannelListRetry,
   ChannelListStatus,
   channelListAttributes,
   channelListCopy,
@@ -61,7 +63,6 @@ export const bookmarkCopy = {
     noFeature: "This server doesn’t offer channel bookmarks",
     loading: "Loading bookmarks…",
     updating: "Updating bookmarks…",
-    updateFailed: "Update failed: no response",
     updateAnnouncement:
       "Bookmarks couldn’t update. The server didn’t return the list",
     updated: "Bookmarks updated",
@@ -82,7 +83,6 @@ export const bookmarkCopy = {
     noFeature: "На этом сервере их нет",
     loading: "Загружаем закладки…",
     updating: "Обновляем закладки…",
-    updateFailed: "Не обновились: нет ответа",
     updateAnnouncement: "Закладки не обновились. Сервер не вернул список",
     updated: "Закладки обновлены",
     openLink: "Открыть ссылку",
@@ -641,8 +641,16 @@ export function ChannelBookmarksPanel(props: Props) {
   const revisiting = returning && !writeCheck;
   const refreshing = Boolean(visible) && loading && !waitForWrite;
   const refreshFailed = Boolean(visible) && failed;
-  const showRefresh = useDelayedVisibility(refreshing);
-  const updateRetry = refreshFailed || (refreshing && retrying);
+  const showWriteCheck = useDelayedVisibility(refreshing && !revisiting);
+  const updateRetry = (refreshFailed || (refreshing && retrying)) && (
+    <ChannelListRetry
+      language={language}
+      button={refreshButton}
+      running={retrying}
+      read={() => repeat(refreshButton.current)}
+      inline={!revisiting}
+    />
+  );
   const focusHeading = () => heading.current?.focus({ preventScroll: true });
   function reload(focus?: BookmarkFocus) {
     refreshFocus.current = focus;
@@ -765,29 +773,22 @@ export function ChannelBookmarksPanel(props: Props) {
         icon={<BookmarkIcon />}
         title={t.title}
         subtitle={props.name}
-        status={
-          (updateRetry || showRefresh) && (
-            <>
-              <span className="panel-text--secondary">
-                {updateRetry
-                  ? t.updateFailed
-                  : revisiting
-                    ? listText.updating
-                    : t.updating}
-              </span>
-              {updateRetry && (
-                <button
-                  type="button"
-                  ref={refreshButton}
-                  aria-disabled={retrying || undefined}
-                  aria-busy={retrying || undefined}
-                  onClick={() => repeat(refreshButton.current)}
-                >
-                  {retrying ? listText.retrying : listText.retry}
-                </button>
-              )}
-            </>
+        progress={
+          revisiting && updateRetry ? (
+            updateRetry
+          ) : (
+            <ChannelListRefresh
+              active={revisiting && refreshing}
+              language={language}
+            />
           )
+        }
+        status={
+          !revisiting &&
+          (updateRetry ||
+            (showWriteCheck && (
+              <span className="panel-text--secondary">{t.updating}</span>
+            )))
         }
         back={{
           label:
