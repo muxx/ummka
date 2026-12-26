@@ -107,7 +107,11 @@ export function useChannelRefreshStatus(
       return;
     }
     if (!focused.current) return;
-    if (document.activeElement === document.body && visible) {
+    const active = document.activeElement;
+    const disappearing =
+      (compact && active === retry.current) ||
+      ((below || (busy && !compact)) && active === opener.current);
+    if ((active === document.body || disappearing) && visible) {
       const target = failure
         ? compact
           ? opener.current
@@ -116,7 +120,7 @@ export function useChannelRefreshStatus(
       target?.focus({ preventScroll: true });
     }
     if (!failure || !visible) focused.current = null;
-  }, [failure, visible, below, compact, details]);
+  }, [failure, visible, below, compact, details, busy]);
 
   if (!failure)
     return {

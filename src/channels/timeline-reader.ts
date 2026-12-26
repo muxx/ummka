@@ -412,7 +412,14 @@ export function createTimelineReader(
       }
     | undefined;
   let changed = false;
-  let deferredBookmark: "current" | "checked" | undefined;
+  // Keep the accepted check's identity while a covering pane prevents measurement.
+  let deferredBookmark: "current" | AbortSignal | undefined;
+  function retrySignal() {
+    return (
+      manualRetry ??
+      (deferredBookmark === "current" ? undefined : deferredBookmark)
+    );
+  }
   let historyRevision = 0;
   let retryChange = false;
 
@@ -699,7 +706,7 @@ export function createTimelineReader(
   }
 
   function deferBookmark(checked = false) {
-    deferredBookmark = checked ? "checked" : "current";
+    deferredBookmark = checked && manualRetry ? manualRetry : "current";
     changed = true;
   }
 
@@ -846,7 +853,7 @@ export function createTimelineReader(
         changed = true;
         return;
       }
-      const checked = deferredBookmark === "checked";
+      const checked = typeof deferredBookmark === "object";
       deferredBookmark = undefined;
       removedWhileHidden.clear();
       if (result.positionLost) {
@@ -877,7 +884,7 @@ export function createTimelineReader(
         const failure = workspaceFailure(error, "storage");
         if (failure === "storage") {
           retryChange = true;
-          const checked = deferredBookmark === "checked";
+          const checked = typeof deferredBookmark === "object";
           if (checked) deferredBookmark = "current";
           publish({
             ...state,
@@ -1072,6 +1079,7 @@ export function createTimelineReader(
   }
 
   function clearPage(status: Status, cutoff = 0) {
+    deferredBookmark = undefined;
     returnPlace = undefined;
     publish({
       ...empty(status),
@@ -1136,7 +1144,8 @@ export function createTimelineReader(
       observations,
     };
     const { signal } = operation;
-    if (!edge && deferredBookmark === "checked") deferredBookmark = "current";
+    if (!edge && typeof deferredBookmark === "object")
+      deferredBookmark = "current";
     if (retry) manualRetry = signal;
     const scope = { channelId, collapsedThreads };
     if (preparedEdge)
@@ -1793,13 +1802,14 @@ export function createTimelineReader(
     },
     getSnapshot: () => state,
     get retryingRefresh() {
-      return !!manualRetry && !manualRetry.aborted;
+      const signal = retrySignal();
+      return !!signal && !signal.aborted;
     },
     historyCheck(): AbortSignal | false {
       const signal =
         pending?.request === "channel"
           ? pending.controller.signal
-          : manualRetry;
+          : retrySignal();
       return online && state.page && signal && !signal.aborted ? signal : false;
     },
     subscribe(listener: () => void) {
@@ -1872,6 +1882,7 @@ export function createTimelineReader(
     stop() {
       adjacent.cancel();
       online = undefined;
+      deferredBookmark = undefined;
       interruptPrefetch();
       savedEndCheck?.abort();
       changed = false;
@@ -1896,10 +1907,8 @@ export function createTimelineReader(
     },
     restrictHistory,
     retry() {
-      if (
-        typeof pending?.request === "object" ||
-        (manualRetry && !manualRetry.aborted)
-      )
+      const active = retrySignal();
+      if (typeof pending?.request === "object" || (active && !active.aborted))
         return;
       // Repairing a live projection alone cannot confirm a failed server check.
       if (!retryChange || state.refreshFailure)

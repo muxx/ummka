@@ -4609,11 +4609,46 @@ test("a server retry completed under a thread settles on uncover", async () => {
     let height = 0;
     Object.defineProperty(pane, "clientHeight", { get: () => height });
     await act(async () => server.resolve({ kind: "applied" }));
+    const local = deferred<LocalChannelWindow>();
+    native.readChannelWindow.mockReturnValueOnce(local.promise);
     height = 100;
     await act(async () => resized());
+    expect(view.result.current.retryingRefresh).toBe(true);
+    act(() => {
+      void view.result.current.retry();
+    });
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
+    await act(async () => local.resolve(end(root)));
+    expect(view.result.current.retryingRefresh).toBe(false);
     expect(view.result.current.status).toBe("ready");
     expect(view.result.current.refreshFailure).toBeUndefined();
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("an event in a 240-post saved span uses a bounded recount", async () => {
+  const native = account();
+  const posts = Array.from({ length: 240 }, (_, i) => ({
+    ...root,
+    id: String(i).padStart(26, "0"),
+    createAt: 300 - i,
+  }));
+  posts[0].type = "system_displayname_change";
+  native.readChannelWindow.mockResolvedValue(end(...posts));
+  native.refreshChannelHistory
+    .mockRejectedValueOnce(Error("network"))
+    .mockImplementation(async (_q, _signal, verified) => {
+      verified?.(posts[0].id);
+      return { kind: "applied" };
+    });
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([posts[65].id]);
+  await act(async () => view.result.current.retry());
+  expect(native.refreshChannelHistory.mock.calls[2][0]).toMatchObject({
+    perPage: 200,
+  });
+  expect(view.result.current.page?.posts).toHaveLength(240);
+  expect(view.result.current.refreshFailure).toBeUndefined();
 });
