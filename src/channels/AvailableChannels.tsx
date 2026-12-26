@@ -78,7 +78,7 @@ export function AvailableChannels({
     edge = useRef<HTMLButtonElement>(null),
     opener = useRef<HTMLButtonElement | null>(null),
     statusHeading = useRef<HTMLHeadingElement>(null);
-  const refreshOnReturn = useRef(false);
+  const refreshOnReturn = useRef<"visit" | { query: string } | null>(null);
   const retryRows = useRef<Set<string> | null>(null);
   useEffect(() => {
     const next = {
@@ -134,11 +134,26 @@ export function AvailableChannels({
       model?.list.close();
     }
   }, [page?.status, search?.status, sessionIssue, denied, model]);
+  // A manual retry keeps its inline control and reason until the request settles.
+  // Automatic refreshes have no inline notice and only use the header.
+  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
+    null,
+  );
   const membershipKnown = Boolean(state.value);
   useLayoutEffect(() => {
     if (!model) return;
-    if (!visible) refreshOnReturn.current = true;
+    if (!visible) refreshOnReturn.current = "visit";
     if (!active || !online || !membershipKnown || denied) {
+      // pause() keeps the confirmed rows and resets the status to ready.
+      // Remember only the interrupted refresh, never a continuation or join.
+      const reading = query ? model.search : model.list;
+      if (
+        active &&
+        !denied &&
+        !retryReason &&
+        reading.getSnapshot().status === "refreshing"
+      )
+        refreshOnReturn.current = { query };
       model.list.pause();
       model.search.pause();
       if (!active) {
@@ -152,8 +167,9 @@ export function AvailableChannels({
       }
       return;
     }
-    const reenter = refreshOnReturn.current;
-    refreshOnReturn.current = false;
+    const resume = refreshOnReturn.current;
+    const reenter = resume === "visit" || resume?.query === query;
+    refreshOnReturn.current = null;
     if (query) {
       model.list.pause();
       if (reenter || model.search.getSnapshot().status === "idle")
@@ -171,6 +187,7 @@ export function AvailableChannels({
     model,
     online,
     query,
+    retryReason,
     selectedTab,
     visible,
   ]);
@@ -244,11 +261,6 @@ export function AvailableChannels({
     : !["offline", "network", "storage"].includes(state.status);
   const refreshFailed =
     hasResponse && failed && (searching || page?.failed === "refresh");
-  // A manual retry keeps its inline control and reason until the request settles.
-  // Automatic refreshes have no inline notice and only use the header.
-  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
-    null,
-  );
   useLayoutEffect(() => {
     if (!active || !refreshing) setRetryReason(null);
   }, [active, refreshing]);

@@ -671,3 +671,104 @@ test("a failed directory retry restores the focused button without taking focus 
   expect(document.activeElement).toBe(field);
   expect(retry.isConnected).toBe(false);
 });
+
+async function beginAvailableRefresh(kind: string) {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  const search = kind === "search";
+  if (search) {
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "release" },
+    });
+    await advance(100);
+  }
+  const read = search
+    ? account.searchChannelDirectory
+    : account.readChannelDirectoryPage;
+  update({ visible: false });
+  return { account, update, read, search };
+}
+
+test.each(["page", "search"])(
+  "reconnect retries an interrupted %s refresh once",
+  async (kind) => {
+    const { account, update, read, search } = await beginAvailableRefresh(kind);
+    let fail!: (error: Error) => void;
+    read.mockReturnValueOnce(
+      new Promise<never>((_, reject) => {
+        fail = reject;
+      }),
+    );
+    update({});
+    await advance(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    const row = screen.getByText("Release notes");
+    const action = screen.getByRole("button", { name: "Release notes" });
+    action.focus();
+    const signal = search
+      ? account.searchChannelDirectory.mock.calls[1][2]
+      : account.readChannelDirectoryPage.mock.calls[1][1];
+    update({ online: false });
+    expect(signal?.aborted).toBe(true);
+    expect(row.isConnected).toBe(true);
+    update({});
+    await advance(100);
+    update({});
+    await act(async () => fail(Error("network")));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(action);
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
+test("returning online neither checks a settled page nor revives a cleared search", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  update({ online: false });
+  update({});
+  await advance(0);
+  expect(account.readChannelDirectoryPage).toHaveBeenCalledOnce();
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "release" },
+  });
+  await advance(100);
+  update({ visible: false });
+  account.searchChannelDirectory.mockImplementationOnce(
+    () => new Promise(() => {}),
+  );
+  update({});
+  await advance(0);
+  update({ online: false });
+  fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
+  update({});
+  browse();
+  await advance(100);
+  expect(account.searchChannelDirectory).toHaveBeenCalledTimes(2);
+  expect(account.readChannelDirectoryPage).toHaveBeenCalledOnce();
+  expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
+});
+
+test.each(["page", "search"])(
+  "reconnect leaves a manual %s retry to the user",
+  async (kind) => {
+    const { read, update } = await beginAvailableRefresh(kind);
+    read.mockRejectedValueOnce(Error("network"));
+    update({});
+    await advance(0);
+    read.mockReturnValueOnce(new Promise<never>(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await advance(0);
+    expect(read).toHaveBeenCalledTimes(3);
+    update({ online: false });
+    update({});
+    await advance(100);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("Release notes")).toBeTruthy();
+  },
+);
