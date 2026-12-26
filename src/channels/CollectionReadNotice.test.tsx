@@ -143,6 +143,45 @@ test.each(["all", "pins"] as const)(
   },
 );
 
+test.each(["mentions", "reactions"] as const)(
+  "a generic %s failure has the same reason in speech and details",
+  (kind) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    render(<Collection kind={kind} status="network" refresh={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toMatch(
+      /couldn’t update\. Showing the previous response$/,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t update the list" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Couldn’t update the list" }),
+    ).toBeTruthy();
+  },
+);
+
+test.each(["toggleAttribute", "ResizeObserver"])(
+  "compact retry opens without %s",
+  (api) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    const retry = vi.fn();
+    const original = Element.prototype.toggleAttribute;
+    if (api === "ResizeObserver") vi.stubGlobal(api, undefined);
+    else Reflect.deleteProperty(Element.prototype, api);
+    try {
+      render(<Collection kind="all" status="unknown" refresh={retry} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Couldn’t update the list" }),
+      );
+      fireEvent(window, new Event("resize"));
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(retry).toHaveBeenCalledOnce();
+    } finally {
+      Element.prototype.toggleAttribute = original;
+    }
+  },
+);
+
 test("the compact retry stays available after storage failure and closes on success", () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
   const retry = vi.fn();
