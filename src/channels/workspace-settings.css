@@ -575,52 +575,73 @@
   opacity: 0.6;
 }
 /* Dim only the contents. Preserve the border, focus ring and text contrast. */
-@media not all and (forced-colors: active) {
-  .workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
-  .workspace-settings__panel .settings-check[data-slow="true"] > span {
+.workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
+.workspace-settings__panel .settings-check[data-slow="true"] > span {
+  color: var(--pending-ink);
+  opacity: 0.6;
+}
+@supports (accent-color: black) {
+  .workspace-settings__panel .settings-check[data-slow="true"] > input {
     color: var(--pending-ink);
+    accent-color: currentColor;
     opacity: 0.6;
   }
-  @supports (accent-color: black) {
-    .workspace-settings__panel .settings-check[data-slow="true"] > input {
-      color: var(--pending-ink);
-      accent-color: currentColor;
-      opacity: 0.6;
-    }
-    .workspace-settings__panel
-      .settings-check[data-slow="true"]
-      > input:not(:checked),
-    .workspace-settings__panel
-      .settings-check[data-slow="true"]
-      > input:disabled {
-      -webkit-appearance: none;
-      appearance: none;
-      box-sizing: border-box;
-      border: 1px solid currentColor;
-      border-radius: 4px;
-    }
-    .workspace-settings__panel
-      .settings-check[data-slow="true"]
-      > input:disabled:checked {
-      position: relative;
-      background: currentColor;
-    }
-    .workspace-settings__panel
-      .settings-check[data-slow="true"]
-      > input:disabled:checked::after {
-      content: "";
-      position: absolute;
-      top: 1px;
-      left: 5px;
-      width: 4px;
-      height: 9px;
-      border: solid var(--canvas);
-      border-width: 0 2px 2px 0;
-      transform: rotate(45deg);
-    }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:not(:checked),
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 4px;
   }
-  .workspace-settings__panel .settings-check[data-slow="true"] small {
-    color: inherit;
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked {
+    position: relative;
+    background: currentColor;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    left: 5px;
+    width: 4px;
+    height: 9px;
+    border: solid var(--canvas);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+}
+.workspace-settings__panel .settings-check[data-slow="true"] small {
+  color: inherit;
+}
+@media (forced-colors: active) {
+  .workspace-settings__panel [data-slow="true"] > .window-select__trigger > *,
+  .workspace-settings__panel .settings-check[data-slow="true"] > span,
+  .workspace-settings__panel .settings-check[data-slow="true"] > input {
+    opacity: 1;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:not(:checked),
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked {
+    -webkit-appearance: auto;
+    appearance: auto;
+    background: revert;
+    border: revert;
+  }
+  .workspace-settings__panel
+    .settings-check[data-slow="true"]
+    > input:disabled:checked::after {
+    content: none;
   }
 }
 :root[data-keyboard-navigation] .settings-check[data-focused] {
