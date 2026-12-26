@@ -743,6 +743,24 @@ export function useWorkspaceThreadInbox(
   );
   const active =
     inbox && visible && !paused && !accessDenied ? selection : null;
+  // A failed destination check can leave a readable SQLite window mounted.
+  // Retry just the confirmation without selecting the discussion again.
+  const failedRoot =
+    active?.post &&
+    !active.confirmedRoot &&
+    (active.issue === "network" || active.issue === "storage")
+      ? active.post
+      : undefined;
+  const retryRoot = useCallback(() => {
+    if (!failedRoot || opening.current || !connected.current) return;
+    const { id, channelId } = failedRoot;
+    const request = { id, channelId, controller: new AbortController() };
+    opening.current = request;
+    setSelection((prior) =>
+      prior?.id === id ? { ...prior, opening: true, issue: null } : prior,
+    );
+    void readRoot(request);
+  }, [failedRoot, readRoot]);
   const resumeAccessRead = useEffectEvent(() => {
     if (active?.localReady && active.issue === "network" && active.row)
       void choose(active.row);
@@ -829,6 +847,7 @@ export function useWorkspaceThreadInbox(
     pause,
     resume,
     choose,
+    retryRoot: failedRoot ? retryRoot : undefined,
     localRead,
     finishOpening,
     registerWindow,

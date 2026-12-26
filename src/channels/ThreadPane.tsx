@@ -246,6 +246,8 @@ type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
 type SelectionMotion = Direction | "neutral";
 type InboxWindow = {
+  retryRoot?: () => void;
+  rootStorageFailure?: boolean;
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
@@ -1719,40 +1721,56 @@ function ThreadContent({
   // Only a blocking mark lookup belongs to the saved history status.
   // Permalinks can read their page independently of the mark.
   const markFailure = waitingForMark ? retryObservation : undefined;
-  const [retryingMark, setRetryingMark] = useState<Reader>();
+  const rootFailure = !hasAvailableRoot ? inboxWindow?.retryRoot : undefined;
+  const rootStorageFailure = !!rootFailure && inboxWindow?.rootStorageFailure;
+  const [retryingOpening, setRetryingOpening] = useState<Reader>();
   const check = state.refreshFailure;
   const pageFailed =
     state.up.status === "error" || state.down.status === "error";
-  const checkingMark =
-    retryingMark === reader &&
+  // The mark and root can finish in either order. Wait for both before
+  // offering another attempt, even if the first one has already failed.
+  const openingPending =
+    (waitingForMark && !markFailure) || inboxWindow?.opening;
+  const checkingOpening =
+    retryingOpening === reader &&
     online &&
-    !markFailure &&
+    (openingPending || (!markFailure && !rootFailure)) &&
     !check &&
-    !pageFailed &&
     refreshed !== reader;
   useEffect(() => {
-    if (retryingMark && !checkingMark) setRetryingMark(undefined);
-  }, [retryingMark, checkingMark]);
-  const showCheck = !!(check || markFailure || checkingMark);
+    if (retryingOpening && !checkingOpening) setRetryingOpening(undefined);
+  }, [retryingOpening, checkingOpening]);
+  const showCheck = !!(check || markFailure || rootFailure || checkingOpening);
   const refreshStatus = useMemo(
     () =>
       showCheck
         ? {
             failure: {
               viewport,
-              storage: check?.storage ?? false,
-              // One manual action spans the mark and the subsequent page.
-              busy: checkingMark ? reader.signal : check?.busy,
+              storage: check?.storage ?? !!rootStorageFailure,
+              // Only the opening request ends this retry. A separate local
+              // page can fail at either edge while the opening is pending.
+              busy: checkingOpening ? reader.signal : check?.busy,
               retry: () => {
-                if (markFailure) {
-                  setRetryingMark(reader);
-                  markFailure();
+                if (markFailure || rootFailure) {
+                  setRetryingOpening(reader);
+                  markFailure?.();
+                  rootFailure?.();
                 } else void reader.retryRefresh();
               },
             },
           }
         : { refreshed: viewport },
-    [showCheck, check, checkingMark, markFailure, reader, viewport],
+    [
+      showCheck,
+      check,
+      checkingOpening,
+      markFailure,
+      rootFailure,
+      rootStorageFailure,
+      reader,
+      viewport,
+    ],
   );
   const playedSelectionMotion = useRef(false);
   const offset = reader.hasStoredWindow

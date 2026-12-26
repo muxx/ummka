@@ -5615,6 +5615,8 @@ export function ChannelsWorkspace({
                       selection
                         ? {
                             confirmedRoot: selection.confirmedRoot,
+                            retryRoot: inbox.retryRoot,
+                            rootStorageFailure: selection.issue === "storage",
                             replyCount: selectionRow?.replyCount,
                             opening: selection.opening,
                             restoreFocus: selection.restoreFocus,
