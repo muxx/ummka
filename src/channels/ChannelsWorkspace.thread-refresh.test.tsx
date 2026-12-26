@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import * as scrollRange from "./timeline-scroll-range.ts";
 import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 import {
   inboxItem,
@@ -117,14 +118,15 @@ test("a late retry cannot announce success in a closed thread", async () => {
 });
 
 test.each([
-  [1, 420],
-  [1.25, 420],
-  [1, 895],
-  [1.25, 895],
-  [1.25, 900],
+  [1, 420, 0],
+  [1.25, 420, 0],
+  [1, 895, 0],
+  [1.25, 895, 0],
+  [1.25, 900, 0],
+  [1.25, 900, 0.8],
 ])(
-  "a long channel name keeps the visible reply aligned through the fallback bar at zoom %s and scrollTop %s",
-  async (zoom, top) => {
+  "a long channel name keeps the visible reply aligned through the fallback bar at zoom %s and scrollTop %s (rounding %s)",
+  async (zoom, top, rounding) => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
       function (this: HTMLElement) {
@@ -140,15 +142,17 @@ test.each([
       throw Error("Missing thread or status");
     let inset = 0;
     Object.defineProperty(bar, "offsetHeight", { get: () => inset });
+    // At 125% zoom one device pixel can disappear from the CSSOM range.
+    const maximum = () => feed.scrollHeight - feed.clientHeight + rounding;
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, offset) => Math.min(offset, maximum()),
+    );
     let scrollTop = 0;
     Object.defineProperties(feed, {
       scrollTop: {
-        get: () => Math.min(scrollTop, feed.scrollHeight - feed.clientHeight),
+        get: () => Math.min(scrollTop, maximum()),
         set: (value: number) => {
-          scrollTop = Math.max(
-            0,
-            Math.min(value, feed.scrollHeight - feed.clientHeight),
-          );
+          scrollTop = Math.max(0, Math.min(value, maximum()));
         },
       },
       clientHeight: { get: () => Number.parseFloat(feed.style.height) || 300 },

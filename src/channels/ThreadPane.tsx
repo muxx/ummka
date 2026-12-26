@@ -146,6 +146,7 @@ import {
   setTimelineScrollTop,
   type TimelineScrollCorrection,
   trackTimelineReader,
+  withinEndDistance,
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
@@ -2683,9 +2684,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         ...place,
         // The follow tolerance is for arriving replies. A status row
         // must preserve even a small gap the reader left at the end.
-        atEnd:
-          place.atEnd &&
-          pane.scrollTop >= pane.scrollHeight - pane.clientHeight,
+        atEnd: place.atEnd && withinEndDistance(pane, 0),
         top: Math.max(0, place.top + change),
         offset: (place.offset ?? 0) - change,
         fragment: fragment && {
