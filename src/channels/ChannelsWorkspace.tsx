@@ -2653,10 +2653,6 @@ export function ChannelsWorkspace({
     void timeline.retry();
     retryEvents?.();
   }
-  const refreshReason =
-    timeline.refreshNotice && timeline.notice
-      ? timeline.notice
-      : timeline.status;
   const refreshFailure =
     onChannelPage &&
     channel &&
@@ -2665,14 +2661,12 @@ export function ChannelsWorkspace({
     online &&
     timeline.canRetry &&
     timeline.page?.posts.length &&
-    (timeline.retryingRefresh ||
-      refreshReason === "network" ||
-      refreshReason === "storage")
+    (timeline.retryingRefresh || timeline.refreshFailure)
       ? {
           viewport: timeline.viewport,
           busy:
             (timeline.retryingRefresh && timeline.historyCheck) || undefined,
-          storage: refreshReason === "storage",
+          storage: timeline.refreshFailure === "storage",
           retry: retryHistory,
         }
       : undefined;

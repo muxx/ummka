@@ -225,7 +225,7 @@ type Status =
 type Snapshot = {
   status: Status;
   notice: Status | null;
-  refreshNotice?: boolean;
+  refreshFailure?: "network" | "storage";
   page: LocalChannelWindow | null;
   edges: TimelineEdgeReads;
   focus: {
@@ -703,7 +703,7 @@ export function createTimelineReader(
     changed = true;
   }
 
-  async function readChanges(extend?: TimelineDirection, retry = false) {
+  async function readChanges(extend?: TimelineDirection) {
     if (
       !changed ||
       needsProof ||
@@ -733,10 +733,6 @@ export function createTimelineReader(
     const operation = new AbortController();
     const observations = pageObservations();
     projection = { controller: operation, observations };
-    if (retry) {
-      manualRetry = operation.signal;
-      notify();
-    }
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
@@ -872,13 +868,12 @@ export function createTimelineReader(
         const failure = workspaceFailure(error, "storage");
         if (failure === "storage") {
           retryChange = true;
-          publish({ ...state, notice: failure, refreshNotice: false });
+          publish({ ...state, notice: failure });
         } else clearPage(failure);
       }
     } finally {
       if (projection?.controller === operation) projection = undefined;
-      finishRetry(operation.signal);
-      if (changed) void readChanges(extend);
+      if (changed) await readChanges(extend);
     }
   }
 
@@ -1174,6 +1169,7 @@ export function createTimelineReader(
           page,
           edges,
           latest: page.newer.kind === "end",
+          refreshFailure: edge ? state.refreshFailure : undefined,
           status: "ready",
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,
@@ -1573,7 +1569,12 @@ export function createTimelineReader(
               state.page?.posts.length &&
               (status === "storage" || status === "network")
             ) {
-              publish({ ...state, status, notice: null });
+              publish({
+                ...state,
+                status,
+                notice: null,
+                refreshFailure: status,
+              });
               return;
             }
             if (confirmation?.kind === "inaccessible") {
@@ -1592,6 +1593,10 @@ export function createTimelineReader(
                       status !== "unauthorized",
               ),
               page: value,
+              refreshFailure:
+                status === "network" || status === "storage"
+                  ? status
+                  : undefined,
               edges: state.edges,
               firstInaccessiblePostTime: Math.max(
                 value?.firstInaccessiblePostTime ?? 0,
@@ -1613,7 +1618,7 @@ export function createTimelineReader(
           savedWasShown ||
           (retry && state.page?.posts.length && !needsProof)
         )
-          publish({ ...state, notice: failure, refreshNotice: true });
+          publish({ ...state, notice: failure, refreshFailure: failure });
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
@@ -1634,8 +1639,13 @@ export function createTimelineReader(
         pending = undefined;
         if (!edge && state.page && !retry) notify();
       }
+      // A concurrent commit can invalidate the saved projection. Keep the
+      // same retry until the replacement at the current anchors settles.
+      if (changed) {
+        const updated = readChanges(recoverEdge);
+        if (retry) await updated;
+      }
       finishRetry(signal);
-      if (changed) void readChanges(recoverEdge);
       startPrefetch();
     }
   }
@@ -1842,13 +1852,12 @@ export function createTimelineReader(
         (manualRetry && !manualRetry.aborted)
       )
         return;
-      if (!retryChange) return read(undefined, !!state.page?.posts.length);
+      // Repairing a live projection alone cannot confirm a failed server check.
+      if (!retryChange || state.refreshFailure)
+        return read(undefined, !!state.page?.posts.length);
       if (projection) return;
       changed = true;
-      return readChanges(
-        undefined,
-        state.status === "network" || state.status === "storage",
-      );
+      return readChanges();
     },
     showLatest() {
       if (state.status !== "positionLost") return;
@@ -1942,6 +1951,7 @@ export function createTimelineReader(
         publish({
           ...state,
           status: online ? "ready" : "offline",
+          refreshFailure: undefined,
           page,
           focus:
             focus?.focusedReply && rootAt !== undefined
@@ -2035,8 +2045,7 @@ export function createTimelineReader(
       } catch (error) {
         if (!operation.signal.aborted) {
           const failure = workspaceFailure(error, "storage");
-          if (failure === "storage")
-            publish({ ...state, notice: failure, refreshNotice: false });
+          if (failure === "storage") publish({ ...state, notice: failure });
           else clearPage(failure);
         }
         return false;

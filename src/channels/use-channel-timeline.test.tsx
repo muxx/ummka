@@ -4339,7 +4339,7 @@ test("recovery protects visible rows and the requested newer extent in a full ch
   expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
 });
 
-test("a failed check followed by a storage error has a single local retry", async () => {
+test("one manual retry repairs storage, checks the server and finishes pending live reads", async () => {
   const native = account();
   native.readChannelWindow.mockResolvedValue(end(root));
   native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
@@ -4350,7 +4350,14 @@ test("a failed check followed by a storage error has a single local retry", asyn
   await act(async () => native.notify(channelId));
   expect(view.result.current.notice).toBe("storage");
   const local = deferred<LocalChannelWindow>();
-  native.readChannelWindow.mockClear().mockReturnValueOnce(local.promise);
+  const server = deferred<{ kind: "applied" }>();
+  const replacement = deferred<LocalChannelWindow>();
+  native.refreshChannelHistory.mockReturnValueOnce(server.promise);
+  native.readChannelWindow
+    .mockClear()
+    .mockReturnValueOnce(local.promise)
+    .mockResolvedValueOnce(end(root))
+    .mockReturnValueOnce(replacement.promise);
   act(() => {
     void view.result.current.retry();
   });
@@ -4358,11 +4365,32 @@ test("a failed check followed by a storage error has a single local retry", asyn
   act(() => {
     void view.result.current.retry();
   });
+  await act(async () => native.notify(channelId));
   await act(async () => local.resolve(end(root)));
+  expect(view.result.current.retryingRefresh).toBe(true);
   expect(native.readChannelWindow).toHaveBeenCalledOnce();
-  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
+  await act(async () => server.resolve({ kind: "applied" }));
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(3);
+  expect(view.result.current.retryingRefresh).toBe(true);
+  await act(async () => replacement.resolve(end(root)));
   expect(view.result.current.retryingRefresh).toBe(false);
+  expect(view.result.current.refreshFailure).toBeUndefined();
   expect(view.result.current.notice).toBeNull();
+});
+
+test("a live local read cannot confirm a failed channel check", async () => {
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(end(root));
+  native.refreshChannelHistory.mockRejectedValue(Error("network"));
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([root.id], true);
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.refreshFailure).toBe("network");
+  await act(async () => view.result.current.retry());
+  expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
+  expect(view.result.current.refreshFailure).toBe("network");
 });
 
 test("a live cutoff during a failed check keeps only permitted messages on retry failure", async () => {
