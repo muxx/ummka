@@ -17,7 +17,10 @@ export const AvatarPresenceScope = createContext<
   readonly HTMLElement[] | false
 >([]);
 
-export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
+export function useVisibleAvatarPresence(
+  profile?: ProfileAvatarIdentity,
+  ownerCandidate?: string,
+) {
   const { presence } = useContext(ProfileCardSettings);
   const enabled = useContext(DisplayPreferences)?.showPostPresence !== false;
   const scope = useContext(AvatarPresenceScope);
@@ -26,7 +29,9 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
     target.current = element;
   }, []);
   const observer = presence?.connection.presence;
-  const self = presence?.userId === profile?.id;
+  // Only the signed-in author can be identified without a directory profile.
+  const id = profile?.id ?? ownerCandidate;
+  const self = presence?.userId === id;
   const sessionIssue = presence?.sessionIssue;
   const userId =
     enabled &&
@@ -34,8 +39,9 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
     presence &&
     !profile?.isBot &&
     !profile?.deleteAt &&
-    isMattermostId(profile?.id)
-      ? profile.id
+    (!ownerCandidate || (self && ownerCandidate === id)) &&
+    isMattermostId(id)
+      ? id
       : undefined;
   const [result, setResult] = useState<{
     userId: string;
@@ -53,30 +59,37 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
       scope.some((area) => area.contains(element))
     )
       return;
-    let stop: (() => void) | undefined;
     const update: Parameters<typeof observer.watch>[1] = (issue) => {
-      const badge = currentBadge(observer.get(userId));
-      setResult({
-        userId,
-        observer,
-        badge: !self && badge === "invisible" ? "offline" : badge,
+      const badge = currentBadge(observer.get(userId), self);
+      setResult((previous) => {
+        if (!badge) return undefined;
+        if (
+          previous?.observer === observer &&
+          previous.userId === userId &&
+          previous.badge === badge
+        )
+          return previous;
+        return { userId, observer, badge };
       });
       if (issue === "session" || issue === "unauthorized")
         sessionIssue?.(issue);
     };
+    // Intersection callbacks can arrive after the first visible frame.
+    // Keep the cache live even offscreen, but poll only while visible.
+    let polling = false;
+    let stop = observer.observeCache(userId, update);
+    update();
     const unobserve = observeAvatarVisibility(element, (visible) => {
-      if (visible && !stop && !observer.closed) {
-        stop = observer.watch([userId], update);
-        update();
-      } else if (!visible && stop) {
-        stop();
-        stop = undefined;
-        setResult(undefined);
-      }
+      if (observer.closed || visible === polling) return;
+      stop();
+      polling = visible;
+      stop = visible
+        ? observer.watch([userId], update)
+        : observer.observeCache(userId, update);
     });
     return () => {
       unobserve();
-      stop?.();
+      stop();
       setResult(undefined);
     };
   }, [observer, self, sessionIssue, userId, scope]);

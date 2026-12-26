@@ -154,7 +154,7 @@ export function OwnPresenceMenu({
   const step = plan ? "confirm" : page;
   const now = useMinuteClock(step === "duration" || current === "dnd");
   const locked = step === "confirm" && busy;
-  // A failed poll clears the badge but leaves the last confirmed row cached.
+  // Commands wait for a successful poll even when the header has a cached badge.
   const latest = current || plan ? observer.get(ownerId) : undefined;
   const other = inFlight
     ? inFlight.observed

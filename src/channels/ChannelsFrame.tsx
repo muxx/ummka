@@ -264,7 +264,7 @@ export function ChannelsFrame({
 }: FrameProps) {
   const presence = useOwnPresence(accountPresence);
   const accountReady = accountName.trim();
-  const status = accountReady ? presence : undefined;
+  const status = accountReady ? presence?.badge : undefined;
   const statusLabel = status && workspaceCopy[language].presence[status];
   const statusDescription = useId();
   const profileDescription = accountDescription ?? labels.account;
@@ -1195,7 +1195,7 @@ export function ChannelsFrame({
           </PublishedMentionProfiles>
         </SearchDrawerLayer>
       )}
-      {accountMenu?.(status)}
+      {accountMenu?.(presence?.ready ? status : undefined)}
     </div>
   );
 }
