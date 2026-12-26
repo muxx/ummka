@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -7,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import { ThreadMark } from "./ChannelsFrame.tsx";
+import { ConversationPaneVisible, ThreadMark } from "./ChannelsFrame.tsx";
 import {
   type CollectionReadingPlace,
   CollectionScroll,
@@ -20,6 +21,7 @@ import {
   useAccountHourCycle,
   useAccountTimeZone,
 } from "./display-preferences.ts";
+import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { useWorkingDraftList } from "./use-working-draft-list.ts";
 import type {
@@ -502,17 +504,17 @@ export function WorkingDraftsPane({
     void offered.select(which).then((result) => show(result, attempt));
   }
 
+  const visible = useContext(ConversationPaneVisible);
   const status = source.state.status;
   return (
     <div className="working-drafts-viewport">
       <CollectionScroll pane={viewport} label={text.title}>
-        <div className="working-drafts-list panel-column">
+        <div
+          className="working-drafts-list panel-column"
+          data-loading={status === "loading" || undefined}
+        >
           {status === "loading" && (
-            <PanelState
-              variant="pending"
-              message={text.loading}
-              role="status"
-            />
+            <ListLoading active={visible} message={text.loading} />
           )}
           {status === "forbidden" && (
             <PanelState variant="error" title={text.denied} role="alert" />

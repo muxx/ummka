@@ -162,8 +162,91 @@ function mountSidebarDrafts(
       notify();
     });
   }
-  return { account, entry, publish };
+  async function forgetSnapshot() {
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    readWorkingDrafts.mockResolvedValue({
+      ...draftList([]),
+      server: { kind: "unloaded" },
+    });
+    await act(async () => {
+      notify();
+    });
+    return notify;
+  }
+  return { account, entry, publish, readWorkingDrafts, forgetSnapshot };
 }
+
+test.skipIf(!isAndroid)(
+  "the draft loading delay restarts when Channels closes",
+  async () => {
+    const { forgetSnapshot } = mountSavedChannelDraft();
+    await screen.findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const ui = within(await screen.findByRole("region", { name: "Drafts" }));
+    await ui.findByRole("button", { name: /Channel draft/ });
+    await forgetSnapshot();
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    act(() => vi.advanceTimersByTime(1500));
+    fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+    act(() => vi.advanceTimersByTime(999));
+    expect(ui.queryByText("Loading drafts…")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(ui.getByText("Loading drafts…")).toBeTruthy();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform).each(["empty", "local", "error"])(
+  "an open draft list waits for a confirmed snapshot after its last local draft disappears (%s)",
+  async (answer) => {
+    const { account, readWorkingDrafts, publish, forgetSnapshot } =
+      mountSidebarDrafts(Promise.resolve(draftList([channelDraft])));
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const pane = await screen.findByRole("region", { name: "Drafts" });
+    const ui = within(pane);
+    await ui.findByRole("button", { name: /Channel draft/ });
+    pane.focus();
+    const notify = await forgetSnapshot();
+    expect(ui.queryByText("No drafts")).toBeNull();
+    expect(ui.queryByRole("button", { name: /Channel draft/ })).toBeNull();
+    const reads = readWorkingDrafts.mock.calls.length;
+    const refreshes = account.refreshStoredSyncedDrafts.mock.calls.length;
+    act(() => vi.advanceTimersByTime(999));
+    expect(ui.queryByText("Loading drafts…")).toBeNull();
+    if (answer === "empty") {
+      act(() => vi.advanceTimersByTime(1));
+      expect(ui.getByText("Loading drafts…").getAttribute("role")).toBe(
+        "status",
+      );
+      expect(ui.queryByText("No drafts")).toBeNull();
+    }
+    expect(readWorkingDrafts).toHaveBeenCalledTimes(reads);
+    expect(account.refreshStoredSyncedDrafts).toHaveBeenCalledTimes(refreshes);
+    if (answer === "error") {
+      readWorkingDrafts.mockRejectedValue(new Error("Cannot read drafts"));
+      await act(async () => {
+        notify();
+      });
+      expect(ui.getByText("Couldn’t read drafts.")).toBeTruthy();
+    } else {
+      await publish(answer === "empty" ? [] : [channelDraft]);
+      expect(
+        answer === "empty"
+          ? ui.getByText("No drafts")
+          : ui.getByRole("button", { name: /Channel draft/ }),
+      ).toBeTruthy();
+    }
+    act(() => vi.advanceTimersByTime(5000));
+    expect(ui.queryByText("Loading drafts…")).toBeNull();
+    expect(document.activeElement).toBe(pane);
+  },
+);
 
 test.skipIf(!buildPlatform.targetPlatform)(
   "draft titles use the first nonempty root line only in the current channel",

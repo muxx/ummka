@@ -16,6 +16,11 @@
   gap: 8px;
 }
 
+.working-drafts-list[data-loading] {
+  height: 100%;
+  padding-block: 0;
+}
+
 .working-draft-row {
   display: grid;
   min-width: 0;
