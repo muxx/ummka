@@ -1277,3 +1277,41 @@ test("ordinary warm bookmark refresh retries automatically at the next open", as
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   await screen.findByText("Bookmarks updated");
 });
+
+test("keeps the refresh indicator mounted for its exit when bookmarks arrive", async () => {
+  const ctx = fixture();
+  const history = new Map<string, BookmarkReading>();
+  const check =
+    heldBookmarkResult<
+      Awaited<ReturnType<WorkspaceConnection["readChannelBookmarks"]>>
+    >();
+  ctx.account.readChannelBookmarks
+    .mockResolvedValueOnce({ kind: "available", bookmarks: [editableLink] })
+    .mockReturnValueOnce(check.promise);
+  const panel = <Panel ctx={ctx} history={history} />;
+  const app = render(panel);
+  await screen.findByRole("button", { name: editableLink.name });
+  app.rerender(null);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    app.rerender(panel);
+    act(() => vi.advanceTimersByTime(5000));
+    const header = screen.getByText("Updating the list…").closest("header");
+    const indicator = header?.querySelector(".list-refresh");
+    expect(indicator?.hasAttribute("data-visible")).toBe(true);
+    await act(async () =>
+      check.resolve({
+        kind: "available",
+        bookmarks: [{ ...editableLink, name: "Updated runbook" }],
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Updated runbook" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    expect(indicator?.isConnected).toBe(true);
+    expect(indicator?.hasAttribute("data-visible")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -774,10 +774,14 @@ export function ChannelBookmarksPanel(props: Props) {
         title={t.title}
         subtitle={props.name}
         progress={
-          revisiting &&
-          (updateRetry || (
-            <ChannelListRefresh active={refreshing} language={language} />
-          ))
+          revisiting && updateRetry ? (
+            updateRetry
+          ) : (
+            <ChannelListRefresh
+              active={revisiting && refreshing}
+              language={language}
+            />
+          )
         }
         status={
           !revisiting &&
