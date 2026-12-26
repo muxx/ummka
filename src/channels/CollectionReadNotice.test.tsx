@@ -236,6 +236,47 @@ test("refresh adapts to width and title clipping without restarting the timer", 
   );
 });
 
+test.each(["description", "topic"])(
+  "history progress yields to the channel %s above 400 px",
+  (kind) => {
+    vi.useFakeTimers();
+    const resize = mockHeaderResize();
+    const topic = kind === "topic";
+    render(
+      <header>
+        <div className="collection-channel-menu">
+          <h1>Releases</h1>
+          <span
+            className={
+              topic
+                ? "conversation-heading-description conversation-topic"
+                : "conversation-heading-description"
+            }
+          >
+            <bdi>Release dates and announcements</bdi>
+          </span>
+        </div>
+        <ListRefresh active history language="en" />
+      </header>,
+    );
+    const header = screen.getByRole("banner");
+    const progress = header.querySelector(".list-refresh");
+    const text = screen.getByText("Release dates and announcements");
+    const ellipsis = topic ? text : text.parentElement;
+    let width = 474;
+    Object.defineProperty(header, "offsetWidth", { get: () => width });
+    Object.defineProperty(ellipsis, "scrollWidth", { value: 300 });
+    Object.defineProperty(ellipsis, "clientWidth", {
+      get: () => width - (progress?.hasAttribute("data-narrow") ? 100 : 196),
+    });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(progress?.hasAttribute("data-narrow")).toBe(true);
+    width = 520;
+    resize(header);
+    expect(progress?.hasAttribute("data-narrow")).toBe(false);
+  },
+);
+
 test("nested progress uses the full header breakpoint and checks the title inside the row", () => {
   vi.useFakeTimers();
   const resize = mockHeaderResize();

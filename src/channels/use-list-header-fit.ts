@@ -23,7 +23,7 @@ export function useListHeaderFit<T extends HTMLElement>(
         row.querySelector("h1, h2");
       const subtitle =
         labels?.querySelector(
-          ".thread-heading-context > button, .conversation-heading-description bdi",
+          ".thread-heading-context > button, .conversation-topic > bdi",
         ) ??
         labels?.querySelector(
           "p, .panel-heading__detail, .conversation-heading-description",

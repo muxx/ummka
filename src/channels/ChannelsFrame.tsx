@@ -294,7 +294,7 @@ export function ChannelsFrame({
     watchDialogs,
     hasOpenScreenDialog,
   );
-  const presenceVisible = !readingObscured && !covered;
+  const workspaceVisible = !readingObscured && !covered;
   const [searchCoveredAreas, setSearchCoveredAreas] = useState<
     readonly HTMLElement[]
   >(uncoveredReadingAreas);
@@ -454,7 +454,6 @@ export function ChannelsFrame({
   const threadVisible = !compact || visiblePage === "thread";
   const showChannelProgress =
     refreshingChannel !== undefined && channel && !workspaceSection;
-  const showThreadProgress = threadVisible && !covered;
   const panelVisible =
     !sidePanelHidden && (!compact || visiblePage === "details");
   const conversationVisible =
@@ -462,6 +461,9 @@ export function ChannelsFrame({
     (compact
       ? visiblePage === "conversation"
       : !(singleThread && visiblePage === "thread"));
+  const showConversation = workspaceVisible && conversationVisible;
+  const showPanel = workspaceVisible && panelVisible;
+  const showThread = workspaceVisible && threadVisible;
   useLayoutEffect(() => {
     onConversationVisibilityChange?.(conversationVisible);
   }, [conversationVisible, onConversationVisibilityChange]);
@@ -945,7 +947,7 @@ export function ChannelsFrame({
           <div className="channels-pane-body">
             <AvatarPresenceScope
               value={
-                presenceVisible && (!compact || visiblePage === "navigation")
+                workspaceVisible && (!compact || visiblePage === "navigation")
                   ? uncoveredReadingAreas
                   : false
               }
@@ -964,7 +966,7 @@ export function ChannelsFrame({
           />
         )}
         <PublishedMentionProfiles value={conversationVisible ? mentions : null}>
-          <PaneVisible value={conversationVisible && !covered}>
+          <PaneVisible value={showConversation}>
             <main
               className="channels-conversation"
               data-surface="message"
@@ -1032,11 +1034,7 @@ export function ChannelsFrame({
               {!returnInThread && resultReturn}
               <div className="channels-conversation-body">
                 <AvatarPresenceScope
-                  value={
-                    presenceVisible && conversationVisible
-                      ? searchCoveredAreas
-                      : false
-                  }
+                  value={showConversation ? searchCoveredAreas : false}
                 >
                   {children}
                 </AvatarPresenceScope>
@@ -1069,14 +1067,8 @@ export function ChannelsFrame({
           }
         >
           <PublishedMentionProfiles value={panelVisible ? mentions : null}>
-            <AvatarPresenceScope
-              value={
-                presenceVisible && panelVisible ? searchCoveredAreas : false
-              }
-            >
-              <PaneVisible value={panelVisible && !covered}>
-                {sidePanel}
-              </PaneVisible>
+            <AvatarPresenceScope value={showPanel ? searchCoveredAreas : false}>
+              <PaneVisible value={showPanel}>{sidePanel}</PaneVisible>
             </AvatarPresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
@@ -1133,7 +1125,7 @@ export function ChannelsFrame({
                     </p>
                   )}
                 </div>
-                {showThreadProgress && (
+                {showThread && (
                   <ListRefresh
                     key={thread.id}
                     language={language}
@@ -1159,13 +1151,9 @@ export function ChannelsFrame({
                   value={threadVisible ? mentions : null}
                 >
                   <AvatarPresenceScope
-                    value={
-                      presenceVisible && threadVisible
-                        ? searchCoveredAreas
-                        : false
-                    }
+                    value={showThread ? searchCoveredAreas : false}
                   >
-                    <PaneVisible value={showThreadProgress}>
+                    <PaneVisible value={showThread}>
                       <ThreadProgress value={setThreadPhase}>
                         <ThreadOpening
                           key={thread.id}

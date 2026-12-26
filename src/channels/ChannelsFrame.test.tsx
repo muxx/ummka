@@ -1399,45 +1399,59 @@ test("the account keeps one tooltip and opens from the emoji before the avatar",
   expect(account.dataset.tooltip).toBe("Alex");
 });
 
-test("full-screen search resets both reading timers without changing the open thread", () => {
-  vi.stubGlobal("innerWidth", 700);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  const props = frame();
-  const search = {
-    queryKey: "search",
-    content: "Search results",
-    collapse: vi.fn(),
-  };
-  const thread = {
-    id: "one",
-    title: "Thread",
-    close: vi.fn(),
-    content: <ReadingPaneLoading message="Waiting for replies" />,
-  };
-  const layout = (covered: boolean) => (
-    <ChannelsFrame
-      {...props}
-      refreshingChannel
-      thread={thread}
-      searchDrawer={covered ? search : undefined}
-    />
-  );
-  const view = render(layout(false));
-  const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-  tick(900);
-  view.rerender(layout(true));
-  tick(5500);
-  view.rerender(layout(false));
-  tick(999);
-  expect(screen.queryByText("Waiting for replies")).toBeNull();
-  expect(screen.queryByText("Updating messages…")).toBeNull();
-  tick(1);
-  expect(screen.getByText("Waiting for replies")).toBeTruthy();
-  tick(3999);
-  expect(screen.queryByText("Updating messages…")).toBeNull();
-  tick(1);
-  expect(screen.getByText("Updating messages…")).toBeTruthy();
-});
+test.each(["search", "dialog"])(
+  "full-screen %s resets both reading timers without changing the open thread",
+  async (cover) => {
+    vi.stubGlobal("innerWidth", 700);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const props = frame();
+    const search = {
+      queryKey: "search",
+      content: "Search results",
+      collapse: vi.fn(),
+    };
+    const thread = {
+      id: "one",
+      title: "Thread",
+      close: vi.fn(),
+      content: <ReadingPaneLoading message="Waiting for replies" />,
+    };
+    const layout = (covered: boolean) => (
+      <ChannelsFrame
+        {...props}
+        refreshingChannel
+        thread={thread}
+        searchDrawer={covered ? search : undefined}
+      />
+    );
+    const view = render(layout(false));
+    const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const modal = document.createElement("dialog");
+    modal.setAttribute("data-covers-viewport", "");
+    onTestFinished(() => modal.remove());
+    const setCovered = async (open: boolean) => {
+      if (cover === "search") view.rerender(layout(open));
+      else
+        await act(async () => {
+          modal.open = open;
+          if (open) document.body.append(modal);
+        });
+    };
+    tick(900);
+    await setCovered(true);
+    tick(5500);
+    await setCovered(false);
+    tick(999);
+    expect(screen.queryByText("Waiting for replies")).toBeNull();
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+    tick(1);
+    expect(screen.getByText("Waiting for replies")).toBeTruthy();
+    tick(3999);
+    expect(screen.queryByText("Updating messages…")).toBeNull();
+    tick(1);
+    expect(screen.getByText("Updating messages…")).toBeTruthy();
+  },
+);
