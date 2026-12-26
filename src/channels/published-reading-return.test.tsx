@@ -2097,3 +2097,33 @@ test.each(["link", "back"])(
     );
   },
 );
+
+test("a failed mark lookup leaves the saved permalink history retry available", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+  const { account } = publishedConversation(`[Saved reply](${href(reply.id)})`);
+  const mark = deferred();
+  account.readFollowedThreadState.mockImplementationOnce(async () => {
+    await mark.promise;
+    throw new Error("network");
+  });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root,
+    replies: [reply],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  });
+  account.readThreadPage.mockRejectedValueOnce(new Error("network"));
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Saved reply" }));
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const thread = within(pane);
+  const retry = await thread.findByRole("button", { name: "Try again" });
+  expect(account.readFollowedThreadState).toHaveBeenCalledTimes(1);
+  await act(async () => mark.resolve());
+  expect(thread.queryByRole("button", { name: "Try again" })).toBe(retry);
+  fireEvent.click(retry);
+  await thread.findByText("Messages updated");
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});

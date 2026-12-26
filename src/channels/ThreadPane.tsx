@@ -1938,11 +1938,11 @@ function ThreadContent({
           !inaccessible &&
           !deletedRoot &&
           !localFailure &&
-          !retryObservation &&
           (!check || !hasPageRetry(state[check.direction])) &&
           (check || (refreshed === reader && reader.hasReadPage()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
+            !retryObservation &&
             refreshed !== reader &&
             state.up.status !== "error" &&
             state.down.status !== "error" && <ThreadRefreshing />
