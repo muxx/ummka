@@ -210,6 +210,11 @@ function RefreshDetails({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
+  function close() {
+    // A native modal keeps the header inert until it closes.
+    dialog.current?.close();
+    dismiss();
+  }
   const title = useId();
   const text = copy[language];
   useModalDialog(dialog, retry, { preventScroll: true });
@@ -228,10 +233,10 @@ function RefreshDetails({
       presentation="actions"
       className="modal-layout channel-refresh-details"
       aria-labelledby={title}
-      onBackdropDismiss={dismiss}
+      onBackdropDismiss={close}
       onCancel={(e) => {
         e.preventDefault();
-        dismiss();
+        close();
       }}
     >
       <div className="modal-scroll">
@@ -242,7 +247,7 @@ function RefreshDetails({
           <DialogCloseButton
             label={text.close}
             className="channels-icon-action"
-            onClick={dismiss}
+            onClick={close}
           />
         </header>
         <p>{text.detail}</p>

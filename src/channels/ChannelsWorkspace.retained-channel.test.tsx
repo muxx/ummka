@@ -787,3 +787,58 @@ test("widening the channel measures the whole retry action before moving it back
     );
   }
 });
+
+test("the first local read of a retry can fail without detaching permitted posts", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900);
+  const account = mount(true);
+  account.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+  const row = await screen.findByText(root.message);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  account.readChannelWindow.mockRejectedValueOnce(Error("storage"));
+  fireEvent.click(retry);
+  await screen.findByRole("button", {
+    name: "Couldn’t read or save the data on this device.",
+  });
+  expect(row.isConnected).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry.isConnected).toBe(false));
+  expect(screen.getByText(root.message)).toBe(row);
+});
+
+test("dismissing a pending retry closes the modal before focusing the busy action", async () => {
+  const { account, info } = await failedChannel(900);
+  const request = deferred<{ kind: "applied" }>();
+  account.refreshChannelHistory.mockReturnValueOnce(request.promise);
+  fireEvent.click(info);
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  const checking = info
+    .closest("header")
+    ?.querySelector("button.channel-refresh-retry");
+  const focus = vi.fn(() => dialog.hasAttribute("open"));
+  checking?.addEventListener("focus", focus);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(focus).toHaveReturnedWith(false);
+  expect(document.activeElement).toBe(checking);
+  await act(async () => request.resolve({ kind: "applied" }));
+});
+
+test("an overflowing channel name must not intercept taps on the compact action", async () => {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      if (this.matches(".conversation-heading-title bdi"))
+        return new DOMRect(80, 0, 83, 22);
+      if (this.matches(".collection-channel-menu"))
+        return new DOMRect(40, 0, 99, 44);
+      return new DOMRect();
+    },
+  );
+  const { info } = await failedChannel(320);
+  expect(info.parentElement?.dataset.fit).toBe("below");
+  expect(
+    screen
+      .getByRole("button", { name: "Try again" })
+      .closest("[data-reading-inset]"),
+  ).toBeTruthy();
+});

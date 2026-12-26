@@ -1553,6 +1553,17 @@ export function createTimelineReader(
               signal,
             ),
           publish: ({ value, status }, confirmation) => {
+            // A new observer has no cached value if its first local read
+            // throws. Keep only the current reader's still-permitted window.
+            if (
+              retry &&
+              !value &&
+              state.page?.posts.length &&
+              (status === "storage" || status === "network")
+            ) {
+              publish({ ...state, status, notice: null });
+              return;
+            }
             if (confirmation?.kind === "inaccessible") {
               confirmedCutoff = Math.max(
                 confirmedCutoff,
