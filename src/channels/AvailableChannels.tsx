@@ -134,6 +134,11 @@ export function AvailableChannels({
       model?.list.close();
     }
   }, [page?.status, search?.status, sessionIssue, denied, model]);
+  // A manual retry keeps its inline control and reason until the request settles.
+  // Automatic refreshes have no inline notice and only use the header.
+  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
+    null,
+  );
   const membershipKnown = Boolean(state.value);
   useLayoutEffect(() => {
     if (!model) return;
@@ -142,7 +147,12 @@ export function AvailableChannels({
       // pause() keeps the confirmed rows and resets the status to ready.
       // Remember only the interrupted refresh, never a continuation or join.
       const reading = query ? model.search : model.list;
-      if (active && !denied && reading.getSnapshot().status === "refreshing")
+      if (
+        active &&
+        !denied &&
+        !retryReason &&
+        reading.getSnapshot().status === "refreshing"
+      )
         refreshOnReturn.current = { query };
       model.list.pause();
       model.search.pause();
@@ -177,6 +187,7 @@ export function AvailableChannels({
     model,
     online,
     query,
+    retryReason,
     selectedTab,
     visible,
   ]);
@@ -250,11 +261,6 @@ export function AvailableChannels({
     : !["offline", "network", "storage"].includes(state.status);
   const refreshFailed =
     hasResponse && failed && (searching || page?.failed === "refresh");
-  // A manual retry keeps its inline control and reason until the request settles.
-  // Automatic refreshes have no inline notice and only use the header.
-  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
-    null,
-  );
   useLayoutEffect(() => {
     if (!active || !refreshing) setRetryReason(null);
   }, [active, refreshing]);
