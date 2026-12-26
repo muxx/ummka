@@ -2774,9 +2774,11 @@ test("a saved latest window opens at the end before a signed refresh and reports
   await view.open();
   expect(view.getSnapshot()).toMatchObject({
     replies: [row],
-    down: { status: "error", error: "history_storage_unavailable" },
+    down: { status: "ready" },
+    refreshFailure: { direction: "down", storage: true },
   });
-  await view.retry("down");
+  await view.retryRefresh();
+  expect(view.getSnapshot().refreshFailure).toBeUndefined();
   expect(view.getSnapshot().down.status).toBe("end");
   expect(reads).toHaveBeenCalledTimes(2);
   expect(reads.mock.calls[0][2]).toBe(true);
@@ -3307,3 +3309,113 @@ test.each(["save", "socket"])(
     reader.close();
   },
 );
+
+test.each([true, false])(
+  "retained refresh keeps the known edges and retries only once (empty %s)",
+  async (empty) => {
+    const parent = { ...root, rootId: null, messageSource: null };
+    const replies = empty ? [] : [local("x", 130)];
+    const retry = pendingPage();
+    const reads = vi
+      .fn()
+      .mockRejectedValueOnce(Error("offline"))
+      .mockReturnValueOnce(retry.promise);
+    const view = openThreadReplyWindow(
+      { readThreadPage: reads },
+      scope,
+      undefined,
+      parent,
+      { root: parent, replies, up: { status: "end" }, down: { status: "end" } },
+    );
+    await view.open();
+    expect(view.getSnapshot()).toMatchObject({
+      up: { status: "end" },
+      down: { status: "end" },
+      refreshFailure: { direction: empty ? "up" : "down", storage: false },
+    });
+    expect(view.hasReadPage()).toBe(false);
+    expect(view.verifyEnd()).toBeUndefined();
+    const first = view.retryRefresh();
+    expect(view.getSnapshot().refreshFailure?.busy?.aborted).toBe(false);
+    const second = view.retryRefresh();
+    retry.resolve(page(replies));
+    await Promise.all([first, second]);
+    expect(view.hasReadPage()).toBe(true);
+    expect(view.getSnapshot().refreshFailure).toBeUndefined();
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(reads.mock.calls[1]).toEqual(reads.mock.calls[0]);
+  },
+);
+
+test.each([false, true])(
+  "a failed check keeps saved replies pageable (retry during paging %s)",
+  async (during) => {
+    const parent = { ...root, rootId: null, messageSource: null };
+    const first = local("a", 130),
+      last = local("b", 140);
+    const reads = vi
+      .fn()
+      .mockRejectedValueOnce(Error("network"))
+      .mockResolvedValueOnce(page([last]));
+    const localPage = vi.fn().mockResolvedValue({
+      kind: "ready",
+      root: parent,
+      replies: [last],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    const view = openThreadReplyWindow(
+      { readThreadPage: reads },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [first],
+        up: { status: "end" },
+        down: { status: "ready", cursor: cursor(first), local: localPage },
+      },
+    );
+    await view.open();
+    const paging = view.more("down");
+    const pending = during ? view.retryRefresh() : undefined;
+    await paging;
+    expect(messages(view)).toEqual(["a", "b"]);
+    if (!pending) {
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(view.getSnapshot().refreshFailure).toBeTruthy();
+    }
+    await (pending ?? view.retryRefresh());
+    expect(reads.mock.calls[1][0]).toMatchObject({
+      verifyTail: true,
+      cursor: cursor(first),
+    });
+    expect(view.getSnapshot().refreshFailure).toBeUndefined();
+  },
+);
+
+test("a failed remote continuation still belongs to the gap", async () => {
+  const parent = { ...root, rootId: null, messageSource: null };
+  const row = local("x", 130);
+  const reads = vi
+    .fn()
+    .mockRejectedValueOnce(Error("network"))
+    .mockResolvedValueOnce(page([]));
+  const view = openThreadReplyWindow(
+    { readThreadPage: reads },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [row],
+      up: { status: "end" },
+      down: { status: "ready", cursor: cursor(row) },
+    },
+  );
+  await view.open();
+  expect(view.getSnapshot().refreshFailure).toBeUndefined();
+  expect(view.getSnapshot().down.status).toBe("error");
+  await view.retry("down");
+  expect(view.getSnapshot().down.status).toBe("end");
+});

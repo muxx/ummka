@@ -14,6 +14,7 @@ type Reader = Pick<
   "getSnapshot" | "subscribe" | "unavailable" | "rememberFollowing"
 >;
 type State = {
+  unknownFromRefresh?: true;
   value?: boolean;
   wanted?: boolean;
   refused?: true;
@@ -126,7 +127,10 @@ export function openThreadFollowControl(
       if (state.phase !== "ready" || state.value !== page.isFollowing)
         publish({ value: page.isFollowing, phase: "ready" });
     } else if (state.phase === "pending" && page.followingChecked) {
-      publish({ phase: "unknown" });
+      publish({
+        phase: "unknown",
+        ...(page.refreshFailure && { unknownFromRefresh: true }),
+      });
     }
   }
   const unsubscribe = reader?.subscribe(observe);

@@ -21,7 +21,7 @@ import { useListHeaderFit } from "./use-list-header-fit.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./channel-refresh-status.css";
 
-export type ChannelRefreshFailure = {
+export type HistoryRefreshFailure = {
   viewport: TimelineViewport;
   busy?: AbortSignal;
   storage: boolean;
@@ -51,15 +51,15 @@ const copy = {
   },
 };
 
-export function useChannelRefreshStatus(
-  failure: ChannelRefreshFailure | undefined,
+export function useHistoryRefreshStatus(
+  failure: HistoryRefreshFailure | undefined,
   refreshedViewport: TimelineViewport | undefined,
   language: EntryLanguage,
   visible: boolean,
 ) {
   const text = copy[language];
   const description = useId();
-  const previous = useRef<ChannelRefreshFailure | undefined>(undefined);
+  const previous = useRef<HistoryRefreshFailure | undefined>(undefined);
   const [updated, setUpdated] = useState<TimelineViewport>();
   useLayoutEffect(() => {
     const last = previous.current;
@@ -240,7 +240,7 @@ function RefreshDetails({
   onFocus: () => void;
   language: EntryLanguage;
   reason: string;
-  failure: ChannelRefreshFailure;
+  failure: HistoryRefreshFailure;
   dismiss: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);

@@ -92,6 +92,8 @@ export function ThreadFollowButton({
           : value
             ? text.off
             : text.on;
+  // The failed history check is already explained in this header. Leave
+  // Check subscription available without a second automatic notice.
   const detail =
     check && !online
       ? text.offline
@@ -101,7 +103,9 @@ export function ThreadFollowButton({
           : text.refusedOff
         : check
           ? wanted === undefined
-            ? text.unknown
+            ? state.unknownFromRefresh
+              ? null
+              : text.unknown
             : wanted
               ? text.lostOn
               : text.lostOff

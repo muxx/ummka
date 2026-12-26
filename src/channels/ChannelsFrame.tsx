@@ -28,11 +28,11 @@ import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
-import {
-  type ChannelRefreshFailure,
-  useChannelRefreshStatus,
-} from "./ChannelRefreshStatus.tsx";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
+import {
+  type HistoryRefreshFailure,
+  useHistoryRefreshStatus,
+} from "./HistoryRefreshStatus.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -46,7 +46,11 @@ import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { PaneVisible } from "./pane-visible.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
-import { ThreadOpening, ThreadProgress } from "./ReadingPaneLoading.tsx";
+import {
+  ThreadOpening,
+  type ThreadPhase,
+  ThreadProgress,
+} from "./ReadingPaneLoading.tsx";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
 import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
@@ -110,8 +114,8 @@ type FrameProps = {
   searchTrigger?: ReactNode;
   toolbar?: ReactNode;
   refreshingChannel?: VisibilityTrigger;
-  refreshFailure?: ChannelRefreshFailure;
-  refreshedViewport?: ChannelRefreshFailure["viewport"];
+  refreshFailure?: HistoryRefreshFailure;
+  refreshedViewport?: HistoryRefreshFailure["viewport"];
   channelHeading?: (
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
@@ -319,9 +323,7 @@ export function ChannelsFrame({
   const chrome = useDesktopWindowChrome();
   const channelId = channel?.id;
   const openThread = thread?.id;
-  const [threadPhase, setThreadPhase] = useState<
-    "opening" | "refreshing" | null
-  >(null);
+  const [threadPhase, setThreadPhase] = useState<ThreadPhase>(null);
   const replyRef = thread?.replyRef;
   const retainOpener = thread?.retainOpener;
   const showingPanel = Boolean(sidePanel) && !sidePanelHidden;
@@ -471,7 +473,7 @@ export function ChannelsFrame({
       ? visiblePage === "conversation"
       : !(singleThread && visiblePage === "thread"));
   const showConversation = workspaceVisible && conversationVisible;
-  const refreshStatus = useChannelRefreshStatus(
+  const refreshStatus = useHistoryRefreshStatus(
     refreshFailure,
     refreshedViewport,
     language,
@@ -479,6 +481,13 @@ export function ChannelsFrame({
   );
   const showPanel = workspaceVisible && panelVisible;
   const showThread = workspaceVisible && threadVisible;
+  const result = typeof threadPhase === "object" ? threadPhase : null;
+  const threadStatus = useHistoryRefreshStatus(
+    result?.failure,
+    result?.refreshed,
+    language,
+    showThread,
+  );
   useLayoutEffect(() => {
     onConversationVisibilityChange?.(conversationVisible);
   }, [conversationVisible, onConversationVisibilityChange]);
@@ -1149,17 +1158,18 @@ export function ChannelsFrame({
                     </p>
                   )}
                 </div>
-                {showThread && (
-                  <ListRefresh
-                    key={thread.id}
-                    language={language}
-                    history
-                    active={
-                      threadPhase === "refreshing" &&
-                      thread.refreshAllowed !== false
-                    }
-                  />
-                )}
+                {showThread &&
+                  (threadStatus.indicator ?? (
+                    <ListRefresh
+                      key={thread.id}
+                      language={language}
+                      history
+                      active={
+                        threadPhase === "refreshing" &&
+                        thread.refreshAllowed !== false
+                      }
+                    />
+                  ))}
                 {thread.controlsRef && (
                   <div
                     className="thread-follow-slot"
@@ -1169,6 +1179,14 @@ export function ChannelsFrame({
                 <PaneSizeToggle />
                 {!singleThread && !leadingThreadBack && threadClose}
               </header>
+              <span
+                id={threadStatus.description}
+                className="list-announcement"
+                role="status"
+              >
+                {threadStatus.announcement}
+              </span>
+              {threadStatus.bar}
               {returnInThread && resultReturn}
               <div className="channels-pane-body">
                 <PublishedMentionProfiles

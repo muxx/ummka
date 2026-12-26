@@ -1,0 +1,175 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { localRoot, page, reply } from "./workspace-thread.test-utils.ts";
+import {
+  deferred,
+  inboxRow,
+  mount,
+} from "./workspace-thread-mount.test-utils.tsx";
+
+async function savedThread(inbox: boolean) {
+  const account = mount(true, true, { writable: true });
+  const root = inbox ? inboxRow(account) : localRoot();
+  const saved = {
+    ...reply,
+    rootId: root.id,
+    channelId: root.channelId,
+    createAt: 202,
+    updateAt: 202,
+    messageSource: null,
+  };
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root,
+    replies: [saved],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  });
+  account.readThreadPage.mockRejectedValueOnce(Error("network"));
+  if (inbox)
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: inbox ? /Review this build/ : /Open thread, 1 reply/,
+    }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const row = await within(pane).findByText(reply.message);
+  const info = await waitFor(() => {
+    const el = pane.querySelector<HTMLButtonElement>(".channel-refresh-info");
+    if (!el) throw Error("Missing check result");
+    return el;
+  });
+  expect(info.closest("header")).toBeTruthy();
+  expect(pane.querySelector(".thread-feed")?.textContent).not.toContain(
+    "Try again",
+  );
+  expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+  return { account, info, pane, row };
+}
+
+test.each([true, false])(
+  "a saved thread keeps its reply through a second failure (inbox %s)",
+  async (inbox) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(390);
+    const { account, info, pane, row } = await savedThread(inbox);
+    fireEvent.click(info);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Couldn’t check for new messages",
+    });
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    const request = deferred<typeof page>();
+    account.readThreadPage.mockReturnValueOnce(request.promise);
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => request.reject(Error("network")));
+    expect(document.activeElement).toBe(retry);
+    expect(within(pane).getByText(reply.message)).toBe(row);
+    expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("retrying a stored thread keeps draft focus and announces the signed result", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+  const { account, pane, row } = await savedThread(false);
+  const draft = within(pane).getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(draft, { target: { value: "Work in progress" } });
+  const request = deferred<typeof page>();
+  account.readThreadPage.mockReturnValueOnce(request.promise);
+  fireEvent.click(within(pane).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  draft.focus();
+  await act(async () => request.resolve(page));
+  await within(pane).findByText("Messages updated");
+  expect(document.activeElement).toBe(draft);
+  expect(draft.value).toBe("Work in progress");
+  expect(within(pane).getByText(reply.message)).toBe(row);
+  expect(pane.querySelector(".channel-refresh-info")).toBeNull();
+});
+
+test("a late retry cannot announce success in a closed thread", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+  const { account, pane } = await savedThread(false);
+  const request = deferred<typeof page>();
+  account.readThreadPage.mockReturnValueOnce(request.promise);
+  fireEvent.click(within(pane).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
+  await act(async () => request.resolve(page));
+  expect(screen.queryByText("Messages updated")).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+});
+
+test.each([1, 1.25])(
+  "a long channel name keeps the visible reply aligned through the fallback bar at zoom %s",
+  async (zoom) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.matches(".thread-heading-context > button") ? 400 : 0;
+      },
+    );
+    const { account, pane, row } = await savedThread(false);
+    const bar = pane.querySelector<HTMLElement>("[data-reading-inset]");
+    const feed = pane.querySelector<HTMLElement>(".thread-feed");
+    const frame = feed?.parentElement;
+    const article = row.closest("article");
+    if (!bar || !feed || !frame || !article)
+      throw Error("Missing thread or status");
+    let inset = 0;
+    Object.defineProperty(bar, "offsetHeight", { get: () => inset });
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => Number.parseFloat(feed.style.height) || 300 },
+      scrollHeight: { value: 1200 },
+      currentCSSZoom: { value: zoom },
+    });
+    Object.defineProperty(frame, "currentCSSZoom", { value: zoom });
+    frame.getBoundingClientRect = () =>
+      new DOMRect(0, inset * zoom, 320 * zoom, (300 - inset) * zoom);
+    feed.getBoundingClientRect = () =>
+      new DOMRect(0, inset * zoom, 320 * zoom, feed.clientHeight * zoom);
+    article.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        (560 + inset - feed.scrollTop) * zoom,
+        320 * zoom,
+        80 * zoom,
+      );
+    feed.scrollTop = 420;
+    fireEvent.scroll(feed);
+    const request = deferred<typeof page>();
+    account.readThreadPage.mockReturnValueOnce(request.promise);
+    inset = 49;
+    fireEvent.click(within(bar).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    expect(article.getBoundingClientRect().top).toBe(140 * zoom);
+    inset = 0;
+    await act(async () => request.resolve(page));
+    expect(article.getBoundingClientRect().top).toBe(140 * zoom);
+    expect(document.activeElement).toBe(feed);
+  },
+);
+
+test("an unknown subscription from the same check only shows its own error after an explicit request", async () => {
+  const { account, pane } = await savedThread(false);
+  const thread = within(pane);
+  const check = thread.getByRole("button", { name: "Check subscription" });
+  expect(thread.queryByText("The subscription status is unknown.")).toBeNull();
+  account.readThreadPage.mockRejectedValueOnce(Error("offline"));
+  fireEvent.click(check);
+  await thread.findByText("The subscription status is unknown.");
+  expect(account.readThreadPage.mock.calls[1][0].purpose).toBe("subscription");
+  expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
+});

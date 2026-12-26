@@ -114,6 +114,12 @@ type Edge =
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
+  // A failed check of an already readable interval is not a missing page.
+  refreshFailure?: {
+    direction: Direction;
+    storage: boolean;
+    busy?: AbortSignal;
+  };
   // A disjoint local interval is display-only. Never use it for paging,
   // projecting the signed window or confirming what has been read.
   earlier?: StoredThreadSeed;
@@ -544,6 +550,15 @@ export function openThreadReplyWindow(
             };
           });
   function publish(next: ReplyWindow) {
+    const failure = next.refreshFailure;
+    if (
+      failure &&
+      (next.unavailable ||
+        next[failure.direction].status === "restricted" ||
+        next[failure.direction].status === "error")
+    ) {
+      next = { ...next, refreshFailure: undefined };
+    }
     if (next.earlier) {
       const first = next.replies[0];
       const last = next.earlier.replies.at(-1);
@@ -576,6 +591,15 @@ export function openThreadReplyWindow(
   function finish(direction: Direction, next = state) {
     delete requests[direction];
     pendingLocal.delete(direction);
+    // A superseded response leaves the check retryable.
+    if (
+      next.refreshFailure?.direction === direction &&
+      next.refreshFailure.busy
+    )
+      next = {
+        ...next,
+        refreshFailure: { ...next.refreshFailure, busy: undefined },
+      };
     if (
       collapsedThreads &&
       !requests.up &&
@@ -1221,6 +1245,9 @@ export function openThreadReplyWindow(
       const observedRoot = merge(state.root, root, "refresh", stamp);
       const next: ReplyWindow = {
         ...state,
+        ...((quietly || state.refreshFailure?.direction === direction) && {
+          refreshFailure: undefined,
+        }),
         savedAuthorsPrepared: true,
         ...(!retained &&
           !state.firstReplyPageIds &&
@@ -1262,10 +1289,24 @@ export function openThreadReplyWindow(
       finish(direction, next);
     } catch (error) {
       if (signal.aborted) return;
-      stopOnReadRefusal(error);
+      const failure = stopOnReadRefusal(error);
       if (lifetime.signal.aborted || discardLocal()) return;
-      failedReads[direction] = { kind, query };
       if (quietly) opened = undefined;
+      // Preserve a known end and access to adjacent saved pages. A remote
+      // cursor (including a pending tail) still owns its inline retry.
+      if (
+        quietly &&
+        parked &&
+        (savedEdge?.local || state[direction].status === "end") &&
+        (failure === "network" || failure === "storage")
+      ) {
+        finish(direction, {
+          ...state,
+          refreshFailure: { direction, storage: failure === "storage" },
+        });
+        return;
+      }
+      failedReads[direction] = { kind, query };
       finish(direction, {
         ...state,
         [direction]: {
@@ -1301,7 +1342,12 @@ export function openThreadReplyWindow(
       ),
     );
     requests[direction] = pending;
-    if (kind !== "retained")
+    if (kind === "retained" && state.refreshFailure?.direction === direction)
+      publish({
+        ...state,
+        refreshFailure: { ...state.refreshFailure, busy: signal },
+      });
+    else if (kind !== "retained")
       publish({
         ...state,
         [direction]: {
@@ -1311,6 +1357,24 @@ export function openThreadReplyWindow(
         },
       });
     return pending;
+  }
+  function retryRefresh(): Promise<void> {
+    const failure = state.refreshFailure;
+    if (!failure || lifetime.signal.aborted) return Promise.resolve();
+    const { direction } = failure;
+    const pending = requests[direction];
+    if (pending) {
+      if (failure.busy) return pending;
+      // Do not swallow a click during local paging or check a stale cursor.
+      const { signal } = pageReads;
+      publish({ ...state, refreshFailure: { ...failure, busy: signal } });
+      return pending.then(() => {
+        if (!signal.aborted && state.refreshFailure?.direction === direction)
+          return retryRefresh();
+      });
+    }
+    opened = load(direction, state[direction].status, "retained");
+    return opened;
   }
   function removeReply(id: string) {
     if (!deleted.has(id)) accessRevision++;
@@ -1564,6 +1628,7 @@ export function openThreadReplyWindow(
       savedAuthorsPrepared: true,
       isFollowing,
       root: newestRoot,
+      ...(extendsEnd && coversOpening && { refreshFailure: undefined }),
       replies: rows,
       ...(newReply && { newReply: { id: newReply.id, source: "event" } }),
       up: restoredFromStart
@@ -1719,6 +1784,7 @@ export function openThreadReplyWindow(
       publish({
         ...state,
         ...view,
+        refreshFailure: undefined,
         earlier: undefined,
         supersededEnd,
         isFollowing: observedFollowing(signed?.page.root.isFollowing, stamp),
@@ -2105,8 +2171,10 @@ export function openThreadReplyWindow(
       attempt: AbortSignal,
       beforePublish?: (lastId?: string) => void,
     ) => trackRead(jump(attempt, { target, beforePublish })),
+    retryRefresh,
     verifyEnd() {
       if (
+        state.refreshFailure ||
         requests.down ||
         state.down.status !== "end" ||
         lifetime.signal.aborted
@@ -2218,7 +2286,11 @@ export function openThreadReplyWindow(
         cursors.up = cursors.down = undefined;
         setLocalEdge("up");
         setLocalEdge("down");
-        state = { ...state, ...boundaryEdges(boundary.lastViewedAt) };
+        state = {
+          ...state,
+          refreshFailure: undefined,
+          ...boundaryEdges(boundary.lastViewedAt),
+        };
       }
       const refreshSide =
         retained && !retained.replies.length && retained.down.status === "end"

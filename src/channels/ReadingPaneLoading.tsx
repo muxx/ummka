@@ -4,14 +4,22 @@ import {
   useContext,
   useLayoutEffect,
 } from "react";
+import type { HistoryRefreshFailure } from "./HistoryRefreshStatus.tsx";
 import { ListLoading, LoadingStatus } from "./ListLoading.tsx";
 import { PaneVisible } from "./pane-visible.ts";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 
-type Phase = "opening" | "refreshing" | null;
-export const ThreadProgress = createContext<((phase: Phase) => void) | null>(
-  null,
-);
+export type ThreadPhase =
+  | "opening"
+  | "refreshing"
+  | {
+      failure?: HistoryRefreshFailure;
+      refreshed?: HistoryRefreshFailure["viewport"];
+    }
+  | null;
+export const ThreadProgress = createContext<
+  ((phase: ThreadPhase) => void) | null
+>(null);
 const ShowStatus = createContext(false);
 
 // A single opening can pass through the inbox placeholder, a pending link
@@ -28,7 +36,7 @@ export function ThreadOpening({
   return <ShowStatus value={show}>{children}</ShowStatus>;
 }
 
-function useThreadProgress(phase: NonNullable<Phase>) {
+function useThreadProgress(phase: NonNullable<ThreadPhase>) {
   const report = useContext(ThreadProgress);
   useLayoutEffect(() => {
     if (!report) return;
@@ -38,8 +46,12 @@ function useThreadProgress(phase: NonNullable<Phase>) {
   return !!report;
 }
 
-export function ThreadRefreshing() {
-  useThreadProgress("refreshing");
+export function ThreadRefreshing({
+  status = "refreshing",
+}: {
+  status?: NonNullable<ThreadPhase>;
+}) {
+  useThreadProgress(status);
   return null;
 }
 
