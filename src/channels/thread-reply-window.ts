@@ -555,7 +555,10 @@ export function openThreadReplyWindow(
       failure &&
       (next.unavailable ||
         next[failure.direction].status === "restricted" ||
-        next[failure.direction].status === "error")
+        // A signed page owns its retry. Recovering a SQLite page alone
+        // cannot confirm the outstanding server check.
+        (next[failure.direction].status === "error" &&
+          !localEdges[failure.direction]?.local))
     ) {
       next = { ...next, refreshFailure: undefined };
     }
@@ -1362,6 +1365,8 @@ export function openThreadReplyWindow(
     const failure = state.refreshFailure;
     if (!failure || lifetime.signal.aborted) return Promise.resolve();
     const { direction } = failure;
+    // A queued retry must not consume a page error or its saved request.
+    if (state[direction].status === "error") return Promise.resolve();
     const pending = requests[direction];
     if (pending) {
       if (failure.busy) return pending;

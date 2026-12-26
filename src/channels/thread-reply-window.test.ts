@@ -3347,9 +3347,9 @@ test.each([true, false])(
   },
 );
 
-test.each([false, true])(
-  "a failed check keeps saved replies pageable (retry during paging %s)",
-  async (during) => {
+test.each(["after", "during", "after local failure"])(
+  "a failed check keeps saved replies pageable (%s)",
+  async (timing) => {
     const parent = { ...root, rootId: null, messageSource: null };
     const first = local("a", 130),
       last = local("b", 140);
@@ -3377,8 +3377,16 @@ test.each([false, true])(
       },
     );
     await view.open();
-    const paging = view.more("down");
-    const pending = during ? view.retryRefresh() : undefined;
+    const failed = timing === "after local failure";
+    if (failed) {
+      localPage.mockRejectedValueOnce("history_storage_unavailable");
+      const failedPage = view.more("down");
+      await Promise.all([failedPage, view.retryRefresh()]);
+      expect(view.getSnapshot().down.status).toBe("error");
+      expect(reads).toHaveBeenCalledTimes(1);
+    }
+    const paging = failed ? view.retry("down") : view.more("down");
+    const pending = timing === "during" ? view.retryRefresh() : undefined;
     await paging;
     expect(messages(view)).toEqual(["a", "b"]);
     if (!pending) {

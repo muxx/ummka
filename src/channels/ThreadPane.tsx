@@ -1938,6 +1938,7 @@ function ThreadContent({
           !deletedRoot &&
           !localFailure &&
           !retryObservation &&
+          (!check || !hasPageRetry(state[check.direction])) &&
           (check || (refreshed === reader && reader.hasReadPage()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
@@ -2306,6 +2307,12 @@ function approachThreadEdge(
   if (capacity()) void reader.more(direction, capacity);
 }
 
+function hasPageRetry(edge: WindowState[Direction]) {
+  return (
+    edge.status === "error" || (edge.status === "loading" && edge.retrying)
+  );
+}
+
 function initialReplyRead(edge: WindowState[Direction]) {
   return edge.status === "loading" && edge.initial && !edge.retrying;
 }
@@ -2423,11 +2430,7 @@ function ThreadEdge({
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
-  if (
-    local === "contiguous" &&
-    !failed &&
-    !(edge.status === "loading" && edge.retrying)
-  )
+  if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && !local;
   const description = loading
