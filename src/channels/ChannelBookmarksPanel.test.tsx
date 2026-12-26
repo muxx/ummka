@@ -1252,8 +1252,20 @@ test("ordinary warm bookmark refresh retries automatically at the next open", as
   const app = render(panel);
   await screen.findByRole("button", { name: editableLink.name });
   app.rerender(null);
-  app.rerender(panel);
-  await screen.findByText("Updating the list…", {}, { timeout: 2000 });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    app.rerender(panel);
+    const subtitle = screen.getByText("# Releases");
+    act(() => vi.advanceTimersByTime(4999));
+    expect(screen.queryByText("Updating the list…")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText("Updating the list…").closest("header")).toBe(
+      subtitle.closest("header"),
+    );
+    expect(screen.getByText("# Releases")).toBe(subtitle);
+  } finally {
+    vi.useRealTimers();
+  }
   await act(async () => check.reject(new TypeError("Read incomplete")));
   await screen.findByText("Update failed: no response");
   expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(2);

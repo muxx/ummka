@@ -33,6 +33,7 @@ export function ContextPanelHeader({
 }) {
   return (
     <header
+      data-list-progress={progress ? "" : undefined}
       className={
         dialog
           ? "context-panel-header context-panel-header--dialog"

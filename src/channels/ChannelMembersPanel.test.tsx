@@ -216,6 +216,38 @@ test("typing during a slow member search keeps one delay and leaves the field fo
   expect(read).toHaveBeenCalledTimes(3);
 });
 
+test("a failed roster refresh keeps the header retry accessible throughout another read", async () => {
+  const { props, read } = setup();
+  const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+  let finish!: (page: Page) => void;
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+  const row = await screen.findByText("@ada");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await act(async () => {
+    refresh.current?.(props.channelId);
+  });
+  const retry = screen.getByRole("button", { name: "Try again" });
+  fireEvent.click(retry);
+  act(() => vi.advanceTimersByTime(6000));
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(retry);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(screen.getByText("@ada")).toBe(row);
+  await act(async () => finish({ members: [ada], nextPage: null }));
+  expect(retry.isConnected).toBe(false);
+  expect(screen.getByText("Releases")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 test("a new search cancels in-flight reads; an old response cannot replace the current query", async () => {
   vi.useFakeTimers();
   const { props, read } = setup();

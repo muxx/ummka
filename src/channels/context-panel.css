@@ -214,7 +214,7 @@
 }
 .post-collection-pane .context-panel-header__back[data-compact-only],
 [data-width-class="compact"]
-  .post-collection-pane
+  .context-panel-header:not(.context-panel-header--dialog)
   .list-refresh
   + .pane-header-actions {
   display: none;
@@ -223,4 +223,10 @@
   display: grid;
   width: 44px;
   height: 44px;
+}
+
+[data-width-class="compact"]
+  .channel-context-pane
+  > .context-panel-header[data-list-progress] {
+  padding-right: 16px;
 }

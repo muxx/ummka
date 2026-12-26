@@ -2,7 +2,7 @@ import { type RefObject, useContext } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { SidePanelVisible } from "./ChannelsFrame.tsx";
-import { ListLoading } from "./ListLoading.tsx";
+import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import "./channel-list-state.css";
 
@@ -49,6 +49,17 @@ export function channelListAttributes(notice: Notice | null, loading: boolean) {
   return notice?.variant === "loading"
     ? { "data-list-loading": true }
     : { "aria-busy": loading || undefined };
+}
+
+export function ChannelListRefresh({
+  active,
+  language,
+}: {
+  active: boolean;
+  language: EntryLanguage;
+}) {
+  const visible = useContext(SidePanelVisible);
+  return <ListRefresh active={visible && active} language={language} />;
 }
 
 export function ChannelListStatus({

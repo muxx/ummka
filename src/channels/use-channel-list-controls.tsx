@@ -6,6 +6,7 @@ import {
   revealChannelListItem,
 } from "./ChannelListPosition.tsx";
 import {
+  ChannelListRefresh,
   ChannelListStatus,
   channelListAttributes,
   channelListCopy,
@@ -183,7 +184,7 @@ export function useChannelListControls<Row>({
     warm,
   ]);
 
-  const showRefresh = useDelayedVisibility(warm && loading);
+  const showInlineRefresh = useDelayedVisibility(inline && warm && loading);
   function repeat(button: HTMLButtonElement | null) {
     if (!button || retrying) return;
     button.focus({ preventScroll: true });
@@ -269,7 +270,13 @@ export function useChannelListControls<Row>({
     listAttributes: channelListAttributes(notice, loading),
     empty: exhausted,
     notice,
-    headerStatus: (showRetry || showRefresh) && (
+    progress: !inline && !showRetry && (
+      <ChannelListRefresh
+        active={warm && loading && !hidden}
+        language={language}
+      />
+    ),
+    headerStatus: (showRetry || showInlineRefresh) && (
       <>
         <span className="panel-text--secondary">
           {showRetry ? t.updateFailed : t.updating}

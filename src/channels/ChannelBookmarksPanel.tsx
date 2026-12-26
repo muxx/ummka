@@ -23,6 +23,7 @@ import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { FileIcon } from "./ChannelFilesPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import {
+  ChannelListRefresh,
   ChannelListStatus,
   channelListAttributes,
   channelListCopy,
@@ -641,7 +642,7 @@ export function ChannelBookmarksPanel(props: Props) {
   const revisiting = returning && !writeCheck;
   const refreshing = Boolean(visible) && loading && !waitForWrite;
   const refreshFailed = Boolean(visible) && failed;
-  const showRefresh = useDelayedVisibility(refreshing);
+  const showWriteCheck = useDelayedVisibility(refreshing && !revisiting);
   const updateRetry = refreshFailed || (refreshing && retrying);
   const focusHeading = () => heading.current?.focus({ preventScroll: true });
   function reload(focus?: BookmarkFocus) {
@@ -765,15 +766,20 @@ export function ChannelBookmarksPanel(props: Props) {
         icon={<BookmarkIcon />}
         title={t.title}
         subtitle={props.name}
+        progress={
+          !updateRetry &&
+          !showWriteCheck && (
+            <ChannelListRefresh
+              active={refreshing && revisiting}
+              language={language}
+            />
+          )
+        }
         status={
-          (updateRetry || showRefresh) && (
+          (updateRetry || showWriteCheck) && (
             <>
               <span className="panel-text--secondary">
-                {updateRetry
-                  ? t.updateFailed
-                  : revisiting
-                    ? listText.updating
-                    : t.updating}
+                {updateRetry ? t.updateFailed : t.updating}
               </span>
               {updateRetry && (
                 <button
