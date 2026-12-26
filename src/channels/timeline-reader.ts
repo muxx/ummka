@@ -875,14 +875,7 @@ export function createTimelineReader(
         const failure = workspaceFailure(error, "storage");
         if (failure === "storage") {
           retryChange = true;
-          publish({
-            ...state,
-            notice: failure,
-            refreshFailure:
-              manualRetry && !manualRetry.aborted
-                ? failure
-                : state.refreshFailure,
-          });
+          publish({ ...state, notice: failure });
         } else clearPage(failure);
       }
     } finally {
@@ -1183,7 +1176,6 @@ export function createTimelineReader(
           page,
           edges,
           latest: page.newer.kind === "end",
-          refreshFailure: edge ? state.refreshFailure : undefined,
           status: "ready",
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,
@@ -1193,6 +1185,7 @@ export function createTimelineReader(
     }
     let recoverEdge: TimelineDirection | undefined;
     let savedWasShown = false;
+    let recounted = false;
     const revisit = {
       restrict: restrictHistory,
       canRequest: () => !leftRange("remote"),
@@ -1225,6 +1218,7 @@ export function createTimelineReader(
     };
     function reprojectVisiblePage() {
       if (!savedWasShown || !pane?.clientHeight) return false;
+      recounted = true;
       // The reader can scroll or open another row during the count request.
       // Let the ordinary committed-history observer resolve its current anchors.
       changed = true;
@@ -1616,10 +1610,14 @@ export function createTimelineReader(
                       status !== "unauthorized",
               ),
               page: value,
+              // Loading an edge may interrupt the provisional local read.
+              // Only a completed check supersedes the last failure.
               refreshFailure:
-                status === "network" || status === "storage"
-                  ? status
-                  : undefined,
+                status === "refreshing"
+                  ? state.refreshFailure
+                  : status === "network" || status === "storage"
+                    ? status
+                    : undefined,
               edges: state.edges,
               firstInaccessiblePostTime: Math.max(
                 value?.firstInaccessiblePostTime ?? 0,
@@ -1671,6 +1669,14 @@ export function createTimelineReader(
       )
         await readChanges(recoverEdge);
       else if (changed) void readChanges(recoverEdge);
+      // An intermediate projection can fail and recover during a recount.
+      // Settle the header from the final local result only.
+      if (manualRetry === signal && !signal.aborted && state.page) {
+        if (retryChange && state.notice === "storage")
+          publish({ ...state, refreshFailure: "storage" });
+        else if (recounted && state.status === "ready" && !state.notice)
+          publish({ ...state, refreshFailure: undefined });
+      }
       finishRetry(signal);
       startPrefetch();
     }

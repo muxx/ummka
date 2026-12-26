@@ -4424,7 +4424,7 @@ test("a live cutoff during a failed check keeps only permitted messages on retry
   expect(view.result.current.notice).toBe("network");
 });
 
-test.each(["storage", "network", "concurrent"])(
+test.each(["storage", "network", "concurrent", "repaired"])(
   "a manual retry stays busy while checking saved event counts (%s)",
   async (outcome) => {
     const native = account();
@@ -4456,6 +4456,18 @@ test.each(["storage", "network", "concurrent"])(
     );
     expect(view.result.current.page?.posts).toEqual(saved.posts);
     expect(view.result.current.retryingRefresh).toBe(true);
+    if (outcome === "repaired") {
+      native.readChannelWindow.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+      await act(async () => native.notify(channelId));
+      expect(view.result.current.notice).toBe("storage");
+      native.refreshChannelHistory.mock.calls[2][2]?.(newer.id);
+      await act(async () => recount.resolve({ kind: "applied" }));
+      expect(view.result.current.notice).toBeNull();
+      expect(view.result.current.refreshFailure).toBeUndefined();
+      return;
+    }
     if (outcome === "concurrent") {
       const live = deferred<LocalChannelWindow>();
       native.readChannelWindow.mockReturnValueOnce(live.promise);
@@ -4494,4 +4506,29 @@ test("retry after a cutoff with an older visible anchor reads around it", async 
   await act(async () => view.result.current.retry());
   expect(view.result.current.page?.posts).toEqual([root]);
   expect(view.result.current.firstInaccessiblePostTime).toBe(50);
+});
+
+test("paging during a provisional retry keeps the original failed check", async () => {
+  const native = account();
+  const server = deferred<{ kind: "applied" }>();
+  native.readChannelWindow.mockResolvedValue(end(root));
+  native.refreshChannelHistory
+    .mockRejectedValueOnce(Error("network"))
+    .mockReturnValueOnce(server.promise);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([root.id], true);
+  await act(async () => {
+    void view.result.current.retry();
+  });
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  native.readChannelWindow.mockResolvedValue({
+    ...end(root, old),
+    older: { kind: "end" },
+  });
+  await act(async () => view.result.current.loadEdge("older", old.id));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => server.resolve({ kind: "applied" }));
+  expect(view.result.current.retryingRefresh).toBe(false);
+  expect(view.result.current.refreshFailure).toBe("network");
 });
