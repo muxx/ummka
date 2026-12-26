@@ -1055,11 +1055,7 @@ export function ChannelsFrame({
                   <div className="pane-header-actions">{informationButton}</div>
                 )}
               </header>
-              <span
-                id={refreshStatus.description}
-                className="list-announcement"
-                role="status"
-              >
+              <span className="list-announcement" role="status">
                 {refreshStatus.announcement}
               </span>
               {refreshStatus.bar}
@@ -1179,11 +1175,7 @@ export function ChannelsFrame({
                 <PaneSizeToggle />
                 {!singleThread && !leadingThreadBack && threadClose}
               </header>
-              <span
-                id={threadStatus.description}
-                className="list-announcement"
-                role="status"
-              >
+              <span className="list-announcement" role="status">
                 {threadStatus.announcement}
               </span>
               {threadStatus.bar}

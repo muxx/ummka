@@ -161,7 +161,7 @@ export function useRefreshStatus(
     if (!failure || !visible) focused.current = null;
   }, [failure, visible, below, compact, details, busy]);
 
-  if (!failure) return { description, announcement: undefined };
+  if (!failure) return { announcement: undefined };
   function remember() {
     if (failure) focused.current = failure.viewport;
   }
@@ -193,10 +193,15 @@ export function useRefreshStatus(
     </button>
   );
   return {
-    description,
     announcement: !details && reported !== result && result,
     indicator: (
       <>
+        {/* Dismissing details silences the live region, but the opener still needs its reason. */}
+        {!compact && !busy && !below && (
+          <span hidden id={description}>
+            {layout === "history" ? reason : `${reason}. ${text.detail}`}
+          </span>
+        )}
         <div
           ref={indicator}
           className="channel-refresh"

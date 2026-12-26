@@ -121,11 +121,7 @@ export function useCollectionReadNotice({
     ),
     notice: (
       <>
-        <span
-          className="list-announcement"
-          role="status"
-          id={header.description}
-        >
+        <span className="list-announcement" role="status">
           {visible && announcement}
         </span>
         {denied && (
