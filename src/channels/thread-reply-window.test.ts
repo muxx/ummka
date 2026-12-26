@@ -2786,6 +2786,46 @@ test("a saved latest window opens at the end before a signed refresh and reports
   expect(seed.down.local).not.toHaveBeenCalled();
 });
 
+test.each(["up", "down"] as const)(
+  "an earlier unread boundary displaces a pending local %s page",
+  async (direction) => {
+    const parent = { ...local("r", 1), rootId: null };
+    const saved = local("a", 151);
+    const localPage = pendingPage<{ kind: "unavailable"; reason: "deleted" }>();
+    const readLocal = vi.fn().mockReturnValue(localPage.promise);
+    const readThreadPage = vi.fn().mockResolvedValue(page([]));
+    const view = openThreadReplyWindow(
+      { readThreadPage },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [saved],
+        up: { status: "ready", cursor: saved, local: readLocal },
+        down: { status: "ready", cursor: saved, local: readLocal },
+      },
+    );
+    const displaced = view.more(direction);
+    await vi.waitFor(() => expect(readLocal).toHaveBeenCalledOnce());
+    const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) });
+    expect(readLocal.mock.calls[0][2].aborted).toBe(true);
+    await Promise.resolve();
+    expect(readThreadPage).toHaveBeenCalledTimes(2);
+    await opening;
+    expect(
+      readThreadPage.mock.calls.map(([q]) => [q.direction, q.fromCreateAt]),
+    ).toEqual([
+      ["up", 21],
+      ["down", 20],
+    ]);
+    localPage.resolve({ kind: "unavailable", reason: "deleted" });
+    await displaced;
+    expect(view.getSnapshot().unavailable).toBeUndefined();
+    view.close();
+  },
+);
+
 test("returning to reply 211 keeps its window while the unread boundary before reply 21 is pending", async () => {
   const parent = { ...local("r", 1), rootId: null };
   const rows = Array.from({ length: 120 }, (_, i) => ({

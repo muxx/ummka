@@ -2313,8 +2313,10 @@ export function openThreadReplyWindow(
             ((placement?.pendingUnread && placement.newUnread) ||
               beforeRetained)));
       if (boundary && !lifetime.signal.aborted && (replace || startAtUnread)) {
+        // Even before the first signed open, a saved page can own either
+        // direction. Retire both requests before replacing their cursors.
+        cancelPages();
         if (replace) {
-          cancelPages();
           opened = undefined;
           readReplies = readForwardPage = false;
         }
