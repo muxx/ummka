@@ -452,6 +452,8 @@ export function ChannelsFrame({
   const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   const threadVisible = !compact || visiblePage === "thread";
+  const showChannelProgress =
+    refreshingChannel !== undefined && channel && !workspaceSection;
   const showThreadProgress = threadVisible && !covered;
   const panelVisible =
     !sidePanelHidden && (!compact || visiblePage === "details");
@@ -984,6 +986,7 @@ export function ChannelsFrame({
             >
               <header
                 className="channels-pane-head"
+                data-reading={showChannelProgress || undefined}
                 data-directory={directoryOpen ? "" : undefined}
                 data-inbox={inboxPlaceholder ? "" : undefined}
               >
@@ -1013,16 +1016,14 @@ export function ChannelsFrame({
                     {channel?.title ?? emptyTitle}
                   </h1>
                 )}
-                {refreshingChannel !== undefined &&
-                  channel &&
-                  !workspaceSection && (
-                    <ListRefresh
-                      key={channel.id}
-                      active={refreshingChannel}
-                      language={language}
-                      history
-                    />
-                  )}
+                {showChannelProgress && (
+                  <ListRefresh
+                    key={channel.id}
+                    active={refreshingChannel}
+                    language={language}
+                    history
+                  />
+                )}
                 {informationButton && (
                   <div className="pane-header-actions">{informationButton}</div>
                 )}

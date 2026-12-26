@@ -440,7 +440,7 @@
   }
   .channels-panes[data-thread-single] .channels-thread-head {
     border-start-start-radius: inherit;
-    gap: 8px;
+    --thread-spacing: 8px;
   }
   .channels-panes[data-thread-single] .thread-heading {
     display: flex;
@@ -598,12 +598,23 @@
 
 .channels-thread-head {
   min-height: var(--reading-heading-height);
-  gap: var(--pane-action-gap);
+  --thread-spacing: var(--pane-action-gap, 2px);
+  gap: 0;
   padding: 4px var(--pane-action-inset);
 }
 .thread-heading {
   flex: 1;
   min-width: 0;
+}
+.channels-thread-head > .thread-heading,
+.channels-thread-head > .thread-follow-slot {
+  margin-right: var(--thread-spacing);
+}
+@container (width > 740px) {
+  .channels-thread-head > button + .thread-heading,
+  .channels-thread-head > .pane-size-toggle + .thread-close {
+    margin-left: var(--thread-spacing);
+  }
 }
 .thread-heading-title {
   display: flex;
