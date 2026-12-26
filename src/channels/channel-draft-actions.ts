@@ -22,10 +22,10 @@ export function channelDraftActions(
   openSearch: OpenCommandSearch,
   leave: LeaveCommand,
   thread?: ReactionThread & { signal?: AbortSignal },
-  acceptedReply?: DraftSendContext["acceptedReply"],
+  beginReply?: DraftSendContext["beginReply"],
 ): DraftSendContext {
   return {
-    acceptedReply,
+    beginReply,
     signal: thread?.signal,
     post: {
       account: connection,

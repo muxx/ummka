@@ -4,10 +4,13 @@ import { unreadViewportPosition } from "./live-unread.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
+  captureReceiptPosition,
   isWithinFollowDistance,
   measureTimeline,
+  observeTimelineOffset,
   positionTimelineTarget,
   restoreTimelineAnchor,
+  trackTimelineReader,
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 
@@ -316,3 +319,165 @@ test.each([1, 1.25, 2])(
     }
   },
 );
+
+test.each([1, 1.25])(
+  "a receipt keeps the fractional end position at zoom %s",
+  (zoom) => {
+    const pane = viewport(0, zoom);
+    const start = document.createElement("span"),
+      end = document.createElement("span");
+    const row = document.createElement("article");
+    const local = { id: "draft", outgoing: {}, createAt: 1 };
+    const published = { id: "sent", localId: local.id, createAt: 2 };
+    const peer = { id: "peer", createAt: 0 };
+    row.dataset.postId = local.id;
+    pane.append(start, row, end);
+    document.body.append(pane);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(960);
+    let y = 255.5,
+      height = 57,
+      below = 0;
+    end.getBoundingClientRect = () =>
+      new DOMRect(0, y * zoom + height + below, 180, 0);
+    row.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        (y + (parseFloat(start.style.marginBottom) || 0)) * zoom,
+        180,
+        height,
+      );
+    try {
+      expect(
+        captureReceiptPosition(
+          pane,
+          [local],
+          [{ ...published, localId: "other" }],
+        ),
+      ).toBeUndefined();
+      const receipt = captureReceiptPosition(pane, [local], [published]);
+      row.dataset.postId = published.id;
+      y += 0.5;
+      receipt?.restore();
+      expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
+      expect(start.style.marginBottom).toBe("-0.5px");
+      expect(end.style.marginTop).toBe("0.5px");
+      expect(pane.scrollTop).toBe(960);
+      const second = { ...local, id: "second" };
+      row.dataset.postId = second.id;
+      const later = captureReceiptPosition(
+        pane,
+        [peer, published, second],
+        [published, second],
+      );
+      y -= 0.25;
+      later?.restore();
+      expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
+      const growth = captureReceiptPosition(
+        pane,
+        [peer, published, second],
+        [published, second],
+      );
+      below += 1;
+      y -= 1 / zoom;
+      expect(growth).toBeDefined();
+      growth?.restore();
+      expect(start.style.marginBottom).toBe("-0.25px");
+      row.dataset.postId = published.id;
+      const changed = captureReceiptPosition(
+        pane,
+        [peer, published],
+        [published],
+      );
+      height += 1;
+      y -= 1;
+      changed?.restore();
+      expect(start.style.marginBottom).toBe("-0.25px");
+      captureReceiptPosition(
+        pane,
+        [published],
+        [published, { ...local, id: "next" }],
+      )?.restore();
+      expect(start.style.marginBottom).toBe("");
+      expect(end.style.marginTop).toBe("");
+    } finally {
+      pane.remove();
+    }
+  },
+);
+
+test("a delayed receipt corrects the visible neighbor without taking the reader to the end", () => {
+  const pane = viewport(0.5);
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 320, 320);
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(960);
+  pane.innerHTML =
+    '<span></span><article data-post-id="reader"></article><article data-post-id="local"></article><span></span>';
+  const neighbor = pane.querySelector("article");
+  if (!neighbor) throw Error("Missing neighbor");
+  const start = pane.firstElementChild as HTMLElement;
+  let y = -10;
+  neighbor.getBoundingClientRect = () =>
+    new DOMRect(0, y + (parseFloat(start.style.marginBottom) || 0), 200, 80);
+  const old = { id: "reader", createAt: 1 };
+  const local = { id: "local", createAt: 2, outgoing: {} };
+  const sent = { id: "published", localId: local.id, createAt: 3 };
+  document.body.append(pane);
+  try {
+    const restore = captureReceiptPosition(pane, [old, local], [old, sent]);
+    y += 0.25;
+    restore?.restore();
+    expect(pane.scrollTop).toBe(959.5);
+    expect(neighbor.getBoundingClientRect().top).toBe(-10);
+  } finally {
+    pane.remove();
+  }
+});
+
+test.each([true, false])(
+  "only a real range clamp preserves a held reply's reader at 125% (scroll delivered: %s)",
+  (delivered) => {
+    const pane = viewport(-0.8, 1.25);
+    const end = document.createElement("span");
+    pane.append(document.createElement("span"), end);
+    let maximum = 960.8;
+    end.getBoundingClientRect = () => new DOMRect(0, maximum * 1.25, 0, 0);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, requested) => Math.min(requested, maximum),
+    );
+    for (const shrank of [true, false]) {
+      maximum = 960.8;
+      pane.scrollTop = maximum;
+      observeTimelineOffset(pane);
+      const stayed = trackTimelineReader(pane);
+      if (shrank) maximum = 960;
+      pane.scrollTop = 960;
+      if (delivered) observeTimelineOffset(pane);
+      expect(stayed()).toBe(shrank);
+      if (!delivered)
+        expect(observeTimelineOffset(pane)).toBeCloseTo(shrank ? 0 : -0.8);
+    }
+  },
+);
+
+test("a stationary reader follows after a native clamp beyond CSSOM rounding at 80%", () => {
+  vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+  const pane = document.createElement("section");
+  let height = 602;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 219 },
+    scrollHeight: { get: () => height },
+    currentCSSZoom: { value: 0.8 },
+  });
+  const probe = vi
+    .spyOn(scrollRange, "clampedTimelineOffset")
+    .mockReturnValue(380);
+  pane.scrollTop = 382.5;
+  const stayed = trackTimelineReader(pane);
+  height = 601;
+  pane.scrollTop = 380;
+  expect(observeTimelineOffset(pane)).toBe(0);
+  expect(probe).toHaveBeenCalledWith(pane, 382.5);
+  expect(stayed()).toBe(true);
+  pane.scrollTop = 378.75;
+  expect(observeTimelineOffset(pane)).toBe(-1.25);
+  expect(stayed()).toBe(false);
+});

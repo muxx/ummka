@@ -26,12 +26,16 @@
   overflow: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  /* Continuations end with 3px of padding. Leave room for an outer focus ring. */
-  padding-block-end: 2px;
 }
 .timeline-range-marker {
   block-size: 0;
   pointer-events: none;
+}
+/* Reserve the focus-ring space inside the final marker. A fractional
+   negative margin can then absorb the shift without the last post
+   extending the scrollable overflow beyond the marker. */
+.timeline-range-marker:last-child {
+  block-size: 2px;
 }
 .timeline-scroll > * {
   flex: none;

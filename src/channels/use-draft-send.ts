@@ -29,8 +29,9 @@ type PreparedDraft = NonNullable<
 >;
 type Route = Awaited<ReturnType<typeof resolveComposerSubmission>>;
 type OtherRoute = Exclude<Route, { kind: "post" }>;
+type AcceptedReply = (postId: string, pendingId?: string) => void;
 export type DraftSendContext = {
-  acceptedReply?: (postId: string, pendingId?: string) => void;
+  beginReply?: () => AcceptedReply;
   signal?: AbortSignal;
   post: VisiblePostContext;
   resolveAttempt: (
@@ -121,7 +122,7 @@ export function useDraftSend(
     setRunningCommand(false);
     setConfirmation(null);
   }
-  async function post(prepared: PreparedDraft) {
+  async function post(prepared: PreparedDraft, accepted?: AcceptedReply) {
     const input = field.current;
     const result = await prepared.submitPost();
     if (result.kind === "sending") {
@@ -129,7 +130,7 @@ export function useDraftSend(
       void result.completion.then(
         (outcome) => {
           if (outcome.kind === "accepted" && outcome.post.id && stillVisible())
-            context?.acceptedReply?.(outcome.post.id, result.post?.pendingId);
+            accepted?.(outcome.post.id, result.post?.pendingId);
           if (outcome.kind === "unauthorized" && stillVisible())
             sessionIssue("unauthorized");
         },
@@ -159,6 +160,7 @@ export function useDraftSend(
     let command = false;
     setBusy(true);
     try {
+      const accepted = context.beginReply?.();
       const prepared = await editor.prepareSubmission(signal, submitFiles);
       if (!prepared?.isCurrent() || signal.aborted) return;
       if (textRevision !== undefined && prepared.revision !== textRevision)
@@ -203,7 +205,7 @@ export function useDraftSend(
       if (decision.confirmation) {
         action.confirmPost = prepared;
         setConfirmation(decision.confirmation);
-      } else await post(prepared);
+      } else await post(prepared, accepted);
     } catch (error) {
       if (!signal.aborted) report(error, command);
     } finally {
@@ -347,7 +349,8 @@ export function useDraftSend(
     delete action.confirmPost;
     setConfirmation(null);
     try {
-      if (prepared.isCurrent() && online) await post(prepared);
+      if (prepared.isCurrent() && online)
+        await post(prepared, context?.beginReply?.());
     } catch (error) {
       if (!signal.aborted) report(error);
     } finally {

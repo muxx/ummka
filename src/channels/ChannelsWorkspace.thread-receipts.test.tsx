@@ -17,9 +17,12 @@ import {
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
+import { outgoingMessage } from "./conversation-rows.ts";
 import { ThreadFeed } from "./ThreadPane.tsx";
+import { deliveredReply } from "./thread-history.test-utils.ts";
 import * as threadInbox from "./thread-inbox.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
+import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   design,
   foreign,
@@ -841,10 +844,8 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
-test("a manual scroll near the end respects the thread receipt cutoff at high zoom", () => {
-  vi.stubGlobal("devicePixelRatio", 2.625);
-  const onEnd = vi.fn();
-  const reader = openThreadReplyWindow(
+function receiptReader() {
+  return openThreadReplyWindow(
     {
       lifetime: new AbortController().signal,
       prepareOpeningPosts: vi.fn(),
@@ -861,6 +862,12 @@ test("a manual scroll near the end respects the thread receipt cutoff at high zo
       down: { status: "end" },
     },
   );
+}
+
+test("a manual scroll near the end respects the thread receipt cutoff at high zoom", () => {
+  vi.stubGlobal("devicePixelRatio", 2.625);
+  const onEnd = vi.fn();
+  const reader = receiptReader();
   render(
     <ThreadFeed
       reader={reader}
@@ -897,4 +904,73 @@ test("a manual scroll near the end respects the thread receipt cutoff at high zo
   pane.scrollTop = 600;
   fireEvent.scroll(pane);
   expect(onEnd).toHaveBeenCalledWith(reply.id);
+});
+
+test("a receipt preserves a four-pixel manual gap inside the thread read tolerance", () => {
+  const reader = receiptReader();
+  const stable = { ...reply, messageSource: null };
+  const published = {
+    ...stable,
+    id: "posted",
+    localId: "local",
+    createAt: reply.createAt + 1,
+  };
+  const pending = outgoingMessage(
+    {
+      ...deliveredReply(published, "local"),
+      state: { kind: "delivered", postId: published.id, actions: {} },
+    },
+    userId,
+  );
+  const view = (sent: boolean) => (
+    <ThreadFeed
+      reader={reader}
+      state={reader.getSnapshot()}
+      messages={[stable, sent ? published : pending]}
+      label="Replies"
+      online
+      locale="en"
+      outgoingTail={!sent}
+      placeOpeningAtEnd={false}
+      newOpeningUnread={false}
+      canPageRemote
+      waitingForMark={false}
+      openingAtUnread={false}
+      checkingSavedUnread={false}
+    >
+      <div className="thread-reply">
+        <article data-post-id={stable.id} />
+      </div>
+      <div className="thread-reply">
+        <article data-post-id={sent ? published.id : pending.id} />
+      </div>
+    </ThreadFeed>
+  );
+  const ui = render(view(false));
+  const pane = screen.getByRole("region", { name: "Replies" });
+  const neighbor = pane.querySelector("article");
+  if (!neighbor) throw Error("Missing neighbor");
+  let top = 596;
+  const limit = () =>
+    pane.querySelector('[data-post-id="posted"]') ? 396 : 600;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 220 },
+    scrollHeight: { get: () => limit() + 220 },
+    scrollTop: {
+      get: () => Math.min(top, limit()),
+      set: (value: number) => {
+        top = Math.min(value, limit());
+      },
+    },
+  });
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+    (_, requested) => Math.min(requested, limit()),
+  );
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 320, 220);
+  neighbor.getBoundingClientRect = () =>
+    new DOMRect(0, limit() - pane.scrollTop + 116, 320, 52);
+  fireEvent.scroll(pane);
+  ui.rerender(view(true));
+  expect(pane.scrollTop).toBe(392);
+  expect(neighbor.getBoundingClientRect().top).toBe(120);
 });

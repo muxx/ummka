@@ -15,7 +15,11 @@ type Anchor = { id: string; offset: number; published: boolean };
 // movement, even when a layout pass samples it before the scroll event.
 const scrollOffsets = new WeakMap<
   HTMLElement,
-  { top: number; zoom: number; readerTop: number; movement: number }
+  ReturnType<typeof timelineRange> & {
+    zoom: number;
+    readerTop: number;
+    movement: number;
+  }
 >();
 
 // Sample without consuming the reader's direction. A tap or editor correction
@@ -24,42 +28,39 @@ function scrollRecord(pane: HTMLElement) {
   const top = pane.scrollTop;
   const previous = scrollOffsets.get(pane);
   const zoom = pane.currentCSSZoom ?? 1;
-  if (
-    previous &&
-    (previous.top === top || isTimelineZoomSnap(pane, previous, top, zoom))
-  ) {
-    previous.top = top;
-    previous.zoom = zoom;
-    return previous;
-  }
   let movement = 0;
   if (previous) {
-    // A shorter scroll range can clamp the offset without reader input.
-    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-    const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
-    if (clamp(top) === clamp(previous.top)) {
-      previous.top = top;
-      previous.zoom = zoom;
+    if (previous.top === top && previous.zoom === zoom) return previous;
+    // The true end can exceed the rounded CSSOM range. A one-pixel
+    // movement at a fixed scale is automatic only on an actual clamp.
+    if (previous.top === top || isTimelineLayoutScroll(pane, previous)) {
+      Object.assign(previous, timelineRange(pane, top), { zoom });
       return previous;
     }
     // During a drag, an intervening app write can be on the other side
     // of the pointer. Compare consecutive reader positions until delivery.
     const from = previous.movement ? previous.readerTop : previous.top;
-    movement = clamp(top) - clamp(from) || previous.movement;
+    movement = top - from || previous.movement;
   }
-  const record = { top, zoom, readerTop: top, movement };
+  const record = {
+    ...timelineRange(pane, top),
+    zoom,
+    readerTop: top,
+    movement,
+  };
   scrollOffsets.set(pane, record);
   return record;
 }
 
 export function trackTimelineReader(pane: HTMLElement) {
   const opening = scrollRecord(pane);
+  Object.assign(opening, timelineRange(pane, opening.top));
   return () =>
-    scrollOffsets.get(pane) === opening && opening.top === pane.scrollTop;
+    scrollOffsets.get(pane) === opening && scrollRecord(pane) === opening;
 }
 
 function timelineExtent(pane: HTMLElement) {
-  // The zero-height flex items move together on scroll. Their separation
+  // The two range markers move together on scroll. Their separation
   // retains the subpixel range lost when scrollHeight is rounded.
   const first = pane.firstElementChild?.getBoundingClientRect().top ?? 0;
   const last = pane.lastElementChild?.getBoundingClientRect().top ?? 0;
@@ -79,6 +80,12 @@ export function scrollRangeRounding(pane: HTMLElement) {
   return 1 + 1 / timelinePixelScale(pane);
 }
 
+// Chromium can snap to a layout pixel before dividing out CSS zoom.
+// Widen only the band for probing, never the final movement threshold.
+function rangeProbeTolerance(pane: HTMLElement) {
+  return scrollRangeRounding(pane) + 1 / (pane.currentCSSZoom ?? 1);
+}
+
 // SQLite projection and the rendered list use the same pre-layout reading position.
 const observedScroll = new WeakMap<
   HTMLElement,
@@ -92,24 +99,34 @@ export function beginTimelineInput(pane: HTMLElement) {
   inputZoom.set(pane, pane.currentCSSZoom ?? 1);
 }
 
+function timelineRange(pane: HTMLElement, top: number) {
+  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  return {
+    top,
+    maxTop,
+    extent:
+      top >= maxTop - rangeProbeTolerance(pane)
+        ? timelineExtent(pane)
+        : undefined,
+  };
+}
+
 export function recordTimelineScroll(
   pane: HTMLElement,
   withinFollowDistance = isWithinFollowDistance(pane),
 ) {
   const top = pane.scrollTop;
-  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
   const sample = {
-    top,
-    maxTop,
+    ...timelineRange(pane, top),
     zoom: pane.currentCSSZoom ?? 1,
     withinFollowDistance,
-    extent:
-      top >= maxTop - scrollRangeRounding(pane)
-        ? timelineExtent(pane)
-        : undefined,
   };
   const offset = scrollOffsets.get(pane);
-  if (offset?.top === top) offset.zoom = sample.zoom;
+  if (offset?.top === top) {
+    offset.zoom = sample.zoom;
+    offset.maxTop = sample.maxTop;
+    offset.extent = sample.extent;
+  }
   inputZoom.delete(pane);
   observedScroll.set(pane, sample);
   return sample;
@@ -119,13 +136,13 @@ export function recordTimelineScroll(
 // Only a smaller scroll range can clamp an offset that the reader already chose.
 export function isTimelineRangeClamp(
   pane: HTMLElement,
-  previous?: ReturnType<typeof recordTimelineScroll>,
+  previous?: ReturnType<typeof timelineRange>,
 ) {
   if (!previous) return false;
   const top = pane.scrollTop;
   if (top >= previous.top) return false;
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  const rounding = scrollRangeRounding(pane);
+  const rounding = rangeProbeTolerance(pane);
   if (
     previous.top < maxTop - rounding ||
     Math.abs(top - Math.min(previous.top, maxTop)) > rounding
@@ -156,7 +173,7 @@ export function isTimelineZoomSnap(
 
 export function isTimelineLayoutScroll(
   pane: HTMLElement,
-  previous?: ReturnType<typeof recordTimelineScroll>,
+  previous?: ReturnType<typeof timelineRange> & { zoom: number },
 ) {
   return (
     !!previous &&
@@ -229,7 +246,7 @@ export function observeTimelineOffset(pane: HTMLElement) {
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   const record = scrollRecord(pane);
   pane.scrollTop = top;
-  record.top = pane.scrollTop;
+  Object.assign(record, timelineRange(pane, pane.scrollTop));
 }
 
 // Only the linked article (including its controls) receives automatic focus.
@@ -310,11 +327,7 @@ export function withinEndDistance(
 ) {
   const limit = threshold / (physicalScale ?? 1);
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-  // Chromium can snap the scroll range to a whole layout pixel before
-  // CSS zoom is divided out, even at emulated 2x density. Only widen
-  // the band for probing, never the cutoff itself.
-  const uncertainty =
-    scrollRangeRounding(pane) + 1 / (pane.currentCSSZoom ?? 1);
+  const uncertainty = rangeProbeTolerance(pane);
   if (Math.abs(distance - limit) > uncertainty) return distance <= limit;
   // Only the cutoff needs the engine's exact maximum. The real pane stays put.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
@@ -352,6 +365,156 @@ function sameRow(a: RowIdentity, b: RowIdentity) {
     a.localId === b.id ||
     (a.localId !== undefined && a.localId === b.localId)
   );
+}
+
+// A later send can still be pending when the first one is confirmed.
+// The bounded history projection can also arrive a commit after the receipt.
+function hasReceipt(
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+) {
+  if (!next.some((row) => row.localId && !row.outgoing)) return false;
+  const before = new Map(previous.map((row) => [row.id, row]));
+  const changedStart = previous[0]?.id !== next[0]?.id;
+  return next.some(
+    (row) =>
+      !row.outgoing &&
+      row.localId &&
+      (before.get(row.localId)?.outgoing ||
+        (changedStart && before.get(row.id)?.localId === row.localId)),
+  );
+}
+
+// A receipt can cross another send without changing that send's index.
+// Use a row only when the same messages are below it in both projections.
+function receiptEndAnchor(
+  pane: HTMLElement,
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+) {
+  const count = Math.min(previous.length, next.length);
+  const unmatched = new Set<string>();
+  function visit(row: RowIdentity) {
+    // Each attempt appears once in each projection, pending or published.
+    const id = row.localId ?? row.id;
+    if (!unmatched.delete(id)) unmatched.add(id);
+  }
+  for (let offset = 1; offset <= count; offset++) {
+    const row = previous[previous.length - offset];
+    const projected = next[next.length - offset];
+    if (!unmatched.size && sameRow(row, projected))
+      return pane.querySelector<HTMLElement>(
+        `[data-post-id="${CSS.escape(row.id)}"]`,
+      );
+    visit(row);
+    visit(projected);
+  }
+}
+
+// A receipt can evict a fractional-height row from the opposite end
+// of a bounded window. The engine rounds its new scroll limit. Keep the
+// last line at its previous screen coordinate without moving that limit.
+export function captureReceiptPosition(
+  pane: HTMLElement,
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+) {
+  if (previous === next) return;
+  const nextTail = next.at(-1);
+  // Start each new send at the natural end so successive fractional
+  // receipts cannot accumulate a permanent inset.
+  if (nextTail?.outgoing && !previous.some((row) => sameRow(row, nextTail))) {
+    const start = pane.firstElementChild,
+      end = pane.lastElementChild;
+    if (
+      start instanceof HTMLElement &&
+      end instanceof HTMLElement &&
+      start.style.marginBottom &&
+      withinEndDistance(pane, 0)
+    )
+      return {
+        atEnd: true,
+        restore: () => {
+          start.style.marginBottom = "";
+          end.style.marginTop = "";
+        },
+      };
+    return;
+  }
+  if (!hasReceipt(previous, next) || !pane.clientHeight || pane.scrollTop <= 0)
+    return;
+  const viewport = pane.getBoundingClientRect();
+  // After a manual scroll, preserve the reader's visible row. The
+  // outgoing article may already be below the viewport.
+  const atEnd = withinEndDistance(pane, 0);
+  const row = atEnd
+    ? receiptEndAnchor(pane, previous, next)
+    : firstVisibleTimelineRow(
+        pane.querySelectorAll<HTMLElement>("article[data-post-id]"),
+        viewport,
+      )?.row;
+  const id = row?.dataset.postId;
+  if (!row || !id) return;
+  const targetId = next.find(
+    (item) => item.id === id || item.localId === id,
+  )?.id;
+  if (!targetId) return;
+  const before = row.getBoundingClientRect();
+  const end = pane.lastElementChild;
+  if (!(end instanceof HTMLElement)) return;
+  const remaining = atEnd
+    ? end.getBoundingClientRect().top - before.top
+    : undefined;
+  const zoom = pane.currentCSSZoom ?? 1;
+  const restore = () => {
+    if (
+      !pane.isConnected ||
+      pane.scrollTop <= 0 ||
+      (pane.currentCSSZoom ?? 1) !== zoom
+    )
+      return;
+    const confirmed =
+      row.isConnected && row.dataset.postId === targetId
+        ? row
+        : pane.querySelector<HTMLElement>(
+            `[data-post-id="${CSS.escape(targetId)}"]`,
+          );
+    if (!confirmed) return;
+    const after = confirmed.getBoundingClientRect();
+    const bounds = pane.getBoundingClientRect();
+    if (
+      end !== pane.lastElementChild ||
+      // After a reorder, a stable neighbor can hide growth below it.
+      // Only compensate rounding when the entire suffix kept its height.
+      (remaining !== undefined &&
+        Math.abs(end.getBoundingClientRect().top - after.top - remaining) >
+          0.01) ||
+      after.height !== before.height ||
+      bounds.height !== viewport.height ||
+      bounds.width !== viewport.width
+    )
+      return;
+    const shift = (before.top - viewport.top - (after.top - bounds.top)) / zoom;
+    const start = pane.firstElementChild;
+    // At low zoom WebKit can also truncate the manual anchor write.
+    const tolerance = atEnd
+      ? scrollRangeRounding(pane)
+      : rangeProbeTolerance(pane);
+    if (
+      !shift ||
+      Math.abs(shift) > tolerance ||
+      !(start instanceof HTMLElement)
+    )
+      return;
+    const offset = (parseFloat(start.style.marginBottom) || 0) + shift;
+    if (Math.abs(offset) > tolerance || offset > 2) return;
+    // Transfer only the rounding remainder between the two range
+    // markers. Their separation, scroll range and reading order stay intact.
+    start.style.marginBottom = `${offset}px`;
+    end.style.marginTop = `${-offset}px`;
+    return true;
+  };
+  return { atEnd, restore };
 }
 
 /** An ordinary layout update keeps its existing anchor. Only an append chooses a new position. */

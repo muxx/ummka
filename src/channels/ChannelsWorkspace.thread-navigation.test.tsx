@@ -932,8 +932,15 @@ test.each([
   },
 );
 
-test.each(["receipt", "outbox"] as const)(
-  "brings an accepted reply into view when the %s arrives first",
+test.each([
+  "receipt",
+  "outbox",
+  "scroll",
+  "undelivered scroll",
+  "draft scroll",
+  "last pixel",
+] as const)(
+  "only follows an accepted reply without subsequent reader movement (%s first)",
   async (first) => {
     const connection = mount(true);
     const own = {
@@ -966,20 +973,54 @@ test.each(["receipt", "outbox"] as const)(
     const editor = await thread.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Reply in thread…",
     });
-    Object.defineProperties(feed, {
-      clientHeight: { value: 300 },
-      scrollHeight: {
-        get: () => (within(feed).queryByText(own.message) ? 740 : 700),
-      },
-      scrollTop: {
-        value: 80,
-        writable: true,
-      },
-    });
+    if (first === "last pixel") {
+      let top = 252.8;
+      Object.defineProperties(feed, {
+        currentCSSZoom: { value: 1.25 },
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 552 },
+        scrollTop: {
+          get: () => top,
+          set: (value: number) => {
+            top = Math.min(value, 252.8);
+          },
+        },
+      });
+      vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+        (_, value) => Math.min(value, 252.8),
+      );
+      fireEvent.scroll(feed);
+    } else
+      Object.defineProperties(feed, {
+        clientHeight: { value: 300 },
+        scrollHeight: {
+          get: () => (within(feed).queryByText(own.message) ? 740 : 700),
+        },
+        scrollTop: {
+          value: 80,
+          writable: true,
+        },
+      });
     fireEvent.wheel(feed, { deltaY: -100 });
     editor.focus();
+    const writing = deferred<void>();
+    if (first === "draft scroll") {
+      const save = connection.saveDraft.getMockImplementation();
+      if (!save) throw Error("Missing draft handler");
+      connection.saveDraft.mockImplementationOnce(async (...args) => {
+        await writing.promise;
+        return save(...args);
+      });
+    }
     fireEvent.change(editor, { target: { value: own.message } });
     fireEvent.click(thread.getByRole("button", { name: "Send message" }));
+    if (first === "draft scroll") {
+      await waitFor(() => expect(connection.saveDraft).toHaveBeenCalled());
+      expect(connection.submitDraft).not.toHaveBeenCalled();
+      feed.scrollTop = 42;
+      fireEvent.scroll(feed);
+      await act(async () => writing.resolve());
+    }
     await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
     const acknowledge = () =>
       act(async () => {
@@ -992,6 +1033,16 @@ test.each(["receipt", "outbox"] as const)(
       fireEvent.focus(window);
       await within(feed).findByText(own.message);
     }
+    if (first === "last pixel") {
+      await showOutgoing();
+      expect(feed.scrollTop).toBe(252.8);
+      fireEvent.wheel(feed, { deltaY: -1 });
+      feed.scrollTop = 252;
+      fireEvent.scroll(feed);
+      await acknowledge();
+      expect(feed.scrollTop).toBe(252);
+      return;
+    }
     if (first === "receipt") {
       await acknowledge();
       expect(within(feed).queryByText(own.message)).toBeNull();
@@ -999,7 +1050,15 @@ test.each(["receipt", "outbox"] as const)(
       await showOutgoing();
     } else {
       await showOutgoing();
-      expect(feed.scrollTop).toBe(80);
+      expect(feed.scrollTop).toBe(first === "draft scroll" ? 42 : 80);
+      if (first !== "outbox") {
+        feed.scrollTop = 42;
+        if (first === "scroll") fireEvent.scroll(feed);
+        await acknowledge();
+        expect(feed.scrollTop).toBe(42);
+        expect(document.activeElement).toBe(editor);
+        return;
+      }
       await acknowledge();
     }
     expect(feed.scrollTop).toBe(feed.scrollHeight);
