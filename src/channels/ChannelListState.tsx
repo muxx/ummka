@@ -59,7 +59,8 @@ export function ChannelListRefresh({
   language: EntryLanguage;
 }) {
   const visible = useContext(SidePanelVisible);
-  return <ListRefresh active={visible && active} language={language} />;
+  // Leaving the pane ends its animation as well as its timer.
+  return visible ? <ListRefresh active={active} language={language} /> : null;
 }
 
 export function ChannelListStatus({

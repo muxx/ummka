@@ -105,7 +105,19 @@ export function ListRefresh({
       );
       if (actions) observer.observe(actions);
     } else node.setAttribute("data-narrow", "");
-    return () => observer?.disconnect();
+    // A rename can change text overflow without resizing either box.
+    const labels = row.querySelector(".context-panel-header__labels");
+    const names = labels && observer ? new MutationObserver(measure) : null;
+    if (labels)
+      names?.observe(labels, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    return () => {
+      observer?.disconnect();
+      names?.disconnect();
+    };
   }, [displayed, language]);
   useLayoutEffect(() => {
     if (visible && indicator.current)
