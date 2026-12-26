@@ -96,6 +96,7 @@ export function AccountPreferenceSettings({
   desktop,
   linkPreviewsEnabled,
   emojiPickerEnabled,
+  languageSaved,
   saved,
   failed,
 }: {
@@ -109,8 +110,9 @@ export function AccountPreferenceSettings({
   desktop: boolean;
   linkPreviewsEnabled: boolean;
   emojiPickerEnabled: boolean;
+  languageSaved: (locale: EntryLanguage) => void;
   saved: (key: string) => void;
-  failed: (key: string) => void;
+  failed: () => void;
 }) {
   const ru = language === "ru";
   const accountLanguage = useContext(AccountDisplayLanguage);
@@ -155,7 +157,7 @@ export function AccountPreferenceSettings({
       keys: [setting.kind],
       onVerified: () => saved(setting.kind),
       verifyBeforeFeedback: true,
-      onWriteFailure: () => failed(setting.kind),
+      onWriteFailure: failed,
       previewPreferences: (current) =>
         previewAccountDisplaySetting(current, setting),
       write: (signal) =>
@@ -393,6 +395,7 @@ export function AccountPreferenceSettings({
         {accountLanguage && (
           <AccountLanguageSelect
             preference={accountLanguage}
+            languageSaved={languageSaved}
             language={language}
             offlineId={reason && offlineId}
           />
@@ -417,7 +420,7 @@ function AccountTimezoneSelect({
   language: EntryLanguage;
   offlineId?: string;
   saved: (key: string) => void;
-  failed: (key: string) => void;
+  failed: () => void;
 }) {
   const key = "accountTimezone";
   const title = accountPreferenceNames[language][key];
@@ -534,7 +537,7 @@ function AccountTimezoneSelect({
             verify: async (signal) =>
               (await refresh(signal)).selection === selection || writeMismatch,
             onVerified: () => saved(key),
-            onWriteFailure: () => failed(key),
+            onWriteFailure: failed,
           });
         }}
       />
@@ -569,10 +572,12 @@ function AccountTimezoneSelect({
 
 function AccountLanguageSelect({
   preference,
+  languageSaved,
   language,
   offlineId,
 }: {
   preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
+  languageSaved: (locale: EntryLanguage) => void;
   language: EntryLanguage;
   offlineId?: string;
 }) {
@@ -637,7 +642,7 @@ function AccountLanguageSelect({
       describedBy={offlineId}
       commitUnchanged={!locale}
       onChange={(value) => {
-        if (isEntryLanguage(value)) void change(value);
+        if (isEntryLanguage(value)) void change(value, languageSaved);
       }}
     />
   );

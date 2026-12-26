@@ -450,30 +450,7 @@
   white-space: nowrap;
 }
 
-/* Save state: a quiet line; accent when done, error colour on failure. */
-.settings-notification-feedback {
-  flex: none;
-  max-height: 35%;
-  padding: 0 var(--settings-inset);
-  overflow-y: auto;
-  color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.45;
-}
-.settings-notification-feedback:has([data-state="done"], [role="alert"]) {
-  padding-top: 10px;
-}
-.workspace-settings__panel .settings-notification-feedback p {
-  margin: 0;
-}
-.settings-notification-feedback [data-state="done"] {
-  color: var(--accent);
-}
-.settings-notification-feedback [role="alert"] {
-  color: var(--error);
-}
 .settings-result .form-action,
-.settings-notification-feedback .form-action,
 .account-notifications > [role="alert"] .form-action {
   margin-inline-start: 8px;
 }

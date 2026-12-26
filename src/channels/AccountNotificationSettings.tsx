@@ -30,6 +30,8 @@ export function AccountNotificationSettings({
   collapsedThreads,
   online,
   language,
+  onSaveError,
+  saved,
   beforeRetry,
   sessionIssue,
 }: {
@@ -41,6 +43,8 @@ export function AccountNotificationSettings({
   collapsedThreads: boolean;
   online: boolean;
   language: EntryLanguage;
+  onSaveError: () => void;
+  saved: (kind: string) => void;
   beforeRetry?: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -53,11 +57,11 @@ export function AccountNotificationSettings({
       delivery?.push === true,
       collapsedThreads,
       sessionIssue,
+      onSaveError,
+      saved,
     );
   const pending = (kind: string) =>
-    changes.find(
-      (item) => item.change.kind === kind && item.status === "pending",
-    );
+    changes.find((item) => item.change.kind === kind);
   const mobileHeading = useRef<HTMLHeadingElement>(null);
   const mobileControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -77,10 +81,6 @@ export function AccountNotificationSettings({
   }, [delivery?.push]);
   const labels = notificationCopy[language];
   const titles = notificationTitles(language);
-  const rowsWithTitles = changes.map((item) => ({
-    ...item,
-    title: titles[item.change.kind],
-  }));
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
@@ -248,7 +248,13 @@ export function AccountNotificationSettings({
                 retry();
               }}
             >
-              {ru ? "Повторить" : "Retry"}
+              {failed === "check"
+                ? ru
+                  ? "Проверить"
+                  : "Check"
+                : ru
+                  ? "Повторить"
+                  : "Retry"}
             </button>
           </div>
         )}
@@ -348,67 +354,21 @@ export function AccountNotificationSettings({
         )}
       </div>
       {values && (
-        <div className="settings-notification-feedback">
+        <div className="workspace-announcement">
           <div
             className="form-progress"
             role="status"
             aria-live="polite"
             aria-atomic="true"
           >
-            {rowsWithTitles
-              .filter((item) => item.status === "pending")
-              .map(({ id, title }) => (
-                <span key={id}>
-                  {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}{" "}
-                </span>
-              ))}
+            {changes.map(({ id, change }) => (
+              <span key={id}>
+                {ru
+                  ? `Сохраняем «${titles[change.kind]}»…`
+                  : `Saving “${titles[change.kind]}”…`}{" "}
+              </span>
+            ))}
           </div>
-          <div role="status" aria-live="polite" aria-atomic="true">
-            {rowsWithTitles.map(({ id, title, status }) => {
-              if (status === "saved")
-                return (
-                  <p key={id} data-state="done">
-                    {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
-                  </p>
-                );
-              if (status === "verified")
-                return (
-                  <p key={id} data-state="done">
-                    {ru
-                      ? `Проверили «${title}». Показано значение с сервера.`
-                      : `Checked “${title}”. Showing the server’s current setting.`}
-                  </p>
-                );
-              return null;
-            })}
-          </div>
-          {rowsWithTitles
-            .filter((item) => item.status === "refused")
-            .map(({ id, change, title }) => {
-              return (
-                <div key={id} role="alert">
-                  {ru
-                    ? `Не удалось сохранить «${title}».`
-                    : `Couldn’t save “${title}”.`}{" "}
-                  <button
-                    type="button"
-                    className="form-action"
-                    aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
-                    disabled={
-                      disabled ||
-                      Boolean(pending(change.kind)) ||
-                      !available(change.kind)
-                    }
-                    onClick={() => {
-                      beforeRetry?.();
-                      save(change);
-                    }}
-                  >
-                    {ru ? "Повторить" : "Retry"}
-                  </button>
-                </div>
-              );
-            })}
         </div>
       )}
     </>
@@ -460,7 +420,7 @@ function notificationGroups(ru: boolean) {
   return groups;
 }
 
-function notificationTitles(language: EntryLanguage) {
+export function notificationTitles(language: EntryLanguage) {
   const titles: Record<string, string> = {};
   for (const [device, rows] of notificationGroups(language === "ru")) {
     for (const [key, title] of rows) {

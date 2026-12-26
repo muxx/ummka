@@ -10,6 +10,7 @@ import {
   accountThreadLevel,
   type OwnNotificationChange,
 } from "../mattermost/channel-notifications";
+import { desktopNotificationSound } from "../mattermost/desktop-notification-sound";
 import type { WorkspaceConnection } from "./use-workspace-read";
 import { workspaceFailure } from "./workspace-data";
 
@@ -23,8 +24,8 @@ export type NotificationValues = Awaited<
 type Change = {
   id: number;
   change: OwnNotificationChange;
+  acknowledge: () => void;
   slow?: boolean;
-  status: "pending" | "refused" | "verified" | "saved";
 };
 
 // Reopening a window waits for all the selections already committed by this account.
@@ -34,7 +35,8 @@ const writes = new WeakMap<Connection, Promise<void>>();
 type Issued = {
   entry: Change;
   started: number;
-  result?: "saved" | "refused" | "unknown" | "verified";
+  unknown?: boolean;
+  verification?: { profile: NotificationValues } | { error: unknown };
 };
 const issued = new WeakMap<Connection, Issued>();
 
@@ -47,8 +49,7 @@ function displayValues(profile: NotificationValues, changes: Change[]) {
     pushThreads: accountThreadLevel(profile.pushThreads),
     channel: profile.channel || "false",
   };
-  for (const { change, status } of changes) {
-    if (status !== "pending") continue;
+  for (const { change } of changes) {
     switch (change.kind) {
       case "sound":
         values.desktopSound = String(change.value !== "Off");
@@ -67,6 +68,27 @@ function displayValues(profile: NotificationValues, changes: Change[]) {
     }
   }
   return values;
+}
+
+function readback(profile: NotificationValues, change: OwnNotificationChange) {
+  if (change.kind === "sound") {
+    const { enabled, melody } = desktopNotificationSound(profile, {});
+    return (enabled ? melody : "Off") === change.value ? "saved" : "refused";
+  }
+  // An absent level is a suggestion, not a confirmed explicit choice.
+  if (
+    (change.kind === "desktop" || change.kind === "push") &&
+    !profile[change.kind]
+  )
+    return "refused";
+  const values = displayValues(profile, []);
+  const expected =
+    change.kind === "desktopThreads" || change.kind === "pushThreads"
+      ? change.value
+        ? "all"
+        : "mention"
+      : String(change.value);
+  return values[change.kind] === expected ? "saved" : "refused";
 }
 
 function canChange(
@@ -89,6 +111,8 @@ export function useAccountNotificationForm(
   pushEnabled: boolean,
   collapsedThreads: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  onSaveError: () => void,
+  saved: (kind: string) => void,
 ) {
   const policy = useRef({ online, pushEnabled, collapsedThreads });
   useLayoutEffect(() => {
@@ -138,10 +162,7 @@ export function useAccountNotificationForm(
     (entry: Change, started: number, signal: AbortSignal) => {
       const delay = 1000 - (performance.now() - started);
       setChanges((items) => [
-        ...items.filter(
-          (item) =>
-            item.status !== "pending" || item.change.kind !== entry.change.kind,
-        ),
+        ...items.filter((item) => item.change.kind !== entry.change.kind),
         delay > 0 ? entry : { ...entry, slow: true },
       ]);
       if (delay <= 0) return;
@@ -165,10 +186,7 @@ export function useAccountNotificationForm(
     const task = writes.get(connection);
     // Always listen for the result, even if this panel opens offline. Show
     // the cached value until reconnecting to a still-pending selection.
-    if (current?.result && current.result !== "unknown") {
-      serial.current = Math.max(serial.current, current.entry.id);
-      setChanges([{ ...current.entry, status: current.result }]);
-    } else if (current) {
+    if (current && task) {
       const active = observer.current;
       const { entry, started } = current;
       serial.current = Math.max(serial.current, entry.id);
@@ -178,13 +196,11 @@ export function useAccountNotificationForm(
       };
       void task?.finally(() => {
         // A lost reply leaves the signed read in charge of the result.
-        if (current.result === "unknown") return;
+        if (current.unknown) return;
         window.clearTimeout(timer);
         if (controller.signal.aborted) return;
         active.resume = undefined;
-        setChanges(
-          current.result ? [{ ...entry, status: current.result }] : [],
-        );
+        setChanges([]);
       });
     }
     return () => controller.abort();
@@ -203,32 +219,35 @@ export function useAccountNotificationForm(
     setFailed(false);
     void (async () => {
       try {
-        await writes.get(connection);
+        const write = writes.get(connection);
+        const pending = write && issued.get(connection);
+        await write;
         if (controller.signal.aborted) return;
         const cached = confirmed.get(connection);
         if (cached) setSnapshot({ connection, profile: cached });
         if (!online) return;
-        const profile = await connection.readOwnNotificationSettings(
-          controller.signal,
-        );
+        // A reopened panel waiting for a write shares its signed readback.
+        const check = pending?.verification;
+        if (check && "error" in check) throw check.error;
+        const profile =
+          check?.profile ??
+          (await connection.readOwnNotificationSettings(controller.signal));
         if (!controller.signal.aborted) {
           accept(profile);
           const operation = issued.get(connection);
-          if (operation?.result === "unknown") {
-            operation.result = "verified";
-            setChanges((items) => [
-              ...items.filter(
-                (item) => item.change.kind !== operation.entry.change.kind,
-              ),
-              { ...operation.entry, status: "verified" },
-            ]);
+          if (operation?.unknown) {
+            issued.delete(connection);
+            setChanges([]);
+            if (readback(profile, operation.entry.change) === "saved")
+              operation.entry.acknowledge();
+            else onSaveError();
           }
           markReady(true);
         }
       } catch (error) {
         if (controller.signal.aborted) return;
         const operation = issued.get(connection);
-        if (operation?.result === "unknown")
+        if (operation?.unknown)
           setChanges((items) =>
             items.filter((item) => item.change !== operation.entry.change),
           );
@@ -243,21 +262,7 @@ export function useAccountNotificationForm(
     snapshot?.connection === connection
       ? snapshot.profile
       : confirmed.get(connection);
-  // Consume a settled outcome only once a panel has rendered it. The user
-  // may leave and return entirely between dispatch and the next read.
-  useEffect(() => {
-    const current = issued.get(connection);
-    if (
-      profile &&
-      current?.result &&
-      changes.some(
-        (item) =>
-          item.change === current.entry.change &&
-          item.status === current.result,
-      )
-    )
-      issued.delete(connection);
-  }, [connection, profile, changes]);
+  const latest = useRef(new Map<string, OwnNotificationChange>());
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange) {
     const active = observer.current;
@@ -272,28 +277,18 @@ export function useAccountNotificationForm(
     const entry: Change = {
       id: ++serial.current,
       change,
-      status: "pending",
+      acknowledge: () => saved(change.kind),
     };
+    latest.current.set(change.kind, change);
     const started = performance.now();
     const timer = observePending(entry, started, signal);
-    function finish(status: Change["status"]) {
-      setChanges((items) => {
-        // A newer selection for the same field already owns its result.
-        if (
-          !items.some(
-            (item) => item.status === "pending" && item.change === change,
-          )
-        )
-          return items;
-        return [
-          ...items.filter(
-            (item) =>
-              item.change.kind !== change.kind &&
-              (item.status === "pending" || item.status === "refused"),
-          ),
-          { ...entry, status },
-        ];
-      });
+    function finish(result: "saved" | "refused") {
+      if (!signal.aborted) {
+        if (latest.current.get(change.kind) !== change) return;
+        setChanges((items) => items.filter((item) => item.change !== change));
+      }
+      if (result === "saved") entry.acknowledge();
+      else onSaveError();
     }
     const commit = async () => {
       if (signal.aborted) return;
@@ -309,23 +304,17 @@ export function useAccountNotificationForm(
           current.collapsedThreads,
         )
       ) {
-        // This queued choice superseded the previous request even though
-        // policy now prevents sending it.
-        if (issued.get(connection)?.entry.change.kind === change.kind)
-          issued.delete(connection);
-        finish("refused");
+        // A failed readback owns recovery, not the unsent selection.
+        if (issued.get(connection)?.unknown) setChanges([]);
+        else finish("refused");
         return;
       }
       const operation: Issued = { entry, started };
       issued.set(connection, operation);
       try {
         const profile = await connection.updateOwnNotification(change);
-        operation.result = "saved";
-        if (signal.aborted) {
-          confirmed.set(connection, profile);
-          return;
-        }
-        accept(profile);
+        if (signal.aborted) confirmed.set(connection, profile);
+        else accept(profile);
         finish("saved");
       } catch (error) {
         const issue = workspaceFailure(error, "network");
@@ -339,21 +328,20 @@ export function useAccountNotificationForm(
           error.response.status < 500 &&
           error.response.status !== 408
         ) {
-          operation.result = "refused";
-          if (!signal.aborted) finish("refused");
+          finish("refused");
           return;
         }
-        operation.result = "unknown";
-        if (signal.aborted) return;
         // A lost response can follow a successful write. Reconcile before another selection.
         try {
-          const value = await connection.readOwnNotificationSettings(signal);
-          if (!signal.aborted) {
-            accept(value);
-            operation.result = "verified";
-            finish("verified");
-          }
+          // The connection owns verification even after the section closes.
+          const value = await connection.readOwnNotificationSettings();
+          operation.verification = { profile: value };
+          if (signal.aborted) confirmed.set(connection, value);
+          else accept(value);
+          finish(readback(value, change));
         } catch (readError) {
+          operation.unknown = true;
+          operation.verification = { error: readError };
           if (!signal.aborted) {
             setChanges((items) =>
               items.filter((item) => item.change !== change),
@@ -369,7 +357,7 @@ export function useAccountNotificationForm(
     void task.finally(() => {
       window.clearTimeout(timer);
       const current = issued.get(connection);
-      if (current?.entry === entry && !current.result)
+      if (current?.entry === entry && !current.unknown)
         issued.delete(connection);
       if (writes.get(connection) === task) writes.delete(connection);
     });
@@ -379,7 +367,7 @@ export function useAccountNotificationForm(
     profile,
     available: (kind: string) =>
       canChange(kind, profile, pushEnabled, collapsedThreads),
-    failed,
+    failed: failed && (issued.get(connection)?.unknown ? "check" : "retry"),
     disabled,
     retry: () => setAttempt((i) => i + 1),
     save,

@@ -2,6 +2,7 @@ import {
   type RefObject,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,7 +16,7 @@ import {
 } from "../controls/FeedbackNotice.tsx";
 import { openDialog, watchDialogs } from "../controls/open-dialog.ts";
 import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
-import { accountLanguageLabel, type EntryLanguage } from "../entry/language.ts";
+import type { EntryLanguage } from "../entry/language.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -34,13 +35,15 @@ export type ReportWorkspaceFeedback = (
 ) => void;
 
 type FeedbackOwner = { account: { lifetime?: AbortSignal }; teamId: string };
-type FeedbackMessage = {
-  owner: FeedbackOwner;
-  message: string;
+type Notice = {
   sequence: number;
-  options: FeedbackOptions;
   shown: boolean;
   shownInline?: boolean;
+};
+type FeedbackMessage = Notice & {
+  owner: FeedbackOwner;
+  message: string;
+  options: FeedbackOptions;
 };
 
 type FeedbackState = {
@@ -49,10 +52,10 @@ type FeedbackState = {
 };
 const emptyFeedback: FeedbackState = { notice: null, announcement: null };
 
-function createAccountNotice(lifetime?: AbortSignal) {
-  let current: FeedbackMessage | null = null;
+function createAccountNotice<T extends Notice>(lifetime?: AbortSignal) {
+  let current: T | null = null;
   const listeners = new Set<() => void>();
-  function publish(value: FeedbackMessage | null) {
+  function publish(value: T | null) {
     current = value;
     for (const listener of listeners) listener();
   }
@@ -60,10 +63,13 @@ function createAccountNotice(lifetime?: AbortSignal) {
   return {
     get: () => current,
     publish,
-    expire(value: FeedbackMessage) {
+    publishInline(value: T) {
+      if (listeners.size) publish(value);
+    },
+    expire(value: T) {
       if (value === current) publish({ ...value, shown: false });
     },
-    markInline(value: FeedbackMessage) {
+    markInline(value: T) {
       if (value === current && !value.shownInline)
         publish({ ...value, shownInline: true });
     },
@@ -76,16 +82,21 @@ function createAccountNotice(lifetime?: AbortSignal) {
   };
 }
 
-const accountNotices = new WeakMap<
+type Notices<T extends Notice> = WeakMap<
   object,
-  ReturnType<typeof createAccountNotice>
->();
-function noticeFor(account: FeedbackOwner["account"]) {
+  ReturnType<typeof createAccountNotice<T>>
+>;
+const accountNotices: Notices<FeedbackMessage> = new WeakMap();
+const settingsNotices: Notices<Notice> = new WeakMap();
+function noticeFor<T extends Notice>(
+  account: FeedbackOwner["account"],
+  notices: Notices<T>,
+) {
   const key = account.lifetime ?? account;
-  let notice = accountNotices.get(key);
+  let notice = notices.get(key);
   if (!notice) {
-    notice = createAccountNotice(account.lifetime);
-    accountNotices.set(key, notice);
+    notice = createAccountNotice<T>(account.lifetime);
+    notices.set(key, notice);
   }
   return notice;
 }
@@ -109,35 +120,65 @@ function useExpiry(
   }, [message, expire]);
 }
 
-export function useInlineAccountFeedback(
-  account: FeedbackOwner["account"] | null,
-  key: string,
-  dialog: RefObject<HTMLDialogElement | null>,
-) {
-  const shared = useMemo(() => account && noticeFor(account), [account]);
-  const current = useSyncExternalStore(
-    shared?.subscribe ?? ignoreDialogs,
-    shared?.get ?? emptyNotice,
-  );
-  const pending =
-    current?.shown && current.options.key === key ? current : null;
+export function reportSettingsError(account: FeedbackOwner["account"]) {
+  if (account.lifetime?.aborted) return;
+  noticeFor(account, settingsNotices).publishInline({
+    sequence: ++nextSequence,
+    shown: true,
+  });
+}
+
+export function SettingsSaveError({
+  account,
+  dialog,
+  language,
+}: {
+  language: EntryLanguage;
+  account: FeedbackOwner["account"];
+  dialog: RefObject<HTMLDialogElement | null>;
+}) {
+  const shared = useMemo(() => noticeFor(account, settingsNotices), [account]);
+  const current = useSyncExternalStore(shared.subscribe, shared.get);
+  const pending = current?.shown ? current : null;
   const active = useSyncExternalStore(
     pending ? watchDialogs : ignoreDialogs,
     pending ? openDialog : emptyNotice,
   );
   const message = active !== null && active === dialog.current ? pending : null;
-  useLayoutEffect(() => {
-    if (message) shared?.markInline(message);
-  }, [message, shared]);
+  const ready = useDeferredValue(message);
+  useEffect(() => {
+    if (ready && openDialog() === dialog.current) shared.markInline(ready);
+  }, [ready, shared, dialog]);
   useLayoutEffect(
     () => () => {
-      const last = shared?.get();
-      if (last?.shownInline && last.options.key === key) shared?.expire(last);
+      const last = shared.get();
+      if (last?.shown) shared.expire(last);
     },
-    [shared, key],
+    [shared],
   );
-  useExpiry(message, shared?.expire ?? emptyNotice);
-  return message;
+  // Keep the alert node in the inert parent. Only time in the active dialog counts.
+  const remaining = useRef({ sequence: 0, ms: 0 });
+  useEffect(() => {
+    if (!message?.shownInline || openDialog() !== dialog.current) return;
+    const { sequence } = message;
+    if (remaining.current.sequence !== sequence)
+      remaining.current = { sequence, ms: workspaceFeedbackDuration };
+    const budget = remaining.current;
+    const start = performance.now();
+    const timer = window.setTimeout(() => shared.expire(message), budget.ms);
+    return () => {
+      window.clearTimeout(timer);
+      budget.ms -= performance.now() - start;
+    };
+  }, [message, shared, dialog]);
+  if (!pending?.shownInline) return null;
+  return (
+    <FeedbackNotice inDialog key={pending.sequence} tone="error" role="alert">
+      {language === "ru"
+        ? "Не удалось сохранить настройки."
+        : "Couldn’t save settings."}
+    </FeedbackNotice>
+  );
 }
 
 export function useWorkspaceFeedback(
@@ -150,9 +191,8 @@ export function useWorkspaceFeedback(
     useContext(AccountDisplayLanguage) ?? {};
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
-  const shared = useMemo(() => noticeFor(account), [account]);
-  const storedNotice = useSyncExternalStore(shared.subscribe, shared.get);
-  const accountNotice = storedNotice?.shownInline ? null : storedNotice;
+  const shared = useMemo(() => noticeFor(account, accountNotices), [account]);
+  const accountNotice = useSyncExternalStore(shared.subscribe, shared.get);
   const activeRoutes = useRef<readonly string[]>([]);
   const [state, setState] = useState(emptyFeedback);
   const notice = state.notice?.owner === owner ? state.notice : null;
@@ -247,23 +287,8 @@ export function useWorkspaceFeedback(
   );
   useEffect(() => {
     if (!languageResult || !language || account.lifetime?.aborted) return;
-    const result = takeResult?.();
-    if (!result) return;
-    const display = result.confirmed ? result.locale : language;
-    const name = accountLanguageLabel[display];
-    const message = result.confirmed
-      ? display === "ru"
-        ? `Сохранена настройка «${name}».`
-        : `Saved “${name}”.`
-      : display === "ru"
-        ? `Не удалось сохранить «${name}».`
-        : `Couldn’t save “${name}”.`;
-    report(message, {
-      key: "accountLocale",
-      scope: "account",
-      tone: result.confirmed ? "success" : "error",
-    });
-  }, [account, language, languageResult, report, takeResult]);
+    if (takeResult?.()) reportSettingsError(account);
+  }, [account, language, languageResult, takeResult]);
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;
     const keepActive = (current: FeedbackMessage | null) =>

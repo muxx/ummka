@@ -822,7 +822,7 @@ test("the timezone picker keeps the old message clock until a signed read confir
     fireEvent.click(list.getByRole("option", { name: "Vladivostok" }));
   }
   await choose();
-  await dialog.findByText("Couldn’t save “Time zone”.");
+  await dialog.findByText("Couldn’t save settings.");
   expect(clock()).toBe(before);
   await choose();
   await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
@@ -897,15 +897,15 @@ test("the unsupported account display language uses English until the user expli
     fireEvent.click(list.getByRole("option", { name: value }));
   }
   await select(unsupported, "English");
-  await settingsDialog.findByText("Couldn’t save “Language”.");
+  await settingsDialog.findByText("Couldn’t save settings.");
   expect(
     settingsDialog.getByRole("button", { name: unsupported }),
   ).toBeTruthy();
   expect(locale).toBe("es");
   await select(unsupported, "English");
   const savedNotice = await settingsDialog.findByText("Saved “Language”.");
-  expect(savedNotice.getAttribute("role")).toBe("status");
-  expect(savedNotice.classList.contains("settings-result")).toBe(true);
+  expect(savedNotice.closest('[role="status"]')).toBeTruthy();
+  expect(!!savedNotice.closest(".workspace-announcement")).toBe(true);
   expect(settingsDialog.queryByText(explanation)).toBeNull();
   expect(write).toHaveBeenLastCalledWith("en", expect.any(AbortSignal));
   expect(document.documentElement.lang).toBe("en");
@@ -1114,37 +1114,50 @@ function switchSection(dialog: ReturnType<typeof within>, name: string) {
     dialog.queryByRole("tab", { name }) ?? dialog.getByRole("button", { name }),
   );
 }
-test("the language save result waits while another settings picker is open", async () => {
+test.each([true, false, "reopen"] as const)(
+  "language save results belong to the sending dialog (%s)",
+  checkLanguageResult,
+  8000,
+);
+async function checkLanguageResult(confirmed: boolean | "reopen") {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
   const { account } = publishedConversation("Release ready");
-  let refuseWrite!: () => void;
-  const pendingWrite = new Promise<string>((_, reject) => {
-    refuseWrite = () =>
-      reject(new ResponseError(new Response(null, { status: 403 })));
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<string>((resolve, reject) => {
+    finishWrite = () =>
+      confirmed
+        ? resolve("en")
+        : reject(new ResponseError(new Response(null, { status: 403 })));
   });
   const write = vi.fn(() => pendingWrite);
-  Object.assign(account, { updateAccountDisplayLanguage: write });
+  // Keep the effective UI language unchanged so translated choices do not close Time.
+  Object.assign(account, {
+    readCachedAccountDisplayLanguage: async () => "es",
+    refreshAccountDisplayLanguage: async () => "es",
+    updateAccountDisplayLanguage: write,
+  });
   await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Settings" }),
-  );
-  fireEvent.click(
-    dialog.queryByRole("tab", { name: "Display" }) ??
-      dialog.getByRole("button", { name: "Display" }),
-  );
+  const dialog = await openSection("Display");
   const locale = await dialog.findByRole("button", {
-    name: "Language English",
+    name: "Language Español (not supported)",
   });
   await waitFor(() => expect(locale.getAttribute("aria-disabled")).toBeNull());
   fireEvent.click(locale);
   const language = within(
     await screen.findByRole("listbox", { name: "Language" }),
   );
-  fireEvent.click(language.getByRole("option", { name: "Русский" }));
+  fireEvent.click(language.getByRole("option", { name: "English" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  if (confirmed === "reopen") {
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    const next = await openSection("Display");
+    await act(async () => finishWrite());
+    await next.findByRole("button", { name: "Language English" });
+    expect(next.queryByText("Saved “Language”.")).toBeNull();
+    return;
+  }
   await waitFor(
     () => expect(locale.parentElement?.getAttribute("data-slow")).toBe("true"),
     {
@@ -1161,23 +1174,24 @@ test("the language save result waits while another settings picker is open", asy
   );
   expect(
     dialog
-      .getByRole("button", { name: "Language English" })
+      .getByRole("button", { name: "Language Español (not supported)" })
       .parentElement?.getAttribute("data-slow"),
   ).toBe("true");
   fireEvent.click(
     dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
   );
   const time = within(await screen.findByRole("listbox", { name: "Time" }));
-  await act(async () => refuseWrite());
+  await act(async () => finishWrite());
   await act(async () => {
     await new Promise<void>((resolve) =>
       window.setTimeout(resolve, workspaceFeedbackDuration + 1),
     );
   });
-  expect(dialog.queryByText("Couldn’t save “Language”.")).toBeNull();
+  const result = confirmed ? "Saved “Language”." : "Couldn’t save settings.";
+  expect(dialog.queryByText(result)).toBeNull();
   fireEvent.click(time.getByRole("option", { selected: true }));
-  await dialog.findByText("Couldn’t save “Language”.");
-}, 8000);
+  await dialog.findByText(result);
+}
 
 test.skipIf(!isAndroid)(
   "keeps the team icon check with the signed-in account across saved-server switches",
@@ -1351,7 +1365,7 @@ test.skipIf(!isAndroid)(
     const confirmation = await resumed.findByText(
       "Сохранена настройка «Язык».",
     );
-    expect(confirmation.classList.contains("settings-result")).toBe(true);
+    expect(!!confirmation.closest(".workspace-announcement")).toBe(true);
     expect(document.documentElement.lang).toBe("ru");
     expect(write).toHaveBeenCalledOnce();
   },
@@ -1411,7 +1425,7 @@ test("the account emoticon checkbox changes rendered posts while preserving the 
   const checkbox = dialog.getByRole<HTMLInputElement>("checkbox", { name });
   expect(checkbox.checked).toBe(true);
   fireEvent.click(checkbox);
-  await dialog.findByText(`Couldn’t save “${name}”.`);
+  await dialog.findByText("Couldn’t save settings.");
   expect(checkbox.checked).toBe(true);
   expect(published().textContent).toBe("Release ready 🙂 😄 :) 🎉");
   fireEvent.click(checkbox);
@@ -1521,6 +1535,10 @@ test.each([
           server: { ...settings.server, linkPreviewsEnabled: true },
         };
       });
+      fireEvent.click(
+        dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
+      );
+      const time = within(await screen.findByRole("listbox", { name: "Time" }));
       await act(async () => loseResponse(new TypeError("Connection lost")));
       expect(previews.checked).toBe(!before);
       expect(previews.hasAttribute("aria-busy")).toBe(true);
@@ -1528,6 +1546,8 @@ test.each([
       await waitFor(() =>
         expect(previews.hasAttribute("aria-busy")).toBe(false),
       );
+      expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
+      fireEvent.click(time.getByRole("option", { selected: true }));
       await dialog.findByText("Saved “Link previews”.");
       expect(dialog.queryByRole("alert")).toBeNull();
       expect(previews.checked).toBe(!before);
@@ -1539,7 +1559,7 @@ test.each([
         if (failure === "mismatch") pending.get("linkPreviews")?.(true);
         else loseResponse(new TypeError("Connection lost"));
       });
-      await dialog.findByText("Couldn’t save “Link previews”.");
+      await dialog.findByText("Couldn’t save settings.");
       expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
       expect(previews.checked).toBe(before);
       expect(previews.hasAttribute("aria-disabled")).toBe(false);
@@ -1643,13 +1663,14 @@ test.each([
       return;
     }
     await act(async () => pending.get("linkPreviews")?.(false));
-    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(dialog.getByText("Couldn’t save settings.")).toBeTruthy();
     expect(dialog.getByText("Saving “Time”…")).toBeTruthy();
     expect(clock.getAttribute("aria-busy")).toBe("true");
     expect(previews.hasAttribute("aria-busy")).toBe(false);
     await act(async () => pending.get("clock")?.(false));
-    expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
-    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(dialog.getAllByText("Couldn’t save settings.")).toHaveLength(1);
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Couldn’t save settings.")).toBeNull();
     expect(previews.checked).toBe(before);
     expect(previews.hasAttribute("aria-disabled")).toBe(false);
   },
@@ -1694,7 +1715,7 @@ test.each([25, 40])(
       await dialog.findByText(
         confirmedLimit === 40
           ? "Saved “Direct messages to show”."
-          : "Couldn’t save “Direct messages to show”.",
+          : "Couldn’t save settings.",
       ),
     ).toBeTruthy();
     expect(
@@ -1707,6 +1728,63 @@ test.each([25, 40])(
     expect(write).toHaveBeenCalledOnce();
   },
 );
+test.each([200, 403, 408, "closed"] as const)(
+  "a late sound result reaches the active section once (%s)",
+  checkLateSound,
+);
+async function checkLateSound(outcome: number | "closed") {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const status = outcome === "closed" ? 403 : outcome;
+  const { account } = publishedConversation("Settings");
+  const pending = deferred();
+  let desktopNotificationSound = "Bing";
+  const read = async () => ({ desktopNotificationSound });
+  const updateOwnNotification = vi.fn(async () => {
+    await pending.promise;
+    if (status !== 200) throw new ResponseError(new Response(null, { status }));
+    desktopNotificationSound = "Ripple";
+    return read();
+  });
+  Object.assign(account, {
+    readOwnNotificationSettings: read,
+    updateOwnNotification,
+  });
+  await openSyntheticDesign();
+  const dialog = await openSection("Notifications");
+  stubPlayback();
+  fireEvent.click(await dialog.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  if (outcome === "closed") {
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await act(async () => pending.resolve());
+    expect(screen.queryByText("Couldn’t save settings.")).toBeNull();
+    return;
+  }
+  const target =
+    dialog.queryByRole("button", { name: "Back" }) ??
+    dialog.getByRole("tab", { name: "Display" });
+  await act(async () => {
+    pending.resolve();
+    await updateOwnNotification.mock.results[0].value.catch(() => {});
+    fireEvent.click(target);
+  });
+  const display = dialog.queryByRole("button", { name: "Display" });
+  if (display) fireEvent.click(display);
+  expect(dialog.queryByRole("button", { name: "Sound Ripple" })).toBeNull();
+  const result = status === 200 ? "Saved “Sound”." : "Couldn’t save settings.";
+  const notice = await dialog.findByText(result);
+  const container =
+    status === 200 ? ".workspace-announcement" : ".dialog-feedback";
+  expect(notice.closest(container)).toBeTruthy();
+  switchSection(dialog, "Notifications");
+  const name = `Sound ${desktopNotificationSound}`;
+  await dialog.findByRole("button", { name });
+  expect(dialog.getByText(result)).toBe(notice);
+  expect(updateOwnNotification).toHaveBeenCalledOnce();
+}
+
 test("the Settings gear reopens a confirmed notification choice while offline", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -1756,6 +1834,7 @@ test("the Settings gear reopens a confirmed notification choice while offline", 
   ).toBe("true");
   expect(read).toHaveBeenCalledOnce();
   expect(audio.urls).toEqual(["/sounds/notifications/ripple.mp3"]);
+  expect(reopened.queryByText("Saved “Sound”.")).toBeNull();
 });
 
 test.each(["Notifications", "Sign-in and security"] as const)(
