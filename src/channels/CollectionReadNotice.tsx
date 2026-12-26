@@ -1,12 +1,20 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
-import { ListLoading } from "./ListLoading.tsx";
+import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { PaneVisible } from "./pane-visible.ts";
+import { useRefreshStatus } from "./RefreshStatus.tsx";
 
 export type CollectionKind = "all" | "pins" | "mentions" | "reactions";
 
-export function CollectionReadNotice({
+export function useCollectionReadNotice({
   kind,
   status,
   hasResponse,
@@ -55,134 +63,131 @@ export function CollectionReadNotice({
     !hasResponse &&
     failed &&
     status !== "storage";
-  const failureText = hasResponse
-    ? text.updateFailed(reason)
-    : kind === "pins" && status === "storage"
+  const failureText =
+    kind === "pins" && status === "storage"
       ? text.storage
       : text.firstReadFailed(name, reason);
-  const retry = useRef<HTMLButtonElement>(null);
+  const visible = useContext(PaneVisible);
+  const [manual, setManual] = useState(false);
+  const retrying = manual && refreshing;
+  useLayoutEffect(() => {
+    if (!refreshing || !online || !hasResponse) setManual(false);
+  }, [refreshing, online, hasResponse]);
+  const stale = hasResponse && online && (failed || retrying);
+  const header = useRefreshStatus(
+    stale && visible
+      ? {
+          viewport: list,
+          busy: retrying,
+          storage: status === "storage",
+          retry: () => {
+            setManual(true);
+            refresh();
+          },
+        }
+      : undefined,
+    language,
+    visible,
+    {
+      retryLabel: text.retryUpdate(name),
+      reason: status === "storage" ? reason : text.updateFailed,
+      detail: text.previousResults,
+    },
+    "collection",
+  );
   const deniedTitle = useRef<HTMLHeadingElement>(null);
   const denied = kind !== "pins" && status === "forbidden";
-  const waitingFocus = useRef(false);
   const previous = useRef(status);
-  const [announcement, setAnnouncement] = useState("");
+  const [updated, setUpdated] = useState(false);
   useLayoutEffect(() => {
-    const before = previous.current;
+    setUpdated(previous.current === "refreshing" && status === "ready");
     previous.current = status;
-    if (before === "refreshing" && status === "ready")
-      setAnnouncement(text.updated(name));
-    else if (before === "refreshing" && hasResponse && failed)
-      setAnnouncement(text.updateFailedAnnouncement(name, reason));
-    else if (loading || refreshing || !hasResponse) setAnnouncement("");
-  }, [name, status, text, hasResponse, failed, loading, reason, refreshing]);
+  }, [status]);
   useLayoutEffect(() => {
     if (
       denied &&
       (document.activeElement === document.body ||
-        document.activeElement === heading.current)
+        document.activeElement === heading.current ||
+        document.activeElement === list.current)
     )
       deniedTitle.current?.focus({ preventScroll: true });
-    if (!waitingFocus.current || loading || refreshing) return;
-    waitingFocus.current = false;
-    if (document.activeElement !== list.current) return;
-    if (failed) retry.current?.focus({ preventScroll: true });
-    else {
-      const row = list.current?.querySelector<HTMLButtonElement>(
-        "[data-collection-post]",
-      );
-      if (kind === "pins") {
-        (row ?? heading.current)?.focus();
-        return;
-      }
-      (
-        deniedTitle.current ??
-        row ??
-        list.current?.querySelector<HTMLElement>(
-          ".panel-state--empty h3[tabindex]",
-        ) ??
-        heading.current
-      )?.focus({ preventScroll: true });
-    }
-  }, [denied, failed, heading, kind, list, loading, refreshing]);
-  return (
-    <>
-      <span className="list-announcement" role="status">
-        {announcement}
-      </span>
-      {denied && (
-        <PanelState
-          variant="error"
-          role="alert"
-          titleRef={deniedTitle}
-          title={
-            kind === "all"
-              ? text.savedDenied
-              : kind === "reactions"
-                ? text.unavailable
-                : text.mentionsDenied
-          }
-        />
-      )}
-      {loading && (
-        <ListLoading
-          message={
-            {
-              all: text.loadingSaved,
-              pins: text.loading,
-              mentions: text.loadingMentions,
-              reactions: text.loadingReactions,
-            }[kind]
-          }
-        />
-      )}
-      {(refreshing || failed) && (
-        <PanelState
-          variant={
-            refreshing
-              ? "refresh"
-              : hasResponse
-                ? "stale"
-                : online
-                  ? "error"
-                  : "offline"
-          }
-          quiet={refreshing}
-          role={failed && !coldFailure && !hasResponse ? "alert" : undefined}
-          title={coldFailure ? text.firstReadAnnouncement(name, "") : undefined}
-          message={
-            refreshing
-              ? undefined
-              : coldFailure
+  }, [denied, heading, list]);
+  const announcement =
+    header.announcement && !retrying
+      ? text.updateFailedAnnouncement(name, reason)
+      : header.announcement || (updated && online && text.updated(name));
+  return {
+    progress: header.indicator ?? (
+      <ListRefresh active={online && refreshing} language={language} />
+    ),
+    notice: (
+      <>
+        <span
+          className="list-announcement"
+          role="status"
+          id={header.description}
+        >
+          {visible && announcement}
+        </span>
+        {denied && (
+          <PanelState
+            variant="error"
+            role="alert"
+            titleRef={deniedTitle}
+            title={
+              kind === "all"
+                ? text.savedDenied
+                : kind === "reactions"
+                  ? text.unavailable
+                  : text.mentionsDenied
+            }
+          />
+        )}
+        {loading && (
+          <ListLoading
+            message={
+              {
+                all: text.loadingSaved,
+                pins: text.loading,
+                mentions: text.loadingMentions,
+                reactions: text.loadingReactions,
+              }[kind]
+            }
+          />
+        )}
+        {!hasResponse && failed && (
+          <PanelState
+            variant={online ? "error" : "offline"}
+            role={coldFailure ? undefined : "alert"}
+            title={
+              coldFailure ? text.firstReadAnnouncement(name, "") : undefined
+            }
+            message={
+              coldFailure
                 ? reason
                   ? text.offlineCold
                   : text.serverList
                 : failureText
-          }
-          action={
-            failed && (
+            }
+            action={
               <PanelRetry
-                ref={retry}
                 data-collection-retry=""
-                aria-label={hasResponse ? text.retryUpdate(name) : text.retry}
                 onClick={() => {
-                  waitingFocus.current = hasResponse;
-                  (hasResponse ? list.current : heading.current)?.focus({
-                    preventScroll: true,
-                  });
+                  heading.current?.focus({ preventScroll: true });
                   refresh();
                 }}
               >
                 {text.retry}
               </PanelRetry>
-            )
-          }
-        />
-      )}
-      {coldFailure && (
-        <span className="list-announcement" role="alert">
-          {text.firstReadAnnouncement(name, reason)}
-        </span>
-      )}
-    </>
-  );
+            }
+          />
+        )}
+        {coldFailure && (
+          <span className="list-announcement" role="alert">
+            {text.firstReadAnnouncement(name, reason)}
+          </span>
+        )}
+      </>
+    ),
+  };
 }

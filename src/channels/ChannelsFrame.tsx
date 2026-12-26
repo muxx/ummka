@@ -29,10 +29,6 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
-import {
-  type HistoryRefreshFailure,
-  useHistoryRefreshStatus,
-} from "./HistoryRefreshStatus.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -51,6 +47,10 @@ import {
   type ThreadPhase,
   ThreadProgress,
 } from "./ReadingPaneLoading.tsx";
+import {
+  type HistoryRefreshFailure,
+  useHistoryRefreshStatus,
+} from "./RefreshStatus.tsx";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
 import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";

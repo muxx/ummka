@@ -3,7 +3,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
-import { CollectionReadNotice } from "./CollectionReadNotice.tsx";
+import { useCollectionReadNotice } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
   CollectionScroll,
@@ -14,7 +14,6 @@ import {
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { useAccountTimeZone } from "./display-preferences.ts";
-import { ListRefresh } from "./ListLoading.tsx";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import type { openMentionList } from "./mention-list.ts";
 import { PageEdge } from "./PageEdge.tsx";
@@ -117,9 +116,6 @@ export function MentionsPane({
   reading?: CollectionReading;
   close: () => void;
 }) {
-  const progress = (
-    <ListRefresh active={state.status === "refreshing"} language={language} />
-  );
   const text = mentionCopy[language],
     common = collectionCopy[language];
   const id = useId();
@@ -167,6 +163,16 @@ export function MentionsPane({
   );
   const canPage = online && state.nextPage !== null && state.status === "ready";
   const edgeFailed = state.edge === "network" || state.edge === "storage";
+  const { progress, notice } = useCollectionReadNotice({
+    kind: "mentions",
+    status: state.status,
+    hasResponse: state.hasResponse,
+    online,
+    language,
+    list,
+    heading,
+    refresh: () => void model.retry(reading?.anchor()),
+  });
   return (
     <aside
       className="mentions-pane"
@@ -193,16 +199,7 @@ export function MentionsPane({
         preserveLeading
         keepTop={Boolean(state.newer)}
       >
-        <CollectionReadNotice
-          kind="mentions"
-          status={state.status}
-          hasResponse={state.hasResponse}
-          online={online}
-          language={language}
-          list={list}
-          heading={heading}
-          refresh={() => void model.retry(reading?.anchor())}
-        />
+        {notice}
         <CollectionPageBoundary
           kind="mentions"
           direction="newer"

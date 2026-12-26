@@ -847,6 +847,7 @@ test("a hidden saved page remains traversable, preserves the previous rows on re
 });
 
 test("reopening Saved keeps the previous rows through a failed refresh and retries with focus", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
   const { account } = fixture();
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
   fireEvent.click(trigger);
@@ -893,10 +894,10 @@ test("reopening Saved keeps the previous rows through a failed refresh and retri
   retry.focus();
   fireEvent.click(retry);
   await waitFor(() => expect(finish).toBeDefined());
-  expect(document.activeElement).toBe(stale.closest(".collection-rows"));
+  expect(document.activeElement).toBe(retry);
   await act(async () => finish(previous));
   await pane().findByText("Saved messages updated");
-  expect(document.activeElement).toBe(stale);
+  expect(document.activeElement).toBe(stale.closest(".collection-rows"));
   expect(account.readSavedPosts.mock.calls.map(([, offset]) => offset)).toEqual(
     [0, 0, 0],
   );
@@ -905,6 +906,7 @@ test("reopening Saved keeps the previous rows through a failed refresh and retri
 test.each([false, true])(
   "a late denial after the Saved retry control appears respects the current attempt (retried: %s)",
   async (retried) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
     const { account } = fixture();
     const opener = await screen.findByRole("button", {
       name: "Saved messages",

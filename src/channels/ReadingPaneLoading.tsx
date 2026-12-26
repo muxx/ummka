@@ -4,9 +4,9 @@ import {
   useContext,
   useLayoutEffect,
 } from "react";
-import type { HistoryRefreshFailure } from "./HistoryRefreshStatus.tsx";
 import { ListLoading, LoadingStatus } from "./ListLoading.tsx";
 import { PaneVisible } from "./pane-visible.ts";
+import type { HistoryRefreshFailure } from "./RefreshStatus.tsx";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 
 export type ThreadPhase =
