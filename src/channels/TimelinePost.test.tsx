@@ -6,6 +6,8 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { channelEventDetails } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { outgoingMessage, type TimelineMessage } from "./conversation-rows.ts";
+import { DisplayPreferences } from "./display-preferences.ts";
 import { ProfileCardProvider } from "./ProfileCardProvider.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { TimelinePost } from "./TimelinePost.tsx";
@@ -599,5 +601,126 @@ test.each([false, true])(
     check("Vera", false);
     ui.rerender(view({ ...hook, fromWebhook: false }));
     check("Vera", true, false);
+  },
+);
+
+test.each([false, true])(
+  "paints cached presence before intersection and keeps it across a receipt (thread: %s)",
+  async (inThread) => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        unobserve() {}
+      },
+    );
+    const userId = "o".repeat(26);
+    const peer = "v".repeat(26);
+    const fetchApi = vi.fn().mockResolvedValueOnce(
+      Response.json([
+        {
+          user_id: userId,
+          status: "away",
+          manual: true,
+          last_activity_at: 0,
+          dnd_end_time: 0,
+        },
+        {
+          user_id: peer,
+          status: "offline",
+          manual: true,
+          last_activity_at: 0,
+          dnd_end_time: 0,
+        },
+      ]),
+    );
+    const presence = accountPresence(new Configuration({ fetchApi }), userId);
+    const workspace = {
+      online: true,
+      userId,
+      connection: { presence },
+      policy: { server: { value: { userStatusesEnabled: true } } },
+    } as TeamWorkspace;
+    const time = new Intl.DateTimeFormat("en");
+    const post = {
+      ...reply,
+      userId,
+      fromWebhook: false,
+      rootId: inThread ? reply.rootId : null,
+    };
+    const outgoing = {
+      sequence: 1,
+      pendingId: "local",
+      channelId: post.channelId,
+      rootId: post.rootId,
+      message: post.message,
+      createdAt: post.createAt,
+      previousLogin: false,
+      confirmedPostId: null,
+      files: [],
+      attempt: 1,
+      refusal: null,
+      state: {
+        kind: "sending" as const,
+        attempt: {
+          startedAt: performance.now(),
+          finished: new AbortController().signal,
+        },
+        actions: {},
+      },
+    };
+    const pending = outgoingMessage(outgoing, userId);
+    const view = (row: TimelineMessage, known = true, enabled = true) => (
+      <ProfileCardProvider workspace={workspace}>
+        <DisplayPreferences
+          value={enabled ? undefined : { showPostPresence: false }}
+        >
+          <TimelinePost
+            post={row}
+            author={(id) =>
+              known
+                ? { name: "Ada", profile: { id, lastPictureUpdate: null } }
+                : undefined
+            }
+            locale="en"
+            time={time}
+            inThread={inThread}
+          />
+        </DisplayPreferences>
+      </ProfileCardProvider>
+    );
+    const warm = new Promise<void>((resolve) =>
+      presence.watch([userId, peer], () => resolve()),
+    );
+    presence.setActive(true);
+    await warm;
+    const watch = vi.spyOn(presence, "watch");
+    const ui = render(view(pending, false));
+    const badge = () =>
+      ui.container
+        .querySelector(".timeline-avatar")
+        ?.getAttribute("data-presence");
+    try {
+      expect(badge()).toBe("away");
+      ui.rerender(view({ ...post, localId: "local" }, false));
+      expect(badge()).toBe("away");
+      ui.rerender(view(pending));
+      expect(badge()).toBe("away");
+      ui.rerender(view({ ...post, localId: "local" }));
+      expect(badge()).toBe("away");
+      ui.rerender(view({ ...post, userId: peer }));
+      expect(badge()).toBe("offline");
+      ui.rerender(view({ ...pending, userId: peer }));
+      expect(badge()).toBeNull();
+      ui.rerender(view(pending, true, false));
+      expect(badge()).toBeNull();
+      ui.rerender(view({ ...post, fromWebhook: true }));
+      expect(badge()).toBeNull();
+      expect(watch).not.toHaveBeenCalled();
+      expect(fetchApi).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.unmount();
+      presence.close();
+    }
   },
 );

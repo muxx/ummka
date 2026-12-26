@@ -17,7 +17,10 @@ export const AvatarPresenceScope = createContext<
   readonly HTMLElement[] | false
 >([]);
 
-export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
+export function useVisibleAvatarPresence(
+  profile?: ProfileAvatarIdentity,
+  ownerCandidate?: string,
+) {
   const { presence } = useContext(ProfileCardSettings);
   const enabled = useContext(DisplayPreferences)?.showPostPresence !== false;
   const scope = useContext(AvatarPresenceScope);
@@ -26,7 +29,9 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
     target.current = element;
   }, []);
   const observer = presence?.connection.presence;
-  const self = presence?.userId === profile?.id;
+  // Only the signed-in author can be identified without a directory profile.
+  const id = profile?.id ?? ownerCandidate;
+  const self = presence?.userId === id;
   const sessionIssue = presence?.sessionIssue;
   const userId =
     enabled &&
@@ -34,8 +39,9 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
     presence &&
     !profile?.isBot &&
     !profile?.deleteAt &&
-    isMattermostId(profile?.id)
-      ? profile.id
+    (!ownerCandidate || (self && ownerCandidate === id)) &&
+    isMattermostId(id)
+      ? id
       : undefined;
   const [result, setResult] = useState<{
     userId: string;
@@ -55,21 +61,20 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
       return;
     let stop: (() => void) | undefined;
     const update: Parameters<typeof observer.watch>[1] = (issue) => {
-      const badge = currentBadge(observer.get(userId));
-      setResult({
-        userId,
-        observer,
-        badge: !self && badge === "invisible" ? "offline" : badge,
-      });
+      const badge = currentBadge(observer.get(userId), self);
+      setResult(badge ? { userId, observer, badge } : undefined);
       if (issue === "session" || issue === "unauthorized")
         sessionIssue?.(issue);
     };
+    // IntersectionObserver runs after layout. Paint a known badge before
+    // the first frame without subscribing offscreen rows to polling.
+    update();
     const unobserve = observeAvatarVisibility(element, (visible) => {
       if (visible && !stop && !observer.closed) {
         stop = observer.watch([userId], update);
         update();
-      } else if (!visible && stop) {
-        stop();
+      } else if (!visible || observer.closed) {
+        stop?.();
         stop = undefined;
         setResult(undefined);
       }

@@ -940,11 +940,13 @@ export function useComposerSuggestions({
   });
   function renderOption(option: Option, index: number) {
     const mention = option.mention;
-    const presence =
-      mention?.kind === "person"
-        ? currentBadge(mentions?.presence?.get(mention.person.id))
+    const shown =
+      online && mention?.kind === "person"
+        ? currentBadge(
+            mentions?.presence?.get(mention.person.id),
+            mention.person.id === mentions?.userId,
+          )
         : undefined;
-    const shown = presence === "invisible" ? "offline" : presence;
     return (
       <SuggestionOption
         key={optionCursor(option, index)}

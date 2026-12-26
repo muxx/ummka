@@ -9,6 +9,7 @@ import { workspaceCopy } from "./workspace-copy.ts";
 const AuthorPortrait = memo(AvatarPortrait);
 
 type MessageAuthor = {
+  userId?: string | null;
   type?: string;
   props?: unknown;
 };
@@ -16,6 +17,7 @@ type MessageAuthor = {
 export function MessageAuthorAvatar({
   as,
   post,
+  outgoingUserId,
   profile,
   language,
   className,
@@ -25,6 +27,7 @@ export function MessageAuthorAvatar({
 }: {
   as?: "div";
   post?: MessageAuthor;
+  outgoingUserId?: string;
   profile?: ProfileAvatarIdentity;
   language: EntryLanguage;
   className: string;
@@ -32,12 +35,14 @@ export function MessageAuthorAvatar({
   empty?: boolean;
   children: ReactNode;
 }) {
-  const { badge, setTarget } = useVisibleAvatarPresence(
+  const humanPost =
     post &&
-      !post.type?.startsWith("system_") &&
-      webhookOrigin(post.props) === false
-      ? profile
-      : undefined,
+    !post.type?.startsWith("system_") &&
+    webhookOrigin(post.props) === false;
+  const { badge, setTarget } = useVisibleAvatarPresence(
+    outgoingUserId || humanPost ? profile : undefined,
+    outgoingUserId ??
+      (humanPost && !profile ? (post.userId ?? undefined) : undefined),
   );
   return (
     <AuthorPortrait

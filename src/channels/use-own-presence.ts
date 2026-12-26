@@ -26,6 +26,7 @@ function onVisibility(changed: () => void) {
 
 export function currentBadge(
   row: ReturnType<Presence["get"]>,
+  self = true,
 ): OwnPresence | undefined {
   switch (row?.status) {
     case "online":
@@ -34,7 +35,7 @@ export function currentBadge(
     case "ooo":
       return row.status;
     case "offline":
-      return row.manual ? "invisible" : "offline";
+      return self && row.manual ? "invisible" : "offline";
     default:
       return undefined;
   }
@@ -51,16 +52,22 @@ export function useOwnPresence(source?: OwnPresenceSource) {
     presence: Presence;
     userId: string;
     badge?: OwnPresence;
+    ready: boolean;
   }>();
   useLayoutEffect(() => {
     setResult(undefined);
     if (!active || !presence || presence.closed || !userId || !sessionIssue)
       return;
     let watching = true;
+    const update = (ready: boolean) => {
+      const badge = currentBadge(presence.get(userId));
+      setResult({ presence, userId, badge, ready });
+    };
+    // A cached badge can paint immediately. Commands require the current check.
+    update(false);
     const stop = presence.watch([userId], (issue) => {
       if (!watching) return;
-      const badge = issue ? undefined : currentBadge(presence.get(userId));
-      setResult({ presence, userId, badge });
+      update(!issue);
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     });
     presence.setActive(true);
@@ -74,6 +81,6 @@ export function useOwnPresence(source?: OwnPresenceSource) {
     result &&
     result.presence === presence &&
     result.userId === userId
-    ? result.badge
+    ? result
     : undefined;
 }
