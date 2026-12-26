@@ -146,6 +146,7 @@ import {
   setTimelineScrollTop,
   type TimelineScrollCorrection,
   trackTimelineReader,
+  withinEndDistance,
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
@@ -1144,6 +1145,7 @@ function ThreadContent({
     confirmView &&
       (lastViewedAt !== undefined || replyToRead) &&
       !missingReplies &&
+      !state.refreshFailure &&
       (!pendingEnd || endReceipt.kind !== "mention" || verifiedEnd) &&
       !review &&
       refreshed === reader &&
@@ -1374,7 +1376,9 @@ function ThreadContent({
     if (current.unavailable) return;
     if (
       !confirmedArrival &&
-      (current.up.status === "error" || current.down.status === "error")
+      (current.refreshFailure ||
+        current.up.status === "error" ||
+        current.down.status === "error")
     )
       onUnavailable?.("failed");
     else onOpened?.();
@@ -1701,6 +1705,32 @@ function ThreadContent({
   useLayoutEffect(() => {
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
+  const viewport = useMemo(
+    () => ({
+      get current() {
+        return feedRef.current?.getScrollPane() ?? null;
+      },
+      fitBeforePaint(inset: HTMLElement | null) {
+        feedRef.current?.fitBeforePaint(inset);
+      },
+    }),
+    [feedRef],
+  );
+  const check = state.refreshFailure;
+  const refreshStatus = useMemo(
+    () =>
+      check
+        ? {
+            failure: {
+              viewport,
+              storage: check.storage,
+              busy: check.busy,
+              retry: () => void reader.retryRefresh(),
+            },
+          }
+        : { refreshed: viewport },
+    [check, reader, viewport],
+  );
   const playedSelectionMotion = useRef(false);
   const offset = reader.hasStoredWindow
     ? undefined
@@ -1905,13 +1935,18 @@ function ThreadContent({
       >
         {online &&
           reader.hasStoredWindow &&
-          refreshed !== reader &&
           !inaccessible &&
           !deletedRoot &&
           !localFailure &&
-          !retryObservation &&
-          state.up.status !== "error" &&
-          state.down.status !== "error" && <ThreadRefreshing />}
+          (!check || !hasPageRetry(state[check.direction])) &&
+          (check || (refreshed === reader && reader.hasReadPage()) ? (
+            <ThreadRefreshing status={refreshStatus} />
+          ) : (
+            !retryObservation &&
+            refreshed !== reader &&
+            state.up.status !== "error" &&
+            state.down.status !== "error" && <ThreadRefreshing />
+          ))}
         <ThreadFeed
           onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}
@@ -2273,6 +2308,12 @@ function approachThreadEdge(
   if (capacity()) void reader.more(direction, capacity);
 }
 
+function hasPageRetry(edge: WindowState[Direction]) {
+  return (
+    edge.status === "error" || (edge.status === "loading" && edge.retrying)
+  );
+}
+
 function initialReplyRead(edge: WindowState[Direction]) {
   return edge.status === "loading" && edge.initial && !edge.retrying;
 }
@@ -2315,6 +2356,13 @@ function ThreadEdge({
   useEffect(() => {
     if (canPageRemote && pendingTail !== undefined) void reader.more("down");
   }, [canPageRemote, pendingTail, reader]);
+  // The initial intersection may have joined the opening check. Observe
+  // again when it fails, so a still-visible local page can resume.
+  const { refreshFailure } = reader.getSnapshot();
+  const localFailure =
+    local && refreshFailure?.direction === direction
+      ? refreshFailure
+      : undefined;
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
@@ -2325,6 +2373,7 @@ function ThreadEdge({
     const target = marker.current;
     if (
       hold ||
+      localFailure?.busy ||
       pendingTail !== undefined ||
       (!canPageRemote && !local) ||
       edge.status !== "ready" ||
@@ -2368,6 +2417,7 @@ function ThreadEdge({
     pendingTail,
     hold,
     warm,
+    localFailure,
   ]);
   if (
     edge.status === "end" ||
@@ -2381,11 +2431,7 @@ function ThreadEdge({
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
-  if (
-    local === "contiguous" &&
-    !failed &&
-    !(edge.status === "loading" && edge.retrying)
-  )
+  if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && !local;
   const description = loading
@@ -2618,13 +2664,46 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         ".thread-reply, [data-published-card]",
       );
   }
+  private insetElement: HTMLElement | null = null;
+  private readingInset = 0;
   private restoreLayout = (
     size?: Pick<DOMRectReadOnly, "width" | "height">,
     retained?: FeedPlace,
   ) => {
     const pane = this.pane.current;
     if (!pane) return;
-    const place = retained ?? this.currentPlace();
+    let place = retained ?? this.currentPlace();
+    const inset = this.insetElement?.offsetHeight ?? 0;
+    const change = inset - this.readingInset;
+    this.readingInset = inset;
+    // The fallback row moves the origin as well as shortening the feed.
+    // Rebase the saved row and any nested card exactly once in layout pixels.
+    if (change && place) {
+      const fragment = place.fragment;
+      place = {
+        ...place,
+        // The follow tolerance is for arriving replies. A status row
+        // must preserve even a small gap the reader left at the end.
+        atEnd: place.atEnd && withinEndDistance(pane, 0),
+        top: Math.max(0, place.top + change),
+        offset: (place.offset ?? 0) - change,
+        fragment: fragment && {
+          ...fragment,
+          parts: fragment.parts.map(({ node, offset }) => ({
+            node,
+            offset: offset - change,
+          })),
+        },
+      };
+    }
+    // The pre-paint fit consumes a status-only resize. Its observer
+    // notification can repeat the same size, rounded by CSS zoom.
+    const resized =
+      size &&
+      !change &&
+      (!pane.style.height ||
+        Math.abs(Number.parseFloat(pane.style.height) - size.height) >= 1 ||
+        Math.abs(Number.parseFloat(pane.style.width) - size.width) >= 1);
     if (size?.width && size.height) {
       pane.style.width = `${size.width}px`;
       pane.style.height = `${size.height}px`;
@@ -2633,7 +2712,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // A first jump adds the return bar above the already mounted feed.
     // Keep the focused target centered when the frame changes height.
     const target =
-      size &&
+      resized &&
       typeof this.props.arrivalRequest === "object" &&
       this.openingLink &&
       this.postRow(pane, this.openingLink);
@@ -2660,6 +2739,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.rememberPlace();
     this.observeUnread();
   };
+  fitBeforePaint(inset: HTMLElement | null) {
+    this.insetElement = inset;
+    if (this.frame.current)
+      this.restoreLayout(measureTimelineFrame(this.frame.current));
+  }
   private onVisibilityChange = () => {
     const pane = this.pane.current;
     if (pane && isReadingVisible(pane))

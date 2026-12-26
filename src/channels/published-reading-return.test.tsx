@@ -1292,7 +1292,7 @@ test.each([
 
 async function openLinkedDiscussion(
   loaded = true,
-  variant?: "mention" | "switch",
+  variant?: "mention" | "switch" | { failAfter: Promise<void> },
 ) {
   const { account } = boot();
   const source = {
@@ -1365,6 +1365,19 @@ async function openLinkedDiscussion(
     })),
     next: null,
   });
+  if (typeof variant === "object") {
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root,
+      replies: rows,
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    account.readThreadPage.mockImplementationOnce(async () => {
+      await variant.failAfter;
+      throw new Error("Network");
+    });
+  }
   account.readPostAnchor.mockImplementation(async (postId) => {
     const post = rows.find((row) => row.id === postId) ?? root;
     return { postId, channelId: design, rootId: post.rootId, post };
@@ -1555,7 +1568,7 @@ test.each([false, true])(
   },
 );
 
-test("the return bar keeps the linked reply centered at 125% until manual scrolling", async () => {
+async function centeredDiscussion(failAfter?: Promise<void>) {
   const sizes = new Map<Element, ResizeObserverCallback[]>();
   vi.stubGlobal(
     "ResizeObserver",
@@ -1568,7 +1581,10 @@ test("the return bar keeps the linked reply centered at 125% until manual scroll
       disconnect() {}
     },
   );
-  const { link } = await openLinkedDiscussion();
+  const { link } = await openLinkedDiscussion(
+    true,
+    failAfter ? { failAfter } : undefined,
+  );
   const pane = link.closest<HTMLElement>(".thread-feed");
   const frame = pane?.closest(".timeline-frame");
   const target = screen.getByRole("link", { name: "Root" }).closest("article");
@@ -1577,14 +1593,22 @@ test("the return bar keeps the linked reply centered at 125% until manual scroll
   for (const day of pane.querySelectorAll(".timeline-day"))
     day.getBoundingClientRect = () => new DOMRect(0, 0, 400, 24);
   let height = 360;
+  const inset = () =>
+    pane.closest(".channels-thread")?.querySelector("[data-reading-inset]")
+      ? 48
+      : 0;
+  Object.defineProperty(frame, "currentCSSZoom", { value: scale });
+  frame.getBoundingClientRect = () =>
+    new DOMRect(0, inset() * scale, 320 * scale, (height - inset()) * scale);
   Object.defineProperties(pane, {
     clientHeight: { get: () => height },
     scrollHeight: { value: 1000 },
     currentCSSZoom: { value: scale },
   });
-  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, height * scale);
+  pane.getBoundingClientRect = () =>
+    new DOMRect(0, inset() * scale, 400, (height - inset()) * scale);
   target.getBoundingClientRect = () =>
-    new DOMRect(0, (600 - pane.scrollTop) * scale, 400, 40 * scale);
+    new DOMRect(0, (600 + inset() - pane.scrollTop) * scale, 400, 40 * scale);
   const resize = (h: number) => {
     height = h;
     act(() => {
@@ -1593,7 +1617,7 @@ test("the return bar keeps the linked reply centered at 125% until manual scroll
           [
             {
               target: frame,
-              contentRect: new DOMRect(0, 0, 320, height),
+              contentRect: new DOMRect(0, 0, 320, height - inset()),
             } as ResizeObserverEntry,
           ],
           {} as ResizeObserver,
@@ -1603,6 +1627,34 @@ test("the return bar keeps the linked reply centered at 125% until manual scroll
   fireEvent.click(link);
   await waitForPublishedReceipt(reply.id);
   expect(pane.scrollTop).toBeCloseTo(440);
+  return { pane, resize, target };
+}
+
+test("a failed saved check does not recenter a focused permalink on either layout pass", async () => {
+  const gate = deferred();
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.matches("[data-reading-inset]") ? 48 : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.matches(".thread-heading h2") ? 300 : 0;
+    },
+  );
+  const { resize, target } = await centeredDiscussion(gate.promise);
+  resize(320);
+  const before = target.getBoundingClientRect().top;
+  await act(async () => gate.resolve());
+  expect(document.querySelector("[data-reading-inset]")).toBeTruthy();
+  expect(document.activeElement).toBe(target);
+  expect(target.getBoundingClientRect().top).toBeCloseTo(before);
+  resize(320);
+  expect(target.getBoundingClientRect().top).toBeCloseTo(before);
+});
+
+test("the return bar keeps the linked reply centered at 125% until manual scrolling", async () => {
+  const { pane, resize } = await centeredDiscussion();
   resize(320);
   expect(pane.scrollTop).toBeCloseTo(460);
   fireEvent.wheel(pane, { deltaY: -40 });
@@ -2045,3 +2097,33 @@ test.each(["link", "back"])(
     );
   },
 );
+
+test("a failed mark lookup leaves the saved permalink history retry available", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+  const { account } = publishedConversation(`[Saved reply](${href(reply.id)})`);
+  const mark = deferred();
+  account.readFollowedThreadState.mockImplementationOnce(async () => {
+    await mark.promise;
+    throw new Error("network");
+  });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root,
+    replies: [reply],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  });
+  account.readThreadPage.mockRejectedValueOnce(new Error("network"));
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Saved reply" }));
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const thread = within(pane);
+  const retry = await thread.findByRole("button", { name: "Try again" });
+  expect(account.readFollowedThreadState).toHaveBeenCalledTimes(1);
+  await act(async () => mark.resolve());
+  expect(thread.queryByRole("button", { name: "Try again" })).toBe(retry);
+  fireEvent.click(retry);
+  await thread.findByText("Messages updated");
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});

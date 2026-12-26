@@ -48,6 +48,11 @@ export function useListHeaderFit<T extends HTMLElement>(
       if (narrow && title) {
         node.dataset.measure = "compact";
         const width = title.clientWidth;
+        // A thread title stretches to fill its slot. Only actual clipping
+        // of the title or channel name requires a separate row.
+        const clipped =
+          title.scrollWidth > width ||
+          (subtitle && subtitle.scrollWidth > subtitle.clientWidth);
         // An intrinsic title can spill out of its flex allocation without
         // changing its own width, leaving the channel menu over the action.
         const titleBox = title.getBoundingClientRect();
@@ -55,7 +60,11 @@ export function useListHeaderFit<T extends HTMLElement>(
         const overlap =
           space && (titleBox.right > space.right || titleBox.left < space.left);
         node.dataset.measure = "empty";
-        below = !!overlap || title.clientWidth > width;
+        below =
+          !!overlap ||
+          (labels?.matches(".thread-heading")
+            ? !!clipped
+            : title.clientWidth > width);
       }
       delete node.dataset.measure;
       onFit(below ? "below" : narrow ? "compact" : "full");
