@@ -4383,3 +4383,35 @@ test("a live cutoff during a failed check keeps only permitted messages on retry
   expect(view.result.current.firstInaccessiblePostTime).toBe(50);
   expect(view.result.current.notice).toBe("network");
 });
+
+test("a manual retry stays busy while checking saved event counts", async () => {
+  const native = account();
+  const recount = deferred<{ kind: "applied" }>();
+  const saved = {
+    ...end(root, { ...newer, type: "system_displayname_change" }),
+    firstInaccessiblePostTime: 0,
+  };
+  native.refreshChannelHistory
+    .mockRejectedValueOnce(Error("network"))
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockReturnValueOnce(recount.promise);
+  native.readChannelWindow.mockResolvedValue(saved);
+  const view = open(native, {
+    request: retained({ ...end(root, old), firstInaccessiblePostTime: 0 }, []),
+  });
+  const pane = viewport([root.id], true);
+  pane.scrollTop = 294;
+  view.result.current.viewport.current = pane;
+  await waitFor(() => expect(view.result.current.notice).toBe("network"));
+  act(() => {
+    void view.result.current.retry();
+  });
+  await waitFor(() =>
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(3),
+  );
+  expect(view.result.current.page?.posts).toEqual(saved.posts);
+  expect(view.result.current.retryingRefresh).toBe(true);
+  await act(async () => recount.reject("history_storage_unavailable"));
+  expect(view.result.current.retryingRefresh).toBe(false);
+  expect(view.result.current.notice).toBe("storage");
+});

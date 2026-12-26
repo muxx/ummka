@@ -23,7 +23,7 @@ import "./channel-refresh-status.css";
 
 export type ChannelRefreshFailure = {
   viewport: TimelineViewport;
-  busy: boolean;
+  busy?: AbortSignal;
   storage: boolean;
   retry: () => void;
 };
@@ -36,6 +36,7 @@ const copy = {
     detail:
       "Showing messages saved on this device. New messages and edits may be missing.",
     busy: "Checking…",
+    updated: "Messages updated",
     close: "Close",
   },
   ru: {
@@ -45,16 +46,32 @@ const copy = {
     detail:
       "Показана переписка с устройства. Здесь может не быть новых сообщений и правок.",
     busy: "Проверяем…",
+    updated: "Сообщения обновлены",
     close: "Закрыть",
   },
 };
 
 export function useChannelRefreshStatus(
   failure: ChannelRefreshFailure | undefined,
+  refreshedViewport: TimelineViewport | undefined,
   language: EntryLanguage,
   visible: boolean,
 ) {
   const text = copy[language];
+  const description = useId();
+  const previous = useRef<ChannelRefreshFailure | undefined>(undefined);
+  const [updated, setUpdated] = useState<TimelineViewport>();
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = visible ? failure : undefined;
+    if (!visible || failure || !refreshedViewport) setUpdated(undefined);
+    else if (
+      last?.busy &&
+      !last.busy.aborted &&
+      last.viewport === refreshedViewport
+    )
+      setUpdated(refreshedViewport);
+  }, [failure, refreshedViewport, visible]);
   const [fit, setFit] = useState<"full" | "compact" | "below">("full");
   const indicator = useListHeaderFit<HTMLDivElement>(
     !!failure && visible,
@@ -85,6 +102,10 @@ export function useChannelRefreshStatus(
 
   useLayoutEffect(() => {
     if (!failure || !visible || below) setDetails(undefined);
+    if (details && below && visible && failure) {
+      retry.current?.focus({ preventScroll: true });
+      return;
+    }
     if (!focused.current) return;
     if (document.activeElement === document.body && visible) {
       const target = failure
@@ -95,9 +116,14 @@ export function useChannelRefreshStatus(
       target?.focus({ preventScroll: true });
     }
     if (!failure || !visible) focused.current = null;
-  }, [failure, visible, below, compact]);
+  }, [failure, visible, below, compact, details]);
 
-  if (!failure) return {};
+  if (!failure)
+    return {
+      description,
+      announcement:
+        visible && updated && updated === refreshedViewport && text.updated,
+    };
   function remember() {
     if (failure) focused.current = failure.viewport;
   }
@@ -128,6 +154,7 @@ export function useChannelRefreshStatus(
     </button>
   );
   return {
+    description,
     announcement: visible && !details && (busy ? text.busy : reason),
     indicator: (
       <>
@@ -142,7 +169,8 @@ export function useChannelRefreshStatus(
             className="channel-refresh-info"
             ref={opener}
             aria-hidden={below || (busy && !compact) || undefined}
-            aria-label={busy ? text.busy : reason}
+            aria-label={busy ? text.busy : compact ? reason : undefined}
+            aria-describedby={compact || busy ? undefined : description}
             aria-haspopup="dialog"
             onFocus={remember}
             onBlur={forget}
@@ -256,8 +284,8 @@ function RefreshDetails({
           className="form-action"
           data-tone="primary"
           ref={retry}
-          aria-disabled={failure.busy || undefined}
-          onKeyDown={(e) => guardButtonActivation(e, failure.busy)}
+          aria-disabled={!!failure.busy || undefined}
+          onKeyDown={(e) => guardButtonActivation(e, !!failure.busy)}
           onClick={failure.busy ? undefined : failure.retry}
         >
           {failure.busy ? text.busy : workspaceCopy[language].retry}

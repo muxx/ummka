@@ -2670,7 +2670,8 @@ export function ChannelsWorkspace({
       refreshReason === "storage")
       ? {
           viewport: timeline.viewport,
-          busy: timeline.retryingRefresh,
+          busy:
+            (timeline.retryingRefresh && timeline.historyCheck) || undefined,
           storage: refreshReason === "storage",
           retry: retryHistory,
         }
@@ -4752,6 +4753,16 @@ export function ChannelsWorkspace({
           ))
         }
         refreshFailure={refreshFailure}
+        refreshedViewport={
+          onChannelPage &&
+          !pendingReply &&
+          showTimeline &&
+          online &&
+          timeline.status === "ready" &&
+          !timeline.notice
+            ? timeline.viewport
+            : undefined
+        }
         refreshingChannel={
           onChannelPage &&
           !pendingReply &&

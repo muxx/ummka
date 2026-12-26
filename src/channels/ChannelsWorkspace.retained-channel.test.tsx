@@ -704,6 +704,9 @@ test("a successful retry leaves the composer and its draft alone", async () => {
   expect(screen.queryByText("Not updated")).toBeNull();
   expect(document.activeElement).toBe(field);
   expect(field).toHaveProperty("value", "still drafting");
+  expect(screen.getByText("Messages updated").getAttribute("role")).toBe(
+    "status",
+  );
 });
 
 test("a late retry cannot restore the old channel status after navigation", async () => {
@@ -797,7 +800,8 @@ test("the first local read of a retry can fail without detaching permitted posts
   account.readChannelWindow.mockRejectedValueOnce(Error("storage"));
   fireEvent.click(retry);
   await screen.findByRole("button", {
-    name: "Couldn’t read or save the data on this device.",
+    name: "Not updated",
+    description: "Couldn’t read or save the data on this device.",
   });
   expect(row.isConnected).toBe(true);
   expect(document.activeElement).toBe(retry);

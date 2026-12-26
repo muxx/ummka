@@ -111,6 +111,7 @@ type FrameProps = {
   toolbar?: ReactNode;
   refreshingChannel?: VisibilityTrigger;
   refreshFailure?: ChannelRefreshFailure;
+  refreshedViewport?: ChannelRefreshFailure["viewport"];
   channelHeading?: (
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
@@ -248,6 +249,7 @@ export function ChannelsFrame({
   channelHeading,
   refreshingChannel,
   refreshFailure,
+  refreshedViewport,
   sidePanel,
   searchDrawer,
   standalonePanel,
@@ -471,6 +473,7 @@ export function ChannelsFrame({
   const showConversation = workspaceVisible && conversationVisible;
   const refreshStatus = useChannelRefreshStatus(
     refreshFailure,
+    refreshedViewport,
     language,
     showConversation,
   );
@@ -1043,7 +1046,11 @@ export function ChannelsFrame({
                   <div className="pane-header-actions">{informationButton}</div>
                 )}
               </header>
-              <span className="list-announcement" role="status">
+              <span
+                id={refreshStatus.description}
+                className="list-announcement"
+                role="status"
+              >
                 {refreshStatus.announcement}
               </span>
               {refreshStatus.bar}

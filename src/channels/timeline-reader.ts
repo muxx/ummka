@@ -383,11 +383,12 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
-        retry?: boolean;
         observations: PageObservations;
       }
     | undefined;
   let savedEndCheck: AbortController | undefined;
+  // A manual check can outlive the initial read while saved events are recounted.
+  let manualRetry: AbortSignal | undefined;
   let checkingSavedCounts: AbortController | undefined;
   let paged = false;
   let pane: HTMLElement | null = null;
@@ -407,7 +408,6 @@ export function createTimelineReader(
   let projection:
     | {
         controller: AbortController;
-        retry: boolean;
         observations: PageObservations;
       }
     | undefined;
@@ -703,7 +703,7 @@ export function createTimelineReader(
     changed = true;
   }
 
-  async function readChanges(extend?: TimelineDirection) {
+  async function readChanges(extend?: TimelineDirection, retry = false) {
     if (
       !changed ||
       needsProof ||
@@ -732,10 +732,11 @@ export function createTimelineReader(
     changed = false;
     const operation = new AbortController();
     const observations = pageObservations();
-    const retry =
-      retryChange && (state.status === "network" || state.status === "storage");
-    projection = { controller: operation, observations, retry };
-    if (retry) notify();
+    projection = { controller: operation, observations };
+    if (retry) {
+      manualRetry = operation.signal;
+      notify();
+    }
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
@@ -875,10 +876,8 @@ export function createTimelineReader(
         } else clearPage(failure);
       }
     } finally {
-      if (projection?.controller === operation) {
-        projection = undefined;
-        if (retry) notify();
-      }
+      if (projection?.controller === operation) projection = undefined;
+      finishRetry(operation.signal);
       if (changed) void readChanges(extend);
     }
   }
@@ -895,6 +894,12 @@ export function createTimelineReader(
       reactionObservation: previous.reactionObservation,
       reactions: previous.reactions,
     };
+  }
+
+  function finishRetry(signal: AbortSignal) {
+    if (manualRetry !== signal) return;
+    manualRetry = undefined;
+    notify();
   }
 
   function notify() {
@@ -1118,10 +1123,10 @@ export function createTimelineReader(
     pending = {
       controller: operation,
       request: edge ?? "channel",
-      retry,
       observations,
     };
     const { signal } = operation;
+    if (retry) manualRetry = signal;
     const scope = { channelId, collapsedThreads };
     if (preparedEdge)
       signal.addEventListener("abort", () => preparedEdge.controller.abort(), {
@@ -1627,8 +1632,9 @@ export function createTimelineReader(
       signal.removeEventListener("abort", notify);
       if (pending?.controller === operation) {
         pending = undefined;
-        if (!edge && state.page) notify();
+        if (!edge && state.page && !retry) notify();
       }
+      finishRetry(signal);
       if (changed) void readChanges(recoverEdge);
       startPrefetch();
     }
@@ -1728,16 +1734,13 @@ export function createTimelineReader(
     },
     getSnapshot: () => state,
     get retryingRefresh() {
-      return !!pending?.retry || !!projection?.retry;
+      return !!manualRetry && !manualRetry.aborted;
     },
-    historyCheck() {
-      const check =
+    historyCheck(): AbortSignal | false {
+      const signal =
         pending?.request === "channel"
-          ? pending
-          : projection?.retry
-            ? projection
-            : undefined;
-      const signal = check?.controller.signal;
+          ? pending.controller.signal
+          : manualRetry;
       return online && state.page && signal && !signal.aborted ? signal : false;
     },
     subscribe(listener: () => void) {
@@ -1834,11 +1837,18 @@ export function createTimelineReader(
     },
     restrictHistory,
     retry() {
-      if (typeof pending?.request === "object" || pending?.retry) return;
+      if (
+        typeof pending?.request === "object" ||
+        (manualRetry && !manualRetry.aborted)
+      )
+        return;
       if (!retryChange) return read(undefined, !!state.page?.posts.length);
       if (projection) return;
       changed = true;
-      return readChanges();
+      return readChanges(
+        undefined,
+        state.status === "network" || state.status === "storage",
+      );
     },
     showLatest() {
       if (state.status !== "positionLost") return;
