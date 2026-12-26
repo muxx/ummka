@@ -78,6 +78,12 @@ export function scrollRangeRounding(pane: HTMLElement) {
   return 1 + 1 / timelinePixelScale(pane);
 }
 
+// Chromium can snap to a layout pixel before dividing out CSS zoom.
+// Widen only the band for probing, never the final movement threshold.
+function rangeProbeTolerance(pane: HTMLElement) {
+  return scrollRangeRounding(pane) + 1 / (pane.currentCSSZoom ?? 1);
+}
+
 // SQLite projection and the rendered list use the same pre-layout reading position.
 const observedScroll = new WeakMap<
   HTMLElement,
@@ -97,7 +103,7 @@ function timelineRange(pane: HTMLElement, top: number) {
     top,
     maxTop,
     extent:
-      top >= maxTop - scrollRangeRounding(pane)
+      top >= maxTop - rangeProbeTolerance(pane)
         ? timelineExtent(pane)
         : undefined,
   };
@@ -134,7 +140,7 @@ export function isTimelineRangeClamp(
   const top = pane.scrollTop;
   if (top >= previous.top) return false;
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  const rounding = scrollRangeRounding(pane);
+  const rounding = rangeProbeTolerance(pane);
   if (
     previous.top < maxTop - rounding ||
     Math.abs(top - Math.min(previous.top, maxTop)) > rounding
@@ -319,11 +325,7 @@ export function withinEndDistance(
 ) {
   const limit = threshold / (physicalScale ?? 1);
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-  // Chromium can snap the scroll range to a whole layout pixel before
-  // CSS zoom is divided out, even at emulated 2x density. Only widen
-  // the band for probing, never the cutoff itself.
-  const uncertainty =
-    scrollRangeRounding(pane) + 1 / (pane.currentCSSZoom ?? 1);
+  const uncertainty = rangeProbeTolerance(pane);
   if (Math.abs(distance - limit) > uncertainty) return distance <= limit;
   // Only the cutoff needs the engine's exact maximum. The real pane stays put.
   const maximum = clampedTimelineOffset(pane, pane.scrollHeight);

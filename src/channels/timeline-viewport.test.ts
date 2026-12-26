@@ -457,3 +457,27 @@ test.each([true, false])(
     }
   },
 );
+
+test("a stationary reader follows after a native clamp beyond CSSOM rounding at 80%", () => {
+  vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+  const pane = document.createElement("section");
+  let height = 602;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 219 },
+    scrollHeight: { get: () => height },
+    currentCSSZoom: { value: 0.8 },
+  });
+  const probe = vi
+    .spyOn(scrollRange, "clampedTimelineOffset")
+    .mockReturnValue(380);
+  pane.scrollTop = 382.5;
+  const stayed = trackTimelineReader(pane);
+  height = 601;
+  pane.scrollTop = 380;
+  expect(observeTimelineOffset(pane)).toBe(0);
+  expect(probe).toHaveBeenCalledWith(pane, 382.5);
+  expect(stayed()).toBe(true);
+  pane.scrollTop = 378.75;
+  expect(observeTimelineOffset(pane)).toBe(-1.25);
+  expect(stayed()).toBe(false);
+});
