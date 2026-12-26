@@ -932,7 +932,13 @@ test.each([
   },
 );
 
-test.each(["receipt", "outbox", "scroll", "undelivered scroll"] as const)(
+test.each([
+  "receipt",
+  "outbox",
+  "scroll",
+  "undelivered scroll",
+  "draft scroll",
+] as const)(
   "only follows an accepted reply without subsequent reader movement (%s first)",
   async (first) => {
     const connection = mount(true);
@@ -978,8 +984,24 @@ test.each(["receipt", "outbox", "scroll", "undelivered scroll"] as const)(
     });
     fireEvent.wheel(feed, { deltaY: -100 });
     editor.focus();
+    const writing = deferred<void>();
+    if (first === "draft scroll") {
+      const save = connection.saveDraft.getMockImplementation();
+      if (!save) throw Error("Missing draft handler");
+      connection.saveDraft.mockImplementationOnce(async (...args) => {
+        await writing.promise;
+        return save(...args);
+      });
+    }
     fireEvent.change(editor, { target: { value: own.message } });
     fireEvent.click(thread.getByRole("button", { name: "Send message" }));
+    if (first === "draft scroll") {
+      await waitFor(() => expect(connection.saveDraft).toHaveBeenCalled());
+      expect(connection.submitDraft).not.toHaveBeenCalled();
+      feed.scrollTop = 42;
+      fireEvent.scroll(feed);
+      await act(async () => writing.resolve());
+    }
     await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
     const acknowledge = () =>
       act(async () => {
@@ -999,8 +1021,8 @@ test.each(["receipt", "outbox", "scroll", "undelivered scroll"] as const)(
       await showOutgoing();
     } else {
       await showOutgoing();
-      expect(feed.scrollTop).toBe(80);
-      if (first === "scroll" || first === "undelivered scroll") {
+      expect(feed.scrollTop).toBe(first === "draft scroll" ? 42 : 80);
+      if (first !== "outbox") {
         feed.scrollTop = 42;
         if (first === "scroll") fireEvent.scroll(feed);
         await acknowledge();

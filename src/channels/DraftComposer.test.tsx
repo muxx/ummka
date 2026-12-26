@@ -1947,6 +1947,7 @@ test("Escape restores focus and text, and a later confirmed mention can send", a
   const draft = { message: "@here встречаемся", revision: "mention" };
   rows.set("A/", draft);
   const props = { ...inputs(connection), online: true };
+  const beginReply = vi.fn(() => vi.fn());
   let releaseAudience!: (count: number) => void;
   const audience = new Promise<number>((resolve) => {
     releaseAudience = resolve;
@@ -1956,9 +1957,14 @@ test("Escape restores focus and text, and a later confirmed mention can send", a
   connection.submitDraft.mockResolvedValue({
     kind: "sending",
     draft: { message: "", revision: "sent", clearedBySubmission: true },
-    completion: Promise.resolve({ kind: "unconfirmed" }),
+    completion: Promise.resolve({ kind: "accepted", post: { id: "ack" } }),
   });
-  render(<DraftComposer {...props} />);
+  render(
+    <DraftComposer
+      {...props}
+      sendContext={{ ...props.sendContext, beginReply }}
+    />,
+  );
   const input = await field();
   expect(input.value).toBe(draft.message);
   const sendButton = screen.getByRole("button", {
@@ -1978,7 +1984,13 @@ test("Escape restores focus and text, and a later confirmed mention can send", a
   fireEvent.click(sendButton);
   fireEvent.click(await screen.findByRole("button", { name: "Отправить" }));
   expect(readChannelTimezoneCount).toHaveBeenCalledTimes(2);
+  expect(beginReply).toHaveBeenCalledTimes(3);
   await waitFor(() => expect(input.value).toBe(""));
+  // Only the position sampled at the explicit confirmation can follow.
+  const [cancelled, offered, confirmed] = beginReply.mock.results;
+  expect(cancelled.value).not.toHaveBeenCalled();
+  expect(offered.value).not.toHaveBeenCalled();
+  expect(confirmed.value).toHaveBeenCalledWith("ack", undefined);
   expect(connection.submitDraft).toHaveBeenCalledExactlyOnceWith({
     channelId: "A",
     revision: draft.revision,

@@ -352,6 +352,25 @@ function sameRow(a: RowIdentity, b: RowIdentity) {
   );
 }
 
+// A later send can still be pending when the first one is confirmed.
+// The bounded history projection can also arrive a commit after the receipt.
+function hasReceipt(
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+) {
+  if (previous === next || !next.some((row) => row.localId && !row.outgoing))
+    return false;
+  const before = new Map(previous.map((row) => [row.id, row]));
+  const changedStart = previous[0]?.id !== next[0]?.id;
+  return next.some(
+    (row) =>
+      !row.outgoing &&
+      row.localId &&
+      (before.get(row.localId)?.outgoing ||
+        (changedStart && before.get(row.id)?.localId === row.localId)),
+  );
+}
+
 // A receipt can evict a fractional-height row from the opposite end
 // of a bounded window. The engine rounds its new scroll limit. Keep the
 // last line at its previous screen coordinate without moving that limit.
@@ -360,11 +379,11 @@ export function captureReceiptPosition(
   previous: readonly RowIdentity[],
   next: readonly RowIdentity[],
 ) {
-  const local = previous.at(-1);
-  const published = next.at(-1);
+  const tail = previous.at(-1);
+  const nextTail = next.at(-1);
   // Start each new send at the natural end so successive fractional
   // receipts cannot accumulate a permanent inset.
-  if (published?.outgoing && (!local || !sameRow(local, published))) {
+  if (nextTail?.outgoing && (!tail || !sameRow(tail, nextTail))) {
     const start = pane.firstElementChild,
       end = pane.lastElementChild;
     if (
@@ -380,14 +399,8 @@ export function captureReceiptPosition(
     return;
   }
   if (
-    !local ||
-    !published?.localId ||
-    published.outgoing ||
-    // The local receipt and the bounded history projection may be
-    // delivered in separate commits.
-    !(local.outgoing
-      ? published.localId === local.id
-      : local.id === published.id && previous[0]?.id !== next[0]?.id) ||
+    !tail ||
+    !hasReceipt(previous, next) ||
     !pane.clientHeight ||
     pane.scrollTop <= 0
   )
@@ -396,16 +409,17 @@ export function captureReceiptPosition(
   // After a manual scroll, preserve the reader's visible row. The
   // outgoing article may already be below the viewport.
   const row = withinEndDistance(pane, 0)
-    ? pane.querySelector<HTMLElement>(
-        `[data-post-id="${CSS.escape(local.id)}"]`,
-      )
+    ? pane.querySelector<HTMLElement>(`[data-post-id="${CSS.escape(tail.id)}"]`)
     : firstVisibleTimelineRow(
         pane.querySelectorAll<HTMLElement>("article[data-post-id]"),
         viewport,
       )?.row;
   const id = row?.dataset.postId;
   if (!row || !id) return;
-  const targetId = id === local.id ? published.id : id;
+  const targetId = next.find(
+    (item) => item.id === id || item.localId === id,
+  )?.id;
+  if (!targetId) return;
   const before = row.getBoundingClientRect();
   const zoom = pane.currentCSSZoom ?? 1;
   return () => {

@@ -6,6 +6,10 @@ import {
 // Use the real scroll clamp. The oldest row has a fractional height,
 // while the outgoing article and the preceding reply keep their sizes.
 export function checkReceiptPosition(host: HTMLElement) {
+  for (const secondPending of [false, true]) checkReceipt(host, secondPending);
+}
+
+function checkReceipt(host: HTMLElement, secondPending: boolean) {
   const pane = document.createElement("section");
   pane.className = "timeline-scroll thread-feed";
   pane.style.cssText = "width:240px;height:180px";
@@ -24,17 +28,24 @@ export function checkReceiptPosition(host: HTMLElement) {
     const neighbor = block(57);
     const row = block(57);
     block(0, true);
-    row.dataset.postId = "pending";
+    const pending = { id: "pending", outgoing: {}, createAt: 1 };
+    const published = { id: "posted", localId: pending.id, createAt: 2 };
+    const tail = secondPending
+      ? [{ id: "second", outgoing: {}, createAt: 3 }]
+      : [];
+    const sending = secondPending ? neighbor : row;
+    sending.dataset.postId = pending.id;
+    if (secondPending) row.dataset.postId = "second";
     setTimelineScrollTop(pane, pane.scrollHeight);
     const before = row.getBoundingClientRect().top;
     const previous = neighbor.getBoundingClientRect().top;
     const restore = captureReceiptPosition(
       pane,
-      [{ id: "pending", outgoing: {}, createAt: 1 }],
-      [{ id: "posted", localId: "pending", createAt: 2 }],
+      [pending, ...tail],
+      [published, ...tail],
     );
     first.remove();
-    row.dataset.postId = "posted";
+    sending.dataset.postId = published.id;
     setTimelineScrollTop(pane, pane.scrollHeight);
     const limit = pane.scrollTop;
     restore?.();

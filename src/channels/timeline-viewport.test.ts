@@ -357,14 +357,17 @@ test.each([1, 1.25])(
       expect(start.style.marginBottom).toBe("-0.5px");
       expect(end.style.marginTop).toBe("0.5px");
       expect(pane.scrollTop).toBe(960);
+      const second = { ...local, id: "second" };
+      row.dataset.postId = second.id;
       const later = captureReceiptPosition(
         pane,
-        [peer, published],
-        [published],
+        [peer, published, second],
+        [published, second],
       );
       y -= 0.25;
       later?.();
       expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
+      row.dataset.postId = published.id;
       const changed = captureReceiptPosition(
         pane,
         [peer, published],
