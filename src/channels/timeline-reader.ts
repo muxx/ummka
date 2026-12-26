@@ -1918,7 +1918,11 @@ export function createTimelineReader(
     restrictHistory,
     retry() {
       const active = retrySignal();
-      if (typeof pending?.request === "object" || (active && !active.aborted))
+      if (
+        typeof pending?.request === "object" ||
+        (pending?.request === "channel" && state.refreshFailure) ||
+        (active && !active.aborted)
+      )
         return;
       // Repairing a live projection alone cannot confirm a failed server check.
       if (!retryChange || state.refreshFailure)

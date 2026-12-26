@@ -847,3 +847,28 @@ test("an overflowing channel name must not intercept taps on the compact action"
       .closest("[data-reading-inset]"),
   ).toBeTruthy();
 });
+
+test("reconnect takes precedence over an earlier failure and waits five seconds", async ({
+  onTestFinished,
+}) => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900);
+  const account = mount(true);
+  account.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+  await screen.findByText("Not updated");
+  await act(async () => account.setOnline(false));
+  const server = deferred<{ kind: "applied" }>();
+  account.refreshChannelHistory.mockReturnValueOnce(server.promise);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  await act(async () => account.setOnline(true));
+  expect(screen.queryByText("Not updated")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  act(() => vi.advanceTimersByTime(4999));
+  expect(screen.queryByText("Updating messages…")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Updating messages…")).toBeTruthy();
+  await act(async () => server.resolve({ kind: "applied" }));
+  expect(screen.queryByText("Not updated")).toBeNull();
+});

@@ -2661,7 +2661,8 @@ export function ChannelsWorkspace({
     online &&
     timeline.canRetry &&
     timeline.page?.posts.length &&
-    (timeline.retryingRefresh || timeline.refreshFailure)
+    (timeline.retryingRefresh ||
+      (!timeline.historyCheck && timeline.refreshFailure))
       ? {
           viewport: timeline.viewport,
           busy:

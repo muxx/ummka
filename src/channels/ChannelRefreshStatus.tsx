@@ -63,7 +63,9 @@ export function useChannelRefreshStatus(
   const [updated, setUpdated] = useState<TimelineViewport>();
   useLayoutEffect(() => {
     const last = previous.current;
-    previous.current = visible ? failure : undefined;
+    // A compact thread can hide the channel while the check finishes.
+    // Consume a pending result only on return to the same reader.
+    if (visible || failure) previous.current = failure;
     if (!visible || failure || !refreshedViewport) setUpdated(undefined);
     else if (
       last?.busy &&

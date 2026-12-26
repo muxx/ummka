@@ -1459,3 +1459,41 @@ test.each(["search", "dialog"])(
     expect(screen.getByText("Updating messages…")).toBeTruthy();
   },
 );
+
+test("announce a covered retry only on return to the same visit", () => {
+  const props = frame();
+  const viewport = { current: null };
+  const retry = {
+    viewport,
+    storage: false,
+    retry: vi.fn(),
+    busy: new AbortController().signal,
+  };
+  const layout = (covered: boolean, pending: boolean, ready = viewport) => (
+    <ChannelsFrame
+      {...props}
+      compact
+      refreshFailure={pending ? retry : undefined}
+      refreshedViewport={pending ? undefined : ready}
+      thread={
+        covered
+          ? {
+              id: "one",
+              title: "Thread",
+              close: vi.fn(),
+              content: <section>Reply</section>,
+            }
+          : undefined
+      }
+    />
+  );
+  const view = render(layout(false, true));
+  view.rerender(layout(true, true));
+  view.rerender(layout(true, false));
+  expect(screen.queryByText("Messages updated")).toBeNull();
+  view.rerender(layout(false, false));
+  expect(screen.getByText("Messages updated")).toBeTruthy();
+  view.rerender(layout(true, true));
+  view.rerender(layout(false, false, { current: null }));
+  expect(screen.queryByText("Messages updated")).toBeNull();
+});

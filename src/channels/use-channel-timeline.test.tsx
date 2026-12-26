@@ -4676,3 +4676,27 @@ test("an event in a 240-post saved span uses a bounded recount", async () => {
   expect(view.result.current.page?.posts).toHaveLength(240);
   expect(view.result.current.refreshFailure).toBeUndefined();
 });
+
+test("a stale retry cannot interrupt the current reconnect request", async () => {
+  const native = account();
+  const server = deferred<{ kind: "applied" }>();
+  native.readChannelWindow.mockResolvedValue(end(root));
+  native.refreshChannelHistory
+    .mockRejectedValueOnce(Error("network"))
+    .mockReturnValueOnce(server.promise);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  const retry = view.result.current.retry;
+  view.rerender({ online: false });
+  view.rerender({ online: true });
+  await waitFor(() =>
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2),
+  );
+  act(() => {
+    void retry();
+  });
+  expect(native.refreshChannelHistory.mock.lastCall?.[1]?.aborted).toBe(false);
+  await act(async () => server.resolve({ kind: "applied" }));
+  expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2);
+  expect(view.result.current.refreshFailure).toBeUndefined();
+});
