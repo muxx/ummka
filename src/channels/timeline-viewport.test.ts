@@ -357,7 +357,7 @@ test.each([1, 1.25])(
       const receipt = captureReceiptPosition(pane, [local], [published]);
       row.dataset.postId = published.id;
       y += 0.5;
-      receipt?.();
+      receipt?.restore();
       expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
       expect(start.style.marginBottom).toBe("-0.5px");
       expect(end.style.marginTop).toBe("0.5px");
@@ -370,7 +370,7 @@ test.each([1, 1.25])(
         [published, second],
       );
       y -= 0.25;
-      later?.();
+      later?.restore();
       expect(row.getBoundingClientRect().top).toBe(255.5 * zoom);
       const growth = captureReceiptPosition(
         pane,
@@ -380,7 +380,7 @@ test.each([1, 1.25])(
       below += 1;
       y -= 1 / zoom;
       expect(growth).toBeDefined();
-      growth?.();
+      growth?.restore();
       expect(start.style.marginBottom).toBe("-0.25px");
       row.dataset.postId = published.id;
       const changed = captureReceiptPosition(
@@ -390,13 +390,13 @@ test.each([1, 1.25])(
       );
       height += 1;
       y -= 1;
-      changed?.();
+      changed?.restore();
       expect(start.style.marginBottom).toBe("-0.25px");
       captureReceiptPosition(
         pane,
         [published],
         [published, { ...local, id: "next" }],
-      )?.();
+      )?.restore();
       expect(start.style.marginBottom).toBe("");
       expect(end.style.marginTop).toBe("");
     } finally {
@@ -424,7 +424,7 @@ test("a delayed receipt corrects the visible neighbor without taking the reader 
   try {
     const restore = captureReceiptPosition(pane, [old, local], [old, sent]);
     y += 0.25;
-    restore?.();
+    restore?.restore();
     expect(pane.scrollTop).toBe(959.5);
     expect(neighbor.getBoundingClientRect().top).toBe(-10);
   } finally {

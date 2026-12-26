@@ -1,5 +1,6 @@
 import {
   captureReceiptPosition,
+  restoreTimelineAnchor,
   setTimelineScrollTop,
 } from "../../src/channels/timeline-viewport.ts";
 
@@ -13,6 +14,8 @@ export function checkReceiptPosition(host: HTMLElement) {
   // The middle row keeps its index, but two receipts cross it.
   checkReceipt(host, [2, 1, 0], [0, 2]);
   checkReceipt(host, [1, 0], [0], true);
+  checkReceipt(host, [0], [0], false, 1);
+  checkReceipt(host, [0], [0], false, 4);
 }
 
 function checkReceipt(
@@ -20,6 +23,7 @@ function checkReceipt(
   order: number[],
   receipts: number[],
   grow = false,
+  away = 0,
 ) {
   const pane = document.createElement("section");
   pane.className = "timeline-scroll thread-feed";
@@ -28,14 +32,14 @@ function checkReceipt(
   function block(height: number, marker = false) {
     const node = document.createElement(marker ? "span" : "article");
     if (marker) node.className = "timeline-range-marker";
-    node.style.height = height + "px";
+    else node.style.height = `${height}px`;
     pane.append(node);
     return node;
   }
   try {
     const start = block(0, true);
-    const first = block(grow ? 204 : 204.5);
-    block(450);
+    const first = block(grow ? 204 : away ? 204.25 : 204.5);
+    block(away ? 450.25 : 450);
     const stable = { id: "neighbor", createAt: 0 };
     const neighbor = block(44);
     neighbor.dataset.postId = stable.id;
@@ -56,10 +60,12 @@ function checkReceipt(
         : pending[i],
     );
     setTimelineScrollTop(pane, pane.scrollHeight);
+    if (away) pane.scrollTop -= away;
+    const top = pane.scrollTop;
     const previous = neighbor.getBoundingClientRect().top;
     const tail = nodes[nodes.length - 1];
     const before = tail.getBoundingClientRect().top;
-    const restore = captureReceiptPosition(
+    const receipt = captureReceiptPosition(
       pane,
       [stable, ...pending],
       [stable, ...next],
@@ -72,18 +78,26 @@ function checkReceipt(
     if (grow) nodes[0].style.height = "58px";
     setTimelineScrollTop(pane, pane.scrollHeight);
     const limit = pane.scrollTop;
-    restore?.();
+    if (away)
+      restoreTimelineAnchor(pane, neighbor, {
+        top,
+        offset:
+          (previous - pane.getBoundingClientRect().top) /
+          (pane.currentCSSZoom ?? 1),
+      });
+    receipt?.restore();
+    const drift = Math.abs(previous - neighbor.getBoundingClientRect().top);
+    const tailDrift = Math.abs(before - tail.getBoundingClientRect().top);
     setTimelineScrollTop(pane, pane.scrollHeight);
     if (grow) {
-      if (!restore || start.style.marginBottom || pane.scrollTop !== limit)
+      if (!receipt || start.style.marginBottom || pane.scrollTop !== limit)
         throw Error("A receipt compensated for content growth");
       return;
     }
     if (
-      !restore ||
-      (order.at(-1) === order.length - 1 &&
-        Math.abs(before - tail.getBoundingClientRect().top) > 0.05) ||
-      Math.abs(previous - neighbor.getBoundingClientRect().top) > 0.05 ||
+      !receipt ||
+      (order.at(-1) === order.length - 1 && tailDrift > 0.05) ||
+      drift > 0.05 ||
       pane.scrollTop !== limit
     )
       throw Error(

@@ -58,7 +58,7 @@ export function trackTimelineReader(pane: HTMLElement) {
 }
 
 function timelineExtent(pane: HTMLElement) {
-  // The zero-height flex items move together on scroll. Their separation
+  // The two range markers move together on scroll. Their separation
   // retains the subpixel range lost when scrollHeight is rounded.
   const first = pane.firstElementChild?.getBoundingClientRect().top ?? 0;
   const last = pane.lastElementChild?.getBoundingClientRect().top ?? 0;
@@ -430,9 +430,12 @@ export function captureReceiptPosition(
       start.style.marginBottom &&
       withinEndDistance(pane, 0)
     )
-      return () => {
-        start.style.marginBottom = "";
-        end.style.marginTop = "";
+      return {
+        atEnd: true,
+        restore: () => {
+          start.style.marginBottom = "";
+          end.style.marginTop = "";
+        },
       };
     return;
   }
@@ -461,7 +464,7 @@ export function captureReceiptPosition(
     ? end.getBoundingClientRect().top - before.top
     : undefined;
   const zoom = pane.currentCSSZoom ?? 1;
-  return () => {
+  const restore = () => {
     if (
       !pane.isConnected ||
       pane.scrollTop <= 0 ||
@@ -491,20 +494,25 @@ export function captureReceiptPosition(
       return;
     const shift = (before.top - viewport.top - (after.top - bounds.top)) / zoom;
     const start = pane.firstElementChild;
+    // At low zoom WebKit can also truncate the manual anchor write.
+    const tolerance = atEnd
+      ? scrollRangeRounding(pane)
+      : rangeProbeTolerance(pane);
     if (
       !shift ||
-      Math.abs(shift) > scrollRangeRounding(pane) ||
+      Math.abs(shift) > tolerance ||
       !(start instanceof HTMLElement)
     )
       return;
     const offset = (parseFloat(start.style.marginBottom) || 0) + shift;
-    if (Math.abs(offset) > scrollRangeRounding(pane)) return;
-    // Transfer only the rounding remainder between the two zero-height
+    if (Math.abs(offset) > tolerance || offset > 2) return;
+    // Transfer only the rounding remainder between the two range
     // markers. Their separation, scroll range and reading order stay intact.
     start.style.marginBottom = `${offset}px`;
     end.style.marginTop = `${-offset}px`;
     return true;
   };
+  return { atEnd, restore };
 }
 
 /** An ordinary layout update keeps its existing anchor. Only an append chooses a new position. */

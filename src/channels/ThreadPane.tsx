@@ -3014,8 +3014,16 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       previous.checkingSavedUnread &&
       (this.placedUnread || this.userNavigated) &&
       (arrival?.source === "reopened" || (!arrival && append === "end"));
+    const receipt = captureReceiptPosition(
+      pane,
+      previous.messages,
+      this.props.messages,
+    );
+    // The eight-pixel read tolerance is not permission to move the reader
+    // when an existing outgoing row is confirmed.
+    const holdReader = receipt && !receipt.atEnd && !append;
     const reading =
-      keepUnread || append
+      keepUnread || append || holdReader
         ? { ...place, atEnd: !keepUnread && append === "end" }
         : place;
     // Losing DOM focus is not a reading decision. A reader composing
@@ -3072,9 +3080,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       }
     }
     return {
-      receipt: !openingAnchor
-        ? captureReceiptPosition(pane, previous.messages, this.props.messages)
-        : undefined,
+      receipt: openingAnchor ? undefined : receipt,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focusOwner &&
@@ -3374,7 +3380,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeOpeningEnd();
     this.placeUnread();
     this.placeAcceptedReply();
-    if (snapshot.receipt?.()) this.lastCorrection = undefined;
+    if (snapshot.receipt?.restore()) this.lastCorrection = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;

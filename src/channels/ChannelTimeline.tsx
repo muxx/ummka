@@ -620,7 +620,7 @@ class TimelineScroller extends Component<ScrollProps> {
     this.hiddenPlace = undefined;
     if (reading) {
       this.restore(pane, reading);
-      if (snapshot !== "hidden" && snapshot.receipt?.())
+      if (snapshot !== "hidden" && snapshot.receipt?.restore())
         this.position.resetCorrection();
       if (this.viewportChanged()) this.position.preserveUntilFit(pane, reading);
     }
