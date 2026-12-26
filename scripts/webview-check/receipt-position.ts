@@ -6,10 +6,14 @@ import {
 // Use the real scroll clamp. The oldest row has a fractional height,
 // while the outgoing article and the preceding reply keep their sizes.
 export function checkReceiptPosition(host: HTMLElement) {
-  for (const secondPending of [false, true]) checkReceipt(host, secondPending);
+  for (const order of ["single", "stable", "earlier", "later"] as const)
+    checkReceipt(host, order);
 }
 
-function checkReceipt(host: HTMLElement, secondPending: boolean) {
+function checkReceipt(
+  host: HTMLElement,
+  order: "single" | "stable" | "earlier" | "later",
+) {
   const pane = document.createElement("section");
   pane.className = "timeline-scroll thread-feed";
   pane.style.cssText = "width:240px;height:180px";
@@ -25,39 +29,57 @@ function checkReceipt(host: HTMLElement, secondPending: boolean) {
     block(0, true);
     const first = block(204.5);
     block(450);
-    const neighbor = block(57);
-    const row = block(57);
+    const neighbor = block(44);
+    const sending = block(57);
+    const other = order !== "single" ? block(49) : undefined;
     block(0, true);
-    const pending = { id: "pending", outgoing: {}, createAt: 1 };
-    const published = { id: "posted", localId: pending.id, createAt: 2 };
-    const tail = secondPending
-      ? [{ id: "second", outgoing: {}, createAt: 3 }]
-      : [];
-    const sending = secondPending ? neighbor : row;
+    const stable = { id: "neighbor", createAt: 0 };
+    const pending = {
+      id: "pending",
+      outgoing: {},
+      createAt: order === "earlier" ? 4 : 1,
+    };
+    const published = {
+      id: "posted",
+      localId: pending.id,
+      createAt: order === "later" ? 5 : 2,
+    };
+    const second = { id: "second", outgoing: {}, createAt: 3 };
     sending.dataset.postId = pending.id;
-    if (secondPending) row.dataset.postId = "second";
+    neighbor.dataset.postId = stable.id;
+    if (other) other.dataset.postId = second.id;
+    if (order === "earlier" && other) sending.before(other);
+    function rows(post: typeof pending | typeof published) {
+      return other
+        ? [stable, ...[post, second].sort((a, b) => a.createAt - b.createAt)]
+        : [stable, post];
+    }
     setTimelineScrollTop(pane, pane.scrollHeight);
-    const before = row.getBoundingClientRect().top;
     const previous = neighbor.getBoundingClientRect().top;
+    const before = (other ?? sending).getBoundingClientRect().top;
     const restore = captureReceiptPosition(
       pane,
-      [pending, ...tail],
-      [published, ...tail],
+      rows(pending),
+      rows(published),
     );
     first.remove();
     sending.dataset.postId = published.id;
+    if (order === "earlier" && other) sending.after(other);
+    if (order === "later" && other) sending.before(other);
     setTimelineScrollTop(pane, pane.scrollHeight);
     const limit = pane.scrollTop;
     restore?.();
     setTimelineScrollTop(pane, pane.scrollHeight);
     if (
       !restore ||
-      Math.abs(before - row.getBoundingClientRect().top) > 0.05 ||
+      ((order === "single" || order === "stable") &&
+        Math.abs(before - (other ?? sending).getBoundingClientRect().top) >
+          0.05) ||
       Math.abs(previous - neighbor.getBoundingClientRect().top) > 0.05 ||
       pane.scrollTop !== limit
     )
       throw Error(
-        "A receipt shifted a visible reply or changed the scroll limit",
+        `Receipt (${order}) shifted a visible reply or changed the scroll limit`,
       );
   } finally {
     pane.remove();

@@ -358,8 +358,7 @@ function hasReceipt(
   previous: readonly RowIdentity[],
   next: readonly RowIdentity[],
 ) {
-  if (previous === next || !next.some((row) => row.localId && !row.outgoing))
-    return false;
+  if (!next.some((row) => row.localId && !row.outgoing)) return false;
   const before = new Map(previous.map((row) => [row.id, row]));
   const changedStart = previous[0]?.id !== next[0]?.id;
   return next.some(
@@ -371,6 +370,23 @@ function hasReceipt(
   );
 }
 
+// The server time can reorder a pair of sends. Measure the nearest
+// surviving row at the same distance (in rows) from the end.
+function receiptEndAnchor(
+  pane: HTMLElement,
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+) {
+  const count = Math.min(previous.length, next.length);
+  for (let offset = 1; offset <= count; offset++) {
+    const row = previous[previous.length - offset];
+    if (!sameRow(row, next[next.length - offset])) continue;
+    return pane.querySelector<HTMLElement>(
+      `[data-post-id="${CSS.escape(row.id)}"]`,
+    );
+  }
+}
+
 // A receipt can evict a fractional-height row from the opposite end
 // of a bounded window. The engine rounds its new scroll limit. Keep the
 // last line at its previous screen coordinate without moving that limit.
@@ -379,11 +395,11 @@ export function captureReceiptPosition(
   previous: readonly RowIdentity[],
   next: readonly RowIdentity[],
 ) {
-  const tail = previous.at(-1);
+  if (previous === next) return;
   const nextTail = next.at(-1);
   // Start each new send at the natural end so successive fractional
   // receipts cannot accumulate a permanent inset.
-  if (nextTail?.outgoing && (!tail || !sameRow(tail, nextTail))) {
+  if (nextTail?.outgoing && !previous.some((row) => sameRow(row, nextTail))) {
     const start = pane.firstElementChild,
       end = pane.lastElementChild;
     if (
@@ -398,18 +414,13 @@ export function captureReceiptPosition(
       };
     return;
   }
-  if (
-    !tail ||
-    !hasReceipt(previous, next) ||
-    !pane.clientHeight ||
-    pane.scrollTop <= 0
-  )
+  if (!hasReceipt(previous, next) || !pane.clientHeight || pane.scrollTop <= 0)
     return;
   const viewport = pane.getBoundingClientRect();
   // After a manual scroll, preserve the reader's visible row. The
   // outgoing article may already be below the viewport.
   const row = withinEndDistance(pane, 0)
-    ? pane.querySelector<HTMLElement>(`[data-post-id="${CSS.escape(tail.id)}"]`)
+    ? receiptEndAnchor(pane, previous, next)
     : firstVisibleTimelineRow(
         pane.querySelectorAll<HTMLElement>("article[data-post-id]"),
         viewport,
