@@ -1979,7 +1979,9 @@ function ThreadContent({
           !inaccessible &&
           !deletedRoot &&
           !localFailure &&
-          (!check || !hasPageRetry(state[check.direction])) &&
+          (!check ||
+            reader.hasLocalEdge(check.direction) ||
+            !hasPageRetry(state[check.direction])) &&
           (showCheck || (refreshed === reader && reader.hasReadPage()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
@@ -2503,7 +2505,7 @@ function ThreadEdge({
           edge.status === "ready")
           ? {
               label: text.more,
-              busy: edge.status === "loading",
+              busy: edge.status === "loading" || !!localFailure?.busy,
               run: () => {
                 if (failed)
                   void reader.retry(direction, local ? capacity : undefined);

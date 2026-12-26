@@ -3396,7 +3396,7 @@ test.each(["after", "during", "after local failure"])(
     const reads = vi
       .fn()
       .mockRejectedValueOnce(Error("network"))
-      .mockResolvedValueOnce(page([last]));
+      .mockResolvedValue(page([last]));
     const localPage = vi.fn().mockResolvedValue({
       kind: "ready",
       root: parent,
@@ -3421,20 +3421,22 @@ test.each(["after", "during", "after local failure"])(
     if (failed) {
       localPage.mockRejectedValueOnce("history_storage_unavailable");
       const failedPage = view.more("down");
+      reads.mockRejectedValueOnce(Error("network"));
       await Promise.all([failedPage, view.retryRefresh()]);
       expect(view.getSnapshot().down.status).toBe("error");
-      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(reads.mock.calls[1][0]).toEqual(reads.mock.calls[0][0]);
     }
     const paging = failed ? view.retry("down") : view.more("down");
     const pending = timing === "during" ? view.retryRefresh() : undefined;
     await paging;
     expect(messages(view)).toEqual(["a", "b"]);
     if (!pending) {
-      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads).toHaveBeenCalledTimes(failed ? 2 : 1);
       expect(view.getSnapshot().refreshFailure).toBeTruthy();
     }
     await (pending ?? view.retryRefresh());
-    expect(reads.mock.calls[1][0]).toMatchObject({
+    expect(reads.mock.calls.at(-1)?.[0]).toMatchObject({
       verifyTail: true,
       cursor: cursor(first),
     });

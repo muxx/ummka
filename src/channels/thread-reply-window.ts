@@ -1252,6 +1252,7 @@ export function openThreadReplyWindow(
         pendingTail: true,
         cursor: verifyLinkedFrom,
       };
+      delete failedReads[direction];
       setLocalEdge(direction, pendingLinkedTail);
       cursors[direction] = verifyLinkedFrom ?? visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
@@ -1345,7 +1346,7 @@ export function openThreadReplyWindow(
       !(kind === "retained" && localEdges[direction]?.local)
         ? failedReads[direction]
         : undefined;
-    delete failedReads[direction];
+    if (failed) delete failedReads[direction];
     const { signal } = pageReads;
     const pending = trackRead(
       Promise.resolve().then(() =>
@@ -1390,8 +1391,9 @@ export function openThreadReplyWindow(
     const failure = state.refreshFailure;
     if (!failure || lifetime.signal.aborted) return Promise.resolve();
     const { direction } = failure;
-    // A queued retry must not consume a page error or its saved request.
-    if (state[direction].status === "error") return Promise.resolve();
+    // Only a remote gap owns both retries. A failed local read is independent.
+    if (state[direction].status === "error" && !localEdges[direction]?.local)
+      return Promise.resolve();
     const pending = requests[direction];
     if (pending) {
       if (failure.busy) return pending;

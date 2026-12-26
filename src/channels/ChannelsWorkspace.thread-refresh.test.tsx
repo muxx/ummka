@@ -295,7 +295,7 @@ test.each([false, true])(
       const retry = await within(feed).findByRole("button", {
         name: /Try again$/,
       });
-      expect(pane.querySelector(".channel-refresh-info")).toBeNull();
+      expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
       fireEvent.click(retry);
     }
     expect(await within(pane).findByText(rows[125].message)).toBeTruthy();
@@ -558,7 +558,7 @@ test.each(["ready", "error", "closed"])(
       messageSource: null,
       message: "Saved reply " + i,
     }));
-    const continuation = deferred<void>();
+    let continuation = deferred<void>();
     account.readThreadWindow.mockImplementation(async ({ position }) => {
       const newer = position.kind === "after";
       if (newer) await continuation.promise;
@@ -618,10 +618,35 @@ test.each(["ready", "error", "closed"])(
     if (outcome === "error") {
       await act(async () => history.reject(TypeError("network")));
       const feed = thread.getByLabelText("Replies");
-      expect(
-        within(feed).getByRole("button", { name: /Try again$/ }),
-      ).toBeTruthy();
+      const local = within(feed).getByRole("button", { name: /Try again$/ });
+      continuation = deferred<void>();
+      const boundary = local.closest("[data-thread-edge]");
+      local.focus();
+      fireEvent.click(local);
+      expect(document.activeElement).toBe(boundary);
+      await act(async () => continuation.reject(Error("storage")));
+      const again = within(feed).getByRole("button", { name: /Try again$/ });
+      expect(document.activeElement).toBe(again);
       expect(thread.queryByText("Messages updated")).toBeNull();
+      expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+      expect(retry.isConnected).toBe(true);
+      const next = deferred<typeof page>();
+      account.readThreadPage.mockReturnValueOnce(next.promise);
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      expect(again.getAttribute("aria-disabled")).toBe("true");
+      await act(async () =>
+        next.resolve({
+          ...page,
+          root: { ...root, rootId: "" },
+          replies: rows.slice(120),
+        }),
+      );
+      await thread.findByText("Messages updated");
+      expect(again.isConnected).toBe(false);
     } else {
       expect(account.readThreadPage.mock.calls[0][0]).toMatchObject({
         direction: "down",
