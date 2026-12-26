@@ -137,9 +137,10 @@ export async function readRevisitedTimeline(
   signal: AbortSignal,
   online: boolean,
   observer: RevisitedWindowObserver,
-  manualRetry = false,
+  retryWindow?: LocalChannelWindow,
 ) {
-  const read = () => readCommittedTimeline(account, scope, position, signal);
+  const read = () =>
+    readCommittedTimeline(account, scope, position, signal, retryWindow);
   const saved = await read();
   const page = saved.page;
   if (!online || position === "latest" || !page) return saved;
@@ -163,7 +164,7 @@ export async function readRevisitedTimeline(
     observer.restrict,
   );
   signal.throwIfAborted();
-  if (manualRetry && recount === null)
+  if (retryWindow && recount === null)
     throw new Error("Event count check failed");
   return read();
 }

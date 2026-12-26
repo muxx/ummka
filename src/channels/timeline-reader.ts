@@ -412,7 +412,7 @@ export function createTimelineReader(
       }
     | undefined;
   let changed = false;
-  let deferredBookmark = false;
+  let deferredBookmark: "current" | "checked" | undefined;
   let historyRevision = 0;
   let retryChange = false;
 
@@ -698,8 +698,8 @@ export function createTimelineReader(
     );
   }
 
-  function deferBookmark() {
-    deferredBookmark = true;
+  function deferBookmark(checked = false) {
+    deferredBookmark = checked ? "checked" : "current";
     changed = true;
   }
 
@@ -846,7 +846,8 @@ export function createTimelineReader(
         changed = true;
         return;
       }
-      deferredBookmark = false;
+      const checked = deferredBookmark === "checked";
+      deferredBookmark = undefined;
       removedWhileHidden.clear();
       if (result.positionLost) {
         clearPage("positionLost");
@@ -860,6 +861,7 @@ export function createTimelineReader(
             page,
             status: online ? "ready" : "offline",
             notice: null,
+            refreshFailure: checked ? undefined : state.refreshFailure,
             focus: page?.posts.some((post) => post.id === state.focus?.anchorId)
               ? state.focus
               : null,
@@ -875,7 +877,13 @@ export function createTimelineReader(
         const failure = workspaceFailure(error, "storage");
         if (failure === "storage") {
           retryChange = true;
-          publish({ ...state, notice: failure });
+          const checked = deferredBookmark === "checked";
+          if (checked) deferredBookmark = "current";
+          publish({
+            ...state,
+            notice: failure,
+            refreshFailure: checked ? failure : state.refreshFailure,
+          });
         } else clearPage(failure);
       }
     } finally {
@@ -1128,6 +1136,7 @@ export function createTimelineReader(
       observations,
     };
     const { signal } = operation;
+    if (!edge && deferredBookmark === "checked") deferredBookmark = "current";
     if (retry) manualRetry = signal;
     const scope = { channelId, collapsedThreads };
     if (preparedEdge)
@@ -1463,7 +1472,8 @@ export function createTimelineReader(
         // parked end. Reproject at the real anchors once it is measurable.
         const covered = () =>
           (retry || place?.atBottom) && pane && !pane.clientHeight;
-        if (covered()) return deferBookmark();
+        if (covered())
+          return deferBookmark(retry && refresh?.kind === "applied");
         const saved: ReadingPosition =
           !place || (place.atBottom && state.latest)
             ? "latest"
@@ -1489,16 +1499,16 @@ export function createTimelineReader(
             restrict: revisit.restrict,
             showSaved: (page) => revisit.showSaved(page, moved),
           },
-          retry,
+          retry ? (state.page ?? undefined) : undefined,
         );
         checkedWindow = true;
         if (signal.aborted || reprojectVisiblePage()) return;
-        if (moved()) return deferBookmark();
+        if (moved()) return deferBookmark(retry && !!covered());
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
           const page = await preparePage(result.page, signal);
           if (signal.aborted || reprojectVisiblePage()) return;
-          if (moved()) return deferBookmark();
+          if (moved()) return deferBookmark(retry && !!covered());
           confirmedCutoff = Math.max(
             confirmedCutoff,
             page.firstInaccessiblePostTime,
@@ -1522,7 +1532,7 @@ export function createTimelineReader(
           signal,
           online,
           revisit,
-          retry,
+          retry ? (state.page ?? undefined) : undefined,
         );
         checkedWindow = true;
         if (signal.aborted || reprojectVisiblePage()) return;
@@ -1654,7 +1664,7 @@ export function createTimelineReader(
           !signal.aborted &&
           (changed || projection || retryChange)
         )
-          deferredBookmark = true;
+          deferredBookmark ??= "current";
         checkingSavedCounts = undefined;
       }
       signal.removeEventListener("abort", notify);

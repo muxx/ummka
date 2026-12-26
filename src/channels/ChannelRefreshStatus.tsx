@@ -175,6 +175,7 @@ export function useChannelRefreshStatus(
             onFocus={remember}
             onBlur={forget}
             aria-disabled={busy || undefined}
+            onKeyDown={(e) => guardButtonActivation(e, busy)}
             onClick={
               busy ? undefined : (event) => setDetails(event.currentTarget)
             }

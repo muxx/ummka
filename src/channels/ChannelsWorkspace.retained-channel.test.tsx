@@ -690,6 +690,7 @@ test("a compact status explains saved history and keeps Retry focused after anot
   expect(screen.getByText(root.message)).toBe(row);
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(document.activeElement).toBe(info);
+  expect(fireEvent.keyDown(info, { key: "Enter", repeat: true })).toBe(false);
 });
 
 test("a successful retry leaves the composer and its draft alone", async () => {

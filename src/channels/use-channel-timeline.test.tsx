@@ -4559,3 +4559,61 @@ test("a successful retry follows a moved reading anchor and clears the previous 
   expect(view.result.current.retryingRefresh).toBe(false);
   expect(view.result.current.refreshFailure).toBeUndefined();
 });
+
+test("retry preserves the previously loaded span on both sides of the anchor", async () => {
+  const native = account();
+  const posts = Array.from({ length: 120 }, (_, i) => ({
+    ...root,
+    id: String(i).padStart(26, "0"),
+    createAt: 200 - i,
+  }));
+  const saved = end(...posts);
+  native.readChannelWindow.mockResolvedValue(saved);
+  native.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  view.result.current.viewport.current = viewport([posts[65].id]);
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind !== "around") return saved;
+    const start = Math.max(0, 65 - q.newer);
+    return {
+      ...saved,
+      posts: posts.slice(start, 66 + q.older),
+      newer: start
+        ? { kind: "more", postId: posts[start - 1].id }
+        : saved.newer,
+    };
+  });
+  await act(async () => view.result.current.retry());
+  expect(view.result.current.page?.posts).toHaveLength(120);
+  expect(view.result.current.page?.newer).toEqual(saved.newer);
+  expect(view.result.current.page?.older).toEqual(saved.older);
+});
+
+test("a server retry completed under a thread settles on uncover", async () => {
+  const native = account();
+  const server = deferred<{ kind: "applied" }>();
+  native.readChannelWindow.mockResolvedValue(end(root));
+  native.refreshChannelHistory
+    .mockRejectedValueOnce(Error("network"))
+    .mockReturnValueOnce(server.promise);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("network"));
+  const pane = viewport([root.id]);
+  view.result.current.viewport.current = pane;
+  const resized = trackResize();
+  try {
+    act(() => {
+      void view.result.current.retry();
+    });
+    let height = 0;
+    Object.defineProperty(pane, "clientHeight", { get: () => height });
+    await act(async () => server.resolve({ kind: "applied" }));
+    height = 100;
+    await act(async () => resized());
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.refreshFailure).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
