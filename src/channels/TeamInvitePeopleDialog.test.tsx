@@ -88,7 +88,7 @@ function show() {
       );
       const picker = () => (
         <TeamInvitePeopleDialog
-          serverUrl="https://chat.example.test/team/chat"
+          serverUrl="https://chat-12.example.test/123456-7890"
           account={account}
           teamId={team}
           name="Winter"
@@ -1944,9 +1944,7 @@ test.each([999, 1000])(
   "the invitation reserves space without offering a link after %i ms",
   async (ms) => {
     const { account, open } = show();
-    const url =
-      "https://chat.example.test/team/chat/signup_user_complete/?id=" +
-      "a".repeat(26);
+    const url = `https://chat-12.example.test/123456-7890/signup_user_complete/?id=${"a".repeat(26)}`;
     let resolve!: (url: string) => void;
     account.readTeamInviteLink.mockImplementation(
       () =>
@@ -1969,7 +1967,7 @@ test.each([999, 1000])(
         ".invite-people-dialog__link [aria-hidden=true] code",
       );
       expect(meter?.getAttribute("data-measure")).toBe(
-        url.replace(/[a-z0-9]/gi, "x"),
+        url.replace(/[a-z]/gi, "x").replace(/[0-9]/g, "0"),
       );
       expect(meter?.textContent).toBe("");
       await act(async () => resolve(url));

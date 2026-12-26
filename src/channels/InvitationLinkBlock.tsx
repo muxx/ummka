@@ -59,10 +59,9 @@ export function InvitationLinkLoading({
   serverUrl: string;
   message: string;
 }) {
-  const shape = teamInviteUrl(serverUrl, "x".repeat(26)).replace(
-    /[a-z0-9]/gi,
-    "x",
-  );
+  const shape = teamInviteUrl(serverUrl, "x".repeat(26))
+    .replace(/[a-z]/gi, "x")
+    .replace(/[0-9]/g, "0");
   return (
     <div className="invitation-link-loading">
       <div

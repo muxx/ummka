@@ -3,6 +3,11 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isAndroid, isMobile } from "../../src/build-platform.ts";
 import {
+  InvitationLinkBlock,
+  InvitationLinkLoading,
+} from "../../src/channels/InvitationLinkBlock.tsx";
+import "../../src/channels/team-invite-people-dialog.css";
+import {
   TeamInviteLinkDialog,
   teamInviteCopy,
 } from "../../src/channels/TeamInviteLinkDialog.tsx";
@@ -14,6 +19,7 @@ export async function checkTeamInviteLinkLayouts() {
     throw Error(
       "The invite clipboard fixture needs permission to attempt a write",
     );
+  checkInviteFieldPosition();
   await checkTeamInviteLinkLayout();
   if (!isMobile) return;
   const html = document.documentElement;
@@ -185,6 +191,53 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
   } finally {
     root.unmount();
     opener.remove();
+    host.remove();
+  }
+}
+
+// Numbers beside hyphens can wrap differently from letters in Chromium.
+function checkInviteFieldPosition() {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;top:0;left:0;visibility:hidden";
+  if (isAndroid) host.dataset.platform = "android";
+  document.body.append(host);
+  const root = createRoot(host);
+  const serverUrl = "https://chat-12.example.test/123456-7890";
+  const url = `${serverUrl}/signup_user_complete/?id=${"a".repeat(26)}`;
+  function positions(ready: boolean) {
+    flushSync(() =>
+      root.render(
+        <>
+          <div className="invite-people-dialog__link">
+            <strong>Invite link</strong>
+            {ready ? (
+              <InvitationLinkBlock
+                url={url}
+                language="en"
+                focusOnRemoval={{ current: null }}
+              />
+            ) : (
+              <InvitationLinkLoading serverUrl={serverUrl} message="Reading" />
+            )}
+          </div>
+          <input type="search" />
+        </>,
+      ),
+    );
+    const field = host.querySelector("input");
+    if (!field) throw Error("Missing invite search field");
+    return [370, 376, 378, 380, 420].map((width) => {
+      host.style.width = `${width}px`;
+      return field.getBoundingClientRect().top;
+    });
+  }
+  try {
+    const pending = positions(false);
+    const ready = positions(true);
+    if (ready.some((top, index) => Math.abs(top - pending[index]) > 1))
+      throw Error(`The invite link moved search: ${pending} to ${ready}`);
+  } finally {
+    root.unmount();
     host.remove();
   }
 }
