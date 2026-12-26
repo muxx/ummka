@@ -2653,7 +2653,7 @@ export function ChannelsWorkspace({
     void timeline.retry();
     retryEvents?.();
   }
-  const refreshFailure =
+  const headerOwnsHistoryIssue =
     onChannelPage &&
     channel &&
     !pendingReply &&
@@ -2661,8 +2661,10 @@ export function ChannelsWorkspace({
     online &&
     timeline.canRetry &&
     timeline.page?.posts.length &&
-    (timeline.retryingRefresh ||
-      (!timeline.historyCheck && timeline.refreshFailure))
+    (timeline.retryingRefresh || timeline.refreshFailure);
+  const refreshFailure =
+    headerOwnsHistoryIssue &&
+    (timeline.retryingRefresh || !timeline.historyCheck)
       ? {
           viewport: timeline.viewport,
           busy:
@@ -5893,7 +5895,7 @@ export function ChannelsWorkspace({
             </p>
           )}
           {historyIssue &&
-            !refreshFailure &&
+            !headerOwnsHistoryIssue &&
             notice(
               historyIssue,
               timeline.canRetry ? retryHistory : undefined,

@@ -1132,7 +1132,10 @@ export function createTimelineReader(
     pending?.controller.abort();
     // Paging can interrupt the SQLite projection of an unrelated live commit.
     // Reconcile it at the current anchors when the edge read settles.
-    if (edge && projection) changed = true;
+    if (edge && projection) {
+      changed = true;
+      if (manualRetry && !manualRetry.aborted) deferredBookmark = manualRetry;
+    }
     retryChange = false;
     projection?.controller.abort();
     const operation = new AbortController();

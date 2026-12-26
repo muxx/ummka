@@ -852,9 +852,17 @@ test("reconnect takes precedence over an earlier failure and waits five seconds"
   onTestFinished,
 }) => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
   const account = mount(true);
   account.refreshChannelHistory.mockRejectedValueOnce(Error("network"));
   await screen.findByText("Not updated");
+  account.readChannelWindow.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  const local =
+    deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
+  account.readChannelWindow.mockReturnValueOnce(local.promise);
   await act(async () => account.setOnline(false));
   const server = deferred<{ kind: "applied" }>();
   account.refreshChannelHistory.mockReturnValueOnce(server.promise);
@@ -869,6 +877,14 @@ test("reconnect takes precedence over an earlier failure and waits five seconds"
   expect(screen.queryByText("Updating messages…")).toBeNull();
   act(() => vi.advanceTimersByTime(1));
   expect(screen.getByText("Updating messages…")).toBeTruthy();
+  await act(async () =>
+    local.resolve({
+      posts: [localRoot()],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }),
+  );
   await act(async () => server.resolve({ kind: "applied" }));
   expect(screen.queryByText("Not updated")).toBeNull();
 });
