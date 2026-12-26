@@ -1150,6 +1150,7 @@ test.each(["confirmed", "denied"] as const)(
     expect(menu.queryByRole("button", { name: "Delete" })).toBeNull();
     fireEvent.click(menu.getByRole("button", { name: "Close" }));
     fireEvent.click(button("Try again"));
+    expect(screen.getByText("Update failed: no response")).toBeTruthy();
     expect(document.activeElement).toBe(button("Trying again…"));
     expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(3);
     expect(ctx.account.updateChannelBookmark).toHaveBeenCalledTimes(1);

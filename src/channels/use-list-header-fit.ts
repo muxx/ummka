@@ -12,12 +12,14 @@ export function useListHeaderFit<T extends HTMLElement>(
     const row = node?.parentElement;
     const header = row?.closest("header") ?? row;
     if (!node || !row || !header || !displayed) return;
-    // The header's existing container queries describe the entire workspace.
+    const labels = row.querySelector(
+      ".context-panel-header__labels, .collection-heading, .panel-heading, .search-drawer-heading",
+    );
     const measure = () => {
       node.removeAttribute("data-narrow");
       const title =
         row.querySelector("h2 > span") ?? row.querySelector("h1, h2");
-      const subtitle = row.querySelector(".context-panel-header__subtitle");
+      const subtitle = labels?.querySelector("p, .panel-heading__detail");
       if (
         header.offsetWidth <= 400 ||
         node.scrollWidth > node.clientWidth ||
@@ -42,7 +44,6 @@ export function useListHeaderFit<T extends HTMLElement>(
       if (actions) observer.observe(actions);
     } else node.setAttribute("data-narrow", "");
     // A rename can change text overflow without resizing either box.
-    const labels = row.querySelector(".context-panel-header__labels");
     const names = labels && observer ? new MutationObserver(measure) : null;
     if (labels)
       names?.observe(labels, {

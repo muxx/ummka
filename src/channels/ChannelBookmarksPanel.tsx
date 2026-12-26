@@ -642,7 +642,15 @@ export function ChannelBookmarksPanel(props: Props) {
   const refreshing = Boolean(visible) && loading && !waitForWrite;
   const refreshFailed = Boolean(visible) && failed;
   const showWriteCheck = useDelayedVisibility(refreshing && !revisiting);
-  const updateRetry = refreshFailed || (refreshing && retrying);
+  const updateRetry = (refreshFailed || (refreshing && retrying)) && (
+    <ChannelListRetry
+      language={language}
+      button={refreshButton}
+      running={retrying}
+      read={() => repeat(refreshButton.current)}
+      inline={!revisiting}
+    />
+  );
   const focusHeading = () => heading.current?.focus({ preventScroll: true });
   function reload(focus?: BookmarkFocus) {
     refreshFocus.current = focus;
@@ -766,27 +774,17 @@ export function ChannelBookmarksPanel(props: Props) {
         title={t.title}
         subtitle={props.name}
         progress={
-          updateRetry ? (
-            <ChannelListRetry
-              language={language}
-              button={refreshButton}
-              running={retrying}
-              read={() => repeat(refreshButton.current)}
-            />
-          ) : (
-            !showWriteCheck && (
-              <ChannelListRefresh
-                active={refreshing && revisiting}
-                language={language}
-              />
-            )
-          )
+          revisiting &&
+          (updateRetry || (
+            <ChannelListRefresh active={refreshing} language={language} />
+          ))
         }
         status={
-          !updateRetry &&
-          showWriteCheck && (
-            <span className="panel-text--secondary">{t.updating}</span>
-          )
+          !revisiting &&
+          (updateRetry ||
+            (showWriteCheck && (
+              <span className="panel-text--secondary">{t.updating}</span>
+            )))
         }
         back={{
           label:
