@@ -1338,7 +1338,13 @@ export function openThreadReplyWindow(
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const failed = status === "error" ? failedReads[direction] : undefined;
+    // A signed check never retries a failed SQLite continuation. Keep that
+    // action at its edge until the check supplies a replacement cursor.
+    const failed =
+      status === "error" &&
+      !(kind === "retained" && localEdges[direction]?.local)
+        ? failedReads[direction]
+        : undefined;
     delete failedReads[direction];
     const { signal } = pageReads;
     const pending = trackRead(
@@ -1369,6 +1375,16 @@ export function openThreadReplyWindow(
         },
       });
     return pending;
+  }
+  async function checkRetained(direction: Direction) {
+    // The mark or destination may arrive while the user is paging through
+    // stored replies. Recompute the signed query from the resulting cursor.
+    const { signal } = pageReads;
+    while (localEdges[direction]?.local && requests[direction]) {
+      await requests[direction];
+      if (signal.aborted || lifetime.signal.aborted) return;
+    }
+    return load(direction, state[direction].status, "retained");
   }
   function retryRefresh(): Promise<void> {
     const failure = state.refreshFailure;
@@ -2320,7 +2336,7 @@ export function openThreadReplyWindow(
           : "down";
       opened ??=
         retained && (localEdges.up || localEdges.down)
-          ? load(refreshSide, state[refreshSide].status, "retained")
+          ? checkRetained(refreshSide)
           : opensAtEnd
             ? load("up", "ready", "initial")
             : Promise.all([
