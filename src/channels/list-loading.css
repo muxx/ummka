@@ -48,6 +48,8 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .panel-state.list-loading:not([data-quiet])::before,
+  .channel-refresh-info::before,
+  .channel-refresh-retry::before,
   .list-refresh::before {
     animation: list-pulse 2.4s ease-in-out infinite;
   }

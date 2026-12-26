@@ -21,6 +21,7 @@ import { isAndroid } from "../build-platform.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
+import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
 import {
   design,
   foreign,
@@ -545,6 +546,10 @@ test.for(["online", "reconnect", "retry", "paging"])(
   async (mode, { onTestFinished }) => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
     const account = mount(true);
+    if (mode === "retry")
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        980,
+      );
     if (mode === "paging")
       account.readChannelWindow.mockResolvedValue({
         posts: [localRoot()],
@@ -599,14 +604,18 @@ test.for(["online", "reconnect", "retry", "paging"])(
     expect(screen.queryByText("Updating messages…")).toBeNull();
     if (mode === "retry") {
       const previous = account.refreshChannelHistory.mock.lastCall?.[1];
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-      });
-      expect(previous?.aborted).toBe(true);
-      expect(account.refreshChannelHistory).toHaveBeenCalledTimes(3);
-      act(() => vi.advanceTimersByTime(4999));
+      const checking = screen.getByRole("button", { name: "Checking…" });
+      expect(checking.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(checking);
+      expect(previous?.aborted).toBe(false);
+      expect(account.refreshChannelHistory).toHaveBeenCalledTimes(2);
+      act(() => vi.advanceTimersByTime(5500));
       expect(screen.queryByText("Updating messages…")).toBeNull();
       expect(screen.getByText(root.message)).toBe(row);
+      await act(async () => signed.resolve({ kind: "applied" }));
+      expect(document.activeElement).toBe(row.closest(".timeline-scroll"));
+      expect(screen.queryByRole("button", { name: "Checking…" })).toBeNull();
+      return;
     }
     if (mode === "paging") {
       const signal = account.refreshChannelHistory.mock.lastCall?.[1];
@@ -634,3 +643,147 @@ test.for(["online", "reconnect", "retry", "paging"])(
     expect(screen.queryByText("Updating messages…")).toBeNull();
   },
 );
+
+async function failedChannel(width: number) {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
+  const account = mount(true);
+  await screen.findByText(root.message);
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { name: "Design" });
+  account.refreshChannelHistory
+    .mockClear()
+    .mockRejectedValueOnce(Error("network"));
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  const info = await waitFor(() => {
+    const el = document.querySelector<HTMLButtonElement>(
+      ".channel-refresh-info",
+    );
+    if (!el) throw Error("Missing channel status");
+    return el;
+  });
+  expect(info.closest("header")).toBeTruthy();
+  expect(screen.queryByText("Couldn’t update from Mattermost.")).toBeNull();
+  return { account, info };
+}
+
+test("a compact status explains saved history and keeps Retry focused after another failure", async () => {
+  const { account, info } = await failedChannel(390);
+  expect(info.parentElement?.dataset.fit).toBe("compact");
+  const row = screen.getByText(root.message);
+  fireEvent.click(info);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Couldn’t check for new messages",
+  });
+  expect(within(dialog).getByText(/Showing messages saved/)).toBeTruthy();
+  const retry = within(dialog).getByRole("button", { name: "Try again" });
+  const request = deferred<{ kind: "applied" }>();
+  account.refreshChannelHistory.mockReturnValueOnce(request.promise);
+  fireEvent.click(retry);
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(account.refreshChannelHistory).toHaveBeenCalledTimes(2),
+  );
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => request.reject(Error("network")));
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBeNull();
+  expect(screen.getByText(root.message)).toBe(row);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(info);
+});
+
+test("a successful retry leaves the composer and its draft alone", async () => {
+  const { account } = await failedChannel(900);
+  const request = deferred<{ kind: "applied" }>();
+  account.refreshChannelHistory.mockReturnValueOnce(request.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  const field = screen.getByRole("textbox", { name: /General/ });
+  field.focus();
+  fireEvent.change(field, { target: { value: "still drafting" } });
+  await act(async () => request.resolve({ kind: "applied" }));
+  expect(screen.queryByText("Not updated")).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(field).toHaveProperty("value", "still drafting");
+});
+
+test("a late retry cannot restore the old channel status after navigation", async () => {
+  const { account } = await failedChannel(900);
+  const request = deferred<{ kind: "applied" }>();
+  account.refreshChannelHistory.mockReturnValueOnce(request.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(account.refreshChannelHistory).toHaveBeenCalledTimes(2),
+  );
+  const signal = account.refreshChannelHistory.mock.lastCall?.[1];
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { name: "Design" });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => request.reject(Error("network")));
+  expect(screen.queryByText("Not updated")).toBeNull();
+  expect(screen.queryByText("Checking…")).toBeNull();
+});
+
+test("the compact error moves below the title only if the action would truncate it", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      if (!this.matches(".conversation-heading-title bdi")) return 320;
+      return this.closest("header")?.querySelector('[data-measure="compact"]')
+        ? 45
+        : 81;
+    },
+  );
+  const { account, info } = await failedChannel(320);
+  expect(info.parentElement?.dataset.fit).toBe("below");
+  const action = screen.getByRole("button", { name: "Try again" });
+  const bar = action.closest("[data-reading-inset]");
+  expect(
+    bar?.nextElementSibling?.classList.contains("channels-conversation-body"),
+  ).toBe(true);
+  const request = deferred<{ kind: "applied" }>();
+  account.refreshChannelHistory.mockReturnValueOnce(request.promise);
+  fireEvent.click(action);
+  expect(action.getAttribute("aria-disabled")).toBe("true");
+  expect(action.closest("[data-reading-inset]")).toBe(bar);
+  await act(async () => request.resolve({ kind: "applied" }));
+  expect(bar?.isConnected).toBe(false);
+});
+
+test("widening the channel measures the whole retry action before moving it back", async () => {
+  const resize = resizeWorkspace(320, "header");
+  let width = 320;
+  vi.spyOn(Element.prototype, "scrollWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.matches(".conversation-heading-title bdi") ? 200 : 0;
+    },
+  );
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      if (!this.matches(".conversation-heading-title bdi")) return 320;
+      const probe = this.closest("header")?.querySelector("[data-measure]");
+      if (probe?.matches('[data-measure="compact"]')) return 180;
+      if (
+        probe?.querySelector(".channel-refresh-retry") &&
+        probe.matches('[data-measure="full"]') &&
+        width < 600
+      )
+        return 80;
+      return 200;
+    },
+  );
+  const { info } = await failedChannel(320);
+  const header = info.closest("header");
+  if (!header) throw Error("Missing channel header");
+  Object.defineProperty(header, "offsetWidth", { get: () => width });
+  for (const [px, fit] of [
+    [510, "below"],
+    [650, "full"],
+    [510, "below"],
+  ] as const) {
+    width = px;
+    resize(px);
+    expect(info.parentElement?.dataset.fit).toBe(fit);
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(
+      1,
+    );
+  }
+});

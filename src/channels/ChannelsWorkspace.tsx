@@ -2649,6 +2649,32 @@ export function ChannelsWorkspace({
     historyPending
       ? focusRequest.post
       : undefined;
+  function retryHistory() {
+    void timeline.retry();
+    retryEvents?.();
+  }
+  const refreshReason =
+    timeline.refreshNotice && timeline.notice
+      ? timeline.notice
+      : timeline.status;
+  const refreshFailure =
+    onChannelPage &&
+    channel &&
+    !pendingReply &&
+    showTimeline &&
+    online &&
+    timeline.canRetry &&
+    timeline.page?.posts.length &&
+    (timeline.retryingRefresh ||
+      refreshReason === "network" ||
+      refreshReason === "storage")
+      ? {
+          viewport: timeline.viewport,
+          busy: timeline.retryingRefresh,
+          storage: refreshReason === "storage",
+          retry: retryHistory,
+        }
+      : undefined;
   const paneId = selection?.id ?? activeThread?.id ?? pendingReply?.id;
   function showInbox() {
     if (inbox.visible) {
@@ -4725,6 +4751,7 @@ export function ChannelsWorkspace({
             </>
           ))
         }
+        refreshFailure={refreshFailure}
         refreshingChannel={
           onChannelPage &&
           !pendingReply &&
@@ -5860,14 +5887,10 @@ export function ChannelsWorkspace({
             </p>
           )}
           {historyIssue &&
+            !refreshFailure &&
             notice(
               historyIssue,
-              timeline.canRetry
-                ? () => {
-                    timeline.retry();
-                    retryEvents?.();
-                  }
-                : undefined,
+              timeline.canRetry ? retryHistory : undefined,
               true,
             )}
           {chosen && settings && showTimeline && (

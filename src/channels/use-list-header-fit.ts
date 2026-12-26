@@ -4,6 +4,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 export function useListHeaderFit<T extends HTMLElement>(
   displayed: boolean,
   language: EntryLanguage,
+  onFit?: (fit: "full" | "compact" | "below") => void,
 ) {
   const indicator = useRef<T>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Translation can change both strings at fixed header and action widths.
@@ -16,7 +17,8 @@ export function useListHeaderFit<T extends HTMLElement>(
       ".context-panel-header__labels, .collection-heading, .panel-heading, .search-drawer-heading, .thread-heading, .collection-channel-menu",
     );
     const measure = () => {
-      node.removeAttribute("data-narrow");
+      if (onFit) node.dataset.measure = "full";
+      else node.removeAttribute("data-narrow");
       const title =
         labels?.querySelector(".conversation-heading-title > bdi") ??
         row.querySelector("h2 > span") ??
@@ -28,16 +30,29 @@ export function useListHeaderFit<T extends HTMLElement>(
         labels?.querySelector(
           "p, .panel-heading__detail, .conversation-heading-description",
         );
-      if (
+      const narrow =
         header.offsetWidth <= 400 ||
         node.scrollWidth > node.clientWidth ||
         (subtitle && subtitle.scrollWidth > subtitle.clientWidth) ||
         (title &&
           (title.scrollWidth > title.clientWidth ||
             title.clientHeight >
-              Math.ceil(Number.parseFloat(getComputedStyle(title).lineHeight))))
-      )
-        node.setAttribute("data-narrow", "");
+              Math.ceil(
+                Number.parseFloat(getComputedStyle(title).lineHeight),
+              )));
+      if (!onFit) {
+        if (narrow) node.setAttribute("data-narrow", "");
+        return;
+      }
+      let below = false;
+      if (narrow && title) {
+        node.dataset.measure = "compact";
+        const width = title.clientWidth;
+        node.dataset.measure = "empty";
+        below = title.clientWidth > width;
+      }
+      delete node.dataset.measure;
+      onFit(below ? "below" : narrow ? "compact" : "full");
     };
     const observer =
       typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
@@ -51,7 +66,8 @@ export function useListHeaderFit<T extends HTMLElement>(
         ".pane-header-actions, .collection-header__back",
       );
       if (actions) observer.observe(actions);
-    } else node.setAttribute("data-narrow", "");
+    } else if (onFit) measure();
+    else node.setAttribute("data-narrow", "");
     // A rename can change text overflow without resizing either box.
     const names = labels && observer ? new MutationObserver(measure) : null;
     if (labels)
@@ -64,6 +80,6 @@ export function useListHeaderFit<T extends HTMLElement>(
       observer?.disconnect();
       names?.disconnect();
     };
-  }, [displayed, language]);
+  }, [displayed, language, onFit]);
   return indicator;
 }

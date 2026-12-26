@@ -167,6 +167,8 @@
 }
 .panel-state--pending::before,
 .panel-state--refresh::before,
+.channel-refresh[data-busy][data-fit="compact"] .channel-refresh-info::before,
+.channel-refresh-retry[aria-disabled]::before,
 .list-refresh::before {
   flex: none;
   content: "";

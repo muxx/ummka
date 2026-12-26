@@ -225,6 +225,7 @@ type Status =
 type Snapshot = {
   status: Status;
   notice: Status | null;
+  refreshNotice?: boolean;
   page: LocalChannelWindow | null;
   edges: TimelineEdgeReads;
   focus: {
@@ -382,6 +383,7 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
+        retry?: boolean;
         observations: PageObservations;
       }
     | undefined;
@@ -391,6 +393,7 @@ export function createTimelineReader(
   let pane: HTMLElement | null = null;
   let resize: ResizeObserver | undefined;
   const viewport: TimelineViewport = {
+    fitBeforePaint: undefined,
     get current() {
       return pane;
     },
@@ -864,7 +867,7 @@ export function createTimelineReader(
         const failure = workspaceFailure(error, "storage");
         if (failure === "storage") {
           retryChange = true;
-          publish({ ...state, notice: failure });
+          publish({ ...state, notice: failure, refreshNotice: false });
         } else clearPage(failure);
       }
     } finally {
@@ -1081,7 +1084,7 @@ export function createTimelineReader(
     });
   }
 
-  async function read(edge?: Edge) {
+  async function read(edge?: Edge, retry = false) {
     if (
       !state.canRetry ||
       !channelId ||
@@ -1108,6 +1111,7 @@ export function createTimelineReader(
     pending = {
       controller: operation,
       request: edge ?? "channel",
+      retry,
       observations,
     };
     const { signal } = operation;
@@ -1582,7 +1586,7 @@ export function createTimelineReader(
         if (state.status === "inaccessible") return;
         if (edge) failEdge(edge, historyPageFailure(error, online));
         else if (returnPlace || savedWasShown)
-          publish({ ...state, notice: failure });
+          publish({ ...state, notice: failure, refreshNotice: true });
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
@@ -1701,6 +1705,9 @@ export function createTimelineReader(
       return firstChannelUnread(state.page, boundary);
     },
     getSnapshot: () => state,
+    get retryingRefresh() {
+      return !!pending?.retry;
+    },
     historyCheck: () =>
       online &&
       state.page &&
@@ -1802,8 +1809,8 @@ export function createTimelineReader(
     },
     restrictHistory,
     retry() {
-      if (typeof pending?.request === "object") return;
-      if (!retryChange) return read();
+      if (typeof pending?.request === "object" || pending?.retry) return;
+      if (!retryChange) return read(undefined, !!state.page?.posts.length);
       changed = true;
       return readChanges();
     },
@@ -1992,7 +1999,8 @@ export function createTimelineReader(
       } catch (error) {
         if (!operation.signal.aborted) {
           const failure = workspaceFailure(error, "storage");
-          if (failure === "storage") publish({ ...state, notice: failure });
+          if (failure === "storage")
+            publish({ ...state, notice: failure, refreshNotice: false });
           else clearPage(failure);
         }
         return false;

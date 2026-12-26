@@ -75,6 +75,7 @@ export function useChannelTimeline(
   return {
     ...state,
     historyCheck,
+    retryingRefresh: !!historyCheck && reader.retryingRefresh,
     initialUnreadId: reader.initialUnreadId,
     viewport: reader.viewport,
     getSnapshot: reader.getSnapshot,
