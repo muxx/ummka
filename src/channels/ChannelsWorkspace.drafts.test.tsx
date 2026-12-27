@@ -1467,12 +1467,12 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
       expect(within(dialog).getByRole("status").textContent).toBe(
         "Offline. Showing the last saved drafts.",
       );
-    } else
-      expect(
-        within(dialog)
-          .getByText("Draft sync check completed")
-          .getAttribute("aria-live"),
-      ).toBe("polite");
+    }
+    expect(
+      within(dialog)
+        .getByText("Draft sync check completed")
+        .getAttribute("aria-live"),
+    ).toBe("polite");
     expect(document.activeElement).toBe(retry);
     expect(retry.hasAttribute("aria-disabled")).toBe(false);
     await act(async () => {
@@ -1586,10 +1586,41 @@ test.skipIf(!buildPlatform.targetPlatform)(
     const offline = "Offline. Showing the last saved drafts.";
     expect(within(details).getByRole("status").textContent).toBe(offline);
     expect(screen.getAllByText(offline)).toHaveLength(1);
+    await act(async () => account.setOnline(true));
+    expect(within(details).getByRole("status").textContent).toBe("");
+    expect(
+      within(details).getByText("Back online.").getAttribute("aria-live"),
+    ).toBe("polite");
+    expect(screen.getAllByText("Back online.")).toHaveLength(1);
     expect(
       within(details)
         .getByRole("button", { name: "Try again" })
         .hasAttribute("aria-disabled"),
     ).toBe(false);
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "losing the connection hides a failed draft sync without announcing a successful check",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    account.refreshStoredSyncedDrafts.mockRejectedValue(Error("offline"));
+    readWorkingDrafts.mockRejectedValue(Error("busy"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Couldn’t read or sync drafts",
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await act(async () => account.setOnline(false));
+    expect(within(dialog).getByRole("heading").textContent).toBe(
+      "Couldn’t read drafts on this device",
+    );
+    expect(screen.queryByText("Draft sync check completed")).toBeNull();
+    await act(async () => account.setOnline(true));
+    expect(within(dialog).getByText("Back online.")).toBeTruthy();
+    expect(screen.queryByText("Draft sync check completed")).toBeNull();
   },
 );

@@ -46,6 +46,7 @@ const copy = {
     loading: "Loading drafts…",
     empty: "No drafts",
     offline: "Offline. Showing the last saved drafts.",
+    reconnected: "Back online.",
     disabled: "Draft syncing is off. Drafts stay on this device.",
     denied: "You no longer have access to this team’s drafts.",
     offlineCaption: "Offline",
@@ -95,6 +96,7 @@ const copy = {
     loading: "Загружаем черновики…",
     empty: "Черновиков пока нет",
     offline: "Нет связи. Показано последнее загруженное",
+    reconnected: "Связь восстановлена",
     disabled: "Синхронизация выключена. Черновики хранятся на этом устройстве",
     denied: "У вас больше нет доступа к черновикам этой команды",
     offlineCaption: "Без сети",
@@ -383,21 +385,41 @@ export function WorkingDraftHeading({
   const disabled = retained && !offline && value?.server.kind === "disabled";
   const local = !!failure?.local;
   const sync = !!failure?.sync;
-  const previous = useRef({ local, sync });
+  const previous = useRef({ local, sync, offline, visible });
   const [success, setSuccess] = useState("");
   useLayoutEffect(() => {
     const before = previous.current;
-    previous.current = { local, sync };
-    setSuccess(
-      visible && online && !disabled
-        ? before.local && !local && sync
-          ? text.localUpdated
-          : before.sync && !sync && local
-            ? text.syncChecked
-            : ""
-        : "",
+    previous.current = { local, sync, offline, visible };
+    const announcements: string[] = [];
+    if (visible && before.visible && retained) {
+      if (before.offline && online) announcements.push(text.reconnected);
+      if (before.local && !local && sync && online && !disabled)
+        announcements.push(text.localUpdated);
+      if (before.sync && !sync && local && !failure?.syncPaused && !disabled)
+        announcements.push(text.syncChecked);
+    }
+    // Restoring a paused sync warning can publish another snapshot in the
+    // same frame. Keep the connection update until the next announcement.
+    setSuccess((current) =>
+      !announcements.length &&
+      visible &&
+      online &&
+      retained &&
+      current === text.reconnected
+        ? current
+        : announcements.join(" "),
     );
-  }, [local, sync, visible, online, disabled, text]);
+  }, [
+    local,
+    sync,
+    failure?.syncPaused,
+    visible,
+    online,
+    offline,
+    retained,
+    disabled,
+    text,
+  ]);
   const context = offline ? text.offline : disabled ? text.disabled : "";
   const status = useRefreshStatus(
     failure && visible

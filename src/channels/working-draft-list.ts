@@ -38,7 +38,7 @@ type Status =
 type Snapshot = {
   value: Drafts | null;
   status: Status;
-  failure?: { local: boolean; sync: boolean; busy: boolean };
+  failure?: { local: boolean; sync: boolean; busy: boolean; syncPaused?: true };
 };
 type Refresh = "workspace" | "signed";
 
@@ -145,6 +145,8 @@ export function createWorkingDraftList(
       snapshot.failure = {
         local: list.readFailed,
         sync,
+        // A hidden network failure is not a completed check.
+        ...(list.syncIssue === "failed" && !sync && { syncPaused: true }),
         busy:
           (list.readFailed && list.reading) ||
           (sync &&
