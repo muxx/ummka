@@ -2558,7 +2558,7 @@ type FeedSnapshot = {
   jumpFocused: boolean;
   rootFocused: boolean;
   followsReply: boolean;
-  openingAnchor?: { id: string; offset: number };
+  openingAnchor?: { id: string; offset: number; preview?: true };
   place: FeedPlace;
   edge?: Direction;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
@@ -3105,7 +3105,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
 
-  private confirmedPreview(pane: HTMLElement, previous: FeedProps) {
+  private confirmedPreview(
+    pane: HTMLElement,
+    previous: FeedProps,
+  ): FeedSnapshot["openingAnchor"] {
     // The divider is inserted between the usual first visible row and
     // the preview. Keep the preview for this commit only, unless clamped.
     const id = previous.openingPreview?.postId;
@@ -3129,7 +3132,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       row,
       pane.getBoundingClientRect(),
     );
-    if (offset !== undefined && offset >= 0) return { id, offset };
+    if (offset !== undefined && offset >= 0)
+      return { id, offset, preview: true };
   }
 
   getSnapshotBeforeUpdate(previous: FeedProps): FeedSnapshot | null {
@@ -3496,9 +3500,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       if (openingAnchor && row) {
         this.restorePlace(pane, {
           ...place,
-          ...openingAnchor,
+          id: openingAnchor.id,
+          offset: openingAnchor.offset,
           fragment: undefined,
         });
+        // After the divider commit, remember the ordinary first visible row.
+        if (openingAnchor.preview) this.lastCorrection = undefined;
       } else {
         this.restorePlace(pane, place, liveEnd || followsReply);
       }

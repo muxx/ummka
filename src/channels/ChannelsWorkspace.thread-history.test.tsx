@@ -24,6 +24,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import * as threadInbox from "./thread-inbox.ts";
+import { watchEditSizes } from "./workspace-dom.test-utils.ts";
 import {
   checkSeenArrival,
   foreign,
@@ -1373,6 +1374,7 @@ test.each([
 ] as const)(
   "confirming the same previewed reply preserves its position at zoom %s (%s)",
   async (zoom, movement) => {
+    const fits = watchEditSizes();
     const account = mount(true);
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
@@ -1424,6 +1426,7 @@ test.each([
       scrollHeight: { value: 1800 },
       currentCSSZoom: { value: zoom },
     });
+    let growth = 0;
     const bounds = Element.prototype.getBoundingClientRect;
     const geometry = vi
       .spyOn(Element.prototype, "getBoundingClientRect")
@@ -1438,14 +1441,14 @@ test.each([
             height * zoom,
           );
         const extra = feed.querySelector("[data-live-unread]") ? 26 : 0;
-        if (this.matches("[data-live-unread]")) return at(606, 20);
+        if (this.matches("[data-live-unread]")) return at(606 + growth, 20);
         switch (this.getAttribute("data-post-id")) {
           case before.id:
-            return at(400, 200);
+            return at(400, 200 + growth);
           case unread.id:
-            return at(600 + extra, 100);
+            return at(600 + extra + growth, 100);
           case later.id:
-            return at(700 + extra, 1100);
+            return at(700 + extra + growth, 1100);
           default:
             return bounds.call(this);
         }
@@ -1474,6 +1477,14 @@ test.each([
         pane.getByRole("separator", { name: "Unread replies" }),
       ).toBeTruthy();
       expect(feed.scrollTop).toBe(movement === "still" ? top + 26 : top);
+      if (movement === "still") {
+        const earlier = pane.getByText(before.message).closest(".thread-reply");
+        const resize = earlier && fits.get(earlier);
+        if (!resize) throw Error("Earlier reply is not observed");
+        growth = 37;
+        act(() => resize([]));
+        expect(feed.scrollTop).toBe(top + 26);
+      }
     } finally {
       geometry.mockRestore();
     }
