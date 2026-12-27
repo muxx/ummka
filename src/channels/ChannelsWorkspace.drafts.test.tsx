@@ -1123,13 +1123,16 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-async function failedDraftSync(accountEvents = false) {
+async function failedDraftSync(
+  accountEvents = false,
+  drafts: DraftList["drafts"] = [],
+) {
   const readWorkingDrafts = vi
     .fn<DraftFileOwner["readWorkingDrafts"]>()
     .mockResolvedValue({
       kind: "list",
       server: { kind: "available" },
-      drafts: [],
+      drafts,
     });
   const account = mount(true, true, {
     accountEvents,
@@ -1148,7 +1151,7 @@ async function failedDraftSync(accountEvents = false) {
   await act(async () => account.setOnline(false));
   refresh.mockRejectedValue(Error("offline"));
   await act(async () => account.setOnline(true));
-  await screen.findByText("Couldn’t read drafts.");
+  if (!drafts.length) await screen.findByText("Couldn’t read drafts.");
   return { account, refresh };
 }
 test.skipIf(!buildPlatform.targetPlatform)(
@@ -1221,10 +1224,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform)(
-  "a draft retry shares reconnect while the directory is still reading local rows",
-  async () => {
-    const { account, refresh } = await failedDraftSync(true);
+test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
+  "draft retry shares reconnect until the signed check (local read succeeds: %s)",
+  async (succeeds) => {
+    const channelId = "x".repeat(26);
+    const { account, refresh } = await failedDraftSync(true, [
+      { ...channelDraft, channelId },
+    ]);
     await act(async () => account.setOnline(false));
     const directory = account.readTeamSidebar;
     const saved = await directory(team.id);
@@ -1235,7 +1241,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
     await act(async () =>
       account.deliverAccountNotice({
         kind: "ownChannelMembership",
-        channelId: "x".repeat(26),
+        channelId,
         change: "left",
       }),
     );
@@ -1252,8 +1258,26 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(refresh).toHaveBeenCalledTimes(attempts + 1);
     expect(directory).toHaveBeenCalledTimes(initial);
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed);
-    await act(async () => held.resolve(saved));
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    if (!saved) throw Error("Missing team");
+    account.refreshTeamSidebar.mockResolvedValue(true);
+    directory.mockResolvedValue({
+      ...saved,
+      data: {
+        ...saved.data,
+        channels: [
+          ...saved.data.channels,
+          { ...saved.data.channels[0], id: channelId, name: "restored" },
+        ],
+      },
+    });
+    await act(async () =>
+      succeeds
+        ? held.resolve(saved)
+        : held.reject("history_storage_unavailable"),
+    );
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed + 1);
+    expect(screen.getByRole("button", { name: /^Drafts/ })).toBeTruthy();
   },
 );
 

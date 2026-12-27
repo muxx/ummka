@@ -54,7 +54,7 @@ type OpenList = {
   refreshNeeded?: Refresh;
   readFailed: boolean;
   refreshFailed: boolean;
-  catalogRetryRequested?: boolean;
+  catalogRetry?: "shared" | "requested";
   unsubscribe?: () => void;
   selection?: {
     controller: AbortController;
@@ -302,12 +302,16 @@ export function createWorkingDraftList(
 
   function retryCatalog(list: OpenList, needsSync: boolean) {
     const { online, catalog, catalogPending } = list.availability;
-    if (!online || list.catalogRetryRequested) return;
+    if (!online || list.catalogRetry === "requested") return;
     if (catalogPending) {
-      // Before the signed phase or after a foreground interruption the
-      // observer will make a fresh request covering all departures so far.
+      // Share the observer, but keep the access check until it starts
+      // its signed phase. The preceding local read can fail on its own.
       const attempt = signedCatalog;
-      if (!attempt || attempt.signal.aborted || !observation) return;
+      if (!attempt || attempt.signal.aborted) {
+        if (accessUnresolved(list)) list.catalogRetry = "shared";
+        return;
+      }
+      if (!observation) return;
       if (
         !Array.from(observation.channels.values()).some(
           (departure) => departure >= attempt.order,
@@ -316,7 +320,7 @@ export function createWorkingDraftList(
         return;
     } else if (!(needsSync && !catalog) && !accessUnresolved(list)) return;
     // Two activations may arrive before the workspace publishes pending.
-    list.catalogRetryRequested = true;
+    list.catalogRetry = "requested";
     list.scope.recheckCatalog();
   }
 
@@ -331,7 +335,7 @@ export function createWorkingDraftList(
       const order = ++catalogOrder;
       if (signal) {
         signedCatalog = { signal, order };
-        if (active) active.catalogRetryRequested = false;
+        if (active) active.catalogRetry = undefined;
       }
       return order;
     },
@@ -380,7 +384,14 @@ export function createWorkingDraftList(
       if (list?.scope !== scope) return;
       const previous = list.availability;
       list.availability = availability;
-      list.catalogRetryRequested = false;
+      const missedCheck =
+        list.catalogRetry === "shared" && !availability.catalogPending;
+      if (
+        !availability.online ||
+        list.catalogRetry === "requested" ||
+        missedCheck
+      )
+        list.catalogRetry = undefined;
       if (
         previous.departed !== availability.departed &&
         (previous.departed?.size || availability.departed?.size)
@@ -411,6 +422,7 @@ export function createWorkingDraftList(
         else if (request?.list === list) request.controller.abort();
         publish(list);
       }
+      if (missedCheck) retryCatalog(list, false);
       const installation = availability.installation;
       if (
         installation !== undefined &&
