@@ -1468,3 +1468,74 @@ test("the header retry waits for the post-unfollow count before replacing unread
   expect(screen.getByText("Current reply")).toBeTruthy();
   act(() => model.close());
 });
+
+test("closing details does not announce a partial success in the header again", async () => {
+  const { model, read, totals } = setup();
+  read.mockResolvedValue({
+    items: [item("a", "Retained row")],
+    nextBefore: null,
+  });
+  await act(() => model.show("followed"));
+  read.mockRejectedValueOnce(Error("offline"));
+  totals.mockRejectedValueOnce(Error("offline"));
+  await act(() => model.refreshReadState());
+  fireEvent.click(
+    screen.getByRole("button", { name: "Couldn’t update threads" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  let reject!: (e: Error) => void;
+  totals.mockReturnValueOnce(
+    new Promise<never>((_, fail) => {
+      reject = fail;
+    }),
+  );
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  });
+  expect(within(dialog).getByText("Discussions updated")).toBeTruthy();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("Discussions updated")).toBeNull();
+  await act(async () => reject(Error("offline")));
+  act(() => model.close());
+});
+
+test("a deferred count retry stays busy until the read receipt is reconciled", async () => {
+  const { model, read, totals } = setup();
+  const a = { ...item("a", "Unread discussion"), unreadReplies: 1 };
+  read.mockResolvedValue({ items: [a], nextBefore: null });
+  await act(() => model.show("followed"));
+  totals.mockRejectedValueOnce(Error("offline"));
+  await act(() => model.refreshReadState());
+  let settle!: ReturnType<typeof model.previewReadRow>;
+  act(() => {
+    settle = model.previewReadRow(a.id, a.lastReplyAt);
+  });
+  expect(settle).toBeDefined();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Couldn’t update the unread count" }),
+  );
+  const retry = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Try again",
+  });
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  expect(totals).toHaveBeenCalledTimes(3);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  expect(totals).toHaveBeenCalledTimes(3);
+  totals.mockRejectedValueOnce(Error("offline"));
+  await act(async () => {
+    settle?.();
+  });
+  expect(totals).toHaveBeenCalledTimes(4);
+  expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  act(() => model.close());
+});

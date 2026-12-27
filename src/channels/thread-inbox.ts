@@ -383,6 +383,7 @@ export function openThreadInbox(
     refreshNeeded.has(tab) && pending.has("totals");
   const snapshot = () => ({
     waitingForTotals: waitingForTotals(),
+    awaitingCountReceipt: totalsNeedRecheck && pendingCoverage.size > 0,
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,

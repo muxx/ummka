@@ -166,7 +166,24 @@ export function useRefreshStatus(
     if (!failure || !visible) focused.current = null;
   }, [failure, visible, below, compact, details, busy]);
 
-  if (!failure) return { announcement: undefined, success: message.success };
+  // Deliver each completion to one live region. Closing or reopening the
+  // dialog while the other read is pending must not replay the result.
+  const inDialog = !!(failure && details && visible && !below);
+  const [delivery, setDelivery] = useState<{
+    value?: string;
+    target?: "dialog" | "header";
+  }>({});
+  useLayoutEffect(() => {
+    if (delivery.value !== message.success)
+      setDelivery({
+        value: message.success,
+        target: inDialog ? "dialog" : "header",
+      });
+    else if (!inDialog && delivery.target === "dialog")
+      setDelivery({ value: delivery.value });
+  }, [delivery, inDialog, message.success]);
+  const success = delivery.target === "header" ? delivery.value : undefined;
+  if (!failure) return { announcement: undefined, success };
   function remember() {
     if (failure) focused.current = failure.viewport;
   }
@@ -198,7 +215,7 @@ export function useRefreshStatus(
     </button>
   );
   return {
-    success: !details && message.success,
+    success,
     announcement: !details && reported !== result && result,
     indicator: (
       <>
@@ -248,7 +265,15 @@ export function useRefreshStatus(
             owner={details}
             onFocus={remember}
             language={language}
-            text={text}
+            text={{
+              ...text,
+              success:
+                delivery.target === "dialog"
+                  ? delivery.value
+                  : message.success !== undefined
+                    ? ""
+                    : undefined,
+            }}
             failure={failure}
             dismiss={() => {
               setReported(result);

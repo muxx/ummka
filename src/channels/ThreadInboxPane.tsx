@@ -118,7 +118,8 @@ export function ThreadInboxRefresh({
           storage,
           busy:
             (!!list && (page.status === "loading" || state.waitingForTotals)) ||
-            (!!count && totals.status === "loading"),
+            (!!count &&
+              (totals.status === "loading" || state.awaitingCountReceipt)),
           retry() {
             if (list) void model.retryPage();
             if (count) void model.refreshTotals();
