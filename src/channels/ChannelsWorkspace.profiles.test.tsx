@@ -1965,15 +1965,16 @@ test("a longer spelling expiring during the ID read is renewed before the card e
   }
 });
 
-async function openVerifiedMention(suffix = "!") {
+async function openVerifiedMention(suffix = "!", directDesign = false) {
   const vera = channelProfile({
-    id: "v".repeat(26),
+    id: directDesign ? foreign : "v".repeat(26),
     username: "vera",
     firstName: "Vera North",
   });
   const account = mount(true, true, {
     accountEvents: true,
     directProfile: vera,
+    directDesign,
     contents: { message: `Ask @vera${suffix}` },
   });
   const reader = account.observeChannelEvents.mock.calls[0][4];
@@ -2025,6 +2026,92 @@ test("a failed card renewal resumes automatically when the workspace comes back 
       .getByRole("button", { name: "Send message" })
       .hasAttribute("aria-disabled"),
   ).toBe(false);
+  account.openRecipientConversation.mockResolvedValue({ kind: "unconfirmed" });
+  fireEvent.click(card.getByRole("button", { name: "Send message" }));
+  expect(account.openRecipientConversation).toHaveBeenCalledExactlyOnceWith(
+    [vera.id],
+    expect.any(AbortSignal),
+  );
+});
+
+test("mention reconnect opens an existing direct conversation without a write", async () => {
+  const { account, card, reader } = await openVerifiedMention("!", true);
+  await act(async () => reader(false));
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  await act(async () => reader(true));
+  await card.findByText("Vera North");
+  fireEvent.click(card.getByRole("button", { name: "Send message" }));
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      design,
+    ),
+  );
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+});
+
+test.each(["lost reply", "dismissed", "access revoked"] as const)(
+  "mention reconnect during conversation creation (%s)",
+  async (outcome) => {
+    const { vera, account, card, reader } = await openVerifiedMention();
+    const sent =
+      deferred<Awaited<ReturnType<Connection["openRecipientConversation"]>>>();
+    account.openRecipientConversation.mockReturnValueOnce(sent.promise);
+    fireEvent.click(card.getByRole("button", { name: "Send message" }));
+    const signal = account.openRecipientConversation.mock.calls[0][1];
+    await act(async () => reader(false));
+    await act(async () => account.setOnline(false));
+    expect(card.queryByText("Vera North")).toBeNull();
+    expect(signal?.aborted).toBe(false);
+    await act(async () => account.setOnline(true));
+    await act(async () => reader(true));
+    await card.findByText("Vera North");
+    if (outcome === "dismissed") {
+      fireEvent.keyDown(window, { key: "Escape" });
+    } else if (outcome === "access revoked") {
+      const store = accountProfilesFor(account.lifetime);
+      const denied = store.begin([vera.id]);
+      act(() => denied.publish([vera.id], () => undefined, "exact"));
+      denied.stop();
+      await card.findByRole("heading", { name: "Profile unavailable" });
+    }
+    expect(signal?.aborted).toBe(outcome !== "lost reply");
+    await act(async () => sent.resolve({ kind: "unconfirmed" }));
+    if (outcome === "lost reply") {
+      const check = await card.findByRole("button", { name: "Check" });
+      account.refreshTeamSidebar.mockClear();
+      fireEvent.click(check);
+      await waitFor(() =>
+        expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+      );
+    } else {
+      expect(screen.queryByRole("button", { name: "Check" })).toBeNull();
+    }
+    expect(account.openRecipientConversation).toHaveBeenCalledOnce();
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  },
+);
+
+test("mention reconnect cannot revive a denied visit", async () => {
+  const { vera, account, card, reader } = await openVerifiedMention();
+  const store = accountProfilesFor(account.lifetime);
+  const denied = store.begin([vera.id]);
+  act(() => denied.publish([vera.id], () => undefined, "exact"));
+  denied.stop();
+  await card.findByRole("heading", { name: "Profile unavailable" });
+  const granted = store.begin([vera.id]);
+  act(() => granted.publish([vera.id], () => vera, "exact"));
+  granted.stop();
+  await act(async () => reader(false));
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  await act(async () => reader(true));
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  expect(
+    card.getByRole("heading", { name: "Profile unavailable" }),
+  ).toBeTruthy();
 });
 
 test.each(["stale", "current", "refused"])(

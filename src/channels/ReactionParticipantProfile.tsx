@@ -60,7 +60,9 @@ const copy = {
 };
 const loading = { status: "loading", value: null } as const;
 const readLoading = () => loading;
-type Observation = ReturnType<typeof observeVisiblePerson>;
+type Observation = ReturnType<typeof observeVisiblePerson> & {
+  source: AbortSignal;
+};
 
 function profileUnavailable(profile: ReturnType<Observation["getSnapshot"]>) {
   return (
@@ -109,7 +111,7 @@ export function ReactionParticipantProfile({
   const retryButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<"heading" | "message">(undefined);
   const [observation, setObservation] = useState<Observation>();
-  const [unavailableVisit, setUnavailableVisit] = useState<Observation>();
+  const [accessRevoked, setAccessRevoked] = useState(false);
   const recipient = useRecipientConversationOpening({
     account,
     userId,
@@ -131,15 +133,16 @@ export function ReactionParticipantProfile({
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
     const source = new AbortController();
-    setObservation(
-      observeVisiblePerson(
+    setObservation({
+      source: source.signal,
+      ...observeVisiblePerson(
         account,
         id,
         source.signal,
         mentionOnline ?? onlineAtOpen(),
         confirmation,
       ),
-    );
+    });
     return () => source.abort();
   }, [account, id, confirmation, mentionOnline]);
   const subscribe = useCallback(
@@ -147,12 +150,15 @@ export function ReactionParticipantProfile({
       const visit = observation;
       if (!visit) return () => {};
       const update = () => {
+        // Reconnecting a mention replaces the profile read. Its cleanup
+        // does not end this card or a conversation request started here.
+        if (visit.source.aborted) return;
         const next = visit.getSnapshot();
         const focused = document.activeElement;
         if (profileUnavailable(next) || visit.lostAccess()) {
           // Record the denial before a second publication can restore the account's profile.
           stop();
-          setUnavailableVisit(visit);
+          setAccessRevoked(true);
           if (
             actionButton.current === focused ||
             retryButton.current === focused
@@ -194,9 +200,7 @@ export function ReactionParticipantProfile({
   }, [profile.status]);
 
   const person = profile.value;
-  const unavailable =
-    profileUnavailable(profile) ||
-    (observation !== undefined && unavailableVisit === observation);
+  const unavailable = profileUnavailable(profile) || accessRevoked;
   useLayoutEffect(() => {
     const next = focusAfterRead.current;
     if (
