@@ -10,6 +10,7 @@ import {
   observeTimelineOffset,
   positionTimelineTarget,
   restoreTimelineAnchor,
+  setTimelineScrollTop,
   trackTimelineReader,
   withinThreadReceiptDistance,
 } from "./timeline-viewport.ts";
@@ -480,4 +481,27 @@ test("a stationary reader follows after a native clamp beyond CSSOM rounding at 
   pane.scrollTop = 378.75;
   expect(observeTimelineOffset(pane)).toBe(-1.25);
   expect(stayed()).toBe(false);
+});
+
+test("keeping a fractional offset still samples the resized range before a clamp", () => {
+  const pane = document.createElement("section");
+  let height = 600;
+  let top = 400.25;
+  const write = vi.fn();
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { get: () => height },
+    scrollTop: { get: () => top, set: write },
+    currentCSSZoom: { value: 1.25 },
+  });
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(400);
+  observeTimelineOffset(pane);
+  height = 630;
+  setTimelineScrollTop(pane, top);
+  expect(write).not.toHaveBeenCalled();
+  height = 600;
+  top = 400;
+  expect(observeTimelineOffset(pane)).toBe(0);
+  top = 399.75;
+  expect(observeTimelineOffset(pane)).toBe(-0.25);
 });
