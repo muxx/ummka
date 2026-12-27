@@ -354,7 +354,9 @@ export function mount(
       subscribeToDraftChanges: vi.fn<Connection["subscribeToDraftChanges"]>(
         () => vi.fn(),
       ),
-      refreshStoredSyncedDrafts: vi.fn(async () => true),
+      refreshStoredSyncedDrafts: vi.fn<Connection["refreshStoredSyncedDrafts"]>(
+        async () => true,
+      ),
     }),
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,

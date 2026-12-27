@@ -1171,3 +1171,47 @@ test("a draft event already syncing does not block retrying a newer departure", 
   change({ catalog: fixtureCatalog(channel), confirmedCatalog });
   await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
 });
+
+test("a retained draft reports both failed sources and only the remaining failure after partial recovery", async () => {
+  const account = signed();
+  const saved = known([row("Draft", 10)]);
+  const storage = files(saved);
+  const { state, reopen, retry, change } = open(account, storage);
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  account.refresh.mockRejectedValueOnce(Error("network"));
+  storage.read.mockRejectedValueOnce(Error("busy"));
+  await act(async () => reopen());
+  expect(state()?.failure).toEqual({ local: true, sync: true, busy: false });
+  const local = deferred<Drafts>();
+  storage.read.mockReturnValueOnce(local.promise);
+  account.refresh.mockRejectedValueOnce(Error("network"));
+  await act(async () => retry());
+  expect(state()?.failure).toEqual({ local: true, sync: true, busy: true });
+  await act(async () => local.resolve(saved));
+  expect(state()?.failure).toEqual({ local: false, sync: true, busy: false });
+  change({ online: false });
+  expect(state()?.failure).toBeUndefined();
+  expect(state()?.status).toBe("offline");
+  expect(state()?.value).toEqual(saved);
+});
+
+test("a superseded draft publication still reads the newer snapshot after a sync failure", async () => {
+  const account = signed();
+  const storage = files(known([row("Old", 10)]));
+  const { state, reopen, retry } = open(account, storage);
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  account.refresh.mockRejectedValueOnce(Error("network"));
+  await act(async () => reopen());
+  expect(state()?.failure?.sync).toBe(true);
+  const updated = known([row("New", 20)]);
+  storage.read.mockResolvedValueOnce(updated);
+  account.refresh.mockImplementationOnce(
+    async (_team, _signal, observation) => {
+      observation?.superseded?.();
+      return false;
+    },
+  );
+  await act(async () => retry());
+  expect(state()?.failure).toBeUndefined();
+  expect(state()?.value).toEqual(updated);
+});

@@ -133,15 +133,18 @@ test.each([false, true])(
           : undefined,
     );
     const published = vi.fn();
+    const superseded = vi.fn();
     const signal = new AbortController().signal;
     await expect(
       account.refreshStoredSyncedDrafts(teamId, signal, {
         installation: true,
         published,
+        superseded,
       }),
     ).resolves.toBe(applied);
     expect(remote).toHaveBeenCalledExactlyOnceWith(teamId, signal, true);
     expect(published.mock.calls).toEqual(applied ? [["forbidden"]] : []);
+    expect(superseded).toHaveBeenCalledTimes(applied ? 0 : 1);
   },
 );
 
@@ -149,7 +152,14 @@ test("a draft refresh without a ticket neither reads nor releases a list", async
   native.mockResolvedValueOnce(null);
   const remote = vi.fn();
   const account = storedSyncedDrafts(7, remote, whileOpen);
-  await expect(account.refreshStoredSyncedDrafts(teamId)).resolves.toBe(false);
+  const superseded = vi.fn();
+  await expect(
+    account.refreshStoredSyncedDrafts(teamId, undefined, {
+      published: vi.fn(),
+      superseded,
+    }),
+  ).resolves.toBe(false);
+  expect(superseded).not.toHaveBeenCalled();
   expect(remote).not.toHaveBeenCalled();
   expect(native.mock.calls).toEqual([
     ["begin_server_draft_load", { rid: 7, teamId }],

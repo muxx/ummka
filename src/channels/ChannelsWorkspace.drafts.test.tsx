@@ -1105,16 +1105,26 @@ test.skipIf(!buildPlatform.targetPlatform)(
     refresh.mockRejectedValueOnce(Error("offline"));
     fireEvent.click(enter);
     const ui = within(await screen.findByRole("region", { name: "Drafts" }));
-    const retry = await ui.findByRole("button", { name: "Retry" });
+    expect(ui.queryByText("Couldn’t read drafts.")).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    const details = screen.getByRole("dialog");
+    expect(details.textContent).toContain(
+      "Versions from other devices may be out of date.",
+    );
+    const retry = within(details).getByRole("button", { name: "Try again" });
     const held = deferred<boolean>();
     const attempts = refresh.mock.calls.length;
     const localReads = readWorkingDrafts.mock.calls.length;
     refresh.mockReturnValueOnce(held.promise);
     fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(retry);
     await act(async () => held.resolve(true));
-    await waitFor(() =>
-      expect(ui.queryByRole("button", { name: "Retry" })).toBeNull(),
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Drafts" }),
     );
     expect(refresh).toHaveBeenCalledTimes(attempts + 1);
     expect(readWorkingDrafts).toHaveBeenCalledTimes(localReads + 1);
@@ -1340,5 +1350,384 @@ test.skipIf(!buildPlatform.targetPlatform)(
       });
     }
     await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 2));
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a local failure in open Drafts can recover offline without moving the row or checking the server",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const pane = await screen.findByRole("region", { name: "Drafts" });
+    const row = await within(pane).findByRole("button", {
+      name: /Channel draft/,
+    });
+    row.focus();
+    pane.scrollTop = 137;
+    await act(async () => account.setOnline(false));
+    expect(
+      screen
+        .getByText("Offline. Showing the last saved drafts.")
+        .closest(".working-drafts-list"),
+    ).toBeNull();
+    const refreshes = account.refreshStoredSyncedDrafts.mock.calls.length;
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    readWorkingDrafts.mockRejectedValueOnce(Error("busy"));
+    await act(async () => {
+      notify();
+    });
+    const trigger = screen.getByRole("button", {
+      name: "Couldn’t read drafts on this device",
+    });
+    expect(document.activeElement).toBe(row);
+    expect(pane.contains(trigger)).toBe(false);
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    const held = deferred<DraftList>();
+    readWorkingDrafts.mockReturnValueOnce(held.promise);
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => held.resolve(draftList([channelDraft])));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane.scrollTop).toBe(137);
+    expect(within(pane).getByRole("button", { name: /Channel draft/ })).toBe(
+      row,
+    );
+    expect(account.refreshStoredSyncedDrafts).toHaveBeenCalledTimes(refreshes);
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a disabled sync policy changes the Drafts caption while the focused row remains readable",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const pane = await screen.findByRole("region", { name: "Drafts" });
+    const row = await within(pane).findByRole("button", {
+      name: /Channel draft/,
+    });
+    row.focus();
+    readWorkingDrafts.mockResolvedValue({
+      ...draftList([channelDraft]),
+      server: { kind: "disabled", scope: "user" },
+    });
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    await act(async () => {
+      notify();
+    });
+    expect(
+      screen.getByText("Draft syncing is off").closest("header"),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByText("Draft syncing is off. Drafts stay on this device.")
+        .getAttribute("role"),
+    ).toBe("status");
+    expect(within(pane).queryByRole("status")).toBeNull();
+    expect(document.activeElement).toBe(row);
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+test
+  .skipIf(!buildPlatform.targetPlatform)
+  .each(["release", "reread", "never", "later failure"])(
+  "a signed Drafts retry keeps the original dialog through the local reread (disconnect during %s)",
+  async (stage) => {
+    const disconnect = stage !== "never";
+    const { account, readWorkingDrafts } = mountSidebarDrafts(
+      Promise.resolve(draftList([channelDraft])),
+      { accountEvents: true },
+    );
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    const local = deferred<DraftList>();
+    readWorkingDrafts.mockReturnValueOnce(local.promise);
+    const attempts = refresh.mock.calls.length;
+    const release = deferred<boolean>();
+    if (stage === "release") refresh.mockReturnValueOnce(release.promise);
+    else refresh.mockResolvedValueOnce(true);
+    retry.focus();
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    if (stage === "release")
+      act(() => refresh.mock.calls.at(-1)?.[2]?.published("available"));
+    const later = stage === "later failure";
+    if (later) {
+      refresh.mockRejectedValueOnce(Error("unavailable"));
+      await act(async () => {
+        await account.deliverAccountNotice({
+          kind: "ownDraftChange",
+          channelId: general,
+          rootId: null,
+          change: "upserted",
+        });
+      });
+      expect(refresh).toHaveBeenCalledTimes(attempts + 2);
+    }
+    if (disconnect) await act(async () => account.setOnline(false));
+    if (stage === "release") await act(async () => release.resolve(true));
+    expect(dialog.isConnected).toBe(true);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.textContent).toBe("Checking…");
+    fireEvent.click(retry);
+    await act(async () => local.reject(Error("busy")));
+    expect(within(dialog).getByRole("heading").textContent).toBe(
+      "Couldn’t read drafts on this device",
+    );
+    if (disconnect) {
+      expect(within(dialog).getByRole("status").textContent).toBe(
+        "Offline. Showing the last saved drafts.",
+      );
+    }
+    if (later) {
+      expect(
+        within(dialog).queryByText("Draft sync check completed"),
+      ).toBeNull();
+    } else
+      expect(
+        within(dialog)
+          .getByText("Draft sync check completed")
+          .getAttribute("aria-live"),
+      ).toBe("polite");
+    expect(document.activeElement).toBe(retry);
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(attempts + (later ? 2 : 1));
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "recovering local drafts announces partial success once while sync still fails",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    account.refreshStoredSyncedDrafts.mockRejectedValue(Error("offline"));
+    readWorkingDrafts.mockRejectedValueOnce(Error("busy"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Couldn’t read or sync drafts",
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const updated = { ...channelDraft, message: "New local version" };
+    readWorkingDrafts.mockResolvedValueOnce(draftList([updated]));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await within(dialog).findByRole("heading", {
+      name: "Couldn’t sync drafts",
+    });
+    expect(screen.getByText("New local version")).toBeTruthy();
+    const success = "Drafts on this device updated";
+    expect(within(dialog).getByText(success).getAttribute("aria-live")).toBe(
+      "polite",
+    );
+    expect(screen.getAllByText(success)).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByText(success)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    expect(screen.queryByText(success)).toBeNull();
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a signed draft retry waits for the catalog and becomes available again on storage failure",
+  async () => {
+    const { account } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValue(Error("offline"));
+    fireEvent.click(enter);
+    const warning = { name: "Couldn’t sync drafts" };
+    await screen.findByRole("button", warning);
+    const directory = account.readTeamSidebar;
+    const saved = await directory(team.id);
+    directory.mockRejectedValue(Error("busy"));
+    await act(async () => account.setOnline(false));
+    await act(async () => account.setOnline(true));
+    fireEvent.click(await screen.findByRole("button", warning));
+    const details = screen.getByRole("dialog");
+    const retry = within(details).getByRole("button", { name: "Try again" });
+    const held = deferred<typeof saved>();
+    directory.mockReturnValueOnce(held.promise);
+    const attempts = refresh.mock.calls.length;
+    const reads = directory.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(directory).toHaveBeenCalledTimes(reads + 1);
+    expect(refresh).toHaveBeenCalledTimes(attempts);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.textContent).toBe("Checking…");
+    fireEvent.click(retry);
+    await act(async () => held.reject(Error("busy")));
+    expect(directory).toHaveBeenCalledTimes(reads + 1);
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    expect(retry.textContent).toBe("Try again");
+    directory.mockResolvedValue(saved);
+    refresh.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(details.isConnected).toBe(false);
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "an open local draft warning announces connection loss inside the active dialog",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    await screen.findByRole("button", { name: /Channel draft/ });
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    readWorkingDrafts.mockRejectedValue(Error("busy"));
+    await act(async () => {
+      notify();
+    });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Couldn’t read drafts on this device",
+      }),
+    );
+    const details = screen.getByRole("dialog");
+    await act(async () => account.setOnline(false));
+    const offline = "Offline. Showing the last saved drafts.";
+    expect(within(details).getByRole("status").textContent).toBe(offline);
+    expect(screen.getAllByText(offline)).toHaveLength(1);
+    await act(async () => account.setOnline(true));
+    expect(within(details).getByRole("status").textContent).toBe("");
+    expect(
+      within(details).getByText("Back online.").getAttribute("aria-live"),
+    ).toBe("polite");
+    expect(screen.getAllByText("Back online.")).toHaveLength(1);
+    expect(
+      within(details)
+        .getByRole("button", { name: "Try again" })
+        .hasAttribute("aria-disabled"),
+    ).toBe(false);
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "losing the connection hides a failed draft sync without announcing a successful check",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    account.refreshStoredSyncedDrafts.mockRejectedValue(Error("offline"));
+    readWorkingDrafts.mockRejectedValue(Error("busy"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Couldn’t read or sync drafts",
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await act(async () => account.setOnline(false));
+    expect(within(dialog).getByRole("heading").textContent).toBe(
+      "Couldn’t read drafts on this device",
+    );
+    expect(screen.queryByText("Draft sync check completed")).toBeNull();
+    await act(async () => account.setOnline(true));
+    expect(within(dialog).getByText("Back online.")).toBeTruthy();
+    expect(screen.queryByText("Draft sync check completed")).toBeNull();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a retry without a ticket keeps the sync failure even when the local reread fails",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    refresh.mockResolvedValueOnce(false);
+    readWorkingDrafts.mockRejectedValueOnce(Error("busy"));
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(within(dialog).getByRole("heading").textContent).toBe(
+      "Couldn’t read or sync drafts",
+    );
+    expect(screen.queryByText("Draft sync check completed")).toBeNull();
+    const attempts = refresh.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "closing and reopening an offline draft warning preserves the explanation without another live update",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    readWorkingDrafts.mockRejectedValue(Error("busy"));
+    fireEvent.click(enter);
+    const button = await screen.findByRole("button", {
+      name: "Couldn’t read drafts on this device",
+    });
+    fireEvent.click(button);
+    await act(async () => account.setOnline(false));
+    const offline = "Offline. Showing the last saved drafts.";
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("status").textContent).toBe(offline);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(
+      screen.getByText(offline).closest('[role="status"],[aria-live="polite"]'),
+    ).toBeNull();
+    fireEvent.click(button);
+    expect(
+      within(screen.getByRole("dialog"))
+        .getByText(offline)
+        .closest('[role="status"],[aria-live="polite"]'),
+    ).toBeNull();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a sync-only draft warning announces the disconnect in the surviving heading",
+  async () => {
+    const { account } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    account.refreshStoredSyncedDrafts.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await act(async () => account.setOnline(false));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const notice = screen.getByText("Offline. Showing the last saved drafts.");
+    expect(notice.closest("header")).toBeTruthy();
+    expect(notice.getAttribute("role")).toBe("status");
   },
 );

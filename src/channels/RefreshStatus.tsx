@@ -109,7 +109,46 @@ type RefreshCopy = {
   detail: string;
   retryLabel?: string;
   success?: string;
+  context?: string;
 };
+
+// Announce each change on the active surface only, even after reopening.
+function useDelivery(value: string | undefined, inDialog: boolean) {
+  const [delivery, setDelivery] = useState<{
+    value?: string;
+    target?: "dialog" | "header";
+  }>({});
+  useLayoutEffect(() => {
+    if (delivery.value !== value)
+      setDelivery({
+        value,
+        target: inDialog ? "dialog" : "header",
+      });
+    else if (
+      delivery.target &&
+      delivery.target !== (inDialog ? "dialog" : "header")
+    )
+      setDelivery({ value: delivery.value });
+  }, [delivery, inDialog, value]);
+  return delivery;
+}
+
+export function RefreshContext({
+  value,
+  announce,
+}: {
+  value: string;
+  announce: boolean;
+}) {
+  return (
+    <>
+      <span className="list-announcement" role="status">
+        {announce ? value : ""}
+      </span>
+      {!announce && value && <span className="list-announcement">{value}</span>}
+    </>
+  );
+}
 
 export function useRefreshStatus(
   failure: RefreshAction | undefined,
@@ -180,24 +219,13 @@ export function useRefreshStatus(
     if (!failure || !visible) focused.current = null;
   }, [failure, visible, below, compact, details, popup, busy]);
 
-  // Deliver each completion to one live region. Closing or reopening the
-  // dialog while the other read is pending must not replay the result.
   const inDialog = !!(failure && details && visible && !below);
-  const [delivery, setDelivery] = useState<{
-    value?: string;
-    target?: "dialog" | "header";
-  }>({});
-  useLayoutEffect(() => {
-    if (delivery.value !== message.success)
-      setDelivery({
-        value: message.success,
-        target: inDialog ? "dialog" : "header",
-      });
-    else if (!inDialog && delivery.target === "dialog")
-      setDelivery({ value: delivery.value });
-  }, [delivery, inDialog, message.success]);
+  const delivery = useDelivery(message.success, inDialog);
+  const context = useDelivery(message.context, inDialog);
   const success = delivery.target === "header" ? delivery.value : undefined;
-  if (!failure) return { announcement: undefined, success };
+  const headerContext = !inDialog && context.target === "header";
+  if (!failure)
+    return { announcement: undefined, success, inDialog, headerContext };
   function remember() {
     if (failure)
       focused.current = () => {
@@ -239,6 +267,8 @@ export function useRefreshStatus(
   );
   return {
     success,
+    inDialog,
+    headerContext,
     announcement: !details && reported !== result && result,
     indicator: (
       <>
@@ -290,6 +320,7 @@ export function useRefreshStatus(
         {details && !below && visible && (
           <RefreshDetails
             owner={details}
+            announceContext={context.target === "dialog"}
             onFocus={remember}
             language={language}
             text={{
@@ -333,6 +364,7 @@ export function useRefreshStatus(
 }
 
 function RefreshDetails({
+  announceContext,
   owner,
   onFocus,
   language,
@@ -340,6 +372,7 @@ function RefreshDetails({
   failure,
   dismiss,
 }: {
+  announceContext: boolean;
   owner: HTMLButtonElement;
   onFocus: () => void;
   language: EntryLanguage;
@@ -389,6 +422,9 @@ function RefreshDetails({
             onClick={close}
           />
         </header>
+        {text.context !== undefined && (
+          <RefreshContext value={text.context} announce={announceContext} />
+        )}
         {text.success !== undefined && (
           <span className="list-announcement" aria-live="polite">
             {text.success}

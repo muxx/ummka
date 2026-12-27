@@ -35,7 +35,17 @@ type Status =
   | "policyUnavailable"
   | "forbidden"
   | "failed";
-type Snapshot = { value: Drafts | null; status: Status };
+type Snapshot = {
+  value: Drafts | null;
+  status: Status;
+  failure?: {
+    local: boolean;
+    sync: boolean;
+    busy: boolean;
+    offline?: true;
+    syncPaused?: true;
+  };
+};
 type Refresh = "workspace" | "signed";
 
 export const loadingWorkingDrafts: Snapshot = {
@@ -53,7 +63,8 @@ type OpenList = {
   readNeeded: boolean;
   refreshNeeded?: Refresh;
   readFailed: boolean;
-  refreshFailed: boolean;
+  syncFailed: boolean;
+  applyingSync: boolean;
   catalogRetry?: "shared" | "requested";
   unsubscribe?: () => void;
   selection?: {
@@ -120,10 +131,12 @@ export function createWorkingDraftList(
       drafts && visible && (drafts.server.kind !== "unloaded" || visible.length)
         ? { ...drafts, drafts: visible }
         : null;
+    // After sync succeeds the remaining read is local, even on disconnect.
+    const { applyingSync } = list;
+    const sync = applyingSync || (list.syncFailed && list.availability.online);
     let status: Status;
-    if (list.readFailed) status = "failed";
+    if (list.readFailed || sync) status = "failed";
     else if (!list.availability.online) status = "offline";
-    else if (list.refreshFailed) status = "failed";
     else if (
       list.refreshNeeded === "workspace" &&
       list.availability.installation === null
@@ -134,6 +147,23 @@ export function createWorkingDraftList(
       status = "refreshing";
     else status = "ready";
     snapshot = { value, status };
+    if (status === "failed" && value?.drafts.length) {
+      snapshot.failure = {
+        local: list.readFailed,
+        sync,
+        ...(!list.availability.online && { offline: true }),
+        // A hidden network failure is not a completed check.
+        ...(list.syncFailed && !sync && { syncPaused: true }),
+        busy:
+          (list.readFailed && list.reading) ||
+          (sync &&
+            (request?.list === list ||
+              applyingSync ||
+              (list.refreshNeeded === "signed" &&
+                !list.availability.catalog &&
+                catalogPending(list.availability.catalogStatus)))),
+      };
+    }
     notify();
   }
 
@@ -156,9 +186,9 @@ export function createWorkingDraftList(
       return;
     }
     if (source === "storage") list.readFailed = true;
-    else list.refreshFailed = true;
+    else list.syncFailed = true;
     if (issue === "forbidden") list.value = null;
-    publish(list);
+    // Both callers publish after clearing the pending read in finally.
   }
 
   function applyDrafts(list: OpenList, drafts: Drafts) {
@@ -196,13 +226,16 @@ export function createWorkingDraftList(
       }
     } finally {
       list.reading = false;
+      list.applyingSync = false;
       publish(list);
     }
   }
 
   function readAgain(list: OpenList) {
     list.readNeeded = true;
-    if (!list.reading) void read(list);
+    if (list.reading) return;
+    void read(list);
+    if (list.readFailed) publish(list);
   }
 
   async function refresh(attempt: RefreshRequest, installation?: boolean) {
@@ -212,22 +245,36 @@ export function createWorkingDraftList(
     } = attempt;
     const { account, teamId } = list.scope;
     try {
-      await account.refreshStoredSyncedDrafts(teamId, signal, {
+      // Publication precedes release of the native ticket. A disconnect can
+      // cancel that wait, but the committed snapshot already needs a reread.
+      let checked = false;
+      function readCheckedSnapshot() {
+        if (checked || active !== list || signal.aborted) return;
+        checked = true;
+        // A later signed request can fail while SQLite still reads this
+        // publication. Finishing one must not clear the other.
+        list.applyingSync =
+          (list.syncFailed || list.applyingSync) && !!list.value?.drafts.length;
+        list.syncFailed = false;
+        readAgain(list);
+      }
+      const applied = await account.refreshStoredSyncedDrafts(teamId, signal, {
+        superseded: readCheckedSnapshot,
         installation,
         published(kind) {
           if (active !== list || signal.aborted) return;
           list.serverState = kind;
-          if (kind !== "forbidden") return;
+          if (kind !== "forbidden") return readCheckedSnapshot();
           attempt.refused = true;
           observation?.teams.set(teamId, catalogOrder);
           list.value = null;
           publish(list);
         },
       });
-      if (active !== list || signal.aborted) return;
-      list.refreshFailed = false;
-      // Even a superseded ticket can leave a newer signed snapshot in SQLite.
-      readAgain(list);
+      if (checked || active !== list || signal.aborted) return;
+      if (applied) readCheckedSnapshot();
+      // No ticket means the signed check never started. Preserve its failure.
+      else readAgain(list);
     } catch (error) {
       if (!signal.aborted) fail(list, "network", error);
     } finally {
@@ -363,7 +410,8 @@ export function createWorkingDraftList(
         readNeeded: false,
         refreshNeeded: availability.online ? "workspace" : undefined,
         readFailed: false,
-        refreshFailed: false,
+        syncFailed: false,
+        applyingSync: false,
       };
       active = list;
       const unsubscribe = account.subscribeToDraftChanges(() =>
@@ -405,6 +453,13 @@ export function createWorkingDraftList(
         publish(list);
       }
       if (previous.catalog !== availability.catalog) readAgain(list);
+      // A manual sync retry can be waiting solely on the catalog read.
+      if (
+        (list.syncFailed || list.applyingSync) &&
+        !availability.catalog &&
+        previous.catalogStatus !== availability.catalogStatus
+      )
+        publish(list);
       if (previous.confirmedCatalog !== availability.confirmedCatalog) {
         const { selection } = list;
         if (
@@ -484,12 +539,16 @@ export function createWorkingDraftList(
       // Repeated clicks share the existing attempt on each failed source.
       const local = list.readFailed && !list.reading;
       const sync =
-        list.refreshFailed &&
+        list.syncFailed &&
+        !list.applyingSync &&
         list.availability.online &&
         request?.list !== list;
       retryCatalog(list, sync);
       if (local) readAgain(list);
-      if (sync) refreshAgain(list, "signed");
+      if (sync) {
+        refreshAgain(list, "signed");
+        if (!list.availability.catalog) publish(list);
+      }
     },
     reopen(account: Account, teamId: string) {
       const list = selected(account, teamId);
