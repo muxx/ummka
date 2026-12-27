@@ -246,14 +246,18 @@ export async function checkChannelTimeline() {
       );
       const context = row(25);
       const frame = pane.getBoundingClientRect();
+      // With large text, centering a tall root can put its first line
+      // behind the sticky date. This fixture has a single day.
+      const date = pane.querySelector(".timeline-day");
+      if (!date) throw Error("timeline-linked-date");
+      const centered = frame.top + (frame.height - context.height) / 2;
+      const expected = Math.max(centered, date.getBoundingClientRect().bottom);
       if (
-        Math.abs(
-          context.top + context.height / 2 - frame.top - frame.height / 2,
-        ) > 2 ||
+        Math.abs(context.top - expected) > 2 ||
         document.activeElement !== threadInput
       )
         throw Error(
-          `Channel root top ${context.top}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
+          `Channel root top ${context.top}, expected ${expected}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
         );
     }
     pane.style.removeProperty("zoom");
