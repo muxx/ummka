@@ -20,7 +20,11 @@ type Position = {
   scrollTop: number;
   anchor?: { rows: Rows; index: number; offset: number };
 };
-type Snapshot = { place: Position; hadFocus: boolean };
+type Snapshot = {
+  place: Position;
+  hadFocus: boolean;
+  retry: Element | null;
+};
 export type DirectoryVisit = {
   available: boolean;
   filter: string;
@@ -86,6 +90,16 @@ function firstRow(pane: HTMLElement) {
   const index = firstVisibleRowIndex(rows, top);
   const row = rows[index]?.firstElementChild;
   return row instanceof HTMLElement ? { row, index, top } : null;
+}
+
+export function firstNewDirectoryRow(
+  pane: HTMLElement,
+  before: Rows,
+  rows: Rows,
+) {
+  const known = new Set(before.map((row) => row.id));
+  const added = rows.find((row) => !known.has(row.id));
+  return added && directoryRow(pane, added.id);
 }
 
 export function directoryFocusFallback(pane: HTMLElement) {
@@ -161,6 +175,9 @@ export class DirectoryPosition extends Component<Props> {
     return {
       place: capture(pane, previous.rows),
       hadFocus: pane.contains(document.activeElement),
+      retry: document.activeElement?.hasAttribute("data-directory-retry")
+        ? document.activeElement
+        : null,
     };
   }
 
@@ -188,7 +205,23 @@ export class DirectoryPosition extends Component<Props> {
     if (!place) return;
     this.departure = null;
     restore(pane, place, rows);
-    if (current?.hadFocus && document.activeElement === document.body)
+    if (!current?.hadFocus) return;
+    const active = document.activeElement;
+    // A successful retry can either remove the control or turn it back
+    // into Load more. Respect focus moved elsewhere during the request.
+    if (
+      current.retry &&
+      (active === document.body ||
+        (active === current.retry &&
+          !active.hasAttribute("data-directory-retry")))
+    ) {
+      const added = firstNewDirectoryRow(pane, previous.rows, rows);
+      if (added) {
+        added.focus();
+        return;
+      }
+    }
+    if (active === document.body)
       directoryFocusFallback(pane)?.focus({ preventScroll: true });
   }
 

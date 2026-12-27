@@ -839,3 +839,348 @@ test.each(["page", "search"])(
     expect(screen.getByText("Release notes")).toBeTruthy();
   },
 );
+
+test.each(["page", "refresh"])(
+  "separate retries survive reentry and recover the %s first",
+  async (first) => {
+    const { account, update } = setup();
+    const next = room("d", "Design");
+    const read = account.readChannelDirectoryPage;
+    read
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockRejectedValueOnce(Error("offline"))
+      .mockImplementation(async ({ page }) => ({
+        items: page ? [next] : [available],
+        hasMore: !page,
+      }));
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    await act(async () => atEdge());
+    update({ visible: false });
+    update({});
+    const lower = await screen.findByRole("button", {
+      name: "Try again loading more channels",
+    });
+    const upper = screen.getByRole("button", {
+      name: "Try again updating channels",
+    });
+    await act(async () => atEdge());
+    expect(read).toHaveBeenCalledTimes(3);
+    const retry = first === "page" ? lower : upper;
+    retry.focus();
+    await act(async () => {
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+    if (first === "page") {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Design" }),
+      );
+      const added = screen.getByRole("button", { name: "Design" });
+      expect(fireEvent.keyDown(added, { key: "Enter", repeat: true })).toBe(
+        false,
+      );
+      fireEvent.click(upper);
+    } else {
+      expect(lower.isConnected).toBe(true);
+      fireEvent.click(lower);
+    }
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText("Design")).toBeTruthy();
+    expect(read.mock.calls.map(([q]) => q.page)).toEqual(
+      first === "page" ? [0, 1, 0, 1, 0, 1] : [0, 1, 0, 0, 1],
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
+test("a failed refresh leaves an explicit continuation without resuming the observer", async () => {
+  const { account, update } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockResolvedValueOnce({ items: [available], hasMore: true })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ items: [room("d", "Design")], hasMore: false });
+  browse();
+  await screen.findByRole("button", { name: "Load more channels" });
+  update({ visible: false });
+  update({});
+  const top = await screen.findByRole("button", { name: "Try again" });
+  await act(async () => atEdge());
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Load more channels" }));
+  await screen.findByRole("button", { name: "Design" });
+  expect(read.mock.calls.map(([q]) => q.page)).toEqual([0, 0, 1]);
+  expect(top.isConnected).toBe(true);
+});
+
+test("a page retry respects a later move to the filter", async () => {
+  const { account } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockResolvedValueOnce({ items: [available], hasMore: true })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ items: [room("d", "Design")], hasMore: false });
+  browse();
+  await screen.findByRole("button", { name: "Load more channels" });
+  await act(async () => atEdge());
+  const retry = screen.getByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  const filter = screen.getByRole("searchbox");
+  filter.focus();
+  await screen.findByRole("button", { name: "Design" });
+  expect(document.activeElement).toBe(filter);
+});
+
+test.each([true, false])(
+  "a confirmed list retry can focus a new channel without following focus to the filter (moved %s)",
+  async (moved) => {
+    const { account, update } = setup();
+    const read = account.readChannelDirectoryPage;
+    read
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({
+        items: [available, room("d", "Design")],
+        hasMore: true,
+      });
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    await act(async () => atEdge());
+    update({ visible: false });
+    update({});
+    const retry = await screen.findByRole("button", {
+      name: /updating channels/,
+    });
+    const edge = screen.getByRole("button", { name: /loading more channels/ });
+    for (const action of [retry, edge]) {
+      expect(action.getAttribute("aria-label")).toContain(action.textContent);
+      expect(fireEvent.keyDown(action, { key: "Enter", repeat: true })).toBe(
+        false,
+      );
+    }
+    retry.focus();
+    fireEvent.click(retry);
+    const field = screen.getByRole("searchbox");
+    if (moved) field.focus();
+    const added = await screen.findByRole("button", { name: "Design" });
+    expect(document.activeElement).toBe(moved ? field : added);
+    expect(fireEvent.keyDown(added, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
+function showDirectoryRows(control: HTMLElement) {
+  // jsdom gives rows zero height. Put the viewport edge above both rows.
+  vi.spyOn(
+    control.closest(".directory-scroll") as HTMLElement,
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(0, -1, 400, 300));
+}
+
+test("a search refresh keeps focus on its original visible match", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  account.searchChannelDirectory.mockResolvedValueOnce([available]);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "release" },
+  });
+  await advance(100);
+  const original = screen.getByRole("button", { name: "Release notes" });
+  showDirectoryRows(original);
+  update({ visible: false });
+  account.searchChannelDirectory.mockRejectedValueOnce(TypeError("offline"));
+  update({});
+  await advance(0);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  account.searchChannelDirectory.mockResolvedValueOnce([
+    available,
+    room("x", "Release two"),
+  ]);
+  retry.focus();
+  fireEvent.click(retry);
+  await advance(0);
+  expect(screen.getByRole("button", { name: "Release two" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Release notes" }),
+  );
+});
+
+test("a refresh retry lets the browser reveal the focused channel beyond the first screen", async () => {
+  const { account, update } = setup();
+  const items = Array.from({ length: 40 }, (_, i) =>
+    room(String(i).padStart(2, "0"), "Channel " + i),
+  );
+  account.readChannelDirectoryPage
+    .mockResolvedValueOnce({ items, hasMore: false })
+    .mockRejectedValueOnce(TypeError("offline"))
+    .mockResolvedValueOnce({ items: [...items, available], hasMore: false });
+  browse();
+  await screen.findByText("Channel 39");
+  update({ visible: false });
+  update({});
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  retry.focus();
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  try {
+    fireEvent.click(retry);
+    const added = await screen.findByRole("button", { name: "Release notes" });
+    expect(document.activeElement).toBe(added);
+    expect(
+      focus.mock.calls[focus.mock.contexts.indexOf(added)]?.[0]?.preventScroll,
+    ).not.toBe(true);
+  } finally {
+    focus.mockRestore();
+  }
+});
+
+test("returning again keeps both failed reads visible until the replacement finishes", async () => {
+  const { account, update } = setup();
+  let finish!: () => void;
+  const read = account.readChannelDirectoryPage;
+  const page = { items: [available], hasMore: true };
+  read
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ ...page, items: [available, room("d", "Design")] });
+        }),
+    );
+  browse();
+  await screen.findByRole("button", { name: "Load more channels" });
+  await act(async () => atEdge());
+  update({ visible: false });
+  update({});
+  await screen.findByRole("button", { name: /updating channels/ });
+  update({ visible: false });
+  update({});
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  const top = screen.getByRole("button", { name: /updating channels/ });
+  const edge = screen.getByRole("button", { name: /loading more channels/ });
+  expect(top.getAttribute("aria-disabled")).toBe("true");
+  expect(top.getAttribute("aria-busy")).toBe("true");
+  showDirectoryRows(top);
+  top.focus();
+  fireEvent.click(top);
+  fireEvent.click(edge);
+  await act(async () => finish());
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(screen.getByRole("button", { name: "Design" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Release notes" }),
+  );
+  expect(
+    screen.queryByRole("button", { name: /updating channels/ }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" })).toBe(edge);
+});
+
+test.each(["back", "stay", "end", "failure"])(
+  "a slow page retry keeps its keyboard position (%s)",
+  async (mode) => {
+    const { account } = setup();
+    let finish!: () => void;
+    const read = account.readChannelDirectoryPage;
+    read
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              mode === "failure"
+                ? reject(Error("offline"))
+                : resolve({
+                    items: [room("d", "Design")],
+                    hasMore: mode !== "end",
+                  });
+          }),
+      );
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    await act(async () => atEdge());
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    fireEvent.click(retry);
+    const previous = screen.getByRole("button", { name: "Release notes" });
+    if (mode === "back") previous.focus();
+    await act(async () => finish());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(
+      mode === "back"
+        ? previous
+        : mode === "failure"
+          ? retry
+          : screen.getByRole("button", { name: "Design" }),
+    );
+  },
+);
+
+test.each(["page", "refresh"])(
+  "a pointer retry of the %s never jumps to an added row",
+  async (kind) => {
+    const { account, update } = setup();
+    account.readChannelDirectoryPage
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({
+        items: [available, room("d", "Design")],
+        hasMore: false,
+      });
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    if (kind === "page") await act(async () => atEdge());
+    else {
+      update({ visible: false });
+      update({});
+    }
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    showDirectoryRows(retry);
+    retry.focus();
+    fireEvent.click(retry, { detail: 1 });
+    await screen.findByRole("button", { name: "Design" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Release notes" }),
+    );
+  },
+);
+
+test("reconnect resumes an interrupted first-page retry exactly once", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockRejectedValueOnce(Error("network"))
+    .mockReturnValueOnce(new Promise<never>(() => {}));
+  browse();
+  await advance(0);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await advance(0);
+  update({ online: false });
+  expect(read.mock.calls[1][1]?.aborted).toBe(true);
+  update({});
+  await advance(100);
+  expect(read.mock.calls.map(([query]) => query.page)).toEqual([0, 0, 0]);
+  expect(screen.getByText("Release notes")).toBeTruthy();
+});

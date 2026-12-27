@@ -18,6 +18,7 @@ import {
   DirectoryPosition,
   type DirectoryVisit,
   directoryFocusFallback,
+  firstNewDirectoryRow,
   useDirectoryStart,
 } from "./DirectoryPosition.tsx";
 import {
@@ -79,7 +80,7 @@ export function AvailableChannels({
     opener = useRef<HTMLButtonElement | null>(null),
     statusHeading = useRef<HTMLHeadingElement>(null);
   const refreshOnReturn = useRef<"visit" | { query: string } | null>(null);
-  const retryRows = useRef<Set<string> | null>(null);
+  const retryRows = useRef<readonly { id: string }[] | null>(null);
   useEffect(() => {
     const next = {
       list: openChannelDirectoryList(account, teamId, "public"),
@@ -135,7 +136,12 @@ export function AvailableChannels({
     }
   }, [page?.status, search?.status, sessionIssue, denied, model]);
   // A manual retry keeps its inline control and reason until the request settles.
-  // Automatic refreshes have no inline notice and only use the header.
+  // An automatic refresh keeps any prior failure until the replacement commits.
+  // A pointer click can focus a button too. Only keyboard activation
+  // should take the reader to a new row outside the current viewport.
+  const [keyboardRetry, setKeyboardRetry] = useState<"refresh" | "page" | null>(
+    null,
+  );
   const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
     null,
   );
@@ -144,14 +150,15 @@ export function AvailableChannels({
     if (!model) return;
     if (!visible) refreshOnReturn.current = "visit";
     if (!active || !online || !membershipKnown || denied) {
-      // pause() keeps the confirmed rows and resets the status to ready.
+      // pause() keeps the confirmed rows and restores prior failures.
       // Remember only the interrupted refresh, never a continuation or join.
-      const reading = query ? model.search : model.list;
       if (
         active &&
         !denied &&
         !retryReason &&
-        reading.getSnapshot().status === "refreshing"
+        (query
+          ? model.search.getSnapshot().status === "refreshing"
+          : model.list.getSnapshot().refreshing)
       )
         refreshOnReturn.current = { query };
       model.list.pause();
@@ -178,7 +185,7 @@ export function AvailableChannels({
       const page = model.list.getSnapshot();
       if (reenter && page.hasResponse) void model.list.refresh();
       else if (page.status === "idle") void model.list.more();
-      else if (reenter && page.failed) void model.list.retry();
+      else if (reenter) void model.list.retry();
     }
   }, [
     active,
@@ -200,6 +207,8 @@ export function AvailableChannels({
       !button ||
       !model ||
       page?.status !== "ready" ||
+      page.refreshing ||
+      page.refreshFailure ||
       !page.hasMore
     )
       return;
@@ -220,12 +229,13 @@ export function AvailableChannels({
     const before = retryRows.current;
     if (!before || !active || status === "loading" || denied) return;
     retryRows.current = null;
-    const first = rows.find((row) => !before.has(row.id));
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement !== region.current
+    )
+      return;
     const target =
-      first &&
-      region.current?.querySelector<HTMLButtonElement>(
-        `[data-directory-id="${first.id}"]`,
-      );
+      region.current && firstNewDirectoryRow(region.current, before, rows);
     (
       target ||
       edge.current ||
@@ -246,7 +256,7 @@ export function AvailableChannels({
     searching ? search?.hasResponse : page?.hasResponse,
   );
   const failed = status === "network" || status === "storage";
-  const refreshing = status === "refreshing";
+  const refreshing = searching ? status === "refreshing" : !!page?.refreshing;
   useDirectoryProgress(
     onProgress,
     "available",
@@ -259,22 +269,31 @@ export function AvailableChannels({
       !hasResponse &&
       (status === "loading" || status === "idle")
     : !["offline", "network", "storage"].includes(state.status);
-  const refreshFailed =
-    hasResponse && failed && (searching || page?.failed === "refresh");
+  const refreshFailure = searching
+    ? hasResponse && failed
+      ? status
+      : null
+    : page?.refreshFailure;
+  const refreshDisabled = refreshing || status === "loading";
   useLayoutEffect(() => {
     if (!active || !refreshing) setRetryReason(null);
   }, [active, refreshing]);
-  const refreshIssue = refreshFailed ? status : refreshing ? retryReason : null;
+  const refreshIssue = refreshFailure ?? (refreshing ? retryReason : null);
+  const retryingPage = !searching && !!page?.retryingPage;
+  const pageRetry = failed || retryingPage;
   const tail = !!page?.hasMore && !searching;
-  function retryDirectory() {
-    if (!hasResponse || (!refreshFailed && !searching))
-      retryRows.current = new Set(rows.map((r) => r.id));
-    if (refreshFailed) setRetryReason(status);
+  function retryFirstRead() {
+    // Park focus while the retry button is replaced. Otherwise DirectoryPosition
+    // restores it to the first visible row before the new rows arrive.
+    if (document.activeElement === edge.current)
+      region.current?.focus({ preventScroll: true });
+    retryRows.current = rows;
     void (searching ? model?.search.retry() : model?.list.retry());
   }
   const content = active && (
     <section
       ref={region}
+      tabIndex={-1}
       className="channel-directory panel-column"
       data-loading={firstRead || undefined}
       aria-label={text.available}
@@ -336,7 +355,7 @@ export function AvailableChannels({
           {hasResponse && (!online || refreshIssue) && (
             <PanelState
               variant="stale"
-              role={online && refreshFailed ? "alert" : "status"}
+              role={online && !refreshing ? "alert" : "status"}
               message={
                 !online
                   ? text.offlineResponse
@@ -350,13 +369,29 @@ export function AvailableChannels({
                 online &&
                 refreshIssue && (
                   <PanelRetry
-                    aria-disabled={refreshing || undefined}
+                    aria-label={
+                      pageRetry && !searching ? text.retryRefresh : undefined
+                    }
+                    data-directory-retry={
+                      keyboardRetry === "refresh" &&
+                      !searching &&
+                      refreshing &&
+                      retryReason
+                        ? ""
+                        : undefined
+                    }
+                    aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
-                      guardButtonActivation(event, refreshing)
+                      guardButtonActivation(event, refreshDisabled)
                     }
-                    onClick={() => {
-                      if (!refreshing) retryDirectory();
+                    onClick={(event) => {
+                      if (refreshDisabled) return;
+                      setKeyboardRetry(event.detail === 0 ? "refresh" : null);
+                      setRetryReason(refreshIssue);
+                      void (searching
+                        ? model?.search.retry()
+                        : model?.list.refresh());
                     }}
                   >
                     {common.retry}
@@ -392,7 +427,11 @@ export function AvailableChannels({
               title={searching ? text.searchFailed : text.loadFailed}
               message={status === "storage" ? common.storage : common.network}
               action={
-                <PanelRetry ref={edge} onClick={retryDirectory}>
+                <PanelRetry
+                  ref={edge}
+                  onClick={retryFirstRead}
+                  onKeyDown={(event) => guardButtonActivation(event)}
+                >
                   {common.retry}
                 </PanelRetry>
               }
@@ -416,39 +455,54 @@ export function AvailableChannels({
           {rows.length > 0 && !tail && !searching && (
             <p role="status">{text.end}</p>
           )}
-          {((tail && (status === "ready" || refreshing)) ||
-            (online &&
-              hasResponse &&
-              (status === "loading" || (failed && !refreshFailed)))) && (
-            <PageEdge
-              surface="list"
-              loading={status === "loading"}
-              failed={failed}
-              description={
-                failed
-                  ? status === "storage"
-                    ? common.storage
-                    : common.network
-                  : status === "loading"
-                    ? text.loading
-                    : undefined
-              }
-            >
-              {status !== "loading" && (
-                <button
-                  className="page-edge__action text-action"
-                  type="button"
-                  ref={edge}
-                  disabled={!online || refreshing}
-                  onClick={
-                    failed ? retryDirectory : () => void model?.list.more()
-                  }
-                >
-                  {failed ? common.retry : text.more}
-                </button>
-              )}
-            </PageEdge>
-          )}
+          {tail &&
+            hasResponse &&
+            (status === "ready" ||
+              (online && (status === "loading" || failed))) && (
+              <PageEdge
+                surface="list"
+                loading={status === "loading"}
+                failed={failed}
+                description={
+                  failed
+                    ? status === "storage"
+                      ? common.storage
+                      : text.moreError
+                    : status === "loading"
+                      ? text.loading
+                      : undefined
+                }
+              >
+                {(status !== "loading" || retryingPage) && (
+                  <button
+                    className="page-edge__action text-action"
+                    type="button"
+                    ref={edge}
+                    aria-label={
+                      pageRetry && refreshFailure ? text.retryPage : undefined
+                    }
+                    data-directory-retry={
+                      keyboardRetry === "page" && retryingPage ? "" : undefined
+                    }
+                    aria-disabled={retryingPage || undefined}
+                    aria-busy={retryingPage || undefined}
+                    onKeyDown={(event) =>
+                      guardButtonActivation(event, retryingPage)
+                    }
+                    disabled={!online || refreshing}
+                    onClick={(event) => {
+                      if (retryingPage) return;
+                      if (failed) {
+                        setKeyboardRetry(event.detail === 0 ? "page" : null);
+                        void model?.list.retry();
+                      } else void model?.list.more();
+                    }}
+                  >
+                    {pageRetry ? common.retry : text.more}
+                  </button>
+                )}
+              </PageEdge>
+            )}
           {active && selected && (
             <DirectoryJoinDialog
               key={`${teamId}:${selected.id}`}
@@ -485,7 +539,7 @@ export function AvailableChannels({
         online,
         status,
         hasResponse,
-        refreshFailed,
+        refreshIssue,
         tail,
       ]}
     >
