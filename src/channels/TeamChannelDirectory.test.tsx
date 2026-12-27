@@ -1468,9 +1468,22 @@ test("a compact refresh action cannot outlive its Available search", async () =>
   expect(account.searchChannelDirectory).toHaveBeenCalledTimes(2);
 });
 
-test.each(["offline", "refresh"])(
-  "a page retry press started during %s needs a new activation after recovery",
-  async (reason) => {
+test.each([
+  ["offline", "pointer"],
+  ["refresh", "pointer"],
+  ["offline", "touch"],
+])(
+  "a page retry press started during %s with %s needs a new activation after recovery",
+  async (reason, input) => {
+    const down =
+      input === "touch" ? fireEvent.touchStart : fireEvent.pointerDown;
+    function release(edge: HTMLElement) {
+      if (input === "touch") {
+        fireEvent.touchEnd(edge);
+        fireEvent.mouseDown(edge);
+        fireEvent.mouseUp(edge);
+      } else fireEvent.pointerUp(edge);
+    }
     const { account, update } = setup();
     const read = account.readChannelDirectoryPage;
     const page = { items: [available], hasMore: true };
@@ -1497,7 +1510,7 @@ test.each(["offline", "refresh"])(
     await waitFor(() =>
       expect(edge.getAttribute("aria-disabled")).toBe("true"),
     );
-    fireEvent.pointerDown(edge);
+    down(edge);
     if (reason === "offline") update({});
     else
       await act(async () => {
@@ -1505,14 +1518,14 @@ test.each(["offline", "refresh"])(
       });
     expect(edge.hasAttribute("aria-disabled")).toBe(false);
     const before = read.mock.calls.length;
-    fireEvent.pointerUp(edge);
+    release(edge);
     await act(async () => {
       fireEvent.click(edge, { detail: 1 });
     });
     expect(read).toHaveBeenCalledTimes(before);
     read.mockResolvedValueOnce({ items: [], hasMore: false });
-    fireEvent.pointerDown(edge);
-    fireEvent.pointerUp(edge);
+    down(edge);
+    release(edge);
     await act(async () => {
       fireEvent.click(edge, { detail: 1 });
     });
@@ -1520,3 +1533,28 @@ test.each(["offline", "refresh"])(
     expect(read.mock.calls.at(-1)?.[0].page).toBe(1);
   },
 );
+
+test("a held header retry cannot switch from Available to My channels on loss of access", async () => {
+  const { account, update, refresh } = setup();
+  account.readChannelDirectoryPage
+    .mockResolvedValueOnce({ items: [available], hasMore: false })
+    .mockRejectedValueOnce(Error("offline"));
+  browseWide();
+  await screen.findByRole("button", { name: "Release notes" });
+  update({ visible: false });
+  update({});
+  const original = await screen.findByRole("button", { name: "Try again" });
+  original.focus();
+  fireEvent.pointerDown(original);
+  update({ canBrowse: false, state: { ...readState(), status: "network" } });
+  const replacement = await screen.findByRole("button", {
+    name: "Retry channel update",
+  });
+  fireEvent.pointerUp(replacement);
+  fireEvent.click(original, { detail: 1 });
+  expect(refresh).not.toHaveBeenCalled();
+  expect(original.isConnected).toBe(false);
+  expect(document.activeElement).toBe(replacement);
+  fireEvent.click(replacement, { detail: 0 });
+  expect(refresh).toHaveBeenCalledOnce();
+});

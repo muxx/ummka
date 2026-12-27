@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import {
   guardButtonActivation,
-  rememberPress,
+  pressStart,
   startedDisabled,
 } from "../controls/button-activation.ts";
 import {
@@ -212,6 +212,7 @@ export function useRefreshStatus(
   const action = (measureOnly = false) => (
     <button
       type="button"
+      key={failure.scope === undefined ? "retry" : `retry:${failure.scope}`}
       ref={measureOnly ? undefined : retry}
       disabled={measureOnly}
       aria-label={busy ? undefined : text.retryLabel}
@@ -220,7 +221,7 @@ export function useRefreshStatus(
       onFocus={remember}
       onBlur={forget}
       aria-disabled={blocked || undefined}
-      onPointerDown={rememberPress}
+      {...pressStart}
       aria-busy={busy || undefined}
       onKeyDown={(e) => guardButtonActivation(e, blocked)}
       onClick={
@@ -256,6 +257,7 @@ export function useRefreshStatus(
           <button
             type="button"
             className="channel-refresh-info"
+            key={failure.scope === undefined ? "info" : `info:${failure.scope}`}
             ref={opener}
             aria-hidden={below || (busy && !compact) || undefined}
             aria-label={busy ? text.busy : compact ? reason : undefined}
@@ -399,7 +401,7 @@ function RefreshDetails({
           data-tone="primary"
           ref={retry}
           aria-disabled={blocked || undefined}
-          onPointerDown={rememberPress}
+          {...pressStart}
           onKeyDown={(e) => guardButtonActivation(e, blocked)}
           onClick={
             blocked

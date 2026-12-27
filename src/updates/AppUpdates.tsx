@@ -21,7 +21,7 @@ import {
 } from "../build-platform";
 import {
   guardButtonActivation,
-  rememberPress,
+  pressStart,
   startedDisabled,
 } from "../controls/button-activation";
 import { openDialog, watchDialogs } from "../controls/open-dialog";
@@ -255,7 +255,7 @@ export function UpdateSettings({
             disabled={update.installing}
             aria-disabled={update.checkingDisabled || undefined}
             onKeyDown={update.deb ? guardDebAction : undefined}
-            onPointerDown={update.deb ? rememberPress : undefined}
+            {...(update.deb ? pressStart : undefined)}
             onClick={(event) => {
               if (!startedDisabled(event) && !update.checkingDisabled)
                 update.check("settings");
@@ -271,7 +271,7 @@ export function UpdateSettings({
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onKeyDown={update.deb ? guardDebAction : undefined}
-              onPointerDown={update.deb ? rememberPress : undefined}
+              {...(update.deb ? pressStart : undefined)}
               onClick={(event) => {
                 if (!startedDisabled(event) && !update.refreshing && notice.run)
                   update.runInSettings(notice.run, saveDrafts);
@@ -598,7 +598,7 @@ export function UpdateNotice({
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
                 onKeyDown={update.deb ? guardDebAction : undefined}
-                onPointerDown={update.deb ? rememberPress : undefined}
+                {...(update.deb ? pressStart : undefined)}
                 onClick={(event) => {
                   if (!startedDisabled(event)) notice.run?.(saveDrafts);
                 }}

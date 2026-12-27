@@ -25,12 +25,19 @@ export function firesTouchEvents(
 // An aria-disabled button stays focusable. Ignore pointer releases from
 // presses that started disabled, but allow keyboard and assistive clicks.
 const disabledPresses = new WeakSet<HTMLButtonElement>();
-export function rememberPress(event: React.PointerEvent<HTMLButtonElement>) {
+function rememberPress(event: React.SyntheticEvent<HTMLButtonElement>) {
   const button = event.currentTarget;
   if (button.getAttribute("aria-disabled") === "true")
     disabledPresses.add(button);
   else disabledPresses.delete(button);
 }
+
+// Older Android WebViews synthesize a click from touch without pointer events.
+// A compatibility mousedown must not replace the state captured on touchstart.
+export const pressStart = {
+  onPointerDown: rememberPress,
+  onTouchStart: rememberPress,
+};
 
 export function startedDisabled(event: React.MouseEvent<HTMLButtonElement>) {
   return event.detail > 0 && disabledPresses.has(event.currentTarget);

@@ -10,7 +10,7 @@ import {
 } from "react";
 import {
   guardButtonActivation,
-  rememberPress,
+  pressStart,
   startedDisabled,
 } from "../controls/button-activation.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
@@ -492,7 +492,7 @@ export function AvailableChannels({
                       keyboardPageRetry && retryingPage ? "" : undefined
                     }
                     aria-disabled={pageDisabled || undefined}
-                    onPointerDown={rememberPress}
+                    {...pressStart}
                     aria-busy={retryingPage || undefined}
                     onKeyDown={(event) =>
                       guardButtonActivation(event, pageDisabled)
