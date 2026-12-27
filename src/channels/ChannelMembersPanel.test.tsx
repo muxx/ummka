@@ -1029,6 +1029,37 @@ test.each([
   },
 );
 
+test("offline removal leaves the confirmation intact until the user can decide", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read.mockResolvedValue({ members: [ada, lin], nextPage: null });
+  const panel = (online: boolean) => (
+    <ChannelMembersPanel {...props} management={api} online={online} />
+  );
+  const { rerender } = render(panel(true));
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "Remove from channel?" }),
+  );
+  const remove = confirmation.getByRole("button", { name: "Remove" });
+  rerender(panel(false));
+  expect(remove.getAttribute("aria-disabled")).toBe("true");
+  expect(fireEvent.keyDown(remove, { key: "Enter" })).toBe(false);
+  fireEvent.click(remove);
+  expect(confirmation.queryByRole("status")).toBeNull();
+
+  rerender(panel(true));
+  expect(confirmation.getByRole("button", { name: "Remove" })).toBe(remove);
+  expect(remove.hasAttribute("aria-disabled")).toBe(false);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  expect(members).not.toHaveBeenCalled();
+});
+
 test("closing an unconfirmed removal refreshes the signed roster without another write", async () => {
   const { props, read } = setup();
   const { api, members } = management();
