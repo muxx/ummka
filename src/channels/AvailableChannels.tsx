@@ -23,6 +23,7 @@ import {
 } from "./DirectoryPosition.tsx";
 import {
   DirectoryChannelRow,
+  DirectoryMembershipState,
   DirectorySearch,
   directoryCopy,
   useDirectoryProgress,
@@ -268,7 +269,7 @@ export function AvailableChannels({
       online &&
       !hasResponse &&
       (status === "loading" || status === "idle")
-    : !["offline", "network", "storage"].includes(state.status);
+    : state.status === "loading" || state.status === "refreshing";
   const refreshFailure = searching
     ? hasResponse && failed
       ? status
@@ -312,29 +313,20 @@ export function AvailableChannels({
         />
       )}
       {createAction}
+      {!state.value && (
+        <DirectoryMembershipState
+          status={state.status}
+          language={language}
+          region={region}
+          retry={refresh}
+        />
+      )}
       {firstRead ? (
         <ListLoading
           key={searching ? "search" : "list"}
           message={searching ? text.search : common.loading}
         />
-      ) : !state.value ? (
-        state.status === "offline" ? (
-          <PanelState
-            variant="offline"
-            role="status"
-            title={common.offlineEmpty}
-            message={common.noCache}
-          />
-        ) : (
-          <PanelState
-            variant="error"
-            role="alert"
-            message={
-              state.status === "storage" ? common.storage : common.network
-            }
-          />
-        )
-      ) : denied ? (
+      ) : !state.value ? null : denied ? (
         <PanelState
           variant="error"
           role="alert"

@@ -14,11 +14,12 @@ import {
 } from "./DirectoryPosition.tsx";
 import {
   DirectoryChannelRow,
+  DirectoryMembershipState,
   DirectorySearch,
   directoryCopy,
 } from "./DirectorySurface.tsx";
 import { ListLoading } from "./ListLoading.tsx";
-import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { PanelState } from "./PanelState.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
 
@@ -51,6 +52,7 @@ export function JoinedChannelDirectory({
 }) {
   const text = directoryCopy[language],
     workspace = workspaceCopy[language];
+  const region = useRef<HTMLElement>(null);
   const emptyHeading = useRef<HTMLHeadingElement>(null);
   const [input, setInput] = useState(initial?.filter ?? "");
   const channels = state.value?.data.channels;
@@ -77,11 +79,12 @@ export function JoinedChannelDirectory({
   const { status } = state;
   const denied =
     status === "forbidden" || status === "unauthorized" || status === "session";
-  const unavailable = status === "network" || status === "storage";
   const firstRead =
     !state.value && (status === "loading" || status === "refreshing");
   const content = visible && (
     <section
+      ref={region}
+      tabIndex={-1}
       className="channel-directory panel-column"
       data-loading={firstRead || undefined}
       aria-label={text.joined}
@@ -94,73 +97,55 @@ export function JoinedChannelDirectory({
         />
       )}
       {!denied && createAction}
+      {firstRead && <ListLoading message={workspace.loading} />}
       {denied ? (
         <PanelState
           variant="error"
           role="alert"
           message={workspace.forbidden}
         />
+      ) : !state.value ? (
+        <DirectoryMembershipState
+          status={status}
+          language={language}
+          region={region}
+          retry={retry}
+        />
+      ) : matches.length ? (
+        <ul aria-label={text.joined} data-directory-rows>
+          {matches.map(({ channel, title }) => {
+            const kind = channel.kind === "P" ? "private" : "public";
+            const meta = channel.deleteAt > 0 ? text.archived : undefined;
+            return (
+              <DirectoryChannelRow
+                key={channel.id}
+                id={channel.id}
+                title={title}
+                name={[title, text[kind], meta].filter(Boolean).join(", ")}
+                purpose={channel.purpose}
+                fallback={text[kind]}
+                kind={meta ? "archived" : kind}
+                meta={meta}
+                onClick={() => choose(channel.id)}
+              />
+            );
+          })}
+        </ul>
+      ) : query ? (
+        <PanelState
+          variant="empty"
+          role="status"
+          title={text.noMatches}
+          titleRef={emptyHeading}
+          message={canBrowse ? text.changeQueryOrTab : text.changeQuery}
+        />
       ) : (
-        <>
-          {unavailable && !state.value && (
-            <PanelState
-              variant="error"
-              role="alert"
-              message={workspace[status]}
-              action={
-                <PanelRetry onClick={retry}>{workspace.retry}</PanelRetry>
-              }
-            />
-          )}
-          {status === "offline" && !state.value && (
-            <PanelState
-              variant="offline"
-              role="status"
-              title={workspace.offlineEmpty}
-              message={workspace.noCache}
-            />
-          )}
-          {firstRead && <ListLoading message={workspace.loading} />}
-          {state.value &&
-            (matches.length ? (
-              <ul aria-label={text.joined} data-directory-rows>
-                {matches.map(({ channel, title }) => {
-                  const kind = channel.kind === "P" ? "private" : "public";
-                  const meta = channel.deleteAt > 0 ? text.archived : undefined;
-                  return (
-                    <DirectoryChannelRow
-                      key={channel.id}
-                      id={channel.id}
-                      title={title}
-                      name={[title, text[kind], meta]
-                        .filter(Boolean)
-                        .join(", ")}
-                      purpose={channel.purpose}
-                      fallback={text[kind]}
-                      kind={meta ? "archived" : kind}
-                      meta={meta}
-                      onClick={() => choose(channel.id)}
-                    />
-                  );
-                })}
-              </ul>
-            ) : query ? (
-              <PanelState
-                variant="empty"
-                role="status"
-                title={text.noMatches}
-                titleRef={emptyHeading}
-                message={canBrowse ? text.changeQueryOrTab : text.changeQuery}
-              />
-            ) : (
-              <PanelState
-                variant="empty"
-                role="status"
-                title={workspace.empty}
-                titleRef={emptyHeading}
-              />
-            ))}
-        </>
+        <PanelState
+          variant="empty"
+          role="status"
+          title={workspace.empty}
+          titleRef={emptyHeading}
+        />
       )}
     </section>
   );
