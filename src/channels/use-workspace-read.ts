@@ -76,6 +76,7 @@ export function useWorkspaceRead<T, Confirmation>(
   online: boolean,
   read: () => Promise<T | null>,
   refresh: (signal: AbortSignal) => Promise<Confirmation>,
+  { retainOnStorageFailure = false }: { retainOnStorageFailure?: boolean } = {},
 ) {
   const access = useMemo(
     () => workspaceAccess(account, scope),
@@ -84,8 +85,8 @@ export function useWorkspaceRead<T, Confirmation>(
   const denied = useSyncExternalStore(access.subscribe, access.snapshot);
   const [attempt, setAttempt] = useState(0);
   const request = useMemo(
-    () => ({ scope, online, attempt }),
-    [scope, online, attempt],
+    () => ({ access, scope, online, attempt }),
+    [access, scope, online, attempt],
   );
   const observer = useRef<{
     request: typeof request;
@@ -93,7 +94,9 @@ export function useWorkspaceRead<T, Confirmation>(
   } | null>(null);
   const [result, setResult] = useState<{
     request: typeof request;
+    revision: number;
     state: WorkspaceRead<T>;
+    storageFallback: T | null;
     confirmation?: Confirmation;
   } | null>(null);
   const record = useCallback(
@@ -111,13 +114,28 @@ export function useWorkspaceRead<T, Confirmation>(
       } else if (confirmed && state.status === "ready") {
         access.observe(null);
       }
-      setResult({
+      const revision = access.revision;
+      const retain =
+        retainOnStorageFailure &&
+        state.status === "storage" &&
+        state.value === null &&
+        !access.snapshot();
+      // A failed device read is not an empty catalog. Never inherit a
+      // confirmation or cross a connection, team or access boundary.
+      setResult((previous) => ({
         request,
+        revision,
         state,
+        storageFallback:
+          retain &&
+          previous?.request.access === access &&
+          previous.revision === revision
+            ? (previous.state.value ?? previous.storageFallback)
+            : null,
         confirmation,
-      });
+      }));
     },
-    [access, request],
+    [access, request, retainOnStorageFailure],
   );
   useEffect(() => {
     if (request.scope === null) return;
@@ -157,7 +175,10 @@ export function useWorkspaceRead<T, Confirmation>(
     if (active?.request === request) active.controller.abort();
   }, [access, request]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const scoped = result?.request.scope === scope ? result : null;
+  const scoped =
+    result?.request.access === access && result.revision === access.revision
+      ? result
+      : null;
   const current = scoped?.request === request ? scoped : null;
   const state: WorkspaceRead<T> = denied
     ? { value: null, status: denied }
@@ -167,6 +188,8 @@ export function useWorkspaceRead<T, Confirmation>(
         : { value: null, status: "loading" }));
   return {
     state,
+    // Display only. Never supply the fallback to mutation or permission checks.
+    storageFallback: denied ? null : (scoped?.storageFallback ?? null),
     confirmation: denied ? undefined : current?.confirmation,
     retry,
     publish,

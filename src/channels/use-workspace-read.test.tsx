@@ -6,7 +6,7 @@ import {
   sidebarPreferences,
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
-import { useAccountPolicy } from "./use-workspace-read.ts";
+import { useAccountPolicy, useWorkspaceRead } from "./use-workspace-read.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -680,4 +680,117 @@ test("a confirmed disable hides custom status while account policy refreshes and
   await waitFor(() =>
     expect(result.current.server.value?.customUserStatusesEnabled).toBe(true),
   );
+});
+
+test.each(["same", "other team", "new connection", "default"] as const)(
+  "a first local failure can reuse only this directory observation (%s)",
+  async (change) => {
+    const account = { rid: 7 };
+    const read = vi
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce("saved")
+      .mockResolvedValueOnce("confirmed")
+      .mockRejectedValue(Error("storage"));
+    const refresh = vi.fn(async () => 1);
+    const { result, rerender, unmount } = renderHook(
+      ({ connection, scope, online }) =>
+        useWorkspaceRead(connection, scope, online, read, refresh, {
+          retainOnStorageFailure: change !== "default",
+        }),
+      { initialProps: { connection: account, scope: "team", online: true } },
+    );
+    await waitFor(() => expect(result.current.confirmation).toBe(1));
+    rerender({
+      connection: change === "new connection" ? { ...account } : account,
+      scope: change === "other team" ? "other" : "team",
+      online: false,
+    });
+    if (change === "other team" || change === "new connection")
+      expect(result.current.state.value).toBeNull();
+    await waitFor(() => expect(result.current.state.status).toBe("storage"));
+    expect(result.current.state.value).toBeNull();
+    expect(result.current.storageFallback).toBe(
+      change === "same" ? "confirmed" : null,
+    );
+    expect(result.current.confirmation).toBeUndefined();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    unmount();
+  },
+);
+
+test("an empty read replaces the retained directory even if the subsequent read fails", async () => {
+  const account = { rid: 7 };
+  const read = vi
+    .fn<() => Promise<string | null>>()
+    .mockResolvedValueOnce("visible")
+    .mockResolvedValueOnce(null)
+    .mockRejectedValue(Error("storage"));
+  const refresh = vi.fn(async () => true);
+  const { result, rerender, unmount } = renderHook(
+    (online) =>
+      useWorkspaceRead(account, "team", online, read, refresh, {
+        retainOnStorageFailure: true,
+      }),
+    { initialProps: false },
+  );
+  await waitFor(() => expect(result.current.state.value).toBe("visible"));
+  rerender(true);
+  await waitFor(() => expect(result.current.state.status).toBe("storage"));
+  expect(result.current.state.value).toBeNull();
+  expect(result.current.storageFallback).toBeNull();
+  expect(result.current.confirmation).toBeUndefined();
+  unmount();
+});
+
+test("a denial invalidates a prior directory even after another observer restores access", async () => {
+  const account = { rid: 7 };
+  const read = vi
+    .fn<() => Promise<string | null>>()
+    .mockResolvedValueOnce("visible")
+    .mockRejectedValue(Error("storage"));
+  const refresh = vi.fn(async () => true);
+  const { result, unmount } = renderHook(() =>
+    useWorkspaceRead(account, "team", false, read, refresh, {
+      retainOnStorageFailure: true,
+    }),
+  );
+  await waitFor(() => expect(result.current.state.value).toBe("visible"));
+  act(() => result.current.deny());
+  expect(result.current.state).toEqual({ status: "forbidden", value: null });
+  act(() => result.current.retry());
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  act(() => result.current.access.observe(null));
+  await waitFor(() => expect(result.current.state.status).toBe("storage"));
+  expect(result.current.state.value).toBeNull();
+  expect(result.current.storageFallback).toBeNull();
+  unmount();
+});
+
+test("a replacement directory wins over an older device read", async () => {
+  const account = { rid: 7 };
+  const held = deferred<string>();
+  const read = vi
+    .fn<() => Promise<string | null>>()
+    .mockResolvedValueOnce("visible")
+    .mockReturnValueOnce(held.promise)
+    .mockRejectedValue(Error("storage"));
+  const refresh = vi.fn(async () => 1);
+  const { result, unmount } = renderHook(() =>
+    useWorkspaceRead(account, "team", false, read, refresh, {
+      retainOnStorageFailure: true,
+    }),
+  );
+  await waitFor(() => expect(result.current.state.value).toBe("visible"));
+  act(() => result.current.retry());
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  act(() => result.current.publish("verified", 2));
+  await act(async () => held.resolve("stale"));
+  expect(result.current.state).toEqual({ status: "ready", value: "verified" });
+  expect(result.current.confirmation).toBe(2);
+  act(() => result.current.retry());
+  await waitFor(() => expect(result.current.state.status).toBe("storage"));
+  expect(result.current.state.value).toBeNull();
+  expect(result.current.storageFallback).toBe("verified");
+  expect(result.current.confirmation).toBeUndefined();
+  unmount();
 });

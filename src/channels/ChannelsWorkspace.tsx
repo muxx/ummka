@@ -900,6 +900,7 @@ export function ChannelsWorkspace({
     online,
     read,
     refresh,
+    { retainOnStorageFailure: true },
   );
   const roles = useTeamRoles(
     connection,
@@ -1038,6 +1039,10 @@ export function ChannelsWorkspace({
   const { available, departed } = sidebarActions;
   const snapshot = useMemo(() => available(visited), [available, visited]);
   const published = useMemo(() => available(stored), [available, stored]);
+  const joinedFallback = useMemo(
+    () => available(storedDirectory.storageFallback),
+    [available, storedDirectory.storageFallback],
+  );
   const directory = {
     ...storedDirectory,
     state: useMemo(
@@ -5832,6 +5837,7 @@ export function ChannelsWorkspace({
             teamId={team.id}
             language={language}
             state={directory.state}
+            joinedFallback={joinedFallback}
             canBrowse={
               permission("team", "list_team_channels") === "allowed" &&
               permission("team", "join_public_channels") === "allowed"

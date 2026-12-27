@@ -54,6 +54,7 @@ export type DirectoryFocus = "previous" | "filter";
 export function TeamChannelDirectory({
   canBrowse,
   creation,
+  joinedFallback,
   visible = true,
   initial,
   ref,
@@ -66,6 +67,7 @@ export function TeamChannelDirectory({
     createPrivate: boolean;
     choose: (id: string) => void;
   };
+  joinedFallback?: TeamSidebar | null;
   visible?: boolean;
   initial?: DirectoryVisit;
   ref?: Ref<(focus: DirectoryFocus) => boolean>;
@@ -90,11 +92,15 @@ export function TeamChannelDirectory({
     canBrowse &&
     !["forbidden", "unauthorized", "session"].includes(props.state.status);
   const available = eligible && tab === "available";
+  const joinedState =
+    joinedFallback && !props.state.value
+      ? { ...props.state, value: joinedFallback }
+      : props.state;
   useDirectoryProgress(
     props.onProgress,
     "joined",
     visible && !available,
-    props.online && !!props.state.value && props.state.status === "refreshing",
+    props.online && !!joinedState.value && props.state.status === "refreshing",
   );
   const text = directoryCopy[props.language];
   const createText = createTeamChannelCopy[props.language];
@@ -235,7 +241,7 @@ export function TeamChannelDirectory({
   const joined = (
     <JoinedChannelDirectory
       language={props.language}
-      state={props.state}
+      state={joinedState}
       choose={props.choose}
       retry={props.refresh}
       headingVisible={!eligible}
@@ -245,92 +251,90 @@ export function TeamChannelDirectory({
       createAction={!available && createAction}
     />
   );
-  if (!eligible)
-    return (
-      <div className="team-channel-directory" onFocusCapture={captureFocus}>
-        <div className="directory-scroll" ref={joinedScroll}>
-          {joined}
-        </div>
-        {createNotice}
-        {createDialog}
-      </div>
-    );
   return (
     <div className="team-channel-directory" onFocusCapture={captureFocus}>
-      <div className="directory-tab-strip">
-        <div
-          role="tablist"
-          className="directory-tabs panel-column panel-tabs"
-          aria-label={text.title}
-          onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
-              return;
-            event.preventDefault();
-            const next =
-              event.key === "Home"
-                ? "joined"
-                : event.key === "End"
-                  ? "available"
-                  : available
-                    ? "joined"
-                    : "available";
-            select(next);
-            (next === "joined"
-              ? joinedButton
-              : availableButton
-            ).current?.focus();
-          }}
-        >
-          {(["joined", "available"] as const).map((name) => (
-            <button
-              type="button"
-              className="panel-tabs__tab"
-              role="tab"
-              key={name}
-              id={id + name}
-              ref={name === "joined" ? joinedButton : availableButton}
-              aria-selected={name === tab}
-              aria-controls={`${id}${name}-panel`}
-              tabIndex={name === tab ? 0 : -1}
-              onClick={() => select(name)}
-            >
-              {name === "joined"
-                ? text.joined
-                : availableDirectoryCopy[props.language].available}
-            </button>
-          ))}
+      {eligible && (
+        <div className="directory-tab-strip">
+          <div
+            role="tablist"
+            className="directory-tabs panel-column panel-tabs"
+            aria-label={text.title}
+            onKeyDown={(event) => {
+              if (
+                !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
+              )
+                return;
+              event.preventDefault();
+              const next =
+                event.key === "Home"
+                  ? "joined"
+                  : event.key === "End"
+                    ? "available"
+                    : available
+                      ? "joined"
+                      : "available";
+              select(next);
+              (next === "joined"
+                ? joinedButton
+                : availableButton
+              ).current?.focus();
+            }}
+          >
+            {(["joined", "available"] as const).map((name) => (
+              <button
+                type="button"
+                className="panel-tabs__tab"
+                role="tab"
+                key={name}
+                id={id + name}
+                ref={name === "joined" ? joinedButton : availableButton}
+                aria-selected={name === tab}
+                aria-controls={`${id}${name}-panel`}
+                tabIndex={name === tab ? 0 : -1}
+                onClick={() => select(name)}
+              >
+                {name === "joined"
+                  ? text.joined
+                  : availableDirectoryCopy[props.language].available}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <div
         className="directory-scroll"
         ref={joinedScroll}
         hidden={available}
-        role="tabpanel"
-        aria-labelledby={`${id}joined`}
-        id={`${id}joined-panel`}
+        {...(eligible && {
+          role: "tabpanel" as const,
+          "aria-labelledby": `${id}joined`,
+          id: `${id}joined-panel`,
+        })}
       >
         {!available && joined}
       </div>
-      <div
-        hidden={!available}
-        data-available=""
-        ref={availableScroll}
-        role="tabpanel"
-        aria-labelledby={`${id}available`}
-        id={`${id}available-panel`}
-        className="directory-scroll"
-      >
-        {started && (
-          <AvailableChannels
-            {...props}
-            selectedTab={available}
-            visible={visible}
-            scroll={availableScroll}
-            initial={start?.available ? start : undefined}
-            createAction={available && createAction}
-          />
-        )}
-      </div>
+      {eligible && (
+        <div
+          hidden={!available}
+          data-available=""
+          ref={availableScroll}
+          role="tabpanel"
+          aria-labelledby={`${id}available`}
+          id={`${id}available-panel`}
+          className="directory-scroll"
+        >
+          {started && (
+            <AvailableChannels
+              {...props}
+              selectedTab={available}
+              visible={visible}
+              scroll={availableScroll}
+              initial={start?.available ? start : undefined}
+              createAction={available && createAction}
+            />
+          )}
+        </div>
+      )}
       {createNotice}
       {createDialog}
     </div>
