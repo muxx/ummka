@@ -422,7 +422,11 @@ function RefreshDetails({
     >
       <div className="modal-scroll">
         <header>
-          <h2 id={title} aria-live="polite">
+          <h2
+            id={title}
+            aria-live="polite"
+            data-reserve={failure.busy ? text.reason : text.busy}
+          >
             {failure.busy ? text.busy : text.reason}
           </h2>
           <DialogCloseButton
