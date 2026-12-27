@@ -57,7 +57,7 @@ type OpenList = {
   readNeeded: boolean;
   refreshNeeded?: Refresh;
   readFailed: boolean;
-  refreshFailed: boolean;
+  syncIssue?: "failed" | "reading";
   catalogRetry?: "shared" | "requested";
   unsubscribe?: () => void;
   selection?: {
@@ -127,7 +127,7 @@ export function createWorkingDraftList(
     let status: Status;
     if (list.readFailed) status = "failed";
     else if (!list.availability.online) status = "offline";
-    else if (list.refreshFailed) status = "failed";
+    else if (list.syncIssue) status = "failed";
     else if (
       list.refreshNeeded === "workspace" &&
       list.availability.installation === null
@@ -139,12 +139,13 @@ export function createWorkingDraftList(
     else status = "ready";
     snapshot = { value, status };
     if (status === "failed" && value?.drafts.length) {
-      const sync = list.refreshFailed && list.availability.online;
+      const sync = !!list.syncIssue && list.availability.online;
       snapshot.failure = {
         local: list.readFailed,
         sync,
         busy:
-          (list.readFailed && list.reading) || (sync && request?.list === list),
+          (list.readFailed && list.reading) ||
+          (sync && (request?.list === list || list.syncIssue === "reading")),
       };
     }
     notify();
@@ -169,7 +170,7 @@ export function createWorkingDraftList(
       return;
     }
     if (source === "storage") list.readFailed = true;
-    else list.refreshFailed = true;
+    else list.syncIssue = "failed";
     if (issue === "forbidden") list.value = null;
     // Both callers publish after clearing the pending read in finally.
   }
@@ -209,6 +210,7 @@ export function createWorkingDraftList(
       }
     } finally {
       list.reading = false;
+      if (list.syncIssue === "reading") list.syncIssue = undefined;
       publish(list);
     }
   }
@@ -240,7 +242,10 @@ export function createWorkingDraftList(
         },
       });
       if (active !== list || signal.aborted) return;
-      list.refreshFailed = false;
+      // A retry is still pending until the published snapshot can replace
+      // the retained rows, including a reread queued behind a local read.
+      list.syncIssue =
+        list.syncIssue && list.value?.drafts.length ? "reading" : undefined;
       // Even a superseded ticket can leave a newer signed snapshot in SQLite.
       readAgain(list);
     } catch (error) {
@@ -378,7 +383,6 @@ export function createWorkingDraftList(
         readNeeded: false,
         refreshNeeded: availability.online ? "workspace" : undefined,
         readFailed: false,
-        refreshFailed: false,
       };
       active = list;
       const unsubscribe = account.subscribeToDraftChanges(() =>
@@ -499,7 +503,7 @@ export function createWorkingDraftList(
       // Repeated clicks share the existing attempt on each failed source.
       const local = list.readFailed && !list.reading;
       const sync =
-        list.refreshFailed &&
+        list.syncIssue === "failed" &&
         list.availability.online &&
         request?.list !== list;
       retryCatalog(list, sync);

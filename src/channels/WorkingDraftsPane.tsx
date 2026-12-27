@@ -53,6 +53,8 @@ const copy = {
     localFailed: "Couldn’t read drafts on this device",
     syncFailed: "Couldn’t sync drafts",
     bothFailed: "Couldn’t read or sync drafts",
+    localUpdated: "Drafts on this device updated",
+    syncChecked: "Draft sync check completed",
     previousList: "Showing the previous list.",
     previousVersions: "Versions from other devices may be out of date.",
     failed: "Couldn’t read drafts.",
@@ -100,6 +102,8 @@ const copy = {
     localFailed: "Не удалось прочитать черновики на устройстве",
     syncFailed: "Не удалось синхронизировать черновики",
     bothFailed: "Не удалось прочитать и синхронизировать черновики",
+    localUpdated: "Черновики на устройстве обновлены",
+    syncChecked: "Проверка синхронизации черновиков завершена",
     previousList: "Показан прежний список.",
     previousVersions: "Версии с других устройств могли устареть.",
     failed: "Не удалось прочитать черновики",
@@ -377,6 +381,23 @@ export function WorkingDraftHeading({
   const retained = !!value?.drafts.length;
   const offline = retained && !online;
   const disabled = retained && !offline && value?.server.kind === "disabled";
+  const local = !!failure?.local;
+  const sync = !!failure?.sync;
+  const previous = useRef({ local, sync });
+  const [success, setSuccess] = useState("");
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { local, sync };
+    setSuccess(
+      visible && online && !disabled
+        ? before.local && !local && sync
+          ? text.localUpdated
+          : before.sync && !sync && local
+            ? text.syncChecked
+            : ""
+        : "",
+    );
+  }, [local, sync, visible, online, disabled, text]);
   const status = useRefreshStatus(
     failure && visible
       ? {
@@ -389,6 +410,7 @@ export function WorkingDraftHeading({
     language,
     visible,
     {
+      success,
       reason: failure?.local
         ? failure.sync
           ? text.bothFailed
@@ -433,6 +455,9 @@ export function WorkingDraftHeading({
       </span>
       <span className="list-announcement" aria-live="polite">
         {status.announcement}
+      </span>
+      <span className="list-announcement" aria-live="polite">
+        {status.success}
       </span>
       {status.indicator}
     </>

@@ -1432,3 +1432,84 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a signed Drafts retry keeps the original dialog through the local reread",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    const local = deferred<DraftList>();
+    readWorkingDrafts.mockReturnValueOnce(local.promise);
+    const attempts = refresh.mock.calls.length;
+    refresh.mockResolvedValueOnce(true);
+    retry.focus();
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(dialog.isConnected).toBe(true);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.textContent).toBe("Checking…");
+    fireEvent.click(retry);
+    await act(async () => local.reject(Error("busy")));
+    expect(within(dialog).getByRole("heading").textContent).toBe(
+      "Couldn’t read drafts on this device",
+    );
+    expect(
+      within(dialog)
+        .getByText("Draft sync check completed")
+        .getAttribute("aria-live"),
+    ).toBe("polite");
+    expect(document.activeElement).toBe(retry);
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "recovering local drafts announces partial success once while sync still fails",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    account.refreshStoredSyncedDrafts.mockRejectedValue(Error("offline"));
+    readWorkingDrafts.mockRejectedValueOnce(Error("busy"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Couldn’t read or sync drafts",
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const updated = { ...channelDraft, message: "New local version" };
+    readWorkingDrafts.mockResolvedValueOnce(draftList([updated]));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await within(dialog).findByRole("heading", {
+      name: "Couldn’t sync drafts",
+    });
+    expect(screen.getByText("New local version")).toBeTruthy();
+    const success = "Drafts on this device updated";
+    expect(within(dialog).getByText(success).getAttribute("aria-live")).toBe(
+      "polite",
+    );
+    expect(screen.getAllByText(success)).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByText(success)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    expect(screen.queryByText(success)).toBeNull();
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
