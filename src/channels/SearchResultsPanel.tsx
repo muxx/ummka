@@ -16,6 +16,7 @@ import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
+import { collectionCopy } from "./collection-copy.ts";
 import { ListLoading, ListRefresh } from "./ListLoading.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
@@ -259,7 +260,12 @@ export function SearchResultsPanel({
   const failedIn = text.failedIn(scopeName);
   const firstRead = loading && !hasRows;
   const showRetry = failed || retryingPage;
-  const canContinue = hasRows && online && !tab?.isEnd;
+  const canContinue = hasRows && !tab?.isEnd;
+  const pageDisabled = loading || !online;
+  const offlineResults = hasRows && !online;
+  const subtitle = offlineResults
+    ? `${collectionCopy[language].offlineCaption} · ${terms}`
+    : terms;
   useEffect(() => {
     const { restore: destination, focus: target } = opening.current;
     const pane = list.current;
@@ -332,10 +338,19 @@ export function SearchResultsPanel({
       matches?.item(waiting.rowCount) ?? matches?.item(matches.length - 1);
     (focusableResult(result) ?? editButton.current)?.focus();
   });
-  function requestTab(action: "more" | "retry") {
-    if (!session || loading) return;
-    void session[action]();
-  }
+  const pageAction = (
+    <PanelRetry
+      ref={tabAction}
+      aria-disabled={pageDisabled}
+      onKeyDown={(event) => guardButtonActivation(event, pageDisabled)}
+      onClick={() => {
+        if (!session || pageDisabled) return;
+        void (showRetry ? session.retry() : session.more());
+      }}
+    >
+      {showRetry ? text.retry : text.more}
+    </PanelRetry>
+  );
   const patterns = useMemo(() => searchResultPatterns(terms), [terms]);
   const conditions = searchConditions(terms);
   const foldButton = (
@@ -379,8 +394,17 @@ export function SearchResultsPanel({
             >
               {text.results}
             </h2>
-            <p data-tauri-drag-region={dragRegion}>{terms}</p>
+            <p
+              data-tauri-drag-region={dragRegion}
+              data-tooltip={subtitle}
+              data-tooltip-overflow=""
+            >
+              {subtitle}
+            </p>
           </div>
+          <span className="list-announcement" role="status">
+            {offlineResults ? text.offline : ""}
+          </span>
           <ListRefresh
             key={selected}
             active={loading && hasRows}
@@ -494,7 +518,7 @@ export function SearchResultsPanel({
           )}
         </div>
 
-        {!online && (
+        {!online && !hasRows && (
           <p
             className="panel-text--secondary search-result-explanation"
             role="status"
@@ -578,19 +602,7 @@ export function SearchResultsPanel({
                 <span role="alert">{denied ? text.unavailable : failedIn}</span>
               )
             }
-            action={
-              !denied &&
-              online && (
-                <PanelRetry
-                  ref={tabAction}
-                  aria-disabled={loading}
-                  onKeyDown={(event) => guardButtonActivation(event, loading)}
-                  onClick={() => requestTab("retry")}
-                >
-                  {text.retry}
-                </PanelRetry>
-              )
-            }
+            action={!denied && online && pageAction}
           />
         )}
         {firstRead && (
@@ -659,18 +671,7 @@ export function SearchResultsPanel({
               variant={showRetry ? "stale" : "empty"}
               role={failed ? "alert" : undefined}
               message={showRetry ? text.failed : undefined}
-              action={
-                canContinue && (
-                  <PanelRetry
-                    ref={tabAction}
-                    aria-disabled={loading}
-                    onKeyDown={(event) => guardButtonActivation(event, loading)}
-                    onClick={() => requestTab(failed ? "retry" : "more")}
-                  >
-                    {showRetry ? text.retry : text.more}
-                  </PanelRetry>
-                )
-              }
+              action={canContinue && pageAction}
             />
           </div>
         )}

@@ -8,12 +8,17 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import "./workspace-dom.test-utils.ts";
+
+beforeAll(async () => {
+  // Keep cold module evaluation outside the result and focus waits.
+  await import("./SearchResultsPanel.tsx");
+});
 
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -34,7 +39,7 @@ const third = {
 };
 const channel = "c".repeat(26);
 const post = "p".repeat(26);
-function fixture() {
+function fixture({ moreFiles = false } = {}) {
   let rows = ["from:anya выпуск", "ретро"];
   return {
     readChannelFile: vi.fn<SearchAccount["readChannelFile"]>(),
@@ -85,7 +90,7 @@ function fixture() {
             name: "release.pdf",
           },
         ],
-        isEnd: true,
+        isEnd: !moreFiles,
         firstInaccessibleFileTime: 0,
       }),
   } satisfies SearchAccount;
@@ -1880,4 +1885,72 @@ test("drops previous team replies, permits manual values after refusal and gives
   fireEvent.click(day);
   expect(input.value).toBe("before:2024-02-29 ");
   expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
+test.each(["posts", "files"])(
+  "%s keep the result edge and its focus across a disconnect",
+  async (kind) => {
+    const files = kind === "files";
+    const account = fixture({ moreFiles: files });
+    const view = render(<Window account={account} />);
+    await submitSearch("релиз");
+    const heading = screen.getByRole("heading", { name: "Результаты поиска" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    if (files) {
+      fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
+      await screen.findByText(tooltipText("release.pdf"));
+    }
+    const read = files
+      ? account.readFileSearchPage
+      : account.readPostSearchPage;
+    const more = screen.getByRole("button", { name: "Показать ещё" });
+    more.focus();
+    view.rerender(<Window account={account} online={false} />);
+    expect(document.activeElement).toBe(more);
+    expect(more.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Без сети · релиз").closest("header")).toBeTruthy();
+    expect(screen.getByText("Нет соединения.").getAttribute("role")).toBe(
+      "status",
+    );
+    expect(
+      screen.getByRole("button", { name: "Изменить запрос, релиз" }),
+    ).toBeTruthy();
+    for (const key of ["Enter", " "])
+      expect(fireEvent.keyDown(more, { key })).toBe(false);
+    fireEvent.click(more);
+    expect(read).toHaveBeenCalledOnce();
+    view.rerender(<Window account={account} />);
+    expect(read).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(more);
+    expect(screen.queryByText("Нет соединения.")).toBeNull();
+    read.mockRejectedValueOnce(new TypeError("network"));
+    fireEvent.click(more);
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    retry.focus();
+    view.rerender(<Window account={account} online={false} />);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    expect(read).toHaveBeenCalledTimes(2);
+    view.rerender(<Window account={account} />);
+    expect(document.activeElement).toBe(retry);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(read.mock.calls.map(([q]) => q.page)).toEqual([0, 1, 1]);
+  },
+);
+
+test("offline completed searches do not gain a continuation on reconnect", async () => {
+  const account = fixture();
+  const view = render(<Window account={account} />);
+  await submitSearch("релиз");
+  fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
+  await screen.findByText(tooltipText("release.pdf"));
+  for (const online of [false, true]) {
+    view.rerender(<Window account={account} online={online} />);
+    expect(screen.queryByRole("button", { name: "Показать ещё" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Повторить" })).toBeNull();
+  }
+  expect(account.readFileSearchPage).toHaveBeenCalledOnce();
 });

@@ -4,6 +4,7 @@ function reasonSuffix(reason: string) {
 
 export const collectionCopy = {
   en: {
+    offlineCaption: "Offline",
     count: (n: number) => `${n} ${n === 1 ? "message" : "messages"}`,
     loaded: (n: number) => `${n} loaded`,
     mentions: "Mentions",
@@ -96,6 +97,7 @@ export const collectionCopy = {
     refused: "The server didn’t confirm the change. You can try again.",
   },
   ru: {
+    offlineCaption: "Без сети",
     count: (n: number) => `Сообщений: ${n}`,
     loaded: (n: number) => `Загружено: ${n}`,
     mentions: "Упоминания",
