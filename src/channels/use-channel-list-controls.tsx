@@ -17,7 +17,6 @@ import {
 import { ListRefresh } from "./ListLoading.tsx";
 import { type RefreshCopy, useRefreshStatus } from "./RefreshStatus.tsx";
 import type { useChannelListPages } from "./use-channel-list-pages.ts";
-import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { useNextPageButton } from "./use-next-page-button.ts";
 
 export function useChannelListControls<Row>({
@@ -27,7 +26,7 @@ export function useChannelListControls<Row>({
   search,
   hidden,
   automatic = true,
-  inline = false,
+  inlineLoading = false,
   online,
   accessError,
   offlineAnnouncement,
@@ -44,7 +43,7 @@ export function useChannelListControls<Row>({
   search?: RefObject<HTMLInputElement | null>;
   hidden?: boolean;
   automatic?: boolean;
-  inline?: boolean;
+  inlineLoading?: boolean;
   online: boolean;
   accessError?: string;
   offlineAnnouncement?: string;
@@ -203,7 +202,6 @@ export function useChannelListControls<Row>({
     warm,
   ]);
 
-  const showInlineRefresh = useDelayedVisibility(inline && warm && loading);
   function repeat(button: HTMLButtonElement | null) {
     if (!button || retrying) return;
     button.focus({ preventScroll: true });
@@ -272,7 +270,9 @@ export function useChannelListControls<Row>({
           : !warm && loading
             ? {
                 variant:
-                  edge || inline ? ("pending" as const) : ("loading" as const),
+                  edge || inlineLoading
+                    ? ("pending" as const)
+                    : ("loading" as const),
                 message: edge ? t.loadingMore : copy.loading,
               }
             : exhausted
@@ -340,24 +340,15 @@ export function useChannelListControls<Row>({
           button={headerRetry}
           running={retrying}
           read={() => repeat(headerRetry.current)}
-          inline={inline}
         />
       );
   return {
     listAttributes: channelListAttributes(notice, loading),
     empty: exhausted,
     notice,
-    progress:
-      !inline &&
-      (retry || (
-        <ListRefresh active={warm && loading && !hidden} language={language} />
-      )),
-    headerStatus:
-      inline &&
-      (retry ||
-        (showInlineRefresh && (
-          <span className="panel-text--secondary">{t.updating}</span>
-        ))),
+    progress: retry || (
+      <ListRefresh active={warm && loading && !hidden} language={language} />
+    ),
     top: (
       <>
         {above && statusBlock}

@@ -221,26 +221,134 @@ test("keeps fetched matches visible and disabled while offline", async () => {
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });
 
-test("retries a failed refresh with the original query after reconnecting", async () => {
+test("announces a retained search in the header only after five seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const { open, account } = show();
+    const dialog = open();
+    fireEvent.change(dialog.getByRole("searchbox"), {
+      target: { value: "anna" },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const anna = dialog.getByRole("checkbox", { name: /Anna/ });
+    account.searchTeamMemberCandidates.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+    dialog.setOnline(false);
+    dialog.setOnline(true);
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    const announcement = () =>
+      dialog.queryByText("Updating the list…", { selector: '[role="status"]' });
+    expect(announcement()).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(announcement()?.closest("header")).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: /Anna/ })).toBe(anna);
+    dialog.setOnline(false);
+    expect(announcement()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const searchFailure = { name: "Couldn’t update search results" };
+
+test("retrying a retained search never repeats an invitation or membership check", async () => {
+  const { open, account } = show();
+  account.searchTeamMemberCandidates
+    .mockResolvedValueOnce([anna, mark])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([anna]);
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: " @a " } });
+  const selected = await dialog.findByRole("checkbox", { name: /Anna/ });
+  fireEvent.click(selected);
+  dialog.setOnline(false);
+  dialog.setOnline(true);
+  const warning = await dialog.findByRole("button", searchFailure);
+  expect(warning.closest("header")).toBeTruthy();
+  expect(dialog.getByRole("checkbox", { name: /Mark/ })).toBeTruthy();
+  fireEvent.click(warning);
+  const details = screen.getByRole("dialog", searchFailure);
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledTimes(2);
+  const retry = within(details).getByRole("button", { name: "Retry search" });
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry.getAttribute("aria-disabled")).toBeNull());
+  expect(screen.getByRole("dialog", searchFailure)).toBe(details);
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(dialog.queryByRole("checkbox", { name: /Mark/ })).toBeNull(),
+  );
+  expect((selected as HTMLInputElement).checked).toBe(true);
+  expect(dialog.getByRole("checkbox", { name: /Anna/ })).toBe(selected);
+  expect(document.activeElement).toBe(dialog.getByRole("heading"));
+  expect((search as HTMLInputElement).value).toBe(" @a ");
+  expect(
+    account.searchTeamMemberCandidates.mock.calls.map(([, term]) => term),
+  ).toEqual(["a", "a", "a", "a"]);
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+  expect(account.inviteTeamEmails).not.toHaveBeenCalled();
+  expect(account.readTeamInviteMemberships).not.toHaveBeenCalled();
+});
+
+test("resumes the member search after visiting Guests without restoring a stale warning", async () => {
   const { open, account } = show();
   account.searchTeamMemberCandidates
     .mockResolvedValueOnce([anna, mark])
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce([anna]);
-  const dialog = open();
-  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
-  await dialog.findByRole("checkbox", { name: /Mark/ });
+  const dialog = open(teamId, false, true, {
+    channels: [],
+    currentChannel: null,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const input = dialog.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(input, { target: { value: " @a " } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
   dialog.setOnline(false);
   dialog.setOnline(true);
-  const retry = await dialog.findByRole("button", { name: "Try again" });
-  expect(dialog.getByRole("checkbox", { name: /Mark/ })).toBeTruthy();
-  fireEvent.click(retry);
+  await dialog.findByRole("button", searchFailure);
+  fireEvent.click(dialog.getByRole("tab", { name: "Guests" }));
+  expect(dialog.queryByRole("button", searchFailure)).toBeNull();
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledTimes(2);
+  fireEvent.click(dialog.getByRole("tab", { name: "Members" }));
+  expect(dialog.queryByRole("button", searchFailure)).toBeNull();
+  expect(dialog.getByRole<HTMLInputElement>("searchbox").value).toBe(" @a ");
   await waitFor(() =>
     expect(dialog.queryByRole("checkbox", { name: /Mark/ })).toBeNull(),
   );
   expect(
-    account.searchTeamMemberCandidates.mock.calls.map(([, term]) => term),
-  ).toEqual(["a", "a", "a"]);
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).checked,
+  ).toBe(true);
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledTimes(3);
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+  expect(account.inviteTeamEmails).not.toHaveBeenCalled();
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+});
+
+test("clears the previous search warning when the query changes", async () => {
+  const { open, account } = show();
+  account.searchTeamMemberCandidates
+    .mockResolvedValueOnce([anna, mark])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([mark]);
+  const dialog = open();
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "a" } });
+  await dialog.findByRole("checkbox", { name: /Anna/ });
+  dialog.setOnline(false);
+  dialog.setOnline(true);
+  await dialog.findByRole("button", searchFailure);
+  search.focus();
+  fireEvent.change(search, { target: { value: "mark" } });
+  expect(dialog.queryByRole("button", searchFailure)).toBeNull();
+  await waitFor(() =>
+    expect(account.searchTeamMemberCandidates).toHaveBeenCalledTimes(3),
+  );
+  expect(document.activeElement).toBe(search);
 });
 
 test("the picker preserves partial outcomes and retries only the reselected member", async () => {
