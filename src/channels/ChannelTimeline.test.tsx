@@ -1083,34 +1083,49 @@ test.each([
   "manual",
   "latest",
   "two gaps",
+  "focus",
+  "focus scroll",
 ] as const)(
   "a missing unread interval waits for confirmation and respects %s movement",
-  (movement) => {
+  async (movement) => {
     const unread = createLiveUnread();
     const seen = post("seen", 1);
     const first = post("first", 2);
-    const after = post("after", 3);
+    const after = {
+      ...post("after", 3),
+      message:
+        "[One](https://example.test/one) [Two](https://example.test/two)",
+    };
+    const load = vi.fn();
     const show = (state: "empty" | "gap" | "two" | "joined") => (
-      <ChannelTimeline
-        {...base}
-        onLoadLatest={vi.fn()}
-        offline
-        page={
-          state === "two"
-            ? { ...page(after, first, seen), gapsBefore: [first.id, after.id] }
-            : state === "gap"
-              ? { ...page(after, seen), gapsBefore: [after.id] }
-              : page(after, first, seen)
-        }
-        unread={unread}
-        manualUnreadId={movement === "manual" ? after.id : undefined}
-        initialUnreadId={
-          state === "empty" ? null : state === "joined" ? first.id : after.id
-        }
-        initialUnreadGapId={
-          state === "two" ? first.id : state === "gap" ? after.id : null
-        }
-      />
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <ChannelTimeline
+          onReadEdge={load}
+          {...base}
+          onLoadLatest={vi.fn()}
+          offline
+          page={
+            state === "two"
+              ? {
+                  ...page(after, first, seen),
+                  gapsBefore: [first.id, after.id],
+                }
+              : state === "gap"
+                ? { ...page(after, seen), gapsBefore: [after.id] }
+                : page(after, first, seen)
+          }
+          unread={unread}
+          manualUnreadId={movement === "manual" ? after.id : undefined}
+          initialUnreadId={
+            state === "empty" ? null : state === "joined" ? first.id : after.id
+          }
+          initialUnreadGapId={
+            state === "two" ? first.id : state === "gap" ? after.id : null
+          }
+        />
+      </PublishedLinkNavigation>
     );
     const view = render(show("empty"));
     const pane = screen.getByRole("region");
@@ -1177,6 +1192,23 @@ test.each([
       expect(marker()).toBe(first.id);
       expect(pane.scrollTop).toBe(1400);
       return;
+    }
+    if (movement === "focus" || movement === "focus scroll") {
+      const user = userEvent.setup();
+      const link = screen.getByRole("link", { name: "Two" });
+      screen.getByRole("link", { name: "One" }).focus();
+      // Chromium can reveal the link before focusin, WebKit can do so later.
+      link.addEventListener(
+        movement === "focus" ? "focus" : "focusin",
+        () => {
+          pane.scrollTop = 852;
+          if (movement === "focus scroll") fireEvent.scroll(pane);
+        },
+        { once: true },
+      );
+      await user.tab();
+      expect(document.activeElement).toBe(link);
+      expect(load).not.toHaveBeenCalled();
     }
     if (movement === "pending" || movement === "delivered") {
       pane.scrollTop = 852;

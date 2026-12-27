@@ -188,7 +188,7 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
   onScrollIntent?: () => void;
-  onJump?: () => void;
+  onReaderPlacement?: () => void;
 };
 type ScrollSnapshot = ReadingSnapshot & {
   receipt?: ReturnType<typeof captureReceiptPosition>;
@@ -206,11 +206,17 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private focusFrame?: number;
 
+  private observeFocusScroll(pane: HTMLElement) {
+    // A native reveal moves the reader without requesting another page.
+    if (observeTimelineOffset(pane) && !this.position.isLayoutScroll(pane))
+      this.props.onReaderPlacement?.();
+  }
+
   private finishFocusScroll = () => {
     if (this.focusFrame === undefined) return;
     cancelAnimationFrame(this.focusFrame);
     this.focusFrame = undefined;
-    if (this.pane.current) observeTimelineOffset(this.pane.current);
+    if (this.pane.current) this.observeFocusScroll(this.pane.current);
   };
 
   private readonly scrollInput = createTimelineScrollInput(
@@ -386,7 +392,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || !focusLiveUnread(pane, id, loaded)) return false;
     this.cancelArrival();
     this.position.resetCorrection();
-    this.props.onJump?.();
+    this.props.onReaderPlacement?.();
     return true;
   }
   jumpToEnd(moveFocus: boolean, postId = this.props.page?.posts[0]?.id) {
@@ -394,7 +400,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane) return;
     this.cancelArrival();
     this.position.jumpToEnd(pane, this.props.historical);
-    this.props.onJump?.();
+    this.props.onReaderPlacement?.();
     if (moveFocus) {
       const row =
         postId &&
@@ -521,7 +527,11 @@ class TimelineScroller extends Component<ScrollProps> {
   };
 
   private handleReaderMovement(pane: HTMLElement, movement: number) {
-    if (!movement || this.focusFrame !== undefined) return;
+    if (!movement) return;
+    if (this.focusFrame !== undefined) {
+      this.props.onReaderPlacement?.();
+      return;
+    }
     if (this.centering.pending && this.centering.isZoomRounding(pane, movement))
       return;
     this.linkedPost = undefined;
@@ -797,7 +807,7 @@ class TimelineScroller extends Component<ScrollProps> {
               this.scrollInput.resetTouch();
               return;
             }
-            observeTimelineOffset(currentTarget);
+            this.observeFocusScroll(currentTarget);
             if (target !== currentTarget) {
               if (
                 this.linkedPost &&
@@ -1159,7 +1169,7 @@ export function ChannelTimeline({
         onPrepareEdge={onPrepareEdge}
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
-        onJump={consumeLanding}
+        onReaderPlacement={consumeLanding}
         onScrollIntent={() => {
           consumeLanding();
           cancelLatestJump();
