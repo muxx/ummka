@@ -23,6 +23,7 @@ import {
 } from "./DirectoryPosition.tsx";
 import {
   DirectoryChannelRow,
+  DirectoryMembershipState,
   DirectorySearch,
   directoryCopy,
   useDirectoryProgress,
@@ -154,6 +155,7 @@ export function AvailableChannels({
       // Remember only the interrupted refresh, never a continuation or join.
       if (
         active &&
+        membershipKnown &&
         !denied &&
         !retryReason &&
         (query
@@ -163,12 +165,12 @@ export function AvailableChannels({
         refreshOnReturn.current = { query };
       model.list.pause();
       model.search.pause();
-      if (!active) {
+      if (!active || !membershipKnown) {
         setSelected(null);
         opener.current = null;
         retryRows.current = null;
       }
-      if (!selectedTab) {
+      if (!selectedTab || !membershipKnown) {
         setInput("");
         model.search.setQuery("");
       }
@@ -263,12 +265,11 @@ export function AvailableChannels({
     active,
     online && membershipKnown && !denied && hasResponse && refreshing,
   );
-  const firstRead = state.value
-    ? !denied &&
-      online &&
-      !hasResponse &&
-      (status === "loading" || status === "idle")
-    : !["offline", "network", "storage"].includes(state.status);
+  const firstRead =
+    !denied &&
+    (state.value
+      ? online && !hasResponse && (status === "loading" || status === "idle")
+      : state.status === "loading" || state.status === "refreshing");
   const refreshFailure = searching
     ? hasResponse && failed
       ? status
@@ -312,28 +313,19 @@ export function AvailableChannels({
         />
       )}
       {createAction}
+      {!state.value && !denied && (
+        <DirectoryMembershipState
+          status={state.status}
+          language={language}
+          region={region}
+          retry={refresh}
+        />
+      )}
       {firstRead ? (
         <ListLoading
           key={searching ? "search" : "list"}
           message={searching ? text.search : common.loading}
         />
-      ) : !state.value ? (
-        state.status === "offline" ? (
-          <PanelState
-            variant="offline"
-            role="status"
-            title={common.offlineEmpty}
-            message={common.noCache}
-          />
-        ) : (
-          <PanelState
-            variant="error"
-            role="alert"
-            message={
-              state.status === "storage" ? common.storage : common.network
-            }
-          />
-        )
       ) : denied ? (
         <PanelState
           variant="error"
@@ -342,7 +334,7 @@ export function AvailableChannels({
           message={text.deniedMessage}
           titleRef={statusHeading}
         />
-      ) : (
+      ) : !state.value ? null : (
         <>
           {!online && !hasResponse && status !== "loading" && (
             <PanelState

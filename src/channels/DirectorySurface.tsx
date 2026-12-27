@@ -3,6 +3,7 @@ import {
   type RefObject,
   useId,
   useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
@@ -13,8 +14,11 @@ import {
 } from "./ChannelFieldText.tsx";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
+import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { useRefreshStatus } from "./RefreshStatus.tsx";
+import { workspaceCopy } from "./workspace-copy.ts";
+import type { WorkspaceRead } from "./workspace-data.ts";
 import "./channel-directory.css";
 
 export type DirectoryProgress = {
@@ -71,6 +75,61 @@ export const directoryCopy = {
     changeQueryOrTab: "Измените запрос или вкладку.",
   },
 } as const;
+
+// Both tabs need a membership snapshot before they can classify channels.
+export function DirectoryMembershipState({
+  status,
+  language,
+  region,
+  retry,
+}: {
+  status: WorkspaceRead<unknown>["status"];
+  language: EntryLanguage;
+  region: RefObject<HTMLElement | null>;
+  retry: () => void;
+}) {
+  const text = workspaceCopy[language];
+  const button = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  useLayoutEffect(() => {
+    if (!restore.current || status === "loading" || status === "refreshing")
+      return;
+    restore.current = false;
+    if (document.activeElement === region.current)
+      button.current?.focus({ preventScroll: true });
+  }, [status, region]);
+  if (status === "offline")
+    return (
+      <PanelState
+        variant="offline"
+        role="status"
+        title={text.offlineEmpty}
+        message={text.noCache}
+      />
+    );
+  if (status !== "network" && status !== "storage" && status !== "ready")
+    return null;
+  return (
+    <PanelState
+      variant="error"
+      role="alert"
+      message={status === "ready" ? text.noCache : text[status]}
+      action={
+        <PanelRetry
+          ref={button}
+          onKeyDown={(event) => guardButtonActivation(event)}
+          onClick={(event) => {
+            restore.current = document.activeElement === event.currentTarget;
+            if (restore.current) region.current?.focus({ preventScroll: true });
+            retry();
+          }}
+        >
+          {text.retry}
+        </PanelRetry>
+      }
+    />
+  );
+}
 
 export function DirectoryChannelRow({
   id,
