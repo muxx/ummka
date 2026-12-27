@@ -1069,3 +1069,32 @@ test.each(["back", "stay", "end", "failure"])(
     );
   },
 );
+
+test.each(["page", "refresh"])(
+  "a pointer retry of the %s never jumps to an added row",
+  async (kind) => {
+    const { account, update } = setup();
+    account.readChannelDirectoryPage
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({
+        items: [available, room("d", "Design")],
+        hasMore: false,
+      });
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    if (kind === "page") await act(async () => atEdge());
+    else {
+      update({ visible: false });
+      update({});
+    }
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    showDirectoryRows(retry);
+    retry.focus();
+    fireEvent.click(retry, { detail: 1 });
+    await screen.findByRole("button", { name: "Design" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Release notes" }),
+    );
+  },
+);

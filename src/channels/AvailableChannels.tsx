@@ -137,6 +137,11 @@ export function AvailableChannels({
   }, [page?.status, search?.status, sessionIssue, denied, model]);
   // A manual retry keeps its inline control and reason until the request settles.
   // An automatic refresh keeps any prior failure until the replacement commits.
+  // A pointer click can focus a button too. Only keyboard activation
+  // should take the reader to a new row outside the current viewport.
+  const [keyboardRetry, setKeyboardRetry] = useState<"refresh" | "page" | null>(
+    null,
+  );
   const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
     null,
   );
@@ -368,15 +373,21 @@ export function AvailableChannels({
                       pageRetry && !searching ? text.retryRefresh : undefined
                     }
                     data-directory-retry={
-                      !searching && refreshing && retryReason ? "" : undefined
+                      keyboardRetry === "refresh" &&
+                      !searching &&
+                      refreshing &&
+                      retryReason
+                        ? ""
+                        : undefined
                     }
                     aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
                       guardButtonActivation(event, refreshDisabled)
                     }
-                    onClick={() => {
+                    onClick={(event) => {
                       if (refreshDisabled) return;
+                      setKeyboardRetry(event.detail === 0 ? "refresh" : null);
                       setRetryReason(refreshIssue);
                       void (searching
                         ? model?.search.retry()
@@ -470,17 +481,21 @@ export function AvailableChannels({
                     aria-label={
                       pageRetry && refreshFailure ? text.retryPage : undefined
                     }
-                    data-directory-retry={retryingPage ? "" : undefined}
+                    data-directory-retry={
+                      keyboardRetry === "page" && retryingPage ? "" : undefined
+                    }
                     aria-disabled={retryingPage || undefined}
                     aria-busy={retryingPage || undefined}
                     onKeyDown={(event) =>
                       guardButtonActivation(event, retryingPage)
                     }
                     disabled={!online || refreshing}
-                    onClick={() => {
+                    onClick={(event) => {
                       if (retryingPage) return;
-                      if (failed) void model?.list.retry();
-                      else void model?.list.more();
+                      if (failed) {
+                        setKeyboardRetry(event.detail === 0 ? "page" : null);
+                        void model?.list.retry();
+                      } else void model?.list.more();
                     }}
                   >
                     {pageRetry ? common.retry : text.more}
