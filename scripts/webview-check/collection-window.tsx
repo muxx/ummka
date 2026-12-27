@@ -29,6 +29,27 @@ function excerptLabel(opener: HTMLButtonElement) {
 
 const click = (button: HTMLElement) => flushSync(() => fireEvent.click(button));
 
+function checkExcerptWidth(row: HTMLElement) {
+  const box = (selector: string) =>
+    row
+      .closest(".collection-open")
+      ?.querySelector(selector)
+      ?.getBoundingClientRect();
+  const author = box(".collection-author");
+  const stamp = box(".collection-date");
+  const excerpt = box(".collection-excerpt");
+  if (!author || !stamp || !excerpt)
+    throw Error("Missing author, date or excerpt in collection row");
+  if (
+    Math.abs(excerpt.left - author.left) > 1 ||
+    Math.abs(excerpt.right - stamp.right) > 1 ||
+    excerpt.top < stamp.bottom - 1
+  )
+    throw Error(
+      "The excerpt should use the full width below the author and date",
+    );
+}
+
 // Exercise the real header layout without holding a network request for five seconds.
 function checkCollectionProgress(row: HTMLElement) {
   const header = row.closest("aside")?.querySelector("header");
@@ -305,6 +326,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     )
       throw Error("Wrong collection layout for the native window");
     checkCollectionProgress(row);
+    checkExcerptWidth(row);
     const item = row.closest("li");
     if (!item) throw Error("Saved message is outside the list");
     const removal = within(item).getByRole("button", {
@@ -806,6 +828,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     if (document.activeElement !== pinsHeading(infoPins))
       throw Error("The first Pins response moved focus from its heading");
     checkCollectionProgress(infoPin);
+    checkExcerptWidth(infoPin);
     click(infoPin);
     await ui.findByRole("button", { name: "Back to pinned messages" });
     await back("info-row");
