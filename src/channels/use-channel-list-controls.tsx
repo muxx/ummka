@@ -250,7 +250,7 @@ export function useChannelListControls<Row>({
     activeWarning && !state.pages.length
       ? {
           ...activeWarning,
-          detail: t.restart,
+          detail: state.request.restarted ? t.restart : t.failed,
           reserveDetail: activeWarning.detail,
         }
       : activeWarning && before !== null

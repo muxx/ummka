@@ -695,6 +695,11 @@ test("blocks changed role actions until a reappearing member is refreshed", asyn
     list.getByRole("heading", { name: "Team members" }),
   );
   expect(actions.getAttribute("aria-disabled")).toBe("true");
+  Object.defineProperty(
+    search.closest("dialog")?.querySelector("header"),
+    "offsetWidth",
+    { value: 680 },
+  );
   finishCheck({ kind: "member", admin: false, guest: true });
   const retry = await list.findByRole("button", { name: "Try again" });
   expect(actions.getAttribute("aria-disabled")).toBe("true");
@@ -789,6 +794,7 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
     .mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 503 })),
     )
+    .mockRejectedValueOnce(Error("still offline"))
     .mockResolvedValue(hidden);
   change
     .mockResolvedValueOnce({ kind: "unconfirmed" })
@@ -816,17 +822,39 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
     { teamId, userId: vera.id },
     expect.any(AbortSignal),
   );
-  const retryRefresh = await list.findByRole("button", { name: "Try again" });
+  const failure = { name: "Couldn’t update team members" };
+  const warning = await list.findByRole("button", failure);
   expect(entry.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(entry);
   expect(
     screen.queryByRole("dialog", { name: "Remove from team?" }),
   ).toBeNull();
+  fireEvent.click(warning);
+  const dialog = screen.getByRole("dialog", failure);
+  expect(
+    within(dialog).getByText(/Roles and membership may have changed/),
+  ).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(warning);
+  fireEvent.click(warning);
+  const details = screen.getByRole("dialog", failure);
+  const retryRefresh = within(details).getByRole("button", {
+    name: "Try again",
+  });
+  fireEvent.click(retryRefresh);
+  await within(details).findByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(retryRefresh);
+  expect(entry.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(retryRefresh);
   await waitFor(() =>
     expect(entry.getAttribute("aria-disabled")).not.toBe("true"),
   );
-  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(document.activeElement).toBe(entry);
+  expect(details.isConnected).toBe(false);
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenCalledTimes(1);
   fireEvent.click(entry);
   const resumed = within(
     screen.getByRole("dialog", { name: "Remove from team?" }),
@@ -948,9 +976,13 @@ test("a missing member check during a pending team search keeps the retry in the
   fireEvent.change(list.getByRole("searchbox"), { target: { value: "lin" } });
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   finish({ kind: "member", admin: true, guest: false });
-  const retry = await list.findByRole("button", { name: "Try again" });
-  expect(retry.closest("header")).toBeTruthy();
-  fireEvent.click(retry);
+  const failure = { name: "Couldn’t update team members" };
+  const warning = await list.findByRole("button", failure);
+  expect(warning.closest("header")).toBeTruthy();
+  fireEvent.click(warning);
+  const details = within(screen.getByRole("dialog", failure));
+  expect(details.getByText("Couldn’t load the list")).toBeTruthy();
+  fireEvent.click(details.getByRole("button", { name: "Try again" }));
   await list.findByText("@lin");
   expect(change).not.toHaveBeenCalled();
   expect(check).toHaveBeenCalledOnce();

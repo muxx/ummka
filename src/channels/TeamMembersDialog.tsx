@@ -36,6 +36,11 @@ import "./team-members-dialog.css";
 export const teamMembersCopy = {
   en: {
     title: "Team members",
+    refresh: {
+      reason: "Couldn’t update team members",
+      detail:
+        "Showing the previous list. Roles and membership may have changed.",
+    },
     profileUnavailable: "Profile unavailable",
     search: "Find a team member",
     placeholder: "Name or @username",
@@ -48,6 +53,10 @@ export const teamMembersCopy = {
   },
   ru: {
     title: "Участники команды",
+    refresh: {
+      reason: "Не удалось обновить состав команды",
+      detail: "Показан прежний список. Состав команды и роли могли измениться.",
+    },
     profileUnavailable: "Профиль недоступен",
     search: "Найти участника",
     placeholder: "Имя или @имя пользователя",
@@ -233,6 +242,7 @@ export function TeamMembersDialog({
     previousDenial: remembered && status !== "ready",
     language,
     copy: text,
+    refresh: { ...text.refresh, scope: JSON.stringify([teamId, term]) },
     stateId,
     empty: { title: term ? text.noMatches : text.empty },
   });
@@ -351,7 +361,8 @@ export function TeamMembersDialog({
     setPending((current) => new Set([...current, id]));
     reading.refresh({
       removalId: action?.kind === "remove" ? id : undefined,
-      follow: action?.kind === "role" ? { id } : undefined,
+      // An unconfirmed result leaves the same row available for a check.
+      follow: action?.kind === "remove" ? undefined : { id },
     });
     if (message) setFeedback(message);
   }

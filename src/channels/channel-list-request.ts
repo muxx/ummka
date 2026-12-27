@@ -6,6 +6,7 @@ export type ListRequest = {
   kind: "first" | "refresh" | "edge";
   pages: readonly number[];
   retry?: boolean;
+  restarted?: boolean;
 } & RefreshPosition;
 
 type ReadResult<Row> = {
