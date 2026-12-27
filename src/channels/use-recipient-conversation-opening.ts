@@ -10,7 +10,11 @@ import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
+import {
+  mayKeepCache,
+  type WorkspaceRead,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 type Destination = { channelId: string; channelKind: "D" | "G" };
 type Verification = Destination | { recipientId: string };
@@ -102,8 +106,14 @@ export function useRecipientConversationOpening({
     )
       return;
     const { target } = opening;
-    const room =
-      directory.status === "ready" && confirmedRoom(directory, target, userId);
+    // A room already present when selected only waits for identity confirmation.
+    // A directory check after a write still requires a successful refresh.
+    const usable =
+      directory.status === "ready" ||
+      (opening.before === null &&
+        directory.status !== "offline" &&
+        mayKeepCache(directory.status));
+    const room = usable && confirmedRoom(directory, target, userId);
     if (room) accepted(room);
     else
       setOpening({

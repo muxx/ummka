@@ -2034,23 +2034,30 @@ test("a failed card renewal resumes automatically when the workspace comes back 
   );
 });
 
-test("mention reconnect opens an existing direct conversation without a write", async () => {
-  const { account, card, reader } = await openVerifiedMention("!", true);
-  await act(async () => reader(false));
-  await act(async () => account.setOnline(false));
-  await act(async () => account.setOnline(true));
-  await act(async () => reader(true));
-  await card.findByText("Vera North");
-  fireEvent.click(card.getByRole("button", { name: "Send message" }));
-  await waitFor(() =>
-    expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
-      team.id,
-      design,
-    ),
-  );
-  expect(account.openRecipientConversation).not.toHaveBeenCalled();
-  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
-});
+test.each(["ready", "network"])(
+  "mention reconnect opens an existing direct conversation without a write (%s)",
+  async (sidebar) => {
+    const { account, card, reader } = await openVerifiedMention("!", true);
+    await act(async () => reader(false));
+    await act(async () => account.setOnline(false));
+    if (sidebar === "network")
+      account.refreshTeamSidebar.mockRejectedValue(
+        new TypeError("Offline sidebar"),
+      );
+    await act(async () => account.setOnline(true));
+    await act(async () => reader(true));
+    await card.findByText("Vera North");
+    fireEvent.click(card.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+        team.id,
+        design,
+      ),
+    );
+    expect(account.openRecipientConversation).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  },
+);
 
 test.each(["lost reply", "dismissed", "access revoked"] as const)(
   "mention reconnect during conversation creation (%s)",
