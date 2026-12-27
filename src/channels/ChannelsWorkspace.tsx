@@ -1055,6 +1055,7 @@ export function ChannelsWorkspace({
     {
       online,
       catalog: published,
+      catalogPending: status === "loading" || status === "refreshing",
       departed,
       confirmedCatalog: directory.confirmation,
       installation:

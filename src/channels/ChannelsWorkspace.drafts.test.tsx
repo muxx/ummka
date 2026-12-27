@@ -21,6 +21,7 @@ import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
 import {
@@ -1118,5 +1119,61 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(readWorkingDrafts).toHaveBeenCalledTimes(localReads + 1);
     expect(ui.getByRole("button", { name: /Channel draft/ })).toBeTruthy();
     expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "draft retry can restart a failed prerequisite after the directory loses its snapshot",
+  async () => {
+    const readWorkingDrafts = vi
+      .fn<DraftFileOwner["readWorkingDrafts"]>()
+      .mockResolvedValue({
+        kind: "list",
+        server: { kind: "available" },
+        drafts: [],
+      });
+    const account = mount(true, true, {
+      serverPolicy: {
+        status: "ready",
+        value: { ...workspaceServerPolicy({}, {}), syncedDraftsAllowed: true },
+      },
+      workingDrafts: {
+        readWorkingDrafts,
+        readWorkingDraft: vi.fn(),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    const refresh = account.refreshStoredSyncedDrafts;
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    await act(async () => account.setOnline(false));
+    refresh.mockRejectedValue(Error("offline"));
+    await act(async () => account.setOnline(true));
+    await screen.findByText("Couldn’t read drafts.");
+    const directory = account.readTeamSidebar;
+    directory
+      .mockRejectedValueOnce("history_storage_unavailable")
+      .mockRejectedValueOnce("history_storage_unavailable");
+    await act(async () => account.setOnline(false));
+    await act(async () => account.setOnline(true));
+    const attempts = refresh.mock.calls.length;
+    refresh.mockResolvedValue(true);
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const retry = within(
+      message.closest(".workspace-notice") as HTMLElement,
+    ).getByRole("button");
+    const reads = directory.mock.calls.length;
+    const held = deferred<never>();
+    directory.mockReturnValueOnce(held.promise);
+    fireEvent.click(retry);
+    await waitFor(() => expect(directory).toHaveBeenCalledTimes(reads + 1));
+    fireEvent.click(retry);
+    await act(async () => held.reject("history_storage_unavailable"));
+    expect(directory).toHaveBeenCalledTimes(reads + 1);
+    expect(refresh).toHaveBeenCalledTimes(attempts);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(screen.queryByText("Couldn’t read drafts.")).toBeNull();
   },
 );

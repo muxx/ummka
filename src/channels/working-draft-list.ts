@@ -19,9 +19,10 @@ type Scope = {
   files: WorkingDraftFiles;
   recheckCatalog: () => void;
 };
-type Availability = {
+export type DraftListAvailability = {
   online: boolean;
   catalog: TeamSidebar | null;
+  catalogPending?: boolean;
   confirmedCatalog?: number;
   departed?: ReadonlySet<string>;
   installation?: boolean | null;
@@ -44,8 +45,8 @@ export const loadingWorkingDrafts: Snapshot = {
 
 type OpenList = {
   scope: Scope;
-  availability: Availability;
-  settledInstallation: Availability["installation"];
+  availability: DraftListAvailability;
+  settledInstallation: DraftListAvailability["installation"];
   value: Drafts | null;
   serverState?: Drafts["server"]["kind"];
   reading: boolean;
@@ -302,7 +303,7 @@ export function createWorkingDraftList(
     beginCatalogRead() {
       return ++catalogOrder;
     },
-    open(scope: Scope, availability: Availability) {
+    open(scope: Scope, availability: DraftListAvailability) {
       if (active) stop(active);
       const { account } = scope;
       if (account.lifetime.aborted) return;
@@ -342,7 +343,7 @@ export function createWorkingDraftList(
       startRefresh();
       return () => stop(list);
     },
-    setAvailability(scope: Scope, availability: Availability) {
+    setAvailability(scope: Scope, availability: DraftListAvailability) {
       const list = active;
       if (list?.scope !== scope) return;
       const previous = list.availability;
@@ -433,11 +434,13 @@ export function createWorkingDraftList(
       if (
         list.refreshFailed &&
         list.availability.online &&
-        request?.list !== list &&
-        list.refreshNeeded !== "signed"
+        request?.list !== list
       ) {
-        if (!list.availability.catalog) list.scope.recheckCatalog();
-        else recheckAccess(list);
+        // A signed refresh can stay queued across a failed directory read.
+        // Retry the missing prerequisite without replacing a pending read.
+        if (!list.availability.catalog) {
+          if (!list.availability.catalogPending) list.scope.recheckCatalog();
+        } else if (list.refreshNeeded !== "signed") recheckAccess(list);
         refreshAgain(list, "signed");
       }
     },
