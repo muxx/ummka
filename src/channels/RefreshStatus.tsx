@@ -109,6 +109,7 @@ type RefreshCopy = {
   detail: string;
   retryLabel?: string;
   success?: string;
+  context?: string;
 };
 
 export function useRefreshStatus(
@@ -197,7 +198,7 @@ export function useRefreshStatus(
       setDelivery({ value: delivery.value });
   }, [delivery, inDialog, message.success]);
   const success = delivery.target === "header" ? delivery.value : undefined;
-  if (!failure) return { announcement: undefined, success };
+  if (!failure) return { announcement: undefined, success, inDialog };
   function remember() {
     if (failure)
       focused.current = () => {
@@ -239,6 +240,7 @@ export function useRefreshStatus(
   );
   return {
     success,
+    inDialog,
     announcement: !details && reported !== result && result,
     indicator: (
       <>
@@ -389,6 +391,11 @@ function RefreshDetails({
             onClick={close}
           />
         </header>
+        {text.context !== undefined && (
+          <span className="list-announcement" role="status">
+            {text.context}
+          </span>
+        )}
         {text.success !== undefined && (
           <span className="list-announcement" aria-live="polite">
             {text.success}

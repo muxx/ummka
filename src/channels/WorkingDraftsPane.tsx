@@ -398,6 +398,7 @@ export function WorkingDraftHeading({
         : "",
     );
   }, [local, sync, visible, online, disabled, text]);
+  const context = offline ? text.offline : disabled ? text.disabled : "";
   const status = useRefreshStatus(
     failure && visible
       ? {
@@ -411,6 +412,7 @@ export function WorkingDraftHeading({
     visible,
     {
       success,
+      context,
       reason: failure?.local
         ? failure.sync
           ? text.bothFailed
@@ -451,7 +453,7 @@ export function WorkingDraftHeading({
         </span>
       </div>
       <span className="list-announcement" role="status">
-        {offline ? text.offline : disabled ? text.disabled : ""}
+        {status.inDialog ? "" : context}
       </span>
       <span className="list-announcement" aria-live="polite">
         {status.announcement}

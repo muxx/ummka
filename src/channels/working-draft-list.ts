@@ -145,7 +145,12 @@ export function createWorkingDraftList(
         sync,
         busy:
           (list.readFailed && list.reading) ||
-          (sync && (request?.list === list || list.syncIssue === "reading")),
+          (sync &&
+            (request?.list === list ||
+              list.syncIssue === "reading" ||
+              (list.refreshNeeded === "signed" &&
+                !list.availability.catalog &&
+                catalogPending(list.availability.catalogStatus)))),
       };
     }
     notify();
@@ -424,6 +429,13 @@ export function createWorkingDraftList(
         publish(list);
       }
       if (previous.catalog !== availability.catalog) readAgain(list);
+      // A manual sync retry can be waiting solely on the catalog read.
+      if (
+        list.syncIssue &&
+        !availability.catalog &&
+        previous.catalogStatus !== availability.catalogStatus
+      )
+        publish(list);
       if (previous.confirmedCatalog !== availability.confirmedCatalog) {
         const { selection } = list;
         if (
@@ -508,7 +520,10 @@ export function createWorkingDraftList(
         request?.list !== list;
       retryCatalog(list, sync);
       if (local) readAgain(list);
-      if (sync) refreshAgain(list, "signed");
+      if (sync) {
+        refreshAgain(list, "signed");
+        if (!list.availability.catalog) publish(list);
+      }
     },
     reopen(account: Account, teamId: string) {
       const list = selected(account, teamId);
