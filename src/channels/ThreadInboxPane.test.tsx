@@ -1539,3 +1539,33 @@ test("a deferred count retry stays busy until the read receipt is reconciled", a
   expect(screen.queryByRole("dialog")).toBeNull();
   act(() => model.close());
 });
+
+test.each([false, true])(
+  "list refresh details retain the Mattermost cause alongside a device error (%s)",
+  async (countFailed) => {
+    const { model, read, totals } = setup();
+    read.mockResolvedValue({
+      items: [item("a", "Retained row")],
+      nextBefore: null,
+    });
+    await act(() => model.show("followed"));
+    read.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    );
+    if (countFailed)
+      totals.mockRejectedValueOnce("history_storage_unavailable");
+    await act(() => model.refreshReadState());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: countFailed
+          ? "Couldn’t update threads"
+          : "Couldn’t update discussions",
+      }),
+    );
+    const detail = screen.getByRole("dialog").textContent;
+    expect(detail).toContain("Couldn’t update from Mattermost.");
+    expect(detail?.includes("on this device")).toBe(countFailed);
+    expect(screen.getByText("Retained row")).toBeTruthy();
+    act(() => model.close());
+  },
+);

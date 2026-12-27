@@ -104,6 +104,7 @@ export function ThreadInboxRefresh({
       : text.countsRefreshError;
   const detail = [
     storage && workspaceCopy[language].storage,
+    list === "network" && workspaceCopy[language].network,
     count && totals.serverError
       ? text.countsServer
       : !online && !storage && text.countsOffline,
