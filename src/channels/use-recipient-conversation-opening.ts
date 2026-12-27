@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,16 +10,22 @@ import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
+import {
+  mayKeepCache,
+  type WorkspaceRead,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 type Destination = { channelId: string; channelKind: "D" | "G" };
-type Verification = Destination | { recipientId: string };
+type Verification =
+  | (Destination & { existing?: true })
+  | { recipientId: string };
 type Directory = WorkspaceRead<TeamSidebar>;
 type Room = TeamSidebar["data"]["channels"][number];
 type Opening =
   | { kind: "pick"; problem?: string }
   | { kind: "creating" }
-  | { kind: "checking"; target: Verification; before: Directory }
+  | { kind: "checking"; target: Verification; before: Directory | null }
   | {
       kind: "missing";
       target: Verification;
@@ -53,6 +58,7 @@ export function useRecipientConversationOpening({
   language,
   regroup = false,
   checkUnconfirmedDirect = false,
+  requireConfirmation = false,
 }: {
   account: Pick<WorkspaceConnection, "openRecipientConversation">;
   userId: string;
@@ -63,6 +69,7 @@ export function useRecipientConversationOpening({
   language: EntryLanguage;
   regroup?: boolean;
   checkUnconfirmedDirect?: boolean;
+  requireConfirmation?: boolean;
 }) {
   const text = startConversationCopy[language];
   const creating = useRef<AbortController | null>(null);
@@ -83,13 +90,15 @@ export function useRecipientConversationOpening({
     currentDirectory.current = directory;
   }, [directory]);
 
-  function accepted(room: Room) {
-    if (!active.current) return;
-    stop();
-    choose(room);
-  }
-  const navigate = useEffectEvent(accepted);
-  useEffect(() => {
+  const accepted = useCallback(
+    (room: Room) => {
+      if (!active.current) return;
+      stop();
+      choose(room);
+    },
+    [stop, choose],
+  );
+  const finishCheck = useCallback(() => {
     if (
       !active.current ||
       opening.kind !== "checking" ||
@@ -99,16 +108,34 @@ export function useRecipientConversationOpening({
     )
       return;
     const { target } = opening;
-    const room =
-      directory.status === "ready" && confirmedRoom(directory, target, userId);
-    if (room) navigate(room);
+    // A room already present when selected only waits for identity confirmation.
+    // A directory check after a write still requires a successful refresh.
+    const usable =
+      directory.status === "ready" ||
+      ("existing" in target &&
+        opening.before === null &&
+        directory.status !== "offline" &&
+        mayKeepCache(directory.status));
+    const room = usable && confirmedRoom(directory, target, userId);
+    if (room) accepted(room);
     else
       setOpening({
         kind: "missing",
         target,
         outcome: directory.status === "ready" ? "absent" : "unavailable",
       });
-  }, [directory, opening, userId]);
+  }, [directory, opening, userId, accepted]);
+  useEffect(() => {
+    if (!requireConfirmation) finishCheck();
+  }, [finishCheck, requireConfirmation]);
+
+  // A mention can still be renewing its identity when the room arrives.
+  // Keep the original target so confirmation consults the latest sidebar.
+  function found(room: Room, target: Verification) {
+    if (requireConfirmation)
+      setOpening({ kind: "checking", target, before: null });
+    else accepted(room);
+  }
 
   function check(target: Verification) {
     setOpening({ kind: "checking", target, before: currentDirectory.current });
@@ -132,7 +159,11 @@ export function useRecipientConversationOpening({
       ids.length === 1 &&
       confirmedRoom(currentDirectory.current, { recipientId: ids[0] }, userId);
     if (existing) {
-      accepted(existing);
+      found(existing, {
+        channelId: existing.id,
+        channelKind: "D",
+        existing: true,
+      });
       return;
     }
     const controller = new AbortController();
@@ -146,7 +177,11 @@ export function useRecipientConversationOpening({
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
         const room = confirmedRoom(currentDirectory.current, result, userId);
-        if (room) accepted(room);
+        if (
+          room &&
+          (!requireConfirmation || currentDirectory.current.status === "ready")
+        )
+          found(room, result);
         else check(result);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
       else if (result.kind === "unconfirmed") uncertain(ids);
@@ -172,6 +207,7 @@ export function useRecipientConversationOpening({
   }
   return {
     opening,
+    finishCheck,
     open,
     stop,
     reset: () => setOpening({ kind: "pick" }),

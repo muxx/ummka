@@ -41,6 +41,7 @@ const copy = {
     unconfirmed: "Couldn’t confirm that the conversation was created.",
     checkFailed: "Couldn’t check whether the conversation was created.",
     noConversation: "The conversation isn’t in the updated list.",
+    existingFailed: "Couldn’t refresh the conversation list.",
   },
   ru: {
     offline: "Нет связи",
@@ -56,11 +57,14 @@ const copy = {
     unconfirmed: "Не удалось подтвердить создание беседы",
     checkFailed: "Не удалось проверить, появилась ли беседа",
     noConversation: "Беседы пока нет в обновлённом списке",
+    existingFailed: "Не удалось обновить список бесед",
   },
 };
 const loading = { status: "loading", value: null } as const;
 const readLoading = () => loading;
-type Observation = ReturnType<typeof observeVisiblePerson>;
+type Observation = ReturnType<typeof observeVisiblePerson> & {
+  source: AbortSignal;
+};
 
 function profileUnavailable(profile: ReturnType<Observation["getSnapshot"]>) {
   return (
@@ -109,7 +113,7 @@ export function ReactionParticipantProfile({
   const retryButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<"heading" | "message">(undefined);
   const [observation, setObservation] = useState<Observation>();
-  const [unavailableVisit, setUnavailableVisit] = useState<Observation>();
+  const [accessRevoked, setAccessRevoked] = useState(false);
   const recipient = useRecipientConversationOpening({
     account,
     userId,
@@ -118,12 +122,13 @@ export function ReactionParticipantProfile({
     refresh: destination.refresh,
     sessionIssue: destination.sessionIssue,
     checkUnconfirmedDirect: true,
+    requireConfirmation: !!confirmation,
     choose(room) {
       dismiss();
       destination.choose(room, null);
     },
   });
-  const { opening, stop } = recipient;
+  const { opening, stop, finishCheck } = recipient;
 
   // A mention visit must cancel its old ID read on disconnect. Reopening
   // the observation on resume also recovers a request lost before REST went offline.
@@ -131,15 +136,16 @@ export function ReactionParticipantProfile({
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
     const source = new AbortController();
-    setObservation(
-      observeVisiblePerson(
+    setObservation({
+      source: source.signal,
+      ...observeVisiblePerson(
         account,
         id,
         source.signal,
         mentionOnline ?? onlineAtOpen(),
         confirmation,
       ),
-    );
+    });
     return () => source.abort();
   }, [account, id, confirmation, mentionOnline]);
   const subscribe = useCallback(
@@ -147,12 +153,15 @@ export function ReactionParticipantProfile({
       const visit = observation;
       if (!visit) return () => {};
       const update = () => {
+        // Reconnecting a mention replaces the profile read. Its cleanup
+        // does not end this card or a conversation request started here.
+        if (visit.source.aborted) return;
         const next = visit.getSnapshot();
         const focused = document.activeElement;
         if (profileUnavailable(next) || visit.lostAccess()) {
           // Record the denial before a second publication can restore the account's profile.
           stop();
-          setUnavailableVisit(visit);
+          setAccessRevoked(true);
           if (
             actionButton.current === focused ||
             retryButton.current === focused
@@ -194,9 +203,34 @@ export function ReactionParticipantProfile({
   }, [profile.status]);
 
   const person = profile.value;
-  const unavailable =
-    profileUnavailable(profile) ||
-    (observation !== undefined && unavailableVisit === observation);
+  const unavailable = profileUnavailable(profile) || accessRevoked;
+  // The refreshed sidebar can arrive before the current mention check.
+  // Hold the single result inside this visit until its owner is confirmed.
+  useLayoutEffect(() => {
+    if (
+      opening.kind !== "checking" ||
+      !confirmation ||
+      !online ||
+      unavailable ||
+      !observation ||
+      observation.source.aborted ||
+      observation.lostAccess() ||
+      observation.getSnapshot() !== profile ||
+      profile.status !== "ready" ||
+      person?.username !== confirmation.username
+    )
+      return;
+    finishCheck();
+  }, [
+    opening.kind,
+    finishCheck,
+    confirmation,
+    online,
+    unavailable,
+    observation,
+    profile,
+    person,
+  ]);
   useLayoutEffect(() => {
     const next = focusAfterRead.current;
     if (
@@ -259,9 +293,12 @@ export function ReactionParticipantProfile({
         : "";
   const busy = opening.kind === "creating" || opening.kind === "checking";
   const actionable = Boolean(name && (self ? workspace : online && !busy));
-  const unconfirmed =
-    (opening.kind === "missing" || opening.kind === "checking") &&
-    "recipientId" in opening.target;
+  const target =
+    opening.kind === "missing" || opening.kind === "checking"
+      ? opening.target
+      : undefined;
+  const unconfirmed = target && "recipientId" in target;
+  const existing = target && "existing" in target;
   const action = self
     ? ownProfileCopy[language].edit
     : unconfirmed
@@ -269,17 +306,20 @@ export function ReactionParticipantProfile({
       : opening.kind === "missing"
         ? recipientText.reopen
         : text.message;
+  function missingConversation() {
+    if (opening.kind !== "missing") return;
+    if (opening.outcome === "absent") return text.noConversation;
+    if (existing) return text.existingFailed;
+    if (unconfirmed)
+      return opening.outcome === "unavailable"
+        ? text.checkFailed
+        : text.unconfirmed;
+    return recipientText.refreshFailed;
+  }
   const progress = {
     creating: recipientText.creating,
-    checking: unconfirmed ? text.checking : recipientText.adding,
-    missing:
-      unconfirmed && opening.kind === "missing"
-        ? opening.outcome === "absent"
-          ? text.noConversation
-          : opening.outcome === "unavailable"
-            ? text.checkFailed
-            : text.unconfirmed
-        : recipientText.refreshFailed,
+    checking: unconfirmed || existing ? text.checking : recipientText.adding,
+    missing: missingConversation(),
     pick: opening.kind === "pick" ? opening.problem : undefined,
   }[opening.kind];
   return (
