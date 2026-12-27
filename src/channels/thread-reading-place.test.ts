@@ -234,3 +234,19 @@ test.each([
     expect(offsetAt(180)).toBe(60);
   },
 );
+
+test("a wrapped first cell cannot hide a taller formula in the next column", () => {
+  const { text, offsetAt } = pinnedReply();
+  mockTextLines(() => 225, 28);
+  const table = document.createElement("table");
+  const row = table.createTHead().insertRow();
+  row.insertCell().textContent = "Wrapped heading";
+  const formula = document.createElement("span");
+  formula.style.display = "inline-block";
+  formula.getBoundingClientRect = () => new DOMRect(100, 225, 80, 65);
+  row.insertCell().append(formula);
+  row.getBoundingClientRect = () => new DOMRect(0, 225, 180, 65);
+  text.append(table);
+  expect(offsetAt(174)).toBe(36);
+  expect(offsetAt(180)).toBe(60);
+});

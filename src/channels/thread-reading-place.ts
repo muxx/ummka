@@ -80,7 +80,9 @@ function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
     } else if (child instanceof Element) {
       const { display, visibility } = getComputedStyle(child);
       if (display === "none" || visibility === "hidden") continue;
+      // A wrapped cell can have a second line before its taller neighbor.
       if (
+        display === "table-row" ||
         display.startsWith("inline-") ||
         child.firstElementChild?.hasAttribute("data-formula") ||
         child.matches("img, svg, video, canvas")
