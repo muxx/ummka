@@ -1091,6 +1091,7 @@ test.each([
   "focus scroll",
   "visible link",
   "older edge",
+  "history focus",
 ] as const)(
   "a missing unread interval waits for confirmation and respects %s movement",
   async (movement) => {
@@ -1103,10 +1104,32 @@ test.each([
         "[One](https://example.test/one) [Two](https://example.test/two)",
     };
     const incoming = post("incoming", 4);
+    const historyFocus = movement === "history focus";
     const stationary = movement === "stationary end";
     const append = movement === "latest with append" || stationary;
     const load = vi.fn();
-    const show = (state: "empty" | "gap" | "two" | "joined") => (
+    type Stage = "empty" | "gap" | "two" | "joined";
+    function windowAt(state: Stage): LocalChannelWindow {
+      if (state === "two")
+        return {
+          ...page(after, first, seen),
+          gapsBefore: [first.id, after.id],
+        };
+      if (state === "gap" && movement === "older edge")
+        return { ...page(after), older: { kind: "more", postId: after.id } };
+      if (append && state === "joined")
+        return page(incoming, after, first, seen);
+      const rows =
+        state === "gap" || (historyFocus && state === "empty")
+          ? page(after, seen)
+          : page(after, first, seen);
+      return {
+        ...rows,
+        older: historyFocus ? { kind: "more", postId: seen.id } : rows.older,
+        gapsBefore: state === "gap" ? [after.id] : [],
+      };
+    }
+    const show = (state: Stage) => (
       <PublishedLinkNavigation
         value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
       >
@@ -1114,24 +1137,8 @@ test.each([
           onReadEdge={load}
           {...base}
           onLoadLatest={vi.fn()}
-          offline
-          page={
-            state === "two"
-              ? {
-                  ...page(after, first, seen),
-                  gapsBefore: [first.id, after.id],
-                }
-              : state === "gap"
-                ? movement === "older edge"
-                  ? {
-                      ...page(after),
-                      older: { kind: "more", postId: after.id },
-                    }
-                  : { ...page(after, seen), gapsBefore: [after.id] }
-                : append && state === "joined"
-                  ? page(incoming, after, first, seen)
-                  : page(after, first, seen)
-          }
+          offline={!historyFocus}
+          page={windowAt(state)}
           unread={unread}
           manualUnreadId={movement === "manual" ? after.id : undefined}
           initialUnreadId={
@@ -1167,7 +1174,9 @@ test.each([
         const at = (top: number, height: number) =>
           new DOMRect(0, top - pane.scrollTop, 400, height);
         if (this === pane) return new DOMRect(0, 0, 400, height);
-        if (this.dataset.channelEdge === "older") return at(12, 40);
+        if (this.closest('[data-channel-edge="older"]')) return at(12, 40);
+        if (historyFocus && this.classList.contains("timeline-gap"))
+          return at(68, 40);
         if (this.classList.contains("timeline-gap"))
           return at(
             this.nextElementSibling?.getAttribute("data-post-id") === first.id
@@ -1208,6 +1217,21 @@ test.each([
       view.rerender(show("joined"));
       expect(marker()).toBe(first.id);
       expect(pane.scrollTop).toBe(482);
+      return;
+    }
+    if (historyFocus) {
+      const earlier = screen.getByRole("button", {
+        name: "Show earlier messages",
+      });
+      pane.focus();
+      await userEvent.setup().tab();
+      expect(document.activeElement).toBe(earlier);
+      expect(pane.scrollTop).toBe(0);
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(document.activeElement).toBe(earlier);
+      expect(pane.scrollTop).toBe(0);
+      expect(load).not.toHaveBeenCalled();
       return;
     }
     if (stationary) {

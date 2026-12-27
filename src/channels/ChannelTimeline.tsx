@@ -203,6 +203,9 @@ type ScrollSnapshot = ReadingSnapshot & {
   edge?: { direction: TimelineDirection; gapId?: string };
 };
 
+const readingFocusSelector =
+  "article[data-post-id], [data-channel-edge], [data-history-gap]";
+
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
@@ -656,7 +659,7 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.linkedPost &&
       (previous.unreadGap !== this.props.unreadGap ||
         previous.unreadMarker !== this.props.unreadMarker) &&
-      focused.closest("article[data-post-id]")
+      focused.closest(readingFocusSelector)
     ) {
       const frame = pane.getBoundingClientRect();
       const box = focused.getBoundingClientRect();
@@ -881,8 +884,8 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             }
             this.observeFocusScroll(currentTarget);
-            // Navigation to an already visible post control can leave scrollTop unchanged.
-            if (target.closest("article[data-post-id]"))
+            // Navigation to an already visible reading control can leave scrollTop unchanged.
+            if (target.closest(readingFocusSelector))
               this.props.onReaderPlacement?.();
             if (target !== currentTarget) {
               if (
