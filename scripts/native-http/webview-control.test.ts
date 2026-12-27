@@ -31,6 +31,33 @@ test("background team receipts can outnumber foreground preference receipts", ()
   );
 });
 
+test("a workspace refresh during custom status editing still requires both recent status reads", () => {
+  const recent = "live-own-status-recent";
+  const ordinary = "browser-entry-users/me/preferences";
+  const save = "live-own-status-put";
+  const expected = [ordinary, recent, save, recent];
+
+  verifySignedWebviewReceipts([...expected, recent], [...expected], "android");
+  assert.throws(
+    () =>
+      verifySignedWebviewReceipts(
+        [ordinary, recent, save, ordinary],
+        [...expected],
+        "android",
+      ),
+    /Missing required signed request: live-own-status-recent/u,
+  );
+  assert.throws(
+    () =>
+      verifySignedWebviewReceipts(
+        [...expected, save],
+        [...expected],
+        "android",
+      ),
+    assert.AssertionError,
+  );
+});
+
 function ping(agent: https.Agent, port: number, path: string) {
   return new Promise<{ connection?: string; socket: Socket }>(
     (resolve, reject) => {
