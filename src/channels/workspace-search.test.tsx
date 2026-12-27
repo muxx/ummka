@@ -1885,6 +1885,8 @@ test("drops previous team replies, permits manual values after refusal and gives
 test.each(["posts", "files"])(
   "%s keep the result edge and its focus across a disconnect",
   async (kind) => {
+    // Keep cold module evaluation outside the result and focus waits.
+    await import("./SearchResultsPanel.tsx");
     const files = kind === "files";
     const account = fixture({ moreFiles: files });
     const view = render(<Window account={account} />);
