@@ -125,10 +125,11 @@ function retryControls(
   };
 }
 
-type RefreshCopy = {
+export type RefreshCopy = {
   reason: string;
   detail: string;
   reserveDetail?: string;
+  action?: string;
   retryLabel?: string;
   success?: string;
   context?: string;
@@ -179,7 +180,11 @@ export function useRefreshStatus(
   message: RefreshCopy,
   layout: "history" | "collection",
 ) {
-  const text = { ...refreshCopy[language], ...message };
+  const text = {
+    ...refreshCopy[language],
+    ...message,
+    action: message.action ?? workspaceCopy[language].retry,
+  };
   const description = useId();
   const [measured, setFit] = useState<"full" | "compact" | "below">("full");
   // Collection titles already truncate. A second row would push the list down.
@@ -272,7 +277,7 @@ export function useRefreshStatus(
       aria-busy={busy || undefined}
       {...retryControls(failure)}
     >
-      {busy ? text.busy : workspaceCopy[language].retry}
+      {busy ? text.busy : text.action}
     </button>
   );
   return {
@@ -328,7 +333,7 @@ export function useRefreshStatus(
           {layout === "collection" ? (
             <span
               className="channel-refresh-slot"
-              data-reserve={busy ? workspaceCopy[language].retry : text.busy}
+              data-reserve={busy ? text.action : text.busy}
             >
               {action(below)}
             </span>
@@ -341,7 +346,6 @@ export function useRefreshStatus(
             owner={details}
             announceContext={context.target === "dialog"}
             onFocus={remember}
-            language={language}
             text={{
               ...text,
               success:
@@ -386,7 +390,6 @@ function RefreshDetails({
   announceContext,
   owner,
   onFocus,
-  language,
   text,
   failure,
   dismiss,
@@ -394,8 +397,7 @@ function RefreshDetails({
   announceContext: boolean;
   owner: HTMLButtonElement;
   onFocus: () => void;
-  language: EntryLanguage;
-  text: typeof refreshCopy.en & RefreshCopy;
+  text: typeof refreshCopy.en & RefreshCopy & { action: string };
   failure: RefreshAction;
   dismiss: () => void;
 }) {
@@ -460,7 +462,7 @@ function RefreshDetails({
           ref={retry}
           {...retryControls(failure)}
         >
-          {failure.busy ? text.busy : workspaceCopy[language].retry}
+          {failure.busy ? text.busy : text.action}
         </button>
       </div>
     </WindowDialog>,
