@@ -75,6 +75,12 @@ const invitePeopleCopy = {
     policyUnavailable: "Use Mattermost Web to find people for this team.",
     offline: "Connect to the internet to find people.",
     loading: "Searching…",
+    refresh: {
+      reason: "Couldn’t update search results",
+      detail:
+        "Showing previous results. Retrying the search won’t send invitations.",
+      action: "Retry search",
+    },
     more: "Show more",
     sending: "Adding…",
     checking: "Checking…",
@@ -100,6 +106,12 @@ const invitePeopleCopy = {
     policyUnavailable: "Ищите людей для этой команды в веб-версии Mattermost.",
     offline: "Подключитесь к сети, чтобы найти людей.",
     loading: "Ищем…",
+    refresh: {
+      reason: "Не удалось обновить результаты поиска",
+      detail:
+        "Показаны прежние результаты. Повторный поиск не отправит приглашения.",
+      action: "Повторить поиск",
+    },
     more: "Показать ещё",
     sending: "Добавляем…",
     checking: "Проверяем…",
@@ -498,7 +510,9 @@ export function TeamInvitePeopleDialog({
   });
   const controls = useChannelListControls({
     // Search results share the scroll area with the selected email addresses.
-    inline: true,
+    inlineLoading: true,
+    hidden: invitingGuests,
+    refresh: { ...text.refresh, scope: JSON.stringify([teamId, term]) },
     reading,
     scroll,
     heading,
@@ -1248,11 +1262,6 @@ export function TeamInvitePeopleDialog({
         hidden={memberLinkOnly}
         {...controls.listAttributes}
       >
-        {!invitingGuests && canAdd && online && controls.headerStatus && (
-          <div className="context-panel-header__status">
-            {controls.headerStatus}
-          </div>
-        )}
         {[...emails].map((email) => {
           const outcome = mailResults.get(email);
           const picked = pickedEmails.has(email);
@@ -1355,6 +1364,7 @@ export function TeamInvitePeopleDialog({
       </div>
     </div>
   );
+  const showSearchStatus = allowed && !invitingGuests;
   const picker = (
     <WindowDialog
       ref={dialog}
@@ -1381,12 +1391,23 @@ export function TeamInvitePeopleDialog({
               {linkText.cancel}
             </button>
           ))}
-        <h2 ref={heading} tabIndex={-1}>
+        <h2
+          className={
+            showSearchStatus ? "invite-people-dialog__search-title" : undefined
+          }
+          ref={heading}
+          tabIndex={-1}
+        >
           <span id={id}>{linkText.title}</span>
           <small id={teamLabel}>
             {showMembers ? name : `${guestText.guests} · ${name}`}
           </small>
         </h2>
+        {showSearchStatus && (
+          <div className="invite-people-dialog__refresh">
+            {controls.progress}
+          </div>
+        )}
         {isMobile ? (
           primary
         ) : (
