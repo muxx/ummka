@@ -245,7 +245,8 @@ export function observeTimelineOffset(pane: HTMLElement) {
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   const record = scrollRecord(pane);
-  pane.scrollTop = top;
+  // Writing the current offset can clamp a native WebKit rubber-band gesture.
+  if (record.top !== top) pane.scrollTop = top;
   Object.assign(record, timelineRange(pane, pane.scrollTop));
 }
 

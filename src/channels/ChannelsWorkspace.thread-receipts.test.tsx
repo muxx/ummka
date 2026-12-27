@@ -974,3 +974,50 @@ test("a receipt preserves a four-pixel manual gap inside the thread read toleran
   expect(pane.scrollTop).toBe(392);
   expect(neighbor.getBoundingClientRect().top).toBe(120);
 });
+
+test.each([1, 1.25])(
+  "rerendering a tall thread root does not interrupt native overscroll at zoom %s",
+  (zoom) => {
+    const reader = receiptReader();
+    const view = (label: string) => (
+      <ThreadFeed
+        reader={reader}
+        state={reader.getSnapshot()}
+        messages={[]}
+        label="Replies"
+        online
+        locale="en"
+        outgoingTail={false}
+        placeOpeningAtEnd={false}
+        newOpeningUnread={false}
+        canPageRemote
+        waitingForMark={false}
+        openingAtUnread={false}
+        checkingSavedUnread={false}
+      >
+        <div className="thread-root">
+          <article data-post-id={root.id}>{label}</article>
+        </div>
+      </ThreadFeed>
+    );
+    const ui = render(view("Before"));
+    const pane = screen.getByRole("region", { name: "Replies" });
+    let top = -14.5;
+    const write = vi.fn((value: number) => {
+      top = Math.max(0, value);
+    });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 220 },
+      scrollHeight: { value: 800 },
+      currentCSSZoom: { value: zoom },
+      scrollTop: { get: () => top, set: write },
+    });
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 320, 220 * zoom);
+    screen.getByText("Before").getBoundingClientRect = () =>
+      new DOMRect(0, -top * zoom, 320, 600 * zoom);
+    fireEvent.scroll(pane);
+    ui.rerender(view("After"));
+    expect(write).not.toHaveBeenCalled();
+    expect(pane.scrollTop).toBe(-14.5);
+  },
+);

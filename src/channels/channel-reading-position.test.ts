@@ -138,3 +138,39 @@ test("zoom rounding keeps the anchor without masking the next physical pixel", (
   pane.scrollTop += 12;
   expect(position.readScroll(pane)).toEqual({ movement: 12, changed: true });
 });
+
+test.each([1, 1.25])(
+  "restoring a missing channel anchor leaves native overscroll alone at zoom %s",
+  (zoom) => {
+    const pane = document.createElement("section");
+    const position = new ChannelReadingPosition();
+    let top = 0;
+    const write = vi.fn((value: number) => {
+      top = Math.max(0, value);
+    });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 320 },
+      scrollHeight: { value: 960 },
+      currentCSSZoom: { value: zoom },
+      scrollTop: { get: () => top, set: write },
+    });
+    position.remember(pane, live);
+    position.readScroll(pane);
+    top = -12.5;
+    const restore = (target: number) =>
+      position.restore(pane, {
+        place: { atBottom: false, top: target, anchors: [] },
+      });
+    restore(top);
+    expect(write).not.toHaveBeenCalled();
+    expect(pane.scrollTop).toBe(-12.5);
+    expect(position.readScroll(pane)?.movement).toBe(-12.5);
+    expect(position.readScroll(pane)?.movement).toBe(0);
+    // A real correction still goes through the browser, even below one pixel.
+    const step = 1 / (2 * zoom);
+    restore(top + step);
+    expect(write).toHaveBeenCalledExactlyOnceWith(-12.5 + step);
+    expect(pane.scrollTop).toBe(0);
+    expect(position.readScroll(pane)?.movement).toBe(0);
+  },
+);
