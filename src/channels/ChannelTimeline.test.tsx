@@ -1085,6 +1085,8 @@ test.each([
   "two gaps",
   "focus",
   "focus scroll",
+  "visible link",
+  "older edge",
 ] as const)(
   "a missing unread interval waits for confirmation and respects %s movement",
   async (movement) => {
@@ -1113,7 +1115,12 @@ test.each([
                   gapsBefore: [first.id, after.id],
                 }
               : state === "gap"
-                ? { ...page(after, seen), gapsBefore: [after.id] }
+                ? movement === "older edge"
+                  ? {
+                      ...page(after),
+                      older: { kind: "more", postId: after.id },
+                    }
+                  : { ...page(after, seen), gapsBefore: [after.id] }
                 : page(after, first, seen)
           }
           unread={unread}
@@ -1147,6 +1154,7 @@ test.each([
         const at = (top: number, height: number) =>
           new DOMRect(0, top - pane.scrollTop, 400, height);
         if (this === pane) return new DOMRect(0, 0, 400, height);
+        if (this.dataset.channelEdge === "older") return at(12, 40);
         if (this.classList.contains("timeline-gap"))
           return at(
             this.nextElementSibling?.getAttribute("data-post-id") === first.id
@@ -1155,6 +1163,8 @@ test.each([
             40,
           );
         if (this.hasAttribute("data-live-unread")) return at(550, 20);
+        if (movement === "visible link" && this.textContent === "Two")
+          return at(pane.querySelector(".timeline-gap") ? 1000 : 1390, 20);
         if (this.dataset.postId === seen.id) return at(100, 450);
         if (this.dataset.postId === first.id) return at(570, 600);
         if (this.dataset.postId === after.id)
@@ -1178,6 +1188,14 @@ test.each([
       return;
     }
     expect(marker()).toBeUndefined();
+    if (movement === "older edge") {
+      expect(pane.scrollTop).toBe(0);
+      expect(load).not.toHaveBeenCalled();
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(482);
+      return;
+    }
     expect(pane.scrollTop).toBe(732);
 
     view.rerender(show("gap"));
@@ -1193,7 +1211,11 @@ test.each([
       expect(pane.scrollTop).toBe(1400);
       return;
     }
-    if (movement === "focus" || movement === "focus scroll") {
+    if (
+      movement === "focus" ||
+      movement === "focus scroll" ||
+      movement === "visible link"
+    ) {
       const user = userEvent.setup();
       const link = screen.getByRole("link", { name: "Two" });
       screen.getByRole("link", { name: "One" }).focus();
@@ -1201,7 +1223,7 @@ test.each([
       link.addEventListener(
         movement === "focus" ? "focus" : "focusin",
         () => {
-          pane.scrollTop = 852;
+          if (movement !== "visible link") pane.scrollTop = 852;
           if (movement === "focus scroll") fireEvent.scroll(pane);
         },
         { once: true },
@@ -1218,6 +1240,13 @@ test.each([
     height -= 41;
     view.rerender(show("joined"));
     expect(marker()).toBe(first.id);
+    if (movement === "visible link") {
+      expect(document.activeElement).toBe(
+        screen.getByRole("link", { name: "Two" }),
+      );
+      expect(pane.scrollTop).toBe(1122);
+      return;
+    }
     expect(pane.scrollTop).toBe(
       movement === "none" || movement === "two gaps" ? 482 : 1182,
     );

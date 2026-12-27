@@ -2946,6 +2946,32 @@ test.each([
   },
 );
 
+test.each(["more", "unknown", "end", "covered"] as const)(
+  "checks for a missing unread interval at the older edge (%s)",
+  async (edge) => {
+    const native = account();
+    const first = { ...newer, id: "new", createAt: 110 };
+    const seen = { ...old, id: "seen", createAt: 100 };
+    native.readChannelWindow.mockResolvedValue({
+      ...(edge === "covered" ? end(first, seen) : end(first)),
+      older:
+        edge === "more" || edge === "covered"
+          ? { kind: "more", postId: edge === "covered" ? seen.id : first.id }
+          : { kind: edge },
+    });
+    const view = open(native, {
+      online: false,
+      visit: { userId: "me", lastViewedAt: 100 },
+    });
+    await waitFor(() => expect(view.result.current.status).toBe("offline"));
+    expect(view.result.current.initialUnreadId).toBe(first.id);
+    expect(view.result.current.initialUnreadGapId).toBe(
+      edge === "more" || edge === "unknown" ? first.id : null,
+    );
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
+
 test("the live end keeps a full initial unread window when a newer block arrives", async () => {
   const native = account();
   const posts = Array.from({ length: 91 }, (_, i) => ({

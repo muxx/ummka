@@ -72,6 +72,7 @@ import {
   observeTimelineContent,
   observeTimelineOffset,
   pendingTimelineMovement,
+  restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
   type TimelineViewport,
@@ -189,10 +190,13 @@ type ScrollProps = {
   jump?: ReactNode;
   onScrollIntent?: () => void;
   onReaderPlacement?: () => void;
+  unreadGap?: string | null;
+  unreadMarker?: string | null;
 };
 type ScrollSnapshot = ReadingSnapshot & {
   receipt?: ReturnType<typeof captureReceiptPosition>;
   focused?: HTMLElement;
+  focusAnchor?: { node: HTMLElement; top: number; offset: number };
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
   edge?: { direction: TimelineDirection; gapId?: string };
 };
@@ -365,10 +369,18 @@ class TimelineScroller extends Component<ScrollProps> {
     const row = pane?.querySelector<HTMLElement>(
       `article[data-post-id="${CSS.escape(id)}"]`,
     );
-    const divider = row?.previousElementSibling;
+    const olderEdge =
+      gap &&
+      this.props.page?.posts.at(-1)?.id === id &&
+      this.props.page.older.kind !== "end";
+    const divider = olderEdge
+      ? pane?.querySelector<HTMLElement>('[data-channel-edge="older"]')
+      : row?.previousElementSibling;
     if (
       !pane?.clientHeight ||
-      !divider?.matches(gap ? ".timeline-gap" : "[data-live-unread]")
+      !divider ||
+      (!olderEdge &&
+        !divider.matches(gap ? ".timeline-gap" : "[data-live-unread]"))
     )
       return;
     // The native scrollbar can move before scroll is delivered. Leave
@@ -593,6 +605,26 @@ class TimelineScroller extends Component<ScrollProps> {
       active instanceof HTMLElement && pane.contains(active)
         ? active
         : undefined;
+    // A visible link can receive Tab focus without scrolling. The gap and
+    // the confirmed divider can change in two separate React commits.
+    let focusAnchor: ScrollSnapshot["focusAnchor"];
+    if (
+      focused &&
+      !this.pendingReturn &&
+      !this.linkedPost &&
+      (previous.unreadGap !== this.props.unreadGap ||
+        previous.unreadMarker !== this.props.unreadMarker) &&
+      focused.closest("article[data-post-id]")
+    ) {
+      const frame = pane.getBoundingClientRect();
+      const box = focused.getBoundingClientRect();
+      if (box.height && box.bottom > frame.top && box.top < frame.bottom)
+        focusAnchor = {
+          node: focused,
+          top: pane.scrollTop,
+          offset: (box.top - frame.top) / (pane.currentCSSZoom ?? 1),
+        };
+    }
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
     // A native scrollbar drag can precede its scroll event. Do not
@@ -623,6 +655,7 @@ class TimelineScroller extends Component<ScrollProps> {
     );
     return {
       ...reading,
+      focusAnchor,
       receipt: !historical
         ? captureReceiptPosition(pane, previous.messages, this.props.messages)
         : undefined,
@@ -668,7 +701,20 @@ class TimelineScroller extends Component<ScrollProps> {
     }
     const reading = snapshot === "hidden" ? this.hiddenPlace : snapshot;
     this.hiddenPlace = undefined;
-    if (reading) {
+    if (
+      snapshot !== "hidden" &&
+      snapshot.focusAnchor &&
+      snapshot.focusAnchor.node === document.activeElement &&
+      pane.contains(snapshot.focusAnchor.node)
+    ) {
+      restoreTimelineAnchor(
+        pane,
+        snapshot.focusAnchor.node,
+        snapshot.focusAnchor,
+      );
+      this.position.resetCorrection();
+      this.props.onReaderPlacement?.();
+    } else if (reading) {
       this.restore(pane, reading);
       if (snapshot !== "hidden" && snapshot.receipt?.restore())
         this.position.resetCorrection();
@@ -808,6 +854,9 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             }
             this.observeFocusScroll(currentTarget);
+            // Navigation to an already visible post control can leave scrollTop unchanged.
+            if (target.closest("article[data-post-id]"))
+              this.props.onReaderPlacement?.();
             if (target !== currentTarget) {
               if (
                 this.linkedPost &&
@@ -1169,6 +1218,12 @@ export function ChannelTimeline({
         onPrepareEdge={onPrepareEdge}
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
+        unreadGap={initialUnreadGapId}
+        unreadMarker={
+          manualUnreadId === undefined && marker === confirmed
+            ? confirmed
+            : null
+        }
         onReaderPlacement={consumeLanding}
         onScrollIntent={() => {
           consumeLanding();

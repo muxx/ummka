@@ -194,6 +194,15 @@ function channelUnreadEntry(
     initialUnreadGapId: string | null;
   } = { initialUnreadId: null, initialUnreadGapId: null };
   if (!page || !boundary) return entry;
+  // A single saved block can start after the read boundary without any
+  // internal gaps. Its older continuation can still contain unread posts.
+  const oldest = page.posts.at(-1);
+  if (
+    oldest &&
+    oldest.createAt > boundary.lastViewedAt &&
+    page.older.kind !== "end"
+  )
+    entry.initialUnreadGapId = oldest.id;
   const gaps = page.gapsBefore?.length ? new Set(page.gapsBefore) : undefined;
   for (let index = page.posts.length - 1; index >= 0; index--) {
     const post = page.posts[index];
