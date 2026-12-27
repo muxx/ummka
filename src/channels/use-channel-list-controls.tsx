@@ -27,6 +27,7 @@ export function useChannelListControls<Row>({
   automatic = true,
   inline = false,
   online,
+  accessError,
   language,
   copy,
   stateId,
@@ -40,6 +41,7 @@ export function useChannelListControls<Row>({
   automatic?: boolean;
   inline?: boolean;
   online: boolean;
+  accessError?: string;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
   stateId?: string;
@@ -47,7 +49,8 @@ export function useChannelListControls<Row>({
 }) {
   const { state, rows, before, next, acrossBefore, rechecking, readingMore } =
     reading;
-  const { status, recoveredPrevious } = state;
+  const { recoveredPrevious } = state;
+  const status = accessError ? "denied" : state.status;
   const followedId = state.request.follow?.id;
   const t = channelListCopy[language];
   const loading = online && status === "loading";
@@ -90,8 +93,11 @@ export function useChannelListControls<Row>({
         active === document.body ||
         active === heading.current ||
         active === search?.current
-      )
-        noticeHeading.current?.focus({ preventScroll: true });
+      ) {
+        // A live grant can return without navigation and remove the notice.
+        const target = accessError ? heading : noticeHeading;
+        target.current?.focus({ preventScroll: true });
+      }
       return;
     }
     if (
@@ -170,6 +176,7 @@ export function useChannelListControls<Row>({
     focusTarget?.focus({ preventScroll: true });
     if (pane && added && focusTarget) revealChannelListItem(pane, focusTarget);
   }, [
+    accessError,
     first,
     followedId,
     heading,
@@ -210,7 +217,7 @@ export function useChannelListControls<Row>({
   const notice = !online
     ? channelListOffline(language)
     : status === "denied"
-      ? { variant: "error" as const, title: copy.denied }
+      ? { variant: "error" as const, title: accessError ?? copy.denied }
       : !warm && (failed || retrying)
         ? channelListError(language, edge)
         : !warm && loading

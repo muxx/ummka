@@ -1284,6 +1284,66 @@ test("a held Enter cannot retry a refused add or reopen the picker", async () =>
   expect(fireEvent.keyDown(opener, { key: "Enter", repeat: true })).toBe(false);
 });
 
+test("the picker distinguishes a missing grant from an offline candidate list", async () => {
+  const { props, read } = setup();
+  const { api, candidates, members } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  const panel = (online: boolean, allowed: boolean) => (
+    <ChannelMembersPanel
+      {...props}
+      online={online}
+      management={{ ...api, members: allowed }}
+    />
+  );
+  const { rerender } = render(panel(true, true));
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  const picker = within(screen.getByRole("dialog", { name: "Add members" }));
+  const field = picker.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(field, { target: { value: "lin" } });
+  await waitFor(() => expect(candidates).toHaveBeenCalledTimes(2));
+  const candidate = await picker.findByRole("checkbox", {
+    name: /lin Example/,
+  });
+  candidate.focus();
+  fireEvent.click(candidate);
+  const heading = picker.getByRole("heading", { name: "Add members" });
+  rerender(panel(false, true));
+  expect(picker.getByRole("heading", { name: "No connection" })).toBeTruthy();
+  expect(document.activeElement).toBe(heading);
+  field.focus();
+  rerender(panel(true, false));
+  expect(picker.queryByText("No connection")).toBeNull();
+  expect(
+    picker.getByRole("heading", {
+      name: "You don’t have permission to add members",
+    }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(heading);
+  expect(field.disabled).toBe(true);
+  expect(picker.queryByRole("checkbox")).toBeNull();
+  expect(picker.getByText("Selected 1")).toBeTruthy();
+  const add = picker.getByRole("button", { name: "Add" });
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(add);
+  expect(candidates).toHaveBeenCalledTimes(2);
+
+  rerender(panel(true, true));
+  expect(field.disabled).toBe(false);
+  expect(field.value).toBe("lin");
+  expect(
+    (
+      await picker.findByRole<HTMLInputElement>("checkbox", {
+        name: /lin Example/,
+      })
+    ).checked,
+  ).toBe(true);
+  expect(candidates).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(heading);
+  fireEvent.click(picker.getByRole("button", { name: "Cancel" }));
+  expect(members).not.toHaveBeenCalled();
+});
+
 test("checks an uncertain add after the write grant is revoked and leaves unsent candidates selected", async () => {
   const { props, read } = setup();
   const { api, candidates, check, members } = management();
@@ -1304,6 +1364,10 @@ test("checks an uncertain add after the write grant is revoked and leaves unsent
   view.rerender(
     <ChannelMembersPanel {...props} management={{ ...api, members: false }} />,
   );
+  const picker = within(screen.getByRole("dialog", { name: "Add members" }));
+  expect(picker.queryByText("No connection")).toBeNull();
+  expect(picker.getByText(/The result is unconfirmed/)).toBeTruthy();
+  expect(check).not.toHaveBeenCalled();
   expect(verify.getAttribute("aria-disabled")).toBeNull();
   fireEvent.click(verify);
   expect(check).toHaveBeenCalledExactlyOnceWith(
