@@ -121,3 +121,69 @@ test("starts at the administrator prefix when a promoted member leaves a deep ro
   expect(result.current.next).toBe(1);
   expect(load.mock.calls.map(([page]) => page)).toEqual([8, 9, 8, 9, 0]);
 });
+
+test("walks back past empty pages after removal and treats the first surviving page as terminal", async () => {
+  const { result, load, ready } = start([3, 4]);
+  await ready();
+  load
+    .mockClear()
+    .mockResolvedValueOnce({ page: 3, rows: [], next: null })
+    .mockResolvedValueOnce({ page: 2, rows: [], next: 3 })
+    .mockResolvedValueOnce({ page: 1, rows: ["survivor"], next: 2 });
+  act(() => result.current.refresh({ removalId: "row-3" }));
+  await ready();
+  expect(load.mock.calls.map(([page]) => page)).toEqual([3, 2, 1]);
+  expect(result.current.rows).toEqual(["survivor"]);
+  expect(result.current.before).toBe(0);
+  expect(result.current.next).toBeNull();
+  expect(result.current.state.recoveredPrevious).toBe(true);
+});
+
+test.each([2, 4])(
+  "follows a demoted member to page %i without joining disjoint windows",
+  async (destination) => {
+    const { result, load, ready } = start([0, 1]);
+    await ready();
+    load.mockClear().mockImplementation(async (page) => ({
+      page,
+      rows: [page === destination ? "row-0" : `new-${page}`],
+      next: page === destination ? null : page + 1,
+    }));
+    act(() =>
+      result.current.refresh({ follow: { id: "row-0", direction: "later" } }),
+    );
+    await ready();
+    expect(load.mock.calls.map(([page]) => page)).toEqual(
+      destination === 2 ? [0, 1, 2] : [0, 1, 2, 3, 4],
+    );
+    expect(result.current.rows).toEqual(
+      destination === 2 ? ["new-0", "new-1", "row-0"] : ["row-0"],
+    );
+    expect(result.current.next).toBeNull();
+  },
+);
+
+test("an obsolete member lookup cannot continue paging or discard the new window", async () => {
+  const { result, load, ready } = start([1]);
+  await ready();
+  let resolve!: (value: ListPage<string>) => void;
+  load
+    .mockClear()
+    .mockResolvedValueOnce({ page: 1, rows: ["elsewhere"], next: 2 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+  act(() =>
+    result.current.refresh({ follow: { id: "row-1", direction: "later" } }),
+  );
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  act(() => result.current.refresh());
+  await ready();
+  await act(async () => resolve({ page: 2, rows: ["old"], next: 3 }));
+  expect(load.mock.calls.map(([page]) => page)).toEqual([1, 2, 1]);
+  expect(result.current.rows).toEqual(["row-1"]);
+  expect(result.current.next).toBe(2);
+});
