@@ -782,7 +782,7 @@ test("the header retry keeps its description when only the warning icon fits", (
   );
   const header = screen.getByRole("banner");
   const button = screen.getByRole("button", { name: "Try again" });
-  const reason = screen.getByText("Update failed: no response");
+  const reason = screen.getByText("Couldn’t update the list");
   const feedback = button.parentElement;
   let width = 390;
   Object.defineProperty(header, "offsetWidth", { get: () => width });
