@@ -1098,3 +1098,22 @@ test.each(["page", "refresh"])(
     );
   },
 );
+
+test("reconnect resumes an interrupted first-page retry exactly once", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockRejectedValueOnce(Error("network"))
+    .mockReturnValueOnce(new Promise<never>(() => {}));
+  browse();
+  await advance(0);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await advance(0);
+  update({ online: false });
+  expect(read.mock.calls[1][1]?.aborted).toBe(true);
+  update({});
+  await advance(100);
+  expect(read.mock.calls.map(([query]) => query.page)).toEqual([0, 0, 0]);
+  expect(screen.getByText("Release notes")).toBeTruthy();
+});

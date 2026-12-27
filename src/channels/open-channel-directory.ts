@@ -164,7 +164,9 @@ export function openChannelDirectoryList(
       if (!pending) return;
       const { previous } = pending;
       cancel();
-      publish(previous);
+      publish(
+        previous.hasResponse ? previous : { ...previous, status: "idle" },
+      );
     },
     close() {
       if (state.status === "closed") return;
