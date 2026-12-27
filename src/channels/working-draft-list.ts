@@ -436,12 +436,16 @@ export function createWorkingDraftList(
         list.availability.online &&
         request?.list !== list
       ) {
-        // A signed refresh can stay queued across a failed directory read.
-        // Retry the missing prerequisite without replacing a pending read.
-        if (!list.availability.catalogPending) {
-          if (!list.availability.catalog) list.scope.recheckCatalog();
-          else if (list.refreshNeeded !== "signed") recheckAccess(list);
-        }
+        // A pending directory read only proves membership for departures
+        // observed before it started. A replay during that read needs a newer one.
+        if (list.availability.catalogPending) {
+          if (
+            observation &&
+            Array.from(observation.channels.values()).includes(catalogOrder)
+          )
+            list.scope.recheckCatalog();
+        } else if (!list.availability.catalog) list.scope.recheckCatalog();
+        else if (list.refreshNeeded !== "signed") recheckAccess(list);
         refreshAgain(list, "signed");
       }
     },

@@ -115,6 +115,7 @@ type Props = {
   files: WorkingDraftFiles | null;
   teamId: string;
   catalog: TeamSidebar | null;
+  catalogPending?: boolean;
   confirmedCatalog?: number;
   departed?: ReadonlySet<string>;
   installation?: boolean | null;
@@ -152,6 +153,7 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
   useObserveWorkingDrafts(account, input.teamId, input.files, {
     online: input.online,
     catalog: input.catalog,
+    catalogPending: input.catalogPending,
     confirmedCatalog: input.confirmedCatalog,
     departed: input.departed,
     installation: input.installation,
@@ -1043,3 +1045,45 @@ test("draft retries from a previous team cannot retry a new failure", async () =
   expect(state()?.status).toBe("ready");
   expect(account.refresh).toHaveBeenCalledTimes(3);
 });
+
+test.each([true, false])(
+  "draft retry needs a directory check newer than the departure (pending check started first: %s)",
+  async (stale) => {
+    const local = row("Rejoined", 10);
+    const account = signed();
+    account.refresh.mockRejectedValueOnce(Error("offline"));
+    const { state, recheckCatalog, beginCatalog, change, retry } = open(
+      account,
+      files(known([local])),
+      fixtureCatalog(fileChannel),
+    );
+    await waitFor(() => expect(state()?.status).toBe("failed"));
+    const [receive, owner] = account.observe.mock.calls[0];
+    const previous = stale ? beginCatalog() : undefined;
+    await act(async () =>
+      receive(
+        { kind: "ownChannelMembership", change: "left", channelId: channel },
+        owner,
+      ),
+    );
+    const pending = previous ?? beginCatalog();
+    change({ catalogPending: true });
+    expect(recheckCatalog).not.toHaveBeenCalled();
+    await act(async () => {
+      retry();
+      retry();
+    });
+    expect(account.refresh).toHaveBeenCalledTimes(2);
+    expect(recheckCatalog).toHaveBeenCalledTimes(stale ? 1 : 0);
+    change({
+      catalog: fixtureCatalog(channel),
+      confirmedCatalog: pending,
+      catalogPending: stale,
+    });
+    if (stale) {
+      expect(state()?.value?.drafts).toEqual([]);
+      change({ confirmedCatalog: beginCatalog(), catalogPending: false });
+    }
+    await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+  },
+);
