@@ -143,8 +143,17 @@ export function useChannelListPages<Row>({
             end !== null &&
             pages[0].page > 0 &&
             pages.every(({ rows }) => rows.length === 0)
-          )
+          ) {
+            // Discard the disproved rows, but keep the same manual refresh
+            // and its focus owner until the first page settles.
+            if (attempt.kind === "refresh" && attempt.retry)
+              return {
+                status: "loading",
+                pages: [],
+                request: { ...attempt, pages: [0] },
+              };
             return initial();
+          }
           return { ...old, status: "ready", pages, recoveredPrevious };
         });
       } catch (cause) {

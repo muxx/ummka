@@ -50,6 +50,26 @@
   margin-left: auto;
   min-height: 44px;
 }
+/* Measure both captions so a retry cannot move the adjacent dialog anchor. */
+.channel-refresh-slot {
+  display: grid;
+}
+.channel-refresh-slot > button,
+.channel-refresh-slot::before {
+  grid-area: 1 / 1;
+  justify-self: end;
+}
+.channel-refresh-slot::before {
+  content: attr(data-reserve);
+  visibility: hidden;
+  white-space: nowrap;
+  margin-left: 8px;
+  padding-inline: 4px;
+}
+.channel-refresh:not([data-busy]) .channel-refresh-slot::before {
+  /* The busy caption includes the 6px dot and its 8px gap. */
+  padding-inline-start: 18px;
+}
 button.channel-refresh-retry {
   color: var(--link);
   text-decoration: underline;

@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -16,7 +17,7 @@ afterEach(cleanup);
 type Props = ComponentProps<typeof ChannelFilesPanel>;
 const channelId = "c".repeat(26);
 const postId = "p".repeat(26);
-function setup(online = true) {
+function setup(online = true, history?: Props["history"]) {
   const read = vi
     .fn<Props["account"]["readFileSearchPage"]>()
     .mockResolvedValue({
@@ -31,6 +32,7 @@ function setup(online = true) {
       readChannelFile: vi.fn(),
     },
     online,
+    history,
     teamId: "t".repeat(26),
     channelId,
     language: "en",
@@ -106,4 +108,56 @@ test("cold offline files explain reconnect and a later refusal removes retained 
   expect(screen.queryByRole("button", jump)).toBeNull();
   expect(screen.queryByText("Offline · # Releases")).toBeNull();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("keeps a deep refresh retry open through the first-page fallback", async () => {
+  const file = { id: "x".repeat(26), channelId, postId, name: "Previous.pdf" };
+  const { read, setOnline } = setup(
+    false,
+    new Map([
+      [
+        channelId,
+        {
+          query: "",
+          pages: [{ page: 2, rows: [file], next: null }],
+          place: { index: 0, offset: 0, ids: [file.id], visible: 1 },
+        },
+      ],
+    ]),
+  );
+  let rejectFirst!: (reason: Error) => void;
+  read
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({
+      items: [],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+  setOnline(true);
+  const failure = { name: "Couldn’t update the file list" };
+  fireEvent.click(await screen.findByRole("button", failure));
+  const dialog = screen.getByRole("dialog", failure);
+  const retry = within(dialog).getByRole("button", { name: "Try again" });
+  fireEvent.click(retry);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  expect(dialog.isConnected).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText("Previous.pdf")).toBeNull();
+  fireEvent.click(retry);
+  await act(async () => rejectFirst(Error("still offline")));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(within(dialog).getByRole("button", { name: "Try again" })).toBe(retry);
+  expect(within(dialog).queryByText(/Showing the previous list/)).toBeNull();
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  await screen.findByRole("button", jump);
+  expect(dialog.isConnected).toBe(false);
+  expect(read.mock.calls.map(([q]) => q.page)).toEqual([2, 2, 0, 0]);
 });

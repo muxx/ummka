@@ -247,7 +247,9 @@ export function useChannelListControls<Row>({
       : undefined,
     language,
     !hidden,
-    refresh ?? { reason: t.updateFailed, detail: t.updateAnnouncement },
+    activeWarning && !state.pages.length
+      ? { ...activeWarning, detail: t.restart }
+      : (refresh ?? { reason: t.updateFailed, detail: t.updateAnnouncement }),
     "collection",
   );
   const exhausted = !rows.length && next === null && state.pages.length > 0;

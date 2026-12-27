@@ -315,7 +315,16 @@ export function useRefreshStatus(
             <span>{text.short}</span>
           </button>
           {/* Measure the complete toolbar even while the live action is below. */}
-          {action(below)}
+          {layout === "collection" ? (
+            <span
+              className="channel-refresh-slot"
+              data-reserve={busy ? workspaceCopy[language].retry : text.busy}
+            >
+              {action(below)}
+            </span>
+          ) : (
+            action(below)
+          )}
         </div>
         {details && !below && visible && (
           <RefreshDetails

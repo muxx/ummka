@@ -9,6 +9,8 @@ import "./channel-list-state.css";
 export const channelListCopy = {
   en: {
     failed: "Couldn’t load the list",
+    restart:
+      "This part of the list is no longer available. Try loading it from the beginning.",
     offline: "No connection",
     reconnect: "The list will load when the connection returns",
     loadingMore: "Loading more…",
@@ -21,6 +23,8 @@ export const channelListCopy = {
   },
   ru: {
     failed: "Не удалось загрузить список",
+    restart:
+      "Эта часть списка больше недоступна. Попробуйте загрузить список с начала.",
     offline: "Нет связи",
     reconnect: "Список загрузится, когда связь вернётся",
     loadingMore: "Загружаем ещё…",
