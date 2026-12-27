@@ -50,21 +50,6 @@ function failedRead(status: State["page"]["status"]) {
   return status === "network" || status === "storage";
 }
 
-// Keep a warning and its open dialog mounted through an automatic or manual
-// check. Only the failed request owns the busy state. Counts span both tabs.
-function useRefreshIssue(
-  key: State["tab"] | "totals",
-  failed: boolean,
-  pending: boolean,
-) {
-  const [last, setLast] = useState<typeof key>();
-  const checking = pending && last === key;
-  useLayoutEffect(() => {
-    if (!checking) setLast(failed ? key : undefined);
-  }, [checking, failed, key]);
-  return { failed, checking, visible: failed || checking };
-}
-
 export function ThreadInboxRefresh({
   model,
   state,
@@ -82,47 +67,35 @@ export function ThreadInboxRefresh({
   const text = threadInboxCopy[language];
   const visible = useContext(PaneVisible);
   const refreshing = page.status === "loading" && !!page.refreshing;
-  const list = useRefreshIssue(
-    tab,
-    page.rows !== null && !!page.refreshing && failedRead(page.status),
-    refreshing,
-  );
-  const count = useRefreshIssue(
-    "totals",
-    !!totals.value && failedRead(totals.status),
-    totals.status === "loading",
-  );
-  const both = list.visible && count.visible;
-  const storage =
-    (page.status === "storage" && list.failed) ||
-    (totals.status === "storage" && count.failed);
+  const list = page.refreshFailure;
+  const count = totals.refreshFailure;
+  const both = list && count;
+  const storage = list === "storage" || count === "storage";
   const reason = both
     ? text.bothRefreshError
-    : list.visible
+    : list
       ? text.refreshError
       : text.countsRefreshError;
   const detail = [
     storage && workspaceCopy[language].storage,
-    count.failed && totals.serverError
+    count && totals.serverError
       ? text.countsServer
       : !online && !storage && text.countsOffline,
-    both
-      ? text.previousBoth
-      : list.visible
-        ? text.previousList
-        : text.previousCounts,
+    both ? text.previousBoth : list ? text.previousList : text.previousCounts,
   ]
     .filter(Boolean)
     .join(" ");
   const header = useRefreshStatus(
-    list.visible || count.visible
+    list || count
       ? {
           viewport: scroller,
           storage,
-          busy: list.checking || count.checking,
+          busy:
+            (!!list && page.status === "loading") ||
+            (!!count && totals.status === "loading"),
           retry() {
-            if (list.failed) void model.retryPage();
-            if (count.failed) void model.refreshTotals();
+            if (list) void model.retryPage();
+            if (count) void model.refreshTotals();
           },
         }
       : undefined,
@@ -131,7 +104,7 @@ export function ThreadInboxRefresh({
     {
       reason,
       detail,
-      retryLabel: !list.visible ? text.countsRetry : undefined,
+      retryLabel: !list ? text.countsRetry : undefined,
     },
     "collection",
   );

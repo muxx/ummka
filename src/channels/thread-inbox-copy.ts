@@ -34,7 +34,7 @@ export const threadInboxCopy = {
     previousBoth: "The list and unread count may be out of date.",
     countsServer: "The server rejected the request.",
     countsOffline: "No connection.",
-    countsRetry: "Retry loading counts",
+    countsRetry: "Try again to load counts",
     retrying: "Retrying…",
     discussions: "discussions",
     unreadDiscussions: "unread discussions",

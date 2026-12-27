@@ -1556,7 +1556,7 @@ test.each([0, 1])(
     fireEvent.click(trigger);
     await teamRead();
     const button = await screen.findByRole("button", {
-      name: "Retry loading counts",
+      name: "Try again to load counts",
     });
     expect(
       screen.getByRole("button", {
