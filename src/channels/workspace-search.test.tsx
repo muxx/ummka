@@ -1889,6 +1889,8 @@ test.each(["posts", "files"])(
     const account = fixture({ moreFiles: files });
     const view = render(<Window account={account} />);
     await submitSearch("релиз");
+    const heading = screen.getByRole("heading", { name: "Результаты поиска" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     if (files) {
       fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
       await screen.findByText(tooltipText("release.pdf"));
