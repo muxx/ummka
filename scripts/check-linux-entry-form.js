@@ -1263,7 +1263,7 @@ switch (ARGV[1]) {
           rgb[channel] > 170 &&
           rgb[(channel + 1) % 3] < 80 &&
           rgb[(channel + 2) % 3] < 80 &&
-          ready()
+          ready(node)
         );
       }, [
         "red video frame",
@@ -1285,45 +1285,62 @@ switch (ARGV[1]) {
     hover();
     if (!control(Atspi.Role.PUSH_BUTTON, "Play").do_action(0))
       throw new Error("Cannot start the movie");
-    frame(1);
+    const timeline = (video) =>
+      find(
+        video,
+        (node) =>
+          node.get_role() === Atspi.Role.SLIDER &&
+          node.get_extents(Atspi.CoordType.SCREEN).width > 100,
+      );
+    function position(slider) {
+      const start = slider.get_minimum_value();
+      const range = slider.get_maximum_value() - start;
+      const value = slider.get_current_value();
+      return { start, range, value, fraction: (value - start) / range };
+    }
+    // WebKit can paint the first green frame while the timeline still reports
+    // the red segment. Pause and seek only when both agree on the green segment.
+    function greenFrame() {
+      let seek;
+      frame(1, (video) => {
+        const slider = timeline(video);
+        if (!slider) return false;
+        const { start, range, fraction } = position(slider);
+        if (!(fraction >= 1 / 3 && fraction < 2 / 3)) return false;
+        seek = { slider, target: start + range * 0.83 };
+        return true;
+      });
+      return seek;
+    }
+    greenFrame();
     hover();
     if (!control(Atspi.Role.PUSH_BUTTON, "Pause").do_action(0))
       throw new Error("Cannot pause the movie");
     control(Atspi.Role.PUSH_BUTTON, "Play");
-    frame(1);
-    const slider = waitFor(
-      (node) =>
-        node.get_role() === Atspi.Role.SLIDER &&
-        node.get_extents(Atspi.CoordType.SCREEN).width > 100,
-      "the horizontal seek control",
-    );
-    // WebKit can reposition the controls between an AT-SPI geometry read
-    // and an X11 click. Seek through the same native slider we observe.
-    const start = slider.get_minimum_value();
-    const range = slider.get_maximum_value() - start;
-    if (!slider.set_current_value(start + range * 0.83))
+    const seek = greenFrame();
+    if (!seek.slider.set_current_value(seek.target))
       throw new Error("Cannot seek the paused movie");
-    const pausedAtTarget = () => {
-      const current = slider.get_current_value();
-      const fraction = (current - start) / range;
+    const pausedAtTarget = (video) => {
       const play = find(
-        slider.get_application(),
+        video,
         (n) =>
           n.get_role() === Atspi.Role.PUSH_BUTTON &&
           n.get_name() === "Play" &&
           n.get_state_set().contains(Atspi.StateType.SHOWING),
       );
       if (!play) throw new Error("Seeking resumed playback");
-      return fraction > 0.75 && fraction < 0.92 ? current : null;
+      const current = timeline(video);
+      if (!current) return null;
+      const { fraction, value } = position(current);
+      return fraction > 0.75 && fraction < 0.92 ? value : null;
     };
-    // The new video frame can reach the screen before AT-SPI reports the seek.
-    let position;
-    frame(2, () => {
-      position = pausedAtTarget();
-      return position !== null;
+    let paused;
+    const movie = frame(2, (video) => {
+      paused = pausedAtTarget(video);
+      return paused !== null;
     });
     GLib.usleep(750_000);
-    if (pausedAtTarget() !== position)
+    if (pausedAtTarget(movie) !== paused)
       throw new Error("Playback advanced after a paused seek");
     const neighbor = waitFor(
       (node) =>
