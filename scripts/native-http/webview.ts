@@ -149,6 +149,9 @@ export function verifySignedWebviewReceipts(
     "live-account-language-read",
     "live-notification-read",
     "live-own-status-read",
+    // The status editor and the workspace both GET users/me/preferences.
+    // While the editor is open the fixture labels both reads as recent statuses.
+    "live-own-status-recent",
     "live-own-profile-read",
     "empty-room-posts",
     "account-channel-delta",
