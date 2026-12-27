@@ -128,6 +128,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
+import { captureUnreadReveal } from "./timeline-reveal.ts";
 import {
   createTimelineScrollInput,
   startsTimelineDrag,
@@ -2557,6 +2558,7 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  revealUnread?: () => void;
   receipt?: ReturnType<typeof captureReceiptPosition>;
   jumpFocused: boolean;
   rootFocused: boolean;
@@ -3304,6 +3306,15 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       openingAnchor = this.confirmedPreview(pane, previous, place);
     }
     return {
+      revealUnread:
+        !previous.firstUnread &&
+        this.props.firstUnread &&
+        !this.props.focusedId &&
+        !previous.focusedId &&
+        this.props.arrivalRequest === undefined &&
+        !this.props.retainedPlace
+          ? captureUnreadReveal(pane, this.props.firstUnread)
+          : undefined,
       receipt: openingAnchor ? undefined : receipt,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
@@ -3644,6 +3655,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     }
     this.placeOpeningEnd();
     this.placeUnread(openingAnchor?.id);
+    snapshot.revealUnread?.();
     this.placeAcceptedReply();
     if (snapshot.receipt?.restore()) this.lastCorrection = undefined;
     this.rememberPlace();

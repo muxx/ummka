@@ -297,6 +297,16 @@ export function positionTimelineTarget(
   );
 }
 
+// Read the first published line below the heading, even when a pin
+// changes position as adjacent posts separate.
+export function leadingTimelineContent(row: HTMLElement) {
+  const body = row.querySelector(":scope > .timeline-post-body");
+  return (
+    body?.querySelector(".post-body-disclosure .published-post") ??
+    body?.querySelector(":scope > :not(header):not(.timeline-pin)")
+  );
+}
+
 export function isReadingVisible(pane: HTMLElement) {
   return pane.ownerDocument.visibilityState === "visible";
 }

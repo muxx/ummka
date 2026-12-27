@@ -59,6 +59,7 @@ import type {
   TimelineDirection,
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
+import { captureUnreadReveal } from "./timeline-reveal.ts";
 import {
   createTimelineScrollInput,
   startsTimelineDrag,
@@ -197,6 +198,7 @@ type ScrollProps = {
   isOpeningGap: (id: string) => boolean;
 };
 type ScrollSnapshot = ReadingSnapshot & {
+  revealUnread?: () => void;
   gapPosition?: number | "end";
   retainedGapRow?: string;
   receipt?: ReturnType<typeof captureReceiptPosition>;
@@ -711,6 +713,17 @@ class TimelineScroller extends Component<ScrollProps> {
     return {
       ...reading,
       place,
+      // Measure before the gap disappears. The live marker can follow in
+      // a second commit before paint, after the post has already moved.
+      revealUnread:
+        !historical &&
+        !this.pendingReturn &&
+        previous.channelId === this.props.channelId &&
+        previous.unread === this.props.unread &&
+        !previous.confirmedUnread &&
+        this.props.confirmedUnread
+          ? captureUnreadReveal(pane, this.props.confirmedUnread)
+          : undefined,
       retainedGapRow,
       gapPosition,
       focusAnchor,
@@ -807,6 +820,7 @@ class TimelineScroller extends Component<ScrollProps> {
         snapshot.retainedGapRow,
       );
     } else this.rememberReading(pane);
+    if (snapshot !== "hidden") snapshot.revealUnread?.();
     this.observeUnread();
   }
 

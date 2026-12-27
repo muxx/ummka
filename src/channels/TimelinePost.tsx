@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { motionPreference } from "../appearance/motion.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
@@ -64,6 +65,7 @@ import {
   TimelineRowState,
 } from "./TimelinePostProvider.tsx";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
+import { timelineRevealTiming } from "./timeline-reveal.ts";
 import {
   OwnPublishedPost,
   type TimelinePostRevision,
@@ -160,11 +162,7 @@ function useReplyCountReveal(
   useLayoutEffect(() => {
     const reveal = id && awaitingCount.current === id && visible;
     awaitingCount.current = visible ? null : id;
-    if (
-      !reveal ||
-      !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches
-    )
-      return;
+    if (!reveal || !motionPreference()?.matches) return;
     const button = postElement.current?.querySelector<HTMLElement>(
       ".timeline-thread-count",
     );
@@ -185,7 +183,7 @@ function useReplyCountReveal(
         { marginTop: `-${button.offsetHeight}px`, clipPath: "inset(100% 0 0)" },
         { marginTop: getComputedStyle(button).marginTop, clipPath: "inset(0)" },
       ],
-      { duration: 180, easing: "ease-out" },
+      timelineRevealTiming,
     );
     return () => animation?.cancel();
   }, [id, visible, postElement]);

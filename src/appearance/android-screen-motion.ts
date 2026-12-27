@@ -1,3 +1,5 @@
+import { motionPreference } from "./motion.ts";
+
 export function visibleAndroidPane(panes: Element) {
   return Array.from(panes.children).find(
     (child): child is HTMLElement =>
@@ -11,8 +13,7 @@ export function animateAndroidScreen(
   screen: HTMLElement,
   direction: "forward" | "back" | "switch",
 ) {
-  if (!window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches)
-    return;
+  if (!motionPreference()?.matches) return;
   const duration =
     direction === "switch" ? 120 : direction === "back" ? 180 : 200;
   const frames: Keyframe[] = [{ opacity: 0.4 }, { opacity: 1 }];

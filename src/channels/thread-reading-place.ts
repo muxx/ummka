@@ -1,5 +1,9 @@
 import { threadReplyEntranceY } from "./thread-selection-motion.ts";
-import { dateInset, firstVisibleTimelineRow } from "./timeline-viewport.ts";
+import {
+  dateInset,
+  firstVisibleTimelineRow,
+  leadingTimelineContent,
+} from "./timeline-viewport.ts";
 
 export function firstVisibleThreadReply(pane: HTMLElement, bounds: DOMRect) {
   if (bounds.bottom <= bounds.top) return;
@@ -62,10 +66,7 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
 // A continuation can put the pin above the message. Once the divider
 // splits the group, the pin moves into the heading alongside the author.
 export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
-  const body = row.querySelector(":scope > .timeline-post-body");
-  const content =
-    body?.querySelector(".post-body-disclosure .published-post") ??
-    body?.querySelector(":scope > :not(header):not(.timeline-pin)");
+  const content = leadingTimelineContent(row);
   if (!content) return;
   const zoom = pane.currentCSSZoom ?? 1;
   const box = content.getBoundingClientRect();

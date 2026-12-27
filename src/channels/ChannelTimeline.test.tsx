@@ -38,6 +38,7 @@ import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 const base = {
@@ -1315,7 +1316,8 @@ test.each([
 
 test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
   "a missing unread interval filled with own posts keeps the same visible post during %s",
-  (movement) => {
+  async (movement) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const unread = createLiveUnread();
     const seen = post("seen", 1);
     const mine = post("mine", 2, "me");
@@ -1363,6 +1365,16 @@ test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
                 : 1000,
             400,
           );
+        if (this.classList.contains("published-post")) {
+          const article = this.closest("article");
+          if (article?.dataset.postId === after.id) {
+            // Gap removal and marker insertion can be separate commits.
+            // Only their initial and final layout reach the screen.
+            if (!pane.querySelector(".timeline-gap, [data-live-unread]"))
+              return at(979, 400);
+            return article.getBoundingClientRect();
+          }
+        }
         return bounds.call(this);
       },
     );
@@ -1379,12 +1391,18 @@ test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
       pane.querySelector('[data-post-id="after"]')?.getBoundingClientRect().top;
     const before = offset();
     expect(before).toBe((moved ? 18 : 118) * zoom);
+    pane.animate = vi.fn();
     view.rerender(show("filled"));
-    expect(
-      pane
-        .querySelector("[data-live-unread]")
-        ?.nextElementSibling?.getAttribute("data-post-id"),
-    ).toBe(after.id);
+    const divider = pane.querySelector<HTMLElement>("[data-live-unread]");
+    if (!divider) throw new Error("Missing unread divider");
+    divider.animate = vi.fn();
+    expect(divider.nextElementSibling?.getAttribute("data-post-id")).toBe(
+      after.id,
+    );
+    await Promise.resolve();
+    expect(divider.animate).toHaveBeenCalledTimes(
+      movement === "opening" ? 1 : 0,
+    );
     expect(offset()).toBe(before);
   },
 );
