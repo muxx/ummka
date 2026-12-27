@@ -2205,6 +2205,13 @@ test.each(["confirmed", "denied", "dismissed", "removed", "cached"] as const)(
       account.refreshTeamSidebar.mockResolvedValue(true);
       expect(account.selectSidebarChannel).not.toHaveBeenCalled();
       const retry = await card.findByRole("button", { name: "Retry opening" });
+      expect(
+        card.getByText(
+          outcome === "removed"
+            ? "The conversation isn’t in the updated list."
+            : /Couldn’t refresh the sidebar to open it/,
+        ),
+      ).toBeTruthy();
       account.readTeamSidebar.mockResolvedValue(withRoom);
       account.refreshTeamSidebar.mockClear();
       fireEvent.click(retry);

@@ -306,19 +306,20 @@ export function ReactionParticipantProfile({
       : opening.kind === "missing"
         ? recipientText.reopen
         : text.message;
+  function missingConversation() {
+    if (opening.kind !== "missing") return;
+    if (opening.outcome === "absent") return text.noConversation;
+    if (existing) return text.existingFailed;
+    if (unconfirmed)
+      return opening.outcome === "unavailable"
+        ? text.checkFailed
+        : text.unconfirmed;
+    return recipientText.refreshFailed;
+  }
   const progress = {
     creating: recipientText.creating,
     checking: unconfirmed || existing ? text.checking : recipientText.adding,
-    missing:
-      (unconfirmed || existing) && opening.kind === "missing"
-        ? opening.outcome === "absent"
-          ? text.noConversation
-          : existing
-            ? text.existingFailed
-            : opening.outcome === "unavailable"
-              ? text.checkFailed
-              : text.unconfirmed
-        : recipientText.refreshFailed,
+    missing: missingConversation(),
     pick: opening.kind === "pick" ? opening.problem : undefined,
   }[opening.kind];
   return (
