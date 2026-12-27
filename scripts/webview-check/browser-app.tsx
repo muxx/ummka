@@ -541,9 +541,8 @@ async function checkBrowserWorkspace(
   return { townActions, townDraft };
 }
 
-async function checkBrowserSearchAndChannels(
+async function checkBrowserSearch(
   host: HTMLElement,
-  server: string,
   controlPort: string,
   townDraft: HTMLTextAreaElement,
 ) {
@@ -826,6 +825,15 @@ async function checkBrowserSearchAndChannels(
       target: { value: "Draft from the channel window" },
     }),
   );
+}
+
+async function checkBrowserChannels(
+  host: HTMLElement,
+  server: string,
+  controlPort: string,
+  townDraft: HTMLTextAreaElement,
+) {
+  const ui = within(host);
   openChannelNavigation(host, "Channels");
   const sidebar = within(
     ui.getByRole("region", { name: "Channel categories" }),
@@ -1173,8 +1181,11 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       () => checkThreadReply(host, townActions, townDraft, server, controlPort),
       isAndroid ? mediaWorkspaceTimeout : undefined,
     );
-    await fixtureStep("browser-search-and-channels", () =>
-      checkBrowserSearchAndChannels(host, server, controlPort, townDraft),
+    await fixtureStep("browser-search", () =>
+      checkBrowserSearch(host, controlPort, townDraft),
+    );
+    await fixtureStep("browser-channels", () =>
+      checkBrowserChannels(host, server, controlPort, townDraft),
     );
     await fixtureStep("browser-directory", () =>
       checkAvailableDirectoryWindow(host, controlPort, server),
