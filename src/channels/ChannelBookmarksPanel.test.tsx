@@ -1257,6 +1257,81 @@ test.each(["sending", "checking"] as const)(
   },
 );
 
+const bookmarkWarning = { name: "Couldn’t update the bookmark list" };
+
+test.each(["available", "unlicensed", "denied"] as const)(
+  "keeps a bookmark retry in the same explanation until the list is %s",
+  async (result) => {
+    const ctx = fixture();
+    ctx.can.mockReturnValue(true);
+    const history = new Map<string, BookmarkReading>();
+    const read = ctx.account.readChannelBookmarks;
+    const pending = heldBookmarkResult<Awaited<ReturnType<typeof read>>>();
+    read
+      .mockResolvedValueOnce({ kind: "available", bookmarks: [editableLink] })
+      .mockRejectedValueOnce(new TypeError("disconnected"))
+      .mockReturnValueOnce(pending.promise);
+    if (result === "denied") {
+      read.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    } else {
+      read.mockResolvedValueOnce(
+        result === "available"
+          ? { kind: result, bookmarks: [editableLink] }
+          : { kind: result },
+      );
+    }
+    const panel = <Panel ctx={ctx} history={history} />;
+    const app = render(panel);
+    await screen.findByRole("button", { name: editableLink.name });
+    app.rerender(null);
+    app.rerender(panel);
+    const warning = await screen.findByRole("button", bookmarkWarning);
+    const add = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Add link",
+    });
+    const row = screen.getByRole("button", { name: editableLink.name });
+    expect(add.disabled).toBe(true);
+    fireEvent.click(warning);
+    expect(read).toHaveBeenCalledTimes(2);
+    const dialog = screen.getByRole("dialog", bookmarkWarning);
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => pending.reject(new TypeError("still offline")));
+    expect(screen.getByRole("dialog", bookmarkWarning)).toBe(dialog);
+    expect(document.activeElement).toBe(retry);
+    expect(row.isConnected).toBe(true);
+    expect(add.disabled).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(ctx.account.createChannelBookmark).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", bookmarkWarning)).toBeNull();
+    if (result === "available") {
+      expect(screen.getByRole("button", { name: editableLink.name })).toBe(row);
+      expect(add.disabled).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: /Channel bookmarks/ }),
+      );
+    } else {
+      expect(row.isConnected).toBe(false);
+      expect(history.has(channel)).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", {
+          name:
+            result === "denied"
+              ? "No access to channel bookmarks"
+              : "Bookmarks unavailable",
+        }),
+      );
+    }
+  },
+);
+
 test("ordinary warm bookmark refresh retries automatically at the next open", async () => {
   const ctx = fixture();
   const history = new Map<string, BookmarkReading>();
@@ -1287,7 +1362,7 @@ test("ordinary warm bookmark refresh retries automatically at the next open", as
     vi.useRealTimers();
   }
   await act(async () => check.reject(new TypeError("Read incomplete")));
-  await screen.findByText("Couldn’t update the list");
+  await screen.findByRole("button", bookmarkWarning);
   expect(screen.getByText("# Releases")).toBeTruthy();
   expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(2);
   app.rerender(null);
@@ -1333,4 +1408,25 @@ test("keeps the refresh indicator mounted for its exit when bookmarks arrive", a
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("opening a failed bookmark refresh does not announce a saved empty list again", async () => {
+  const ctx = fixture();
+  const history = new Map<string, BookmarkReading>();
+  ctx.account.readChannelBookmarks
+    .mockResolvedValueOnce({ kind: "available", bookmarks: [] })
+    .mockRejectedValueOnce(Error("offline"));
+  const panel = <Panel ctx={ctx} history={history} />;
+  const app = render(panel);
+  await screen.findByText("No bookmarks yet");
+  app.rerender(null);
+  app.rerender(panel);
+  const warning = await screen.findByRole("button", bookmarkWarning);
+  const region = app.container.querySelector(".channel-list-announcement");
+  expect.assert(region);
+  expect(region.textContent).toContain(bookmarkWarning.name);
+  fireEvent.click(warning);
+  expect(screen.getByRole("dialog", bookmarkWarning)).toBeTruthy();
+  expect(region.textContent).toBe("");
+  expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(2);
 });
