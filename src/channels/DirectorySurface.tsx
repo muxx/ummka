@@ -13,10 +13,11 @@ import {
   useCompactChannelField,
 } from "./ChannelFieldText.tsx";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
-import { ListRefresh, useListRefreshVisibility } from "./ListLoading.tsx";
+import { ListRefresh } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { useRefreshStatus } from "./RefreshStatus.tsx";
+import { useRefreshVisibility } from "./use-delayed-visibility.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
 import "./channel-directory.css";
@@ -233,7 +234,7 @@ export function DirectoryHeading({
     if (!retrying) setManual(false);
   }, [retrying]);
   const available = progress?.available;
-  const background = useListRefreshVisibility(
+  const background = useRefreshVisibility(
     !!available && !!progress?.refreshing && !available.manualRefresh,
   );
   const storage = progress?.issue === "storage";

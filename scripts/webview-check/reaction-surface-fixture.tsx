@@ -155,7 +155,12 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   }),
   readPendingPosts: async () => [],
   retireDeliveredPosts: async () => 0,
-  readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+  readSavedProfiles: async () => ({
+    profiles: params.has("cached")
+      ? { [authorId]: fixtureProfile(authorId) }
+      : {},
+    usernames: {},
+  }),
   refreshSavedProfiles: async () => [],
   refreshVisiblePerson: async (id) => {
     if (revealEmail) await revealEmail;

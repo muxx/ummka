@@ -176,3 +176,28 @@ test("losing profile access returns focus from a clipped address to the heading"
     }),
   );
 });
+
+test("an already checked address stays quiet when no other contact details are available", () => {
+  const profile = {
+    ...channelProfile({ id: "v".repeat(26), username: "vera" }),
+    cardDetails: { systemAdmin: false, showLastActive: false },
+  };
+  const show = (refreshing: boolean) => (
+    <ProfileCard
+      name="Vera"
+      title="Vera"
+      language="en"
+      profile={profile}
+      refreshing={refreshing}
+    >
+      <button type="button">Message Vera</button>
+    </ProfileCard>
+  );
+  const view = render(show(true));
+  const facts = view.container.querySelector(".profile-card-facts");
+  expect(facts?.getAttribute("data-rows")).toBe("0");
+  expect(facts?.childElementCount).toBe(0);
+  view.rerender(show(false));
+  expect(view.container.querySelector(".profile-card-facts")).toBe(facts);
+  expect(facts?.childElementCount).toBe(0);
+});

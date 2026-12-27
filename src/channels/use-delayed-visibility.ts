@@ -19,3 +19,7 @@ export function useDelayedVisibility(
   }, [active, delayMs]);
   return !!active && shown === active;
 }
+
+export function useRefreshVisibility(active: VisibilityTrigger) {
+  return useDelayedVisibility(active, 5_000);
+}

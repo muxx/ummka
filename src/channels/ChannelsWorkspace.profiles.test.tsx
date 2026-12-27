@@ -461,6 +461,61 @@ test.each(["dismiss", "change RID"] as const)(
   },
 );
 
+test.each(["bot", "address", "pending"])(
+  "a long %s profile refresh uses the existing contact space or only announces",
+  async (kind) => {
+    const author = {
+      ...channelProfile({
+        id: foreign,
+        username: "warm-author",
+        firstName: "Visible Author",
+        isBot: kind === "bot",
+      }),
+      cardDetails:
+        kind === "address"
+          ? {
+              email: "reader@example.org",
+              systemAdmin: false,
+              showLastActive: false,
+            }
+          : undefined,
+    };
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directProfile: author,
+    });
+    const held = deferred<typeof author>();
+    account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+    const source = await screen.findByRole("button", {
+      name: "Visible Author",
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        fireEvent.click(source);
+      });
+      const card = within(screen.getByRole("dialog", { name: "Profile" }));
+      const action = card.getByRole("button", { name: "Send message" });
+      action.focus();
+      act(() => vi.advanceTimersByTime(4_999));
+      expect(card.queryByText("Updating…")).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      const status = card.getByText("Updating…");
+      expect(status.getAttribute("role")).toBe("status");
+      expect(status.className).toBe(
+        kind === "pending" ? "profile-card-pending" : "list-announcement",
+      );
+      if (kind === "address")
+        expect(card.getByText("reader@example.org")).toBeTruthy();
+      await act(async () => held.resolve(author));
+      expect(card.queryByText("Updating…")).toBeNull();
+      expect(document.activeElement).toBe(action);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("a denied author card stays open and Escape focuses the anonymous author", async () => {
   const author = channelProfile({
     id: foreign,
