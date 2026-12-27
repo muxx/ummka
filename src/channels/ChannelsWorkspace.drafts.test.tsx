@@ -1122,33 +1122,38 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
+async function failedDraftSync(accountEvents = false) {
+  const readWorkingDrafts = vi
+    .fn<DraftFileOwner["readWorkingDrafts"]>()
+    .mockResolvedValue({
+      kind: "list",
+      server: { kind: "available" },
+      drafts: [],
+    });
+  const account = mount(true, true, {
+    accountEvents,
+    serverPolicy: {
+      status: "ready",
+      value: { ...workspaceServerPolicy({}, {}), syncedDraftsAllowed: true },
+    },
+    workingDrafts: {
+      readWorkingDrafts,
+      readWorkingDraft: vi.fn(),
+      adoptWorkingServerDraft: vi.fn(),
+    },
+  });
+  const refresh = account.refreshStoredSyncedDrafts;
+  await screen.findByRole("textbox", { name: "Message #General…" });
+  await act(async () => account.setOnline(false));
+  refresh.mockRejectedValue(Error("offline"));
+  await act(async () => account.setOnline(true));
+  await screen.findByText("Couldn’t read drafts.");
+  return { account, refresh };
+}
 test.skipIf(!buildPlatform.targetPlatform)(
   "draft retry can restart a failed prerequisite after the directory loses its snapshot",
   async () => {
-    const readWorkingDrafts = vi
-      .fn<DraftFileOwner["readWorkingDrafts"]>()
-      .mockResolvedValue({
-        kind: "list",
-        server: { kind: "available" },
-        drafts: [],
-      });
-    const account = mount(true, true, {
-      serverPolicy: {
-        status: "ready",
-        value: { ...workspaceServerPolicy({}, {}), syncedDraftsAllowed: true },
-      },
-      workingDrafts: {
-        readWorkingDrafts,
-        readWorkingDraft: vi.fn(),
-        adoptWorkingServerDraft: vi.fn(),
-      },
-    });
-    const refresh = account.refreshStoredSyncedDrafts;
-    await screen.findByRole("textbox", { name: "Message #General…" });
-    await act(async () => account.setOnline(false));
-    refresh.mockRejectedValue(Error("offline"));
-    await act(async () => account.setOnline(true));
-    await screen.findByText("Couldn’t read drafts.");
+    const { account, refresh } = await failedDraftSync();
     const directory = account.readTeamSidebar;
     directory
       .mockRejectedValueOnce("history_storage_unavailable")
@@ -1174,6 +1179,43 @@ test.skipIf(!buildPlatform.targetPlatform)(
       fireEvent.click(retry);
     });
     expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(screen.queryByText("Couldn’t read drafts.")).toBeNull();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "draft retry shares the active membership check with a retained catalog",
+  async () => {
+    const { account, refresh } = await failedDraftSync(true);
+    const reads = account.refreshTeamSidebar;
+    const before = reads.mock.calls.length;
+    const held = deferred<boolean>();
+    reads.mockReturnValueOnce(held.promise);
+    await act(async () =>
+      account.deliverAccountNotice({
+        kind: "ownChannelMembership",
+        channelId: design,
+        change: "left",
+      }),
+    );
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 1));
+    const attempts = refresh.mock.calls.length;
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const retry = within(
+      message.closest(".workspace-notice") as HTMLElement,
+    ).getByRole("button");
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(reads).toHaveBeenCalledTimes(before + 1);
+    await act(async () => held.reject(Error("offline")));
+    refresh.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(reads).toHaveBeenCalledTimes(before + 2);
+    expect(refresh).toHaveBeenCalledTimes(attempts + 2);
     expect(screen.queryByText("Couldn’t read drafts.")).toBeNull();
   },
 );

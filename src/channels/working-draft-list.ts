@@ -438,9 +438,10 @@ export function createWorkingDraftList(
       ) {
         // A signed refresh can stay queued across a failed directory read.
         // Retry the missing prerequisite without replacing a pending read.
-        if (!list.availability.catalog) {
-          if (!list.availability.catalogPending) list.scope.recheckCatalog();
-        } else if (list.refreshNeeded !== "signed") recheckAccess(list);
+        if (!list.availability.catalogPending) {
+          if (!list.availability.catalog) list.scope.recheckCatalog();
+          else if (list.refreshNeeded !== "signed") recheckAccess(list);
+        }
         refreshAgain(list, "signed");
       }
     },
