@@ -110,14 +110,23 @@ type Status =
   | "loading"
   | "ready"
   | ReturnType<typeof workspaceFailure>;
+// Keep the last failed revalidation with its snapshot across cancellation,
+// tab changes and retries, until a replacement or access loss clears it.
+type RefreshFailure = "storage" | "network";
 type Page = {
+  refreshFailure?: RefreshFailure;
   status: Status;
   rows: Row[] | null;
   nextBefore: string | null;
   refreshing?: boolean;
   earlierThan?: number;
 };
-type Counts = { status: Status; value: Totals | null; serverError?: boolean };
+type Counts = {
+  refreshFailure?: RefreshFailure;
+  status: Status;
+  value: Totals | null;
+  serverError?: boolean;
+};
 
 const tabs = ["followed", "unread"] as const;
 const blank = (status: Status = "idle"): Page => ({
@@ -369,7 +378,12 @@ export function openThreadInbox(
   }
   const emptyUnread = (filter: ThreadInboxTab) =>
     filter === "unread" && pages.unread.status === "idle" && noUnreads();
+  // A receipt can queue a replacement whose membership must be newer than the count.
+  const waitingForTotals = () =>
+    refreshNeeded.has(tab) && pending.has("totals");
   const snapshot = () => ({
+    waitingForTotals: waitingForTotals(),
+    awaitingCountReceipt: totalsNeedRecheck && pendingCoverage.size > 0,
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,
@@ -763,10 +777,15 @@ export function openThreadInbox(
           counts = {
             value: counts.value,
             status,
+            ...(counts.value && { refreshFailure: status }),
             ...(error instanceof ResponseError && { serverError: true }),
           };
         else {
-          pages[key] = { ...pages[key], status };
+          pages[key] = {
+            ...pages[key],
+            status,
+            ...(refreshing && pages[key].rows && { refreshFailure: status }),
+          };
           if (visibility !== "visible") refreshNeeded.add(key);
         }
       }
@@ -986,7 +1005,10 @@ export function openThreadInbox(
           updatePageRoots();
         };
       },
-      refreshing,
+      // Replacing retained rows is a refresh even when a follow receipt
+      // invalidated the previews. Resuming an interrupted keyboard request
+      // still advances the page edge despite restarting at the first page.
+      !before && !requestedEarlier.has(filter) && pages[filter].rows !== null,
     );
   }
   function show(filter: ThreadInboxTab, revisit = false) {
@@ -1533,8 +1555,13 @@ export function openThreadInbox(
         : Promise.resolve();
     },
     retryPage(transferFocus = false) {
-      if (visibility !== "visible") return Promise.resolve();
+      if (visibility !== "visible" || waitingForTotals())
+        return Promise.resolve();
       const page = pages[tab];
+      if (page.status === "idle" && page.refreshFailure) {
+        refreshNeeded.delete(tab);
+        return fetchPage(tab, undefined, true);
+      }
       return page.status === "ready" ||
         page.status === "idle" ||
         page.status === "loading"

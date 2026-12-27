@@ -1316,6 +1316,7 @@ export function ChannelsWorkspace({
   const inboxMain = useRef<
     Omit<NonNullable<PublishedReadingOrigin["inbox"]>, "list"> | undefined
   >(undefined);
+  const inboxScroller = useRef<HTMLDivElement>(null);
   const inboxList = useRef<ThreadInboxPlace | undefined>(undefined);
   useLayoutEffect(() => {
     if (
@@ -4825,8 +4826,11 @@ export function ChannelsWorkspace({
                         {!threadRead.status && inboxText.description}
                       </span>
                     </div>
-                    {inbox.state && (
+                    {inbox.model && inbox.state && (
                       <ThreadInboxRefresh
+                        model={inbox.model}
+                        scroller={inboxScroller}
+                        online={online}
                         state={inbox.state}
                         language={language}
                       />
@@ -5761,6 +5765,7 @@ export function ChannelsWorkspace({
         {inbox.opened && inbox.model && inbox.state && (
           <ConversationRoute hidden={!inbox.visible}>
             <ThreadInboxPane
+              scroller={inboxScroller}
               compact={compact}
               readCommands={{
                 openFollowing: (rootId, channelId) =>

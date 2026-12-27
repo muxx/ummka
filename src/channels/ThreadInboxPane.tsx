@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { draftCopy } from "./draft-copy.ts";
@@ -21,6 +22,7 @@ import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PaneVisible } from "./pane-visible.ts";
+import { useRefreshStatus } from "./RefreshStatus.tsx";
 import {
   type OpenListThreadFollowing,
   ThreadActions,
@@ -45,23 +47,109 @@ import "./thread-inbox.css";
 type State = ReturnType<ThreadInboxModel["getSnapshot"]>;
 type ScrollPlace = ThreadInboxPlace["position"];
 
-function refreshingList(page: State["page"]) {
-  return page.status === "loading" && page.refreshing === true;
+function failedRead(status: State["page"]["status"]) {
+  return status === "network" || status === "storage";
 }
 
 export function ThreadInboxRefresh({
+  model,
   state,
   language,
+  scroller,
+  online,
 }: {
+  model: ThreadInboxModel;
   state: State;
   language: EntryLanguage;
+  scroller: RefObject<HTMLDivElement | null>;
+  online: boolean;
 }) {
+  const { tab, page, totals } = state;
+  const text = threadInboxCopy[language];
+  const visible = useContext(PaneVisible);
+  const refreshing = page.status === "loading" && !!page.refreshing;
+  const list = page.refreshFailure;
+  const count = totals.refreshFailure;
+  // A combined retry can succeed on one source while the other is still
+  // pending. Report each recovered snapshot independently of the warning.
+  const previous = useRef({ tab, list, count });
+  const [success, setSuccess] = useState("");
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { tab, list, count };
+    setSuccess(
+      visible
+        ? [
+            before.tab === tab &&
+              before.list &&
+              !list &&
+              page.status === "ready" &&
+              text.listUpdated,
+            before.count &&
+              !count &&
+              totals.status === "ready" &&
+              text.countUpdated,
+          ]
+            .filter(Boolean)
+            .join(". ")
+        : "",
+    );
+  }, [tab, list, count, page.status, totals.status, visible, text]);
+  const both = list && count;
+  const storage = list === "storage" || count === "storage";
+  const reason = both
+    ? text.bothRefreshError
+    : list
+      ? text.refreshError
+      : text.countsRefreshError;
+  const detail = [
+    storage && workspaceCopy[language].storage,
+    list === "network" && workspaceCopy[language].network,
+    count && totals.serverError
+      ? text.countsServer
+      : !online && !storage && text.countsOffline,
+    both ? text.previousBoth : list ? text.previousList : text.previousCounts,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const header = useRefreshStatus(
+    list || count
+      ? {
+          viewport: scroller,
+          storage,
+          busy:
+            (!!list && (page.status === "loading" || state.waitingForTotals)) ||
+            (!!count &&
+              (totals.status === "loading" || state.awaitingCountReceipt)),
+          retry() {
+            if (list) void model.retryPage();
+            if (count) void model.refreshTotals();
+          },
+        }
+      : undefined,
+    language,
+    visible,
+    {
+      reason,
+      detail,
+      retryLabel: !list ? text.countsRetry : undefined,
+      success,
+    },
+    "collection",
+  );
   return (
-    <ListRefresh
-      key={state.tab}
-      active={refreshingList(state.page)}
-      language={language}
-    />
+    <>
+      <span className="list-announcement" aria-live="polite">
+        {header.announcement}
+      </span>
+      <span className="list-announcement" aria-live="polite">
+        {header.success}
+      </span>
+      {/* Keep progress adjacent to the header actions for their shared spacing. */}
+      {header.indicator ?? (
+        <ListRefresh key={tab} active={refreshing} language={language} />
+      )}
+    </>
   );
 }
 
@@ -223,6 +311,7 @@ class ThreadInboxPosition extends Component<
 const tabs = ["followed", "unread"] as const;
 export function ThreadInboxPane({
   model,
+  scroller,
   state,
   online = true,
   visible: routeVisible = true,
@@ -244,6 +333,7 @@ export function ThreadInboxPane({
 }: {
   model: ThreadInboxModel;
   state: State;
+  scroller: RefObject<HTMLDivElement | null>;
   online?: boolean;
   visible?: boolean;
   selected?: string;
@@ -275,14 +365,12 @@ export function ThreadInboxPane({
   const text = threadInboxCopy[locale],
     workspace = workspaceCopy[locale];
   const prefix = useId();
-  const scroller = useRef<HTMLDivElement>(null);
   const edge = useRef<HTMLDivElement>(null);
   const restore = useRef<{
     tab: State["tab"];
     // Rows already visible when the reader activates a page request.
     existing?: Set<string>;
     control: HTMLElement;
-    refreshing?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("");
   const dates = useSummaryDates(locale);
@@ -303,7 +391,7 @@ export function ThreadInboxPane({
         kind: "row",
         offset: selectionOffset,
       });
-  }, [selected, selectionOffset]);
+  }, [scroller, selected, selectionOffset]);
   useLayoutEffect(() => {
     if (place) {
       origin.current = null;
@@ -326,7 +414,7 @@ export function ThreadInboxPane({
       `[data-inbox-id="${place.id}"]`,
     );
     (opener ?? list).focus({ preventScroll: true });
-  }, [place, visible, selected, threadOpen, tab]);
+  }, [scroller, place, visible, selected, threadOpen, tab]);
   useLayoutEffect(() => {
     const list = scroller.current;
     if (!place || !visible || tab !== place.tab || !list) return;
@@ -357,6 +445,7 @@ export function ThreadInboxPane({
     }
     finishListReturn(place);
   }, [
+    scroller,
     model,
     page,
     place,
@@ -432,17 +521,31 @@ export function ThreadInboxPane({
         : document.getElementById(`${prefix}-${tab}`);
       control?.focus({ preventScroll: !selectedRow });
     });
-  }, [model, page.status, rows, selected, threadOpen, tab, prefix, visible]);
-  const error = !["idle", "loading", "ready"].includes(page.status);
-  const countsError =
-    totals.status === "network" || totals.status === "storage";
+  }, [
+    scroller,
+    model,
+    page.status,
+    rows,
+    selected,
+    threadOpen,
+    tab,
+    prefix,
+    visible,
+  ]);
+  // A replacement read owns the header. Keep the existing cursor control
+  // mounted so the scroll range cannot shrink under the last visible row.
+  const error =
+    !page.refreshFailure && !["idle", "loading", "ready"].includes(page.status);
+  const loadingPage = !page.refreshing && page.status === "loading";
+  const cursorUnavailable = !error && page.status !== "ready";
+  const countsError = !totals.value && failedRead(totals.status);
   const retryCounts = useRef<HTMLButtonElement>(null);
   const retrying = useRef(false);
   const tabsNode = useRef<HTMLDivElement>(null);
   const countsPending = totals.status === "loading" || totals.status === "idle";
   const countsMessage = countsError
     ? [
-        totals.value ? text.countsRefreshError : text.countsInitialError,
+        text.countsInitialError,
         totals.serverError
           ? text.countsServer
           : !online
@@ -497,6 +600,7 @@ export function ThreadInboxPane({
     observer.observe(node);
     return () => observer.disconnect();
   }, [
+    scroller,
     model,
     tab,
     page.nextBefore,
@@ -587,10 +691,6 @@ export function ThreadInboxPane({
       return;
     }
     restore.current = null;
-    if (saved.refreshing && page.earlierThan === undefined) {
-      panel.focus({ preventScroll: true });
-      return;
-    }
     const next = rows.find(
       (row) =>
         (page.earlierThan === undefined ||
@@ -607,6 +707,7 @@ export function ThreadInboxPane({
       ).focus();
     if (!page.nextBefore) setNotice(text.end);
   }, [
+    scroller,
     place,
     returnViewport,
     page.status,
@@ -639,7 +740,6 @@ export function ThreadInboxPane({
       existing:
         activate || error ? new Set(rows.map((row) => row.id)) : undefined,
       control,
-      refreshing: page.refreshing,
     };
   }
   function readPage(event: MouseEvent<HTMLButtonElement>) {
@@ -945,28 +1045,31 @@ export function ThreadInboxPane({
             />
           )
         ) : (
-          !refreshingList(page) &&
-          (error || page.status === "loading" || page.nextBefore) && (
+          (error || loadingPage || page.nextBefore) && (
             <PageEdge
               surface="list"
               ref={edge}
               className="page-edge--inbox"
-              loading={page.status === "loading"}
+              loading={loadingPage}
               failed={error}
               description={
                 error
-                  ? `${page.refreshing ? text.refreshError : text.moreError} ${reason}`
-                  : page.status === "ready"
-                    ? text.earlier
-                    : text.loading
+                  ? `${text.moreError} ${reason}`
+                  : loadingPage
+                    ? text.loading
+                    : text.earlier
               }
             >
-              {(error || (page.status === "ready" && page.nextBefore)) && (
+              {!loadingPage && (
                 <button
                   className="page-edge__action text-action"
                   type="button"
+                  aria-disabled={cursorUnavailable || undefined}
+                  onKeyDown={(event) =>
+                    guardButtonActivation(event, cursorUnavailable)
+                  }
                   onFocus={(event) => rememberPageControl(event.currentTarget)}
-                  onClick={readPage}
+                  onClick={cursorUnavailable ? undefined : readPage}
                 >
                   {error ? workspace.retry : text.more}
                 </button>

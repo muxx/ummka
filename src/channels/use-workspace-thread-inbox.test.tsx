@@ -1,3 +1,4 @@
+import "./workspace-dom.test-utils.ts";
 import {
   act,
   fireEvent,
@@ -6,13 +7,14 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useRef } from "react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
-import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
+import { ThreadInboxPane, ThreadInboxRefresh } from "./ThreadInboxPane.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   type ThreadInboxRow,
@@ -588,6 +590,7 @@ function ReturnScreen({
     true,
     ignoreSessionIssue,
   );
+  const scroller = useRef<HTMLDivElement>(null);
   if (!inbox.model || !inbox.state) return null;
   return (
     <>
@@ -600,7 +603,17 @@ function ReturnScreen({
       <button type="button" onClick={() => inbox.model?.refreshReadState()}>
         Receive read notice
       </button>
+      <header>
+        <ThreadInboxRefresh
+          online
+          scroller={scroller}
+          model={inbox.model}
+          state={inbox.state}
+          language="en"
+        />
+      </header>
       <ThreadInboxPane
+        scroller={scroller}
         model={inbox.model}
         state={inbox.state}
         selected={inbox.selectedId}
@@ -961,10 +974,13 @@ test("a compact list revealed during a failed personal read refresh restores its
     fireEvent.click(
       screen.getByRole("button", { name: "Receive read notice" }),
     );
-    await screen.findByRole("button", { name: "Try again" });
+    await screen.findByRole("button", { name: "Couldn’t update discussions" });
     fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
     const list = screen.getByRole("tabpanel");
     expect(list.scrollTop).toBe(0);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t update discussions" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(list.scrollTop).toBe(90));
     expect(read).toHaveBeenCalledTimes(3);
