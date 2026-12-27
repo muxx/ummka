@@ -1906,3 +1906,52 @@ test.skipIf(isMobile).for(["pins", "directory"])(
     expect(main.getByText("Loading messages…")).toBeTruthy();
   },
 );
+
+test("returning to Channel files explains a refresh failure without losing the list or repeating a read", async () => {
+  if (isAndroid) resizeWorkspace(390);
+  const { account } = fixture();
+  const read = account.readFileSearchPage;
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { level: 1, name: "Design" });
+  fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+  const files = { name: "Channel files" };
+  fireEvent.click(await screen.findByRole("button", files));
+  await screen.findByRole("button", { name: "Open attachment first.pdf" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  read
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"));
+  fireEvent.click(await screen.findByRole("button", files));
+  const panel = within(await screen.findByRole("complementary", files));
+  const failure = { name: "Couldn’t update the file list" };
+  const warning = await panel.findByRole("button", failure);
+  const row = panel.getByRole("button", { name: "Open attachment first.pdf" });
+  const status = panel.getByText(failure.name, { selector: '[role="status"]' });
+  expect(warning.closest("header")).toBeTruthy();
+  fireEvent.click(warning);
+  const details = screen.getByRole("dialog", failure);
+  expect(within(details).getByText(/New files may be missing/)).toBeTruthy();
+  expect(status.textContent).toBe("");
+  fireEvent.click(within(details).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(warning);
+  expect(status.textContent).toBe("");
+  fireEvent.click(warning);
+  expect(read).toHaveBeenCalledTimes(2);
+  const dialog = screen.getByRole("dialog", failure);
+  const retry = within(dialog).getByRole("button", { name: "Try again" });
+  await act(async () => {
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(dialog.isConnected).toBe(true);
+  expect(row.isConnected).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(dialog.isConnected).toBe(false);
+  expect(document.activeElement).toBe(panel.getByRole("heading", files));
+  expect(row.isConnected).toBe(true);
+});

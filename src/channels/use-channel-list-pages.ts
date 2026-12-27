@@ -46,6 +46,7 @@ export function useChannelListPages<Row>({
   query = "",
   online,
   keepRowsOffline = false,
+  refreshRequiresPage = false,
   owner,
   load,
   id,
@@ -56,6 +57,7 @@ export function useChannelListPages<Row>({
   query?: string;
   online: boolean;
   keepRowsOffline?: boolean;
+  refreshRequiresPage?: boolean;
   owner?: object;
   load: (page: number, signal: AbortSignal) => Promise<ListPage<Row>>;
   id: (row: Row) => string;
@@ -143,8 +145,17 @@ export function useChannelListPages<Row>({
             end !== null &&
             pages[0].page > 0 &&
             pages.every(({ rows }) => rows.length === 0)
-          )
+          ) {
+            // Discard the disproved rows, but keep the same manual refresh
+            // and its focus owner until the first page settles.
+            if (attempt.kind === "refresh" && attempt.retry)
+              return {
+                status: "loading",
+                pages: [],
+                request: { ...attempt, pages: [0] },
+              };
             return initial();
+          }
           return { ...old, status: "ready", pages, recoveredPrevious };
         });
       } catch (cause) {
@@ -198,15 +209,29 @@ export function useChannelListPages<Row>({
     );
   }
   function refresh(position?: RefreshPosition) {
-    setState((old) => ({
-      ...old,
-      status: "loading",
-      request: {
-        kind: "refresh",
-        pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
-        ...position,
-      },
-    }));
+    setState((old) => {
+      // A failed manual retry still owns the open dialog. A second write
+      // replaces the read while keeping its pages and focus owner.
+      if (
+        (old.status === "loading" || old.status === "failed") &&
+        old.request.kind === "refresh" &&
+        old.request.retry
+      )
+        return {
+          ...old,
+          status: "loading",
+          request: { ...old.request, ...position },
+        };
+      return {
+        ...old,
+        status: "loading",
+        request: {
+          kind: refreshRequiresPage && !old.pages.length ? "first" : "refresh",
+          pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
+          ...position,
+        },
+      };
+    });
   }
   function retry() {
     setState((old) =>

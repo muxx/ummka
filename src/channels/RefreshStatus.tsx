@@ -1,4 +1,5 @@
 import {
+  type ButtonHTMLAttributes,
   type FocusEvent,
   useId,
   useLayoutEffect,
@@ -104,9 +105,30 @@ type RefreshAction = Omit<HistoryRefreshFailure, "busy" | "retry"> & {
   restoreFocus?: () => void;
   scope?: string;
 };
+
+function retryControls(
+  failure: RefreshAction,
+): ButtonHTMLAttributes<HTMLButtonElement> {
+  const blocked = failure.busy || failure.blocked;
+  return {
+    "aria-disabled": blocked || undefined,
+    ...pressStart,
+    onKeyDown: (event) => guardButtonActivation(event, blocked),
+    onClick: blocked
+      ? undefined
+      : (event) => {
+          if (startedDisabled(event)) return;
+          // WebKit can leave focus on Close when the reader clicks Retry.
+          event.currentTarget.focus({ preventScroll: true });
+          failure.retry(event.detail === 0);
+        },
+  };
+}
+
 type RefreshCopy = {
   reason: string;
   detail: string;
+  reserveDetail?: string;
   retryLabel?: string;
   success?: string;
   context?: string;
@@ -180,7 +202,6 @@ export function useRefreshStatus(
   const below = fit === "below";
   const compact = fit === "compact";
   const busy = !!failure?.busy;
-  const blocked = busy || failure?.blocked;
   const inset = below && visible ? failure?.viewport : undefined;
   const bar = useRef<HTMLDivElement>(null);
   const previousInset = useRef<TimelineViewport | undefined>(undefined);
@@ -248,19 +269,8 @@ export function useRefreshStatus(
       className="channel-refresh-retry"
       onFocus={remember}
       onBlur={forget}
-      aria-disabled={blocked || undefined}
-      {...pressStart}
       aria-busy={busy || undefined}
-      onKeyDown={(e) => guardButtonActivation(e, blocked)}
-      onClick={
-        blocked
-          ? undefined
-          : (event) => {
-              if (startedDisabled(event)) return;
-              event.currentTarget.focus({ preventScroll: true });
-              failure.retry(event.detail === 0);
-            }
-      }
+      {...retryControls(failure)}
     >
       {busy ? text.busy : workspaceCopy[language].retry}
     </button>
@@ -315,7 +325,16 @@ export function useRefreshStatus(
             <span>{text.short}</span>
           </button>
           {/* Measure the complete toolbar even while the live action is below. */}
-          {action(below)}
+          {layout === "collection" ? (
+            <span
+              className="channel-refresh-slot"
+              data-reserve={busy ? workspaceCopy[language].retry : text.busy}
+            >
+              {action(below)}
+            </span>
+          ) : (
+            action(below)
+          )}
         </div>
         {details && !below && visible && (
           <RefreshDetails
@@ -387,7 +406,6 @@ function RefreshDetails({
     dialog.current?.close();
     dismiss();
   }
-  const blocked = failure.busy || failure.blocked;
   const title = useId();
   useModalDialog(dialog, retry, { preventScroll: true });
   useLayoutEffect(() => {
@@ -413,7 +431,11 @@ function RefreshDetails({
     >
       <div className="modal-scroll">
         <header>
-          <h2 id={title} aria-live="polite">
+          <h2
+            id={title}
+            aria-live="polite"
+            data-reserve={failure.busy ? text.reason : text.busy}
+          >
             {failure.busy ? text.busy : text.reason}
           </h2>
           <DialogCloseButton
@@ -430,23 +452,13 @@ function RefreshDetails({
             {text.success}
           </span>
         )}
-        <p>{text.detail}</p>
+        <p data-reserve={text.reserveDetail}>{text.detail}</p>
         <button
           type="button"
           className="form-action"
           data-tone="primary"
           ref={retry}
-          aria-disabled={blocked || undefined}
-          {...pressStart}
-          onKeyDown={(e) => guardButtonActivation(e, blocked)}
-          onClick={
-            blocked
-              ? undefined
-              : (event) => {
-                  if (!startedDisabled(event))
-                    failure.retry(event.detail === 0);
-                }
-          }
+          {...retryControls(failure)}
         >
           {failure.busy ? text.busy : workspaceCopy[language].retry}
         </button>

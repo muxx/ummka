@@ -50,6 +50,25 @@
   margin-left: auto;
   min-height: 44px;
 }
+/* Measure both captions so a retry cannot move the adjacent dialog anchor. */
+.channel-refresh-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.channel-refresh-slot::before {
+  content: attr(data-reserve);
+  visibility: hidden;
+  white-space: nowrap;
+  height: 0;
+  overflow: hidden;
+  margin-left: 8px;
+  padding: 0 4px;
+}
+.channel-refresh:not([data-busy]) .channel-refresh-slot::before {
+  /* The busy caption includes the 6px dot and its 8px gap. */
+  padding-left: 18px;
+}
 button.channel-refresh-retry {
   color: var(--link);
   text-decoration: underline;
@@ -130,10 +149,24 @@ button.channel-refresh-retry {
   justify-content: space-between;
   align-items: flex-start;
 }
+.channel-refresh-details h2,
+.channel-refresh-details p[data-reserve] {
+  display: flex;
+  min-width: 0;
+}
 .channel-refresh-details h2 {
+  flex: 1;
   margin: 0;
   font-size: 0.96rem;
   line-height: 1.35;
+}
+/* Reserve the taller text during retry, including a possible first-page fallback. */
+.channel-refresh-details h2::before,
+.channel-refresh-details p[data-reserve]::before {
+  content: attr(data-reserve);
+  visibility: hidden;
+  flex: 0 0 100%;
+  margin-right: -100%;
 }
 .channel-refresh-details header button {
   flex: none;

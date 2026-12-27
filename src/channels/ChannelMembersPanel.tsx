@@ -45,6 +45,10 @@ const copy = {
     noMatches: (term: string) => `No members match “${term}”`,
     hint: "Check the spelling or clear the field",
     denied: "No access to channel members",
+    refresh: {
+      reason: "Couldn’t update the member list",
+      detail: "Showing the previous list. Members and roles may have changed.",
+    },
     more: "Show more members",
   },
   ru: {
@@ -56,6 +60,10 @@ const copy = {
     noMatches: (term: string) => `Никого по запросу «${term}»`,
     hint: "Проверьте написание или очистите поле",
     denied: "Нет доступа к участникам",
+    refresh: {
+      reason: "Не удалось обновить список участников",
+      detail: "Показан прежний список. Состав канала и роли могли измениться.",
+    },
     more: "Показать ещё участников",
   },
 };
@@ -128,6 +136,7 @@ export function ChannelMembersPanel({
     channelId,
     query: term,
     online,
+    refreshRequiresPage: true,
     id: memberId,
     async load(page, signal) {
       const result = await account.readChannelMemberDirectory(
@@ -271,6 +280,7 @@ export function ChannelMembersPanel({
     online,
     language,
     copy: t,
+    refresh: { ...t.refresh, scope: JSON.stringify([channelId, term]) },
     stateId,
     empty: {
       title: term ? t.noMatches(term) : t.empty,

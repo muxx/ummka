@@ -216,6 +216,14 @@ test("typing during a slow member search keeps one delay and leaves the field fo
   expect(read).toHaveBeenCalledTimes(3);
 });
 
+async function compactMemberRetry() {
+  const name = "Couldn’t update the member list";
+  fireEvent.click(await screen.findByRole("button", { name }));
+  return within(screen.getByRole("dialog", { name })).getByRole("button", {
+    name: "Try again",
+  });
+}
+
 test("a failed roster refresh keeps the header retry accessible throughout another read", async () => {
   const { props, read } = setup();
   const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
@@ -231,6 +239,10 @@ test("a failed roster refresh keeps the header retry accessible throughout anoth
     );
   render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
   const row = await screen.findByText("@ada");
+  const header = screen
+    .getByRole("heading", { name: "Members" })
+    .closest("header");
+  Object.defineProperty(header, "offsetWidth", { value: 680 });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await act(async () => {
     refresh.current?.(props.channelId);
@@ -570,8 +582,7 @@ test.each(["applied", "unconfirmed", "retry"] as const)(
       await screen.findByText(/The result is unconfirmed/);
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     }
-    if (kind === "retry")
-      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    if (kind === "retry") fireEvent.click(await compactMemberRetry());
     await waitFor(() => {
       const last = screen.getAllByRole("listitem").at(-1);
       if (!last) throw Error("Missing last channel member");
@@ -614,7 +625,7 @@ test("returns from the header retry to the edited member within a roster search"
   fireEvent.click(
     screen.getByRole("button", { name: "Remove channel admin role" }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  fireEvent.click(await compactMemberRetry());
   await waitFor(() => {
     expect(screen.queryByText("Admin")).toBeNull();
     expect(document.activeElement).toBe(action);
@@ -1155,7 +1166,7 @@ test.each(["direct", "retry"] as const)(
     await confirmation.findByText(/The result is unconfirmed/);
     fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
     if (path === "retry") {
-      const retry = await screen.findByRole("button", { name: "Try again" });
+      const retry = await compactMemberRetry();
       fireEvent.click(retry);
       expect(document.activeElement).toBe(retry);
     } else {
@@ -1226,7 +1237,7 @@ test("keeps the adjacent loaded member focused after retrying a removal refresh"
   fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
   await confirmation.findByText(/The result is unconfirmed/);
   fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  fireEvent.click(await compactMemberRetry());
   await waitFor(() => expect(screen.queryByText("@ada")).toBeNull());
   expect(document.activeElement).toBe(screen.getByText("@eve").closest("li"));
   expect(members).toHaveBeenCalledTimes(1);
@@ -1423,3 +1434,167 @@ test("sorts administrators first across loaded pages and in name search", async 
   });
   await waitFor(() => expect(order()).toEqual(["@zoe", "@ada", "@amy"]));
 });
+
+test("a member query retires the previous list warning and its retry", async () => {
+  const { props, read } = setup();
+  const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+  await screen.findByText("@ada");
+  await act(async () => {
+    refresh.current?.(props.channelId);
+  });
+  const failure = { name: "Couldn’t update the member list" };
+  fireEvent.click(screen.getByRole("button", failure));
+  const dialog = screen.getByRole("dialog", failure);
+  expect(
+    within(dialog).getByText(/Members and roles may have changed/),
+  ).toBeTruthy();
+  const retry = within(dialog).getByRole("button", { name: "Try again" });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin" } });
+  expect(dialog.isConnected).toBe(false);
+  fireEvent.click(retry);
+  await screen.findByText("@lin");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("button", failure)).toBeNull();
+});
+
+test("dismissing a failed empty roster check does not replay the empty result or steal focus", async () => {
+  const { props, read } = setup();
+  const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+  let finish!: (value: Page) => void;
+  read
+    .mockResolvedValueOnce({ members: [], nextPage: null })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise<Page>((resolve) => {
+          finish = resolve;
+        }),
+    );
+  render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+  const empty = await screen.findByRole("heading", { name: "No members" });
+  await act(async () => {
+    refresh.current?.(props.channelId);
+  });
+  const failure = { name: "Couldn’t update the member list" };
+  const status = screen.getByText(failure.name, {
+    selector: '[role="status"]',
+  });
+  fireEvent.click(screen.getByRole("button", failure));
+  const dialog = within(screen.getByRole("dialog", failure));
+  expect(status.textContent).toBe("");
+  expect(empty.isConnected).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(status.textContent).toBe("");
+  const close = screen.getByRole("button", { name: "Close members" });
+  close.focus();
+  await act(async () => finish({ members: [ada], nextPage: null }));
+  expect(document.activeElement).toBe(close);
+  expect(screen.getByText("@ada")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("a refusal while retrying a member refresh removes the obsolete warning and list", async () => {
+  const { props, read } = setup();
+  const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+  await screen.findByText("@ada");
+  await act(async () => {
+    refresh.current?.(props.channelId);
+  });
+  const retry = await compactMemberRetry();
+  fireEvent.click(retry);
+  const refusal = await screen.findByRole("heading", {
+    name: "No access to channel members",
+  });
+  expect(screen.queryByText("@ada")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(document.activeElement === refusal).toBe(true);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("adding a member before the first roster page arrives still has a first-load retry", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  read
+    .mockReturnValueOnce(new Promise<never>(() => {}))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await screen.findByText("Couldn’t load the list");
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update the member list" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("@lin");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test.each(["pending", "failed"] as const)(
+  "a second invitation replaces a %s roster read without dismissing the focused retry",
+  async (phase) => {
+    const { props, read } = setup();
+    const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+    let rejectFirst!: (cause: Error) => void;
+    let fail!: (cause: Error) => void;
+    read
+      .mockResolvedValueOnce({ members: [ada], nextPage: null })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockReturnValueOnce(
+        new Promise<never>((_, reject) => {
+          rejectFirst = reject;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<never>((_, reject) => {
+          fail = reject;
+        }),
+      )
+      .mockResolvedValueOnce({ members: [ada, lin], nextPage: null });
+    render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+    await screen.findByText("@ada");
+    const added = () => act(async () => refresh.current?.(props.channelId));
+    await added();
+    const retry = await compactMemberRetry();
+    fireEvent.click(retry);
+    const signal = read.mock.calls[2][2];
+    if (phase === "failed") {
+      await act(async () => rejectFirst(Error("offline")));
+      expect(document.activeElement).toBe(retry);
+      expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    }
+    await added();
+    expect(signal?.aborted).toBe(true);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => fail(Error("offline")));
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    await screen.findByText("@lin");
+    expect(retry.isConnected).toBe(false);
+    expect(read).toHaveBeenCalledTimes(5);
+  },
+);

@@ -29,6 +29,10 @@ export const filePanelCopy = {
     hint: "Attachments from the channel and its threads will appear here.",
     loading: "Loading files…",
     denied: "No access to channel files",
+    refresh: {
+      reason: "Couldn’t update the file list",
+      detail: "Showing the previous list. New files may be missing.",
+    },
     more: "Show more files",
     offline: "Offline. Showing previously loaded files.",
   },
@@ -39,6 +43,10 @@ export const filePanelCopy = {
     hint: "Вложения из канала и его тредов появятся здесь.",
     loading: "Загружаем файлы…",
     denied: "Нет доступа к файлам",
+    refresh: {
+      reason: "Не удалось обновить список файлов",
+      detail: "Показан прежний список. В нём может не быть новых файлов.",
+    },
     more: "Показать ещё файлы",
     offline: "Нет связи. Показаны ранее загруженные файлы.",
   },
@@ -137,6 +145,7 @@ export function ChannelFilesPanel(props: Props) {
     language,
     copy: t,
     offlineAnnouncement: offline ? t.offline : undefined,
+    refresh: { ...t.refresh, scope: channelId },
     empty: { title: t.empty, message: t.hint },
   });
   const returnFocus = useEffectEvent(() => {
