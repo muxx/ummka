@@ -104,11 +104,8 @@ export function MemberActionDialog({
     if (!operation.current) close(hold ? action : undefined);
   }
   async function apply(target: MemberAction) {
-    if (operation.current) return;
-    if (
-      !online ||
-      (!hold && (target.kind === "role" ? !canRole : !canRemove))
-    ) {
+    if (operation.current || !online) return;
+    if (!hold && (target.kind === "role" ? !canRole : !canRemove)) {
       setStatus(t.permission);
       return;
     }

@@ -276,8 +276,7 @@ function management(
   return { api, change, check, viewer };
 }
 
-test("keeps focus on the member when their management button becomes unavailable", async () => {
-  const { api, change } = management();
+function singleMemberDialog() {
   const account = {
     readTeamMemberDirectory: vi
       .fn<WorkspaceConnection["readTeamMemberDirectory"]>()
@@ -288,7 +287,7 @@ test("keeps focus on the member when their management button becomes unavailable
   };
   const opener = document.createElement("button");
   const noop = () => {};
-  const view = (grants: TeamManagement) => (
+  return (grants: TeamManagement, online = true) => (
     <TeamMembersDialog
       account={account}
       management={grants}
@@ -297,13 +296,47 @@ test("keeps focus on the member when their management button becomes unavailable
       nameFormat="full_name"
       language="en"
       compact={false}
-      online
+      online={online}
       opener={opener}
       close={noop}
       chooseConversation={noop}
       sessionIssue={noop}
     />
   );
+}
+
+test("an offline check preserves an unconfirmed removal without another write", async () => {
+  const { api, change, check } = management();
+  change.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
+  const view = singleMemberDialog();
+  const { rerender } = render(view(api));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Actions for Vera" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+  const removal = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  fireEvent.click(removal.getByRole("button", { name: "Remove" }));
+  const verify = await removal.findByRole("button", { name: "Check" });
+  const message = removal.getByRole("status").textContent;
+  rerender(view(api, false));
+  expect(verify.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(verify);
+  expect(removal.getByRole("status").textContent).toBe(message);
+
+  rerender(view(api));
+  expect(check).not.toHaveBeenCalled();
+  fireEvent.click(removal.getByRole("button", { name: "Check" }));
+  await removal.findByText("The change wasn’t applied.");
+  expect(check).toHaveBeenCalledOnce();
+  expect(change).toHaveBeenCalledOnce();
+});
+
+test("keeps focus on the member when their management button becomes unavailable", async () => {
+  const { api, change } = management();
+  const view = singleMemberDialog();
   const { rerender } = render(view(api));
   const list = within(screen.getByRole("dialog", { name: "Team members" }));
   const actions = await list.findByRole("button", { name: "Actions for Vera" });
