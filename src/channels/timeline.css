@@ -218,6 +218,10 @@
   font-size: 0.9375rem;
   line-height: 1.4;
 }
+.timeline-author-line > strong {
+  /* Keep one line while the profile button replaces the plain name. */
+  min-height: 1.4em;
+}
 .timeline-author-profile {
   display: block;
   border: 0;

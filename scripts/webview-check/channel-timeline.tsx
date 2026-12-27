@@ -40,6 +40,22 @@ function GroupedMessageActions({ children }: { children: ReactNode }) {
   );
 }
 
+function checkAuthorHeight(pane: HTMLElement) {
+  const name = pane.querySelector(".timeline-author-line > strong");
+  const text = name?.firstChild;
+  if (!name || !(text instanceof Text)) throw Error("timeline-author-text");
+  const height = name.getBoundingClientRect().height;
+  // WebKit can lay out the feed between removing the name and inserting
+  // its profile button. A shorter feed can clamp the reader's scroll offset.
+  name.removeChild(text);
+  try {
+    if (height <= 0 || name.getBoundingClientRect().height < height - 1)
+      throw Error("timeline-author-collapse");
+  } finally {
+    name.prepend(text);
+  }
+}
+
 export async function checkChannelTimeline() {
   const fixture = document.createElement("div");
   if (isAndroid) fixture.dataset.android = "";
@@ -134,6 +150,7 @@ export async function checkChannelTimeline() {
       const atEnd = () =>
         Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) < 2;
       if (!atEnd()) throw Error("timeline-cold-bottom");
+      checkAuthorHeight(pane);
       const row = host.querySelector<HTMLElement>('[data-post-id="25"]');
       if (!row) throw Error("timeline-reading-row");
       const offset = () =>
