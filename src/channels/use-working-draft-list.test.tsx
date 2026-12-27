@@ -1128,3 +1128,46 @@ test.each(["online", "offline", "unchanged"])(
     }
   },
 );
+
+test("a draft event already syncing does not block retrying a newer departure", async () => {
+  const local = row("Rejoined", 10);
+  const account = signed();
+  account.refresh.mockRejectedValueOnce(Error("offline"));
+  const { state, recheckCatalog, beginCatalog, change, retry } = open(
+    account,
+    files(known([local])),
+    fixtureCatalog(fileChannel),
+  );
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  const [receive, owner] = account.observe.mock.calls[0];
+  const held = deferred<boolean>();
+  account.refresh.mockReturnValueOnce(held.promise);
+  await act(async () => {
+    await receive(
+      {
+        kind: "ownDraftChange",
+        channelId: channel,
+        rootId,
+        change: "upserted",
+      },
+      owner,
+    );
+    await receive(
+      { kind: "ownChannelMembership", change: "left", channelId: channel },
+      owner,
+    );
+  });
+  expect(state()?.value?.drafts).toEqual([]);
+  expect(recheckCatalog).not.toHaveBeenCalled();
+  act(() => {
+    retry();
+    retry();
+  });
+  expect(recheckCatalog).toHaveBeenCalledOnce();
+  const confirmedCatalog = beginCatalog();
+  await act(async () => held.resolve(true));
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  expect(state()?.value?.drafts).toEqual([]);
+  change({ catalog: fixtureCatalog(channel), confirmedCatalog });
+  await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+});

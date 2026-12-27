@@ -21,6 +21,7 @@ import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
@@ -1253,5 +1254,51 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed);
     await act(async () => held.resolve(saved));
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed + 1);
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a draft retry shares the queued replacement after a foreground directory read interrupts the signed check",
+  async () => {
+    const { account, refresh } = await failedDraftSync(true);
+    await act(async () => account.setOnline(false));
+    const reads = account.refreshTeamSidebar;
+    const before = reads.mock.calls.length;
+    const held = deferred<boolean>();
+    reads.mockReturnValueOnce(held.promise);
+    await act(async () => account.setOnline(true));
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 1));
+    const foreground = deferred<void>();
+    const queue = sidebarReadsFor(account.lifetime, team.id);
+    const action = queue.action(account.lifetime, () => foreground.promise);
+    try {
+      await act(async () => {
+        held.resolve(true);
+        await account.deliverAccountNotice({
+          kind: "ownChannelMembership",
+          channelId: "x".repeat(26),
+          change: "left",
+        });
+      });
+      const message = await screen.findByText("Couldn’t read drafts.");
+      const retry = within(
+        message.closest(".workspace-notice") as HTMLElement,
+      ).getByRole("button");
+      const initial = account.readTeamSidebar.mock.calls.length;
+      const attempts = refresh.mock.calls.length;
+      refresh.mockResolvedValue(true);
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+      expect(account.readTeamSidebar).toHaveBeenCalledTimes(initial);
+      expect(reads).toHaveBeenCalledTimes(before + 1);
+    } finally {
+      await act(async () => {
+        foreground.resolve();
+        await action;
+      });
+    }
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 2));
   },
 );

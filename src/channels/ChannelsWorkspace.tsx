@@ -879,9 +879,9 @@ export function ChannelsWorkspace({
   const orderSidebarRead = sidebarReadsFor(connection.lifetime, team.id);
   const sidebarReadAttempt = useRef(0);
   const beginSidebarRead = useCallback(
-    (observer?: AbortSignal) => {
+    (signal?: AbortSignal) => {
       const attempt =
-        workingDrafts?.beginCatalogRead(observer) ??
+        workingDrafts?.beginCatalogRead(signal) ??
         sidebarReadAttempt.current + 1;
       sidebarReadAttempt.current = attempt;
       return attempt;
@@ -892,7 +892,7 @@ export function ChannelsWorkspace({
     (owner: AbortSignal) =>
       orderSidebarRead.passive(owner, async (signal) => {
         signal.throwIfAborted();
-        const attempt = beginSidebarRead(owner);
+        const attempt = beginSidebarRead(signal);
         const stored = await connection.refreshTeamSidebar(team.id, signal);
         return stored ? attempt : undefined;
       }),

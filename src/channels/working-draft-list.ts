@@ -54,6 +54,7 @@ type OpenList = {
   refreshNeeded?: Refresh;
   readFailed: boolean;
   refreshFailed: boolean;
+  catalogRetryRequested?: boolean;
   unsubscribe?: () => void;
   selection?: {
     controller: AbortController;
@@ -89,7 +90,7 @@ export function createWorkingDraftList(
       }
     | undefined;
   let catalogOrder = 0;
-  let signedCatalog: { observer: AbortSignal; order: number } | undefined;
+  let signedCatalog: { signal: AbortSignal; order: number } | undefined;
   let request: RefreshRequest | undefined;
   let snapshot: Snapshot | undefined;
   const listeners = new Set<() => void>();
@@ -289,29 +290,34 @@ export function createWorkingDraftList(
       refreshAgain(list, "workspace");
   }
 
+  function accessUnresolved(list: OpenList) {
+    return (
+      observation?.teams.has(list.scope.teamId) || !!observation?.channels.size
+    );
+  }
+
   function recheckAccess(list: OpenList) {
-    if (observation?.teams.has(list.scope.teamId) || observation?.channels.size)
-      list.scope.recheckCatalog();
+    if (accessUnresolved(list)) list.scope.recheckCatalog();
   }
 
   function retryCatalog(list: OpenList, needsSync: boolean) {
     const { online, catalog, catalogPending } = list.availability;
-    if (!online) return;
-    if (!catalogPending) {
-      if (needsSync && !catalog) list.scope.recheckCatalog();
-      else recheckAccess(list);
-      return;
-    }
-    // Before the observer reaches the server its upcoming read covers every
-    // departure so far. Only replace a signed read overtaken by a departure.
-    if (!signedCatalog || signedCatalog.observer.aborted || !observation)
-      return;
-    for (const departure of observation.channels.values()) {
-      if (departure >= signedCatalog.order) {
-        list.scope.recheckCatalog();
+    if (!online || list.catalogRetryRequested) return;
+    if (catalogPending) {
+      // Before the signed phase or after a foreground interruption the
+      // observer will make a fresh request covering all departures so far.
+      const attempt = signedCatalog;
+      if (!attempt || attempt.signal.aborted || !observation) return;
+      if (
+        !Array.from(observation.channels.values()).some(
+          (departure) => departure >= attempt.order,
+        )
+      )
         return;
-      }
-    }
+    } else if (!(needsSync && !catalog) && !accessUnresolved(list)) return;
+    // Two activations may arrive before the workspace publishes pending.
+    list.catalogRetryRequested = true;
+    list.scope.recheckCatalog();
   }
 
   function selected(account: Account, teamId: string) {
@@ -321,9 +327,12 @@ export function createWorkingDraftList(
   }
 
   return {
-    beginCatalogRead(observer?: AbortSignal) {
+    beginCatalogRead(signal?: AbortSignal) {
       const order = ++catalogOrder;
-      if (observer) signedCatalog = { observer, order };
+      if (signal) {
+        signedCatalog = { signal, order };
+        if (active) active.catalogRetryRequested = false;
+      }
       return order;
     },
     open(scope: Scope, availability: DraftListAvailability) {
@@ -371,6 +380,7 @@ export function createWorkingDraftList(
       if (list?.scope !== scope) return;
       const previous = list.availability;
       list.availability = availability;
+      list.catalogRetryRequested = false;
       if (
         previous.departed !== availability.departed &&
         (previous.departed?.size || availability.departed?.size)
@@ -458,7 +468,6 @@ export function createWorkingDraftList(
         list.refreshFailed &&
         list.availability.online &&
         request?.list !== list;
-      if (!local && !sync) return;
       retryCatalog(list, sync);
       if (local) readAgain(list);
       if (sync) refreshAgain(list, "signed");
