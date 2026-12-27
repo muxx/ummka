@@ -9,30 +9,27 @@ import "./channel-list-state.css";
 export const channelListCopy = {
   en: {
     failed: "Couldn’t load the list",
-    reason: "Reason: the server didn’t return the list",
     offline: "No connection",
     reconnect: "The list will load when the connection returns",
     loadingMore: "Loading more…",
-    failedMore: "Couldn’t load the rest: the server didn’t return the list",
+    failedMore: "Couldn’t load more items",
     retry: "Try again",
     retrying: "Trying again…",
     updating: "Updating the list…",
-    updateFailed: "Update failed: no response",
-    updateAnnouncement:
-      "Couldn’t update the list. The server didn’t return the list.",
+    updateFailed: "Couldn’t update the list",
+    updateAnnouncement: "Couldn’t update the list. Showing previous results.",
   },
   ru: {
-    failed: "Не загрузилось",
-    reason: "Причина: сервер не вернул список",
+    failed: "Не удалось загрузить список",
     offline: "Нет связи",
     reconnect: "Список загрузится, когда связь вернётся",
     loadingMore: "Загружаем ещё…",
-    failedMore: "Не загрузили остальное: сервер не вернул список",
+    failedMore: "Часть списка не загрузилась",
     retry: "Повторить",
     retrying: "Повторяем…",
     updating: "Обновляем список…",
-    updateFailed: "Не обновились: нет ответа",
-    updateAnnouncement: "Список не обновился. Сервер не вернул список.",
+    updateFailed: "Список не обновился",
+    updateAnnouncement: "Список не обновился. Показаны прежние данные.",
   },
 };
 
@@ -128,9 +125,14 @@ export function ChannelListStatus({
   };
 }) {
   const t = channelListCopy[language];
+  const announcementId = useId();
   return (
     <>
-      <span className="channel-list-announcement" role="status">
+      <span
+        id={announcementId}
+        className="channel-list-announcement"
+        role="status"
+      >
         {announcement ||
           (notice &&
           notice.variant !== "loading" &&
@@ -155,6 +157,9 @@ export function ChannelListStatus({
                 retry && (
                   <PanelRetry
                     ref={retry.button}
+                    aria-describedby={
+                      retry.running ? undefined : announcementId
+                    }
                     aria-busy={retry.running || undefined}
                     aria-disabled={retry.running || undefined}
                     onKeyDown={(event) =>
@@ -183,7 +188,7 @@ export function channelListError(
   const t = channelListCopy[language];
   return edge
     ? { variant: "stale", message: t.failedMore }
-    : { variant: "error", title: t.failed, message: t.reason };
+    : { variant: "error", title: t.failed };
 }
 
 export function channelListOffline(language: EntryLanguage): Notice {

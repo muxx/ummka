@@ -1132,7 +1132,7 @@ test.each(["confirmed", "denied"] as const)(
     await screen.findByText("Updating bookmarks…", {}, { timeout: 2000 });
     expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(2);
     await act(async () => check.reject(new TypeError("Read incomplete")));
-    await screen.findByText("Update failed: no response");
+    await screen.findByText("Couldn’t update the list");
 
     app.rerender(null);
     app.rerender(panel);
@@ -1150,7 +1150,7 @@ test.each(["confirmed", "denied"] as const)(
     expect(menu.queryByRole("button", { name: "Delete" })).toBeNull();
     fireEvent.click(menu.getByRole("button", { name: "Close" }));
     fireEvent.click(button("Try again"));
-    expect(screen.getByText("Update failed: no response")).toBeTruthy();
+    expect(screen.getByText("Couldn’t update the list")).toBeTruthy();
     expect(document.activeElement).toBe(button("Trying again…"));
     expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(3);
     expect(ctx.account.updateChannelBookmark).toHaveBeenCalledTimes(1);
@@ -1268,7 +1268,7 @@ test("ordinary warm bookmark refresh retries automatically at the next open", as
     vi.useRealTimers();
   }
   await act(async () => check.reject(new TypeError("Read incomplete")));
-  await screen.findByText("Update failed: no response");
+  await screen.findByText("Couldn’t update the list");
   expect(screen.getByText("# Releases")).toBeTruthy();
   expect(ctx.account.readChannelBookmarks).toHaveBeenCalledTimes(2);
   app.rerender(null);

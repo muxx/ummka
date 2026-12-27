@@ -1068,9 +1068,7 @@ test("channel files discard loaded rows after removal and retry the same page on
   });
   account.readFileSearchPage.mockRejectedValueOnce(new Error("disconnected"));
   fireEvent.click(panel.getByRole("button", { name: "Show more files" }));
-  await panel.findByText(
-    "Couldn’t load the rest: the server didn’t return the list",
-  );
+  await panel.findByText("Couldn’t load more items");
   expect(card.isConnected).toBe(true);
   account.readFileSearchPage.mockResolvedValueOnce({
     items: [],

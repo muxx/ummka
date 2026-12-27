@@ -63,8 +63,7 @@ export const bookmarkCopy = {
     noFeature: "This server doesn’t offer channel bookmarks",
     loading: "Loading bookmarks…",
     updating: "Updating bookmarks…",
-    updateAnnouncement:
-      "Bookmarks couldn’t update. The server didn’t return the list",
+    updateAnnouncement: "Couldn’t update bookmarks. Showing the previous list.",
     updated: "Bookmarks updated",
     openLink: "Open link",
     openFile: "Open file",
@@ -83,7 +82,7 @@ export const bookmarkCopy = {
     noFeature: "На этом сервере их нет",
     loading: "Загружаем закладки…",
     updating: "Обновляем закладки…",
-    updateAnnouncement: "Закладки не обновились. Сервер не вернул список",
+    updateAnnouncement: "Закладки не обновились. Показан прежний список.",
     updated: "Закладки обновлены",
     openLink: "Открыть ссылку",
     openFile: "Открыть файл",
