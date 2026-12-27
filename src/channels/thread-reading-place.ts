@@ -36,10 +36,15 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
     if (!post?.hasAttribute("data-continuation")) {
       const header = post?.querySelector(".timeline-post-body > header");
       if (!header) break;
-      const height =
-        header.getBoundingClientRect().height / (pane.currentCSSZoom ?? 1);
-      // Leave at least half the viewport for reading, even in a short pane.
-      return Math.min(preferred + height, pane.clientHeight / 2);
+      const zoom = pane.currentCSSZoom ?? 1;
+      const height = header.getBoundingClientRect().height / zoom;
+      // A short reply can sit lower without sacrificing any of its text.
+      // Keep half the pane available when reading a long reply.
+      const readingRoom = Math.min(
+        row.getBoundingClientRect().height / zoom,
+        pane.clientHeight / 2,
+      );
+      return Math.min(preferred + height, pane.clientHeight - readingRoom);
     }
     previous = previous.previousElementSibling;
   }
@@ -48,16 +53,19 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
 
 // A continuation can put the pin above the message. Once the divider
 // splits the group, the pin moves into the heading alongside the author.
-export function replyContentInset(pane: HTMLElement, row: HTMLElement) {
+export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
   const body = row.querySelector(":scope > .timeline-post-body");
   const content =
     body?.querySelector(".post-body-disclosure .published-post") ??
     body?.querySelector(":scope > :not(header):not(.timeline-pin)");
   if (!content) return;
-  return (
-    (content.getBoundingClientRect().top - row.getBoundingClientRect().top) /
-    (pane.currentCSSZoom ?? 1)
-  );
+  const zoom = pane.currentCSSZoom ?? 1;
+  const box = content.getBoundingClientRect();
+  return {
+    inset: (box.top - row.getBoundingClientRect().top) / zoom,
+    height: box.height / zoom,
+    content,
+  };
 }
 
 export function confirmedReplyOffset(
@@ -67,8 +75,9 @@ export function confirmedReplyOffset(
   previousInset: number,
   manual: boolean,
 ) {
-  const inset = replyContentInset(pane, row);
-  if (inset === undefined) return offset;
+  const bounds = replyContentBounds(pane, row);
+  if (!bounds) return offset;
+  const { inset, height, content } = bounds;
   const wanted = offset + previousInset - inset;
   const marker = row.previousElementSibling;
   if (manual || !marker?.hasAttribute("data-live-unread")) return wanted;
@@ -80,7 +89,11 @@ export function confirmedReplyOffset(
   const gap =
     row.getBoundingClientRect().top - marker.getBoundingClientRect().top;
   const clear = Math.ceil((date + gap) / zoom);
-  return clear + inset <= pane.clientHeight * 0.8
-    ? Math.max(wanted, clear)
-    : wanted;
+  if (clear <= wanted) return wanted;
+  // Leave the entire first line visible. A short reply can fit even when
+  // its text starts very close to the bottom of the pane.
+  const available = pane.clientHeight - clear - inset;
+  if (height <= available) return clear;
+  const line = Number.parseFloat(getComputedStyle(content).lineHeight);
+  return line <= available ? clear : wanted;
 }

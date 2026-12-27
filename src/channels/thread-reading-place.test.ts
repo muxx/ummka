@@ -2,7 +2,7 @@ import { expect, onTestFinished, test } from "vitest";
 import {
   confirmedReplyOffset,
   firstVisibleThreadReply,
-  replyContentInset,
+  replyContentBounds,
   threadPreviewInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
@@ -114,8 +114,11 @@ test("a wrapped heading reserves room only for its own group and leaves half the
   target.dataset.continuation = "";
   rows[1].row.dataset.continuation = "";
   expect(threadPreviewInset(pane, target)).toBe(64 + 52);
+  target.getBoundingClientRect = () => new DOMRect(0, 0, 240, 220);
   header.getBoundingClientRect = () => new DOMRect(0, 0, 240, 120);
   expect(threadPreviewInset(pane, target)).toBe(140);
+  target.getBoundingClientRect = () => new DOMRect(0, 0, 240, 50);
+  expect(threadPreviewInset(pane, target)).toBe(160);
   first.parentElement?.after(document.createElement("hr"));
   expect(threadPreviewInset(pane, target)).toBe(56);
 });
@@ -123,6 +126,8 @@ test("a wrapped heading reserves room only for its own group and leaves half the
 test("a moved pin and a taller author preserve the text until it meets the sticky date", () => {
   const { pane, rows } = replies();
   let height = 400;
+  document.body.append(pane);
+  onTestFinished(() => pane.remove());
   Object.defineProperties(pane, {
     currentCSSZoom: { value: 1.25 },
     clientHeight: { get: () => height },
@@ -142,7 +147,7 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   body.append(pin, text);
   row.append(body);
   text.getBoundingClientRect = () => new DOMRect(0, 170, 320, 80);
-  const before = replyContentInset(pane, row);
+  const before = replyContentBounds(pane, row)?.inset;
   if (before !== 24) throw Error("Expected content below the pin");
   const marker = document.createElement("div");
   marker.dataset.liveUnread = "";
@@ -155,6 +160,15 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   expect(confirmedReplyOffset(pane, row, 120, before, false)).toBe(76);
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
   expect(confirmedReplyOffset(pane, row, -5, before, true)).toBe(-49);
+  // For a longer message the first line still needs to fit.
+  text.style.lineHeight = "22px";
+  height = 150;
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
+  height = 149;
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
+  // A single short line fits below the date even in the bottom fifth.
+  text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 25);
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
   height = 140;
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
   text.remove();

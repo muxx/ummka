@@ -104,7 +104,7 @@ import { compareReplies } from "./thread-page-policy.ts";
 import {
   confirmedReplyOffset,
   firstVisibleThreadReply,
-  replyContentInset,
+  replyContentBounds,
   threadPreviewInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
@@ -3148,7 +3148,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       id,
       offset,
       preview: true,
-      contentInset: grouped ? replyContentInset(pane, row) : undefined,
+      contentInset: grouped ? replyContentBounds(pane, row)?.inset : undefined,
     };
   }
 
