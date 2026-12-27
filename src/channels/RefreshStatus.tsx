@@ -7,7 +7,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
-import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  guardButtonActivation,
+  rememberPress,
+  startedDisabled,
+} from "../controls/button-activation.ts";
 import {
   DialogCloseButton,
   prefersActionSheet,
@@ -216,12 +220,14 @@ export function useRefreshStatus(
       onFocus={remember}
       onBlur={forget}
       aria-disabled={blocked || undefined}
+      onPointerDown={rememberPress}
       aria-busy={busy || undefined}
       onKeyDown={(e) => guardButtonActivation(e, blocked)}
       onClick={
         blocked
           ? undefined
           : (event) => {
+              if (startedDisabled(event)) return;
               event.currentTarget.focus({ preventScroll: true });
               failure.retry(event.detail === 0);
             }
@@ -393,9 +399,15 @@ function RefreshDetails({
           data-tone="primary"
           ref={retry}
           aria-disabled={blocked || undefined}
+          onPointerDown={rememberPress}
           onKeyDown={(e) => guardButtonActivation(e, blocked)}
           onClick={
-            blocked ? undefined : (event) => failure.retry(event.detail === 0)
+            blocked
+              ? undefined
+              : (event) => {
+                  if (!startedDisabled(event))
+                    failure.retry(event.detail === 0);
+                }
           }
         >
           {failure.busy ? text.busy : workspaceCopy[language].retry}

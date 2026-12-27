@@ -1467,3 +1467,56 @@ test("a compact refresh action cannot outlive its Available search", async () =>
   ).toBeNull();
   expect(account.searchChannelDirectory).toHaveBeenCalledTimes(2);
 });
+
+test.each(["offline", "refresh"])(
+  "a page retry press started during %s needs a new activation after recovery",
+  async (reason) => {
+    const { account, update } = setup();
+    const read = account.readChannelDirectoryPage;
+    const page = { items: [available], hasMore: true };
+    read
+      .mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(TypeError("offline"));
+    browse();
+    await screen.findByText("Release notes");
+    await act(async () => atEdge());
+    await screen.findByRole("button", { name: "Try again" });
+    let finish = () => {};
+    if (reason === "offline") update({ online: false });
+    else {
+      read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(page);
+          }),
+      );
+      update({ visible: false });
+      update({});
+    }
+    const edge = await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() =>
+      expect(edge.getAttribute("aria-disabled")).toBe("true"),
+    );
+    fireEvent.pointerDown(edge);
+    if (reason === "offline") update({});
+    else
+      await act(async () => {
+        finish();
+      });
+    expect(edge.hasAttribute("aria-disabled")).toBe(false);
+    const before = read.mock.calls.length;
+    fireEvent.pointerUp(edge);
+    await act(async () => {
+      fireEvent.click(edge, { detail: 1 });
+    });
+    expect(read).toHaveBeenCalledTimes(before);
+    read.mockResolvedValueOnce({ items: [], hasMore: false });
+    fireEvent.pointerDown(edge);
+    fireEvent.pointerUp(edge);
+    await act(async () => {
+      fireEvent.click(edge, { detail: 1 });
+    });
+    expect(read).toHaveBeenCalledTimes(before + 1);
+    expect(read.mock.calls.at(-1)?.[0].page).toBe(1);
+  },
+);

@@ -8,7 +8,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  guardButtonActivation,
+  rememberPress,
+  startedDisabled,
+} from "../controls/button-activation.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
 import {
   type DirectoryChannel,
@@ -488,12 +492,13 @@ export function AvailableChannels({
                       keyboardPageRetry && retryingPage ? "" : undefined
                     }
                     aria-disabled={pageDisabled || undefined}
+                    onPointerDown={rememberPress}
                     aria-busy={retryingPage || undefined}
                     onKeyDown={(event) =>
                       guardButtonActivation(event, pageDisabled)
                     }
                     onClick={(event) => {
-                      if (pageDisabled) return;
+                      if (pageDisabled || startedDisabled(event)) return;
                       if (failed) {
                         setKeyboardPageRetry(event.detail === 0);
                         void model?.list.retry();

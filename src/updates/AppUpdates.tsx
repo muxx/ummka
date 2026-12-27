@@ -19,7 +19,11 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
-import { guardButtonActivation } from "../controls/button-activation";
+import {
+  guardButtonActivation,
+  rememberPress,
+  startedDisabled,
+} from "../controls/button-activation";
 import { openDialog, watchDialogs } from "../controls/open-dialog";
 import {
   returnWindowFocus,
@@ -192,21 +196,6 @@ function guardDebAction(event: React.KeyboardEvent<HTMLButtonElement>) {
     event,
     event.currentTarget.getAttribute("aria-disabled") === "true",
   );
-}
-
-// Keep focus when a DEB action becomes available. A pointer press that
-// started while disabled cannot activate it on release. Keyboard and
-// assistive clicks have no pointer click count.
-const disabledPresses = new WeakSet<HTMLButtonElement>();
-function rememberPress(event: React.PointerEvent<HTMLButtonElement>) {
-  const button = event.currentTarget;
-  if (button.getAttribute("aria-disabled") === "true")
-    disabledPresses.add(button);
-  else disabledPresses.delete(button);
-}
-
-function startedDisabled(event: React.MouseEvent<HTMLButtonElement>) {
-  return event.detail > 0 && disabledPresses.has(event.currentTarget);
 }
 
 export function UpdateSettings({
