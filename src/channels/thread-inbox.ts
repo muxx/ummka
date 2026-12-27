@@ -1000,7 +1000,10 @@ export function openThreadInbox(
           updatePageRoots();
         };
       },
-      refreshing,
+      // Replacing retained rows is a refresh even when a follow receipt
+      // invalidated the previews. Resuming an interrupted keyboard request
+      // still advances the page edge despite restarting at the first page.
+      !before && !requestedEarlier.has(filter) && pages[filter].rows !== null,
     );
   }
   function show(filter: ThreadInboxTab, revisit = false) {

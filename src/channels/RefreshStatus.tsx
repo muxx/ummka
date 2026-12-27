@@ -94,7 +94,12 @@ export function useHistoryRefreshStatus(
 }
 
 type RefreshAction = Omit<HistoryRefreshFailure, "busy"> & { busy: boolean };
-type RefreshCopy = { reason: string; detail: string; retryLabel?: string };
+type RefreshCopy = {
+  reason: string;
+  detail: string;
+  retryLabel?: string;
+  success?: string;
+};
 
 export function useRefreshStatus(
   failure: RefreshAction | undefined,
@@ -161,7 +166,7 @@ export function useRefreshStatus(
     if (!failure || !visible) focused.current = null;
   }, [failure, visible, below, compact, details, busy]);
 
-  if (!failure) return { announcement: undefined };
+  if (!failure) return { announcement: undefined, success: message.success };
   function remember() {
     if (failure) focused.current = failure.viewport;
   }
@@ -193,6 +198,7 @@ export function useRefreshStatus(
     </button>
   );
   return {
+    success: !details && message.success,
     announcement: !details && reported !== result && result,
     indicator: (
       <>
@@ -285,7 +291,7 @@ function RefreshDetails({
   owner: HTMLButtonElement;
   onFocus: () => void;
   language: EntryLanguage;
-  text: typeof refreshCopy.en;
+  text: typeof refreshCopy.en & RefreshCopy;
   failure: RefreshAction;
   dismiss: () => void;
 }) {
@@ -330,6 +336,11 @@ function RefreshDetails({
             onClick={close}
           />
         </header>
+        {text.success !== undefined && (
+          <span className="list-announcement" aria-live="polite">
+            {text.success}
+          </span>
+        )}
         <p>{text.detail}</p>
         <button
           type="button"

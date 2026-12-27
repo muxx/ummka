@@ -1692,6 +1692,7 @@ test.each([true, false])(
     const retained = { ...a, ...mark };
     expect(view.getSnapshot().page).toEqual({
       status: "loading",
+      refreshing: true,
       rows: [retained],
       nextBefore: null,
     });

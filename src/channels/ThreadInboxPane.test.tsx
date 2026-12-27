@@ -641,6 +641,13 @@ test.each(["follow", "read during pagination"] as const)(
           ? model.confirmFollow()
           : model.confirmRead({ ...first, lastViewedAt: 50 }),
       );
+      if (action === "follow") {
+        const warning = screen.getByRole("button", {
+          name: "Couldn’t update discussions",
+        });
+        warning.focus();
+        fireEvent.click(warning);
+      }
       const retry = screen.getByRole("button", { name: "Try again" });
       retry.focus();
       fireEvent.click(retry);
@@ -1133,6 +1140,11 @@ test.each(["list", "count"] as const)(
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     expect(read).toHaveBeenCalledTimes(3);
     expect(totals).toHaveBeenCalledTimes(3);
+    const success =
+      remaining === "list" ? "Unread count updated" : "Discussions updated";
+    expect(
+      within(dialog).getByText(success).closest('[aria-live="polite"]'),
+    ).toBeTruthy();
     await act(async () => fail(Error("offline")));
     expect(
       screen.getByRole("dialog", {
@@ -1305,5 +1317,31 @@ test("returning to a pending list retry keeps the shared action busy after a cou
   expect(totals).toHaveBeenCalledTimes(attempts);
   await act(async () => reject(Error("offline")));
   expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  act(() => model.close());
+});
+
+test("a replacement after following updates the header cause without creating an earlier-page failure", async () => {
+  const { model, read } = setup();
+  read.mockResolvedValue({
+    items: [item("a", "Retained row")],
+    nextBefore: null,
+  });
+  await act(() => model.show("followed"));
+  read.mockRejectedValueOnce(Error("offline"));
+  await act(() => model.refreshReadState());
+  read.mockRejectedValueOnce("history_storage_unavailable");
+  await act(() => model.confirmFollow());
+  expect(model.getSnapshot().page.refreshFailure).toBe("storage");
+  expect(screen.queryByText(/load earlier discussions/)).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Couldn’t update discussions" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("on this device");
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  });
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(screen.queryByRole("dialog")).toBeNull();
   act(() => model.close());
 });

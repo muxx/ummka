@@ -69,6 +69,31 @@ export function ThreadInboxRefresh({
   const refreshing = page.status === "loading" && !!page.refreshing;
   const list = page.refreshFailure;
   const count = totals.refreshFailure;
+  // A combined retry can succeed on one source while the other is still
+  // pending. Report each recovered snapshot independently of the warning.
+  const previous = useRef({ tab, list, count });
+  const [success, setSuccess] = useState("");
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { tab, list, count };
+    setSuccess(
+      visible
+        ? [
+            before.tab === tab &&
+              before.list &&
+              !list &&
+              page.status === "ready" &&
+              text.listUpdated,
+            before.count &&
+              !count &&
+              totals.status === "ready" &&
+              text.countUpdated,
+          ]
+            .filter(Boolean)
+            .join(". ")
+        : "",
+    );
+  }, [tab, list, count, page.status, totals.status, visible, text]);
   const both = list && count;
   const storage = list === "storage" || count === "storage";
   const reason = both
@@ -105,6 +130,7 @@ export function ThreadInboxRefresh({
       reason,
       detail,
       retryLabel: !list ? text.countsRetry : undefined,
+      success,
     },
     "collection",
   );
@@ -115,6 +141,9 @@ export function ThreadInboxRefresh({
       )}
       <span className="list-announcement" aria-live="polite">
         {header.announcement}
+      </span>
+      <span className="list-announcement" aria-live="polite">
+        {header.success}
       </span>
     </>
   );
