@@ -610,7 +610,7 @@ function TimelineAuthorLine({
             ) : customStatus ? (
               <bdi>{name}</bdi>
             ) : (
-              name
+              <span>{name}</span>
             )}
           </span>
           <CustomStatusMark status={customStatus} />

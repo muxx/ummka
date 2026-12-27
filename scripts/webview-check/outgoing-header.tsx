@@ -98,7 +98,7 @@ export function checkOutgoingHeader(
       throw Error("Missing expected outgoing identity or profile trigger");
     // Measure the glyphs on both sides of the receipt. Selecting the
     // enclosing strong would include the entire name slot before delivery.
-    const text = (button ?? strong.querySelector("[data-author-name]"))
+    const text = (button ?? strong.querySelector("[data-author-name] > span"))
       ?.firstChild;
     if (!(text instanceof Text) || text.data !== name)
       throw Error("Missing outgoing author text");

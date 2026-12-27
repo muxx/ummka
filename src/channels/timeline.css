@@ -218,16 +218,23 @@
   font-size: 0.9375rem;
   line-height: 1.4;
 }
-/* Keep the line box even while WebKit is recalculating the empty state.
-   The name also reserves its width so following labels stay wrapped. */
+/* Keep the full wrapped name in the same grid cell while React swaps it
+   for a profile trigger. WebKit can clamp the scroll position before
+   :empty takes effect when several authors resolve together. */
 .timeline-author-line [data-author-name] {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  min-height: 1.4em;
 }
-.timeline-author-line [data-author-name]:empty::before {
+.timeline-author-line [data-author-name]::before,
+:where(.timeline-author-line) [data-author-name] > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.timeline-author-line [data-author-name]::before {
   content: attr(data-author-name);
   visibility: hidden;
+  pointer-events: none;
 }
 .timeline-author-profile {
   display: block;

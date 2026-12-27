@@ -41,11 +41,20 @@ function GroupedMessageActions({ children }: { children: ReactNode }) {
 }
 
 function checkAuthorHeight(pane: HTMLElement, wrapped = false) {
-  const name = pane.querySelector(".timeline-author-line [data-author-name]");
-  const text = name?.firstChild;
+  const names = Array.from(
+    pane.querySelectorAll(".timeline-author-line [data-author-name]"),
+    (name) => {
+      const label = name.firstElementChild;
+      if (!label || !(label.firstChild instanceof Text))
+        throw Error("timeline-author-text");
+      return { name, label };
+    },
+  );
+  const name = names[0]?.name;
   const header = name?.closest("header");
-  if (!header || !name || !(text instanceof Text))
-    throw Error("timeline-author-text");
+  if (!header || !name || (wrapped && names.length < 2))
+    throw Error("timeline-author-header");
+  const extent = pane.scrollHeight;
   const height = header.getBoundingClientRect().height;
   const top = pane.scrollTop;
   if (wrapped) {
@@ -56,18 +65,19 @@ function checkAuthorHeight(pane: HTMLElement, wrapped = false) {
     )
       throw Error("timeline-pin-not-wrapped");
   }
-  // Sample the layout between React removing the name and inserting
-  // its profile button. A shorter heading can clamp the scroll offset.
-  name.removeChild(text);
+  // Profiles can arrive in one batch. Do not force layout between removals,
+  // which can hide a transient clamp in WebKit.
+  for (const { name, label } of names) name.removeChild(label);
   try {
     if (
       height <= 0 ||
+      Math.abs(pane.scrollHeight - extent) > 1 ||
       Math.abs(header.getBoundingClientRect().height - height) > 1 ||
       Math.abs(pane.scrollTop - top) > 1
     )
       throw Error("timeline-author-collapse");
   } finally {
-    name.prepend(text);
+    for (const { name, label } of names) name.prepend(label);
   }
 }
 
