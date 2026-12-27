@@ -1,0 +1,109 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ComponentProps } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
+import "./workspace-dom.test-utils.ts";
+
+afterEach(cleanup);
+type Props = ComponentProps<typeof ChannelFilesPanel>;
+const channelId = "c".repeat(26);
+const postId = "p".repeat(26);
+function setup(online = true) {
+  const read = vi
+    .fn<Props["account"]["readFileSearchPage"]>()
+    .mockResolvedValue({
+      items: [{ id: "f".repeat(26), channelId, postId, name: "Release.pdf" }],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    });
+  const props: Props = {
+    account: {
+      readChannelIdentity: vi.fn(),
+      readFileSearchPage: read,
+      readChannelFile: vi.fn(),
+    },
+    online,
+    teamId: "t".repeat(26),
+    channelId,
+    language: "en",
+    name: "# Releases",
+    hidden: false,
+    back: vi.fn(),
+    close: vi.fn(),
+    channelDenied: vi.fn(),
+    sessionIssue: vi.fn(),
+    showMessage: vi.fn(),
+  };
+  const view = render(<ChannelFilesPanel {...props} />);
+  return {
+    read,
+    showMessage: props.showMessage,
+    setOnline: (online: boolean) =>
+      view.rerender(<ChannelFilesPanel {...props} online={online} />),
+  };
+}
+const jump = { name: "Go to message" };
+const reconnect = "The list will load when the connection returns";
+
+test("offline channel files keep their position and focus with the connection status in the subtitle", async () => {
+  const { read, setOnline, showMessage } = setup();
+  const button = await screen.findByRole("button", jump);
+  const body = button.closest<HTMLElement>("[data-channel-files]");
+  if (!body) throw Error("Missing file list");
+  // jsdom has no layout. Give the reading anchor a visible row on refresh.
+  const row = button.closest("li");
+  if (!row) throw Error("Missing file row");
+  vi.spyOn(body, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 320, 480),
+  );
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 40, 320, 64),
+  );
+  body.scrollTop = 230;
+  button.focus();
+  setOnline(false);
+  expect(screen.queryByText(reconnect)).toBeNull();
+  expect(
+    screen.getByText("Offline · # Releases").closest("header"),
+  ).toBeTruthy();
+  expect(within(body).getByRole("status").textContent).toBe(
+    "Offline. Showing previously loaded files.",
+  );
+  expect(read).toHaveBeenCalledOnce();
+  expect(body.scrollTop).toBe(230);
+  expect(document.activeElement).toBe(button);
+  setOnline(true);
+  await waitFor(() => expect(body.hasAttribute("aria-busy")).toBe(false));
+  expect(screen.getByText("# Releases").closest("header")).toBeTruthy();
+  expect(within(body).getByRole("status").textContent).toBe("");
+  expect(read.mock.calls.map(([q]) => q.page)).toEqual([0, 0]);
+  expect(body.scrollTop).toBe(230);
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(showMessage).toHaveBeenCalledWith(postId, button);
+});
+
+test("cold offline files explain reconnect and a later refusal removes retained rows", async () => {
+  const { read, setOnline } = setup(false);
+  expect(screen.getByText(reconnect)).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
+  setOnline(true);
+  await screen.findByRole("button", jump);
+  setOnline(false);
+  read.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  setOnline(true);
+  await screen.findByText("No access to channel files");
+  expect(screen.queryByRole("button", jump)).toBeNull();
+  expect(screen.queryByText("Offline · # Releases")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+});

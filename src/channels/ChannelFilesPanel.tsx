@@ -11,6 +11,7 @@ import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { readChannelFilesPage } from "./channel-files-page.ts";
 import type { ChannelFile, PageReading } from "./channel-list-reading.ts";
+import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFileCard } from "./PublishedAttachments.tsx";
@@ -29,6 +30,7 @@ export const filePanelCopy = {
     loading: "Loading files…",
     denied: "No access to channel files",
     more: "Show more files",
+    offline: "Offline. Showing previously loaded files.",
   },
   ru: {
     title: "Файлы канала",
@@ -38,6 +40,7 @@ export const filePanelCopy = {
     loading: "Загружаем файлы…",
     denied: "Нет доступа к файлам",
     more: "Показать ещё файлы",
+    offline: "Нет связи. Показаны ранее загруженные файлы.",
   },
 };
 export function FileIcon() {
@@ -123,6 +126,8 @@ export function ChannelFilesPanel(props: Props) {
     },
     sessionIssue,
   });
+  const visible = reading.rows;
+  const offline = !online && visible.length > 0;
   const controls = useChannelListControls({
     reading,
     scroll: body,
@@ -131,9 +136,9 @@ export function ChannelFilesPanel(props: Props) {
     online,
     language,
     copy: t,
+    offlineAnnouncement: offline ? t.offline : undefined,
     empty: { title: t.empty, message: t.hint },
   });
-  const visible = reading.rows;
   const returnFocus = useEffectEvent(() => {
     const button = props.restoreButton;
     (button?.isConnected ? button : heading.current)?.focus({
@@ -155,7 +160,11 @@ export function ChannelFilesPanel(props: Props) {
         heading={heading}
         icon={<FileIcon />}
         title={t.title}
-        subtitle={props.name}
+        subtitle={
+          offline
+            ? `${collectionCopy[language].offlineCaption} · ${props.name}`
+            : props.name
+        }
         progress={controls.progress}
         back={{
           label:

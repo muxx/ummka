@@ -28,6 +28,7 @@ export function useChannelListControls<Row>({
   inline = false,
   online,
   accessError,
+  offlineAnnouncement,
   language,
   copy,
   stateId,
@@ -42,6 +43,7 @@ export function useChannelListControls<Row>({
   inline?: boolean;
   online: boolean;
   accessError?: string;
+  offlineAnnouncement?: string;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
   stateId?: string;
@@ -215,7 +217,9 @@ export function useChannelListControls<Row>({
   }
   const exhausted = !rows.length && next === null && state.pages.length > 0;
   const notice = !online
-    ? channelListOffline(language)
+    ? offlineAnnouncement
+      ? null
+      : channelListOffline(language)
     : status === "denied"
       ? { variant: "error" as const, title: accessError ?? copy.denied }
       : !warm && (failed || retrying)
@@ -238,7 +242,10 @@ export function useChannelListControls<Row>({
       heading={noticeHeading}
       edge={edge}
       stateId={stateId}
-      announcement={warm && failed ? t.updateAnnouncement : undefined}
+      announcement={
+        offlineAnnouncement ??
+        (warm && failed ? t.updateAnnouncement : undefined)
+      }
       retry={
         online && !warm && (failed || retrying)
           ? {
