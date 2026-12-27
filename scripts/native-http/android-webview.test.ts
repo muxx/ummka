@@ -360,7 +360,7 @@ test("even continuous Android progress has a total time limit", async (t) => {
       [45_000, trace("completed channel-timeline")],
       [90_000, trace("completed result-traversal")],
       [135_000, trace("completed thread-inbox-window")],
-      [180_000, trace("completed browser-search-and-channels")],
+      [180_000, trace("completed browser-channels")],
       [225_000, trace("completed browser-directory")],
       [240_000, "UMMKA_WEBVIEW_CHECK browser-checked"],
     ]),
