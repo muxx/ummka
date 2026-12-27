@@ -1022,7 +1022,7 @@ export function ChannelTimeline({
   const landedVisit = useRef<{
     channelId: string;
     unread: LiveUnread | undefined;
-    gapInset?: number;
+    gap?: { id: string; inset: number };
   } | null>(null);
   function consumeLanding() {
     // Successful jumps and manual scrolling both override automatic placement.
@@ -1035,23 +1035,23 @@ export function ChannelTimeline({
     const sameVisit =
       previous?.channelId === channelId && previous.unread === unread;
     const gap = !!initialUnreadGapId;
-    // A provisional landing at a gap leaves one confirmed landing available.
-    // Reader movement consumes both, even before the native scroll event.
+    // Filling a gap with our own posts can expose another gap before the
+    // first unread row. Follow each new gap until confirmation or movement.
     if (
       (!gap && marker !== confirmed) ||
-      (sameVisit && (previous.gapInset === undefined || gap))
+      (sameVisit && (!previous.gap || previous.gap.id === initialUnreadGapId))
     )
       return;
     const inset = scroller.current?.scrollToUnread(
       target,
       gap,
-      sameVisit ? previous.gapInset : undefined,
+      sameVisit ? previous.gap?.inset : undefined,
     );
     if (inset !== undefined)
       landedVisit.current = {
         channelId,
         unread,
-        gapInset: gap ? inset : undefined,
+        gap: gap ? { id: target, inset } : undefined,
       };
   }, [
     channelId,
