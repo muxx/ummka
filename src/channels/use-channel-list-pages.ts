@@ -14,20 +14,19 @@ import {
   rememberList,
   withinPlace,
 } from "./channel-list-reading.ts";
+import {
+  type ListRequest,
+  mergeListPages,
+  type RefreshPosition,
+  readListPages,
+} from "./channel-list-request.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Status = "loading" | "ready" | "failed" | "denied";
-type PageTarget = { id: string; direction?: "earlier" | "later" };
-type RefreshPosition = { follow?: PageTarget; removalId?: string };
-type Read = {
-  kind: "first" | "refresh" | "edge";
-  pages: readonly number[];
-  retry?: boolean;
-} & RefreshPosition;
 type State<Row> = {
   status: Status;
   pages: readonly ListPage<Row>[];
-  request: Read;
+  request: ListRequest;
   recoveredPrevious?: boolean;
 };
 
@@ -66,7 +65,7 @@ export function useChannelListPages<Row>({
     online || keepRowsOffline ? history?.get(channelId) : undefined,
   );
   const [state, setState] = useState(() => initial(start));
-  const terminalRead = useRef<Read | null>(null);
+  const terminalRead = useRef<ListRequest | null>(null);
   const [scope, setScope] = useState({
     online,
     query,
@@ -120,59 +119,16 @@ export function useChannelListPages<Row>({
     if (!online || !request) return;
     const controller = new AbortController();
     const { signal } = controller;
-    async function run(attempt: Read) {
+    async function run(attempt: ListRequest) {
       try {
-        const received: ListPage<Row>[] = [];
-        let recoveredPrevious = false;
-        for (const page of attempt.pages) {
-          const next = await read(page, signal);
-          signal.throwIfAborted();
-          received.push(next);
-          if (next.next === null) break;
-        }
-        if (
-          attempt.removalId &&
-          received.at(-1)?.next === null &&
-          received.every(({ rows }) => !rows.length)
-        ) {
-          for (let page = received[0].page - 1; page >= 0; page--) {
-            const previous = await read(page, signal);
-            signal.throwIfAborted();
-            if (previous.rows.length || page === 0) {
-              received.splice(0, received.length, { ...previous, next: null });
-              recoveredPrevious = true;
-              break;
-            }
-          }
-        }
-        const follow = attempt.follow;
-        if (
-          follow?.direction &&
-          !received.some(({ rows }) =>
-            rows.some((row) => id(row) === follow.id),
-          )
-        ) {
-          const earlier = follow.direction === "earlier";
-          let page = earlier ? 0 : received[received.length - 1].next;
-          while (page !== null && (!earlier || page < received[0].page)) {
-            const result = await read(page, signal);
-            signal.throwIfAborted();
-            if (result.rows.some((row) => id(row) === follow.id)) {
-              const edge = earlier
-                ? received[0]
-                : received[received.length - 1];
-              if (earlier && result.next === edge.page)
-                received.unshift(result);
-              else if (!earlier && result.page === edge.next)
-                received.push(result);
-              else received.splice(0, received.length, result);
-              break;
-            }
-            page = result.next;
-          }
-        }
-        const last = received[received.length - 1];
-        const end = last.next === null ? last.page : null;
+        const result = await readListPages(
+          attempt,
+          (page, signal) => read(page, signal),
+          id,
+          signal,
+        );
+        signal.throwIfAborted();
+        const { end, recoveredPrevious } = result;
         if (end !== null) {
           terminalRead.current = attempt;
           const saved = history?.get(channelId);
@@ -181,14 +137,7 @@ export function useChannelListPages<Row>({
         }
         setState((old) => {
           if (old.request !== attempt) return old;
-          // A terminal earlier page disproves every remembered later page.
-          const retained =
-            attempt.kind === "edge"
-              ? old.pages.filter(({ page }) => end === null || page < end)
-              : [];
-          const pages = [...retained, ...received].sort(
-            (a, b) => a.page - b.page,
-          );
+          const pages = mergeListPages(old.pages, attempt.kind, result);
           // An empty deep window cannot establish that the section is empty.
           if (
             end !== null &&
