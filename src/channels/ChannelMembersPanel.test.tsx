@@ -456,9 +456,12 @@ test("a failed partial-add refresh keeps the picker destination and retry focus"
   );
   const add = picker.querySelector<HTMLButtonElement>("footer button");
   if (!add) throw Error("Missing add action");
+  Object.defineProperty(picker.querySelector("header"), "offsetWidth", {
+    value: 680,
+  });
   fireEvent.click(add);
   const retry = await within(picker).findByRole("button", {
-    name: "Try again",
+    name: "Refresh list",
   });
   expect(subtitle.isConnected).toBe(true);
   fireEvent.click(retry);
@@ -1596,5 +1599,81 @@ test.each(["pending", "failed"] as const)(
     await screen.findByText("@lin");
     expect(retry.isConnected).toBe(false);
     expect(read).toHaveBeenCalledTimes(5);
+  },
+);
+
+test.each(["refused", "unconfirmed"] as const)(
+  "refreshing candidates after a partial add keeps the %s result separate",
+  async (kind) => {
+    const { props, read } = setup();
+    const { api, candidates, members, check } = management();
+    const eve = member("eve");
+    read.mockResolvedValue({ members: [ada], nextPage: null });
+    candidates
+      .mockResolvedValueOnce({
+        profiles: [lin.profile, eve.profile],
+        nextPage: null,
+      })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockRejectedValueOnce(Error("still offline"))
+      .mockResolvedValue({ profiles: [eve.profile], nextPage: null });
+    members
+      .mockResolvedValueOnce({ kind: "applied" })
+      .mockResolvedValueOnce(
+        kind === "refused"
+          ? {
+              kind,
+              refusal: {
+                status: 403,
+                code: "fixture_refusal",
+                message: "Forbidden",
+              },
+            }
+          : { kind },
+      )
+      .mockResolvedValue({ kind: "applied" });
+    check.mockResolvedValue({ kind: "member", admin: false });
+    render(<ChannelMembersPanel {...props} management={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+    const picker = within(
+      await screen.findByRole("dialog", { name: "Add members" }),
+    );
+    fireEvent.click(
+      await picker.findByRole("checkbox", { name: /lin Example/ }),
+    );
+    const held = picker.getByRole<HTMLInputElement>("checkbox", {
+      name: /eve Example/,
+    });
+    fireEvent.click(held);
+    fireEvent.click(picker.getByRole("button", { name: "Add" }));
+
+    const reason = { name: "Couldn’t update the candidate list" };
+    const warning = await picker.findByRole("button", reason);
+    const submit = { name: kind === "refused" ? "Try again" : "Check" };
+    const remaining = picker.getByRole("button", submit);
+    fireEvent.click(warning);
+    const dialog = within(screen.getByRole("dialog", reason));
+    expect(dialog.getByText(/won’t add anyone/)).toBeTruthy();
+    expect(candidates).toHaveBeenCalledTimes(2);
+    const refresh = { name: "Refresh list" };
+    fireEvent.click(dialog.getByRole("button", refresh));
+    fireEvent.click(await dialog.findByRole("button", refresh));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", reason)).toBeNull(),
+    );
+    expect(candidates).toHaveBeenCalledTimes(4);
+    expect(members).toHaveBeenCalledTimes(2);
+    expect(check).not.toHaveBeenCalled();
+    expect(held.isConnected && held.checked).toBe(true);
+    expect(picker.queryByRole("checkbox", { name: /lin Example/ })).toBeNull();
+    expect(picker.getByRole("button", submit)).toBe(remaining);
+    expect(picker.getByText(/Added 1 of 2/)).toBeTruthy();
+    fireEvent.click(remaining);
+    await waitFor(() => expect(remaining.isConnected).toBe(false));
+    expect(members).toHaveBeenCalledTimes(kind === "refused" ? 3 : 2);
+    expect(check).toHaveBeenCalledTimes(kind === "refused" ? 0 : 1);
+    expect(
+      (kind === "refused" ? members : check).mock.calls.at(-1)?.[0].userId,
+    ).toBe(eve.profile.id);
   },
 );

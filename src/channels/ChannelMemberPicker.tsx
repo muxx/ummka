@@ -115,6 +115,7 @@ export function ChannelMemberPicker({
     search: field,
     automatic: false,
     online,
+    refresh: { ...t.refresh, scope: JSON.stringify([channelId, term]) },
     accessError: online && !allowed ? t.cannotAdd : undefined,
     language,
     copy: {

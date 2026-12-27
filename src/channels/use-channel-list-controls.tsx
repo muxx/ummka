@@ -15,7 +15,7 @@ import {
   channelListOffline,
 } from "./ChannelListState.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
-import { useRefreshStatus } from "./RefreshStatus.tsx";
+import { type RefreshCopy, useRefreshStatus } from "./RefreshStatus.tsx";
 import type { useChannelListPages } from "./use-channel-list-pages.ts";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { useNextPageButton } from "./use-next-page-button.ts";
@@ -51,7 +51,7 @@ export function useChannelListControls<Row>({
   previousDenial?: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
-  refresh?: { scope: string; reason: string; detail: string };
+  refresh?: RefreshCopy & { scope: string };
   stateId?: string;
   empty: { title: string; message?: string };
 }) {

@@ -6,6 +6,11 @@ const en = {
   loading: "Loading people…",
   noCandidates: "No candidates found",
   loadError: "Couldn’t load candidates",
+  refresh: {
+    reason: "Couldn’t update the candidate list",
+    detail: "The list may have changed. Refreshing it won’t add anyone.",
+    action: "Refresh list",
+  },
   manage: "Manage",
   done: "Done",
   actions: (name: string) => `Actions for ${name}`,
@@ -37,6 +42,11 @@ const ru: typeof en = {
   loading: "Загружаем список участников…",
   noCandidates: "Подходящих участников нет",
   loadError: "Не загрузили список кандидатов",
+  refresh: {
+    reason: "Не удалось обновить список кандидатов",
+    detail: "Список мог измениться. Обновление не добавит участников.",
+    action: "Обновить список",
+  },
   manage: "Управлять",
   done: "Готово",
   actions: (name) => `Действия · ${name}`,
