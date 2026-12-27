@@ -293,6 +293,42 @@ test("retrying a retained search never repeats an invitation or membership check
   expect(account.readTeamInviteMemberships).not.toHaveBeenCalled();
 });
 
+test("resumes the member search after visiting Guests without restoring a stale warning", async () => {
+  const { open, account } = show();
+  account.searchTeamMemberCandidates
+    .mockResolvedValueOnce([anna, mark])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([anna]);
+  const dialog = open(teamId, false, true, {
+    channels: [],
+    currentChannel: null,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const input = dialog.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(input, { target: { value: " @a " } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  dialog.setOnline(false);
+  dialog.setOnline(true);
+  await dialog.findByRole("button", searchFailure);
+  fireEvent.click(dialog.getByRole("tab", { name: "Guests" }));
+  expect(dialog.queryByRole("button", searchFailure)).toBeNull();
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledTimes(2);
+  fireEvent.click(dialog.getByRole("tab", { name: "Members" }));
+  expect(dialog.queryByRole("button", searchFailure)).toBeNull();
+  expect(dialog.getByRole<HTMLInputElement>("searchbox").value).toBe(" @a ");
+  await waitFor(() =>
+    expect(dialog.queryByRole("checkbox", { name: /Mark/ })).toBeNull(),
+  );
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).checked,
+  ).toBe(true);
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledTimes(3);
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+  expect(account.inviteTeamEmails).not.toHaveBeenCalled();
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+});
+
 test("clears the previous search warning when the query changes", async () => {
   const { open, account } = show();
   account.searchTeamMemberCandidates

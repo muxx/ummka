@@ -483,10 +483,12 @@ export function TeamInvitePeopleDialog({
     unverifiedUrl,
     sessionIssue,
   });
+  const memberSearchActive =
+    !invitingGuests && online && canAdd && Boolean(term);
   const reading = useChannelListPages({
     channelId: teamId,
     query: term,
-    online: online && canAdd && Boolean(term),
+    online: memberSearchActive,
     keepRowsOffline: true,
     owner: account,
     id: candidateId,
@@ -520,7 +522,7 @@ export function TeamInvitePeopleDialog({
     automatic: false,
     language,
     copy: text,
-    online: online && canAdd && Boolean(term),
+    online: memberSearchActive,
     empty: { title: text.empty },
   });
   useModalDialog(
