@@ -527,7 +527,7 @@ export function WorkingDraftsPane({
               variant={rows ? "stale" : "error"}
               message={text.failed}
               action={
-                <PanelRetry data-collection-retry onClick={source.reopen}>
+                <PanelRetry data-collection-retry onClick={source.retry}>
                   {text.retry}
                 </PanelRetry>
               }

@@ -424,6 +424,23 @@ export function createWorkingDraftList(
       )
         active.scope.recheckCatalog();
     },
+    retry(account: Account, teamId: string) {
+      const list = selected(account, teamId);
+      if (!list || snapshot?.status !== "failed") return;
+      // Only a new observation can queue a follow-up behind an active read.
+      // Repeated clicks share the existing attempt on each failed source.
+      if (list.readFailed && !list.reading) readAgain(list);
+      if (
+        list.refreshFailed &&
+        list.availability.online &&
+        request?.list !== list &&
+        list.refreshNeeded !== "signed"
+      ) {
+        if (!list.availability.catalog) list.scope.recheckCatalog();
+        else recheckAccess(list);
+        refreshAgain(list, "signed");
+      }
+    },
     reopen(account: Account, teamId: string) {
       const list = selected(account, teamId);
       if (!list) return;

@@ -72,6 +72,10 @@ export function useWorkingDraftList(
     () => list?.reopen(account, teamId),
     [account, list, teamId],
   );
+  const retry = useCallback(
+    () => list?.retry(account, teamId),
+    [account, list, teamId],
+  );
   const prepareSelection = useCallback(
     async (
       row: WorkingDraftRow,
@@ -82,7 +86,7 @@ export function useWorkingDraftList(
       },
     [account, list, teamId],
   );
-  return { state, reopen, prepareSelection };
+  return { state, reopen, retry, prepareSelection };
 }
 
 function useDraftComposer(id: string | null | undefined) {

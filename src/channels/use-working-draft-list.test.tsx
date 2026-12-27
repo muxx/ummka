@@ -124,7 +124,7 @@ type Props = {
 type Probe = {
   frame: (state: State) => void;
   observeSection: (state: State) => void;
-  keepReopen: (reopen: () => void) => void;
+  keepReopen: (reopen: () => void, retry: () => void) => void;
   keepPrepare: (prepare: Prepare) => void;
   keepCatalogOrder: (open: () => number) => void;
   recheckCatalog: () => void;
@@ -160,8 +160,8 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
   const source = useWorkingDraftList(account, input.teamId);
   probe.frame(source.state);
   useLayoutEffect(
-    () => probe.keepReopen(source.reopen),
-    [probe, source.reopen],
+    () => probe.keepReopen(source.reopen, source.retry),
+    [probe, source.reopen, source.retry],
   );
   useLayoutEffect(
     () => probe.keepPrepare(source.prepareSelection),
@@ -208,15 +208,17 @@ function open(
     online: true,
     section: false,
   };
+  let retry = () => {};
   let reopen = () => {};
   let prepare: Prepare = async () => ({ kind: "cancelled" });
   let beginCatalog = () => 0;
   const probe = {
     frame: vi.fn<(state: State) => void>(),
     observeSection: vi.fn<(state: State) => void>(),
-    keepReopen(open: () => void) {
+    keepReopen: vi.fn((open: () => void, repeat: () => void) => {
+      retry = repeat;
       reopen = open;
-    },
+    }),
     keepPrepare(select: Prepare) {
       prepare = select;
     },
@@ -234,6 +236,7 @@ function open(
     account,
     storage,
     reopen: () => reopen(),
+    retry: () => retry(),
     prepare: (row: Row, signal = new AbortController().signal) =>
       prepare(row, signal),
     beginCatalog: () => beginCatalog(),
@@ -977,4 +980,66 @@ test("a server clear is not offered as an empty replacement for live local work"
     detail: { draft: { origin: "local", serverDraft: null } },
   });
   expect(fixture.storage.adopt).not.toHaveBeenCalled();
+});
+
+test("draft retries share both failed reads without swallowing later edits", async () => {
+  const account = signed();
+  account.refresh.mockRejectedValueOnce(Error("offline"));
+  const storage = files(known([]));
+  storage.read.mockRejectedValueOnce(Error("busy"));
+  const { state, retry } = open(account, storage);
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  const local = deferred<Drafts>();
+  const remote = deferred<boolean>();
+  storage.read.mockReturnValueOnce(local.promise);
+  account.refresh.mockReturnValueOnce(remote.promise);
+  act(() => {
+    retry();
+    retry();
+  });
+  expect(storage.read).toHaveBeenCalledTimes(2);
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  await act(async () => local.resolve(known([])));
+  expect(storage.read).toHaveBeenCalledTimes(2);
+  expect(state()?.status).toBe("failed");
+  act(retry);
+  expect(storage.read).toHaveBeenCalledTimes(2);
+  const updated = row("Committed while waiting", 2);
+  storage.read.mockResolvedValue(known([updated]));
+  const [receive, owner] = account.observe.mock.calls[0];
+  await act(async () => {
+    account.committed();
+    await receive(
+      {
+        kind: "ownDraftChange",
+        channelId: channel,
+        rootId,
+        change: "upserted",
+      },
+      owner,
+    );
+    retry();
+  });
+  expect(state()?.value?.drafts).toEqual([updated]);
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  await act(async () => remote.resolve(true));
+  expect(account.refresh).toHaveBeenCalledTimes(3);
+  expect(state()?.status).toBe("ready");
+  expect(state()?.value?.drafts).toEqual([updated]);
+});
+
+test("draft retries from a previous team cannot retry a new failure", async () => {
+  const account = signed();
+  account.refresh.mockRejectedValue(Error("offline"));
+  const { state, change, keepReopen, retry } = open(account, files(known([])));
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  const oldRetry = keepReopen.mock.calls[0][1];
+  change({ teamId: south });
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  act(oldRetry);
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  account.refresh.mockResolvedValue(true);
+  await act(async () => retry());
+  expect(state()?.status).toBe("ready");
+  expect(account.refresh).toHaveBeenCalledTimes(3);
 });

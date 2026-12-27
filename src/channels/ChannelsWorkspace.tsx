@@ -2347,7 +2347,7 @@ export function ChannelsWorkspace({
     <>
       {workingDraftsView.state.status === "failed" &&
         !workingDraftsView.state.value?.drafts.length &&
-        notice(draftsText.failed, workingDraftsView.reopen, true)}
+        notice(draftsText.failed, workingDraftsView.retry, true)}
       {!directoryDenied && sidebarActions.needsCheck && (
         <Notice
           message={sidebarCategoryCopy[language].checkFailed}

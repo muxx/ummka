@@ -98,12 +98,17 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
       server: { kind: "available" },
       drafts: [],
     });
-    fireEvent.click(within(notice).getByRole("button"));
+    const refreshes = account.refreshStoredSyncedDrafts.mock.calls.length;
+    if (!online) expect(refreshes).toBe(0);
+    const reads = readWorkingDrafts.mock.calls.length;
+    const retry = within(notice).getByRole("button");
+    fireEvent.click(retry);
+    fireEvent.click(retry);
     await waitFor(() =>
       expect(screen.queryByText("Couldn’t read drafts.")).toBeNull(),
     );
-    if (!online)
-      expect(account.refreshStoredSyncedDrafts).not.toHaveBeenCalled();
+    expect(account.refreshStoredSyncedDrafts).toHaveBeenCalledTimes(refreshes);
+    expect(readWorkingDrafts).toHaveBeenCalledTimes(reads + 1);
     expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
   },
 );
@@ -1086,5 +1091,32 @@ test.skipIf(!usesMacOSOverlay)(
         })
       ).value,
     ).toBe("A parked reply draft");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a signed retry in Drafts does not queue a second refresh on double activation",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    const ui = within(await screen.findByRole("region", { name: "Drafts" }));
+    const retry = await ui.findByRole("button", { name: "Retry" });
+    const held = deferred<boolean>();
+    const attempts = refresh.mock.calls.length;
+    const localReads = readWorkingDrafts.mock.calls.length;
+    refresh.mockReturnValueOnce(held.promise);
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await act(async () => held.resolve(true));
+    await waitFor(() =>
+      expect(ui.queryByRole("button", { name: "Retry" })).toBeNull(),
+    );
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(readWorkingDrafts).toHaveBeenCalledTimes(localReads + 1);
+    expect(ui.getByRole("button", { name: /Channel draft/ })).toBeTruthy();
+    expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
