@@ -3126,7 +3126,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.props.retainedPlace ||
       !isReadingVisible(pane) ||
       pane.scrollTop <= 0 ||
-      isTimelineAtEnd(pane)
+      (this.positionOpeningReply && isTimelineAtEnd(pane))
     )
       return;
     const row = this.postRow(pane, id);

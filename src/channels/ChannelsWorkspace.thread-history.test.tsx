@@ -1377,6 +1377,7 @@ test.each([
   [1.25, "pending", true],
   [1.25, "delivered", true],
   [1.25, "inside", true],
+  [1, "one pixel from end", true],
 ] as const)(
   "confirming the same previewed reply preserves its position at zoom %s (%s, grouped %s)",
   async (zoom, movement, grouped) => {
@@ -1438,9 +1439,13 @@ test.each([
     );
     await pane.findByText(reply.message);
     const feed = pane.getByLabelText("Replies");
+    const nearEnd = movement === "one pixel from end";
     Object.defineProperties(feed, {
       clientHeight: { value: 400 },
-      scrollHeight: { value: 1800 },
+      scrollHeight: {
+        get: () =>
+          1800 + (nearEnd && feed.querySelector("[data-live-unread]") ? 54 : 0),
+      },
       currentCSSZoom: { value: zoom },
     });
     const target = pane.getByText(unread.message).closest("article");
@@ -1480,9 +1485,14 @@ test.each([
           case before.id:
             return at(400, 200 + growth);
           case unread.id:
-            return at(600 + extra + growth, 100);
+            return at(
+              600 + extra + growth,
+              nearEnd ? 1100 + (extra ? 28 : 0) : 100,
+            );
           case later.id:
-            return at(700 + extra + growth, 1100);
+            return nearEnd
+              ? at(1700 + (extra ? 54 : 0), 100)
+              : at(700 + extra + growth, 1100);
           default:
             return bounds.call(this);
         }
@@ -1501,7 +1511,10 @@ test.each([
       expect(feed.querySelector("[data-live-unread]")).toBeNull();
       expect(target.hasAttribute("data-continuation")).toBe(grouped);
       expect(feed.scrollTop).toBe(grouped ? 508 : 536);
-      if (movement !== "still") {
+      if (nearEnd) {
+        feed.scrollTop = feed.scrollHeight - feed.clientHeight - 1;
+        fireEvent.scroll(feed);
+      } else if (movement !== "still") {
         feed.scrollTop += movement === "inside" ? 100 : -120;
         if (movement === "delivered") fireEvent.scroll(feed);
       }
@@ -1513,7 +1526,7 @@ test.each([
         pane.getByRole("separator", { name: "Unread replies" }),
       ).toBeTruthy();
       expect(target.hasAttribute("data-continuation")).toBe(false);
-      if (movement === "still" || movement === "inside")
+      if (nearEnd || movement === "still" || movement === "inside")
         expect(text.getBoundingClientRect().top).toBeCloseTo(textTop);
       else expect(feed.scrollTop).toBe(top);
       const confirmed = feed.scrollTop;
