@@ -68,9 +68,9 @@ export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
   };
 }
 
-// Atomic inline boxes participate in the surrounding line as a whole.
-// Walking into an inline formula would count its accessible MathML copy
-// and its stacked numerator and denominator as separate lines.
+// Measure inline boxes and formula wrappers as units. The wrapper also
+// accounts for a clipped mobile preview. Walking into KaTeX would treat
+// its MathML copy, numerator and denominator as separate lines.
 function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
   for (const child of parent.childNodes) {
     if (child instanceof Text && child.data.trim()) {
@@ -82,6 +82,7 @@ function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
       if (display === "none" || visibility === "hidden") continue;
       if (
         display.startsWith("inline-") ||
+        child.firstElementChild?.hasAttribute("data-formula") ||
         child.matches("img, svg, video, canvas")
       )
         yield child.getBoundingClientRect();

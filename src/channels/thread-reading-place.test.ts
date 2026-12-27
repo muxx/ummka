@@ -123,7 +123,7 @@ test("a wrapped heading reserves room only for its own group and leaves half the
   expect(threadPreviewInset(pane, target)).toBe(56);
 });
 
-test("a moved pin and a taller author preserve the text until it meets the sticky date", () => {
+function pinnedReply() {
   const { pane, rows } = replies();
   let height = 400;
   document.body.append(pane);
@@ -143,7 +143,7 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   body.className = "timeline-post-body";
   const pin = document.createElement("span");
   pin.className = "timeline-pin";
-  const text = document.createElement("p");
+  const text = document.createElement("div");
   body.append(pin, text);
   row.append(body);
   text.getBoundingClientRect = () => new DOMRect(0, 170, 320, 80);
@@ -157,55 +157,80 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   header.append(pin);
   body.prepend(header);
   text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 80);
-  expect(confirmedReplyOffset(pane, row, 120, before, false)).toBe(76);
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
-  expect(confirmedReplyOffset(pane, row, -5, before, true)).toBe(-49);
-  // For a longer message the first line still needs to fit.
-  text.style.lineHeight = "22px";
-  text.textContent = "First line";
-  let top = 225;
-  let lineStep = 28;
+  return {
+    text,
+    offsetAt(paneHeight: number, offset = 80, manual = false) {
+      height = paneHeight;
+      return confirmedReplyOffset(pane, row, offset, before, manual);
+    },
+  };
+}
+
+function mockTextLines(top: () => number, lineStep: number) {
   const createRange = document.createRange.bind(document);
   const ranges = vi.spyOn(document, "createRange").mockImplementation(() => {
     const range = createRange();
     range.getClientRects = () =>
       [
-        new DOMRect(0, top, 180, 27.5),
-        new DOMRect(0, top + lineStep, 180, 27.5),
+        new DOMRect(0, top(), 180, 27.5),
+        new DOMRect(0, top() + lineStep, 180, 27.5),
       ] as unknown as DOMRectList;
     return range;
   });
   onTestFinished(() => ranges.mockRestore());
-  height = 150;
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
-  // A Markdown heading inside a quote starts below the outer text box.
+}
+
+test("a moved pin and a taller author preserve the text until it meets the sticky date", () => {
+  const { text, offsetAt } = pinnedReply();
+  expect(offsetAt(400, 120)).toBe(76);
+  expect(offsetAt(400)).toBe(60);
+  expect(offsetAt(400, -5, true)).toBe(-49);
+
+  // A single short line fits below the date even in the bottom fifth.
+  text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 25);
+  expect(offsetAt(149)).toBe(60);
+  expect(offsetAt(140)).toBe(36);
+  text.remove();
+  expect(offsetAt(140)).toBe(80);
+});
+
+test("clearing the date leaves room for the first line including a quoted heading's inset", () => {
+  const { text, offsetAt } = pinnedReply();
+  text.style.lineHeight = "22px";
+  text.textContent = "First line";
+  let top = 225;
+  mockTextLines(() => top, 28);
+  expect(offsetAt(150)).toBe(60);
+
   const quote = document.createElement("blockquote");
   const heading = document.createElement("h2");
   heading.textContent = "First line";
   quote.append(heading);
   text.replaceChildren(quote);
   top += 20;
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
-  height = 166;
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
-  // The fraction is one inline box. Its internal text fits on its own,
-  // but clearing the date would cut off the bottom of the fraction.
-  const formula = document.createElement("span");
-  formula.style.display = "inline-block";
-  formula.textContent = "1 / 2";
-  formula.getBoundingClientRect = () => new DOMRect(0, 225, 85, 65);
-  lineStep = 45;
-  text.replaceChildren(formula, " adjacent text");
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
-  height = 180;
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
-  text.replaceChildren();
-  height = 149;
-  // A single short line fits below the date even in the bottom fifth.
-  text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 25);
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
-  height = 140;
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
-  text.remove();
-  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(80);
+  expect(offsetAt(150)).toBe(36);
+  expect(offsetAt(166)).toBe(60);
 });
+
+test.each([
+  ["post-formula-inline", "span", "inline-block"],
+  ["post-formula-view", "div", "block"],
+  ["post-formula-preview", "span", "block"],
+] as const)(
+  "%s keeps the whole fraction visible when clearing the date",
+  (className, element, display) => {
+    const { text, offsetAt } = pinnedReply();
+    mockTextLines(() => 245, 45);
+    const wrapper = document.createElement(element);
+    wrapper.className = className;
+    wrapper.style.display = display;
+    const formula = document.createElement("span");
+    formula.dataset.formula = "1 / 2";
+    formula.textContent = "1 / 2";
+    wrapper.append(formula);
+    wrapper.getBoundingClientRect = () => new DOMRect(0, 225, 85, 65);
+    text.replaceChildren(wrapper, " adjacent text");
+    expect(offsetAt(166)).toBe(36);
+    expect(offsetAt(180)).toBe(60);
+  },
+);
