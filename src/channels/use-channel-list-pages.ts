@@ -152,7 +152,7 @@ export function useChannelListPages<Row>({
               return {
                 status: "loading",
                 pages: [],
-                request: { ...attempt, pages: [0] },
+                request: { ...attempt, pages: [0], restarted: true },
               };
             return initial();
           }

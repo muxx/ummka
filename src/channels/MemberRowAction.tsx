@@ -1,5 +1,9 @@
 import type { Ref } from "react";
-import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  guardButtonActivation,
+  pressStart,
+  startedDisabled,
+} from "../controls/button-activation.ts";
 
 export function MemberRowAction({
   label,
@@ -21,9 +25,10 @@ export function MemberRowAction({
       aria-haspopup="dialog"
       aria-label={label}
       aria-disabled={busy || undefined}
+      {...pressStart}
       onKeyDown={(event) => guardButtonActivation(event, busy)}
       onClick={(event) => {
-        if (!busy) open(event.currentTarget);
+        if (!busy && !startedDisabled(event)) open(event.currentTarget);
       }}
     >
       <svg
