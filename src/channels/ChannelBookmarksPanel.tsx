@@ -26,7 +26,6 @@ import {
   ChannelListRetry,
   ChannelListStatus,
   channelListAttributes,
-  channelListCopy,
   channelListError,
   channelListOffline,
 } from "./ChannelListState.tsx";
@@ -45,6 +44,7 @@ import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFilePreview } from "./PublishedAttachments.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { useRefreshStatus } from "./RefreshStatus.tsx";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import "../controls/action-button.css";
 import "./channel-bookmarks.css";
@@ -63,6 +63,10 @@ export const bookmarkCopy = {
     noFeature: "This server doesn’t offer channel bookmarks",
     loading: "Loading bookmarks…",
     updating: "Updating bookmarks…",
+    refresh: {
+      reason: "Couldn’t update the bookmark list",
+      detail: "Showing the previous list. Bookmarks may have changed.",
+    },
     updateAnnouncement: "Couldn’t update bookmarks. Showing the previous list.",
     updated: "Bookmarks updated",
     openLink: "Open link",
@@ -82,6 +86,10 @@ export const bookmarkCopy = {
     noFeature: "На этом сервере их нет",
     loading: "Загружаем закладки…",
     updating: "Обновляем закладки…",
+    refresh: {
+      reason: "Не удалось обновить список закладок",
+      detail: "Показан прежний список. Закладки могли измениться.",
+    },
     updateAnnouncement: "Закладки не обновились. Показан прежний список.",
     updated: "Закладки обновлены",
     openLink: "Открыть ссылку",
@@ -581,7 +589,6 @@ export function ChannelBookmarksPanel(props: Props) {
   const hadRefresh = useRef(false);
   const id = useId();
   const t = bookmarkCopy[language];
-  const listText = channelListCopy[language];
   const pending = useSyncExternalStore(writes.subscribe, () =>
     writes.pending(channelId),
   );
@@ -641,16 +648,24 @@ export function ChannelBookmarksPanel(props: Props) {
   const refreshing = Boolean(visible) && loading && !waitForWrite;
   const refreshFailed = Boolean(visible) && failed;
   const showWriteCheck = useDelayedVisibility(refreshing && !revisiting);
-  const updateRetry = (refreshFailed || (refreshing && retrying)) && (
-    <ChannelListRetry
-      language={language}
-      button={refreshButton}
-      running={retrying}
-      read={() => repeat(refreshButton.current)}
-      inline={!revisiting}
-    />
-  );
   const focusHeading = () => heading.current?.focus({ preventScroll: true });
+  const needsRetry = refreshFailed || (refreshing && retrying);
+  const warning = useRefreshStatus(
+    revisiting && needsRetry
+      ? {
+          viewport: body,
+          scope: channelId,
+          storage: false,
+          busy: refreshing,
+          restoreFocus: focusHeading,
+          retry: () => repeat(null),
+        }
+      : undefined,
+    language,
+    true,
+    t.refresh,
+    "collection",
+  );
   function reload(focus?: BookmarkFocus) {
     refreshFocus.current = focus;
     if (focus) {
@@ -706,9 +721,7 @@ export function ChannelBookmarksPanel(props: Props) {
     }
     if (retrying) setRetrying(false);
     if (refreshFailed) {
-      setAnnouncement(
-        revisiting ? listText.updateAnnouncement : t.updateAnnouncement,
-      );
+      setAnnouncement(revisiting ? "" : t.updateAnnouncement);
       return;
     }
     if (hadRefresh.current) {
@@ -739,7 +752,6 @@ export function ChannelBookmarksPanel(props: Props) {
     confirmed,
     failed,
     revisiting,
-    listText,
     t,
   ]);
   const notice = closed
@@ -773,9 +785,7 @@ export function ChannelBookmarksPanel(props: Props) {
         title={t.title}
         subtitle={props.name}
         progress={
-          revisiting && updateRetry ? (
-            updateRetry
-          ) : (
+          warning.indicator ?? (
             <ListRefresh
               active={revisiting && refreshing}
               language={language}
@@ -784,10 +794,19 @@ export function ChannelBookmarksPanel(props: Props) {
         }
         status={
           !revisiting &&
-          (updateRetry ||
-            (showWriteCheck && (
+          (needsRetry ? (
+            <ChannelListRetry
+              language={language}
+              button={refreshButton}
+              running={retrying}
+              read={() => repeat(refreshButton.current)}
+              inline
+            />
+          ) : (
+            showWriteCheck && (
               <span className="panel-text--secondary">{t.updating}</span>
-            )))
+            )
+          ))
         }
         back={{
           label:
@@ -832,7 +851,11 @@ export function ChannelBookmarksPanel(props: Props) {
             language={language}
             notice={notice}
             heading={noticeHeading}
-            announcement={announcement || undefined}
+            announcement={
+              revisiting && needsRetry
+                ? warning.announcement || ""
+                : announcement || undefined
+            }
             retry={
               !visible && (failed || retrying)
                 ? {
