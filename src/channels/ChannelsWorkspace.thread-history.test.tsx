@@ -1368,6 +1368,10 @@ test("channel read recovery refreshes the badge only", async () => {
 });
 
 test.each([
+  [1, "hidden", false],
+  [1.25, "hidden", true],
+  [1.25, "hidden pending", true],
+  [1.25, "hidden delivered", true],
   [1, "still", false],
   [1.25, "still", false],
   [1.25, "pending", false],
@@ -1497,6 +1501,9 @@ test.each([
             return bounds.call(this);
         }
       });
+    const hidden = movement.startsWith("hidden");
+    const still = movement === "still" || movement === "hidden";
+    const visibility = vi.spyOn(document, "visibilityState", "get");
     try {
       await act(async () =>
         mark.resolve({
@@ -1514,23 +1521,33 @@ test.each([
       if (nearEnd) {
         feed.scrollTop = feed.scrollHeight - feed.clientHeight - 1;
         fireEvent.scroll(feed);
-      } else if (movement !== "still") {
+      } else if (!still) {
         feed.scrollTop += movement === "inside" ? 100 : -120;
-        if (movement === "delivered") fireEvent.scroll(feed);
+        if (movement.endsWith("delivered")) fireEvent.scroll(feed);
       }
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
       const top = feed.scrollTop;
       const textTop = text.getBoundingClientRect().top;
+      if (hidden) {
+        visibility.mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+      }
       await act(async () => forward.resolve());
+      if (hidden) {
+        expect(feed.scrollTop).toBe(top);
+        expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+        visibility.mockReturnValue("visible");
+        fireEvent(document, new Event("visibilitychange"));
+      }
       expect(
         pane.getByRole("separator", { name: "Unread replies" }),
       ).toBeTruthy();
       expect(target.hasAttribute("data-continuation")).toBe(false);
-      if (nearEnd || movement === "still" || movement === "inside")
+      if (nearEnd || still || movement === "inside")
         expect(text.getBoundingClientRect().top).toBeCloseTo(textTop);
       else expect(feed.scrollTop).toBe(top);
       const confirmed = feed.scrollTop;
-      if (movement === "still") {
+      if (still) {
         const earlier = pane.getByText(before.message).closest(".thread-reply");
         const resize = earlier && fits.get(earlier);
         if (!resize) throw Error("Earlier reply is not observed");
@@ -1540,6 +1557,7 @@ test.each([
       }
     } finally {
       geometry.mockRestore();
+      visibility.mockRestore();
     }
   },
 );
