@@ -88,6 +88,15 @@ test("revoked access hides cached room names immediately, while retry and empty 
     />,
   );
   expect(screen.getByText("Анонсы лесничества")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  rerender(
+    <JoinedChannelDirectory
+      scroll={{ current: null }}
+      visible
+      {...props}
+      state={{ value: null, status: "network" }}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(props.retry).toHaveBeenCalledOnce();
   rerender(

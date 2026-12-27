@@ -422,14 +422,21 @@ test.each([true, false])(
         "history_storage_unavailable",
       );
     await act(async () => account.setOnline(false));
-    await pane.findByText("Couldn’t read or save the data on this device.");
+    const retry = await screen.findByRole("button", {
+      name: "Couldn’t read channels on this device",
+    });
     expect(!!screen.queryByRole("tab", { name: "Available" })).toBe(!failRoles);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("Des");
     expect(pane.getByRole("button", { name: /Design/ })).toBe(row);
     const reads = account.readTeamSidebar.mock.calls.length;
-    fireEvent.click(pane.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(pane.queryByRole("alert")).toBeNull());
+    fireEvent.click(retry);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Try again",
+      }),
+    );
+    await waitFor(() => expect(retry.isConnected).toBe(false));
     expect(account.readTeamSidebar).toHaveBeenCalledTimes(reads + 1);
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(requests);
     expect(field.value).toBe("Des");
@@ -441,3 +448,66 @@ test.each([true, false])(
     expect(row.isConnected).toBe(true);
   },
 );
+
+test("the joined directory owns its refresh error only while its rows are visible", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["list_team_channels", "join_public_channels"],
+  });
+  await screen.findByRole("textbox", { name: "Message #General…" });
+  fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+  const field = await screen.findByRole("searchbox", {
+    name: "Find a channel",
+  });
+  field.focus();
+  const region = within(screen.getByRole("region", { name: "My channels" }));
+  const first = region.getByRole("button", { name: /Design/ });
+  await act(async () => account.setOnline(false));
+  account.refreshTeamSidebar.mockRejectedValueOnce(TypeError("network"));
+  await act(async () => account.setOnline(true));
+  const warning = { name: "Couldn’t update channels" };
+  await screen.findByRole("button", warning);
+  expect(region.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(first.isConnected).toBe(true);
+  if (!isAndroid) {
+    fireEvent.click(screen.getByRole("tab", { name: "Available" }));
+    expect(screen.queryByRole("button", warning)).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "Try again" })
+        .closest(".workspace-notice"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  }
+  const row = within(
+    screen.getByRole("region", { name: "My channels" }),
+  ).getByRole("button", { name: /Design/ });
+  const retry = screen.getByRole("button", warning);
+  const calls = account.refreshTeamSidebar.mock.calls.length;
+  let finish!: () => void;
+  account.refreshTeamSidebar.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(retry);
+  const action = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Try again",
+  });
+  fireEvent.click(action);
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(calls + 1),
+  );
+  expect(action.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(action);
+  await act(async () => finish());
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(calls + 1);
+  expect(row.isConnected).toBe(true);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Directory" }),
+  );
+});

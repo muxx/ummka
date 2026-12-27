@@ -3,6 +3,7 @@ import {
   type RefObject,
   useId,
   useLayoutEffect,
+  useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
@@ -12,11 +13,13 @@ import {
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
+import { useRefreshStatus } from "./RefreshStatus.tsx";
 import "./channel-directory.css";
 
 export type DirectoryProgress = {
   tab: "joined" | "available";
   refreshing: boolean;
+  issue?: "storage" | "network";
 };
 
 export function useDirectoryProgress(
@@ -24,18 +27,23 @@ export function useDirectoryProgress(
   tab: DirectoryProgress["tab"],
   visible: boolean,
   refreshing: boolean,
+  issue?: DirectoryProgress["issue"],
 ) {
   useLayoutEffect(() => {
     if (!visible) return;
-    report({ tab, refreshing });
+    report({ tab, refreshing, issue });
     return () => report(null);
-  }, [report, tab, visible, refreshing]);
+  }, [report, tab, visible, refreshing, issue]);
 }
 
 export const directoryCopy = {
   en: {
     title: "Directory",
     joined: "My channels",
+    storageError: "Couldn’t read channels on this device",
+    refreshError: "Couldn’t update channels",
+    previousList: "Showing the previous list.",
+    retryUpdate: "Retry channel update",
     find: "Find a channel",
     public: "Public channel",
     private: "Private channel",
@@ -47,6 +55,10 @@ export const directoryCopy = {
   ru: {
     title: "Каталог",
     joined: "Мои каналы",
+    storageError: "Не удалось прочитать каналы с устройства",
+    refreshError: "Не удалось обновить каналы",
+    previousList: "Показан прежний список.",
+    retryUpdate: "Повторить обновление каналов",
     find: "Найти канал",
     public: "Открытый канал",
     private: "Закрытый канал",
@@ -130,14 +142,46 @@ export function DirectoryHeading({
   teamName,
   language,
   progress,
+  retryJoined,
+  online,
 }: {
   language: EntryLanguage;
   progress: DirectoryProgress | null;
+  retryJoined: () => void;
+  online: boolean;
   id: string;
   heading: RefObject<HTMLHeadingElement | null>;
   title: string;
   teamName: string;
 }) {
+  const text = directoryCopy[language];
+  const [manual, setManual] = useState(false);
+  const retrying = manual && progress?.tab === "joined" && progress.refreshing;
+  useLayoutEffect(() => {
+    if (!retrying) setManual(false);
+  }, [retrying]);
+  const storage = progress?.issue === "storage";
+  const header = useRefreshStatus(
+    progress?.issue || retrying
+      ? {
+          viewport: heading,
+          storage,
+          busy: retrying,
+          retry: () => {
+            setManual(true);
+            retryJoined();
+          },
+        }
+      : undefined,
+    language,
+    !!progress,
+    {
+      reason: storage ? text.storageError : text.refreshError,
+      detail: text.previousList,
+      retryLabel: text.retryUpdate,
+    },
+    "collection",
+  );
   return (
     <>
       <div className="directory-heading panel-heading">
@@ -160,11 +204,16 @@ export function DirectoryHeading({
           {teamName}
         </p>
       </div>
-      <ListRefresh
-        key={progress?.tab}
-        language={language}
-        active={!!progress?.refreshing}
-      />
+      <span className="list-announcement" role="status">
+        {header.announcement}
+      </span>
+      {header.indicator ?? (
+        <ListRefresh
+          key={progress?.tab}
+          language={language}
+          active={online && !!progress?.refreshing}
+        />
+      )}
     </>
   );
 }

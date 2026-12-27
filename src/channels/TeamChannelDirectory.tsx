@@ -100,7 +100,11 @@ export function TeamChannelDirectory({
     props.onProgress,
     "joined",
     visible && !available,
-    props.online && !!joinedState.value && props.state.status === "refreshing",
+    !!joinedState.value && joinedState.status === "refreshing",
+    joinedState.value &&
+      (joinedState.status === "storage" || joinedState.status === "network")
+      ? joinedState.status
+      : undefined,
   );
   const text = directoryCopy[props.language];
   const createText = createTeamChannelCopy[props.language];

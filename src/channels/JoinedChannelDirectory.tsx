@@ -107,9 +107,9 @@ export function JoinedChannelDirectory({
         />
       ) : (
         <>
-          {unavailable && (
+          {unavailable && !state.value && (
             <PanelState
-              variant={state.value ? "stale" : "error"}
+              variant="error"
               role="alert"
               message={workspace[status]}
               action={
