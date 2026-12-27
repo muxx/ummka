@@ -211,7 +211,9 @@ export function useChannelListPages<Row>({
       ...old,
       status: "loading",
       request: {
-        kind: "refresh",
+        // A write can finish before the first page. There is no saved list
+        // to refresh or discarded window to explain in that case.
+        kind: old.pages.length ? "refresh" : "first",
         pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
         ...position,
       },

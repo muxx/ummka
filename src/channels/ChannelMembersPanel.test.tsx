@@ -1525,3 +1525,30 @@ test("a refusal while retrying a member refresh removes the obsolete warning and
   expect(document.activeElement === refusal).toBe(true);
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+test("adding a member before the first roster page arrives still has a first-load retry", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  read
+    .mockReturnValueOnce(new Promise<never>(() => {}))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await screen.findByText("Couldn’t load the list");
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update the member list" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("@lin");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(members).toHaveBeenCalledTimes(1);
+});
