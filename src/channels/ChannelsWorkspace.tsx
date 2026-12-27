@@ -2361,7 +2361,14 @@ export function ChannelsWorkspace({
           retry={online ? sidebarActions.retryAll : undefined}
         />
       )}
-      {directoryIssue && notice(directoryIssue, retryDirectory, true)}
+      {directoryIssue &&
+        !(
+          directoryOpen &&
+          conversationVisible &&
+          directoryProgress?.tab === "joined" &&
+          directoryProgress.issue === directoryProblem
+        ) &&
+        notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
       {!snapshot &&
         (status === "loading" || status === "refreshing") &&
@@ -4978,6 +4985,8 @@ export function ChannelsWorkspace({
                         teamName={teamName}
                         language={language}
                         progress={directoryProgress}
+                        online={online}
+                        retryJoined={retryDirectory}
                       />
                     )
                   : undefined
@@ -5846,6 +5855,7 @@ export function ChannelsWorkspace({
               account: connection,
               createPublic: createPublic === "allowed",
               createPrivate: createPrivate === "allowed",
+              rolesUnavailable: !roles.state.value,
               choose: chooseCreated,
             }}
             online={online}

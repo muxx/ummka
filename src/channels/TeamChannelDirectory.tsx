@@ -65,6 +65,7 @@ export function TeamChannelDirectory({
     account: Pick<WorkspaceConnection, "createTeamChannel">;
     createPublic: boolean;
     createPrivate: boolean;
+    rolesUnavailable?: boolean;
     choose: (id: string) => void;
   };
   joinedFallback?: TeamSidebar | null;
@@ -74,6 +75,7 @@ export function TeamChannelDirectory({
 }) {
   const id = useId(),
     joinedButton = useRef<HTMLButtonElement>(null),
+    joinedHeading = useRef<HTMLHeadingElement>(null),
     availableButton = useRef<HTMLButtonElement>(null),
     joinedScroll = useRef<HTMLDivElement>(null),
     availableScroll = useRef<HTMLDivElement>(null),
@@ -100,7 +102,13 @@ export function TeamChannelDirectory({
     props.onProgress,
     "joined",
     visible && !available,
-    props.online && !!joinedState.value && props.state.status === "refreshing",
+    !!joinedState.value && joinedState.status === "refreshing",
+    joinedState.value &&
+      (joinedState.status === "storage" ||
+        joinedState.status === "network" ||
+        joinedState.status === "offline")
+      ? joinedState.status
+      : undefined,
   );
   const text = directoryCopy[props.language];
   const createText = createTeamChannelCopy[props.language];
@@ -109,6 +117,14 @@ export function TeamChannelDirectory({
   );
   const mayCreate =
     !forbidden && (creation?.createPublic || creation?.createPrivate);
+  // Preserve only the space used by the action while roles are unavailable.
+  // Never reuse a previous grant to open the form.
+  const [hadCreate, setHadCreate] = useState(false);
+  const reserveCreate =
+    visible && !forbidden && creation?.rolesUnavailable && !!joinedState.value;
+  useLayoutEffect(() => {
+    if (!reserveCreate) setHadCreate(visible && !!mayCreate);
+  }, [reserveCreate, visible, mayCreate]);
   useLayoutEffect(() => {
     if (visible) return;
     createReturn.current = null;
@@ -137,9 +153,7 @@ export function TeamChannelDirectory({
       lastFocus.current &&
       document.activeElement === document.body
     )
-      joinedScroll.current
-        ?.querySelector<HTMLElement>("h2")
-        ?.focus({ preventScroll: true });
+      joinedHeading.current?.focus({ preventScroll: true });
   }, [eligible, visible]);
   useImperativeHandle(
     ref,
@@ -151,7 +165,7 @@ export function TeamChannelDirectory({
       let target: HTMLElement | null = null;
       switch (control.kind) {
         case "joined":
-          target = joinedButton.current;
+          target = joinedButton.current ?? joinedHeading.current;
           break;
         case "available":
           target = availableButton.current;
@@ -187,7 +201,7 @@ export function TeamChannelDirectory({
   function captureFocus(event: FocusEvent<HTMLDivElement>) {
     const control: EventTarget = event.target;
     if (!(control instanceof HTMLElement) || control.closest("dialog")) return;
-    if (control === joinedButton.current)
+    if (control === joinedButton.current || control === joinedHeading.current)
       lastFocus.current = { kind: "joined" };
     else if (control === availableButton.current)
       lastFocus.current = { kind: "available" };
@@ -202,10 +216,14 @@ export function TeamChannelDirectory({
     if (next === "available") setStarted(true);
     setTab(next);
   }
-  const createAction = mayCreate && (
-    <div className="directory-create-action">
+  const createAction = (mayCreate || (reserveCreate && hadCreate)) && (
+    <div
+      className="directory-create-action"
+      aria-hidden={!mayCreate || undefined}
+    >
       <button
         ref={createButton}
+        disabled={!mayCreate}
         className="secondary-action"
         type="button"
         aria-haspopup="dialog"
@@ -244,7 +262,7 @@ export function TeamChannelDirectory({
       state={joinedState}
       choose={props.choose}
       retry={props.refresh}
-      headingVisible={!eligible}
+      canBrowse={eligible}
       scroll={joinedScroll}
       initial={start?.available ? undefined : start}
       visible={visible && !available}
@@ -253,7 +271,15 @@ export function TeamChannelDirectory({
   );
   return (
     <div className="team-channel-directory" onFocusCapture={captureFocus}>
-      {eligible && (
+      {!eligible ? (
+        <div className="directory-tab-strip">
+          <div className="directory-tabs panel-column panel-tabs">
+            <h2 className="panel-tabs__tab" ref={joinedHeading} tabIndex={-1}>
+              {text.joined}
+            </h2>
+          </div>
+        </div>
+      ) : (
         <div className="directory-tab-strip">
           <div
             role="tablist"

@@ -96,6 +96,8 @@ function Directory(
           language="en"
           heading={heading}
           progress={progress}
+          online={props.online}
+          retryJoined={props.refresh}
         />
       </header>
       <TeamChannelDirectory {...props} onProgress={onProgress} />
@@ -136,6 +138,71 @@ function setup(canBrowse = true) {
 }
 const browse = () =>
   fireEvent.click(screen.getByRole("tab", { name: "Available" }));
+test("a joined refresh warning follows the tab and disappears on denial", async () => {
+  const { update, refresh } = setup();
+  const failed = { ...readState(), status: "network" as const };
+  update({ state: failed });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Couldn’t update channels" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(refresh).toHaveBeenCalledOnce();
+  update({ state: { ...readState(), status: "refreshing" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const search = screen.getByRole("searchbox");
+  search.focus();
+  update({ state: failed });
+  expect(document.activeElement).toBe(search);
+  browse();
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update channels" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Couldn’t update channels" }),
+  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  update({ state: { ...failed, status: "forbidden" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update channels" }),
+  ).toBeNull();
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+test("a local joined refresh stays quiet offline except during an explicit retry", async () => {
+  vi.useFakeTimers();
+  const { update } = setup();
+  const pending = {
+    online: false,
+    state: { ...readState(), status: "refreshing" as const },
+  };
+  const row = screen.getByRole("listitem");
+  update(pending);
+  await advance(5500);
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  update({ online: false, state: { ...readState(), status: "storage" } });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Couldn’t read channels on this device",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  update(pending);
+  expect(screen.getByRole("dialog", { name: "Checking…" })).toBeTruthy();
+  update({ online: false, state: { ...readState(), status: "offline" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Offline · Team").closest("header")).toBeTruthy();
+  expect(screen.getByRole("listitem")).toBe(row);
+  expect(
+    screen
+      .queryByText("Offline · Saved on this device")
+      ?.closest(".channel-directory"),
+  ).toBeFalsy();
+  update({ state: readState() });
+  expect(screen.getByText("Team").closest("header")).toBeTruthy();
+});
+
 test("members browse on demand, filter active public nonmembers, return to the same page and cancel without joining", async () => {
   const { account } = setup();
   expect(account.readChannelDirectoryPage).not.toHaveBeenCalled();
