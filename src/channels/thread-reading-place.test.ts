@@ -164,13 +164,14 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   text.style.lineHeight = "22px";
   text.textContent = "First line";
   let top = 225;
+  let lineStep = 28;
   const createRange = document.createRange.bind(document);
   const ranges = vi.spyOn(document, "createRange").mockImplementation(() => {
     const range = createRange();
     range.getClientRects = () =>
       [
         new DOMRect(0, top, 180, 27.5),
-        new DOMRect(0, top + 28, 180, 27.5),
+        new DOMRect(0, top + lineStep, 180, 27.5),
       ] as unknown as DOMRectList;
     return range;
   });
@@ -186,6 +187,17 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   top += 20;
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
   height = 166;
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
+  // The fraction is one inline box. Its internal text fits on its own,
+  // but clearing the date would cut off the bottom of the fraction.
+  const formula = document.createElement("span");
+  formula.style.display = "inline-block";
+  formula.textContent = "1 / 2";
+  formula.getBoundingClientRect = () => new DOMRect(0, 225, 85, 65);
+  lineStep = 45;
+  text.replaceChildren(formula, " adjacent text");
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
+  height = 180;
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
   text.replaceChildren();
   height = 149;

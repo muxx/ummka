@@ -68,23 +68,38 @@ export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
   };
 }
 
-// A quoted heading can start below the body padding and have its own
-// font. Measure only when clearance could clip the content. Inline styles
-// can also split the first line into several text fragments.
-function firstLineFits(content: Element, bottom: number) {
-  const doc = content.ownerDocument;
-  const text = doc.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-  const range = doc.createRange();
-  let first: DOMRect | undefined;
-  while (text.nextNode()) {
-    if (!text.currentNode.textContent?.trim()) continue;
-    range.selectNodeContents(text.currentNode);
-    for (const rect of range.getClientRects()) {
-      if (!rect.width || !rect.height) continue;
-      if (first && rect.top >= first.bottom) return true;
-      if (rect.bottom > bottom) return false;
-      first ??= rect;
+// Atomic inline boxes participate in the surrounding line as a whole.
+// Walking into an inline formula would count its accessible MathML copy
+// and its stacked numerator and denominator as separate lines.
+function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
+  for (const child of parent.childNodes) {
+    if (child instanceof Text && child.data.trim()) {
+      range.selectNodeContents(child);
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i++) yield rects[i];
+    } else if (child instanceof Element) {
+      const { display, visibility } = getComputedStyle(child);
+      if (display === "none" || visibility === "hidden") continue;
+      if (
+        display.startsWith("inline-") ||
+        child.matches("img, svg, video, canvas")
+      )
+        yield child.getBoundingClientRect();
+      else yield* lineFragments(child, range);
     }
+  }
+}
+
+// Quoted headings can have their own padding and font. Only measure
+// individual fragments when clearing the date could clip the content.
+function firstLineFits(content: Element, bottom: number) {
+  const range = content.ownerDocument.createRange();
+  let first: DOMRect | undefined;
+  for (const rect of lineFragments(content, range)) {
+    if (!rect.width || !rect.height) continue;
+    if (first && rect.top >= first.bottom) return true;
+    if (rect.bottom > bottom) return false;
+    first ??= rect;
   }
   return !!first;
 }
