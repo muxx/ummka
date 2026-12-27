@@ -13,7 +13,7 @@ import {
   useCompactChannelField,
 } from "./ChannelFieldText.tsx";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
-import { ListRefresh } from "./ListLoading.tsx";
+import { ListRefresh, useListRefreshVisibility } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { useRefreshStatus } from "./RefreshStatus.tsx";
@@ -30,6 +30,7 @@ export type DirectoryProgress = {
     retry: (keyboard: boolean) => void;
     restoreFocus: () => void;
     blocked: boolean;
+    manualRefresh: boolean;
     label: string;
   };
 };
@@ -232,6 +233,9 @@ export function DirectoryHeading({
     if (!retrying) setManual(false);
   }, [retrying]);
   const available = progress?.available;
+  const background = useListRefreshVisibility(
+    !!available && !!progress?.refreshing && !available.manualRefresh,
+  );
   const storage = progress?.issue === "storage";
   const offline = progress?.issue === "offline";
   const detail = offline ? `${text.offline} · ${teamName}` : teamName;
@@ -240,7 +244,10 @@ export function DirectoryHeading({
       ? {
           viewport: heading,
           storage,
-          busy: retrying || (!!available && !!progress?.refreshing),
+          busy:
+            retrying ||
+            background ||
+            (!!available?.manualRefresh && !!progress?.refreshing),
           scope: available?.query,
           blocked: available?.blocked,
           restoreFocus: available?.restoreFocus,

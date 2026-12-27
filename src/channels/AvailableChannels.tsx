@@ -138,9 +138,7 @@ export function AvailableChannels({
   }, [page?.status, search?.status, sessionIssue, denied, model]);
   // A pointer click must not reveal a new channel outside the viewport.
   const [keyboardPageRetry, setKeyboardPageRetry] = useState(false);
-  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
-    null,
-  );
+  const [manualRefresh, setManualRefresh] = useState(false);
   const membershipKnown = Boolean(state.value);
   useLayoutEffect(() => {
     if (!model) return;
@@ -152,7 +150,7 @@ export function AvailableChannels({
         active &&
         membershipKnown &&
         !denied &&
-        !retryReason &&
+        !manualRefresh &&
         (query
           ? model.search.getSnapshot().status === "refreshing"
           : model.list.getSnapshot().refreshing)
@@ -191,7 +189,7 @@ export function AvailableChannels({
     model,
     online,
     query,
-    retryReason,
+    manualRefresh,
     selectedTab,
     visible,
   ]);
@@ -259,16 +257,13 @@ export function AvailableChannels({
     (state.value
       ? online && !hasResponse && (status === "loading" || status === "idle")
       : state.status === "loading" || state.status === "refreshing");
-  const refreshFailure = searching
-    ? hasResponse && failed
-      ? status
-      : null
+  const refreshIssue = searching
+    ? search?.refreshFailure
     : page?.refreshFailure;
   const refreshDisabled = refreshing || status === "loading";
   useLayoutEffect(() => {
-    if (!active || !refreshing) setRetryReason(null);
+    if (!active || !refreshing) setManualRefresh(false);
   }, [active, refreshing]);
-  const refreshIssue = refreshFailure ?? (refreshing ? retryReason : null);
   const retryingPage = !searching && !!page?.retryingPage;
   const pageRetry = failed || retryingPage;
   const pageDisabled = !online || refreshing || retryingPage;
@@ -304,12 +299,13 @@ export function AvailableChannels({
     return {
       query,
       blocked: refreshDisabled,
+      manualRefresh,
       label: pageRetry && !searching ? text.retryRefresh : common.retry,
       retry: (keyboard: boolean) => {
         if (refreshDisabled) return;
         beforeRetry.current = keyboard && !searching ? rows : null;
         added.current = null;
-        setRetryReason(refreshIssue);
+        setManualRefresh(true);
         void (searching ? model.search.retry() : model.list.refresh());
       },
       restoreFocus: () => {
@@ -329,6 +325,7 @@ export function AvailableChannels({
     refreshIssue,
     model,
     refreshDisabled,
+    manualRefresh,
     query,
     pageRetry,
     searching,
@@ -485,7 +482,7 @@ export function AvailableChannels({
                     type="button"
                     ref={edge}
                     aria-label={
-                      pageRetry && refreshFailure ? text.retryPage : undefined
+                      pageRetry && refreshIssue ? text.retryPage : undefined
                     }
                     data-directory-retry={
                       keyboardPageRetry && retryingPage ? "" : undefined

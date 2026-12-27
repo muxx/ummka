@@ -20,6 +20,7 @@ type State<Row extends DirectoryRow> = {
     | ReturnType<typeof workspaceFailure>;
   items: readonly Row[];
   hasResponse: boolean;
+  refreshFailure?: "storage" | "network";
 };
 
 const inputDelay = 100;
@@ -37,7 +38,6 @@ export function openDirectorySearch<Row extends DirectoryRow>(
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: AbortController | undefined;
-  let previousStatus: State<Row>["status"] = "idle";
 
   function publish(next: State<Row>) {
     state = next;
@@ -61,7 +61,11 @@ export function openDirectorySearch<Row extends DirectoryRow>(
       if (signal.aborted) return;
       const status = workspaceFailure(error, "network");
       next = mayKeepCache(status)
-        ? { ...state, status }
+        ? {
+            ...state,
+            status,
+            refreshFailure: state.hasResponse ? status : undefined,
+          }
         : { query, status, items: [], hasResponse: false };
     }
     if (!signal.aborted) {
@@ -73,8 +77,6 @@ export function openDirectorySearch<Row extends DirectoryRow>(
   function start(delay: boolean) {
     if (active) return;
     const query = state.query;
-    // A cancelled refresh cannot clear a retry the user still needs.
-    previousStatus = state.hasResponse ? state.status : "idle";
     const controller = new AbortController();
     active = controller;
     if (delay)
@@ -117,7 +119,11 @@ export function openDirectorySearch<Row extends DirectoryRow>(
     pause() {
       if (!active) return;
       cancel();
-      publish({ ...state, status: previousStatus });
+      // Keep the last failure until a replacement succeeds.
+      publish({
+        ...state,
+        status: state.refreshFailure ?? (state.hasResponse ? "ready" : "idle"),
+      });
     },
     close() {
       if (state.status === "closed") return;

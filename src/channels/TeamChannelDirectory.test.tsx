@@ -804,6 +804,35 @@ async function beginAvailableRefresh(kind: string) {
 }
 
 test.each(["page", "search"])(
+  "an automatic %s recheck preserves the warning until progress is due",
+  async (kind) => {
+    const { read, update } = await beginAvailableRefresh(kind);
+    read.mockRejectedValueOnce(Error("offline"));
+    update({});
+    await advance(0);
+    update({ visible: false });
+    read.mockReturnValueOnce(new Promise<never>(() => {}));
+    update({});
+    await advance(4999);
+    const warning = screen.getByRole("button", { name: "Not updated" });
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.hasAttribute("aria-busy")).toBe(false);
+    fireEvent.click(retry);
+    fireEvent.click(warning);
+    const details = within(screen.getByRole("dialog"));
+    expect(
+      details.getByRole("heading", { name: "Couldn’t update channels" }),
+    ).toBeTruthy();
+    fireEvent.click(details.getByRole("button", { name: "Try again" }));
+    expect(read).toHaveBeenCalledTimes(3);
+    await advance(1);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(details.getByRole("heading", { name: "Checking…" })).toBeTruthy();
+  },
+);
+
+test.each(["page", "search"])(
   "reconnect retries an interrupted %s refresh once",
   async (kind) => {
     const { account, update, read, search } = await beginAvailableRefresh(kind);
@@ -1121,10 +1150,10 @@ test("returning again keeps both failed reads visible until the replacement fini
   update({ visible: false });
   update({});
   await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
-  const top = screen.getByRole("button", { name: "Checking…" });
+  const top = screen.getByRole("button", { name: /updating channels/ });
   const edge = screen.getByRole("button", { name: /loading more channels/ });
   expect(top.getAttribute("aria-disabled")).toBe("true");
-  expect(top.getAttribute("aria-busy")).toBe("true");
+  expect(top.hasAttribute("aria-busy")).toBe(false);
   showDirectoryRows();
   top.focus();
   fireEvent.click(top);
