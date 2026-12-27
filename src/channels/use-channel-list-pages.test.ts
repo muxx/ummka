@@ -45,7 +45,7 @@ function start(pages: number[]) {
   );
   const ready = () =>
     waitFor(() => expect(result.current.state.status).toBe("ready"));
-  return { result, load, ready };
+  return { result, load, ready, history, channelId };
 }
 
 test("drops contradicted deep rows as soon as a terminal empty prepend arrives and retries only the first page", async () => {
@@ -186,4 +186,31 @@ test("an obsolete member lookup cannot continue paging or discard the new window
   expect(load.mock.calls.map(([page]) => page)).toEqual([1, 2, 1]);
   expect(result.current.rows).toEqual(["row-1"]);
   expect(result.current.next).toBe(2);
+});
+
+test("a replacement between the terminal page and its commit preserves the saved reading window", async () => {
+  const { result, load, ready, history, channelId } = start([1]);
+  await ready();
+  const saved = history.get(channelId);
+  expect(saved).toBeDefined();
+  let resolve!: (value: ListPage<string>) => void;
+  load
+    .mockClear()
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    )
+    .mockResolvedValueOnce({ page: 1, rows: ["replacement"], next: 2 });
+  act(() => result.current.refresh());
+  resolve({ page: 1, rows: ["obsolete"], next: null });
+  // Let readListPages return the terminal page, then supersede its request
+  // before the hook resumes to invalidate history.
+  await Promise.resolve();
+  act(() => result.current.refresh());
+  await ready();
+  expect(load.mock.calls.map(([page]) => page)).toEqual([1, 1]);
+  expect(result.current.rows).toEqual(["replacement"]);
+  expect(history.get(channelId)).toBe(saved);
 });
