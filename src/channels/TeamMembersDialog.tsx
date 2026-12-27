@@ -243,8 +243,8 @@ export function TeamMembersDialog({
     heading,
     search,
     online,
-    // A failed recheck still needs its retry control while connected.
-    accessError: denied && status !== "failed" ? text.denied : undefined,
+    accessError: directoryDenied ? text.denied : undefined,
+    previousDenial: remembered && status !== "ready",
     language,
     copy: text,
     stateId,

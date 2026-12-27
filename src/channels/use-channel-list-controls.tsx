@@ -29,6 +29,7 @@ export function useChannelListControls<Row>({
   online,
   accessError,
   offlineAnnouncement,
+  previousDenial = false,
   language,
   copy,
   stateId,
@@ -44,6 +45,7 @@ export function useChannelListControls<Row>({
   online: boolean;
   accessError?: string;
   offlineAnnouncement?: string;
+  previousDenial?: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
   stateId?: string;
@@ -216,8 +218,9 @@ export function useChannelListControls<Row>({
     reading.retry();
   }
   const exhausted = !rows.length && next === null && state.pages.length > 0;
+  // A prior denial explains the hidden rows while a fresh read can still retry.
   const notice =
-    status === "denied"
+    status === "denied" || previousDenial
       ? { variant: "error" as const, title: accessError ?? copy.denied }
       : !online
         ? offlineAnnouncement

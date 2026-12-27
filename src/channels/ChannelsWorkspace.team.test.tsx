@@ -1251,3 +1251,44 @@ test.each(["directory", "roster"])(
     expect(account.changeTeamMember).toHaveBeenCalledOnce();
   },
 );
+
+test("the roster retry keeps focus across failed rechecks after access was denied", async () => {
+  const account = mount(true, true, { directoryPermissions: ["view_team"] });
+  const read = account.readTeamMemberDirectory;
+  const unavailable = new ResponseError(new Response(null, { status: 503 }));
+  const held = deferred<Awaited<ReturnType<typeof read>>>();
+  read
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    )
+    .mockRejectedValueOnce(unavailable)
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValueOnce({ members: [], nextPage: null });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Team members" }),
+  );
+  const refusal = { name: /You don’t have access/ };
+  await roster.findByRole("heading", refusal);
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  const retry = await roster.findByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.textContent).toBe("Trying again…");
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(roster.getByRole("heading", refusal)).toBeTruthy();
+  fireEvent.click(retry);
+  await act(async () => held.reject(unavailable));
+  expect(roster.getByRole("button", { name: "Try again" })).toBe(retry);
+  expect(roster.getByRole("heading", refusal)).toBeTruthy();
+  expect(document.activeElement).toBe(retry);
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  expect(roster.queryByRole("heading", refusal)).toBeNull();
+  expect(roster.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(4);
+});
