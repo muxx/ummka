@@ -2364,6 +2364,7 @@ export function ChannelsWorkspace({
       {directoryIssue &&
         !(
           directoryOpen &&
+          conversationVisible &&
           directoryProgress?.tab === "joined" &&
           directoryProgress.issue === directoryProblem
         ) &&

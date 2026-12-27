@@ -117,12 +117,12 @@ export function JoinedChannelDirectory({
               }
             />
           )}
-          {status === "offline" && (
+          {status === "offline" && !state.value && (
             <PanelState
-              variant={state.value ? "stale" : "offline"}
+              variant="offline"
               role="status"
-              title={state.value ? undefined : workspace.offlineEmpty}
-              message={state.value ? workspace.offline : workspace.noCache}
+              title={workspace.offlineEmpty}
+              message={workspace.noCache}
             />
           )}
           {firstRead && <ListLoading message={workspace.loading} />}

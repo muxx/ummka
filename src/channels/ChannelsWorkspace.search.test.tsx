@@ -471,17 +471,23 @@ test("the joined directory owns its refresh error only while its rows are visibl
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(document.activeElement).toBe(field);
   expect(first.isConnected).toBe(true);
-  if (!isAndroid) {
+  if (isAndroid) {
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+  } else {
     fireEvent.click(screen.getByRole("tab", { name: "Available" }));
     expect(screen.queryByRole("button", warning)).toBeNull();
-    expect(
-      screen
-        .getByRole("button", { name: "Try again" })
-        .closest(".workspace-notice"),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   }
+  expect(
+    (await screen.findByRole("button", { name: "Try again" })).closest(
+      ".workspace-notice",
+    ),
+  ).toBeTruthy();
+  if (isAndroid) {
+    await act(async () => androidBack?.());
+  } else {
+    fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
+  }
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   const row = within(
     screen.getByRole("region", { name: "My channels" }),
   ).getByRole("button", { name: /Design/ });

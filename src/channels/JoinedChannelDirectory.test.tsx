@@ -75,7 +75,7 @@ test("the joined directory selects public and private memberships by ID and sear
   fireEvent.change(input, { target: { value: "личная" } });
   expect(screen.getByRole("heading", { name: "Совпадений нет" })).toBeTruthy();
   expect(screen.getByText("Измените запрос.")).toBeTruthy();
-  expect(screen.getByText("Без сети · Сохранено на устройстве")).toBeTruthy();
+  expect(screen.queryByText("Без сети · Сохранено на устройстве")).toBeNull();
 });
 test("revoked access hides cached room names immediately, while retry and empty states are explicit", () => {
   const props = { language: "en" as const, choose: vi.fn(), retry: vi.fn() };

@@ -177,6 +177,7 @@ test("a local joined refresh stays quiet offline except during an explicit retry
     online: false,
     state: { ...readState(), status: "refreshing" as const },
   };
+  const row = screen.getByRole("listitem");
   update(pending);
   await advance(5500);
   expect(screen.queryByText("Updating the list…")).toBeNull();
@@ -189,6 +190,17 @@ test("a local joined refresh stays quiet offline except during an explicit retry
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   update(pending);
   expect(screen.getByRole("dialog", { name: "Checking…" })).toBeTruthy();
+  update({ online: false, state: { ...readState(), status: "offline" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Offline · Team").closest("header")).toBeTruthy();
+  expect(screen.getByRole("listitem")).toBe(row);
+  expect(
+    screen
+      .queryByText("Offline · Saved on this device")
+      ?.closest(".channel-directory"),
+  ).toBeFalsy();
+  update({ state: readState() });
+  expect(screen.getByText("Team").closest("header")).toBeTruthy();
 });
 
 test("members browse on demand, filter active public nonmembers, return to the same page and cancel without joining", async () => {

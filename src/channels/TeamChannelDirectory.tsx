@@ -102,7 +102,9 @@ export function TeamChannelDirectory({
     visible && !available,
     !!joinedState.value && joinedState.status === "refreshing",
     joinedState.value &&
-      (joinedState.status === "storage" || joinedState.status === "network")
+      (joinedState.status === "storage" ||
+        joinedState.status === "network" ||
+        joinedState.status === "offline")
       ? joinedState.status
       : undefined,
   );

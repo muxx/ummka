@@ -19,7 +19,7 @@ import "./channel-directory.css";
 export type DirectoryProgress = {
   tab: "joined" | "available";
   refreshing: boolean;
-  issue?: "storage" | "network";
+  issue?: "storage" | "network" | "offline";
 };
 
 export function useDirectoryProgress(
@@ -42,6 +42,7 @@ export const directoryCopy = {
     joined: "My channels",
     storageError: "Couldn’t read channels on this device",
     refreshError: "Couldn’t update channels",
+    offline: "Offline",
     previousList: "Showing the previous list.",
     retryUpdate: "Retry channel update",
     find: "Find a channel",
@@ -57,6 +58,7 @@ export const directoryCopy = {
     joined: "Мои каналы",
     storageError: "Не удалось прочитать каналы с устройства",
     refreshError: "Не удалось обновить каналы",
+    offline: "Без сети",
     previousList: "Показан прежний список.",
     retryUpdate: "Повторить обновление каналов",
     find: "Найти канал",
@@ -161,8 +163,10 @@ export function DirectoryHeading({
     if (!retrying) setManual(false);
   }, [retrying]);
   const storage = progress?.issue === "storage";
+  const offline = progress?.issue === "offline";
+  const detail = offline ? `${text.offline} · ${teamName}` : teamName;
   const header = useRefreshStatus(
-    progress?.issue || retrying
+    storage || progress?.issue === "network" || retrying
       ? {
           viewport: heading,
           storage,
@@ -198,14 +202,14 @@ export function DirectoryHeading({
         </div>
         <p
           className="panel-heading__detail"
-          data-tooltip={teamName}
+          data-tooltip={detail}
           data-tooltip-overflow=""
         >
-          {teamName}
+          {detail}
         </p>
       </div>
       <span className="list-announcement" role="status">
-        {header.announcement}
+        {offline ? text.offline : header.announcement}
       </span>
       {header.indicator ?? (
         <ListRefresh
