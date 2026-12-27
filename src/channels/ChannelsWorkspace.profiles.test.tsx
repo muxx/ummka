@@ -2094,6 +2094,66 @@ test.each(["lost reply", "dismissed", "access revoked"] as const)(
   },
 );
 
+test.each(["confirmed", "denied", "dismissed"] as const)(
+  "mention reconnect waits for a new ID check after the sidebar is ready (%s)",
+  async (outcome) => {
+    const { vera, account, card, reader } = await openVerifiedMention();
+    const sent =
+      deferred<Awaited<ReturnType<Connection["openRecipientConversation"]>>>();
+    const renewed = deferred<typeof vera>();
+    account.openRecipientConversation.mockReturnValueOnce(sent.promise);
+    fireEvent.click(card.getByRole("button", { name: "Send message" }));
+    await act(async () => reader(false));
+    await act(async () => account.setOnline(false));
+    account.refreshVisiblePerson.mockReturnValue(renewed.promise);
+    await act(async () => account.setOnline(true));
+    await act(async () => reader(true));
+    expect(card.queryByText("Vera North")).toBeNull();
+    const sidebar = await account.readTeamSidebar(team.id);
+    const room = "m".repeat(26);
+    account.readTeamSidebar.mockResolvedValue({
+      ...sidebar,
+      data: {
+        ...sidebar.data,
+        channels: [
+          ...sidebar.data.channels,
+          {
+            ...sidebar.data.channels[0],
+            id: room,
+            kind: "D",
+            name: [userId, vera.id].sort().join("__"),
+            displayName: "",
+          },
+        ],
+      },
+    });
+    account.readTeamSidebar.mockClear();
+    await act(async () =>
+      sent.resolve({ kind: "applied", channelId: room, channelKind: "D" }),
+    );
+    await waitFor(() => expect(account.readTeamSidebar).toHaveBeenCalled());
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Profile" })).toBeTruthy();
+    if (outcome === "dismissed") fireEvent.keyDown(window, { key: "Escape" });
+    await act(async () =>
+      renewed.resolve(
+        outcome === "denied" ? { ...vera, username: "changed" } : vera,
+      ),
+    );
+    if (outcome === "confirmed") {
+      await waitFor(() =>
+        expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+          team.id,
+          room,
+        ),
+      );
+    } else {
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    }
+    expect(account.openRecipientConversation).toHaveBeenCalledOnce();
+  },
+);
+
 test("mention reconnect cannot revive a denied visit", async () => {
   const { vera, account, card, reader } = await openVerifiedMention();
   const store = accountProfilesFor(account.lifetime);
