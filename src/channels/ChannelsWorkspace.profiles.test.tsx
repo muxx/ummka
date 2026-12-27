@@ -2094,7 +2094,7 @@ test.each(["lost reply", "dismissed", "access revoked"] as const)(
   },
 );
 
-test.each(["confirmed", "denied", "dismissed"] as const)(
+test.each(["confirmed", "denied", "dismissed", "removed"] as const)(
   "mention reconnect waits for a new ID check after the sidebar is ready (%s)",
   async (outcome) => {
     const { vera, account, card, reader } = await openVerifiedMention();
@@ -2111,7 +2111,7 @@ test.each(["confirmed", "denied", "dismissed"] as const)(
     expect(card.queryByText("Vera North")).toBeNull();
     const sidebar = await account.readTeamSidebar(team.id);
     const room = "m".repeat(26);
-    account.readTeamSidebar.mockResolvedValue({
+    const withRoom: typeof sidebar = {
       ...sidebar,
       data: {
         ...sidebar.data,
@@ -2126,7 +2126,8 @@ test.each(["confirmed", "denied", "dismissed"] as const)(
           },
         ],
       },
-    });
+    };
+    account.readTeamSidebar.mockResolvedValue(withRoom);
     account.readTeamSidebar.mockClear();
     await act(async () =>
       sent.resolve({ kind: "applied", channelId: room, channelKind: "D" }),
@@ -2134,13 +2135,32 @@ test.each(["confirmed", "denied", "dismissed"] as const)(
     await waitFor(() => expect(account.readTeamSidebar).toHaveBeenCalled());
     expect(account.selectSidebarChannel).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Profile" })).toBeTruthy();
+    if (outcome === "removed") {
+      await act(async () => reader(false));
+      await act(async () => account.setOnline(false));
+      account.readTeamSidebar.mockClear();
+      account.readTeamSidebar.mockResolvedValue(sidebar);
+      await act(async () => account.setOnline(true));
+      await act(async () => reader(true));
+      await waitFor(() => expect(account.readTeamSidebar).toHaveBeenCalled());
+    }
     if (outcome === "dismissed") fireEvent.keyDown(window, { key: "Escape" });
     await act(async () =>
       renewed.resolve(
         outcome === "denied" ? { ...vera, username: "changed" } : vera,
       ),
     );
-    if (outcome === "confirmed") {
+    if (outcome === "removed") {
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      const retry = await card.findByRole("button", { name: "Retry opening" });
+      account.readTeamSidebar.mockResolvedValue(withRoom);
+      account.refreshTeamSidebar.mockClear();
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+      );
+    }
+    if (outcome === "confirmed" || outcome === "removed") {
       await waitFor(() =>
         expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
           team.id,

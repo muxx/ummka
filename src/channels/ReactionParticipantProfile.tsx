@@ -112,8 +112,6 @@ export function ReactionParticipantProfile({
   const focusAfterRead = useRef<"heading" | "message">(undefined);
   const [observation, setObservation] = useState<Observation>();
   const [accessRevoked, setAccessRevoked] = useState(false);
-  const [mentionRoom, setMentionRoom] =
-    useState<Parameters<ReactionProfileDestination["choose"]>[0]>();
   const recipient = useRecipientConversationOpening({
     account,
     userId,
@@ -122,16 +120,13 @@ export function ReactionParticipantProfile({
     refresh: destination.refresh,
     sessionIssue: destination.sessionIssue,
     checkUnconfirmedDirect: true,
+    requireConfirmation: !!confirmation,
     choose(room) {
-      if (confirmation) {
-        setMentionRoom(room);
-        return;
-      }
       dismiss();
       destination.choose(room, null);
     },
   });
-  const { opening, stop } = recipient;
+  const { opening, stop, finishCheck } = recipient;
 
   // A mention visit must cancel its old ID read on disconnect. Reopening
   // the observation on resume also recovers a request lost before REST went offline.
@@ -211,7 +206,7 @@ export function ReactionParticipantProfile({
   // Hold the single result inside this visit until its owner is confirmed.
   useLayoutEffect(() => {
     if (
-      !mentionRoom ||
+      opening.kind !== "checking" ||
       !confirmation ||
       !online ||
       unavailable ||
@@ -223,19 +218,16 @@ export function ReactionParticipantProfile({
       person?.username !== confirmation.username
     )
       return;
-    setMentionRoom(undefined);
-    dismiss();
-    destination.choose(mentionRoom, null);
+    finishCheck();
   }, [
-    mentionRoom,
+    opening.kind,
+    finishCheck,
     confirmation,
     online,
     unavailable,
     observation,
     profile,
     person,
-    dismiss,
-    destination,
   ]);
   useLayoutEffect(() => {
     const next = focusAfterRead.current;
@@ -297,8 +289,7 @@ export function ReactionParticipantProfile({
       : name && slow && profile.status === "refreshing"
         ? text.refreshing
         : "";
-  const busy =
-    !!mentionRoom || opening.kind === "creating" || opening.kind === "checking";
+  const busy = opening.kind === "creating" || opening.kind === "checking";
   const actionable = Boolean(name && (self ? workspace : online && !busy));
   const unconfirmed =
     (opening.kind === "missing" || opening.kind === "checking") &&
