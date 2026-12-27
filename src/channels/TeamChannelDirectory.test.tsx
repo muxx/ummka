@@ -793,10 +793,10 @@ test.each(["page", "refresh"])(
     update({ visible: false });
     update({});
     const lower = await screen.findByRole("button", {
-      name: "Retry loading more channels",
+      name: "Try again loading more channels",
     });
     const upper = screen.getByRole("button", {
-      name: "Retry updating channels",
+      name: "Try again updating channels",
     });
     await act(async () => atEdge());
     expect(read).toHaveBeenCalledTimes(3);
@@ -810,6 +810,10 @@ test.each(["page", "refresh"])(
     if (first === "page") {
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "Design" }),
+      );
+      const added = screen.getByRole("button", { name: "Design" });
+      expect(fireEvent.keyDown(added, { key: "Enter", repeat: true })).toBe(
+        false,
       );
       fireEvent.click(upper);
     } else {
@@ -863,3 +867,45 @@ test("a page retry respects a later move to the filter", async () => {
   await screen.findByRole("button", { name: "Design" });
   expect(document.activeElement).toBe(filter);
 });
+
+test.each([true, false])(
+  "a confirmed list retry can focus a new channel without following focus to the filter (moved %s)",
+  async (moved) => {
+    const { account, update } = setup();
+    const read = account.readChannelDirectoryPage;
+    read
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({
+        items: [available, room("d", "Design")],
+        hasMore: true,
+      });
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    await act(async () => atEdge());
+    update({ visible: false });
+    update({});
+    const retry = await screen.findByRole("button", {
+      name: /updating channels/,
+    });
+    const edge = screen.getByRole("button", { name: /loading more channels/ });
+    for (const action of [retry, edge]) {
+      expect(action.getAttribute("aria-label")).toContain(action.textContent);
+      expect(fireEvent.keyDown(action, { key: "Enter", repeat: true })).toBe(
+        false,
+      );
+    }
+    retry.focus();
+    fireEvent.click(retry);
+    const field = screen.getByRole("searchbox");
+    if (moved) field.focus();
+    const added = await screen.findByRole("button", { name: "Design" });
+    expect(document.activeElement).toBe(moved ? field : added);
+    expect(fireEvent.keyDown(added, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);

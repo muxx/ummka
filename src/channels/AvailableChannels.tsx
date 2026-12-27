@@ -18,6 +18,7 @@ import {
   DirectoryPosition,
   type DirectoryVisit,
   directoryFocusFallback,
+  firstNewDirectoryRow,
   useDirectoryStart,
 } from "./DirectoryPosition.tsx";
 import {
@@ -79,7 +80,7 @@ export function AvailableChannels({
     opener = useRef<HTMLButtonElement | null>(null),
     statusHeading = useRef<HTMLHeadingElement>(null);
   const refreshOnReturn = useRef<"visit" | { query: string } | null>(null);
-  const retryRows = useRef<Set<string> | null>(null);
+  const retryRows = useRef<readonly { id: string }[] | null>(null);
   useEffect(() => {
     const next = {
       list: openChannelDirectoryList(account, teamId, "public"),
@@ -228,12 +229,8 @@ export function AvailableChannels({
       document.activeElement !== region.current
     )
       return;
-    const first = rows.find((row) => !before.has(row.id));
     const target =
-      first &&
-      region.current?.querySelector<HTMLButtonElement>(
-        `[data-directory-id="${first.id}"]`,
-      );
+      region.current && firstNewDirectoryRow(region.current, before, rows);
     (
       target ||
       edge.current ||
@@ -283,7 +280,7 @@ export function AvailableChannels({
     // restores it to the first visible row before the new rows arrive.
     if (document.activeElement === edge.current)
       region.current?.focus({ preventScroll: true });
-    retryRows.current = new Set(rows.map((r) => r.id));
+    retryRows.current = rows;
     void (searching ? model?.search.retry() : model?.list.retry());
   }
   const content = active && (
@@ -368,6 +365,7 @@ export function AvailableChannels({
                     aria-label={
                       failed && !searching ? text.retryRefresh : undefined
                     }
+                    data-directory-refresh=""
                     aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
@@ -414,7 +412,11 @@ export function AvailableChannels({
               title={searching ? text.searchFailed : text.loadFailed}
               message={status === "storage" ? common.storage : common.network}
               action={
-                <PanelRetry ref={edge} onClick={retryDirectory}>
+                <PanelRetry
+                  ref={edge}
+                  onClick={retryDirectory}
+                  onKeyDown={(event) => guardButtonActivation(event)}
+                >
                   {common.retry}
                 </PanelRetry>
               }
@@ -464,6 +466,7 @@ export function AvailableChannels({
                     aria-label={
                       failed && refreshFailure ? text.retryPage : undefined
                     }
+                    onKeyDown={(event) => guardButtonActivation(event)}
                     disabled={!online || refreshing}
                     onClick={
                       failed ? retryDirectory : () => void model?.list.more()

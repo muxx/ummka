@@ -4,6 +4,7 @@ import {
   useId,
   useLayoutEffect,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   useChannelFieldLabel,
@@ -89,6 +90,7 @@ export function DirectoryChannelRow({
         aria-describedby={content ? description : undefined}
         data-tooltip={label || undefined}
         data-tooltip-overflow=".directory-channel-info > span"
+        onKeyDown={(event) => guardButtonActivation(event)}
         onClick={onClick}
       >
         <DirectoryChannelIcon kind={kind} />
