@@ -155,6 +155,7 @@ export function AvailableChannels({
       // Remember only the interrupted refresh, never a continuation or join.
       if (
         active &&
+        membershipKnown &&
         !denied &&
         !retryReason &&
         (query
@@ -164,12 +165,12 @@ export function AvailableChannels({
         refreshOnReturn.current = { query };
       model.list.pause();
       model.search.pause();
-      if (!active) {
+      if (!active || !membershipKnown) {
         setSelected(null);
         opener.current = null;
         retryRows.current = null;
       }
-      if (!selectedTab) {
+      if (!selectedTab || !membershipKnown) {
         setInput("");
         model.search.setQuery("");
       }
@@ -264,12 +265,11 @@ export function AvailableChannels({
     active,
     online && membershipKnown && !denied && hasResponse && refreshing,
   );
-  const firstRead = state.value
-    ? !denied &&
-      online &&
-      !hasResponse &&
-      (status === "loading" || status === "idle")
-    : state.status === "loading" || state.status === "refreshing";
+  const firstRead =
+    !denied &&
+    (state.value
+      ? online && !hasResponse && (status === "loading" || status === "idle")
+      : state.status === "loading" || state.status === "refreshing");
   const refreshFailure = searching
     ? hasResponse && failed
       ? status
@@ -313,7 +313,7 @@ export function AvailableChannels({
         />
       )}
       {createAction}
-      {!state.value && (
+      {!state.value && !denied && (
         <DirectoryMembershipState
           status={state.status}
           language={language}
@@ -326,7 +326,7 @@ export function AvailableChannels({
           key={searching ? "search" : "list"}
           message={searching ? text.search : common.loading}
         />
-      ) : !state.value ? null : denied ? (
+      ) : denied ? (
         <PanelState
           variant="error"
           role="alert"
@@ -334,7 +334,7 @@ export function AvailableChannels({
           message={text.deniedMessage}
           titleRef={statusHeading}
         />
-      ) : (
+      ) : !state.value ? null : (
         <>
           {!online && !hasResponse && status !== "loading" && (
             <PanelState

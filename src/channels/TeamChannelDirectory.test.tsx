@@ -1252,3 +1252,60 @@ test("a completed membership read without a snapshot is recoverable on both tabs
   }
   expect(account.readChannelDirectoryPage).not.toHaveBeenCalled();
 });
+
+test.each(["search", "join"])(
+  "membership recovery discards a pending %s",
+  async (action) => {
+    const { account, update } = setup();
+    browse();
+    const channel = await screen.findByRole("button", {
+      name: "Release notes",
+    });
+    if (action === "search") {
+      account.searchChannelDirectory.mockImplementationOnce(
+        () => new Promise(() => {}),
+      );
+      fireEvent.change(screen.getByRole("searchbox"), {
+        target: { value: "release" },
+      });
+      await waitFor(() =>
+        expect(account.searchChannelDirectory).toHaveBeenCalledOnce(),
+      );
+    } else {
+      fireEvent.click(channel);
+      await screen.findByRole("dialog");
+    }
+    update({ state: { value: null, status: "storage" } });
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    update({ state: { value: null, status: "refreshing" } });
+    update({});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Available" }),
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    if (action === "search") {
+      expect(account.searchChannelDirectory.mock.calls[0][2]?.aborted).toBe(
+        true,
+      );
+      expect(account.searchChannelDirectory).toHaveBeenCalledOnce();
+    }
+  },
+);
+
+test("a public catalog refusal takes precedence over missing membership", async () => {
+  const { account, update } = setup();
+  account.readChannelDirectoryPage.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  browse();
+  await screen.findByText("No access");
+  for (const status of ["loading", "storage"] as const) {
+    update({ state: { value: null, status } });
+    expect(screen.getByText("No access")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  }
+});
