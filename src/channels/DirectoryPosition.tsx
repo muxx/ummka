@@ -209,9 +209,9 @@ export class DirectoryPosition extends Component<Props> {
       const firstAdded =
         current.refreshingWithFocus &&
         firstNewDirectoryRow(pane, previous.rows, rows);
-      (firstAdded || directoryFocusFallback(pane))?.focus({
-        preventScroll: true,
-      });
+      // A new channel may be well beyond the restored viewport.
+      if (firstAdded) firstAdded.focus();
+      else directoryFocusFallback(pane)?.focus({ preventScroll: true });
     }
   }
 

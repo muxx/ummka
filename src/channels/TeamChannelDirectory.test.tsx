@@ -909,3 +909,65 @@ test.each([true, false])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
+
+test("a search refresh keeps focus on its original visible match", async () => {
+  vi.useFakeTimers();
+  const { account, update } = setup();
+  browse();
+  await advance(0);
+  account.searchChannelDirectory.mockResolvedValueOnce([available]);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "release" },
+  });
+  await advance(100);
+  const original = screen.getByRole("button", { name: "Release notes" });
+  // jsdom gives rows zero height. Put the viewport edge above both rows.
+  vi.spyOn(
+    original.closest(".directory-scroll") as HTMLElement,
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(0, -1, 400, 300));
+  update({ visible: false });
+  account.searchChannelDirectory.mockRejectedValueOnce(TypeError("offline"));
+  update({});
+  await advance(0);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  account.searchChannelDirectory.mockResolvedValueOnce([
+    available,
+    room("x", "Release two"),
+  ]);
+  retry.focus();
+  fireEvent.click(retry);
+  await advance(0);
+  expect(screen.getByRole("button", { name: "Release two" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Release notes" }),
+  );
+});
+
+test("a refresh retry lets the browser reveal the focused channel beyond the first screen", async () => {
+  const { account, update } = setup();
+  const items = Array.from({ length: 40 }, (_, i) =>
+    room(String(i).padStart(2, "0"), "Channel " + i),
+  );
+  account.readChannelDirectoryPage
+    .mockResolvedValueOnce({ items, hasMore: false })
+    .mockRejectedValueOnce(TypeError("offline"))
+    .mockResolvedValueOnce({ items: [...items, available], hasMore: false });
+  browse();
+  await screen.findByText("Channel 39");
+  update({ visible: false });
+  update({});
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  retry.focus();
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  try {
+    fireEvent.click(retry);
+    const added = await screen.findByRole("button", { name: "Release notes" });
+    expect(document.activeElement).toBe(added);
+    expect(
+      focus.mock.calls[focus.mock.contexts.indexOf(added)]?.[0]?.preventScroll,
+    ).not.toBe(true);
+  } finally {
+    focus.mockRestore();
+  }
+});

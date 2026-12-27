@@ -365,7 +365,7 @@ export function AvailableChannels({
                     aria-label={
                       failed && !searching ? text.retryRefresh : undefined
                     }
-                    data-directory-refresh=""
+                    data-directory-refresh={searching ? undefined : ""}
                     aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
