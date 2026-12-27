@@ -878,6 +878,7 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   fireEvent.click(retryRefresh);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
   expect(other.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.pointerDown(other);
   await act(async () => recover(hidden));
   expect(getComputedStyle(other).cursor).toBe("pointer");
   expect(other.getAttribute("aria-disabled")).not.toBe("true");
@@ -889,6 +890,14 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   expect(details.isConnected).toBe(false);
   expect(check).toHaveBeenCalledTimes(1);
   expect(change).toHaveBeenCalledTimes(1);
+  fireEvent.pointerUp(other);
+  fireEvent.click(other, { detail: 1 });
+  expect(screen.queryByRole("dialog", { name: "Lin" })).toBeNull();
+  fireEvent.pointerDown(other);
+  fireEvent.pointerUp(other);
+  fireEvent.click(other, { detail: 1 });
+  const freshActions = within(screen.getByRole("dialog", { name: "Lin" }));
+  fireEvent.click(freshActions.getByRole("button", { name: "Cancel" }));
   fireEvent.click(entry);
   const resumed = within(
     screen.getByRole("dialog", { name: "Remove from team?" }),
