@@ -13,7 +13,7 @@ import {
   useCompactChannelField,
 } from "./ChannelFieldText.tsx";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
-import { ListRefresh } from "./ListLoading.tsx";
+import { ListRefresh, useListRefreshVisibility } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { useRefreshStatus } from "./RefreshStatus.tsx";
@@ -25,6 +25,14 @@ export type DirectoryProgress = {
   tab: "joined" | "available";
   refreshing: boolean;
   issue?: "storage" | "network" | "offline";
+  available?: {
+    query: string;
+    retry: (keyboard: boolean) => void;
+    restoreFocus: () => void;
+    blocked: boolean;
+    manualRefresh: boolean;
+    label: string;
+  };
 };
 
 export function useDirectoryProgress(
@@ -33,12 +41,13 @@ export function useDirectoryProgress(
   visible: boolean,
   refreshing: boolean,
   issue?: DirectoryProgress["issue"],
+  available?: DirectoryProgress["available"],
 ) {
   useLayoutEffect(() => {
     if (!visible) return;
-    report({ tab, refreshing, issue });
+    report({ tab, refreshing, issue, available });
     return () => report(null);
-  }, [report, tab, visible, refreshing, issue]);
+  }, [report, tab, visible, refreshing, issue, available]);
 }
 
 export const directoryCopy = {
@@ -223,6 +232,10 @@ export function DirectoryHeading({
   useLayoutEffect(() => {
     if (!retrying) setManual(false);
   }, [retrying]);
+  const available = progress?.available;
+  const background = useListRefreshVisibility(
+    !!available && !!progress?.refreshing && !available.manualRefresh,
+  );
   const storage = progress?.issue === "storage";
   const offline = progress?.issue === "offline";
   const detail = offline ? `${text.offline} · ${teamName}` : teamName;
@@ -231,11 +244,19 @@ export function DirectoryHeading({
       ? {
           viewport: heading,
           storage,
-          busy: retrying,
-          retry: () => {
-            setManual(true);
-            retryJoined();
-          },
+          busy:
+            retrying ||
+            background ||
+            (!!available?.manualRefresh && !!progress?.refreshing),
+          scope: available?.query,
+          blocked: available?.blocked,
+          restoreFocus: available?.restoreFocus,
+          retry:
+            available?.retry ??
+            (() => {
+              setManual(true);
+              retryJoined();
+            }),
         }
       : undefined,
     language,
@@ -243,7 +264,7 @@ export function DirectoryHeading({
     {
       reason: storage ? text.storageError : text.refreshError,
       detail: text.previousList,
-      retryLabel: text.retryUpdate,
+      retryLabel: available?.label ?? text.retryUpdate,
     },
     "collection",
   );

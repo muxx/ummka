@@ -94,7 +94,7 @@ button.channel-refresh-retry {
 .channel-refresh[data-measure="full"] .channel-refresh-info {
   width: auto;
 }
-.channel-refresh-retry[aria-disabled]::before {
+.channel-refresh-retry[aria-busy="true"]::before {
   margin-right: 8px;
 }
 @media (pointer: coarse) {

@@ -89,8 +89,12 @@ export function ListRefresh(props: RefreshProps) {
   return visible ? <VisibleListRefresh {...props} /> : null;
 }
 
+export function useListRefreshVisibility(active: VisibilityTrigger) {
+  return useDelayedVisibility(active, 5_000);
+}
+
 function VisibleListRefresh({ active, language, history }: RefreshProps) {
-  const visible = useDelayedVisibility(active, 5_000);
+  const visible = useListRefreshVisibility(active);
   const [fading, setFading] = useState(false);
   const displayed = visible || fading;
   const indicator = useListHeaderFit<HTMLSpanElement>(displayed, language);

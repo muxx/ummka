@@ -19,7 +19,11 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
-import { guardButtonActivation } from "../controls/button-activation";
+import {
+  guardButtonActivation,
+  pressStart,
+  startedDisabled,
+} from "../controls/button-activation";
 import { openDialog, watchDialogs } from "../controls/open-dialog";
 import {
   returnWindowFocus,
@@ -194,21 +198,6 @@ function guardDebAction(event: React.KeyboardEvent<HTMLButtonElement>) {
   );
 }
 
-// Keep focus when a DEB action becomes available. A pointer press that
-// started while disabled cannot activate it on release. Keyboard and
-// assistive clicks have no pointer click count.
-const disabledPresses = new WeakSet<HTMLButtonElement>();
-function rememberPress(event: React.PointerEvent<HTMLButtonElement>) {
-  const button = event.currentTarget;
-  if (button.getAttribute("aria-disabled") === "true")
-    disabledPresses.add(button);
-  else disabledPresses.delete(button);
-}
-
-function startedDisabled(event: React.MouseEvent<HTMLButtonElement>) {
-  return event.detail > 0 && disabledPresses.has(event.currentTarget);
-}
-
 export function UpdateSettings({
   language,
   saveDrafts,
@@ -266,7 +255,7 @@ export function UpdateSettings({
             disabled={update.installing}
             aria-disabled={update.checkingDisabled || undefined}
             onKeyDown={update.deb ? guardDebAction : undefined}
-            onPointerDown={update.deb ? rememberPress : undefined}
+            {...(update.deb ? pressStart : undefined)}
             onClick={(event) => {
               if (!startedDisabled(event) && !update.checkingDisabled)
                 update.check("settings");
@@ -282,7 +271,7 @@ export function UpdateSettings({
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onKeyDown={update.deb ? guardDebAction : undefined}
-              onPointerDown={update.deb ? rememberPress : undefined}
+              {...(update.deb ? pressStart : undefined)}
               onClick={(event) => {
                 if (!startedDisabled(event) && !update.refreshing && notice.run)
                   update.runInSettings(notice.run, saveDrafts);
@@ -609,7 +598,7 @@ export function UpdateNotice({
                 ref={actionRef}
                 aria-disabled={!notice.run || undefined}
                 onKeyDown={update.deb ? guardDebAction : undefined}
-                onPointerDown={update.deb ? rememberPress : undefined}
+                {...(update.deb ? pressStart : undefined)}
                 onClick={(event) => {
                   if (!startedDisabled(event)) notice.run?.(saveDrafts);
                 }}

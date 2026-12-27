@@ -7,7 +7,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
-import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  guardButtonActivation,
+  pressStart,
+  startedDisabled,
+} from "../controls/button-activation.ts";
 import {
   DialogCloseButton,
   prefersActionSheet,
@@ -93,7 +97,13 @@ export function useHistoryRefreshStatus(
       };
 }
 
-type RefreshAction = Omit<HistoryRefreshFailure, "busy"> & { busy: boolean };
+type RefreshAction = Omit<HistoryRefreshFailure, "busy" | "retry"> & {
+  busy: boolean;
+  blocked?: boolean;
+  retry: (keyboard: boolean) => void;
+  restoreFocus?: () => void;
+  scope?: string;
+};
 type RefreshCopy = {
   reason: string;
   detail: string;
@@ -119,13 +129,19 @@ export function useRefreshStatus(
     language,
     setFit,
   );
-  const [details, setDetails] = useState<HTMLButtonElement>();
+  // An open explanation must never take over a different list’s retry.
+  const [popup, setPopup] = useState<{
+    owner: HTMLButtonElement;
+    scope?: string;
+  }>();
+  const details = popup?.scope === failure?.scope ? popup?.owner : undefined;
   const retry = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const focused = useRef<TimelineViewport | null>(null);
+  const focused = useRef<(() => void) | null>(null);
   const below = fit === "below";
   const compact = fit === "compact";
   const busy = !!failure?.busy;
+  const blocked = busy || failure?.blocked;
   const inset = below && visible ? failure?.viewport : undefined;
   const bar = useRef<HTMLDivElement>(null);
   const previousInset = useRef<TimelineViewport | undefined>(undefined);
@@ -145,7 +161,8 @@ export function useRefreshStatus(
     if (reported !== result) setReported(undefined);
   }, [reported, result]);
   useLayoutEffect(() => {
-    if (!failure || !visible || below) setDetails(undefined);
+    if (popup && (!failure || !visible || below || !details))
+      setPopup(undefined);
     if (details && below && visible && failure) {
       retry.current?.focus({ preventScroll: true });
       return;
@@ -156,15 +173,12 @@ export function useRefreshStatus(
       (compact && active === retry.current) ||
       ((below || (busy && !compact)) && active === opener.current);
     if ((active === document.body || disappearing) && visible) {
-      const target = failure
-        ? compact
-          ? opener.current
-          : retry.current
-        : focused.current.current;
-      target?.focus({ preventScroll: true });
+      if (failure)
+        (compact ? opener : retry).current?.focus({ preventScroll: true });
+      else focused.current();
     }
     if (!failure || !visible) focused.current = null;
-  }, [failure, visible, below, compact, details, busy]);
+  }, [failure, visible, below, compact, details, popup, busy]);
 
   // Deliver each completion to one live region. Closing or reopening the
   // dialog while the other read is pending must not replay the result.
@@ -185,7 +199,12 @@ export function useRefreshStatus(
   const success = delivery.target === "header" ? delivery.value : undefined;
   if (!failure) return { announcement: undefined, success };
   function remember() {
-    if (failure) focused.current = failure.viewport;
+    if (failure)
+      focused.current = () => {
+        failure.restoreFocus?.();
+        if (document.activeElement === document.body)
+          failure.viewport.current?.focus({ preventScroll: true });
+      };
   }
   function forget(event: FocusEvent) {
     if (event.relatedTarget) focused.current = null;
@@ -193,6 +212,7 @@ export function useRefreshStatus(
   const action = (measureOnly = false) => (
     <button
       type="button"
+      key={failure.scope === undefined ? "retry" : `retry:${failure.scope}`}
       ref={measureOnly ? undefined : retry}
       disabled={measureOnly}
       aria-label={busy ? undefined : text.retryLabel}
@@ -200,14 +220,17 @@ export function useRefreshStatus(
       className="channel-refresh-retry"
       onFocus={remember}
       onBlur={forget}
-      aria-disabled={busy || undefined}
-      onKeyDown={(e) => guardButtonActivation(e, busy)}
+      aria-disabled={blocked || undefined}
+      {...pressStart}
+      aria-busy={busy || undefined}
+      onKeyDown={(e) => guardButtonActivation(e, blocked)}
       onClick={
-        busy
+        blocked
           ? undefined
           : (event) => {
+              if (startedDisabled(event)) return;
               event.currentTarget.focus({ preventScroll: true });
-              failure.retry();
+              failure.retry(event.detail === 0);
             }
       }
     >
@@ -234,6 +257,7 @@ export function useRefreshStatus(
           <button
             type="button"
             className="channel-refresh-info"
+            key={failure.scope === undefined ? "info" : `info:${failure.scope}`}
             ref={opener}
             aria-hidden={below || (busy && !compact) || undefined}
             aria-label={busy ? text.busy : compact ? reason : undefined}
@@ -250,7 +274,10 @@ export function useRefreshStatus(
                     // WebKit can leave the prior heading focused after a pointer
                     // click. Give the modal a return target owned by this status.
                     event.currentTarget.focus({ preventScroll: true });
-                    setDetails(event.currentTarget);
+                    setPopup({
+                      owner: event.currentTarget,
+                      scope: failure.scope,
+                    });
                   }
             }
           >
@@ -277,7 +304,7 @@ export function useRefreshStatus(
             failure={failure}
             dismiss={() => {
               setReported(result);
-              setDetails(undefined);
+              setPopup(undefined);
               (busy && !compact ? retry : opener).current?.focus({
                 preventScroll: true,
               });
@@ -327,6 +354,7 @@ function RefreshDetails({
     dialog.current?.close();
     dismiss();
   }
+  const blocked = failure.busy || failure.blocked;
   const title = useId();
   useModalDialog(dialog, retry, { preventScroll: true });
   useLayoutEffect(() => {
@@ -372,9 +400,17 @@ function RefreshDetails({
           className="form-action"
           data-tone="primary"
           ref={retry}
-          aria-disabled={!!failure.busy || undefined}
-          onKeyDown={(e) => guardButtonActivation(e, !!failure.busy)}
-          onClick={failure.busy ? undefined : failure.retry}
+          aria-disabled={blocked || undefined}
+          {...pressStart}
+          onKeyDown={(e) => guardButtonActivation(e, blocked)}
+          onClick={
+            blocked
+              ? undefined
+              : (event) => {
+                  if (!startedDisabled(event))
+                    failure.retry(event.detail === 0);
+                }
+          }
         >
           {failure.busy ? text.busy : workspaceCopy[language].retry}
         </button>

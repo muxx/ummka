@@ -20,6 +20,7 @@ type State<Row extends DirectoryRow> = {
     | ReturnType<typeof workspaceFailure>;
   items: readonly Row[];
   hasResponse: boolean;
+  refreshFailure?: "storage" | "network";
 };
 
 const inputDelay = 100;
@@ -60,7 +61,11 @@ export function openDirectorySearch<Row extends DirectoryRow>(
       if (signal.aborted) return;
       const status = workspaceFailure(error, "network");
       next = mayKeepCache(status)
-        ? { ...state, status }
+        ? {
+            ...state,
+            status,
+            refreshFailure: state.hasResponse ? status : undefined,
+          }
         : { query, status, items: [], hasResponse: false };
     }
     if (!signal.aborted) {
@@ -114,7 +119,11 @@ export function openDirectorySearch<Row extends DirectoryRow>(
     pause() {
       if (!active) return;
       cancel();
-      publish({ ...state, status: state.hasResponse ? "ready" : "idle" });
+      // Keep the last failure until a replacement succeeds.
+      publish({
+        ...state,
+        status: state.refreshFailure ?? (state.hasResponse ? "ready" : "idle"),
+      });
     },
     close() {
       if (state.status === "closed") return;

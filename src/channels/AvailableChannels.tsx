@@ -8,7 +8,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  guardButtonActivation,
+  pressStart,
+  startedDisabled,
+} from "../controls/button-activation.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
 import {
   type DirectoryChannel,
@@ -136,16 +140,9 @@ export function AvailableChannels({
       model?.list.close();
     }
   }, [page?.status, search?.status, sessionIssue, denied, model]);
-  // A manual retry keeps its inline control and reason until the request settles.
-  // An automatic refresh keeps any prior failure until the replacement commits.
-  // A pointer click can focus a button too. Only keyboard activation
-  // should take the reader to a new row outside the current viewport.
-  const [keyboardRetry, setKeyboardRetry] = useState<"refresh" | "page" | null>(
-    null,
-  );
-  const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
-    null,
-  );
+  // A pointer click must not reveal a new channel outside the viewport.
+  const [keyboardPageRetry, setKeyboardPageRetry] = useState(false);
+  const [manualRefresh, setManualRefresh] = useState(false);
   const membershipKnown = Boolean(state.value);
   useLayoutEffect(() => {
     if (!model) return;
@@ -157,7 +154,7 @@ export function AvailableChannels({
         active &&
         membershipKnown &&
         !denied &&
-        !retryReason &&
+        !manualRefresh &&
         (query
           ? model.search.getSnapshot().status === "refreshing"
           : model.list.getSnapshot().refreshing)
@@ -196,7 +193,7 @@ export function AvailableChannels({
     model,
     online,
     query,
-    retryReason,
+    manualRefresh,
     selectedTab,
     visible,
   ]);
@@ -259,29 +256,96 @@ export function AvailableChannels({
   );
   const failed = status === "network" || status === "storage";
   const refreshing = searching ? status === "refreshing" : !!page?.refreshing;
-  useDirectoryProgress(
-    onProgress,
-    "available",
-    active,
-    online && membershipKnown && !denied && hasResponse && refreshing,
-  );
   const firstRead =
     !denied &&
     (state.value
       ? online && !hasResponse && (status === "loading" || status === "idle")
       : state.status === "loading" || state.status === "refreshing");
-  const refreshFailure = searching
-    ? hasResponse && failed
-      ? status
-      : null
+  const refreshIssue = searching
+    ? search?.refreshFailure
     : page?.refreshFailure;
   const refreshDisabled = refreshing || status === "loading";
   useLayoutEffect(() => {
-    if (!active || !refreshing) setRetryReason(null);
+    if (!active || !refreshing) setManualRefresh(false);
   }, [active, refreshing]);
-  const refreshIssue = refreshFailure ?? (refreshing ? retryReason : null);
   const retryingPage = !searching && !!page?.retryingPage;
   const pageRetry = failed || retryingPage;
+  const pageDisabled = !online || refreshing || retryingPage;
+  const retained = membershipKnown && !denied && hasResponse;
+  const beforeRetry = useRef<typeof rows | null>(null);
+  const added = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const before = beforeRetry.current;
+    if (refreshing && active && online && retained) return;
+    beforeRetry.current = null;
+    added.current =
+      before &&
+      active &&
+      online &&
+      retained &&
+      !refreshIssue &&
+      !searching &&
+      scroll.current
+        ? (firstNewDirectoryRow(scroll.current, before, rows) ?? null)
+        : null;
+  }, [
+    active,
+    online,
+    retained,
+    refreshing,
+    refreshIssue,
+    rows,
+    scroll,
+    searching,
+  ]);
+  const available = useMemo(() => {
+    if (!active || !online || !retained || !refreshIssue || !model) return;
+    return {
+      query,
+      blocked: refreshDisabled,
+      manualRefresh,
+      label: pageRetry && !searching ? text.retryRefresh : common.retry,
+      retry: (keyboard: boolean) => {
+        if (refreshDisabled) return;
+        beforeRetry.current = keyboard && !searching ? rows : null;
+        added.current = null;
+        setManualRefresh(true);
+        void (searching ? model.search.retry() : model.list.refresh());
+      },
+      restoreFocus: () => {
+        const pane = scroll.current;
+        if (!pane || !region.current) return;
+        if (added.current?.isConnected) added.current.focus();
+        else
+          (directoryFocusFallback(pane) ?? region.current).focus({
+            preventScroll: true,
+          });
+      },
+    };
+  }, [
+    active,
+    online,
+    retained,
+    refreshIssue,
+    model,
+    refreshDisabled,
+    manualRefresh,
+    query,
+    pageRetry,
+    searching,
+    text.retryRefresh,
+    common.retry,
+    rows,
+    scroll,
+  ]);
+  useDirectoryProgress(
+    onProgress,
+    "available",
+    active,
+    online && retained && refreshing,
+    retained ? (!online ? "offline" : (refreshIssue ?? undefined)) : undefined,
+    available,
+  );
   const tail = !!page?.hasMore && !searching;
   function retryFirstRead() {
     // Park focus while the retry button is replaced. Otherwise DirectoryPosition
@@ -344,54 +408,6 @@ export function AvailableChannels({
               message={text.offline}
             />
           )}
-          {hasResponse && (!online || refreshIssue) && (
-            <PanelState
-              variant="stale"
-              role={online && !refreshing ? "alert" : "status"}
-              message={
-                !online
-                  ? text.offlineResponse
-                  : text.refreshFailed(
-                      refreshIssue === "storage"
-                        ? common.storage
-                        : common.network,
-                    )
-              }
-              action={
-                online &&
-                refreshIssue && (
-                  <PanelRetry
-                    aria-label={
-                      pageRetry && !searching ? text.retryRefresh : undefined
-                    }
-                    data-directory-retry={
-                      keyboardRetry === "refresh" &&
-                      !searching &&
-                      refreshing &&
-                      retryReason
-                        ? ""
-                        : undefined
-                    }
-                    aria-disabled={refreshDisabled || undefined}
-                    aria-busy={refreshing || undefined}
-                    onKeyDown={(event) =>
-                      guardButtonActivation(event, refreshDisabled)
-                    }
-                    onClick={(event) => {
-                      if (refreshDisabled) return;
-                      setKeyboardRetry(event.detail === 0 ? "refresh" : null);
-                      setRetryReason(refreshIssue);
-                      void (searching
-                        ? model?.search.retry()
-                        : model?.list.refresh());
-                    }}
-                  >
-                    {common.retry}
-                  </PanelRetry>
-                )
-              }
-            />
-          )}
           {!!rows.length && (
             <ul aria-label={text.available} data-directory-rows>
               {rows.map((row) => (
@@ -449,8 +465,7 @@ export function AvailableChannels({
           )}
           {tail &&
             hasResponse &&
-            (status === "ready" ||
-              (online && (status === "loading" || failed))) && (
+            (status === "ready" || status === "loading" || failed) && (
               <PageEdge
                 surface="list"
                 loading={status === "loading"}
@@ -471,21 +486,21 @@ export function AvailableChannels({
                     type="button"
                     ref={edge}
                     aria-label={
-                      pageRetry && refreshFailure ? text.retryPage : undefined
+                      pageRetry && refreshIssue ? text.retryPage : undefined
                     }
                     data-directory-retry={
-                      keyboardRetry === "page" && retryingPage ? "" : undefined
+                      keyboardPageRetry && retryingPage ? "" : undefined
                     }
-                    aria-disabled={retryingPage || undefined}
+                    aria-disabled={pageDisabled || undefined}
+                    {...pressStart}
                     aria-busy={retryingPage || undefined}
                     onKeyDown={(event) =>
-                      guardButtonActivation(event, retryingPage)
+                      guardButtonActivation(event, pageDisabled)
                     }
-                    disabled={!online || refreshing}
                     onClick={(event) => {
-                      if (retryingPage) return;
+                      if (pageDisabled || startedDisabled(event)) return;
                       if (failed) {
-                        setKeyboardRetry(event.detail === 0 ? "page" : null);
+                        setKeyboardPageRetry(event.detail === 0);
                         void model?.list.retry();
                       } else void model?.list.more();
                     }}
