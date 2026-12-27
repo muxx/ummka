@@ -37,6 +37,7 @@ export function openDirectorySearch<Row extends DirectoryRow>(
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: AbortController | undefined;
+  let previousStatus: State<Row>["status"] = "idle";
 
   function publish(next: State<Row>) {
     state = next;
@@ -72,6 +73,8 @@ export function openDirectorySearch<Row extends DirectoryRow>(
   function start(delay: boolean) {
     if (active) return;
     const query = state.query;
+    // A cancelled refresh cannot clear a retry the user still needs.
+    previousStatus = state.hasResponse ? state.status : "idle";
     const controller = new AbortController();
     active = controller;
     if (delay)
@@ -114,7 +117,7 @@ export function openDirectorySearch<Row extends DirectoryRow>(
     pause() {
       if (!active) return;
       cancel();
-      publish({ ...state, status: state.hasResponse ? "ready" : "idle" });
+      publish({ ...state, status: previousStatus });
     },
     close() {
       if (state.status === "closed") return;

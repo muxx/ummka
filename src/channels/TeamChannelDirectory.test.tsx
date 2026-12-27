@@ -647,7 +647,9 @@ test("only the active catalog tab reports refresh and the continuation stays in 
   const more = screen.getByRole<HTMLButtonElement>("button", {
     name: "Load more channels",
   });
-  expect(more.disabled).toBe(true);
+  expect(more.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(more);
+  expect(fireEvent.keyDown(more, { key: "Enter" })).toBe(false);
   await advance(4999);
   expect(screen.queryByText("Updating the list…")).toBeNull();
   expect(
@@ -659,6 +661,7 @@ test("only the active catalog tab reports refresh and the continuation stays in 
   expect(account.readChannelDirectoryPage).toHaveBeenCalledTimes(2);
   await act(async () => finish());
   expect(more.isConnected && !more.disabled).toBe(true);
+  expect(more.hasAttribute("aria-disabled")).toBe(false);
   expect(screen.queryByText("Updating the list…")).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
   await advance(4999);
@@ -667,10 +670,18 @@ test("only the active catalog tab reports refresh and the continuation stays in 
   expect(within(header).getByText("Updating the list…")).toBeTruthy();
 });
 
+function browseWide() {
+  // A wide header exposes the direct retry alongside the explanation.
+  vi.spyOn(screen.getByRole("banner"), "offsetWidth", "get").mockReturnValue(
+    800,
+  );
+  browse();
+}
+
 test("refreshing an empty search keeps the result, announces failures and restores retry focus", async () => {
   vi.useFakeTimers();
   const { account, update } = setup();
-  browse();
+  browseWide();
   await advance(0);
   account.searchChannelDirectory.mockResolvedValueOnce([]);
   fireEvent.change(screen.getByRole("searchbox"), {
@@ -684,7 +695,9 @@ test("refreshing an empty search keeps the result, announces failures and restor
   update({});
   await advance(0);
   const retry = screen.getByRole("button", { name: "Try again" });
-  expect(screen.getByRole("alert").textContent).toContain("update");
+  expect(
+    within(screen.getByRole("banner")).getByRole("status").textContent,
+  ).toContain("update");
   retry.focus();
   let finish!: () => void;
   account.searchChannelDirectory.mockImplementationOnce(
@@ -704,7 +717,8 @@ test("refreshing an empty search keeps the result, announces failures and restor
   fireEvent.click(retry);
   expect(account.searchChannelDirectory).toHaveBeenCalledTimes(3);
   expect(screen.getByText("No matching channels")).toBeTruthy();
-  expect(screen.getByText("Updating the list…").closest("header")).toBeTruthy();
+  expect(retry.textContent).toBe("Checking…");
+  expect(screen.queryByText("Updating the list…")).toBeNull();
   await act(async () => finish());
   expect(screen.queryByText("Updating the list…")).toBeNull();
   expect(document.activeElement).toBe(screen.getByText("No matching channels"));
@@ -713,7 +727,7 @@ test("refreshing an empty search keeps the result, announces failures and restor
 test("a failed directory retry restores the focused button without taking focus back from the filter", async () => {
   vi.useFakeTimers();
   const { account, update } = setup();
-  browse();
+  browseWide();
   await advance(0);
   update({ visible: false });
   account.readChannelDirectoryPage.mockRejectedValue(new TypeError("offline"));
@@ -726,7 +740,9 @@ test("a failed directory retry restores the focused button without taking focus 
   await advance(0);
   expect(document.activeElement).toBe(retry);
   expect(retry.hasAttribute("aria-disabled")).toBe(false);
-  expect(screen.getByRole("alert").textContent).toContain("update");
+  expect(
+    within(screen.getByRole("banner")).getByRole("status").textContent,
+  ).toContain("update");
   account.readChannelDirectoryPage.mockResolvedValueOnce({
     items: [available],
     hasMore: false,
@@ -742,7 +758,7 @@ test("a failed directory retry restores the focused button without taking focus 
 async function beginAvailableRefresh(kind: string) {
   vi.useFakeTimers();
   const { account, update } = setup();
-  browse();
+  browseWide();
   await advance(0);
   const search = kind === "search";
   if (search) {
@@ -795,7 +811,7 @@ test.each(["page", "search"])(
 test("returning online neither checks a settled page nor revives a cleared search", async () => {
   vi.useFakeTimers();
   const { account, update } = setup();
-  browse();
+  browseWide();
   await advance(0);
   update({ online: false });
   update({});
@@ -814,7 +830,7 @@ test("returning online neither checks a settled page nor revives a cleared searc
   update({ online: false });
   fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
   update({});
-  browse();
+  browseWide();
   await advance(100);
   expect(account.searchChannelDirectory).toHaveBeenCalledTimes(2);
   expect(account.readChannelDirectoryPage).toHaveBeenCalledOnce();
@@ -833,9 +849,16 @@ test.each(["page", "search"])(
     await advance(0);
     expect(read).toHaveBeenCalledTimes(3);
     update({ online: false });
+    expect(screen.getByText("Offline · Team").closest("header")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     update({});
     await advance(100);
     expect(read).toHaveBeenCalledTimes(3);
+    const again = screen.getByRole("button", { name: "Try again" });
+    expect(again.closest("header")).toBeTruthy();
+    fireEvent.click(again);
+    await advance(0);
+    expect(read).toHaveBeenCalledTimes(4);
     expect(screen.getByText("Release notes")).toBeTruthy();
   },
 );
@@ -854,7 +877,7 @@ test.each(["page", "refresh"])(
         items: page ? [next] : [available],
         hasMore: !page,
       }));
-    browse();
+    browseWide();
     await screen.findByRole("button", { name: "Load more channels" });
     await act(async () => atEdge());
     update({ visible: false });
@@ -903,7 +926,7 @@ test("a failed refresh leaves an explicit continuation without resuming the obse
     .mockResolvedValueOnce({ items: [available], hasMore: true })
     .mockRejectedValueOnce(Error("offline"))
     .mockResolvedValueOnce({ items: [room("d", "Design")], hasMore: false });
-  browse();
+  browseWide();
   await screen.findByRole("button", { name: "Load more channels" });
   update({ visible: false });
   update({});
@@ -923,7 +946,7 @@ test("a page retry respects a later move to the filter", async () => {
     .mockResolvedValueOnce({ items: [available], hasMore: true })
     .mockRejectedValueOnce(Error("offline"))
     .mockResolvedValueOnce({ items: [room("d", "Design")], hasMore: false });
-  browse();
+  browseWide();
   await screen.findByRole("button", { name: "Load more channels" });
   await act(async () => atEdge());
   const retry = screen.getByRole("button", { name: "Try again" });
@@ -948,7 +971,7 @@ test.each([true, false])(
         items: [available, room("d", "Design")],
         hasMore: true,
       });
-    browse();
+    browseWide();
     await screen.findByRole("button", { name: "Load more channels" });
     await act(async () => atEdge());
     update({ visible: false });
@@ -977,10 +1000,12 @@ test.each([true, false])(
   },
 );
 
-function showDirectoryRows(control: HTMLElement) {
+function showDirectoryRows() {
   // jsdom gives rows zero height. Put the viewport edge above both rows.
   vi.spyOn(
-    control.closest(".directory-scroll") as HTMLElement,
+    screen
+      .getByRole("region", { name: "Available" })
+      .closest(".directory-scroll") as HTMLElement,
     "getBoundingClientRect",
   ).mockReturnValue(new DOMRect(0, -1, 400, 300));
 }
@@ -988,15 +1013,14 @@ function showDirectoryRows(control: HTMLElement) {
 test("a search refresh keeps focus on its original visible match", async () => {
   vi.useFakeTimers();
   const { account, update } = setup();
-  browse();
+  browseWide();
   await advance(0);
   account.searchChannelDirectory.mockResolvedValueOnce([available]);
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "release" },
   });
   await advance(100);
-  const original = screen.getByRole("button", { name: "Release notes" });
-  showDirectoryRows(original);
+  showDirectoryRows();
   update({ visible: false });
   account.searchChannelDirectory.mockRejectedValueOnce(TypeError("offline"));
   update({});
@@ -1024,7 +1048,7 @@ test("a refresh retry lets the browser reveal the focused channel beyond the fir
     .mockResolvedValueOnce({ items, hasMore: false })
     .mockRejectedValueOnce(TypeError("offline"))
     .mockResolvedValueOnce({ items: [...items, available], hasMore: false });
-  browse();
+  browseWide();
   await screen.findByText("Channel 39");
   update({ visible: false });
   update({});
@@ -1059,7 +1083,7 @@ test("returning again keeps both failed reads visible until the replacement fini
             resolve({ ...page, items: [available, room("d", "Design")] });
         }),
     );
-  browse();
+  browseWide();
   await screen.findByRole("button", { name: "Load more channels" });
   await act(async () => atEdge());
   update({ visible: false });
@@ -1068,11 +1092,11 @@ test("returning again keeps both failed reads visible until the replacement fini
   update({ visible: false });
   update({});
   await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
-  const top = screen.getByRole("button", { name: /updating channels/ });
+  const top = screen.getByRole("button", { name: "Checking…" });
   const edge = screen.getByRole("button", { name: /loading more channels/ });
   expect(top.getAttribute("aria-disabled")).toBe("true");
   expect(top.getAttribute("aria-busy")).toBe("true");
-  showDirectoryRows(top);
+  showDirectoryRows();
   top.focus();
   fireEvent.click(top);
   fireEvent.click(edge);
@@ -1109,7 +1133,7 @@ test.each(["back", "stay", "end", "failure"])(
                   });
           }),
       );
-    browse();
+    browseWide();
     await screen.findByRole("button", { name: "Load more channels" });
     await act(async () => atEdge());
     const retry = screen.getByRole("button", { name: "Try again" });
@@ -1148,7 +1172,7 @@ test.each(["page", "refresh"])(
         items: [available, room("d", "Design")],
         hasMore: false,
       });
-    browse();
+    browseWide();
     await screen.findByRole("button", { name: "Load more channels" });
     if (kind === "page") await act(async () => atEdge());
     else {
@@ -1156,7 +1180,7 @@ test.each(["page", "refresh"])(
       update({});
     }
     const retry = await screen.findByRole("button", { name: "Try again" });
-    showDirectoryRows(retry);
+    showDirectoryRows();
     retry.focus();
     fireEvent.click(retry, { detail: 1 });
     await screen.findByRole("button", { name: "Design" });
@@ -1308,4 +1332,80 @@ test("a public catalog refusal takes precedence over missing membership", async 
     expect(screen.getByText("No access")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   }
+});
+
+test("the compact Available warning retries only the current public list", async () => {
+  const { account, update, refresh } = setup();
+  const read = account.readChannelDirectoryPage;
+  read
+    .mockResolvedValueOnce({ items: [available], hasMore: true })
+    .mockRejectedValueOnce(TypeError("offline"))
+    .mockRejectedValueOnce(TypeError("offline"))
+    .mockResolvedValueOnce({
+      items: [available, room("x", "Design")],
+      hasMore: true,
+    });
+  browse();
+  await screen.findByText("Release notes");
+  await act(async () => atEdge());
+  update({ visible: false });
+  update({});
+  const opener = await screen.findByRole("button", {
+    name: "Couldn’t update channels",
+  });
+  expect(opener.closest("header")).toBeTruthy();
+  const edge = screen.getByRole("button", {
+    name: "Try again loading more channels",
+  });
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("dialog");
+  expect(read).toHaveBeenCalledTimes(3);
+  const retry = within(dialog).getByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  const added = await screen.findByRole("button", { name: "Design" });
+  expect(document.activeElement).toBe(added);
+  expect(edge.isConnected).toBe(true);
+  expect(dialog.isConnected).toBe(false);
+  expect(read.mock.calls.map(([q]) => q.page)).toEqual([0, 1, 0, 0]);
+  expect(refresh).not.toHaveBeenCalled();
+  edge.focus();
+  update({ online: false });
+  expect(edge.isConnected).toBe(true);
+  expect(document.activeElement).toBe(edge);
+  expect(edge.getAttribute("aria-disabled")).toBe("true");
+  expect(fireEvent.keyDown(edge, { key: " " })).toBe(false);
+  fireEvent.click(edge);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(screen.getByText("Offline · Team")).toBeTruthy();
+  update({});
+  expect(document.activeElement).toBe(edge);
+  expect(edge.hasAttribute("aria-disabled")).toBe(false);
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+test("a compact refresh action cannot outlive its Available search", async () => {
+  const { account, update } = setup();
+  browse();
+  await screen.findByText("Release notes");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "abc" } });
+  await waitFor(() =>
+    expect(account.searchChannelDirectory).toHaveBeenCalledOnce(),
+  );
+  update({ visible: false });
+  account.searchChannelDirectory.mockRejectedValueOnce(TypeError("offline"));
+  update({});
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Couldn’t update channels" }),
+  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  update({ online: false });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
+  update({});
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Couldn’t update channels" }),
+  ).toBeNull();
+  expect(account.searchChannelDirectory).toHaveBeenCalledTimes(2);
 });

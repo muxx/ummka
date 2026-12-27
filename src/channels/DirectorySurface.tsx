@@ -25,6 +25,12 @@ export type DirectoryProgress = {
   tab: "joined" | "available";
   refreshing: boolean;
   issue?: "storage" | "network" | "offline";
+  available?: {
+    retry: (keyboard: boolean) => void;
+    restoreFocus: () => void;
+    blocked: boolean;
+    label: string;
+  };
 };
 
 export function useDirectoryProgress(
@@ -33,12 +39,13 @@ export function useDirectoryProgress(
   visible: boolean,
   refreshing: boolean,
   issue?: DirectoryProgress["issue"],
+  available?: DirectoryProgress["available"],
 ) {
   useLayoutEffect(() => {
     if (!visible) return;
-    report({ tab, refreshing, issue });
+    report({ tab, refreshing, issue, available });
     return () => report(null);
-  }, [report, tab, visible, refreshing, issue]);
+  }, [report, tab, visible, refreshing, issue, available]);
 }
 
 export const directoryCopy = {
@@ -223,6 +230,7 @@ export function DirectoryHeading({
   useLayoutEffect(() => {
     if (!retrying) setManual(false);
   }, [retrying]);
+  const available = progress?.available;
   const storage = progress?.issue === "storage";
   const offline = progress?.issue === "offline";
   const detail = offline ? `${text.offline} · ${teamName}` : teamName;
@@ -231,11 +239,15 @@ export function DirectoryHeading({
       ? {
           viewport: heading,
           storage,
-          busy: retrying,
-          retry: () => {
-            setManual(true);
-            retryJoined();
-          },
+          busy: retrying || (!!available && !!progress?.refreshing),
+          blocked: available?.blocked,
+          restoreFocus: available?.restoreFocus,
+          retry:
+            available?.retry ??
+            (() => {
+              setManual(true);
+              retryJoined();
+            }),
         }
       : undefined,
     language,
@@ -243,7 +255,7 @@ export function DirectoryHeading({
     {
       reason: storage ? text.storageError : text.refreshError,
       detail: text.previousList,
-      retryLabel: text.retryUpdate,
+      retryLabel: available?.label ?? text.retryUpdate,
     },
     "collection",
   );

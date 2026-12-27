@@ -93,7 +93,12 @@ export function useHistoryRefreshStatus(
       };
 }
 
-type RefreshAction = Omit<HistoryRefreshFailure, "busy"> & { busy: boolean };
+type RefreshAction = Omit<HistoryRefreshFailure, "busy" | "retry"> & {
+  busy: boolean;
+  blocked?: boolean;
+  retry: (keyboard: boolean) => void;
+  restoreFocus?: () => void;
+};
 type RefreshCopy = {
   reason: string;
   detail: string;
@@ -122,10 +127,11 @@ export function useRefreshStatus(
   const [details, setDetails] = useState<HTMLButtonElement>();
   const retry = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const focused = useRef<TimelineViewport | null>(null);
+  const focused = useRef<(() => void) | null>(null);
   const below = fit === "below";
   const compact = fit === "compact";
   const busy = !!failure?.busy;
+  const blocked = busy || failure?.blocked;
   const inset = below && visible ? failure?.viewport : undefined;
   const bar = useRef<HTMLDivElement>(null);
   const previousInset = useRef<TimelineViewport | undefined>(undefined);
@@ -156,12 +162,9 @@ export function useRefreshStatus(
       (compact && active === retry.current) ||
       ((below || (busy && !compact)) && active === opener.current);
     if ((active === document.body || disappearing) && visible) {
-      const target = failure
-        ? compact
-          ? opener.current
-          : retry.current
-        : focused.current.current;
-      target?.focus({ preventScroll: true });
+      if (failure)
+        (compact ? opener : retry).current?.focus({ preventScroll: true });
+      else focused.current();
     }
     if (!failure || !visible) focused.current = null;
   }, [failure, visible, below, compact, details, busy]);
@@ -185,7 +188,10 @@ export function useRefreshStatus(
   const success = delivery.target === "header" ? delivery.value : undefined;
   if (!failure) return { announcement: undefined, success };
   function remember() {
-    if (failure) focused.current = failure.viewport;
+    if (failure)
+      focused.current =
+        failure.restoreFocus ??
+        (() => failure.viewport.current?.focus({ preventScroll: true }));
   }
   function forget(event: FocusEvent) {
     if (event.relatedTarget) focused.current = null;
@@ -200,14 +206,15 @@ export function useRefreshStatus(
       className="channel-refresh-retry"
       onFocus={remember}
       onBlur={forget}
-      aria-disabled={busy || undefined}
-      onKeyDown={(e) => guardButtonActivation(e, busy)}
+      aria-disabled={blocked || undefined}
+      aria-busy={busy || undefined}
+      onKeyDown={(e) => guardButtonActivation(e, blocked)}
       onClick={
-        busy
+        blocked
           ? undefined
           : (event) => {
               event.currentTarget.focus({ preventScroll: true });
-              failure.retry();
+              failure.retry(event.detail === 0);
             }
       }
     >
@@ -327,6 +334,7 @@ function RefreshDetails({
     dialog.current?.close();
     dismiss();
   }
+  const blocked = failure.busy || failure.blocked;
   const title = useId();
   useModalDialog(dialog, retry, { preventScroll: true });
   useLayoutEffect(() => {
@@ -372,9 +380,11 @@ function RefreshDetails({
           className="form-action"
           data-tone="primary"
           ref={retry}
-          aria-disabled={!!failure.busy || undefined}
-          onKeyDown={(e) => guardButtonActivation(e, !!failure.busy)}
-          onClick={failure.busy ? undefined : failure.retry}
+          aria-disabled={blocked || undefined}
+          onKeyDown={(e) => guardButtonActivation(e, blocked)}
+          onClick={
+            blocked ? undefined : (event) => failure.retry(event.detail === 0)
+          }
         >
           {failure.busy ? text.busy : workspaceCopy[language].retry}
         </button>
