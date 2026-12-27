@@ -331,6 +331,7 @@ import {
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import { useWorkspaceThreadInbox } from "./use-workspace-thread-inbox.ts";
 import {
+  WorkingDraftHeading,
   WorkingDraftMark,
   WorkingDraftsPane,
   workingDraftPaneCopy,
@@ -4787,22 +4788,14 @@ export function ChannelsWorkspace({
         channelHeading={
           draftVisible
             ? (id, ref) => (
-                <div className="inbox-heading panel-heading">
-                  <div>
-                    <WorkingDraftMark />
-                    <h1
-                      className="panel-heading__title"
-                      id={id}
-                      ref={ref}
-                      tabIndex={-1}
-                    >
-                      {draftsText.title}
-                    </h1>
-                  </div>
-                  <span className="panel-heading__detail">
-                    {draftsText.caption}
-                  </span>
-                </div>
+                <WorkingDraftHeading
+                  id={id}
+                  heading={ref}
+                  language={language}
+                  source={workingDraftsView}
+                  viewport={draftViewport}
+                  online={online}
+                />
               )
             : inbox.visible
               ? (id, ref) => (

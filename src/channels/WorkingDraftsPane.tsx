@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -22,6 +23,8 @@ import {
 } from "./display-preferences.ts";
 import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { PaneVisible } from "./pane-visible.ts";
+import { useRefreshStatus } from "./RefreshStatus.tsx";
 import type { useWorkingDraftList } from "./use-working-draft-list.ts";
 import type {
   WorkingDraftRow,
@@ -45,6 +48,13 @@ const copy = {
     offline: "Offline. Showing the last saved drafts.",
     disabled: "Draft syncing is off. Drafts stay on this device.",
     denied: "You no longer have access to this team’s drafts.",
+    offlineCaption: "Offline",
+    disabledCaption: "Draft syncing is off",
+    localFailed: "Couldn’t read drafts on this device",
+    syncFailed: "Couldn’t sync drafts",
+    bothFailed: "Couldn’t read or sync drafts",
+    previousList: "Showing the previous list.",
+    previousVersions: "Versions from other devices may be out of date.",
     failed: "Couldn’t read drafts.",
     retry: "Retry",
     thread: "Thread reply",
@@ -85,6 +95,13 @@ const copy = {
     offline: "Нет связи. Показано последнее загруженное",
     disabled: "Синхронизация выключена. Черновики хранятся на этом устройстве",
     denied: "У вас больше нет доступа к черновикам этой команды",
+    offlineCaption: "Без сети",
+    disabledCaption: "Синхронизация отключена",
+    localFailed: "Не удалось прочитать черновики на устройстве",
+    syncFailed: "Не удалось синхронизировать черновики",
+    bothFailed: "Не удалось прочитать и синхронизировать черновики",
+    previousList: "Показан прежний список.",
+    previousVersions: "Версии с других устройств могли устареть.",
     failed: "Не удалось прочитать черновики",
     retry: "Повторить",
     thread: "Ответ в треде",
@@ -339,6 +356,89 @@ function VersionChoices({
   );
 }
 
+export function WorkingDraftHeading({
+  id,
+  heading,
+  language,
+  source,
+  viewport,
+  online,
+}: {
+  id: string;
+  heading: RefObject<HTMLHeadingElement | null>;
+  language: EntryLanguage;
+  source: Source;
+  viewport: RefObject<HTMLDivElement | null>;
+  online: boolean;
+}) {
+  const text = copy[language];
+  const visible = useContext(PaneVisible);
+  const { value, failure } = source.state;
+  const retained = !!value?.drafts.length;
+  const offline = retained && !online;
+  const disabled = retained && !offline && value?.server.kind === "disabled";
+  const status = useRefreshStatus(
+    failure && visible
+      ? {
+          viewport,
+          storage: failure.local,
+          busy: failure.busy,
+          retry: source.retry,
+        }
+      : undefined,
+    language,
+    visible,
+    {
+      reason: failure?.local
+        ? failure.sync
+          ? text.bothFailed
+          : text.localFailed
+        : text.syncFailed,
+      detail: [
+        failure?.local && text.previousList,
+        failure?.sync && text.previousVersions,
+      ]
+        .filter(Boolean)
+        .join(" "),
+    },
+    "collection",
+  );
+  return (
+    <>
+      <div className="inbox-heading panel-heading">
+        <div>
+          <WorkingDraftMark />
+          <h1
+            className="panel-heading__title"
+            id={id}
+            ref={heading}
+            tabIndex={-1}
+          >
+            {text.title}
+          </h1>
+        </div>
+        <span
+          className="panel-heading__detail"
+          aria-hidden={offline || disabled || undefined}
+        >
+          {offline
+            ? text.offlineCaption
+            : disabled
+              ? text.disabledCaption
+              : text.caption}
+        </span>
+      </div>
+      <span className="list-announcement" role="status">
+        {offline ? text.offline : disabled ? text.disabled : ""}
+      </span>
+      <span className="list-announcement" aria-live="polite">
+        {status.announcement}
+      </span>
+      {status.indicator}
+    </>
+  );
+}
+
 export function WorkingDraftsPane({
   source,
   language,
@@ -515,14 +615,14 @@ export function WorkingDraftsPane({
           {status === "forbidden" && (
             <PanelState variant="error" title={text.denied} role="alert" />
           )}
-          {status === "offline" && (
+          {!rows?.length && status === "offline" && (
             <PanelState
               variant="offline"
               message={text.offline}
               role="status"
             />
           )}
-          {status === "failed" && (
+          {!rows?.length && status === "failed" && (
             <PanelState
               variant={rows ? "stale" : "error"}
               message={text.failed}
@@ -533,7 +633,8 @@ export function WorkingDraftsPane({
               }
             />
           )}
-          {status !== "offline" &&
+          {!rows?.length &&
+            status !== "offline" &&
             source.state.value?.server.kind === "disabled" && (
               <PanelState
                 variant="stale"

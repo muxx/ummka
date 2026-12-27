@@ -35,7 +35,11 @@ type Status =
   | "policyUnavailable"
   | "forbidden"
   | "failed";
-type Snapshot = { value: Drafts | null; status: Status };
+type Snapshot = {
+  value: Drafts | null;
+  status: Status;
+  failure?: { local: boolean; sync: boolean; busy: boolean };
+};
 type Refresh = "workspace" | "signed";
 
 export const loadingWorkingDrafts: Snapshot = {
@@ -134,6 +138,15 @@ export function createWorkingDraftList(
       status = "refreshing";
     else status = "ready";
     snapshot = { value, status };
+    if (status === "failed" && value?.drafts.length) {
+      const sync = list.refreshFailed && list.availability.online;
+      snapshot.failure = {
+        local: list.readFailed,
+        sync,
+        busy:
+          (list.readFailed && list.reading) || (sync && request?.list === list),
+      };
+    }
     notify();
   }
 
@@ -158,7 +171,7 @@ export function createWorkingDraftList(
     if (source === "storage") list.readFailed = true;
     else list.refreshFailed = true;
     if (issue === "forbidden") list.value = null;
-    publish(list);
+    // Both callers publish after clearing the pending read in finally.
   }
 
   function applyDrafts(list: OpenList, drafts: Drafts) {
@@ -202,7 +215,9 @@ export function createWorkingDraftList(
 
   function readAgain(list: OpenList) {
     list.readNeeded = true;
-    if (!list.reading) void read(list);
+    if (list.reading) return;
+    void read(list);
+    if (list.readFailed) publish(list);
   }
 
   async function refresh(attempt: RefreshRequest, installation?: boolean) {

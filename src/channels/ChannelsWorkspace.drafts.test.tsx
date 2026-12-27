@@ -1105,16 +1105,26 @@ test.skipIf(!buildPlatform.targetPlatform)(
     refresh.mockRejectedValueOnce(Error("offline"));
     fireEvent.click(enter);
     const ui = within(await screen.findByRole("region", { name: "Drafts" }));
-    const retry = await ui.findByRole("button", { name: "Retry" });
+    expect(ui.queryByText("Couldn’t read drafts.")).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    const details = screen.getByRole("dialog");
+    expect(details.textContent).toContain(
+      "Versions from other devices may be out of date.",
+    );
+    const retry = within(details).getByRole("button", { name: "Try again" });
     const held = deferred<boolean>();
     const attempts = refresh.mock.calls.length;
     const localReads = readWorkingDrafts.mock.calls.length;
     refresh.mockReturnValueOnce(held.promise);
     fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(retry);
     await act(async () => held.resolve(true));
-    await waitFor(() =>
-      expect(ui.queryByRole("button", { name: "Retry" })).toBeNull(),
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Drafts" }),
     );
     expect(refresh).toHaveBeenCalledTimes(attempts + 1);
     expect(readWorkingDrafts).toHaveBeenCalledTimes(localReads + 1);
@@ -1340,5 +1350,85 @@ test.skipIf(!buildPlatform.targetPlatform)(
       });
     }
     await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 2));
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a local failure in open Drafts can recover offline without moving the row or checking the server",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const pane = await screen.findByRole("region", { name: "Drafts" });
+    const row = await within(pane).findByRole("button", {
+      name: /Channel draft/,
+    });
+    row.focus();
+    pane.scrollTop = 137;
+    await act(async () => account.setOnline(false));
+    expect(
+      screen
+        .getByText("Offline. Showing the last saved drafts.")
+        .closest(".working-drafts-list"),
+    ).toBeNull();
+    const refreshes = account.refreshStoredSyncedDrafts.mock.calls.length;
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    readWorkingDrafts.mockRejectedValueOnce(Error("busy"));
+    await act(async () => {
+      notify();
+    });
+    const trigger = screen.getByRole("button", {
+      name: "Couldn’t read drafts on this device",
+    });
+    expect(document.activeElement).toBe(row);
+    expect(pane.contains(trigger)).toBe(false);
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    const held = deferred<DraftList>();
+    readWorkingDrafts.mockReturnValueOnce(held.promise);
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => held.resolve(draftList([channelDraft])));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane.scrollTop).toBe(137);
+    expect(within(pane).getByRole("button", { name: /Channel draft/ })).toBe(
+      row,
+    );
+    expect(account.refreshStoredSyncedDrafts).toHaveBeenCalledTimes(refreshes);
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a disabled sync policy changes the Drafts caption while the focused row remains readable",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    const pane = await screen.findByRole("region", { name: "Drafts" });
+    const row = await within(pane).findByRole("button", {
+      name: /Channel draft/,
+    });
+    row.focus();
+    readWorkingDrafts.mockResolvedValue({
+      ...draftList([channelDraft]),
+      server: { kind: "disabled", scope: "user" },
+    });
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    await act(async () => {
+      notify();
+    });
+    expect(
+      screen.getByText("Draft syncing is off").closest("header"),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByText("Draft syncing is off. Drafts stay on this device.")
+        .getAttribute("role"),
+    ).toBe("status");
+    expect(within(pane).queryByRole("status")).toBeNull();
+    expect(document.activeElement).toBe(row);
+    expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
