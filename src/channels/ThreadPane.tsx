@@ -134,6 +134,7 @@ import {
   captureReceiptPosition,
   focusOutsideTimelinePost,
   isReadingVisible,
+  isTimelineAtEnd,
   isTimelineLayoutScroll,
   isTimelineScrollPosition,
   measureTimelineFrame,
@@ -2557,7 +2558,7 @@ type FeedSnapshot = {
   jumpFocused: boolean;
   rootFocused: boolean;
   followsReply: boolean;
-  openingAnchor?: { id: string; offset: number };
+  openingAnchor?: { id: string; offset: number; preview?: true };
   place: FeedPlace;
   edge?: Direction;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
@@ -3021,7 +3022,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     setTimelineScrollTop(pane, pane.scrollHeight);
   }
 
-  private placeUnread() {
+  private placeUnread(keptId?: string) {
     const pane = this.pane.current;
     if (
       !pane ||
@@ -3034,7 +3035,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       return;
     const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
     if (!marker) return;
-    positionTimelineTarget(pane, marker, Math.min(64, pane.clientHeight / 5));
+    if (keptId !== this.props.firstUnread)
+      positionTimelineTarget(pane, marker, Math.min(64, pane.clientHeight / 5));
     this.placedUnread = true;
   }
 
@@ -3101,6 +3103,37 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       !this.centering.readerMoved(pane) &&
       this.readingPlace?.id === this.props.focusedId
     );
+  }
+
+  private confirmedPreview(
+    pane: HTMLElement,
+    previous: FeedProps,
+  ): FeedSnapshot["openingAnchor"] {
+    // The divider is inserted between the usual first visible row and
+    // the preview. Keep the preview for this commit only, unless clamped.
+    const id = previous.openingPreview?.postId;
+    if (
+      !id ||
+      id !== this.props.firstUnread ||
+      !this.positionOpeningReply ||
+      previous.focusedId ||
+      this.props.focusedId ||
+      this.props.arrivalRequest !== undefined ||
+      this.props.retainedPlace ||
+      !isReadingVisible(pane) ||
+      pane.scrollTop <= 0 ||
+      isTimelineAtEnd(pane)
+    )
+      return;
+    const row = this.postRow(pane, id);
+    if (!row) return;
+    const offset = visibleThreadReplyOffset(
+      pane,
+      row,
+      pane.getBoundingClientRect(),
+    );
+    if (offset !== undefined && offset >= 0)
+      return { id, offset, preview: true };
   }
 
   getSnapshotBeforeUpdate(previous: FeedProps): FeedSnapshot | null {
@@ -3204,6 +3237,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             openingAnchor = { id: row.dataset.postId, offset };
         }
       }
+    } else if (!followsReply && !receipt) {
+      openingAnchor = this.confirmedPreview(pane, previous);
     }
     return {
       receipt: openingAnchor ? undefined : receipt,
@@ -3465,9 +3500,12 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       if (openingAnchor && row) {
         this.restorePlace(pane, {
           ...place,
-          ...openingAnchor,
+          id: openingAnchor.id,
+          offset: openingAnchor.offset,
           fragment: undefined,
         });
+        // After the divider commit, remember the ordinary first visible row.
+        if (openingAnchor.preview) this.lastCorrection = undefined;
       } else {
         this.restorePlace(pane, place, liveEnd || followsReply);
       }
@@ -3504,7 +3542,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.centerOpeningReply();
     }
     this.placeOpeningEnd();
-    this.placeUnread();
+    this.placeUnread(openingAnchor?.id);
     this.placeAcceptedReply();
     if (snapshot.receipt?.restore()) this.lastCorrection = undefined;
     this.rememberPlace();
