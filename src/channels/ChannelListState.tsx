@@ -120,7 +120,7 @@ export function ChannelListStatus({
   announcement?: string;
   retry?: {
     running: boolean;
-    button: RefObject<HTMLButtonElement | null>;
+    button: Ref<HTMLButtonElement>;
     read: () => void;
   };
 }) {

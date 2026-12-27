@@ -1293,7 +1293,7 @@ test("the roster retry keeps focus across failed rechecks after access was denie
   expect(read).toHaveBeenCalledTimes(4);
 });
 
-test.each(["refusal", "close"])(
+test.each(["refusal", "close", "retry", "retry then close", "pending retry"])(
   "automatic roster recovery keeps focus in the dialog from %s",
   async (from) => {
     const account = mount(true, true, { directoryPermissions: ["view_team"] });
@@ -1327,13 +1327,28 @@ test.each(["refusal", "close"])(
     expect(document.activeElement).toBe(refusal);
     await act(async () => account.setOnline(false));
     const close = roster.getByRole("button", { name: "Close" });
-    if (from === "close") close.focus();
+    const move = from.endsWith("close");
+    if (from.includes("retry")) {
+      read.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 503 })),
+      );
+      await act(async () => account.setOnline(true));
+      const retry = await roster.findByRole("button", { name: "Try again" });
+      retry.focus();
+      if (from === "pending retry") {
+        read.mockReturnValueOnce(new Promise(() => {}));
+        fireEvent.click(retry);
+        await roster.findByRole("button", { name: "Trying again…" });
+      }
+      if (move) close.focus();
+      await act(async () => account.setOnline(false));
+      expect(retry.isConnected).toBe(false);
+      expect(document.activeElement === (move ? close : refusal)).toBe(true);
+    } else if (move) close.focus();
     await act(async () => account.setOnline(true));
     await roster.findByRole("listitem");
     expect(refusal.isConnected).toBe(false);
     const title = roster.getByRole("heading", { name: "Team members" });
-    expect(document.activeElement === (from === "close" ? close : title)).toBe(
-      true,
-    );
+    expect(document.activeElement === (move ? close : title)).toBe(true);
   },
 );

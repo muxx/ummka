@@ -1,11 +1,6 @@
-import {
-  type RefObject,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   channelListItemAfterRemoval,
@@ -78,15 +73,9 @@ export function useChannelListControls<Row>({
   const retryButton = useRef<HTMLButtonElement>(null);
   const headerRetry = useRef<HTMLButtonElement>(null);
   const noticeHeading = useRef<HTMLHeadingElement>(null);
-  // A reconnect can replace a focused refusal without a retry button.
-  const retainDenialFocus = useCallback(
-    (node: HTMLHeadingElement | null) => {
-      if (!node && noticeHeading.current === document.activeElement)
-        heading.current?.focus({ preventScroll: true });
-      noticeHeading.current = node;
-    },
-    [heading],
-  );
+  // A disconnect can remove the retry before a later grant removes the refusal.
+  const retainDenialFocus = useFocusOnRemoval(heading, noticeHeading);
+  const retainRetryFocus = useFocusOnRemoval(noticeHeading, retryButton);
   function more(page: number, button: HTMLButtonElement) {
     if (button === document.activeElement)
       keepFocus.current = {
@@ -269,7 +258,7 @@ export function useChannelListControls<Row>({
         online && !warm && (failed || retrying)
           ? {
               running: retrying,
-              button: retryButton,
+              button: previousDenial ? retainRetryFocus : retryButton,
               read: () => repeat(retryButton.current),
             }
           : undefined

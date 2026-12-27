@@ -1,13 +1,7 @@
-import {
-  useCallback,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { isMobile } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import {
   useDialogViewport,
   useModalDialog,
@@ -163,15 +157,7 @@ export function TeamMembersDialog({
   const [feedback, setFeedback] = useState("");
   const restoreFocus = useRef<HTMLElement | null>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
-  const restoreCheckFocus = useCallback((button: HTMLButtonElement | null) => {
-    if (
-      !button &&
-      checkButton.current &&
-      document.activeElement === checkButton.current
-    )
-      heading.current?.focus({ preventScroll: true });
-    checkButton.current = button;
-  }, []);
+  const restoreCheckFocus = useFocusOnRemoval(heading, checkButton);
   const checkRequest = useRef<AbortController | null>(null);
   const [checking, setChecking] = useState(false);
   useLayoutEffect(() => () => checkRequest.current?.abort(), []);
@@ -542,16 +528,7 @@ function TeamMemberRow({
   const profile = currentTeamProfile(listed, authors);
   const text = teamMembersCopy[language];
   const button = useRef<HTMLButtonElement>(null);
-  const actionButton = useRef<HTMLButtonElement>(null);
-  const retainRowFocus = useCallback((next: HTMLButtonElement | null) => {
-    if (
-      !next &&
-      actionButton.current &&
-      actionButton.current === document.activeElement
-    )
-      button.current?.focus({ preventScroll: true });
-    actionButton.current = next;
-  }, []);
+  const retainRowFocus = useFocusOnRemoval(button);
   const { open, card, sourceDenied } = useProfileTrigger(
     profile.id,
     scope,
