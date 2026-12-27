@@ -149,16 +149,20 @@ button.channel-refresh-retry {
   justify-content: space-between;
   align-items: flex-start;
 }
-.channel-refresh-details h2 {
+.channel-refresh-details h2,
+.channel-refresh-details p[data-reserve] {
   display: flex;
-  flex: 1;
   min-width: 0;
+}
+.channel-refresh-details h2 {
+  flex: 1;
   margin: 0;
   font-size: 0.96rem;
   line-height: 1.35;
 }
-/* Overlap both titles so a wrapped failure keeps the sheet at the same height. */
-.channel-refresh-details h2::before {
+/* Reserve the taller text during retry, including a possible first-page fallback. */
+.channel-refresh-details h2::before,
+.channel-refresh-details p[data-reserve]::before {
   content: attr(data-reserve);
   visibility: hidden;
   flex: 0 0 100%;

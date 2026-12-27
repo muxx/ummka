@@ -248,8 +248,14 @@ export function useChannelListControls<Row>({
     language,
     !hidden,
     activeWarning && !state.pages.length
-      ? { ...activeWarning, detail: t.restart }
-      : (refresh ?? { reason: t.updateFailed, detail: t.updateAnnouncement }),
+      ? {
+          ...activeWarning,
+          detail: t.restart,
+          reserveDetail: activeWarning.detail,
+        }
+      : activeWarning && before !== null
+        ? { ...activeWarning, reserveDetail: t.restart }
+        : (refresh ?? { reason: t.updateFailed, detail: t.updateAnnouncement }),
     "collection",
   );
   const exhausted = !rows.length && next === null && state.pages.length > 0;

@@ -107,6 +107,7 @@ type RefreshAction = Omit<HistoryRefreshFailure, "busy" | "retry"> & {
 type RefreshCopy = {
   reason: string;
   detail: string;
+  reserveDetail?: string;
   retryLabel?: string;
   success?: string;
   context?: string;
@@ -443,7 +444,7 @@ function RefreshDetails({
             {text.success}
           </span>
         )}
-        <p>{text.detail}</p>
+        <p data-reserve={text.reserveDetail}>{text.detail}</p>
         <button
           type="button"
           className="form-action"

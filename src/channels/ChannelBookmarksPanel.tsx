@@ -832,7 +832,7 @@ export function ChannelBookmarksPanel(props: Props) {
             language={language}
             notice={notice}
             heading={noticeHeading}
-            announcement={announcement}
+            announcement={announcement || undefined}
             retry={
               !visible && (failed || retrying)
                 ? {

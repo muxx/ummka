@@ -227,6 +227,25 @@ test("a bookmark without a supported file action keeps Edit and Delete", async (
   expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
   expect(ctx.account.readChannelFile).not.toHaveBeenCalled();
 });
+test("announces offline, failed and empty reads without a custom message", async () => {
+  const ctx = fixture();
+  ctx.account.readChannelBookmarks
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockResolvedValueOnce({ kind: "available", bookmarks: [] });
+  const view = render(<Panel ctx={ctx} online={false} />);
+  const region = view.container.querySelector(".channel-list-announcement");
+  expect.assert(region);
+  expect(region.textContent).toContain(
+    "The list will load when the connection returns",
+  );
+  view.rerender(<Panel ctx={ctx} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.getAttribute("aria-describedby")).toBe(region.id);
+  expect(region.textContent).toContain("Couldn’t load the list");
+  fireEvent.click(retry);
+  await screen.findByText("No bookmarks yet");
+  expect(region.textContent).toContain("No bookmarks yet");
+});
 test("network retry, license refusal, missing permission and session expiry remain distinct", async () => {
   const ctx = fixture(),
     { account, sessionIssue } = ctx;

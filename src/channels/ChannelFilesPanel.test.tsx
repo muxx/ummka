@@ -144,12 +144,19 @@ test("keeps a deep refresh retry open through the first-page fallback", async ()
   fireEvent.click(await screen.findByRole("button", failure));
   const dialog = screen.getByRole("dialog", failure);
   const heading = within(dialog).getByRole("heading", failure);
+  const detail = dialog.querySelector("p");
+  expect.assert(detail);
+  const previous = detail.textContent;
+  const restart = detail.dataset.reserve;
+  expect(restart).toContain("from the beginning");
   expect(heading.dataset.reserve).toBe("Checking…");
   const retry = within(dialog).getByRole("button", { name: "Try again" });
   fireEvent.click(retry);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
   expect(screen.getByRole("dialog", { name: "Checking…" })).toBe(dialog);
   expect(heading.dataset.reserve).toBe(failure.name);
+  expect(detail.textContent).toBe(restart);
+  expect(detail.dataset.reserve).toBe(previous);
   expect(document.activeElement).toBe(retry);
   expect(retry.getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByText("Previous.pdf")).toBeNull();
@@ -157,6 +164,8 @@ test("keeps a deep refresh retry open through the first-page fallback", async ()
   await act(async () => rejectFirst(Error("still offline")));
   expect(read).toHaveBeenCalledTimes(3);
   expect(screen.getByRole("dialog", failure)).toBe(dialog);
+  expect(detail.textContent).toBe(restart);
+  expect(detail.dataset.reserve).toBe(previous);
   expect(heading.dataset.reserve).toBe("Checking…");
   expect(within(dialog).getByRole("button", { name: "Try again" })).toBe(retry);
   expect(within(dialog).queryByText(/Showing the previous list/)).toBeNull();
