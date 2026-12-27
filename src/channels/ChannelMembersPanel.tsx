@@ -136,6 +136,7 @@ export function ChannelMembersPanel({
     channelId,
     query: term,
     online,
+    refreshRequiresPage: true,
     id: memberId,
     async load(page, signal) {
       const result = await account.readChannelMemberDirectory(

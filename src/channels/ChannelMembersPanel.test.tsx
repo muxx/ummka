@@ -1552,3 +1552,36 @@ test("adding a member before the first roster page arrives still has a first-loa
   expect(read).toHaveBeenCalledTimes(3);
   expect(members).toHaveBeenCalledTimes(1);
 });
+
+test("a second invitation replaces the roster read without dismissing the focused retry", async () => {
+  const { props, read } = setup();
+  const refresh: NonNullable<Props["refreshMembers"]> = { current: null };
+  let fail!: (cause: Error) => void;
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockReturnValueOnce(new Promise<never>(() => {}))
+    .mockReturnValueOnce(
+      new Promise<never>((_, reject) => {
+        fail = reject;
+      }),
+    )
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null });
+  render(<ChannelMembersPanel {...props} refreshMembers={refresh} />);
+  await screen.findByText("@ada");
+  const added = () => act(async () => refresh.current?.(props.channelId));
+  await added();
+  const retry = await compactMemberRetry();
+  fireEvent.click(retry);
+  const signal = read.mock.calls[2][2];
+  await added();
+  expect(signal?.aborted).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fail(Error("offline")));
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  await screen.findByText("@lin");
+  expect(retry.isConnected).toBe(false);
+  expect(read).toHaveBeenCalledTimes(5);
+});

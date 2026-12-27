@@ -46,6 +46,7 @@ export function useChannelListPages<Row>({
   query = "",
   online,
   keepRowsOffline = false,
+  refreshRequiresPage = false,
   owner,
   load,
   id,
@@ -56,6 +57,7 @@ export function useChannelListPages<Row>({
   query?: string;
   online: boolean;
   keepRowsOffline?: boolean;
+  refreshRequiresPage?: boolean;
   owner?: object;
   load: (page: number, signal: AbortSignal) => Promise<ListPage<Row>>;
   id: (row: Row) => string;
@@ -207,17 +209,25 @@ export function useChannelListPages<Row>({
     );
   }
   function refresh(position?: RefreshPosition) {
-    setState((old) => ({
-      ...old,
-      status: "loading",
-      request: {
-        // A write can finish before the first page. There is no saved list
-        // to refresh or discarded window to explain in that case.
-        kind: old.pages.length ? "refresh" : "first",
-        pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
-        ...position,
-      },
-    }));
+    setState((old) => {
+      // A second write invalidates the response, not the manual retry.
+      // Issue a new request while keeping its pages and focus owner.
+      if (
+        old.status === "loading" &&
+        old.request.kind === "refresh" &&
+        old.request.retry
+      )
+        return { ...old, request: { ...old.request, ...position } };
+      return {
+        ...old,
+        status: "loading",
+        request: {
+          kind: refreshRequiresPage && !old.pages.length ? "first" : "refresh",
+          pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
+          ...position,
+        },
+      };
+    });
   }
   function retry() {
     setState((old) =>

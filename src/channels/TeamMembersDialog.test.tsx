@@ -924,3 +924,34 @@ test("denial cancels an active missing member check without forgetting its resul
   expect(api.checks.has(vera.id)).toBe(true);
   expect(change).not.toHaveBeenCalled();
 });
+
+test("a missing member check during a pending team search keeps the retry in the header", async () => {
+  const { api, change, check } = management();
+  const { read, open } = show(false, api);
+  api.checks.set(vera.id, { kind: "role", admin: true });
+  const result = { members: [{ profile: lin, role: member }], nextPage: null };
+  read
+    .mockResolvedValueOnce(result)
+    .mockReturnValueOnce(new Promise<never>(() => {}))
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValueOnce(result);
+  let finish!: (state: Awaited<ReturnType<typeof check>>) => void;
+  check.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const list = open();
+  fireEvent.click(await list.findByRole("button", { name: "Check actions" }));
+  fireEvent.change(list.getByRole("searchbox"), { target: { value: "lin" } });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  finish({ kind: "member", admin: true, guest: false });
+  const retry = await list.findByRole("button", { name: "Try again" });
+  expect(retry.closest("header")).toBeTruthy();
+  fireEvent.click(retry);
+  await list.findByText("@lin");
+  expect(change).not.toHaveBeenCalled();
+  expect(check).toHaveBeenCalledOnce();
+});
