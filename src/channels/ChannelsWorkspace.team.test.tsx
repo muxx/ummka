@@ -1157,3 +1157,78 @@ test("a failed directory reread cannot supply the open guest invitation on recon
   expect(account.inviteTeamGuests).not.toHaveBeenCalled();
   expect(invite.getAttribute("aria-disabled")).toBe("true");
 });
+
+test.each(["directory", "roster"])(
+  "a %s denial hides the team member but keeps the pending action for restored access",
+  async (source) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "vera",
+      firstName: "Vera",
+    });
+    const account = mount(true, true, {
+      directoryPermissions: [
+        "read_channel_content",
+        "remove_user_from_team",
+        "view_team",
+      ],
+    });
+    const read = account.readTeamMemberDirectory;
+    read.mockResolvedValue({
+      members: [
+        {
+          profile: person,
+          role: { kind: "known", schemeAdmin: false, schemeGuest: false },
+        },
+      ],
+      nextPage: null,
+    });
+    account.changeTeamMember.mockResolvedValueOnce({ kind: "unconfirmed" });
+    account.readTeamMemberState.mockResolvedValueOnce({
+      kind: "member",
+      admin: false,
+      guest: false,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Team members" }),
+    );
+    const actions = async () =>
+      fireEvent.click(
+        await roster.findByRole("button", { name: /^Actions for / }),
+      );
+    await actions();
+    fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const verify = await screen.findByRole("button", { name: "Check" });
+    await act(async () => account.setOnline(false));
+    expect(roster.getByRole("heading", { name: "No connection" })).toBeTruthy();
+    expect(verify.getAttribute("aria-disabled")).toBe("true");
+    const denied = new ResponseError(new Response(null, { status: 403 }));
+    if (source === "directory")
+      account.refreshTeamSidebar.mockRejectedValueOnce(denied);
+    else read.mockRejectedValueOnce(denied);
+    await act(async () => account.setOnline(true));
+    expect(roster.queryByText("No connection")).toBeNull();
+    expect(
+      roster.getByRole("heading", { name: /You don’t have access/ }),
+    ).toBeTruthy();
+    expect(roster.queryByRole("listitem")).toBeNull();
+    expect(verify.isConnected).toBe(false);
+    expect(
+      screen.queryByRole("dialog", { name: "Remove from team?" }),
+    ).toBeNull();
+    expect(account.readTeamMemberState).not.toHaveBeenCalled();
+    account.refreshTeamSidebar.mockResolvedValueOnce(true);
+    await act(async () => account.setOnline(false));
+    await act(async () => account.setOnline(true));
+    await actions();
+    fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+    await screen.findByText("The change wasn’t applied.");
+    expect(account.readTeamMemberState).toHaveBeenCalledOnce();
+    expect(account.changeTeamMember).toHaveBeenCalledOnce();
+  },
+);

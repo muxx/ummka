@@ -517,6 +517,8 @@ export function mount(
     readKnownConversationVisibility:
       vi.fn<Connection["readKnownConversationVisibility"]>(),
     readTeamMemberDirectory: vi.fn<Connection["readTeamMemberDirectory"]>(),
+    changeTeamMember: vi.fn<Connection["changeTeamMember"]>(),
+    readTeamMemberState: vi.fn<Connection["readTeamMemberState"]>(),
     readTeamInviteLink: vi.fn<Connection["readTeamInviteLink"]>(),
     searchTeamMemberCandidates: vi
       .fn<Connection["searchTeamMemberCandidates"]>()

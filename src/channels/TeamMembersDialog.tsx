@@ -47,7 +47,7 @@ export const teamMembersCopy = {
     placeholder: "Name or @username",
     more: "Show more",
     loading: "Loading team members…",
-    denied: "You don’t have access to the team members.",
+    denied: "You don’t have access to the team members",
     empty: "No team members",
     noMatches: "No matches",
     close: "Close",
@@ -59,7 +59,7 @@ export const teamMembersCopy = {
     placeholder: "Имя или @имя пользователя",
     more: "Показать ещё",
     loading: "Загружаем участников команды…",
-    denied: "У вас нет доступа к составу команды.",
+    denied: "У вас нет доступа к составу команды",
     empty: "В команде пока нет участников",
     noMatches: "Совпадений нет",
     close: "Закрыть",
@@ -124,6 +124,7 @@ export function TeamMembersDialog({
   nameFormat,
   language,
   compact,
+  directoryDenied = false,
   online,
   opener,
   close,
@@ -138,6 +139,7 @@ export function TeamMembersDialog({
   language: EntryLanguage;
   compact: boolean;
   online: boolean;
+  directoryDenied?: boolean;
   opener: HTMLButtonElement;
   close: () => void;
   chooseConversation: ProfileTriggerScope["destination"]["choose"];
@@ -177,7 +179,7 @@ export function TeamMembersDialog({
   const reading = useChannelListPages({
     channelId: teamId,
     query: term,
-    online,
+    online: online && !directoryDenied,
     owner: account,
     id: memberId,
     async load(page, signal) {
@@ -228,12 +230,20 @@ export function TeamMembersDialog({
     heading,
     search,
     online,
+    accessError: directoryDenied ? text.denied : undefined,
     language,
     copy: text,
     stateId,
     empty: { title: term ? text.noMatches : text.empty },
   });
-  const denied = reading.state.status === "denied";
+  const denied = directoryDenied || reading.state.status === "denied";
+  useLayoutEffect(() => {
+    if (!denied) return;
+    checkRequest.current?.abort();
+    checkRequest.current = null;
+    setChecking(false);
+    setFeedback("");
+  }, [denied]);
   const selectedId = selection?.member.profile.id;
   const rosterMember = rows.find((member) => member.profile.id === selectedId);
   const selectedMember = rosterMember
@@ -255,7 +265,8 @@ export function TeamMembersDialog({
     mayCheckMissing && management
       ? [...management.checks].filter(([id]) => !listedIds.has(id))
       : [];
-  const disableSelection = !actions?.role && !actions?.remove && !recovery;
+  const disableSelection =
+    denied || (!actions?.role && !actions?.remove && !recovery);
   useLayoutEffect(() => {
     if (!selection || !disableSelection) return;
     restoreFocus.current = selection.origin;
@@ -440,7 +451,7 @@ export function TeamMembersDialog({
           </div>
         </ChannelListPosition>
       </WindowDialog>
-      {selectedMember && selection && management && actions && (
+      {!denied && selectedMember && selection && management && actions && (
         <MemberActionDialog
           copy={memberText}
           change={(action, signal) =>

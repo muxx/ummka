@@ -195,7 +195,9 @@ test("compact entry follows platform focus and a signed refusal leaves no profil
       ? dialog.getByRole("heading", { name: "Team members" })
       : dialog.getByRole("searchbox", { name: "Find a team member" }),
   );
-  await dialog.findByText("You don’t have access to the team members.");
+  await dialog.findByRole("heading", {
+    name: "You don’t have access to the team members",
+  });
   expect(dialog.queryByRole("listitem")).toBeNull();
   expect(dialog.getByRole("searchbox").getAttribute("aria-disabled")).toBe(
     "true",
@@ -898,4 +900,27 @@ test("a group-linked team allows removal of bots and keeps its other protections
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   fireEvent.click(list.getByRole("button", { name: "Actions for Bot" }));
   expect(screen.getByRole("button", { name: "Remove from team" })).toBeTruthy();
+});
+
+test("denial cancels an active missing member check without forgetting its result is unknown", async () => {
+  const { api, check, change } = management();
+  const { read, open } = show(false, api);
+  api.checks.set(vera.id, { kind: "remove" });
+  read
+    .mockResolvedValueOnce({
+      members: [{ profile: lin, role: member }],
+      nextPage: 1,
+    })
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  check.mockReturnValueOnce(new Promise<never>(() => {}));
+  const list = open();
+  fireEvent.click(await list.findByRole("button", { name: "Check actions" }));
+  const signal = check.mock.calls[0][1];
+  fireEvent.click(list.getByRole("button", { name: "Show more" }));
+  await list.findByRole("heading", { name: /You don’t have access/ });
+  expect(signal?.aborted).toBe(true);
+  expect(api.checks.has(vera.id)).toBe(true);
+  expect(change).not.toHaveBeenCalled();
 });
