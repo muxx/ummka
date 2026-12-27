@@ -1926,3 +1926,62 @@ test("checked punctuation survives a team remount until a directory change", asy
   await act(async () => held.resolve([]));
   expect(second.result.current.unmatchedMentions?.has("member.")).toBe(true);
 });
+
+test.each([false, true])(
+  "ID-only profile echo publishes only changed authors (changed %s)",
+  async (changed) => {
+    const connection = account();
+    const echo = deferred<SavedProfiles>();
+    connection.readSavedProfiles
+      .mockResolvedValueOnce(rows)
+      .mockReturnValueOnce(echo.promise);
+    const view = renderHook(() =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [peer.id], usernames: [] },
+        true,
+        sessionIssue,
+      ),
+    );
+    await waitFor(() =>
+      expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2),
+    );
+    const saved = view.result.current;
+    expect(saved.profiles[peer.id]).toBe(peer);
+    const latest = changed
+      ? { ...peer, updateAt: (peer.updateAt ?? 0) + 100, firstName: "Vera" }
+      : peer;
+    await act(async () =>
+      echo.resolve({ profiles: { [peer.id]: latest }, usernames: {} }),
+    );
+    if (changed) {
+      expect(view.result.current.profiles[peer.id]?.firstName).toBe("Vera");
+    } else {
+      expect(view.result.current).toBe(saved);
+    }
+    expect(view.result.current.usernames).toEqual({});
+  },
+);
+
+test("an ID-only read drops the previous aliases before a later lookup", async () => {
+  const connection = account();
+  const nextRead = deferred<SavedProfiles>();
+  connection.readSavedProfiles
+    .mockResolvedValueOnce(rows)
+    .mockResolvedValueOnce(rows)
+    .mockReturnValueOnce(nextRead.promise);
+  const view = renderHook(
+    (query: VisibleProfileQuery) =>
+      useWorkspaceProfiles(connection, query, false, sessionIssue),
+    { initialProps: initial },
+  );
+  await waitFor(() =>
+    expect(view.result.current.usernames.member).toBe(member.id),
+  );
+  await act(async () => view.rerender({ ids: [peer.id], usernames: [] }));
+  expect(view.result.current.usernames).toEqual({});
+  view.rerender(initial);
+  expect(view.result.current.usernames).toEqual({});
+  await act(async () => nextRead.resolve(rows));
+  expect(view.result.current.usernames.member).toBe(member.id);
+});
