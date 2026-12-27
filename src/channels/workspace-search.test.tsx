@@ -8,12 +8,17 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import "./workspace-dom.test-utils.ts";
+
+beforeAll(async () => {
+  // Keep cold module evaluation outside the result and focus waits.
+  await import("./SearchResultsPanel.tsx");
+});
 
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -1885,8 +1890,6 @@ test("drops previous team replies, permits manual values after refusal and gives
 test.each(["posts", "files"])(
   "%s keep the result edge and its focus across a disconnect",
   async (kind) => {
-    // Keep cold module evaluation outside the result and focus waits.
-    await import("./SearchResultsPanel.tsx");
     const files = kind === "files";
     const account = fixture({ moreFiles: files });
     const view = render(<Window account={account} />);
