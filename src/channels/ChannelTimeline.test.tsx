@@ -1076,6 +1076,319 @@ test("renders old cache and unknown system events with their original Markdown a
   ).toBe("auto");
 });
 
+test.each([
+  "none",
+  "pending",
+  "delivered",
+  "manual",
+  "latest",
+  "latest with append",
+  "stationary end",
+  "reflow",
+  "large reflow",
+  "two gaps",
+  "focus",
+  "focus scroll",
+  "visible link",
+  "older edge",
+  "history focus",
+] as const)(
+  "a missing unread interval waits for confirmation and respects %s movement",
+  async (movement) => {
+    const unread = createLiveUnread();
+    const seen = post("seen", 1);
+    const first = post("first", 2);
+    const after = {
+      ...post("after", 3),
+      message:
+        "[One](https://example.test/one) [Two](https://example.test/two)",
+    };
+    const incoming = post("incoming", 4);
+    const historyFocus = movement === "history focus";
+    const stationary = movement === "stationary end";
+    const append = movement === "latest with append" || stationary;
+    const load = vi.fn();
+    type Stage = "empty" | "gap" | "two" | "joined";
+    function windowAt(state: Stage): LocalChannelWindow {
+      if (state === "two")
+        return {
+          ...page(after, first, seen),
+          gapsBefore: [first.id, after.id],
+        };
+      if (state === "gap" && movement === "older edge")
+        return { ...page(after), older: { kind: "more", postId: after.id } };
+      if (append && state === "joined")
+        return page(incoming, after, first, seen);
+      const rows =
+        state === "gap" || (historyFocus && state === "empty")
+          ? page(after, seen)
+          : page(after, first, seen);
+      return {
+        ...rows,
+        older: historyFocus ? { kind: "more", postId: seen.id } : rows.older,
+        gapsBefore: state === "gap" ? [after.id] : [],
+      };
+    }
+    const show = (state: Stage) => (
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <ChannelTimeline
+          onReadEdge={load}
+          {...base}
+          onLoadLatest={vi.fn()}
+          offline={!historyFocus}
+          page={windowAt(state)}
+          unread={unread}
+          manualUnreadId={movement === "manual" ? after.id : undefined}
+          initialUnreadId={
+            state === "empty" ? null : state === "joined" ? first.id : after.id
+          }
+          initialUnreadGapId={
+            state === "two" ? first.id : state === "gap" ? after.id : null
+          }
+        />
+      </PublishedLinkNavigation>
+    );
+    const view = render(show("empty"));
+    const pane = screen.getByRole("region");
+    let height = stationary ? 1100 : 400;
+    let shift = 0;
+    let top = pane.scrollTop;
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, pane.scrollHeight - height));
+        },
+      },
+      scrollHeight: {
+        get: () =>
+          pane.querySelector('[data-post-id="incoming"]') ? 1940 : 1800,
+      },
+    });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const at = (top: number, height: number) =>
+          new DOMRect(0, top - pane.scrollTop, 400, height);
+        if (this === pane) return new DOMRect(0, 0, 400, height);
+        if (this.closest('[data-channel-edge="older"]')) return at(12, 40);
+        if (historyFocus && this.classList.contains("timeline-gap"))
+          return at(68, 40);
+        if (this.classList.contains("timeline-gap"))
+          return at(
+            this.nextElementSibling?.getAttribute("data-post-id") === first.id
+              ? 530
+              : 800 + shift,
+            40,
+          );
+        if (this.hasAttribute("data-live-unread")) return at(550, 20);
+        if (movement === "visible link" && this.textContent === "Two")
+          return at(pane.querySelector(".timeline-gap") ? 1000 : 1390, 20);
+        if (this.dataset.postId === seen.id) return at(100, 450);
+        if (this.dataset.postId === first.id) return at(570, 600);
+        if (append && this.dataset.postId === after.id) return at(1500, 300);
+        if (this.dataset.postId === after.id)
+          return at(pane.querySelector(".timeline-gap") ? 840 : 1170, 400);
+        return original.call(this);
+      },
+    );
+    const marker = () =>
+      pane
+        .querySelector("[data-live-unread]")
+        ?.nextElementSibling?.getAttribute("data-post-id");
+    if (movement === "two gaps") {
+      view.rerender(show("two"));
+      expect(pane.scrollTop).toBe(462);
+      expect(marker()).toBeUndefined();
+    }
+    view.rerender(show("gap"));
+    if (movement === "manual") {
+      expect(marker()).toBe(after.id);
+      expect(pane.scrollTop).toBe(0);
+      return;
+    }
+    expect(marker()).toBeUndefined();
+    if (movement === "older edge") {
+      expect(pane.scrollTop).toBe(0);
+      expect(load).not.toHaveBeenCalled();
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(482);
+      return;
+    }
+    if (historyFocus) {
+      const earlier = screen.getByRole("button", {
+        name: "Show earlier messages",
+      });
+      pane.focus();
+      await userEvent.setup().tab();
+      expect(document.activeElement).toBe(earlier);
+      expect(pane.scrollTop).toBe(0);
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(document.activeElement).toBe(earlier);
+      expect(pane.scrollTop).toBe(0);
+      expect(load).not.toHaveBeenCalled();
+      return;
+    }
+    if (stationary) {
+      expect(pane.scrollTop).toBe(700);
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(840);
+      return;
+    }
+    if (movement === "reflow" || movement === "large reflow") {
+      // Text wraps while the visit is waiting for server coverage.
+      shift = movement === "reflow" ? 70 : 180;
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(movement === "reflow" ? 412 : 350);
+      return;
+    }
+    expect(pane.scrollTop).toBe(732);
+
+    view.rerender(show("gap"));
+    expect(pane.scrollTop).toBe(732);
+    if (movement === "latest" || append) {
+      fireEvent.scroll(pane);
+      const jump = screen.getByRole("button", {
+        name: "Jump to latest message",
+      });
+      if (append) {
+        jump.focus();
+        await userEvent.setup().keyboard("{Enter}");
+        expect(document.activeElement?.getAttribute("data-post-id")).toBe(
+          after.id,
+        );
+      } else fireEvent.click(jump);
+      expect(pane.scrollTop).toBe(1400);
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(append ? 1540 : 1400);
+      return;
+    }
+    if (
+      movement === "focus" ||
+      movement === "focus scroll" ||
+      movement === "visible link"
+    ) {
+      const user = userEvent.setup();
+      const link = screen.getByRole("link", { name: "Two" });
+      screen.getByRole("link", { name: "One" }).focus();
+      // Chromium can reveal the link before focusin, WebKit can do so later.
+      link.addEventListener(
+        movement === "focus" ? "focus" : "focusin",
+        () => {
+          if (movement !== "visible link") pane.scrollTop = 852;
+          if (movement === "focus scroll") fireEvent.scroll(pane);
+        },
+        { once: true },
+      );
+      await user.tab();
+      expect(document.activeElement).toBe(link);
+      expect(load).not.toHaveBeenCalled();
+    }
+    if (movement === "pending" || movement === "delivered") {
+      pane.scrollTop = 852;
+      if (movement === "delivered") fireEvent.scroll(pane);
+    }
+    // Enlarged Android text can wrap the composer before the gap fills.
+    height -= 41;
+    view.rerender(show("joined"));
+    expect(marker()).toBe(first.id);
+    if (movement === "visible link") {
+      expect(document.activeElement).toBe(
+        screen.getByRole("link", { name: "Two" }),
+      );
+      expect(pane.scrollTop).toBe(1122);
+      return;
+    }
+    expect(pane.scrollTop).toBe(
+      movement === "none" || movement === "two gaps" ? 482 : 1182,
+    );
+  },
+);
+
+test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
+  "a missing unread interval filled with own posts keeps the same visible post during %s",
+  (movement) => {
+    const unread = createLiveUnread();
+    const seen = post("seen", 1);
+    const mine = post("mine", 2, "me");
+    const after = post("after", 3);
+    const show = (step: "empty" | "gap" | "filled") => (
+      <ChannelTimeline
+        {...base}
+        page={
+          step === "filled"
+            ? page(after, mine, seen)
+            : {
+                ...page(after, seen),
+                gapsBefore: step === "gap" ? [after.id] : [],
+              }
+        }
+        unread={unread}
+        initialUnreadId={step === "empty" ? null : after.id}
+        initialUnreadGapId={step === "gap" ? after.id : null}
+      />
+    );
+    const view = render(show("empty"));
+    const pane = screen.getByRole("region");
+    const zoom = 1.25;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1800 },
+      currentCSSZoom: { value: zoom },
+    });
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const at = (top: number, height: number) =>
+          new DOMRect(0, (top - pane.scrollTop) * zoom, 400, height * zoom);
+        if (this === pane) return new DOMRect(0, 0, 400, 400 * zoom);
+        if (this.classList.contains("timeline-gap")) return at(800, 50);
+        if (this.hasAttribute("data-live-unread")) return at(1000, 20);
+        if (this.dataset.postId === seen.id) return at(600, 200);
+        if (this.dataset.postId === mine.id) return at(800, 200);
+        if (this.dataset.postId === after.id)
+          return at(
+            pane.querySelector(".timeline-gap")
+              ? 850
+              : pane.querySelector("[data-live-unread]")
+                ? 1020
+                : 1000,
+            400,
+          );
+        return bounds.call(this);
+      },
+    );
+    view.rerender(show("gap"));
+    if (movement === "hidden")
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const moved =
+      movement === "pending scroll" || movement === "delivered scroll";
+    if (moved) {
+      pane.scrollTop += 100;
+      if (movement === "delivered scroll") fireEvent.scroll(pane);
+    }
+    const offset = () =>
+      pane.querySelector('[data-post-id="after"]')?.getBoundingClientRect().top;
+    const before = offset();
+    expect(before).toBe((moved ? 18 : 118) * zoom);
+    view.rerender(show("filled"));
+    expect(
+      pane
+        .querySelector("[data-live-unread]")
+        ?.nextElementSibling?.getAttribute("data-post-id"),
+    ).toBe(after.id);
+    expect(offset()).toBe(before);
+  },
+);
+
 test("keeps the saved row before a visit gap and moves the unread divider when the gap fills", () => {
   const oldest = post("gleb", 100),
     first = post("vera", 140),

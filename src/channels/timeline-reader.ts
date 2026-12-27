@@ -182,16 +182,40 @@ export function firstChannelUnread(
   page: LocalChannelWindow | null,
   boundary?: ChannelVisitBoundary | null,
 ) {
-  if (!page || !boundary) return null;
+  return channelUnreadEntry(page, boundary).initialUnreadId;
+}
+
+function channelUnreadEntry(
+  page: LocalChannelWindow | null,
+  boundary?: ChannelVisitBoundary | null,
+) {
+  const entry: {
+    initialUnreadId: string | null;
+    initialUnreadGapId: string | null;
+  } = { initialUnreadId: null, initialUnreadGapId: null };
+  if (!page || !boundary) return entry;
+  // A single saved block can start after the read boundary without any
+  // internal gaps. Its older continuation can still contain unread posts.
+  const oldest = page.posts.at(-1);
+  if (
+    oldest &&
+    oldest.createAt > boundary.lastViewedAt &&
+    page.older.kind !== "end"
+  )
+    entry.initialUnreadGapId = oldest.id;
+  const gaps = page.gapsBefore?.length ? new Set(page.gapsBefore) : undefined;
   for (let index = page.posts.length - 1; index >= 0; index--) {
     const post = page.posts[index];
-    if (
-      post.userId !== boundary.userId &&
-      post.createAt > boundary.lastViewedAt
-    )
-      return post.id;
+    if (post.createAt <= boundary.lastViewedAt) continue;
+    // Even a gap before our own post could contain an earlier incoming post.
+    if (!entry.initialUnreadGapId && gaps?.has(post.id))
+      entry.initialUnreadGapId = post.id;
+    if (post.userId !== boundary.userId) {
+      entry.initialUnreadId = post.id;
+      break;
+    }
   }
-  return null;
+  return entry;
 }
 
 export type TimelineAccount = Pick<
@@ -1810,8 +1834,8 @@ export function createTimelineReader(
         },
       );
     },
-    get initialUnreadId() {
-      return firstChannelUnread(state.page, boundary);
+    get unreadEntry() {
+      return channelUnreadEntry(state.page, boundary);
     },
     getSnapshot: () => state,
     get retryingRefresh() {
