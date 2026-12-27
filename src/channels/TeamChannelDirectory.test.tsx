@@ -910,6 +910,14 @@ test.each([true, false])(
   },
 );
 
+function showDirectoryRows(control: HTMLElement) {
+  // jsdom gives rows zero height. Put the viewport edge above both rows.
+  vi.spyOn(
+    control.closest(".directory-scroll") as HTMLElement,
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(0, -1, 400, 300));
+}
+
 test("a search refresh keeps focus on its original visible match", async () => {
   vi.useFakeTimers();
   const { account, update } = setup();
@@ -921,11 +929,7 @@ test("a search refresh keeps focus on its original visible match", async () => {
   });
   await advance(100);
   const original = screen.getByRole("button", { name: "Release notes" });
-  // jsdom gives rows zero height. Put the viewport edge above both rows.
-  vi.spyOn(
-    original.closest(".directory-scroll") as HTMLElement,
-    "getBoundingClientRect",
-  ).mockReturnValue(new DOMRect(0, -1, 400, 300));
+  showDirectoryRows(original);
   update({ visible: false });
   account.searchChannelDirectory.mockRejectedValueOnce(TypeError("offline"));
   update({});
@@ -984,7 +988,8 @@ test("returning again keeps both failed reads visible until the replacement fini
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finish = () => resolve(page);
+          finish = () =>
+            resolve({ ...page, items: [available, room("d", "Design")] });
         }),
     );
   browse();
@@ -1000,10 +1005,16 @@ test("returning again keeps both failed reads visible until the replacement fini
   const edge = screen.getByRole("button", { name: /loading more channels/ });
   expect(top.getAttribute("aria-disabled")).toBe("true");
   expect(top.getAttribute("aria-busy")).toBe("true");
+  showDirectoryRows(top);
+  top.focus();
   fireEvent.click(top);
   fireEvent.click(edge);
   await act(async () => finish());
   expect(read).toHaveBeenCalledTimes(4);
+  expect(screen.getByRole("button", { name: "Design" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Release notes" }),
+  );
   expect(
     screen.queryByRole("button", { name: /updating channels/ }),
   ).toBeNull();

@@ -367,7 +367,9 @@ export function AvailableChannels({
                     aria-label={
                       pageRetry && !searching ? text.retryRefresh : undefined
                     }
-                    data-directory-retry={searching ? undefined : ""}
+                    data-directory-retry={
+                      !searching && refreshing && retryReason ? "" : undefined
+                    }
                     aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
@@ -468,7 +470,7 @@ export function AvailableChannels({
                     aria-label={
                       pageRetry && refreshFailure ? text.retryPage : undefined
                     }
-                    data-directory-retry={pageRetry ? "" : undefined}
+                    data-directory-retry={retryingPage ? "" : undefined}
                     aria-disabled={retryingPage || undefined}
                     aria-busy={retryingPage || undefined}
                     onKeyDown={(event) =>
