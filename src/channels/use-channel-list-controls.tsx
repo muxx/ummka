@@ -1,5 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   channelListItemAfterRemoval,
@@ -29,6 +30,7 @@ export function useChannelListControls<Row>({
   online,
   accessError,
   offlineAnnouncement,
+  previousDenial = false,
   language,
   copy,
   stateId,
@@ -44,6 +46,7 @@ export function useChannelListControls<Row>({
   online: boolean;
   accessError?: string;
   offlineAnnouncement?: string;
+  previousDenial?: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
   stateId?: string;
@@ -70,6 +73,9 @@ export function useChannelListControls<Row>({
   const retryButton = useRef<HTMLButtonElement>(null);
   const headerRetry = useRef<HTMLButtonElement>(null);
   const noticeHeading = useRef<HTMLHeadingElement>(null);
+  // A disconnect can remove the retry before a later grant removes the refusal.
+  const retainDenialFocus = useFocusOnRemoval(heading, noticeHeading);
+  const retainRetryFocus = useFocusOnRemoval(noticeHeading, retryButton);
   function more(page: number, button: HTMLButtonElement) {
     if (button === document.activeElement)
       keepFocus.current = {
@@ -216,30 +222,32 @@ export function useChannelListControls<Row>({
     reading.retry();
   }
   const exhausted = !rows.length && next === null && state.pages.length > 0;
-  const notice = !online
-    ? offlineAnnouncement
-      ? null
-      : channelListOffline(language)
-    : status === "denied"
+  // A prior denial explains the hidden rows while a fresh read can still retry.
+  const notice =
+    status === "denied" || previousDenial
       ? { variant: "error" as const, title: accessError ?? copy.denied }
-      : !warm && (failed || retrying)
-        ? channelListError(language, edge)
-        : !warm && loading
-          ? {
-              variant:
-                edge || inline ? ("pending" as const) : ("loading" as const),
-              message: edge ? t.loadingMore : copy.loading,
-            }
-          : exhausted
-            ? { variant: "empty" as const, ...empty }
-            : null;
+      : !online
+        ? offlineAnnouncement
+          ? null
+          : channelListOffline(language)
+        : !warm && (failed || retrying)
+          ? channelListError(language, edge)
+          : !warm && loading
+            ? {
+                variant:
+                  edge || inline ? ("pending" as const) : ("loading" as const),
+                message: edge ? t.loadingMore : copy.loading,
+              }
+            : exhausted
+              ? { variant: "empty" as const, ...empty }
+              : null;
   const waitingOnBoundary =
     edge && loading && !retrying && keepFocus.current !== null;
   const statusBlock = (
     <ChannelListStatus
       language={language}
       notice={waitingOnBoundary ? null : notice}
-      heading={noticeHeading}
+      heading={previousDenial ? retainDenialFocus : noticeHeading}
       edge={edge}
       stateId={stateId}
       announcement={
@@ -250,7 +258,7 @@ export function useChannelListControls<Row>({
         online && !warm && (failed || retrying)
           ? {
               running: retrying,
-              button: retryButton,
+              button: previousDenial ? retainRetryFocus : retryButton,
               read: () => repeat(retryButton.current),
             }
           : undefined

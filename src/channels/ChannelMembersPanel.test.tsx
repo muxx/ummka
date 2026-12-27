@@ -1328,6 +1328,10 @@ test("the picker distinguishes a missing grant from an offline candidate list", 
   fireEvent.click(add);
   expect(candidates).toHaveBeenCalledTimes(2);
 
+  rerender(panel(false, false));
+  expect(picker.getByRole("heading", { name: "No connection" })).toBeTruthy();
+  expect(picker.queryByRole("checkbox")).toBeNull();
+  expect(add.getAttribute("aria-disabled")).toBe("true");
   rerender(panel(true, true));
   expect(field.disabled).toBe(false);
   expect(field.value).toBe("lin");

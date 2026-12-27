@@ -6213,7 +6213,8 @@ export function ChannelsWorkspace({
           nameFormat={settings?.nameFormat ?? "username"}
           language={language}
           compact={compact || isMobile}
-          online={online && !directoryDenied}
+          online={online}
+          directoryDenied={directoryDenied}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
           chooseConversation={(room, origin) =>

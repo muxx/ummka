@@ -1,13 +1,7 @@
-import {
-  useCallback,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { isMobile } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import {
   useDialogViewport,
   useModalDialog,
@@ -47,7 +41,7 @@ export const teamMembersCopy = {
     placeholder: "Name or @username",
     more: "Show more",
     loading: "Loading team members…",
-    denied: "You don’t have access to the team members.",
+    denied: "You don’t have access to the team members",
     empty: "No team members",
     noMatches: "No matches",
     close: "Close",
@@ -59,7 +53,7 @@ export const teamMembersCopy = {
     placeholder: "Имя или @имя пользователя",
     more: "Показать ещё",
     loading: "Загружаем участников команды…",
-    denied: "У вас нет доступа к составу команды.",
+    denied: "У вас нет доступа к составу команды",
     empty: "В команде пока нет участников",
     noMatches: "Совпадений нет",
     close: "Закрыть",
@@ -124,6 +118,7 @@ export function TeamMembersDialog({
   nameFormat,
   language,
   compact,
+  directoryDenied = false,
   online,
   opener,
   close,
@@ -138,6 +133,7 @@ export function TeamMembersDialog({
   language: EntryLanguage;
   compact: boolean;
   online: boolean;
+  directoryDenied?: boolean;
   opener: HTMLButtonElement;
   close: () => void;
   chooseConversation: ProfileTriggerScope["destination"]["choose"];
@@ -161,15 +157,7 @@ export function TeamMembersDialog({
   const [feedback, setFeedback] = useState("");
   const restoreFocus = useRef<HTMLElement | null>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
-  const restoreCheckFocus = useCallback((button: HTMLButtonElement | null) => {
-    if (
-      !button &&
-      checkButton.current &&
-      document.activeElement === checkButton.current
-    )
-      heading.current?.focus({ preventScroll: true });
-    checkButton.current = button;
-  }, []);
+  const restoreCheckFocus = useFocusOnRemoval(heading, checkButton);
   const checkRequest = useRef<AbortController | null>(null);
   const [checking, setChecking] = useState(false);
   useLayoutEffect(() => () => checkRequest.current?.abort(), []);
@@ -177,7 +165,7 @@ export function TeamMembersDialog({
   const reading = useChannelListPages({
     channelId: teamId,
     query: term,
-    online,
+    online: online && !directoryDenied,
     owner: account,
     id: memberId,
     async load(page, signal) {
@@ -221,6 +209,19 @@ export function TeamMembersDialog({
     },
     [opener],
   );
+  // Neither reconnecting nor aborting a recheck proves access was restored.
+  const [refusal, setRefusal] = useState<{
+    account: typeof account;
+    teamId: string;
+  }>();
+  const remembered = refusal?.account === account && refusal.teamId === teamId;
+  const status = reading.state.status;
+  const denied =
+    directoryDenied ||
+    status === "denied" ||
+    (remembered && status !== "ready");
+  if (denied && !remembered) setRefusal({ account, teamId });
+  if (!denied && refusal) setRefusal(undefined);
   const controls = useChannelListControls({
     reading,
     automatic: false,
@@ -228,12 +229,20 @@ export function TeamMembersDialog({
     heading,
     search,
     online,
+    accessError: directoryDenied ? text.denied : undefined,
+    previousDenial: remembered && status !== "ready",
     language,
     copy: text,
     stateId,
     empty: { title: term ? text.noMatches : text.empty },
   });
-  const denied = reading.state.status === "denied";
+  useLayoutEffect(() => {
+    if (!denied) return;
+    checkRequest.current?.abort();
+    checkRequest.current = null;
+    setChecking(false);
+    setFeedback("");
+  }, [denied]);
   const selectedId = selection?.member.profile.id;
   const rosterMember = rows.find((member) => member.profile.id === selectedId);
   const selectedMember = rosterMember
@@ -255,7 +264,8 @@ export function TeamMembersDialog({
     mayCheckMissing && management
       ? [...management.checks].filter(([id]) => !listedIds.has(id))
       : [];
-  const disableSelection = !actions?.role && !actions?.remove && !recovery;
+  const disableSelection =
+    denied || (!actions?.role && !actions?.remove && !recovery);
   useLayoutEffect(() => {
     if (!selection || !disableSelection) return;
     restoreFocus.current = selection.origin;
@@ -440,7 +450,7 @@ export function TeamMembersDialog({
           </div>
         </ChannelListPosition>
       </WindowDialog>
-      {selectedMember && selection && management && actions && (
+      {!denied && selectedMember && selection && management && actions && (
         <MemberActionDialog
           copy={memberText}
           change={(action, signal) =>
@@ -518,16 +528,7 @@ function TeamMemberRow({
   const profile = currentTeamProfile(listed, authors);
   const text = teamMembersCopy[language];
   const button = useRef<HTMLButtonElement>(null);
-  const actionButton = useRef<HTMLButtonElement>(null);
-  const retainRowFocus = useCallback((next: HTMLButtonElement | null) => {
-    if (
-      !next &&
-      actionButton.current &&
-      actionButton.current === document.activeElement
-    )
-      button.current?.focus({ preventScroll: true });
-    actionButton.current = next;
-  }, []);
+  const retainRowFocus = useFocusOnRemoval(button);
   const { open, card, sourceDenied } = useProfileTrigger(
     profile.id,
     scope,

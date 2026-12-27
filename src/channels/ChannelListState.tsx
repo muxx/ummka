@@ -1,4 +1,4 @@
-import { type RefObject, useId } from "react";
+import { type Ref, type RefObject, useId } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ListLoading } from "./ListLoading.tsx";
@@ -116,11 +116,11 @@ export function ChannelListStatus({
   language: EntryLanguage;
   edge?: boolean;
   stateId?: string;
-  heading: RefObject<HTMLHeadingElement | null>;
+  heading: Ref<HTMLHeadingElement>;
   announcement?: string;
   retry?: {
     running: boolean;
-    button: RefObject<HTMLButtonElement | null>;
+    button: Ref<HTMLButtonElement>;
     read: () => void;
   };
 }) {

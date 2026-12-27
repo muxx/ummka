@@ -1,15 +1,20 @@
 import { type RefObject, useCallback } from "react";
 
-export function useFocusOnRemoval(target: RefObject<HTMLElement | null>) {
+export function useFocusOnRemoval<T extends HTMLElement = HTMLElement>(
+  target: RefObject<HTMLElement | null>,
+  source?: RefObject<T | null>,
+) {
   return useCallback(
-    (control: HTMLElement | null) => {
-      if (control)
-        return () => {
-          if (control.contains(control.ownerDocument.activeElement))
-            target.current?.focus({ preventScroll: true });
-        };
+    (control: T | null) => {
+      if (!control) return;
+      if (source) source.current = control;
+      return () => {
+        if (control.contains(control.ownerDocument.activeElement))
+          target.current?.focus({ preventScroll: true });
+        if (source) source.current = null;
+      };
     },
-    [target],
+    [target, source],
   );
 }
 
