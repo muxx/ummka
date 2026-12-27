@@ -210,14 +210,18 @@ export function useChannelListPages<Row>({
   }
   function refresh(position?: RefreshPosition) {
     setState((old) => {
-      // A second write invalidates the response, not the manual retry.
-      // Issue a new request while keeping its pages and focus owner.
+      // A failed manual retry still owns the open dialog. A second write
+      // replaces the read while keeping its pages and focus owner.
       if (
-        old.status === "loading" &&
+        (old.status === "loading" || old.status === "failed") &&
         old.request.kind === "refresh" &&
         old.request.retry
       )
-        return { ...old, request: { ...old.request, ...position } };
+        return {
+          ...old,
+          status: "loading",
+          request: { ...old.request, ...position },
+        };
       return {
         ...old,
         status: "loading",
