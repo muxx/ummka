@@ -24,6 +24,7 @@ type State = {
   hasResponse: boolean;
   hasMore: boolean;
   refreshing?: true;
+  retryingPage?: true;
   refreshFailure?: "storage" | "network";
 };
 
@@ -101,7 +102,7 @@ export function openChannelDirectoryList(
       if (mayKeepCache(status))
         next = refresh
           ? { ...state, refreshing: undefined, refreshFailure: status }
-          : { ...state, status };
+          : { ...state, status, retryingPage: undefined };
       else {
         pages = 0;
         next = { status, items: [], hasResponse: false, hasMore: false };
@@ -121,7 +122,14 @@ export function openChannelDirectoryList(
     publish(
       operation === "refresh"
         ? { ...state, refreshing: true }
-        : { ...state, status: "loading" },
+        : {
+            ...state,
+            status: "loading",
+            ...(state.hasResponse &&
+              (state.status === "network" || state.status === "storage") && {
+                retryingPage: true,
+              }),
+          },
     );
     return result;
   }

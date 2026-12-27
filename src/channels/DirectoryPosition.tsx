@@ -23,7 +23,7 @@ type Position = {
 type Snapshot = {
   place: Position;
   hadFocus: boolean;
-  refreshingWithFocus: boolean;
+  retry: Element | null;
 };
 export type DirectoryVisit = {
   available: boolean;
@@ -175,9 +175,9 @@ export class DirectoryPosition extends Component<Props> {
     return {
       place: capture(pane, previous.rows),
       hadFocus: pane.contains(document.activeElement),
-      refreshingWithFocus: !!document.activeElement?.hasAttribute(
-        "data-directory-refresh",
-      ),
+      retry: document.activeElement?.hasAttribute("data-directory-retry")
+        ? document.activeElement
+        : null,
     };
   }
 
@@ -205,14 +205,24 @@ export class DirectoryPosition extends Component<Props> {
     if (!place) return;
     this.departure = null;
     restore(pane, place, rows);
-    if (current?.hadFocus && document.activeElement === document.body) {
-      const firstAdded =
-        current.refreshingWithFocus &&
-        firstNewDirectoryRow(pane, previous.rows, rows);
-      // A new channel may be well beyond the restored viewport.
-      if (firstAdded) firstAdded.focus();
-      else directoryFocusFallback(pane)?.focus({ preventScroll: true });
+    if (!current?.hadFocus) return;
+    const active = document.activeElement;
+    // A successful retry can either remove the control or turn it back
+    // into Load more. Respect focus moved elsewhere during the request.
+    if (
+      current.retry &&
+      (active === document.body ||
+        (active === current.retry &&
+          !active.hasAttribute("data-directory-retry")))
+    ) {
+      const added = firstNewDirectoryRow(pane, previous.rows, rows);
+      if (added) {
+        added.focus();
+        return;
+      }
     }
+    if (active === document.body)
+      directoryFocusFallback(pane)?.focus({ preventScroll: true });
   }
 
   render() {

@@ -136,7 +136,7 @@ export function AvailableChannels({
     }
   }, [page?.status, search?.status, sessionIssue, denied, model]);
   // A manual retry keeps its inline control and reason until the request settles.
-  // Automatic refreshes have no inline notice and only use the header.
+  // An automatic refresh keeps any prior failure until the replacement commits.
   const [retryReason, setRetryReason] = useState<"storage" | "network" | null>(
     null,
   );
@@ -273,9 +273,11 @@ export function AvailableChannels({
   useLayoutEffect(() => {
     if (!active || !refreshing) setRetryReason(null);
   }, [active, refreshing]);
-  const refreshIssue = refreshing ? retryReason : refreshFailure;
+  const refreshIssue = refreshFailure ?? (refreshing ? retryReason : null);
+  const retryingPage = !searching && !!page?.retryingPage;
+  const pageRetry = failed || retryingPage;
   const tail = !!page?.hasMore && !searching;
-  function retryDirectory() {
+  function retryFirstRead() {
     // Park focus while the retry button is replaced. Otherwise DirectoryPosition
     // restores it to the first visible row before the new rows arrive.
     if (document.activeElement === edge.current)
@@ -363,9 +365,9 @@ export function AvailableChannels({
                 refreshIssue && (
                   <PanelRetry
                     aria-label={
-                      failed && !searching ? text.retryRefresh : undefined
+                      pageRetry && !searching ? text.retryRefresh : undefined
                     }
-                    data-directory-refresh={searching ? undefined : ""}
+                    data-directory-retry={searching ? undefined : ""}
                     aria-disabled={refreshDisabled || undefined}
                     aria-busy={refreshing || undefined}
                     onKeyDown={(event) =>
@@ -414,7 +416,7 @@ export function AvailableChannels({
               action={
                 <PanelRetry
                   ref={edge}
-                  onClick={retryDirectory}
+                  onClick={retryFirstRead}
                   onKeyDown={(event) => guardButtonActivation(event)}
                 >
                   {common.retry}
@@ -458,21 +460,28 @@ export function AvailableChannels({
                       : undefined
                 }
               >
-                {status !== "loading" && (
+                {(status !== "loading" || retryingPage) && (
                   <button
                     className="page-edge__action text-action"
                     type="button"
                     ref={edge}
                     aria-label={
-                      failed && refreshFailure ? text.retryPage : undefined
+                      pageRetry && refreshFailure ? text.retryPage : undefined
                     }
-                    onKeyDown={(event) => guardButtonActivation(event)}
+                    data-directory-retry={pageRetry ? "" : undefined}
+                    aria-disabled={retryingPage || undefined}
+                    aria-busy={retryingPage || undefined}
+                    onKeyDown={(event) =>
+                      guardButtonActivation(event, retryingPage)
+                    }
                     disabled={!online || refreshing}
-                    onClick={
-                      failed ? retryDirectory : () => void model?.list.more()
-                    }
+                    onClick={() => {
+                      if (retryingPage) return;
+                      if (failed) void model?.list.retry();
+                      else void model?.list.more();
+                    }}
                   >
-                    {failed ? common.retry : text.more}
+                    {pageRetry ? common.retry : text.more}
                   </button>
                 )}
               </PageEdge>

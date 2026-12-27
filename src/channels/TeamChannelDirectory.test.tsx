@@ -971,3 +971,90 @@ test("a refresh retry lets the browser reveal the focused channel beyond the fir
     focus.mockRestore();
   }
 });
+
+test("returning again keeps both failed reads visible until the replacement finishes", async () => {
+  const { account, update } = setup();
+  let finish!: () => void;
+  const read = account.readChannelDirectoryPage;
+  const page = { items: [available], hasMore: true };
+  read
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(page);
+        }),
+    );
+  browse();
+  await screen.findByRole("button", { name: "Load more channels" });
+  await act(async () => atEdge());
+  update({ visible: false });
+  update({});
+  await screen.findByRole("button", { name: /updating channels/ });
+  update({ visible: false });
+  update({});
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  const top = screen.getByRole("button", { name: /updating channels/ });
+  const edge = screen.getByRole("button", { name: /loading more channels/ });
+  expect(top.getAttribute("aria-disabled")).toBe("true");
+  expect(top.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(top);
+  fireEvent.click(edge);
+  await act(async () => finish());
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(
+    screen.queryByRole("button", { name: /updating channels/ }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" })).toBe(edge);
+});
+
+test.each(["back", "stay", "end", "failure"])(
+  "a slow page retry keeps its keyboard position (%s)",
+  async (mode) => {
+    const { account } = setup();
+    let finish!: () => void;
+    const read = account.readChannelDirectoryPage;
+    read
+      .mockResolvedValueOnce({ items: [available], hasMore: true })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              mode === "failure"
+                ? reject(Error("offline"))
+                : resolve({
+                    items: [room("d", "Design")],
+                    hasMore: mode !== "end",
+                  });
+          }),
+      );
+    browse();
+    await screen.findByRole("button", { name: "Load more channels" });
+    await act(async () => atEdge());
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    fireEvent.click(retry);
+    const previous = screen.getByRole("button", { name: "Release notes" });
+    if (mode === "back") previous.focus();
+    await act(async () => finish());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(
+      mode === "back"
+        ? previous
+        : mode === "failure"
+          ? retry
+          : screen.getByRole("button", { name: "Design" }),
+    );
+  },
+);
