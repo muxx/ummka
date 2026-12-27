@@ -1083,6 +1083,9 @@ test.each([
   "manual",
   "latest",
   "latest with append",
+  "stationary end",
+  "reflow",
+  "large reflow",
   "two gaps",
   "focus",
   "focus scroll",
@@ -1100,7 +1103,8 @@ test.each([
         "[One](https://example.test/one) [Two](https://example.test/two)",
     };
     const incoming = post("incoming", 4);
-    const append = movement === "latest with append";
+    const stationary = movement === "stationary end";
+    const append = movement === "latest with append" || stationary;
     const load = vi.fn();
     const show = (state: "empty" | "gap" | "two" | "joined") => (
       <PublishedLinkNavigation
@@ -1141,7 +1145,8 @@ test.each([
     );
     const view = render(show("empty"));
     const pane = screen.getByRole("region");
-    let height = 400;
+    let height = stationary ? 1100 : 400;
+    let shift = 0;
     let top = pane.scrollTop;
     Object.defineProperties(pane, {
       clientHeight: { get: () => height },
@@ -1167,7 +1172,7 @@ test.each([
           return at(
             this.nextElementSibling?.getAttribute("data-post-id") === first.id
               ? 530
-              : 800,
+              : 800 + shift,
             40,
           );
         if (this.hasAttribute("data-live-unread")) return at(550, 20);
@@ -1203,6 +1208,21 @@ test.each([
       view.rerender(show("joined"));
       expect(marker()).toBe(first.id);
       expect(pane.scrollTop).toBe(482);
+      return;
+    }
+    if (stationary) {
+      expect(pane.scrollTop).toBe(700);
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(840);
+      return;
+    }
+    if (movement === "reflow" || movement === "large reflow") {
+      // Text wraps while the visit is waiting for server coverage.
+      shift = movement === "reflow" ? 70 : 180;
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(movement === "reflow" ? 412 : 350);
       return;
     }
     expect(pane.scrollTop).toBe(732);

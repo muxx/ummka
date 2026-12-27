@@ -191,9 +191,11 @@ type ScrollProps = {
   onScrollIntent?: () => void;
   onReaderPlacement?: () => void;
   unreadGap?: string | null;
+  onGapPosition: (id: string, position: number | "end") => void;
   unreadMarker?: string | null;
 };
 type ScrollSnapshot = ReadingSnapshot & {
+  gapPosition?: number | "end";
   receipt?: ReturnType<typeof captureReceiptPosition>;
   focused?: HTMLElement;
   focusAnchor?: { node: HTMLElement; top: number; offset: number };
@@ -627,6 +629,23 @@ class TimelineScroller extends Component<ScrollProps> {
       this.props.page?.newer.kind === "end"
         ? appendedMessagePosition(pane, previous.messages, this.props.messages)
         : undefined;
+    // The visit can outlive a width or font change. Measure the settled
+    // gap before React replaces it, unless a live append owns the end.
+    let gapPosition: ScrollSnapshot["gapPosition"];
+    if (previous.unreadGap && previous.unread === this.props.unread) {
+      if (append === "end") gapPosition = "end";
+      else if (previous.unreadGap !== this.props.unreadGap) {
+        const gap = pane.querySelector(
+          `article[data-post-id="${CSS.escape(previous.unreadGap)}"]`,
+        )?.previousElementSibling;
+        if (gap?.matches(".timeline-gap")) {
+          const box = gap.getBoundingClientRect();
+          const frame = pane.getBoundingClientRect();
+          if (box.height && box.top >= frame.top && box.top < frame.bottom)
+            gapPosition = (box.top - frame.top) / (pane.currentCSSZoom ?? 1);
+        }
+      }
+    }
     // A visible link can receive Tab focus without scrolling. The gap and
     // the confirmed divider can change in two separate React commits.
     let focusAnchor: ScrollSnapshot["focusAnchor"];
@@ -656,6 +675,7 @@ class TimelineScroller extends Component<ScrollProps> {
     );
     return {
       ...reading,
+      gapPosition,
       focusAnchor,
       receipt: !historical
         ? captureReceiptPosition(pane, previous.messages, this.props.messages)
@@ -700,6 +720,12 @@ class TimelineScroller extends Component<ScrollProps> {
       if (snapshot !== "hidden") this.hiddenPlace = snapshot;
       return;
     }
+    if (
+      snapshot !== "hidden" &&
+      previous.unreadGap &&
+      snapshot.gapPosition !== undefined
+    )
+      this.props.onGapPosition(previous.unreadGap, snapshot.gapPosition);
     const reading = snapshot === "hidden" ? this.hiddenPlace : snapshot;
     this.hiddenPlace = undefined;
     if (
@@ -1220,6 +1246,17 @@ export function ChannelTimeline({
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
         unreadGap={initialUnreadGapId}
+        onGapPosition={(id, position) => {
+          const visit = landedVisit.current;
+          if (
+            visit?.channelId !== channelId ||
+            visit.unread !== unread ||
+            visit.gap?.id !== id
+          )
+            return;
+          if (position === "end") consumeLanding();
+          else visit.gap.inset = position;
+        }}
         unreadMarker={
           manualUnreadId === undefined && marker === confirmed
             ? confirmed
