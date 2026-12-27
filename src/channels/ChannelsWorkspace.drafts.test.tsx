@@ -1432,11 +1432,16 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
-test.skipIf(!buildPlatform.targetPlatform).each(["release", "reread", "never"])(
+test
+  .skipIf(!buildPlatform.targetPlatform)
+  .each(["release", "reread", "never", "later failure"])(
   "a signed Drafts retry keeps the original dialog through the local reread (disconnect during %s)",
   async (stage) => {
     const disconnect = stage !== "never";
-    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const { account, readWorkingDrafts } = mountSidebarDrafts(
+      Promise.resolve(draftList([channelDraft])),
+      { accountEvents: true },
+    );
     const enter = await screen.findByRole("button", { name: /^Drafts/ });
     const refresh = account.refreshStoredSyncedDrafts;
     refresh.mockRejectedValueOnce(Error("offline"));
@@ -1458,6 +1463,19 @@ test.skipIf(!buildPlatform.targetPlatform).each(["release", "reread", "never"])(
     });
     if (stage === "release")
       act(() => refresh.mock.calls.at(-1)?.[2]?.published("available"));
+    const later = stage === "later failure";
+    if (later) {
+      refresh.mockRejectedValueOnce(Error("unavailable"));
+      await act(async () => {
+        await account.deliverAccountNotice({
+          kind: "ownDraftChange",
+          channelId: general,
+          rootId: null,
+          change: "upserted",
+        });
+      });
+      expect(refresh).toHaveBeenCalledTimes(attempts + 2);
+    }
     if (disconnect) await act(async () => account.setOnline(false));
     if (stage === "release") await act(async () => release.resolve(true));
     expect(dialog.isConnected).toBe(true);
@@ -1474,18 +1492,23 @@ test.skipIf(!buildPlatform.targetPlatform).each(["release", "reread", "never"])(
         "Offline. Showing the last saved drafts.",
       );
     }
-    expect(
-      within(dialog)
-        .getByText("Draft sync check completed")
-        .getAttribute("aria-live"),
-    ).toBe("polite");
+    if (later) {
+      expect(
+        within(dialog).queryByText("Draft sync check completed"),
+      ).toBeNull();
+    } else
+      expect(
+        within(dialog)
+          .getByText("Draft sync check completed")
+          .getAttribute("aria-live"),
+      ).toBe("polite");
     expect(document.activeElement).toBe(retry);
     expect(retry.hasAttribute("aria-disabled")).toBe(false);
     await act(async () => {
       fireEvent.click(retry);
     });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(refresh).toHaveBeenCalledTimes(attempts + (later ? 2 : 1));
     expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
