@@ -263,7 +263,7 @@ export function focusOutsideTimelinePost(
     : focus;
 }
 
-function dateInset(row: Element, height: number) {
+export function dateInset(row: Element, height: number) {
   const day = row
     .closest(".timeline-day-group")
     ?.querySelector(":scope > .timeline-day");

@@ -1,6 +1,9 @@
 import { expect, onTestFinished, test } from "vitest";
 import {
+  confirmedReplyOffset,
   firstVisibleThreadReply,
+  replyContentInset,
+  threadPreviewInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
 
@@ -91,4 +94,69 @@ test("the compact drawer hides the thread without measuring its mounted replies"
     firstVisibleThreadReply(pane, pane.getBoundingClientRect()),
   ).toBeUndefined();
   expect(reads()).toBe(0);
+});
+
+test("a wrapped heading reserves room only for its own group and leaves half the pane free", () => {
+  const { pane, rows } = replies();
+  Object.defineProperties(pane, {
+    currentCSSZoom: { value: 1.25 },
+    clientHeight: { value: 280 },
+  });
+  const first = rows[0].row;
+  const target = rows[2].row;
+  const header = document.createElement("header");
+  const body = document.createElement("div");
+  body.className = "timeline-post-body";
+  body.append(header);
+  first.append(body);
+  header.getBoundingClientRect = () => new DOMRect(0, 0, 240, 65);
+  expect(threadPreviewInset(pane, target)).toBe(56);
+  target.dataset.continuation = "";
+  rows[1].row.dataset.continuation = "";
+  expect(threadPreviewInset(pane, target)).toBe(64 + 52);
+  header.getBoundingClientRect = () => new DOMRect(0, 0, 240, 120);
+  expect(threadPreviewInset(pane, target)).toBe(140);
+  first.parentElement?.after(document.createElement("hr"));
+  expect(threadPreviewInset(pane, target)).toBe(56);
+});
+
+test("a moved pin and a taller author preserve the text until it meets the sticky date", () => {
+  const { pane, rows } = replies();
+  let height = 400;
+  Object.defineProperties(pane, {
+    currentCSSZoom: { value: 1.25 },
+    clientHeight: { get: () => height },
+  });
+  pane.className = "timeline-day-group";
+  const day = document.createElement("div");
+  day.className = "timeline-day";
+  day.getBoundingClientRect = () => new DOMRect(0, 0, 320, 40);
+  pane.prepend(day);
+  const row = rows[1].row;
+  row.getBoundingClientRect = () => new DOMRect(0, 140, 320, 180);
+  const body = document.createElement("div");
+  body.className = "timeline-post-body";
+  const pin = document.createElement("span");
+  pin.className = "timeline-pin";
+  const text = document.createElement("p");
+  body.append(pin, text);
+  row.append(body);
+  text.getBoundingClientRect = () => new DOMRect(0, 170, 320, 80);
+  const before = replyContentInset(pane, row);
+  if (before !== 24) throw Error("Expected content below the pin");
+  const marker = document.createElement("div");
+  marker.dataset.liveUnread = "";
+  marker.getBoundingClientRect = () => new DOMRect(0, 105, 320, 30);
+  row.before(marker);
+  const header = document.createElement("header");
+  header.append(pin);
+  body.prepend(header);
+  text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 80);
+  expect(confirmedReplyOffset(pane, row, 120, before, false)).toBe(76);
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
+  expect(confirmedReplyOffset(pane, row, -5, before, true)).toBe(-49);
+  height = 140;
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
+  text.remove();
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(80);
 });

@@ -23,6 +23,7 @@ import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import * as threadInbox from "./thread-inbox.ts";
 import { watchEditSizes } from "./workspace-dom.test-utils.ts";
 import {
@@ -1367,25 +1368,41 @@ test("channel read recovery refreshes the badge only", async () => {
 });
 
 test.each([
-  [1, "still"],
-  [1.25, "still"],
-  [1.25, "pending"],
-  [1.25, "delivered"],
+  [1, "still", false],
+  [1.25, "still", false],
+  [1.25, "pending", false],
+  [1.25, "delivered", false],
+  [1, "still", true],
+  [1.25, "still", true],
+  [1.25, "pending", true],
+  [1.25, "delivered", true],
+  [1.25, "inside", true],
 ] as const)(
-  "confirming the same previewed reply preserves its position at zoom %s (%s)",
-  async (zoom, movement) => {
+  "confirming the same previewed reply preserves its position at zoom %s (%s, grouped %s)",
+  async (zoom, movement, grouped) => {
     const fits = watchEditSizes();
-    const account = mount(true);
+    const account = mount(true, true, {
+      additionalProfiles: [
+        channelProfile({ id: foreign, username: "vera", isBot: false }),
+      ],
+    });
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const author = {
+      userId: foreign,
+      fromWebhook: false,
+      displayPriority: "standard",
+      aiAttribution: { kind: "none" },
+    } as const;
     const before = {
       ...reply,
+      ...(grouped ? author : {}),
       id: "j".repeat(26),
       createAt: 120,
       message: "Earlier reply",
     };
-    const unread = { ...reply, userId: foreign };
+    const unread = { ...reply, ...author };
     const later = {
       ...reply,
       id: "k".repeat(26),
@@ -1426,6 +1443,14 @@ test.each([
       scrollHeight: { value: 1800 },
       currentCSSZoom: { value: zoom },
     });
+    const target = pane.getByText(unread.message).closest("article");
+    if (!target) throw Error("Missing unread reply");
+    const text = target.querySelector(".published-post");
+    if (!text) throw Error("Missing unread text");
+    const heading = pane
+      .getByText(before.message)
+      .closest("article")
+      ?.querySelector("header");
     let growth = 0;
     const bounds = Element.prototype.getBoundingClientRect;
     const geometry = vi
@@ -1442,6 +1467,15 @@ test.each([
           );
         const extra = feed.querySelector("[data-live-unread]") ? 26 : 0;
         if (this.matches("[data-live-unread]")) return at(606 + growth, 20);
+        if (this === heading) return at(400 + growth, 28);
+        if (this === text)
+          return at(
+            600 +
+              extra +
+              growth +
+              (target.hasAttribute("data-continuation") ? 6 : 34),
+            24,
+          );
         switch (this.getAttribute("data-post-id")) {
           case before.id:
             return at(400, 200 + growth);
@@ -1465,25 +1499,31 @@ test.each([
         }),
       );
       expect(feed.querySelector("[data-live-unread]")).toBeNull();
-      expect(feed.scrollTop).toBe(536);
+      expect(target.hasAttribute("data-continuation")).toBe(grouped);
+      expect(feed.scrollTop).toBe(grouped ? 508 : 536);
       if (movement !== "still") {
-        feed.scrollTop -= 120;
+        feed.scrollTop += movement === "inside" ? 100 : -120;
         if (movement === "delivered") fireEvent.scroll(feed);
       }
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
       const top = feed.scrollTop;
+      const textTop = text.getBoundingClientRect().top;
       await act(async () => forward.resolve());
       expect(
         pane.getByRole("separator", { name: "Unread replies" }),
       ).toBeTruthy();
-      expect(feed.scrollTop).toBe(movement === "still" ? top + 26 : top);
+      expect(target.hasAttribute("data-continuation")).toBe(false);
+      if (movement === "still" || movement === "inside")
+        expect(text.getBoundingClientRect().top).toBeCloseTo(textTop);
+      else expect(feed.scrollTop).toBe(top);
+      const confirmed = feed.scrollTop;
       if (movement === "still") {
         const earlier = pane.getByText(before.message).closest(".thread-reply");
         const resize = earlier && fits.get(earlier);
         if (!resize) throw Error("Earlier reply is not observed");
         growth = 37;
         act(() => resize([]));
-        expect(feed.scrollTop).toBe(top + 26);
+        expect(feed.scrollTop).toBe(confirmed);
       }
     } finally {
       geometry.mockRestore();
