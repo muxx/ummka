@@ -1432,9 +1432,9 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
-test.skipIf(!buildPlatform.targetPlatform)(
-  "a signed Drafts retry keeps the original dialog through the local reread",
-  async () => {
+test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
+  "a signed Drafts retry keeps the original dialog through the local reread (disconnect %s)",
+  async (disconnect) => {
     const { account, readWorkingDrafts } = mountSavedChannelDraft();
     const enter = await screen.findByRole("button", { name: /^Drafts/ });
     const refresh = account.refreshStoredSyncedDrafts;
@@ -1453,6 +1453,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
     await act(async () => {
       fireEvent.click(retry);
     });
+    if (disconnect) await act(async () => account.setOnline(false));
     expect(dialog.isConnected).toBe(true);
     expect(document.activeElement).toBe(retry);
     expect(retry.getAttribute("aria-disabled")).toBe("true");
@@ -1462,11 +1463,16 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(within(dialog).getByRole("heading").textContent).toBe(
       "Couldn’t read drafts on this device",
     );
-    expect(
-      within(dialog)
-        .getByText("Draft sync check completed")
-        .getAttribute("aria-live"),
-    ).toBe("polite");
+    if (disconnect) {
+      expect(within(dialog).getByRole("status").textContent).toBe(
+        "Offline. Showing the last saved drafts.",
+      );
+    } else
+      expect(
+        within(dialog)
+          .getByText("Draft sync check completed")
+          .getAttribute("aria-live"),
+      ).toBe("polite");
     expect(document.activeElement).toBe(retry);
     expect(retry.hasAttribute("aria-disabled")).toBe(false);
     await act(async () => {

@@ -124,10 +124,13 @@ export function createWorkingDraftList(
       drafts && visible && (drafts.server.kind !== "unloaded" || visible.length)
         ? { ...drafts, drafts: visible }
         : null;
+    // After sync succeeds the remaining read is local, even on disconnect.
+    const applyingSync = list.syncIssue === "reading";
+    const sync =
+      applyingSync || (list.syncIssue === "failed" && list.availability.online);
     let status: Status;
-    if (list.readFailed) status = "failed";
+    if (list.readFailed || sync) status = "failed";
     else if (!list.availability.online) status = "offline";
-    else if (list.syncIssue) status = "failed";
     else if (
       list.refreshNeeded === "workspace" &&
       list.availability.installation === null
@@ -139,7 +142,6 @@ export function createWorkingDraftList(
     else status = "ready";
     snapshot = { value, status };
     if (status === "failed" && value?.drafts.length) {
-      const sync = !!list.syncIssue && list.availability.online;
       snapshot.failure = {
         local: list.readFailed,
         sync,
@@ -147,7 +149,7 @@ export function createWorkingDraftList(
           (list.readFailed && list.reading) ||
           (sync &&
             (request?.list === list ||
-              list.syncIssue === "reading" ||
+              applyingSync ||
               (list.refreshNeeded === "signed" &&
                 !list.availability.catalog &&
                 catalogPending(list.availability.catalogStatus)))),
