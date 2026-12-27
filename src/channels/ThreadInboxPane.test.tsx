@@ -1418,3 +1418,53 @@ test.each(["follow", "refresh"])(
     act(() => model.close());
   },
 );
+
+test("the header retry waits for the post-unfollow count before replacing unread rows", async () => {
+  const { model, read, totals } = setup();
+  const first = {
+    ...item("a", "Unfollowed"),
+    unreadReplies: 1,
+    lastReplyAt: 50,
+  };
+  const old = { ...item("b", "Old reply"), unreadReplies: 1 };
+  const next = { ...item("c", "Current reply"), unreadReplies: 1 };
+  read
+    .mockResolvedValueOnce({ items: [first, old], nextBefore: old.id })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ items: [next], nextBefore: null });
+  await act(() => model.show("unread"));
+  await act(() => model.refreshReadState());
+  let release!: () => void;
+  totals.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({
+            total: 10,
+            totalUnreadThreads: 1,
+            totalUnreadMentions: 0,
+            totalUnreadUrgentMentions: 0,
+          });
+      }),
+  );
+  let confirmation!: Promise<void>;
+  await act(async () => {
+    confirmation = model.confirmUnfollow(first.id);
+  });
+  await act(() => model.retryPage());
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(
+    screen
+      .getByRole("button", { name: "Checking…" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  await act(async () => {
+    release();
+    await confirmation;
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(model.currentMembership(next.id)).toBeTruthy();
+  expect(screen.queryByText("Old reply")).toBeNull();
+  expect(screen.getByText("Current reply")).toBeTruthy();
+  act(() => model.close());
+});

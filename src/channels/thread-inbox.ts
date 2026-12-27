@@ -378,7 +378,11 @@ export function openThreadInbox(
   }
   const emptyUnread = (filter: ThreadInboxTab) =>
     filter === "unread" && pages.unread.status === "idle" && noUnreads();
+  // A receipt can queue a replacement whose membership must be newer than the count.
+  const waitingForTotals = () =>
+    refreshNeeded.has(tab) && pending.has("totals");
   const snapshot = () => ({
+    waitingForTotals: waitingForTotals(),
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,
@@ -1550,7 +1554,8 @@ export function openThreadInbox(
         : Promise.resolve();
     },
     retryPage(transferFocus = false) {
-      if (visibility !== "visible") return Promise.resolve();
+      if (visibility !== "visible" || waitingForTotals())
+        return Promise.resolve();
       const page = pages[tab];
       if (page.status === "idle" && page.refreshFailure) {
         refreshNeeded.delete(tab);

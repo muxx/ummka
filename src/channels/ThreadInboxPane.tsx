@@ -117,7 +117,7 @@ export function ThreadInboxRefresh({
           viewport: scroller,
           storage,
           busy:
-            (!!list && page.status === "loading") ||
+            (!!list && (page.status === "loading" || state.waitingForTotals)) ||
             (!!count && totals.status === "loading"),
           retry() {
             if (list) void model.retryPage();
