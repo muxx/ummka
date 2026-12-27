@@ -21,6 +21,8 @@ import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
+import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import type { OpenEventTarget } from "./use-account-post-observer.ts";
 import {
@@ -98,12 +100,17 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
       server: { kind: "available" },
       drafts: [],
     });
-    fireEvent.click(within(notice).getByRole("button"));
+    const refreshes = account.refreshStoredSyncedDrafts.mock.calls.length;
+    if (!online) expect(refreshes).toBe(0);
+    const reads = readWorkingDrafts.mock.calls.length;
+    const retry = within(notice).getByRole("button");
+    fireEvent.click(retry);
+    fireEvent.click(retry);
     await waitFor(() =>
       expect(screen.queryByText("Couldn’t read drafts.")).toBeNull(),
     );
-    if (!online)
-      expect(account.refreshStoredSyncedDrafts).not.toHaveBeenCalled();
+    expect(account.refreshStoredSyncedDrafts).toHaveBeenCalledTimes(refreshes);
+    expect(readWorkingDrafts).toHaveBeenCalledTimes(reads + 1);
     expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
   },
 );
@@ -1086,5 +1093,252 @@ test.skipIf(!usesMacOSOverlay)(
         })
       ).value,
     ).toBe("A parked reply draft");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a signed retry in Drafts does not queue a second refresh on double activation",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    const ui = within(await screen.findByRole("region", { name: "Drafts" }));
+    const retry = await ui.findByRole("button", { name: "Retry" });
+    const held = deferred<boolean>();
+    const attempts = refresh.mock.calls.length;
+    const localReads = readWorkingDrafts.mock.calls.length;
+    refresh.mockReturnValueOnce(held.promise);
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await act(async () => held.resolve(true));
+    await waitFor(() =>
+      expect(ui.queryByRole("button", { name: "Retry" })).toBeNull(),
+    );
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(readWorkingDrafts).toHaveBeenCalledTimes(localReads + 1);
+    expect(ui.getByRole("button", { name: /Channel draft/ })).toBeTruthy();
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
+async function failedDraftSync(
+  accountEvents = false,
+  drafts: DraftList["drafts"] = [],
+) {
+  const readWorkingDrafts = vi
+    .fn<DraftFileOwner["readWorkingDrafts"]>()
+    .mockResolvedValue({
+      kind: "list",
+      server: { kind: "available" },
+      drafts,
+    });
+  const account = mount(true, true, {
+    accountEvents,
+    serverPolicy: {
+      status: "ready",
+      value: { ...workspaceServerPolicy({}, {}), syncedDraftsAllowed: true },
+    },
+    workingDrafts: {
+      readWorkingDrafts,
+      readWorkingDraft: vi.fn(),
+      adoptWorkingServerDraft: vi.fn(),
+    },
+  });
+  const refresh = account.refreshStoredSyncedDrafts;
+  await screen.findByRole("textbox", { name: "Message #General…" });
+  await act(async () => account.setOnline(false));
+  refresh.mockRejectedValue(Error("offline"));
+  await act(async () => account.setOnline(true));
+  if (!drafts.length) await screen.findByText("Couldn’t read drafts.");
+  return { account, refresh };
+}
+test.skipIf(!buildPlatform.targetPlatform)(
+  "draft retry can restart a failed prerequisite after the directory loses its snapshot",
+  async () => {
+    const { account, refresh } = await failedDraftSync();
+    const directory = account.readTeamSidebar;
+    directory
+      .mockRejectedValueOnce("history_storage_unavailable")
+      .mockRejectedValueOnce("history_storage_unavailable");
+    await act(async () => account.setOnline(false));
+    await act(async () => account.setOnline(true));
+    const attempts = refresh.mock.calls.length;
+    refresh.mockResolvedValue(true);
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const retry = within(
+      message.closest(".workspace-notice") as HTMLElement,
+    ).getByRole("button");
+    const reads = directory.mock.calls.length;
+    const held = deferred<never>();
+    directory.mockReturnValueOnce(held.promise);
+    fireEvent.click(retry);
+    await waitFor(() => expect(directory).toHaveBeenCalledTimes(reads + 1));
+    fireEvent.click(retry);
+    await act(async () => held.reject("history_storage_unavailable"));
+    expect(directory).toHaveBeenCalledTimes(reads + 1);
+    expect(refresh).toHaveBeenCalledTimes(attempts);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(screen.queryByText("Couldn’t read drafts.")).toBeNull();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "draft retry shares the active membership check with a retained catalog",
+  async () => {
+    const { account, refresh } = await failedDraftSync(true);
+    const reads = account.refreshTeamSidebar;
+    const before = reads.mock.calls.length;
+    const held = deferred<boolean>();
+    reads.mockReturnValueOnce(held.promise);
+    await act(async () =>
+      account.deliverAccountNotice({
+        kind: "ownChannelMembership",
+        channelId: design,
+        change: "left",
+      }),
+    );
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 1));
+    const attempts = refresh.mock.calls.length;
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const retry = within(
+      message.closest(".workspace-notice") as HTMLElement,
+    ).getByRole("button");
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(reads).toHaveBeenCalledTimes(before + 1);
+    await act(async () => held.reject(Error("offline")));
+    refresh.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(reads).toHaveBeenCalledTimes(before + 2);
+    expect(refresh).toHaveBeenCalledTimes(attempts + 2);
+    expect(screen.queryByText("Couldn’t read drafts.")).toBeNull();
+  },
+);
+
+test
+  .skipIf(!buildPlatform.targetPlatform)
+  .each(["success", "initial read", "reservation", "repeated reservation"])(
+  "draft retry shares reconnect or recovers one local failure (%s)",
+  async (stage) => {
+    const channelId = "x".repeat(26);
+    const { account, refresh } = await failedDraftSync(true, [
+      { ...channelDraft, channelId },
+    ]);
+    await act(async () => account.setOnline(false));
+    const directory = account.readTeamSidebar;
+    const saved = await directory(team.id);
+    const held = deferred<typeof saved>();
+    directory.mockReturnValueOnce(held.promise);
+    const signed = account.refreshTeamSidebar.mock.calls.length;
+    await act(async () => account.setOnline(true));
+    await act(async () =>
+      account.deliverAccountNotice({
+        kind: "ownChannelMembership",
+        channelId,
+        change: "left",
+      }),
+    );
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const retry = within(
+      message.closest(".workspace-notice") as HTMLElement,
+    ).getByRole("button");
+    const initial = directory.mock.calls.length;
+    const attempts = refresh.mock.calls.length;
+    refresh.mockResolvedValue(true);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(directory).toHaveBeenCalledTimes(initial);
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed);
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    if (!saved) throw Error("Missing team");
+    const reservation = stage.endsWith("reservation");
+    const repeated = stage === "repeated reservation";
+    account.refreshTeamSidebar.mockResolvedValue(true);
+    if (reservation)
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    if (repeated)
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    directory.mockResolvedValue({
+      ...saved,
+      data: {
+        ...saved.data,
+        channels: [
+          ...saved.data.channels,
+          { ...saved.data.channels[0], id: channelId, name: "restored" },
+        ],
+      },
+    });
+    await act(async () =>
+      stage !== "initial read"
+        ? held.resolve(saved)
+        : held.reject("history_storage_unavailable"),
+    );
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(
+      signed + (reservation ? 2 : 1),
+    );
+    expect(Boolean(screen.queryByRole("button", { name: /^Drafts/ }))).toBe(
+      !repeated,
+    );
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a draft retry shares the queued replacement after a foreground directory read interrupts the signed check",
+  async () => {
+    const { account, refresh } = await failedDraftSync(true);
+    await act(async () => account.setOnline(false));
+    const reads = account.refreshTeamSidebar;
+    const before = reads.mock.calls.length;
+    const held = deferred<boolean>();
+    reads.mockReturnValueOnce(held.promise);
+    await act(async () => account.setOnline(true));
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 1));
+    const foreground = deferred<void>();
+    const queue = sidebarReadsFor(account.lifetime, team.id);
+    const action = queue.action(account.lifetime, () => foreground.promise);
+    try {
+      await act(async () => {
+        held.resolve(true);
+        await account.deliverAccountNotice({
+          kind: "ownChannelMembership",
+          channelId: "x".repeat(26),
+          change: "left",
+        });
+      });
+      const message = await screen.findByText("Couldn’t read drafts.");
+      const retry = within(
+        message.closest(".workspace-notice") as HTMLElement,
+      ).getByRole("button");
+      const initial = account.readTeamSidebar.mock.calls.length;
+      const attempts = refresh.mock.calls.length;
+      refresh.mockResolvedValue(true);
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+      expect(account.readTeamSidebar).toHaveBeenCalledTimes(initial);
+      expect(reads).toHaveBeenCalledTimes(before + 1);
+    } finally {
+      await act(async () => {
+        foreground.resolve();
+        await action;
+      });
+    }
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(before + 2));
   },
 );

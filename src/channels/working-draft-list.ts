@@ -6,7 +6,7 @@ import {
   type WorkingDraftRow,
   type WorkingDraftSelection,
 } from "./working-draft-selection.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
   WorkspaceConnection,
@@ -19,9 +19,10 @@ type Scope = {
   files: WorkingDraftFiles;
   recheckCatalog: () => void;
 };
-type Availability = {
+export type DraftListAvailability = {
   online: boolean;
   catalog: TeamSidebar | null;
+  catalogStatus?: WorkspaceRead<TeamSidebar>["status"];
   confirmedCatalog?: number;
   departed?: ReadonlySet<string>;
   installation?: boolean | null;
@@ -44,8 +45,8 @@ export const loadingWorkingDrafts: Snapshot = {
 
 type OpenList = {
   scope: Scope;
-  availability: Availability;
-  settledInstallation: Availability["installation"];
+  availability: DraftListAvailability;
+  settledInstallation: DraftListAvailability["installation"];
   value: Drafts | null;
   serverState?: Drafts["server"]["kind"];
   reading: boolean;
@@ -53,6 +54,7 @@ type OpenList = {
   refreshNeeded?: Refresh;
   readFailed: boolean;
   refreshFailed: boolean;
+  catalogRetry?: "shared" | "requested";
   unsubscribe?: () => void;
   selection?: {
     controller: AbortController;
@@ -88,6 +90,7 @@ export function createWorkingDraftList(
       }
     | undefined;
   let catalogOrder = 0;
+  let signedCatalog: { signal: AbortSignal; order: number } | undefined;
   let request: RefreshRequest | undefined;
   let snapshot: Snapshot | undefined;
   const listeners = new Set<() => void>();
@@ -287,9 +290,42 @@ export function createWorkingDraftList(
       refreshAgain(list, "workspace");
   }
 
+  function accessUnresolved(list: OpenList) {
+    return (
+      observation?.teams.has(list.scope.teamId) || !!observation?.channels.size
+    );
+  }
+
   function recheckAccess(list: OpenList) {
-    if (observation?.teams.has(list.scope.teamId) || observation?.channels.size)
-      list.scope.recheckCatalog();
+    if (accessUnresolved(list)) list.scope.recheckCatalog();
+  }
+
+  function catalogPending(status: DraftListAvailability["catalogStatus"]) {
+    return status === "loading" || status === "refreshing";
+  }
+
+  function retryCatalog(list: OpenList, needsSync: boolean) {
+    const { online, catalog, catalogStatus } = list.availability;
+    if (!online || list.catalogRetry === "requested") return;
+    if (catalogPending(catalogStatus)) {
+      // Share a check that can cover this departure, including its storage
+      // preflight. Only a newer departure needs a replacement immediately.
+      const attempt = signedCatalog;
+      const outdated =
+        attempt &&
+        !attempt.signal.aborted &&
+        observation &&
+        Array.from(observation.channels.values()).some(
+          (departure) => departure >= attempt.order,
+        );
+      if (!outdated) {
+        if (accessUnresolved(list)) list.catalogRetry = "shared";
+        return;
+      }
+    } else if (!(needsSync && !catalog) && !accessUnresolved(list)) return;
+    // Two activations may arrive before the workspace publishes pending.
+    list.catalogRetry = "requested";
+    list.scope.recheckCatalog();
   }
 
   function selected(account: Account, teamId: string) {
@@ -299,10 +335,16 @@ export function createWorkingDraftList(
   }
 
   return {
-    beginCatalogRead() {
-      return ++catalogOrder;
+    beginCatalogRead(signal?: AbortSignal) {
+      const order = ++catalogOrder;
+      if (signal) {
+        signedCatalog = { signal, order };
+        if (active?.catalogRetry === "requested")
+          active.catalogRetry = undefined;
+      }
+      return order;
     },
-    open(scope: Scope, availability: Availability) {
+    open(scope: Scope, availability: DraftListAvailability) {
       if (active) stop(active);
       const { account } = scope;
       if (account.lifetime.aborted) return;
@@ -342,11 +384,18 @@ export function createWorkingDraftList(
       startRefresh();
       return () => stop(list);
     },
-    setAvailability(scope: Scope, availability: Availability) {
+    setAvailability(scope: Scope, availability: DraftListAvailability) {
       const list = active;
       if (list?.scope !== scope) return;
       const previous = list.availability;
       list.availability = availability;
+      const shared = list.catalogRetry === "shared";
+      if (
+        !availability.online ||
+        !shared ||
+        !catalogPending(availability.catalogStatus)
+      )
+        list.catalogRetry = undefined;
       if (
         previous.departed !== availability.departed &&
         (previous.departed?.size || availability.departed?.size)
@@ -377,6 +426,10 @@ export function createWorkingDraftList(
         else if (request?.list === list) request.controller.abort();
         publish(list);
       }
+      // A storage failure can precede the signed read. Retry once while
+      // access is unresolved. A failure of our own retry cannot loop.
+      if (shared && availability.catalogStatus === "storage")
+        retryCatalog(list, false);
       const installation = availability.installation;
       if (
         installation !== undefined &&
@@ -423,6 +476,20 @@ export function createWorkingDraftList(
         )
       )
         active.scope.recheckCatalog();
+    },
+    retry(account: Account, teamId: string) {
+      const list = selected(account, teamId);
+      if (!list || snapshot?.status !== "failed") return;
+      // Only a new observation can queue a follow-up behind an active read.
+      // Repeated clicks share the existing attempt on each failed source.
+      const local = list.readFailed && !list.reading;
+      const sync =
+        list.refreshFailed &&
+        list.availability.online &&
+        request?.list !== list;
+      retryCatalog(list, sync);
+      if (local) readAgain(list);
+      if (sync) refreshAgain(list, "signed");
     },
     reopen(account: Account, teamId: string) {
       const list = selected(account, teamId);

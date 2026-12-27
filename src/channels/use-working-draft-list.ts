@@ -8,10 +8,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
-import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { loadingWorkingDrafts } from "./working-draft-list.ts";
+import {
+  type DraftListAvailability,
+  loadingWorkingDrafts,
+} from "./working-draft-list.ts";
 import type {
   WorkingDraftFiles,
   WorkingDraftRow,
@@ -25,16 +27,12 @@ export function useObserveWorkingDrafts(
   {
     online,
     catalog,
+    catalogStatus,
     confirmedCatalog,
     departed,
     installation,
     recheckCatalog,
-  }: {
-    online: boolean;
-    catalog: TeamSidebar | null;
-    confirmedCatalog?: number;
-    departed?: ReadonlySet<string>;
-    installation?: boolean | null;
+  }: DraftListAvailability & {
     recheckCatalog: () => void;
   },
 ) {
@@ -44,8 +42,15 @@ export function useObserveWorkingDrafts(
     [account, teamId, files, recheckCatalog],
   );
   const current = useMemo(
-    () => ({ online, catalog, confirmedCatalog, departed, installation }),
-    [online, catalog, confirmedCatalog, departed, installation],
+    () => ({
+      online,
+      catalog,
+      catalogStatus,
+      confirmedCatalog,
+      departed,
+      installation,
+    }),
+    [online, catalog, catalogStatus, confirmedCatalog, departed, installation],
   );
   const availability = useEffectEvent(() => current);
   useLayoutEffect(() => {
@@ -72,6 +77,10 @@ export function useWorkingDraftList(
     () => list?.reopen(account, teamId),
     [account, list, teamId],
   );
+  const retry = useCallback(
+    () => list?.retry(account, teamId),
+    [account, list, teamId],
+  );
   const prepareSelection = useCallback(
     async (
       row: WorkingDraftRow,
@@ -82,7 +91,7 @@ export function useWorkingDraftList(
       },
     [account, list, teamId],
   );
-  return { state, reopen, prepareSelection };
+  return { state, reopen, retry, prepareSelection };
 }
 
 function useDraftComposer(id: string | null | undefined) {

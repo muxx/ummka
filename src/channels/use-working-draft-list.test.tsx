@@ -115,6 +115,7 @@ type Props = {
   files: WorkingDraftFiles | null;
   teamId: string;
   catalog: TeamSidebar | null;
+  catalogStatus?: "refreshing" | "ready";
   confirmedCatalog?: number;
   departed?: ReadonlySet<string>;
   installation?: boolean | null;
@@ -124,9 +125,9 @@ type Props = {
 type Probe = {
   frame: (state: State) => void;
   observeSection: (state: State) => void;
-  keepReopen: (reopen: () => void) => void;
+  keepReopen: (reopen: () => void, retry: () => void) => void;
   keepPrepare: (prepare: Prepare) => void;
-  keepCatalogOrder: (open: () => number) => void;
+  keepCatalogOrder: (open: (owner?: AbortSignal) => number) => void;
   recheckCatalog: () => void;
   apply: NonNullable<
     ReturnType<typeof useAccountPostObserver>["active"]["current"]
@@ -152,6 +153,7 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
   useObserveWorkingDrafts(account, input.teamId, input.files, {
     online: input.online,
     catalog: input.catalog,
+    catalogStatus: input.catalogStatus,
     confirmedCatalog: input.confirmedCatalog,
     departed: input.departed,
     installation: input.installation,
@@ -160,8 +162,8 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
   const source = useWorkingDraftList(account, input.teamId);
   probe.frame(source.state);
   useLayoutEffect(
-    () => probe.keepReopen(source.reopen),
-    [probe, source.reopen],
+    () => probe.keepReopen(source.reopen, source.retry),
+    [probe, source.reopen, source.retry],
   );
   useLayoutEffect(
     () => probe.keepPrepare(source.prepareSelection),
@@ -208,19 +210,21 @@ function open(
     online: true,
     section: false,
   };
+  let retry = () => {};
   let reopen = () => {};
   let prepare: Prepare = async () => ({ kind: "cancelled" });
-  let beginCatalog = () => 0;
+  let beginCatalog: (owner?: AbortSignal) => number = () => 0;
   const probe = {
     frame: vi.fn<(state: State) => void>(),
     observeSection: vi.fn<(state: State) => void>(),
-    keepReopen(open: () => void) {
+    keepReopen: vi.fn((open: () => void, repeat: () => void) => {
+      retry = repeat;
       reopen = open;
-    },
+    }),
     keepPrepare(select: Prepare) {
       prepare = select;
     },
-    keepCatalogOrder(begin: () => number) {
+    keepCatalogOrder(begin: (owner?: AbortSignal) => number) {
       beginCatalog = begin;
     },
     recheckCatalog: vi.fn(),
@@ -234,9 +238,10 @@ function open(
     account,
     storage,
     reopen: () => reopen(),
+    retry: () => retry(),
     prepare: (row: Row, signal = new AbortController().signal) =>
       prepare(row, signal),
-    beginCatalog: () => beginCatalog(),
+    beginCatalog: (owner?: AbortSignal) => beginCatalog(owner),
     state: () => probe.frame.mock.lastCall?.[0],
     change(next: Partial<Props>) {
       props = { ...props, ...next };
@@ -977,4 +982,192 @@ test("a server clear is not offered as an empty replacement for live local work"
     detail: { draft: { origin: "local", serverDraft: null } },
   });
   expect(fixture.storage.adopt).not.toHaveBeenCalled();
+});
+
+test("draft retries share both failed reads without swallowing later edits", async () => {
+  const account = signed();
+  account.refresh.mockRejectedValueOnce(Error("offline"));
+  const storage = files(known([]));
+  storage.read.mockRejectedValueOnce(Error("busy"));
+  const { state, retry } = open(account, storage);
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  const local = deferred<Drafts>();
+  const remote = deferred<boolean>();
+  storage.read.mockReturnValueOnce(local.promise);
+  account.refresh.mockReturnValueOnce(remote.promise);
+  act(() => {
+    retry();
+    retry();
+  });
+  expect(storage.read).toHaveBeenCalledTimes(2);
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  await act(async () => local.resolve(known([])));
+  expect(storage.read).toHaveBeenCalledTimes(2);
+  expect(state()?.status).toBe("failed");
+  act(retry);
+  expect(storage.read).toHaveBeenCalledTimes(2);
+  const updated = row("Committed while waiting", 2);
+  storage.read.mockResolvedValue(known([updated]));
+  const [receive, owner] = account.observe.mock.calls[0];
+  await act(async () => {
+    account.committed();
+    await receive(
+      {
+        kind: "ownDraftChange",
+        channelId: channel,
+        rootId,
+        change: "upserted",
+      },
+      owner,
+    );
+    retry();
+  });
+  expect(state()?.value?.drafts).toEqual([updated]);
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  await act(async () => remote.resolve(true));
+  expect(account.refresh).toHaveBeenCalledTimes(3);
+  expect(state()?.status).toBe("ready");
+  expect(state()?.value?.drafts).toEqual([updated]);
+});
+
+test("draft retries from a previous team cannot retry a new failure", async () => {
+  const account = signed();
+  account.refresh.mockRejectedValue(Error("offline"));
+  const { state, change, keepReopen, retry } = open(account, files(known([])));
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  const oldRetry = keepReopen.mock.calls[0][1];
+  change({ teamId: south });
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  act(oldRetry);
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  account.refresh.mockResolvedValue(true);
+  await act(async () => retry());
+  expect(state()?.status).toBe("ready");
+  expect(account.refresh).toHaveBeenCalledTimes(3);
+});
+
+test.each([true, false])(
+  "draft retry needs a directory check newer than the departure (pending check started first: %s)",
+  async (stale) => {
+    const local = row("Rejoined", 10);
+    const account = signed();
+    account.refresh.mockRejectedValueOnce(Error("offline"));
+    const { state, recheckCatalog, beginCatalog, change, retry } = open(
+      account,
+      files(known([local])),
+      fixtureCatalog(fileChannel),
+    );
+    await waitFor(() => expect(state()?.status).toBe("failed"));
+    const [receive, owner] = account.observe.mock.calls[0];
+    const observer = new AbortController();
+    const previous = stale ? beginCatalog(observer.signal) : undefined;
+    await act(async () =>
+      receive(
+        { kind: "ownChannelMembership", change: "left", channelId: channel },
+        owner,
+      ),
+    );
+    const pending = previous ?? beginCatalog(observer.signal);
+    change({ catalogStatus: "refreshing" });
+    expect(recheckCatalog).not.toHaveBeenCalled();
+    await act(async () => {
+      retry();
+      retry();
+    });
+    expect(account.refresh).toHaveBeenCalledTimes(2);
+    expect(recheckCatalog).toHaveBeenCalledTimes(stale ? 1 : 0);
+    change({
+      catalog: fixtureCatalog(channel),
+      confirmedCatalog: pending,
+      catalogStatus: stale ? "refreshing" : "ready",
+    });
+    if (stale) {
+      expect(state()?.value?.drafts).toEqual([]);
+      change({ confirmedCatalog: beginCatalog(), catalogStatus: "ready" });
+    }
+    await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+  },
+);
+
+test.each(["online", "offline", "unchanged"])(
+  "a local draft retry checks unresolved departures only when online (%s)",
+  async (mode) => {
+    const local = row("Rejoined", 10);
+    const storage = files(known([local]));
+    const { state, recheckCatalog, account, beginCatalog, change, retry } =
+      open(signed(), storage, fixtureCatalog(fileChannel));
+    await waitFor(() => expect(state()?.status).toBe("ready"));
+    if (mode === "offline") change({ online: false });
+    if (mode !== "unchanged") {
+      const [receive, owner] = account.observe.mock.calls[0];
+      await act(async () =>
+        receive(
+          { kind: "ownChannelMembership", change: "left", channelId: channel },
+          owner,
+        ),
+      );
+    }
+    storage.read.mockRejectedValueOnce(Error("busy"));
+    await act(async () => account.committed());
+    expect(state()?.status).toBe("failed");
+    const calls = account.refresh.mock.calls.length;
+    await act(async () => {
+      retry();
+      retry();
+    });
+    expect(account.refresh).toHaveBeenCalledTimes(calls);
+    expect(recheckCatalog).toHaveBeenCalledTimes(mode === "online" ? 1 : 0);
+    if (mode === "unchanged") return;
+    expect(state()?.value?.drafts).toEqual([]);
+    if (mode === "online") {
+      change({
+        catalog: fixtureCatalog(channel),
+        confirmedCatalog: beginCatalog(),
+      });
+      await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+    }
+  },
+);
+
+test("a draft event already syncing does not block retrying a newer departure", async () => {
+  const local = row("Rejoined", 10);
+  const account = signed();
+  account.refresh.mockRejectedValueOnce(Error("offline"));
+  const { state, recheckCatalog, beginCatalog, change, retry } = open(
+    account,
+    files(known([local])),
+    fixtureCatalog(fileChannel),
+  );
+  await waitFor(() => expect(state()?.status).toBe("failed"));
+  const [receive, owner] = account.observe.mock.calls[0];
+  const held = deferred<boolean>();
+  account.refresh.mockReturnValueOnce(held.promise);
+  await act(async () => {
+    await receive(
+      {
+        kind: "ownDraftChange",
+        channelId: channel,
+        rootId,
+        change: "upserted",
+      },
+      owner,
+    );
+    await receive(
+      { kind: "ownChannelMembership", change: "left", channelId: channel },
+      owner,
+    );
+  });
+  expect(state()?.value?.drafts).toEqual([]);
+  expect(recheckCatalog).not.toHaveBeenCalled();
+  act(() => {
+    retry();
+    retry();
+  });
+  expect(recheckCatalog).toHaveBeenCalledOnce();
+  const confirmedCatalog = beginCatalog();
+  await act(async () => held.resolve(true));
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  expect(state()?.value?.drafts).toEqual([]);
+  change({ catalog: fixtureCatalog(channel), confirmedCatalog });
+  await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
 });
