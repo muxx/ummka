@@ -5,6 +5,7 @@ import { PanelState } from "./PanelState.tsx";
 import { PaneVisible } from "./pane-visible.ts";
 import {
   useDelayedVisibility,
+  useRefreshVisibility,
   type VisibilityTrigger,
 } from "./use-delayed-visibility.ts";
 import { useListHeaderFit } from "./use-list-header-fit.ts";
@@ -89,12 +90,8 @@ export function ListRefresh(props: RefreshProps) {
   return visible ? <VisibleListRefresh {...props} /> : null;
 }
 
-export function useListRefreshVisibility(active: VisibilityTrigger) {
-  return useDelayedVisibility(active, 5_000);
-}
-
 function VisibleListRefresh({ active, language, history }: RefreshProps) {
-  const visible = useListRefreshVisibility(active);
+  const visible = useRefreshVisibility(active);
   const [fading, setFading] = useState(false);
   const displayed = visible || fading;
   const indicator = useListHeaderFit<HTMLSpanElement>(displayed, language);

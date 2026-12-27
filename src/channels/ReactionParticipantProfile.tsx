@@ -20,6 +20,7 @@ import {
   ProfileWorkspace,
 } from "./profile-card-settings.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
+import { useRefreshVisibility } from "./use-delayed-visibility.ts";
 import { currentBadge, type OwnPresence } from "./use-own-presence.ts";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import { useRecipientConversationOpening } from "./use-recipient-conversation-opening.ts";
@@ -194,14 +195,9 @@ export function ReactionParticipantProfile({
     if (online && profile.status === "offline") void observation?.retry(true);
   }, [observation, online, profile.status]);
 
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    setSlow(false);
-    if (profile.status !== "refreshing") return;
-    const timer = window.setTimeout(() => setSlow(true), 1000);
-    return () => window.clearTimeout(timer);
-  }, [profile.status]);
-
+  const slow = useRefreshVisibility(
+    profile.status === "refreshing" && observation ? observation : false,
+  );
   const person = profile.value;
   const unavailable = profileUnavailable(profile) || accessRevoked;
   // The refreshed sidebar can arrive before the current mention check.
@@ -288,7 +284,7 @@ export function ReactionParticipantProfile({
   const note =
     !name && !unavailable && !online
       ? text.offlineHint
-      : name && slow && profile.status === "refreshing"
+      : name && slow
         ? text.refreshing
         : "";
   const busy = opening.kind === "creating" || opening.kind === "checking";

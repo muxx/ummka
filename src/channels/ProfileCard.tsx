@@ -22,6 +22,7 @@ import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
 import { useMinuteClock } from "./use-minute-clock.ts";
 import type { OwnPresence } from "./use-own-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
+import "./list-loading.css";
 import "./profile-card.css";
 
 const labels = {
@@ -111,7 +112,11 @@ export function ProfileCard({
   if (name && profile?.isGuest && !hideGuests) badges.push(text.guest);
   const admin = name && profile?.cardDetails?.systemAdmin;
   const email = name && profile?.cardDetails?.email;
-  const waiting = refreshing && name && !profile?.isBot && !email;
+  // Reserve the contact slot for the exact read, even when no other fact
+  // can absorb its height. An earlier reply without an email is also data.
+  const contact =
+    name && !profile?.isBot && (refreshing || profile?.cardDetails);
+  const waiting = contact && refreshing && !profile?.cardDetails;
   const showDescription = description?.trim() && (
     <p className="profile-card-description">{description}</p>
   );
@@ -169,9 +174,16 @@ export function ProfileCard({
         {!profile?.isBot && showDescription}
         {name && <CustomStatusDetail person={profile} language={language} />}
         {profile?.isBot && showDescription}
-        {note && !waiting && <p role="status">{note}</p>}
+        {!waiting && (note || (name && refreshing)) && (
+          <p
+            className={refreshing && name ? "list-announcement" : undefined}
+            role="status"
+          >
+            {note}
+          </p>
+        )}
         {children}
-        {(activity || timeZone || email || waiting) && (
+        {(activity || timeZone || contact) && (
           <div className="profile-card-facts" data-rows={reservedRows}>
             {activity && (
               <p className="profile-card-last-active">
