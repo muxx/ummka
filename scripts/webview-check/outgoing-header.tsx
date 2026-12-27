@@ -96,8 +96,14 @@ export function checkOutgoingHeader(
     const button = strong?.querySelector("button");
     if (!row || !strong || !timestamp || Boolean(button) !== confirmed)
       throw Error("Missing expected outgoing identity or profile trigger");
+    // Measure the glyphs on both sides of the receipt. Selecting the
+    // enclosing strong would include the entire name slot before delivery.
+    const text = (button ?? strong.querySelector("[data-author-name]"))
+      ?.firstChild;
+    if (!(text instanceof Text) || text.data !== name)
+      throw Error("Missing outgoing author text");
     const range = document.createRange();
-    range.selectNodeContents(button ?? strong);
+    range.selectNodeContents(text);
     if (wraps && range.getClientRects().length < 2)
       throw Error("Outgoing geometry fixture did not wrap the author's name");
     const glyphs = range.getBoundingClientRect(),

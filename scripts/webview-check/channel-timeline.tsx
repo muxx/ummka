@@ -40,6 +40,37 @@ function GroupedMessageActions({ children }: { children: ReactNode }) {
   );
 }
 
+function checkAuthorHeight(pane: HTMLElement, wrapped = false) {
+  const name = pane.querySelector(".timeline-author-line [data-author-name]");
+  const text = name?.firstChild;
+  const header = name?.closest("header");
+  if (!header || !name || !(text instanceof Text))
+    throw Error("timeline-author-text");
+  const height = header.getBoundingClientRect().height;
+  const top = pane.scrollTop;
+  if (wrapped) {
+    const pin = header.querySelector(".timeline-pin");
+    if (
+      !pin ||
+      pin.getBoundingClientRect().top < name.getBoundingClientRect().bottom - 1
+    )
+      throw Error("timeline-pin-not-wrapped");
+  }
+  // Sample the layout between React removing the name and inserting
+  // its profile button. A shorter heading can clamp the scroll offset.
+  name.removeChild(text);
+  try {
+    if (
+      height <= 0 ||
+      Math.abs(header.getBoundingClientRect().height - height) > 1 ||
+      Math.abs(pane.scrollTop - top) > 1
+    )
+      throw Error("timeline-author-collapse");
+  } finally {
+    name.prepend(text);
+  }
+}
+
 export async function checkChannelTimeline() {
   const fixture = document.createElement("div");
   if (isAndroid) fixture.dataset.android = "";
@@ -59,6 +90,7 @@ export async function checkChannelTimeline() {
     top: number,
     bottom: number,
     {
+      pinned = false,
       historical = false,
       multipleDays = false,
       pageable = false,
@@ -66,6 +98,7 @@ export async function checkChannelTimeline() {
       address,
       loadLatest,
     }: {
+      pinned?: boolean;
       historical?: boolean;
       multipleDays?: boolean;
       pageable?: boolean;
@@ -85,7 +118,7 @@ export async function checkChannelTimeline() {
           stamp + n * 1000 + (multipleDays ? Math.floor(n / 6) * 86400000 : 0),
         updateAt: stamp + n * 1000,
         editAt: 0,
-        isPinned: false,
+        isPinned: pinned,
         type: "",
         hashtags: "",
         message: `Reading long messages ${n} ${"abc".repeat(65)}`,
@@ -100,7 +133,7 @@ export async function checkChannelTimeline() {
           locale="en"
           timeZone="UTC"
           offline={false}
-          author={author}
+          author={pinned ? () => ({ name: "Alexandra Martin Vega" }) : author}
           onLoadLatest={loadLatest}
           onReadEdge={
             pageable ? (side, id) => edgeReads.push(side + "/" + id) : undefined
@@ -120,6 +153,11 @@ export async function checkChannelTimeline() {
     );
   }
   try {
+    host.style.width = "250px";
+    draw("wrapped-author", 26, 1, { pinned: true });
+    const pinnedPane = host.querySelector<HTMLElement>(".timeline-scroll");
+    if (!pinnedPane) throw Error("timeline-pinned-pane");
+    checkAuthorHeight(pinnedPane, true);
     for (const width of [320, 820]) {
       host.style.width = `${width}px`;
       const channel = `channel-${width}`;
@@ -134,6 +172,7 @@ export async function checkChannelTimeline() {
       const atEnd = () =>
         Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) < 2;
       if (!atEnd()) throw Error("timeline-cold-bottom");
+      checkAuthorHeight(pane);
       const row = host.querySelector<HTMLElement>('[data-post-id="25"]');
       if (!row) throw Error("timeline-reading-row");
       const offset = () =>
@@ -229,14 +268,18 @@ export async function checkChannelTimeline() {
       );
       const context = row(25);
       const frame = pane.getBoundingClientRect();
+      // With large text, centering a tall root can put its first line
+      // behind the sticky date. This fixture has a single day.
+      const date = pane.querySelector(".timeline-day");
+      if (!date) throw Error("timeline-linked-date");
+      const centered = frame.top + (frame.height - context.height) / 2;
+      const expected = Math.max(centered, date.getBoundingClientRect().bottom);
       if (
-        Math.abs(
-          context.top + context.height / 2 - frame.top - frame.height / 2,
-        ) > 2 ||
+        Math.abs(context.top - expected) > 2 ||
         document.activeElement !== threadInput
       )
         throw Error(
-          `Channel root top ${context.top}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
+          `Channel root top ${context.top}, expected ${expected}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
         );
     }
     pane.style.removeProperty("zoom");

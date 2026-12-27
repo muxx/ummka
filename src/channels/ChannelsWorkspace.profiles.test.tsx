@@ -495,7 +495,9 @@ test("a denied author card stays open and Escape focuses the anonymous author", 
   expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
   await act(async () => held.resolve(author));
   fireEvent.keyDown(window, { key: "Escape" });
-  expect(document.activeElement).toBe(within(row).getByText("Unknown user"));
+  expect(document.activeElement).toBe(
+    within(row).getByText("Unknown user").closest("strong"),
+  );
   expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
 });
 
