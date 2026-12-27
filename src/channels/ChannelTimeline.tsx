@@ -193,9 +193,12 @@ type ScrollProps = {
   unreadGap?: string | null;
   onGapPosition: (id: string, position: number | "end") => void;
   unreadMarker?: string | null;
+  confirmedUnread?: string | null;
+  isOpeningGap: (id: string) => boolean;
 };
 type ScrollSnapshot = ReadingSnapshot & {
   gapPosition?: number | "end";
+  retainedGapRow?: string;
   receipt?: ReturnType<typeof captureReceiptPosition>;
   focused?: HTMLElement;
   focusAnchor?: { node: HTMLElement; top: number; offset: number };
@@ -676,8 +679,39 @@ class TimelineScroller extends Component<ScrollProps> {
       historical,
       append,
     );
+    // When the gap contained only our posts, the first unread post was
+    // already visible. Keep it through both the page and the marker commit.
+    const id = previous.unreadGap;
+    let { place } = reading;
+    let retainedGapRow: string | undefined;
+    if (
+      id &&
+      id === this.props.confirmedUnread &&
+      previous.unread === this.props.unread &&
+      !this.pendingReturn &&
+      !this.linkedPost &&
+      !focusAnchor &&
+      place
+    ) {
+      const anchor = place.anchors.find((row) => row.id === id);
+      const opening =
+        typeof gapPosition === "number" &&
+        this.props.isOpeningGap(id) &&
+        (!pendingTimelineMovement(pane) || this.position.isLayoutScroll(pane));
+      // After a gesture, only retain the reader's own leading anchor.
+      if (
+        anchor &&
+        (anchor === place.anchors[0] ||
+          (opening && anchor.offset <= pane.clientHeight / 2))
+      ) {
+        retainedGapRow = id;
+        place = { ...place, anchors: [anchor] };
+      }
+    }
     return {
       ...reading,
+      place,
+      retainedGapRow,
       gapPosition,
       focusAnchor,
       receipt: !historical
@@ -765,7 +799,14 @@ class TimelineScroller extends Component<ScrollProps> {
         document.activeElement === snapshot.focused)
     )
       pane.focus({ preventScroll: true });
-    this.rememberReading(pane);
+    if (snapshot !== "hidden" && snapshot.retainedGapRow) {
+      this.props.onReaderPlacement?.();
+      this.position.rememberOpening(
+        pane,
+        this.readingContext(),
+        snapshot.retainedGapRow,
+      );
+    } else this.rememberReading(pane);
     this.observeUnread();
   }
 
@@ -1249,6 +1290,8 @@ export function ChannelTimeline({
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
         unreadGap={initialUnreadGapId}
+        confirmedUnread={manualUnreadId === undefined ? confirmed : null}
+        isOpeningGap={(id) => landedVisit.current?.gap?.id === id}
         onGapPosition={(id, position) => {
           const visit = landedVisit.current;
           if (

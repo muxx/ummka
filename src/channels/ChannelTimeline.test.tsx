@@ -1313,6 +1313,82 @@ test.each([
   },
 );
 
+test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
+  "a missing unread interval filled with own posts keeps the same visible post during %s",
+  (movement) => {
+    const unread = createLiveUnread();
+    const seen = post("seen", 1);
+    const mine = post("mine", 2, "me");
+    const after = post("after", 3);
+    const show = (step: "empty" | "gap" | "filled") => (
+      <ChannelTimeline
+        {...base}
+        page={
+          step === "filled"
+            ? page(after, mine, seen)
+            : {
+                ...page(after, seen),
+                gapsBefore: step === "gap" ? [after.id] : [],
+              }
+        }
+        unread={unread}
+        initialUnreadId={step === "empty" ? null : after.id}
+        initialUnreadGapId={step === "gap" ? after.id : null}
+      />
+    );
+    const view = render(show("empty"));
+    const pane = screen.getByRole("region");
+    const zoom = 1.25;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1800 },
+      currentCSSZoom: { value: zoom },
+    });
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const at = (top: number, height: number) =>
+          new DOMRect(0, (top - pane.scrollTop) * zoom, 400, height * zoom);
+        if (this === pane) return new DOMRect(0, 0, 400, 400 * zoom);
+        if (this.classList.contains("timeline-gap")) return at(800, 50);
+        if (this.hasAttribute("data-live-unread")) return at(1000, 20);
+        if (this.dataset.postId === seen.id) return at(600, 200);
+        if (this.dataset.postId === mine.id) return at(800, 200);
+        if (this.dataset.postId === after.id)
+          return at(
+            pane.querySelector(".timeline-gap")
+              ? 850
+              : pane.querySelector("[data-live-unread]")
+                ? 1020
+                : 1000,
+            400,
+          );
+        return bounds.call(this);
+      },
+    );
+    view.rerender(show("gap"));
+    if (movement === "hidden")
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const moved =
+      movement === "pending scroll" || movement === "delivered scroll";
+    if (moved) {
+      pane.scrollTop += 100;
+      if (movement === "delivered scroll") fireEvent.scroll(pane);
+    }
+    const offset = () =>
+      pane.querySelector('[data-post-id="after"]')?.getBoundingClientRect().top;
+    const before = offset();
+    expect(before).toBe((moved ? 18 : 118) * zoom);
+    view.rerender(show("filled"));
+    expect(
+      pane
+        .querySelector("[data-live-unread]")
+        ?.nextElementSibling?.getAttribute("data-post-id"),
+    ).toBe(after.id);
+    expect(offset()).toBe(before);
+  },
+);
+
 test("keeps the saved row before a visit gap and moves the unread divider when the gap fills", () => {
   const oldest = post("gleb", 100),
     first = post("vera", 140),

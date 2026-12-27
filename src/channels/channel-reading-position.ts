@@ -224,17 +224,19 @@ export class ChannelReadingPosition {
     const saved = this.saved;
     // A row can grow before React appends a post and before ResizeObserver
     // sees the growth. Keep the link or live end unless the reader moved.
-    if (
-      saved &&
-      isReadingVisible(pane) &&
-      isTimelineScrollPosition(pane, saved) &&
-      (((saved.manual || (saved.opening && saved.place)) &&
-        !context.centering) ||
-        (context.linkedPost &&
-          saved.place?.anchors[0]?.id === context.linkedPost) ||
-        (!historical && saved.place === null))
-    )
-      return saved;
+    if (saved && isTimelineScrollPosition(pane, saved)) {
+      // WebKit can hide the window between filling a gap and inserting
+      // the divider. The opening row still owns this unchanged offset.
+      if (saved.opening && saved.place && !context.centering) return saved;
+      if (
+        isReadingVisible(pane) &&
+        ((saved.manual && !context.centering) ||
+          (context.linkedPost &&
+            saved.place?.anchors[0]?.id === context.linkedPost) ||
+          (!historical && saved.place === null))
+      )
+        return saved;
+    }
     // Responsive rows can already have reflowed at the old pane width.
     if (saved && (context.viewportChanged || this.lastCorrection?.clamped)) {
       const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);

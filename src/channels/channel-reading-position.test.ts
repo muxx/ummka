@@ -211,3 +211,35 @@ test.each([
     expect(top).toBe(historical ? previous : extent - 400);
   },
 );
+
+test("a hidden channel retains its opening row until the divider commit", () => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const pane = document.createElement("section");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 400 },
+    scrollHeight: { value: 1800 },
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+  const position = new ChannelReadingPosition();
+  let divider = 0;
+  for (const id of ["mine", "unread"]) {
+    const row = document.createElement("article");
+    row.dataset.postId = id;
+    row.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        (id === "mine" ? 800 : 1000 + divider) - pane.scrollTop,
+        400,
+        200,
+      );
+    pane.append(row);
+  }
+  setTimelineScrollTop(pane, 880);
+  position.rememberOpening(pane, live, "unread");
+  const before = position.beforeLayout(pane, live);
+  divider = 25;
+  position.restore(pane, before);
+  expect(pane.scrollTop).toBe(905);
+  pane.scrollTop = 850;
+  expect(position.beforeLayout(pane, live).place?.anchors[0]?.id).toBe("mine");
+});
