@@ -647,6 +647,81 @@ const scope = {
   collapsedThreads: true,
 };
 
+test.each(["remote", "restricted"] as const)(
+  "a signed arrival behind a %s edge rechecks only a superseded interval",
+  async (kind) => {
+    const rows = numberedReplies(19);
+    const incoming = rows[18];
+    const saved = rows.slice(0, 18);
+    const account = {
+      lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      prepareOpeningPosts: vi.fn(),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async () => ({
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: [...rows].reverse().map((row) => ({
+            ...row,
+            rootId: root.id,
+            messageSource: undefined,
+          })),
+          next: null,
+        }),
+      ),
+      readThreadWindow: vi
+        .fn<WorkspaceConnection["readThreadWindow"]>()
+        .mockResolvedValueOnce({
+          kind: "ready",
+          root,
+          replies: saved,
+          up: { kind: "end" },
+          down: kind === "remote" ? { kind, cursor: saved[17] } : { kind },
+        })
+        .mockResolvedValueOnce({
+          kind: "ready",
+          root,
+          replies: rows,
+          up: { kind: "end" },
+          down: { kind: "end" },
+        }),
+    };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, "t".repeat(26)),
+      scope,
+      undefined,
+      root,
+      { root, replies: saved, up: { status: "end" }, down: { status: "end" } },
+    );
+    await reader.refreshEvents(
+      false,
+      [
+        {
+          kind: "created",
+          rootId: root.id,
+          channelId: root.channelId,
+          postId: incoming.id,
+          audience: { mentioned: false, following: true },
+          notification: {},
+        },
+      ],
+      [],
+      account.lifetime,
+    );
+    if (kind === "restricted") {
+      expect(reader.getSnapshot().down.status).toBe("restricted");
+      expect(reader.getSnapshot().replies).toEqual(saved);
+      expect(account.readThreadPage).toHaveBeenCalledOnce();
+    } else {
+      expect(reader.getSnapshot().down.status).toBe("end");
+      expect(reader.getSnapshot().replies).toEqual(rows);
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+    }
+    reader.close();
+  },
+);
+
 test.each([
   ["empty", 121],
   ["nonempty", 121],
