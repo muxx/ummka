@@ -51,7 +51,7 @@ export function useChannelListControls<Row>({
   previousDenial?: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
-  refresh?: RefreshCopy & { scope: string };
+  refresh?: RefreshCopy & { scope: string; keepDetailOnEmpty?: boolean };
   stateId?: string;
   empty: { title: string; message?: string };
 }) {
@@ -247,7 +247,7 @@ export function useChannelListControls<Row>({
       : undefined,
     language,
     !hidden,
-    activeWarning && !state.pages.length
+    activeWarning && !state.pages.length && !activeWarning.keepDetailOnEmpty
       ? {
           ...activeWarning,
           detail: t.restart,

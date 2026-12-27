@@ -115,7 +115,13 @@ export function ChannelMemberPicker({
     search: field,
     automatic: false,
     online,
-    refresh: { ...t.refresh, scope: JSON.stringify([channelId, term]) },
+    // Selected people can be submitted while the first search page is pending.
+    // The header must still distinguish the read from the footer write.
+    refresh: {
+      ...t.refresh,
+      scope: JSON.stringify([channelId, term]),
+      keepDetailOnEmpty: true,
+    },
     accessError: online && !allowed ? t.cannotAdd : undefined,
     language,
     copy: {

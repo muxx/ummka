@@ -1602,27 +1602,29 @@ test.each(["pending", "failed"] as const)(
   },
 );
 
-test.each(["refused", "unconfirmed"] as const)(
+test.each(["refused", "unconfirmed", "pending search"] as const)(
   "refreshing candidates after a partial add keeps the %s result separate",
   async (kind) => {
+    const pending = kind === "pending search";
     const { props, read } = setup();
     const { api, candidates, members, check } = management();
     const eve = member("eve");
     read.mockResolvedValue({ members: [ada], nextPage: null });
+    candidates.mockResolvedValueOnce({
+      profiles: [lin.profile, eve.profile],
+      nextPage: null,
+    });
+    if (pending) candidates.mockReturnValueOnce(new Promise<never>(() => {}));
     candidates
-      .mockResolvedValueOnce({
-        profiles: [lin.profile, eve.profile],
-        nextPage: null,
-      })
       .mockRejectedValueOnce(Error("offline"))
       .mockRejectedValueOnce(Error("still offline"))
       .mockResolvedValue({ profiles: [eve.profile], nextPage: null });
     members
       .mockResolvedValueOnce({ kind: "applied" })
       .mockResolvedValueOnce(
-        kind === "refused"
+        kind !== "unconfirmed"
           ? {
-              kind,
+              kind: "refused",
               refusal: {
                 status: 403,
                 code: "fixture_refusal",
@@ -1645,35 +1647,45 @@ test.each(["refused", "unconfirmed"] as const)(
       name: /eve Example/,
     });
     fireEvent.click(held);
+    if (pending) {
+      fireEvent.change(picker.getByRole("searchbox"), {
+        target: { value: "eve" },
+      });
+      await waitFor(() => expect(candidates).toHaveBeenCalledTimes(2));
+    }
     fireEvent.click(picker.getByRole("button", { name: "Add" }));
 
     const reason = { name: "Couldn’t update the candidate list" };
     const warning = await picker.findByRole("button", reason);
-    const submit = { name: kind === "refused" ? "Try again" : "Check" };
+    const submit = { name: kind !== "unconfirmed" ? "Try again" : "Check" };
     const remaining = picker.getByRole("button", submit);
     fireEvent.click(warning);
     const dialog = within(screen.getByRole("dialog", reason));
     expect(dialog.getByText(/won’t add anyone/)).toBeTruthy();
-    expect(candidates).toHaveBeenCalledTimes(2);
+    expect(candidates).toHaveBeenCalledTimes(pending ? 3 : 2);
     const refresh = { name: "Refresh list" };
     fireEvent.click(dialog.getByRole("button", refresh));
     fireEvent.click(await dialog.findByRole("button", refresh));
     await waitFor(() =>
       expect(screen.queryByRole("dialog", reason)).toBeNull(),
     );
-    expect(candidates).toHaveBeenCalledTimes(4);
+    expect(candidates).toHaveBeenCalledTimes(pending ? 5 : 4);
     expect(members).toHaveBeenCalledTimes(2);
     expect(check).not.toHaveBeenCalled();
-    expect(held.isConnected && held.checked).toBe(true);
+    const selected = picker.getByRole<HTMLInputElement>("checkbox", {
+      name: /eve Example/,
+    });
+    expect(selected.checked).toBe(true);
+    if (!pending) expect(selected).toBe(held);
     expect(picker.queryByRole("checkbox", { name: /lin Example/ })).toBeNull();
     expect(picker.getByRole("button", submit)).toBe(remaining);
     expect(picker.getByText(/Added 1 of 2/)).toBeTruthy();
     fireEvent.click(remaining);
     await waitFor(() => expect(remaining.isConnected).toBe(false));
-    expect(members).toHaveBeenCalledTimes(kind === "refused" ? 3 : 2);
-    expect(check).toHaveBeenCalledTimes(kind === "refused" ? 0 : 1);
+    expect(members).toHaveBeenCalledTimes(kind !== "unconfirmed" ? 3 : 2);
+    expect(check).toHaveBeenCalledTimes(kind !== "unconfirmed" ? 0 : 1);
     expect(
-      (kind === "refused" ? members : check).mock.calls.at(-1)?.[0].userId,
+      (kind !== "unconfirmed" ? members : check).mock.calls.at(-1)?.[0].userId,
     ).toBe(eve.profile.id);
   },
 );
