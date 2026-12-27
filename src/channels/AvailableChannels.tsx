@@ -302,6 +302,7 @@ export function AvailableChannels({
   const available = useMemo(() => {
     if (!active || !online || !retained || !refreshIssue || !model) return;
     return {
+      query,
       blocked: refreshDisabled,
       label: pageRetry && !searching ? text.retryRefresh : common.retry,
       retry: (keyboard: boolean) => {
@@ -328,6 +329,7 @@ export function AvailableChannels({
     refreshIssue,
     model,
     refreshDisabled,
+    query,
     pageRetry,
     searching,
     text.retryRefresh,

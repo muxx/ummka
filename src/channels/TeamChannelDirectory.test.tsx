@@ -678,6 +678,35 @@ function browseWide() {
   browse();
 }
 
+test.each(["ready", "network"] as const)(
+  "withdrawing browse permission closes Available details when My channels is %s",
+  async (status) => {
+    const { account, update, refresh } = setup();
+    account.readChannelDirectoryPage
+      .mockResolvedValueOnce({ items: [available], hasMore: false })
+      .mockRejectedValueOnce(Error("offline"));
+    browse();
+    await screen.findByRole("button", { name: "Release notes" });
+    update({ visible: false });
+    update({});
+    const warning = await screen.findByRole("button", {
+      name: "Couldn’t update channels",
+    });
+    fireEvent.click(warning);
+    const dialog = within(screen.getByRole("dialog"));
+    dialog.getByRole("button", { name: "Try again" }).focus();
+    update({ canBrowse: false, state: { ...readState(), status } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      status === "ready"
+        ? screen.getByRole("heading", { name: "Directory" })
+        : screen.getByRole("button", { name: "Couldn’t update channels" }),
+    );
+    expect(refresh).not.toHaveBeenCalled();
+    expect(account.readChannelDirectoryPage).toHaveBeenCalledTimes(2);
+  },
+);
+
 test("refreshing an empty search keeps the result, announces failures and restores retry focus", async () => {
   vi.useFakeTimers();
   const { account, update } = setup();

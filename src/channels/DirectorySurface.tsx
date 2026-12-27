@@ -26,6 +26,7 @@ export type DirectoryProgress = {
   refreshing: boolean;
   issue?: "storage" | "network" | "offline";
   available?: {
+    query: string;
     retry: (keyboard: boolean) => void;
     restoreFocus: () => void;
     blocked: boolean;
@@ -240,6 +241,7 @@ export function DirectoryHeading({
           viewport: heading,
           storage,
           busy: retrying || (!!available && !!progress?.refreshing),
+          scope: available?.query,
           blocked: available?.blocked,
           restoreFocus: available?.restoreFocus,
           retry:

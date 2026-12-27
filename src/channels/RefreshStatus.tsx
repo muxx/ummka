@@ -98,6 +98,7 @@ type RefreshAction = Omit<HistoryRefreshFailure, "busy" | "retry"> & {
   blocked?: boolean;
   retry: (keyboard: boolean) => void;
   restoreFocus?: () => void;
+  scope?: string;
 };
 type RefreshCopy = {
   reason: string;
@@ -124,7 +125,12 @@ export function useRefreshStatus(
     language,
     setFit,
   );
-  const [details, setDetails] = useState<HTMLButtonElement>();
+  // An open explanation must never take over a different list’s retry.
+  const [popup, setPopup] = useState<{
+    owner: HTMLButtonElement;
+    scope?: string;
+  }>();
+  const details = popup?.scope === failure?.scope ? popup?.owner : undefined;
   const retry = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const focused = useRef<(() => void) | null>(null);
@@ -151,7 +157,8 @@ export function useRefreshStatus(
     if (reported !== result) setReported(undefined);
   }, [reported, result]);
   useLayoutEffect(() => {
-    if (!failure || !visible || below) setDetails(undefined);
+    if (popup && (!failure || !visible || below || !details))
+      setPopup(undefined);
     if (details && below && visible && failure) {
       retry.current?.focus({ preventScroll: true });
       return;
@@ -167,7 +174,7 @@ export function useRefreshStatus(
       else focused.current();
     }
     if (!failure || !visible) focused.current = null;
-  }, [failure, visible, below, compact, details, busy]);
+  }, [failure, visible, below, compact, details, popup, busy]);
 
   // Deliver each completion to one live region. Closing or reopening the
   // dialog while the other read is pending must not replay the result.
@@ -189,9 +196,11 @@ export function useRefreshStatus(
   if (!failure) return { announcement: undefined, success };
   function remember() {
     if (failure)
-      focused.current =
-        failure.restoreFocus ??
-        (() => failure.viewport.current?.focus({ preventScroll: true }));
+      focused.current = () => {
+        failure.restoreFocus?.();
+        if (document.activeElement === document.body)
+          failure.viewport.current?.focus({ preventScroll: true });
+      };
   }
   function forget(event: FocusEvent) {
     if (event.relatedTarget) focused.current = null;
@@ -257,7 +266,10 @@ export function useRefreshStatus(
                     // WebKit can leave the prior heading focused after a pointer
                     // click. Give the modal a return target owned by this status.
                     event.currentTarget.focus({ preventScroll: true });
-                    setDetails(event.currentTarget);
+                    setPopup({
+                      owner: event.currentTarget,
+                      scope: failure.scope,
+                    });
                   }
             }
           >
@@ -284,7 +296,7 @@ export function useRefreshStatus(
             failure={failure}
             dismiss={() => {
               setReported(result);
-              setDetails(undefined);
+              setPopup(undefined);
               (busy && !compact ? retry : opener).current?.focus({
                 preventScroll: true,
               });
