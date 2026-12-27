@@ -6,7 +6,7 @@ import {
   type WorkingDraftRow,
   type WorkingDraftSelection,
 } from "./working-draft-selection.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
   WorkspaceConnection,
@@ -22,7 +22,7 @@ type Scope = {
 export type DraftListAvailability = {
   online: boolean;
   catalog: TeamSidebar | null;
-  catalogPending?: boolean;
+  catalogStatus?: WorkspaceRead<TeamSidebar>["status"];
   confirmedCatalog?: number;
   departed?: ReadonlySet<string>;
   installation?: boolean | null;
@@ -300,24 +300,28 @@ export function createWorkingDraftList(
     if (accessUnresolved(list)) list.scope.recheckCatalog();
   }
 
+  function catalogPending(status: DraftListAvailability["catalogStatus"]) {
+    return status === "loading" || status === "refreshing";
+  }
+
   function retryCatalog(list: OpenList, needsSync: boolean) {
-    const { online, catalog, catalogPending } = list.availability;
+    const { online, catalog, catalogStatus } = list.availability;
     if (!online || list.catalogRetry === "requested") return;
-    if (catalogPending) {
-      // Share the observer, but keep the access check until it starts
-      // its signed phase. The preceding local read can fail on its own.
+    if (catalogPending(catalogStatus)) {
+      // Share a check that can cover this departure, including its storage
+      // preflight. Only a newer departure needs a replacement immediately.
       const attempt = signedCatalog;
-      if (!attempt || attempt.signal.aborted) {
+      const outdated =
+        attempt &&
+        !attempt.signal.aborted &&
+        observation &&
+        Array.from(observation.channels.values()).some(
+          (departure) => departure >= attempt.order,
+        );
+      if (!outdated) {
         if (accessUnresolved(list)) list.catalogRetry = "shared";
         return;
       }
-      if (!observation) return;
-      if (
-        !Array.from(observation.channels.values()).some(
-          (departure) => departure >= attempt.order,
-        )
-      )
-        return;
     } else if (!(needsSync && !catalog) && !accessUnresolved(list)) return;
     // Two activations may arrive before the workspace publishes pending.
     list.catalogRetry = "requested";
@@ -335,7 +339,8 @@ export function createWorkingDraftList(
       const order = ++catalogOrder;
       if (signal) {
         signedCatalog = { signal, order };
-        if (active) active.catalogRetry = undefined;
+        if (active?.catalogRetry === "requested")
+          active.catalogRetry = undefined;
       }
       return order;
     },
@@ -384,12 +389,11 @@ export function createWorkingDraftList(
       if (list?.scope !== scope) return;
       const previous = list.availability;
       list.availability = availability;
-      const missedCheck =
-        list.catalogRetry === "shared" && !availability.catalogPending;
+      const shared = list.catalogRetry === "shared";
       if (
         !availability.online ||
-        list.catalogRetry === "requested" ||
-        missedCheck
+        !shared ||
+        !catalogPending(availability.catalogStatus)
       )
         list.catalogRetry = undefined;
       if (
@@ -422,7 +426,10 @@ export function createWorkingDraftList(
         else if (request?.list === list) request.controller.abort();
         publish(list);
       }
-      if (missedCheck) retryCatalog(list, false);
+      // A storage failure can precede the signed read. Retry once while
+      // access is unresolved. A failure of our own retry cannot loop.
+      if (shared && availability.catalogStatus === "storage")
+        retryCatalog(list, false);
       const installation = availability.installation;
       if (
         installation !== undefined &&

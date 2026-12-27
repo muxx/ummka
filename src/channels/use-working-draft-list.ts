@@ -27,7 +27,7 @@ export function useObserveWorkingDrafts(
   {
     online,
     catalog,
-    catalogPending,
+    catalogStatus,
     confirmedCatalog,
     departed,
     installation,
@@ -45,12 +45,12 @@ export function useObserveWorkingDrafts(
     () => ({
       online,
       catalog,
-      catalogPending,
+      catalogStatus,
       confirmedCatalog,
       departed,
       installation,
     }),
-    [online, catalog, catalogPending, confirmedCatalog, departed, installation],
+    [online, catalog, catalogStatus, confirmedCatalog, departed, installation],
   );
   const availability = useEffectEvent(() => current);
   useLayoutEffect(() => {

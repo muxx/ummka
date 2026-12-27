@@ -115,7 +115,7 @@ type Props = {
   files: WorkingDraftFiles | null;
   teamId: string;
   catalog: TeamSidebar | null;
-  catalogPending?: boolean;
+  catalogStatus?: "refreshing" | "ready";
   confirmedCatalog?: number;
   departed?: ReadonlySet<string>;
   installation?: boolean | null;
@@ -153,7 +153,7 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
   useObserveWorkingDrafts(account, input.teamId, input.files, {
     online: input.online,
     catalog: input.catalog,
-    catalogPending: input.catalogPending,
+    catalogStatus: input.catalogStatus,
     confirmedCatalog: input.confirmedCatalog,
     departed: input.departed,
     installation: input.installation,
@@ -1068,7 +1068,7 @@ test.each([true, false])(
       ),
     );
     const pending = previous ?? beginCatalog(observer.signal);
-    change({ catalogPending: true });
+    change({ catalogStatus: "refreshing" });
     expect(recheckCatalog).not.toHaveBeenCalled();
     await act(async () => {
       retry();
@@ -1079,11 +1079,11 @@ test.each([true, false])(
     change({
       catalog: fixtureCatalog(channel),
       confirmedCatalog: pending,
-      catalogPending: stale,
+      catalogStatus: stale ? "refreshing" : "ready",
     });
     if (stale) {
       expect(state()?.value?.drafts).toEqual([]);
-      change({ confirmedCatalog: beginCatalog(), catalogPending: false });
+      change({ confirmedCatalog: beginCatalog(), catalogStatus: "ready" });
     }
     await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
   },

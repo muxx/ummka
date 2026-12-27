@@ -1224,9 +1224,11 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
-  "draft retry shares reconnect until the signed check (local read succeeds: %s)",
-  async (succeeds) => {
+test
+  .skipIf(!buildPlatform.targetPlatform)
+  .each(["success", "initial read", "reservation", "repeated reservation"])(
+  "draft retry shares reconnect or recovers one local failure (%s)",
+  async (stage) => {
     const channelId = "x".repeat(26);
     const { account, refresh } = await failedDraftSync(true, [
       { ...channelDraft, channelId },
@@ -1260,7 +1262,17 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed);
     expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
     if (!saved) throw Error("Missing team");
+    const reservation = stage.endsWith("reservation");
+    const repeated = stage === "repeated reservation";
     account.refreshTeamSidebar.mockResolvedValue(true);
+    if (reservation)
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    if (repeated)
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
     directory.mockResolvedValue({
       ...saved,
       data: {
@@ -1272,12 +1284,16 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
       },
     });
     await act(async () =>
-      succeeds
+      stage !== "initial read"
         ? held.resolve(saved)
         : held.reject("history_storage_unavailable"),
     );
-    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(signed + 1);
-    expect(screen.getByRole("button", { name: /^Drafts/ })).toBeTruthy();
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(
+      signed + (reservation ? 2 : 1),
+    );
+    expect(Boolean(screen.queryByRole("button", { name: /^Drafts/ }))).toBe(
+      !repeated,
+    );
   },
 );
 
