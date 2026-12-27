@@ -1076,7 +1076,7 @@ test("renders old cache and unknown system events with their original Markdown a
   ).toBe("auto");
 });
 
-test.each(["none", "pending", "delivered", "manual"] as const)(
+test.each(["none", "pending", "delivered", "manual", "latest"] as const)(
   "a missing unread interval waits for confirmation and respects %s movement",
   (movement) => {
     const unread = createLiveUnread();
@@ -1086,6 +1086,7 @@ test.each(["none", "pending", "delivered", "manual"] as const)(
     const show = (state: "empty" | "gap" | "joined") => (
       <ChannelTimeline
         {...base}
+        onLoadLatest={vi.fn()}
         offline
         page={
           state === "gap"
@@ -1103,8 +1104,15 @@ test.each(["none", "pending", "delivered", "manual"] as const)(
     const view = render(show("empty"));
     const pane = screen.getByRole("region");
     let height = 400;
+    let top = pane.scrollTop;
     Object.defineProperties(pane, {
       clientHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, 1800 - height));
+        },
+      },
       scrollHeight: { value: 1800 },
     });
     const original = HTMLElement.prototype.getBoundingClientRect;
@@ -1137,6 +1145,17 @@ test.each(["none", "pending", "delivered", "manual"] as const)(
 
     view.rerender(show("gap"));
     expect(pane.scrollTop).toBe(732);
+    if (movement === "latest") {
+      fireEvent.scroll(pane);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Jump to latest message" }),
+      );
+      expect(pane.scrollTop).toBe(1400);
+      view.rerender(show("joined"));
+      expect(marker()).toBe(first.id);
+      expect(pane.scrollTop).toBe(1400);
+      return;
+    }
     if (movement !== "none") {
       pane.scrollTop = 852;
       if (movement === "delivered") fireEvent.scroll(pane);

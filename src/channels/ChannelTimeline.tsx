@@ -188,6 +188,7 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
   onScrollIntent?: () => void;
+  onJump?: () => void;
 };
 type ScrollSnapshot = ReadingSnapshot & {
   receipt?: ReturnType<typeof captureReceiptPosition>;
@@ -385,6 +386,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || !focusLiveUnread(pane, id, loaded)) return false;
     this.cancelArrival();
     this.position.resetCorrection();
+    this.props.onJump?.();
     return true;
   }
   jumpToEnd(moveFocus: boolean, postId = this.props.page?.posts[0]?.id) {
@@ -392,6 +394,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane) return;
     this.cancelArrival();
     this.position.jumpToEnd(pane, this.props.historical);
+    this.props.onJump?.();
     if (moveFocus) {
       const row =
         postId &&
@@ -1021,6 +1024,10 @@ export function ChannelTimeline({
     unread: LiveUnread | undefined;
     gapInset?: number;
   } | null>(null);
+  function consumeLanding() {
+    // Successful jumps and manual scrolling both override automatic placement.
+    landedVisit.current = { channelId, unread };
+  }
   useLayoutEffect(() => {
     const target = initialUnreadGapId ?? confirmed;
     if (!visible || !target || manualUnreadId !== undefined) return;
@@ -1152,9 +1159,9 @@ export function ChannelTimeline({
         onPrepareEdge={onPrepareEdge}
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
+        onJump={consumeLanding}
         onScrollIntent={() => {
-          // A late divider can still appear, but this visit has already landed.
-          landedVisit.current = { channelId, unread };
+          consumeLanding();
           cancelLatestJump();
         }}
         messages={ordered}
