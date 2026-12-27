@@ -17,7 +17,9 @@ import {
 } from "./workspace-data.ts";
 
 type Destination = { channelId: string; channelKind: "D" | "G" };
-type Verification = Destination | { recipientId: string };
+type Verification =
+  | (Destination & { existing?: true })
+  | { recipientId: string };
 type Directory = WorkspaceRead<TeamSidebar>;
 type Room = TeamSidebar["data"]["channels"][number];
 type Opening =
@@ -110,7 +112,8 @@ export function useRecipientConversationOpening({
     // A directory check after a write still requires a successful refresh.
     const usable =
       directory.status === "ready" ||
-      (opening.before === null &&
+      ("existing" in target &&
+        opening.before === null &&
         directory.status !== "offline" &&
         mayKeepCache(directory.status));
     const room = usable && confirmedRoom(directory, target, userId);
@@ -156,7 +159,11 @@ export function useRecipientConversationOpening({
       ids.length === 1 &&
       confirmedRoom(currentDirectory.current, { recipientId: ids[0] }, userId);
     if (existing) {
-      found(existing, { channelId: existing.id, channelKind: "D" });
+      found(existing, {
+        channelId: existing.id,
+        channelKind: "D",
+        existing: true,
+      });
       return;
     }
     const controller = new AbortController();
@@ -170,7 +177,11 @@ export function useRecipientConversationOpening({
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
         const room = confirmedRoom(currentDirectory.current, result, userId);
-        if (room) found(room, result);
+        if (
+          room &&
+          (!requireConfirmation || currentDirectory.current.status === "ready")
+        )
+          found(room, result);
         else check(result);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
       else if (result.kind === "unconfirmed") uncertain(ids);

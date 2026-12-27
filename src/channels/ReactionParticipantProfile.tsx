@@ -41,6 +41,7 @@ const copy = {
     unconfirmed: "Couldn’t confirm that the conversation was created.",
     checkFailed: "Couldn’t check whether the conversation was created.",
     noConversation: "The conversation isn’t in the updated list.",
+    existingFailed: "Couldn’t refresh the conversation list.",
   },
   ru: {
     offline: "Нет связи",
@@ -56,6 +57,7 @@ const copy = {
     unconfirmed: "Не удалось подтвердить создание беседы",
     checkFailed: "Не удалось проверить, появилась ли беседа",
     noConversation: "Беседы пока нет в обновлённом списке",
+    existingFailed: "Не удалось обновить список бесед",
   },
 };
 const loading = { status: "loading", value: null } as const;
@@ -291,9 +293,12 @@ export function ReactionParticipantProfile({
         : "";
   const busy = opening.kind === "creating" || opening.kind === "checking";
   const actionable = Boolean(name && (self ? workspace : online && !busy));
-  const unconfirmed =
-    (opening.kind === "missing" || opening.kind === "checking") &&
-    "recipientId" in opening.target;
+  const target =
+    opening.kind === "missing" || opening.kind === "checking"
+      ? opening.target
+      : undefined;
+  const unconfirmed = target && "recipientId" in target;
+  const existing = target && "existing" in target;
   const action = self
     ? ownProfileCopy[language].edit
     : unconfirmed
@@ -303,14 +308,16 @@ export function ReactionParticipantProfile({
         : text.message;
   const progress = {
     creating: recipientText.creating,
-    checking: unconfirmed ? text.checking : recipientText.adding,
+    checking: unconfirmed || existing ? text.checking : recipientText.adding,
     missing:
-      unconfirmed && opening.kind === "missing"
+      (unconfirmed || existing) && opening.kind === "missing"
         ? opening.outcome === "absent"
           ? text.noConversation
-          : opening.outcome === "unavailable"
-            ? text.checkFailed
-            : text.unconfirmed
+          : existing
+            ? text.existingFailed
+            : opening.outcome === "unavailable"
+              ? text.checkFailed
+              : text.unconfirmed
         : recipientText.refreshFailed,
     pick: opening.kind === "pick" ? opening.problem : undefined,
   }[opening.kind];
