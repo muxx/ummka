@@ -368,19 +368,19 @@ export function WorkingDraftHeading({
   language,
   source,
   viewport,
-  online,
 }: {
   id: string;
   heading: RefObject<HTMLHeadingElement | null>;
   language: EntryLanguage;
   source: Source;
   viewport: RefObject<HTMLDivElement | null>;
-  online: boolean;
 }) {
   const text = copy[language];
   const visible = useContext(PaneVisible);
   const { value, failure } = source.state;
   const retained = !!value?.drafts.length;
+  // Use one snapshot for both the live message and the lifetime of its dialog.
+  const online = source.state.status !== "offline" && !failure?.offline;
   const offline = retained && !online;
   const disabled = retained && !offline && value?.server.kind === "disabled";
   const local = !!failure?.local;

@@ -4794,7 +4794,6 @@ export function ChannelsWorkspace({
                   language={language}
                   source={workingDraftsView}
                   viewport={draftViewport}
-                  online={online}
                 />
               )
             : inbox.visible

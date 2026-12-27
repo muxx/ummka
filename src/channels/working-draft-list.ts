@@ -38,7 +38,13 @@ type Status =
 type Snapshot = {
   value: Drafts | null;
   status: Status;
-  failure?: { local: boolean; sync: boolean; busy: boolean; syncPaused?: true };
+  failure?: {
+    local: boolean;
+    sync: boolean;
+    busy: boolean;
+    offline?: true;
+    syncPaused?: true;
+  };
 };
 type Refresh = "workspace" | "signed";
 
@@ -145,6 +151,7 @@ export function createWorkingDraftList(
       snapshot.failure = {
         local: list.readFailed,
         sync,
+        ...(!list.availability.online && { offline: true }),
         // A hidden network failure is not a completed check.
         ...(list.syncIssue === "failed" && !sync && { syncPaused: true }),
         busy:
@@ -238,31 +245,33 @@ export function createWorkingDraftList(
     } = attempt;
     const { account, teamId } = list.scope;
     try {
-      let superseded = false;
+      // Publication precedes release of the native ticket. A disconnect can
+      // cancel that wait, but the committed snapshot already needs a reread.
+      let checked = false;
+      function readCheckedSnapshot() {
+        if (checked || active !== list || signal.aborted) return;
+        checked = true;
+        list.syncIssue =
+          list.syncIssue && list.value?.drafts.length ? "reading" : undefined;
+        readAgain(list);
+      }
       const applied = await account.refreshStoredSyncedDrafts(teamId, signal, {
-        superseded() {
-          superseded = true;
-        },
+        superseded: readCheckedSnapshot,
         installation,
         published(kind) {
           if (active !== list || signal.aborted) return;
           list.serverState = kind;
-          if (kind !== "forbidden") return;
+          if (kind !== "forbidden") return readCheckedSnapshot();
           attempt.refused = true;
           observation?.teams.set(teamId, catalogOrder);
           list.value = null;
           publish(list);
         },
       });
-      if (active !== list || signal.aborted) return;
-      // A retry is still pending until the published snapshot can replace
-      // the retained rows, including a reread queued behind a local read.
-      // Without a native ticket no signed check ran. Keep any earlier failure.
-      if (applied || superseded)
-        list.syncIssue =
-          list.syncIssue && list.value?.drafts.length ? "reading" : undefined;
-      // Even a superseded ticket can leave a newer signed snapshot in SQLite.
-      readAgain(list);
+      if (checked || active !== list || signal.aborted) return;
+      if (applied) readCheckedSnapshot();
+      // No ticket means the signed check never started. Preserve its failure.
+      else readAgain(list);
     } catch (error) {
       if (!signal.aborted) fail(list, "network", error);
     } finally {
