@@ -180,7 +180,6 @@ export function TeamMembersDialog({
     channelId: teamId,
     query: term,
     online: online && !directoryDenied,
-    keepDenialOffline: true,
     owner: account,
     id: memberId,
     async load(page, signal) {
@@ -224,6 +223,19 @@ export function TeamMembersDialog({
     },
     [opener],
   );
+  // Neither reconnecting nor aborting a recheck proves access was restored.
+  const [refusal, setRefusal] = useState<{
+    account: typeof account;
+    teamId: string;
+  }>();
+  const remembered = refusal?.account === account && refusal.teamId === teamId;
+  const status = reading.state.status;
+  const denied =
+    directoryDenied ||
+    status === "denied" ||
+    (remembered && status !== "ready");
+  if (denied && !remembered) setRefusal({ account, teamId });
+  if (!denied && refusal) setRefusal(undefined);
   const controls = useChannelListControls({
     reading,
     automatic: false,
@@ -231,13 +243,13 @@ export function TeamMembersDialog({
     heading,
     search,
     online,
-    accessError: directoryDenied ? text.denied : undefined,
+    // A failed recheck still needs its retry control while connected.
+    accessError: denied && status !== "failed" ? text.denied : undefined,
     language,
     copy: text,
     stateId,
     empty: { title: term ? text.noMatches : text.empty },
   });
-  const denied = directoryDenied || reading.state.status === "denied";
   useLayoutEffect(() => {
     if (!denied) return;
     checkRequest.current?.abort();

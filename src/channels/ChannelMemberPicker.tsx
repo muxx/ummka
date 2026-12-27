@@ -115,7 +115,7 @@ export function ChannelMemberPicker({
     search: field,
     automatic: false,
     online,
-    accessError: allowed ? undefined : t.cannotAdd,
+    accessError: online && !allowed ? t.cannotAdd : undefined,
     language,
     copy: {
       more: t.more,

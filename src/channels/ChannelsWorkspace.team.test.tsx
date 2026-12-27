@@ -1229,6 +1229,20 @@ test.each(["directory", "roster"])(
       roster.getByRole("heading", { name: /You don’t have access/ }),
     ).toBeTruthy();
     expect(roster.queryByRole("listitem")).toBeNull();
+    const pending = deferred<Awaited<ReturnType<typeof read>>>();
+    read.mockReturnValueOnce(pending.promise);
+    const count = read.mock.calls.length;
+    await act(async () => account.setOnline(true));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(count + 1));
+    const signal = read.mock.calls.at(-1)?.[2];
+    await act(async () => account.setOnline(false));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => pending.resolve({ members: [], nextPage: null }));
+    expect(roster.queryByText("No connection")).toBeNull();
+    expect(
+      roster.getByRole("heading", { name: /You don’t have access/ }),
+    ).toBeTruthy();
+    expect(roster.queryByRole("listitem")).toBeNull();
     await act(async () => account.setOnline(true));
     await actions();
     fireEvent.click(await screen.findByRole("button", { name: "Check" }));
