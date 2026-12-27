@@ -745,7 +745,8 @@ test.each(["more", "end", "empty", "another control"] as const)(
       refresh = model.refreshReadState(new AbortController().signal);
     });
     const panel = screen.getByRole("tabpanel");
-    expect(document.activeElement).toBe(panel);
+    expect(document.activeElement).toBe(more());
+    expect(more().getAttribute("aria-disabled")).toBe("true");
     const tab = screen.getByRole("tab", { selected: true });
     if (outcome === "another control") tab.focus();
     await act(async () => {
@@ -1345,3 +1346,75 @@ test("a replacement after following updates the header cause without creating an
   expect(screen.queryByRole("dialog")).toBeNull();
   act(() => model.close());
 });
+
+test.each(["follow", "refresh"])(
+  "a retained list keeps its page boundary through %s failure and header retry",
+  async (source) => {
+    const { read, model } = setup();
+    const a = item("a", "Loaded discussion");
+    const page = { items: [a], nextBefore: a.id };
+    let reject!: (e: Error) => void;
+    let finish!: () => void;
+    read
+      .mockResolvedValueOnce(page)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(page);
+          }),
+      );
+    await act(() => model.show("followed"));
+    const list = screen.getByRole("tabpanel");
+    list.scrollTop = 920;
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    const footer = button.closest(".page-edge");
+    const caption = footer?.textContent;
+    function retained() {
+      expect(button.isConnected).toBe(true);
+      expect(button.closest(".page-edge")).toBe(footer);
+      expect(footer?.textContent).toBe(caption);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(list.scrollTop).toBe(920);
+      fireEvent.click(button);
+    }
+    await act(async () => {
+      void (source === "follow"
+        ? model.confirmFollow()
+        : model.refreshReadState());
+    });
+    retained();
+    await act(async () => reject(Error("network")));
+    retained();
+    expect(read).toHaveBeenCalledTimes(2);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Couldn’t update discussions" }),
+    );
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Try again",
+        }),
+      );
+    });
+    retained();
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => finish());
+    expect(button.isConnected).toBe(true);
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(list.scrollTop).toBe(920);
+    expect(read.mock.calls.map(([q]) => q.before)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    act(() => model.close());
+  },
+);

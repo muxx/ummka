@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { draftCopy } from "./draft-copy.ts";
@@ -528,7 +529,12 @@ export function ThreadInboxPane({
     prefix,
     visible,
   ]);
-  const error = !["idle", "loading", "ready"].includes(page.status);
+  // A replacement read owns the header. Keep the existing cursor control
+  // mounted so the scroll range cannot shrink under the last visible row.
+  const error =
+    !page.refreshFailure && !["idle", "loading", "ready"].includes(page.status);
+  const loadingPage = !page.refreshing && page.status === "loading";
+  const cursorUnavailable = !error && page.status !== "ready";
   const countsError = !totals.value && failedRead(totals.status);
   const retryCounts = useRef<HTMLButtonElement>(null);
   const retrying = useRef(false);
@@ -1036,28 +1042,31 @@ export function ThreadInboxPane({
             />
           )
         ) : (
-          !page.refreshing &&
-          (error || page.status === "loading" || page.nextBefore) && (
+          (error || loadingPage || page.nextBefore) && (
             <PageEdge
               surface="list"
               ref={edge}
               className="page-edge--inbox"
-              loading={page.status === "loading"}
+              loading={loadingPage}
               failed={error}
               description={
                 error
                   ? `${text.moreError} ${reason}`
-                  : page.status === "ready"
-                    ? text.earlier
-                    : text.loading
+                  : loadingPage
+                    ? text.loading
+                    : text.earlier
               }
             >
-              {(error || (page.status === "ready" && page.nextBefore)) && (
+              {!loadingPage && (
                 <button
                   className="page-edge__action text-action"
                   type="button"
+                  aria-disabled={cursorUnavailable || undefined}
+                  onKeyDown={(event) =>
+                    guardButtonActivation(event, cursorUnavailable)
+                  }
                   onFocus={(event) => rememberPageControl(event.currentTarget)}
-                  onClick={readPage}
+                  onClick={cursorUnavailable ? undefined : readPage}
                 >
                   {error ? workspace.retry : text.more}
                 </button>
