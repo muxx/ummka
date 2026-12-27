@@ -228,7 +228,8 @@ export class ChannelReadingPosition {
       saved &&
       isReadingVisible(pane) &&
       isTimelineScrollPosition(pane, saved) &&
-      (((saved.manual || saved.opening) && !context.centering) ||
+      (((saved.manual || (saved.opening && saved.place)) &&
+        !context.centering) ||
         (context.linkedPost &&
           saved.place?.anchors[0]?.id === context.linkedPost) ||
         (!historical && saved.place === null))

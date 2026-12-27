@@ -175,9 +175,14 @@ test.each([1, 1.25])(
   },
 );
 
-test.each([300, 900])(
-  "opening the last unread post still follows the live end (height %i)",
-  (height) => {
+test.each([
+  [300, false],
+  [900, false],
+  [300, true],
+  [900, true],
+] as const)(
+  "opening the last local unread post follows only a live refresh (height %i, historical %s)",
+  (height, historical) => {
     const pane = document.createElement("section");
     const row = document.createElement("article");
     row.dataset.postId = "last";
@@ -199,10 +204,10 @@ test.each([300, 900])(
       new DOMRect(0, height - 90 - top, 400, 90);
     const position = new ChannelReadingPosition();
     position.rememberOpening(pane, live, "last");
-    const saved = position.beforeLayout(pane, live);
-    expect(saved.place).toBeNull();
-    extent += 220;
+    const previous = top;
+    const saved = position.beforeLayout(pane, live, historical);
+    extent += 1200;
     position.restore(pane, saved);
-    expect(top).toBe(extent - 400);
+    expect(top).toBe(historical ? previous : extent - 400);
   },
 );
