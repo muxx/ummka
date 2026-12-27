@@ -1076,6 +1076,79 @@ test("renders old cache and unknown system events with their original Markdown a
   ).toBe("auto");
 });
 
+test.each(["none", "pending", "delivered", "manual"] as const)(
+  "a missing unread interval waits for confirmation and respects %s movement",
+  (movement) => {
+    const unread = createLiveUnread();
+    const seen = post("seen", 1);
+    const first = post("first", 2);
+    const after = post("after", 3);
+    const show = (state: "empty" | "gap" | "joined") => (
+      <ChannelTimeline
+        {...base}
+        offline
+        page={
+          state === "gap"
+            ? { ...page(after, seen), gapsBefore: [after.id] }
+            : page(after, first, seen)
+        }
+        unread={unread}
+        manualUnreadId={movement === "manual" ? after.id : undefined}
+        initialUnreadId={
+          state === "empty" ? null : state === "gap" ? after.id : first.id
+        }
+        initialUnreadGapId={state === "gap" ? after.id : null}
+      />
+    );
+    const view = render(show("empty"));
+    const pane = screen.getByRole("region");
+    let height = 400;
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => height },
+      scrollHeight: { value: 1800 },
+    });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const at = (top: number, height: number) =>
+          new DOMRect(0, top - pane.scrollTop, 400, height);
+        if (this === pane) return new DOMRect(0, 0, 400, height);
+        if (this.classList.contains("timeline-gap")) return at(800, 40);
+        if (this.hasAttribute("data-live-unread")) return at(550, 20);
+        if (this.dataset.postId === seen.id) return at(100, 450);
+        if (this.dataset.postId === first.id) return at(570, 600);
+        if (this.dataset.postId === after.id)
+          return at(pane.querySelector(".timeline-gap") ? 840 : 1170, 400);
+        return original.call(this);
+      },
+    );
+    const marker = () =>
+      pane
+        .querySelector("[data-live-unread]")
+        ?.nextElementSibling?.getAttribute("data-post-id");
+    view.rerender(show("gap"));
+    if (movement === "manual") {
+      expect(marker()).toBe(after.id);
+      expect(pane.scrollTop).toBe(0);
+      return;
+    }
+    expect(marker()).toBeUndefined();
+    expect(pane.scrollTop).toBe(732);
+
+    view.rerender(show("gap"));
+    expect(pane.scrollTop).toBe(732);
+    if (movement !== "none") {
+      pane.scrollTop = 852;
+      if (movement === "delivered") fireEvent.scroll(pane);
+    }
+    // Enlarged Android text can wrap the composer before the gap fills.
+    height -= 41;
+    view.rerender(show("joined"));
+    expect(marker()).toBe(first.id);
+    expect(pane.scrollTop).toBe(movement === "none" ? 482 : 1182);
+  },
+);
+
 test("keeps the saved row before a visit gap and moves the unread divider when the gap fills", () => {
   const oldest = post("gleb", 100),
     first = post("vera", 140),

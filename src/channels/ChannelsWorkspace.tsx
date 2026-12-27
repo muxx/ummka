@@ -5924,6 +5924,7 @@ export function ChannelsWorkspace({
           {chosen && settings && showTimeline && (
             <ConversationTimeline
               initialUnreadId={timeline.initialUnreadId}
+              initialUnreadGapId={timeline.initialUnreadGapId}
               manualUnreadId={
                 channelVisit.manual?.checkedAt === undefined
                   ? channelVisit.manual?.postId

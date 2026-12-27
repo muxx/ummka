@@ -2779,7 +2779,7 @@ test.each([true, false])(
         frames.push([
           page?.newer.kind ?? "missing",
           page?.posts[0]?.id ?? "",
-          reader.initialUnreadId,
+          reader.unreadEntry.initialUnreadId,
         ]);
     });
     try {
@@ -2917,6 +2917,34 @@ test("an anchored unread notification retains the visited row outside the refres
   expect(view.result.current.page).toEqual(combined);
   expect(view.result.current.initialUnreadId).toBe(upper[9].id);
 });
+
+test.each([
+  ["on an earlier own post", ["mine", "new"], "mine"],
+  ["at the candidate", ["new"], "new"],
+  ["before the boundary and after the candidate", ["seen", "later"], null],
+  ["only at the exact read timestamp", ["seen"], null],
+] as const)(
+  "checks for a missing unread interval %s",
+  async (_, gaps, expected) => {
+    const native = account();
+    const seen = { ...old, id: "seen" };
+    const mine = { ...root, id: "mine", createAt: 110, userId: "me" };
+    const first = { ...newer, id: "new", createAt: 110 };
+    const later = { ...newer, id: "later", createAt: 120 };
+    native.readChannelWindow.mockResolvedValue({
+      ...end(later, first, mine, seen),
+      gapsBefore: [...gaps],
+    });
+    const view = open(native, {
+      online: false,
+      visit: { userId: "me", lastViewedAt: 100 },
+    });
+    await waitFor(() => expect(view.result.current.status).toBe("offline"));
+    expect(view.result.current.initialUnreadId).toBe(first.id);
+    expect(view.result.current.initialUnreadGapId).toBe(expected);
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
 
 test("the live end keeps a full initial unread window when a newer block arrives", async () => {
   const native = account();

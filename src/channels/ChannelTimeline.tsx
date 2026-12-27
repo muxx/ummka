@@ -131,6 +131,7 @@ const edgeLoading = (edges: TimelineEdgeReads) =>
   Object.values(edges).some((edge) => edge?.status === "loading");
 export type TimelineProps = {
   initialUnreadId?: string | null;
+  initialUnreadGapId?: string | null;
   manualUnreadId?: string | null;
   visible?: boolean;
   viewport?: TimelineViewport;
@@ -352,23 +353,32 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!threadContext) this.clearArrival = showPostArrival(row);
     return true;
   }
-  scrollToUnread(id: string) {
+  scrollToUnread(id: string, gap: boolean, previousInset?: number) {
     const pane = this.pane.current;
     const row = pane?.querySelector<HTMLElement>(
       `article[data-post-id="${CSS.escape(id)}"]`,
     );
     const divider = row?.previousElementSibling;
-    if (!pane?.clientHeight || !divider?.matches("[data-live-unread]"))
-      return false;
+    if (
+      !pane?.clientHeight ||
+      !divider?.matches(gap ? ".timeline-gap" : "[data-live-unread]")
+    )
+      return;
     // The native scrollbar can move before scroll is delivered. Leave
     // the delta for the scroll handler so edge paging still works.
     if (pendingTimelineMovement(pane) && !this.position.isLayoutScroll(pane)) {
       this.props.onScrollIntent?.();
-      return false;
+      return;
     }
-    this.position.moveTo(pane, divider, Math.min(95, pane.clientHeight * 0.17));
+    // Keep the gap's position if the composer wrapped in the meantime.
+    // Leave at least half the viewport for the post after a large resize.
+    const inset =
+      previousInset === undefined
+        ? Math.min(95, pane.clientHeight * 0.17)
+        : Math.min(previousInset, pane.clientHeight / 2);
+    this.position.moveTo(pane, divider, inset);
     this.position.rememberOpening(pane, this.readingContext(), id);
-    return true;
+    return inset;
   }
   focusUnread(id: string, loaded = false) {
     const pane = this.pane.current;
@@ -830,6 +840,7 @@ class TimelineScroller extends Component<ScrollProps> {
 
 export function ChannelTimeline({
   initialUnreadId,
+  initialUnreadGapId,
   manualUnreadId,
   visible = true,
   viewport,
@@ -994,7 +1005,8 @@ export function ChannelTimeline({
       })
     : feed;
   const live = useLiveUnread(unread, ordered);
-  const first = page?.posts.find((p) => p.id === initialUnreadId);
+  const confirmed = initialUnreadGapId ? null : initialUnreadId;
+  const first = page?.posts.find((p) => p.id === confirmed);
   useLayoutEffect(() => {
     unread?.positionEntry(first ?? null);
   }, [unread, first]);
@@ -1002,25 +1014,47 @@ export function ChannelTimeline({
     manualUnreadId === undefined
       ? unread
         ? live.marker
-        : initialUnreadId
+        : confirmed
       : manualUnreadId;
   const landedVisit = useRef<{
     channelId: string;
     unread: LiveUnread | undefined;
+    gapInset?: number;
   } | null>(null);
   useLayoutEffect(() => {
+    const target = initialUnreadGapId ?? confirmed;
+    if (!visible || !target || manualUnreadId !== undefined) return;
+    const previous = landedVisit.current;
+    const sameVisit =
+      previous?.channelId === channelId && previous.unread === unread;
+    const gap = !!initialUnreadGapId;
+    // A provisional landing at a gap leaves one confirmed landing available.
+    // Reader movement consumes both, even before the native scroll event.
     if (
-      !visible ||
-      !initialUnreadId ||
-      manualUnreadId !== undefined ||
-      marker !== initialUnreadId ||
-      (landedVisit.current?.channelId === channelId &&
-        landedVisit.current.unread === unread)
+      (!gap && marker !== confirmed) ||
+      (sameVisit && (previous.gapInset === undefined || gap))
     )
       return;
-    if (scroller.current?.scrollToUnread(initialUnreadId))
-      landedVisit.current = { channelId, unread };
-  }, [channelId, initialUnreadId, manualUnreadId, marker, unread, visible]);
+    const inset = scroller.current?.scrollToUnread(
+      target,
+      gap,
+      sameVisit ? previous.gapInset : undefined,
+    );
+    if (inset !== undefined)
+      landedVisit.current = {
+        channelId,
+        unread,
+        gapInset: gap ? inset : undefined,
+      };
+  }, [
+    channelId,
+    confirmed,
+    initialUnreadGapId,
+    manualUnreadId,
+    marker,
+    unread,
+    visible,
+  ]);
   useLayoutEffect(() => {
     if (!unreadLanding) return;
     const first = ordered.find(
