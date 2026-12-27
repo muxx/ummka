@@ -216,23 +216,24 @@ export function useChannelListControls<Row>({
     reading.retry();
   }
   const exhausted = !rows.length && next === null && state.pages.length > 0;
-  const notice = !online
-    ? offlineAnnouncement
-      ? null
-      : channelListOffline(language)
-    : status === "denied"
+  const notice =
+    status === "denied"
       ? { variant: "error" as const, title: accessError ?? copy.denied }
-      : !warm && (failed || retrying)
-        ? channelListError(language, edge)
-        : !warm && loading
-          ? {
-              variant:
-                edge || inline ? ("pending" as const) : ("loading" as const),
-              message: edge ? t.loadingMore : copy.loading,
-            }
-          : exhausted
-            ? { variant: "empty" as const, ...empty }
-            : null;
+      : !online
+        ? offlineAnnouncement
+          ? null
+          : channelListOffline(language)
+        : !warm && (failed || retrying)
+          ? channelListError(language, edge)
+          : !warm && loading
+            ? {
+                variant:
+                  edge || inline ? ("pending" as const) : ("loading" as const),
+                message: edge ? t.loadingMore : copy.loading,
+              }
+            : exhausted
+              ? { variant: "empty" as const, ...empty }
+              : null;
   const waitingOnBoundary =
     edge && loading && !retrying && keepFocus.current !== null;
   const statusBlock = (

@@ -1224,6 +1224,11 @@ test.each(["directory", "roster"])(
     expect(account.readTeamMemberState).not.toHaveBeenCalled();
     account.refreshTeamSidebar.mockResolvedValueOnce(true);
     await act(async () => account.setOnline(false));
+    expect(roster.queryByText("No connection")).toBeNull();
+    expect(
+      roster.getByRole("heading", { name: /You don’t have access/ }),
+    ).toBeTruthy();
+    expect(roster.queryByRole("listitem")).toBeNull();
     await act(async () => account.setOnline(true));
     await actions();
     fireEvent.click(await screen.findByRole("button", { name: "Check" }));

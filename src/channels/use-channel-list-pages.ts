@@ -46,6 +46,7 @@ export function useChannelListPages<Row>({
   query = "",
   online,
   keepRowsOffline = false,
+  keepDenialOffline = false,
   owner,
   load,
   id,
@@ -56,6 +57,7 @@ export function useChannelListPages<Row>({
   query?: string;
   online: boolean;
   keepRowsOffline?: boolean;
+  keepDenialOffline?: boolean;
   owner?: object;
   load: (page: number, signal: AbortSignal) => Promise<ListPage<Row>>;
   id: (row: Row) => string;
@@ -83,7 +85,7 @@ export function useChannelListPages<Row>({
     setScope({ online, query, history, channelId, owner });
     if (
       state.status !== "denied" ||
-      scope.online !== online ||
+      (scope.online !== online && (online || !keepDenialOffline)) ||
       scope.history !== history ||
       scope.channelId !== channelId ||
       scope.owner !== owner

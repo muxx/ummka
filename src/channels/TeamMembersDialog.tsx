@@ -180,6 +180,7 @@ export function TeamMembersDialog({
     channelId: teamId,
     query: term,
     online: online && !directoryDenied,
+    keepDenialOffline: true,
     owner: account,
     id: memberId,
     async load(page, signal) {
