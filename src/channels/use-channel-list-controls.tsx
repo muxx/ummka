@@ -15,6 +15,7 @@ import {
   channelListOffline,
 } from "./ChannelListState.tsx";
 import { ListRefresh } from "./ListLoading.tsx";
+import { useRefreshStatus } from "./RefreshStatus.tsx";
 import type { useChannelListPages } from "./use-channel-list-pages.ts";
 import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { useNextPageButton } from "./use-next-page-button.ts";
@@ -33,6 +34,7 @@ export function useChannelListControls<Row>({
   previousDenial = false,
   language,
   copy,
+  refresh,
   stateId,
   empty,
 }: {
@@ -49,6 +51,7 @@ export function useChannelListControls<Row>({
   previousDenial?: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
+  refresh?: { scope: string; reason: string; detail: string };
   stateId?: string;
   empty: { title: string; message?: string };
 }) {
@@ -204,6 +207,11 @@ export function useChannelListControls<Row>({
   function repeat(button: HTMLButtonElement | null) {
     if (!button || retrying) return;
     button.focus({ preventScroll: true });
+    rememberRetryPosition();
+    setRetrying(true);
+    reading.retry();
+  }
+  function rememberRetryPosition() {
     const removalId = state.request.removalId;
     const cards = removalId
       ? scroll.current?.querySelectorAll<HTMLElement>("[data-channel-list-row]")
@@ -218,9 +226,30 @@ export function useChannelListControls<Row>({
       previous: edge ? new Set(rows.map(reading.id)) : undefined,
       removal: removalIndex >= 0 ? { ids, index: removalIndex } : undefined,
     };
-    setRetrying(true);
-    reading.retry();
   }
+  const checking = loading && !!state.request.retry;
+  const activeWarning = warm && (failed || checking) ? refresh : undefined;
+  const warning = useRefreshStatus(
+    activeWarning
+      ? {
+          viewport: scroll,
+          scope: activeWarning.scope,
+          storage: false,
+          busy: checking,
+          restoreFocus: () => heading.current?.focus({ preventScroll: true }),
+          retry: () => {
+            // A member action takes priority over the header when its row
+            // or its replacement is available after the read.
+            if (followedId || state.request.removalId) rememberRetryPosition();
+            reading.retry();
+          },
+        }
+      : undefined,
+    language,
+    !hidden,
+    refresh ?? { reason: t.updateFailed, detail: t.updateAnnouncement },
+    "collection",
+  );
   const exhausted = !rows.length && next === null && state.pages.length > 0;
   // A prior denial explains the hidden rows while a fresh read can still retry.
   const notice =
@@ -252,7 +281,13 @@ export function useChannelListControls<Row>({
       stateId={stateId}
       announcement={
         offlineAnnouncement ??
-        (warm && failed ? t.updateAnnouncement : undefined)
+        // An open or dismissed explanation already owns this result. Do
+        // not announce the previously empty list as a new answer.
+        (activeWarning
+          ? warning.announcement || ""
+          : warm && failed
+            ? t.updateAnnouncement
+            : undefined)
       }
       retry={
         online && !warm && (failed || retrying)
@@ -288,15 +323,18 @@ export function useChannelListControls<Row>({
     );
   }
 
-  const retry = warm && (failed || retrying) && (
-    <ChannelListRetry
-      language={language}
-      button={headerRetry}
-      running={retrying}
-      read={() => repeat(headerRetry.current)}
-      inline={inline}
-    />
-  );
+  const retry = refresh
+    ? warning.indicator
+    : warm &&
+      (failed || retrying) && (
+        <ChannelListRetry
+          language={language}
+          button={headerRetry}
+          running={retrying}
+          read={() => repeat(headerRetry.current)}
+          inline={inline}
+        />
+      );
   return {
     listAttributes: channelListAttributes(notice, loading),
     empty: exhausted,

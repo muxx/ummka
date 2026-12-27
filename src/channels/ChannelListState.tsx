@@ -133,7 +133,7 @@ export function ChannelListStatus({
         className="channel-list-announcement"
         role="status"
       >
-        {announcement ||
+        {announcement ??
           (notice &&
           notice.variant !== "loading" &&
           notice.variant !== "pending" &&
