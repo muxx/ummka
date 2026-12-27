@@ -151,7 +151,10 @@ test("keeps a deep refresh retry open through the first-page fallback", async ()
   expect(restart).toContain("from the beginning");
   expect(heading.dataset.reserve).toBe("Checking…");
   const retry = within(dialog).getByRole("button", { name: "Try again" });
-  fireEvent.click(retry);
+  // A pointer click in macOS WebKit does not focus a plain button.
+  within(dialog).getByRole("button", { name: "Close" }).focus();
+  fireEvent.click(retry, { detail: 1 });
+  expect(document.activeElement).toBe(retry);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
   expect(screen.getByRole("dialog", { name: "Checking…" })).toBe(dialog);
   expect(heading.dataset.reserve).toBe(failure.name);

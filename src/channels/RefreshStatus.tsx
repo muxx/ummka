@@ -1,4 +1,5 @@
 import {
+  type ButtonHTMLAttributes,
   type FocusEvent,
   useId,
   useLayoutEffect,
@@ -104,6 +105,26 @@ type RefreshAction = Omit<HistoryRefreshFailure, "busy" | "retry"> & {
   restoreFocus?: () => void;
   scope?: string;
 };
+
+function retryControls(
+  failure: RefreshAction,
+): ButtonHTMLAttributes<HTMLButtonElement> {
+  const blocked = failure.busy || failure.blocked;
+  return {
+    "aria-disabled": blocked || undefined,
+    ...pressStart,
+    onKeyDown: (event) => guardButtonActivation(event, blocked),
+    onClick: blocked
+      ? undefined
+      : (event) => {
+          if (startedDisabled(event)) return;
+          // WebKit can leave focus on Close when the reader clicks Retry.
+          event.currentTarget.focus({ preventScroll: true });
+          failure.retry(event.detail === 0);
+        },
+  };
+}
+
 type RefreshCopy = {
   reason: string;
   detail: string;
@@ -181,7 +202,6 @@ export function useRefreshStatus(
   const below = fit === "below";
   const compact = fit === "compact";
   const busy = !!failure?.busy;
-  const blocked = busy || failure?.blocked;
   const inset = below && visible ? failure?.viewport : undefined;
   const bar = useRef<HTMLDivElement>(null);
   const previousInset = useRef<TimelineViewport | undefined>(undefined);
@@ -249,19 +269,8 @@ export function useRefreshStatus(
       className="channel-refresh-retry"
       onFocus={remember}
       onBlur={forget}
-      aria-disabled={blocked || undefined}
-      {...pressStart}
       aria-busy={busy || undefined}
-      onKeyDown={(e) => guardButtonActivation(e, blocked)}
-      onClick={
-        blocked
-          ? undefined
-          : (event) => {
-              if (startedDisabled(event)) return;
-              event.currentTarget.focus({ preventScroll: true });
-              failure.retry(event.detail === 0);
-            }
-      }
+      {...retryControls(failure)}
     >
       {busy ? text.busy : workspaceCopy[language].retry}
     </button>
@@ -397,7 +406,6 @@ function RefreshDetails({
     dialog.current?.close();
     dismiss();
   }
-  const blocked = failure.busy || failure.blocked;
   const title = useId();
   useModalDialog(dialog, retry, { preventScroll: true });
   useLayoutEffect(() => {
@@ -450,17 +458,7 @@ function RefreshDetails({
           className="form-action"
           data-tone="primary"
           ref={retry}
-          aria-disabled={blocked || undefined}
-          {...pressStart}
-          onKeyDown={(e) => guardButtonActivation(e, blocked)}
-          onClick={
-            blocked
-              ? undefined
-              : (event) => {
-                  if (!startedDisabled(event))
-                    failure.retry(event.detail === 0);
-                }
-          }
+          {...retryControls(failure)}
         >
           {failure.busy ? text.busy : workspaceCopy[language].retry}
         </button>
