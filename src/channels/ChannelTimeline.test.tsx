@@ -1082,6 +1082,7 @@ test.each([
   "delivered",
   "manual",
   "latest",
+  "latest with append",
   "two gaps",
   "focus",
   "focus scroll",
@@ -1098,6 +1099,8 @@ test.each([
       message:
         "[One](https://example.test/one) [Two](https://example.test/two)",
     };
+    const incoming = post("incoming", 4);
+    const append = movement === "latest with append";
     const load = vi.fn();
     const show = (state: "empty" | "gap" | "two" | "joined") => (
       <PublishedLinkNavigation
@@ -1121,7 +1124,9 @@ test.each([
                       older: { kind: "more", postId: after.id },
                     }
                   : { ...page(after, seen), gapsBefore: [after.id] }
-                : page(after, first, seen)
+                : append && state === "joined"
+                  ? page(incoming, after, first, seen)
+                  : page(after, first, seen)
           }
           unread={unread}
           manualUnreadId={movement === "manual" ? after.id : undefined}
@@ -1143,10 +1148,13 @@ test.each([
       scrollTop: {
         get: () => top,
         set: (value: number) => {
-          top = Math.max(0, Math.min(value, 1800 - height));
+          top = Math.max(0, Math.min(value, pane.scrollHeight - height));
         },
       },
-      scrollHeight: { value: 1800 },
+      scrollHeight: {
+        get: () =>
+          pane.querySelector('[data-post-id="incoming"]') ? 1940 : 1800,
+      },
     });
     const original = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
@@ -1167,6 +1175,7 @@ test.each([
           return at(pane.querySelector(".timeline-gap") ? 1000 : 1390, 20);
         if (this.dataset.postId === seen.id) return at(100, 450);
         if (this.dataset.postId === first.id) return at(570, 600);
+        if (append && this.dataset.postId === after.id) return at(1500, 300);
         if (this.dataset.postId === after.id)
           return at(pane.querySelector(".timeline-gap") ? 840 : 1170, 400);
         return original.call(this);
@@ -1200,15 +1209,22 @@ test.each([
 
     view.rerender(show("gap"));
     expect(pane.scrollTop).toBe(732);
-    if (movement === "latest") {
+    if (movement === "latest" || append) {
       fireEvent.scroll(pane);
-      fireEvent.click(
-        screen.getByRole("button", { name: "Jump to latest message" }),
-      );
+      const jump = screen.getByRole("button", {
+        name: "Jump to latest message",
+      });
+      if (append) {
+        jump.focus();
+        await userEvent.setup().keyboard("{Enter}");
+        expect(document.activeElement?.getAttribute("data-post-id")).toBe(
+          after.id,
+        );
+      } else fireEvent.click(jump);
       expect(pane.scrollTop).toBe(1400);
       view.rerender(show("joined"));
       expect(marker()).toBe(first.id);
-      expect(pane.scrollTop).toBe(1400);
+      expect(pane.scrollTop).toBe(append ? 1540 : 1400);
       return;
     }
     if (

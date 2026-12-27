@@ -605,26 +605,6 @@ class TimelineScroller extends Component<ScrollProps> {
       active instanceof HTMLElement && pane.contains(active)
         ? active
         : undefined;
-    // A visible link can receive Tab focus without scrolling. The gap and
-    // the confirmed divider can change in two separate React commits.
-    let focusAnchor: ScrollSnapshot["focusAnchor"];
-    if (
-      focused &&
-      !this.pendingReturn &&
-      !this.linkedPost &&
-      (previous.unreadGap !== this.props.unreadGap ||
-        previous.unreadMarker !== this.props.unreadMarker) &&
-      focused.closest("article[data-post-id]")
-    ) {
-      const frame = pane.getBoundingClientRect();
-      const box = focused.getBoundingClientRect();
-      if (box.height && box.bottom > frame.top && box.top < frame.bottom)
-        focusAnchor = {
-          node: focused,
-          top: pane.scrollTop,
-          offset: (box.top - frame.top) / (pane.currentCSSZoom ?? 1),
-        };
-    }
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
     // A native scrollbar drag can precede its scroll event. Do not
@@ -647,6 +627,27 @@ class TimelineScroller extends Component<ScrollProps> {
       this.props.page?.newer.kind === "end"
         ? appendedMessagePosition(pane, previous.messages, this.props.messages)
         : undefined;
+    // A visible link can receive Tab focus without scrolling. The gap and
+    // the confirmed divider can change in two separate React commits.
+    let focusAnchor: ScrollSnapshot["focusAnchor"];
+    if (
+      append !== "end" &&
+      focused &&
+      !this.pendingReturn &&
+      !this.linkedPost &&
+      (previous.unreadGap !== this.props.unreadGap ||
+        previous.unreadMarker !== this.props.unreadMarker) &&
+      focused.closest("article[data-post-id]")
+    ) {
+      const frame = pane.getBoundingClientRect();
+      const box = focused.getBoundingClientRect();
+      if (box.height && box.bottom > frame.top && box.top < frame.bottom)
+        focusAnchor = {
+          node: focused,
+          top: pane.scrollTop,
+          offset: (box.top - frame.top) / (pane.currentCSSZoom ?? 1),
+        };
+    }
     const reading = this.position.beforeLayout(
       pane,
       this.readingContext(),
