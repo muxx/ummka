@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -815,6 +816,13 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   const list = open();
   const entry = await list.findByRole("button", { name: "Actions for Vera" });
   const other = list.getByRole("button", { name: "Actions for Lin" });
+  render(
+    <style>
+      {readFileSync("src/channels/frame.css", "utf8")}
+      {readFileSync("src/channels/channel-information.css", "utf8")}
+    </style>,
+  );
+  expect(getComputedStyle(other).cursor).toBe("pointer");
   expect(other.getAttribute("aria-disabled")).not.toBe("true");
   fireEvent.click(entry);
   fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
@@ -842,6 +850,9 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
     screen.queryByRole("dialog", { name: "Remove from team?" }),
   ).toBeNull();
   expect(other.getAttribute("aria-disabled")).toBe("true");
+  expect(getComputedStyle(other).cursor).toBe("default");
+  other.focus();
+  expect(document.activeElement).toBe(other);
   fireEvent.click(other);
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(warning);
@@ -865,6 +876,7 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
   expect(other.getAttribute("aria-disabled")).toBe("true");
   await act(async () => recover(hidden));
+  expect(getComputedStyle(other).cursor).toBe("pointer");
   expect(other.getAttribute("aria-disabled")).not.toBe("true");
   await waitFor(() =>
     expect(entry.getAttribute("aria-disabled")).not.toBe("true"),
