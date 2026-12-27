@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import {
   confirmedReplyOffset,
   firstVisibleThreadReply,
@@ -162,10 +162,33 @@ test("a moved pin and a taller author preserve the text until it meets the stick
   expect(confirmedReplyOffset(pane, row, -5, before, true)).toBe(-49);
   // For a longer message the first line still needs to fit.
   text.style.lineHeight = "22px";
+  text.textContent = "First line";
+  let top = 225;
+  const createRange = document.createRange.bind(document);
+  const ranges = vi.spyOn(document, "createRange").mockImplementation(() => {
+    const range = createRange();
+    range.getClientRects = () =>
+      [
+        new DOMRect(0, top, 180, 27.5),
+        new DOMRect(0, top + 28, 180, 27.5),
+      ] as unknown as DOMRectList;
+    return range;
+  });
+  onTestFinished(() => ranges.mockRestore());
   height = 150;
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
-  height = 149;
+  // A Markdown heading inside a quote starts below the outer text box.
+  const quote = document.createElement("blockquote");
+  const heading = document.createElement("h2");
+  heading.textContent = "First line";
+  quote.append(heading);
+  text.replaceChildren(quote);
+  top += 20;
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(36);
+  height = 166;
+  expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);
+  text.replaceChildren();
+  height = 149;
   // A single short line fits below the date even in the bottom fifth.
   text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 25);
   expect(confirmedReplyOffset(pane, row, 80, before, false)).toBe(60);

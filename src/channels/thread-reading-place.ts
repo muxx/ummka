@@ -63,9 +63,30 @@ export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
   const box = content.getBoundingClientRect();
   return {
     inset: (box.top - row.getBoundingClientRect().top) / zoom,
-    height: box.height / zoom,
+    box,
     content,
   };
+}
+
+// A quoted heading can start below the body padding and have its own
+// font. Measure only when clearance could clip the content. Inline styles
+// can also split the first line into several text fragments.
+function firstLineFits(content: Element, bottom: number) {
+  const doc = content.ownerDocument;
+  const text = doc.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  let first: DOMRect | undefined;
+  while (text.nextNode()) {
+    if (!text.currentNode.textContent?.trim()) continue;
+    range.selectNodeContents(text.currentNode);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width || !rect.height) continue;
+      if (first && rect.top >= first.bottom) return true;
+      if (rect.bottom > bottom) return false;
+      first ??= rect;
+    }
+  }
+  return !!first;
 }
 
 export function confirmedReplyOffset(
@@ -77,7 +98,7 @@ export function confirmedReplyOffset(
 ) {
   const bounds = replyContentBounds(pane, row);
   if (!bounds) return offset;
-  const { inset, height, content } = bounds;
+  const { inset, box, content } = bounds;
   const wanted = offset + previousInset - inset;
   const marker = row.previousElementSibling;
   if (manual || !marker?.hasAttribute("data-live-unread")) return wanted;
@@ -92,8 +113,9 @@ export function confirmedReplyOffset(
   if (clear <= wanted) return wanted;
   // Leave the entire first line visible. A short reply can fit even when
   // its text starts very close to the bottom of the pane.
-  const available = pane.clientHeight - clear - inset;
-  if (height <= available) return clear;
-  const line = Number.parseFloat(getComputedStyle(content).lineHeight);
-  return line <= available ? clear : wanted;
+  const available = (pane.clientHeight - clear - inset) * zoom;
+  if (available <= 0) return wanted;
+  return box.height <= available || firstLineFits(content, box.top + available)
+    ? clear
+    : wanted;
 }
