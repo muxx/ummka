@@ -225,6 +225,8 @@ export function TeamMembersDialog({
   }>();
   const remembered = refusal?.account === account && refusal.teamId === teamId;
   const status = reading.state.status;
+  // A refresh can invalidate other rows too. Edge paging retains the roster.
+  const staleRoster = reading.rechecking && status !== "ready";
   const denied =
     directoryDenied ||
     status === "denied" ||
@@ -447,7 +449,9 @@ export function TeamMembersDialog({
                     scope={profileScope}
                     language={language}
                     nameFormat={nameFormat}
-                    pending={checking || pending.has(member.profile.id)}
+                    pending={
+                      staleRoster || checking || pending.has(member.profile.id)
+                    }
                     management={management}
                     manage={(current, origin) => {
                       setFeedback("");

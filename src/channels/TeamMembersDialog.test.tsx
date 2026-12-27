@@ -390,7 +390,7 @@ test("changes a team role through a row action and returns to the same filtered 
   );
 });
 
-test("updates open member actions when the roster refresh changes eligibility", async () => {
+test("waits for the roster refresh before offering updated member actions", async () => {
   const { api, change } = management();
   const { read, open } = show(false, api);
   const tom = {
@@ -418,11 +418,10 @@ test("updates open member actions when the roster refresh changes eligibility", 
   );
   fireEvent.click(screen.getByRole("button", { name: "Make team admin" }));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  fireEvent.click(list.getByRole("button", { name: "Actions for Tom" }));
-  const actions = within(screen.getByRole("dialog", { name: "Tom" }));
-  expect(
-    actions.queryByRole("button", { name: "Make team admin" }),
-  ).not.toBeNull();
+  const tomActions = list.getByRole("button", { name: "Actions for Tom" });
+  expect(tomActions.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(tomActions);
+  expect(screen.queryByRole("dialog", { name: "Tom" })).toBeNull();
 
   finishRefresh({
     members: [
@@ -433,10 +432,11 @@ test("updates open member actions when the roster refresh changes eligibility", 
   });
 
   await waitFor(() =>
-    expect(
-      actions.queryByRole("button", { name: "Make team admin" }),
-    ).toBeNull(),
+    expect(tomActions.getAttribute("aria-disabled")).not.toBe("true"),
   );
+  fireEvent.click(tomActions);
+  const actions = within(screen.getByRole("dialog", { name: "Tom" }));
+  expect(actions.queryByRole("button", { name: "Make team admin" })).toBeNull();
   expect(
     actions.queryByRole("button", { name: "Remove from team" }),
   ).not.toBeNull();
@@ -786,15 +786,25 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   const { api, change, check } = management({ roles: false });
   const { read, open } = show(false, api);
   const hidden = {
-    members: [{ profile: vera, role: { kind: "hidden" } as const }],
+    members: [vera, lin].map((profile) => ({
+      profile,
+      role: { kind: "hidden" } as const,
+    })),
     nextPage: null,
   };
+  let recover!: (page: typeof hidden) => void;
   read
     .mockResolvedValueOnce(hidden)
     .mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 503 })),
     )
     .mockRejectedValueOnce(Error("still offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise<typeof hidden>((resolve) => {
+          recover = resolve;
+        }),
+    )
     .mockResolvedValue(hidden);
   change
     .mockResolvedValueOnce({ kind: "unconfirmed" })
@@ -804,6 +814,8 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
     .mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
   const list = open();
   const entry = await list.findByRole("button", { name: "Actions for Vera" });
+  const other = list.getByRole("button", { name: "Actions for Lin" });
+  expect(other.getAttribute("aria-disabled")).not.toBe("true");
   fireEvent.click(entry);
   fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
   const removal = within(
@@ -829,6 +841,9 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   expect(
     screen.queryByRole("dialog", { name: "Remove from team?" }),
   ).toBeNull();
+  expect(other.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(other);
+  expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(warning);
   const dialog = screen.getByRole("dialog", failure);
   expect(
@@ -847,6 +862,10 @@ test("retries a failed roster refresh and keeps a hidden removal read-only acros
   expect(document.activeElement).toBe(retryRefresh);
   expect(entry.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(retryRefresh);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  expect(other.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => recover(hidden));
+  expect(other.getAttribute("aria-disabled")).not.toBe("true");
   await waitFor(() =>
     expect(entry.getAttribute("aria-disabled")).not.toBe("true"),
   );
