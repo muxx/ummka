@@ -218,9 +218,16 @@
   font-size: 0.9375rem;
   line-height: 1.4;
 }
-.timeline-author-line > strong {
-  /* Keep one line while the profile button replaces the plain name. */
+/* Keep the line box even while WebKit is recalculating the empty state.
+   The name also reserves its width so following labels stay wrapped. */
+.timeline-author-line [data-author-name] {
+  display: block;
+  min-width: 0;
   min-height: 1.4em;
+}
+.timeline-author-line [data-author-name]:empty::before {
+  content: attr(data-author-name);
+  visibility: hidden;
 }
 .timeline-author-profile {
   display: block;

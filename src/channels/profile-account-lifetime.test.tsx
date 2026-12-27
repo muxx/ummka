@@ -465,7 +465,9 @@ test("shows one live custom status in the message, DM header and sidebar", async
   const postStatus = document.querySelector(
     ".timeline-post-body .custom-user-status-mark",
   );
-  expect(author?.nextElementSibling).toBe(postStatus);
+  expect(author?.closest("[data-author-name]")?.nextElementSibling).toBe(
+    postStatus,
+  );
   expect(postStatus?.closest("button")).toBeNull();
   expect(
     postStatus?.closest("header")?.hasAttribute("data-custom-status"),

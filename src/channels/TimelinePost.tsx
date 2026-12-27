@@ -595,22 +595,24 @@ function TimelineAuthorLine({
             !openProfile ? customStatus?.description : undefined
           }
         >
-          {openProfile ? (
-            <button
-              type="button"
-              className="timeline-author-profile"
-              aria-haspopup="dialog"
-              aria-description={customStatus?.description}
-              ref={rememberAuthor}
-              onClick={(event) => openProfile(event.currentTarget)}
-            >
-              {customStatus ? <bdi>{name}</bdi> : name}
-            </button>
-          ) : customStatus ? (
-            <bdi>{name}</bdi>
-          ) : (
-            name
-          )}
+          <span data-author-name={name}>
+            {openProfile ? (
+              <button
+                type="button"
+                className="timeline-author-profile"
+                aria-haspopup="dialog"
+                aria-description={customStatus?.description}
+                ref={rememberAuthor}
+                onClick={(event) => openProfile(event.currentTarget)}
+              >
+                {customStatus ? <bdi>{name}</bdi> : name}
+              </button>
+            ) : customStatus ? (
+              <bdi>{name}</bdi>
+            ) : (
+              name
+            )}
+          </span>
           <CustomStatusMark status={customStatus} />
         </strong>
       )}

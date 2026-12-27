@@ -40,16 +40,31 @@ function GroupedMessageActions({ children }: { children: ReactNode }) {
   );
 }
 
-function checkAuthorHeight(pane: HTMLElement) {
-  const name = pane.querySelector(".timeline-author-line > strong");
+function checkAuthorHeight(pane: HTMLElement, wrapped = false) {
+  const name = pane.querySelector(".timeline-author-line [data-author-name]");
   const text = name?.firstChild;
-  if (!name || !(text instanceof Text)) throw Error("timeline-author-text");
-  const height = name.getBoundingClientRect().height;
-  // WebKit can lay out the feed between removing the name and inserting
-  // its profile button. A shorter feed can clamp the reader's scroll offset.
+  const header = name?.closest("header");
+  if (!header || !name || !(text instanceof Text))
+    throw Error("timeline-author-text");
+  const height = header.getBoundingClientRect().height;
+  const top = pane.scrollTop;
+  if (wrapped) {
+    const pin = header.querySelector(".timeline-pin");
+    if (
+      !pin ||
+      pin.getBoundingClientRect().top < name.getBoundingClientRect().bottom - 1
+    )
+      throw Error("timeline-pin-not-wrapped");
+  }
+  // Sample the layout between React removing the name and inserting
+  // its profile button. A shorter heading can clamp the scroll offset.
   name.removeChild(text);
   try {
-    if (height <= 0 || name.getBoundingClientRect().height < height - 1)
+    if (
+      height <= 0 ||
+      Math.abs(header.getBoundingClientRect().height - height) > 1 ||
+      Math.abs(pane.scrollTop - top) > 1
+    )
       throw Error("timeline-author-collapse");
   } finally {
     name.prepend(text);
@@ -75,6 +90,7 @@ export async function checkChannelTimeline() {
     top: number,
     bottom: number,
     {
+      pinned = false,
       historical = false,
       multipleDays = false,
       pageable = false,
@@ -82,6 +98,7 @@ export async function checkChannelTimeline() {
       address,
       loadLatest,
     }: {
+      pinned?: boolean;
       historical?: boolean;
       multipleDays?: boolean;
       pageable?: boolean;
@@ -101,7 +118,7 @@ export async function checkChannelTimeline() {
           stamp + n * 1000 + (multipleDays ? Math.floor(n / 6) * 86400000 : 0),
         updateAt: stamp + n * 1000,
         editAt: 0,
-        isPinned: false,
+        isPinned: pinned,
         type: "",
         hashtags: "",
         message: `Reading long messages ${n} ${"abc".repeat(65)}`,
@@ -116,7 +133,7 @@ export async function checkChannelTimeline() {
           locale="en"
           timeZone="UTC"
           offline={false}
-          author={author}
+          author={pinned ? () => ({ name: "Alexandra Martin Vega" }) : author}
           onLoadLatest={loadLatest}
           onReadEdge={
             pageable ? (side, id) => edgeReads.push(side + "/" + id) : undefined
@@ -136,6 +153,11 @@ export async function checkChannelTimeline() {
     );
   }
   try {
+    host.style.width = "250px";
+    draw("wrapped-author", 26, 1, { pinned: true });
+    const pinnedPane = host.querySelector<HTMLElement>(".timeline-scroll");
+    if (!pinnedPane) throw Error("timeline-pinned-pane");
+    checkAuthorHeight(pinnedPane, true);
     for (const width of [320, 820]) {
       host.style.width = `${width}px`;
       const channel = `channel-${width}`;

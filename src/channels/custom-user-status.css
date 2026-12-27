@@ -76,11 +76,8 @@
   min-width: calc(2ch + 1.125rem + 4px);
 }
 
-.timeline-post-body strong[data-custom-status] > button {
-  min-width: 0;
-}
-
-.timeline-post-body strong[data-custom-status] bdi {
+.timeline-post-body strong[data-custom-status] bdi,
+.timeline-post-body strong[data-custom-status] [data-author-name]:empty {
   display: block;
   min-width: 0;
   overflow: hidden;

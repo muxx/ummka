@@ -1780,9 +1780,9 @@ test("reveals priority and regrouping within the same post when history changes"
   rerender(renderPage(important, urgent, second, first));
   expect(screen.getByText("second").closest("article")).toBe(row);
   expect(row.hasAttribute("data-continuation")).toBe(true);
-  expect(within(row).getByText("Ada Lovelace").className).toBe(
-    "timeline-continuation-author",
-  );
+  expect(
+    within(row).getByText("Ada Lovelace").closest("strong")?.className,
+  ).toBe("timeline-continuation-author");
   expect(within(row).getByText("Pinned")).toBeTruthy();
   expect(row.querySelector(".timeline-avatar")).toBeNull();
   expect(row.querySelector("time")?.dateTime).toBe(
