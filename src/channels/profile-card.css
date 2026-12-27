@@ -144,6 +144,7 @@
   box-sizing: border-box;
   --copy-size: 28px;
   --email-height: var(--copy-size);
+  --fact-line: 1.48;
   --fact-step: calc(1.5rem + 2px);
   display: grid;
   align-items: center;
@@ -152,7 +153,14 @@
   border-top: 1px solid var(--divider);
   color: var(--muted);
   font-size: 0.84rem;
-  line-height: 1.48;
+  line-height: var(--fact-line);
+}
+/* At large text sizes the caption is taller than the copy button.
+   Keep the fixed slot as a fallback on older WebViews. */
+@supports (height: max(1em, 1px)) {
+  .profile-card-facts {
+    --email-height: max(var(--copy-size), calc(var(--fact-line) * 1em));
+  }
 }
 .profile-card-facts[data-rows="0"]:empty {
   min-height: calc(9px + var(--email-height));
@@ -359,7 +367,7 @@ bdi + .profile-card-role::before {
 }
 [data-profile-tiny] .profile-card-facts {
   /* The address and Copy stack, including while permission is pending. */
-  --email-height: calc(1.48em + 6px + var(--copy-size));
+  --email-height: calc(var(--fact-line) * 1em + 6px + var(--copy-size));
 }
 [data-profile-tiny] .profile-card-email {
   flex-direction: column;

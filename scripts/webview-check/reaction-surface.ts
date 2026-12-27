@@ -1903,6 +1903,70 @@ try {
       await touch("touchStart", [target]);
       await touch("touchEnd", []);
     };
+    await viewport(320, 814, true);
+    await load("light", androidAddress.port, {
+      profile: "reader",
+      cached: "1",
+    });
+    await evaluate(() => {
+      document.documentElement.style.setProperty(
+        "font-size",
+        "200%",
+        "important",
+      );
+      window.dispatchEvent(new Event("hold-contact"));
+    }, null);
+    await waitFor(() => point(author), "Android author");
+    await openAuthor();
+    const actionTop = () =>
+      evaluate(() => {
+        const action = document.querySelector<HTMLElement>(
+          ".reaction-profile-message",
+        );
+        return action === document.activeElement
+          ? action?.getBoundingClientRect().top
+          : undefined;
+      }, null);
+    await evaluate(
+      () =>
+        document
+          .querySelector<HTMLElement>(".reaction-profile-message")
+          ?.focus(),
+      null,
+    );
+    const originalTop = await actionTop();
+    assert.ok(originalTop !== undefined);
+    await waitFor(
+      () =>
+        evaluate(
+          () => document.querySelector(".profile-card-pending")?.textContent,
+          null,
+        ),
+      "delayed contact caption",
+    );
+    assert.equal(
+      await actionTop(),
+      originalTop,
+      "the caption must not move the focused action at 200% text",
+    );
+    await evaluate(() => {
+      window.dispatchEvent(new Event("hide-contact"));
+      window.dispatchEvent(new Event("show-contact"));
+    }, null);
+    await waitFor(
+      () =>
+        evaluate(
+          () => Boolean(document.querySelector(".profile-card-facts:empty")),
+          null,
+        ),
+      "no contact details",
+    );
+    assert.equal(
+      await actionTop(),
+      originalTop,
+      "empty details must retain the contact height",
+    );
+
     await viewport(390, 800, true);
     await load("light", androidAddress.port, { menu: "category" });
     await tap("#category-menu-trigger");
