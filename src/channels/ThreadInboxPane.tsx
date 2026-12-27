@@ -137,15 +137,16 @@ export function ThreadInboxRefresh({
   );
   return (
     <>
-      {header.indicator ?? (
-        <ListRefresh key={tab} active={refreshing} language={language} />
-      )}
       <span className="list-announcement" aria-live="polite">
         {header.announcement}
       </span>
       <span className="list-announcement" aria-live="polite">
         {header.success}
       </span>
+      {/* Keep progress adjacent to the header actions for their shared spacing. */}
+      {header.indicator ?? (
+        <ListRefresh key={tab} active={refreshing} language={language} />
+      )}
     </>
   );
 }
