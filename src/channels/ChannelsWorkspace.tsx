@@ -878,17 +878,21 @@ export function ChannelsWorkspace({
   );
   const orderSidebarRead = sidebarReadsFor(connection.lifetime, team.id);
   const sidebarReadAttempt = useRef(0);
-  const beginSidebarRead = useCallback(() => {
-    const attempt =
-      workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
-    sidebarReadAttempt.current = attempt;
-    return attempt;
-  }, [workingDrafts]);
+  const beginSidebarRead = useCallback(
+    (observer?: AbortSignal) => {
+      const attempt =
+        workingDrafts?.beginCatalogRead(observer) ??
+        sidebarReadAttempt.current + 1;
+      sidebarReadAttempt.current = attempt;
+      return attempt;
+    },
+    [workingDrafts],
+  );
   const refresh = useCallback(
     (owner: AbortSignal) =>
       orderSidebarRead.passive(owner, async (signal) => {
         signal.throwIfAborted();
-        const attempt = beginSidebarRead();
+        const attempt = beginSidebarRead(owner);
         const stored = await connection.refreshTeamSidebar(team.id, signal);
         return stored ? attempt : undefined;
       }),

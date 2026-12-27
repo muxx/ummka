@@ -127,7 +127,7 @@ type Probe = {
   observeSection: (state: State) => void;
   keepReopen: (reopen: () => void, retry: () => void) => void;
   keepPrepare: (prepare: Prepare) => void;
-  keepCatalogOrder: (open: () => number) => void;
+  keepCatalogOrder: (open: (owner?: AbortSignal) => number) => void;
   recheckCatalog: () => void;
   apply: NonNullable<
     ReturnType<typeof useAccountPostObserver>["active"]["current"]
@@ -213,7 +213,7 @@ function open(
   let retry = () => {};
   let reopen = () => {};
   let prepare: Prepare = async () => ({ kind: "cancelled" });
-  let beginCatalog = () => 0;
+  let beginCatalog: (owner?: AbortSignal) => number = () => 0;
   const probe = {
     frame: vi.fn<(state: State) => void>(),
     observeSection: vi.fn<(state: State) => void>(),
@@ -224,7 +224,7 @@ function open(
     keepPrepare(select: Prepare) {
       prepare = select;
     },
-    keepCatalogOrder(begin: () => number) {
+    keepCatalogOrder(begin: (owner?: AbortSignal) => number) {
       beginCatalog = begin;
     },
     recheckCatalog: vi.fn(),
@@ -241,7 +241,7 @@ function open(
     retry: () => retry(),
     prepare: (row: Row, signal = new AbortController().signal) =>
       prepare(row, signal),
-    beginCatalog: () => beginCatalog(),
+    beginCatalog: (owner?: AbortSignal) => beginCatalog(owner),
     state: () => probe.frame.mock.lastCall?.[0],
     change(next: Partial<Props>) {
       props = { ...props, ...next };
@@ -1059,14 +1059,15 @@ test.each([true, false])(
     );
     await waitFor(() => expect(state()?.status).toBe("failed"));
     const [receive, owner] = account.observe.mock.calls[0];
-    const previous = stale ? beginCatalog() : undefined;
+    const observer = new AbortController();
+    const previous = stale ? beginCatalog(observer.signal) : undefined;
     await act(async () =>
       receive(
         { kind: "ownChannelMembership", change: "left", channelId: channel },
         owner,
       ),
     );
-    const pending = previous ?? beginCatalog();
+    const pending = previous ?? beginCatalog(observer.signal);
     change({ catalogPending: true });
     expect(recheckCatalog).not.toHaveBeenCalled();
     await act(async () => {
@@ -1085,5 +1086,45 @@ test.each([true, false])(
       change({ confirmedCatalog: beginCatalog(), catalogPending: false });
     }
     await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+  },
+);
+
+test.each(["online", "offline", "unchanged"])(
+  "a local draft retry checks unresolved departures only when online (%s)",
+  async (mode) => {
+    const local = row("Rejoined", 10);
+    const storage = files(known([local]));
+    const { state, recheckCatalog, account, beginCatalog, change, retry } =
+      open(signed(), storage, fixtureCatalog(fileChannel));
+    await waitFor(() => expect(state()?.status).toBe("ready"));
+    if (mode === "offline") change({ online: false });
+    if (mode !== "unchanged") {
+      const [receive, owner] = account.observe.mock.calls[0];
+      await act(async () =>
+        receive(
+          { kind: "ownChannelMembership", change: "left", channelId: channel },
+          owner,
+        ),
+      );
+    }
+    storage.read.mockRejectedValueOnce(Error("busy"));
+    await act(async () => account.committed());
+    expect(state()?.status).toBe("failed");
+    const calls = account.refresh.mock.calls.length;
+    await act(async () => {
+      retry();
+      retry();
+    });
+    expect(account.refresh).toHaveBeenCalledTimes(calls);
+    expect(recheckCatalog).toHaveBeenCalledTimes(mode === "online" ? 1 : 0);
+    if (mode === "unchanged") return;
+    expect(state()?.value?.drafts).toEqual([]);
+    if (mode === "online") {
+      change({
+        catalog: fixtureCatalog(channel),
+        confirmedCatalog: beginCatalog(),
+      });
+      await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+    }
   },
 );

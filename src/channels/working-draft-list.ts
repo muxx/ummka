@@ -89,6 +89,7 @@ export function createWorkingDraftList(
       }
     | undefined;
   let catalogOrder = 0;
+  let signedCatalog: { observer: AbortSignal; order: number } | undefined;
   let request: RefreshRequest | undefined;
   let snapshot: Snapshot | undefined;
   const listeners = new Set<() => void>();
@@ -293,6 +294,26 @@ export function createWorkingDraftList(
       list.scope.recheckCatalog();
   }
 
+  function retryCatalog(list: OpenList, needsSync: boolean) {
+    const { online, catalog, catalogPending } = list.availability;
+    if (!online) return;
+    if (!catalogPending) {
+      if (needsSync && !catalog) list.scope.recheckCatalog();
+      else recheckAccess(list);
+      return;
+    }
+    // Before the observer reaches the server its upcoming read covers every
+    // departure so far. Only replace a signed read overtaken by a departure.
+    if (!signedCatalog || signedCatalog.observer.aborted || !observation)
+      return;
+    for (const departure of observation.channels.values()) {
+      if (departure >= signedCatalog.order) {
+        list.scope.recheckCatalog();
+        return;
+      }
+    }
+  }
+
   function selected(account: Account, teamId: string) {
     return active?.scope.account === account && active.scope.teamId === teamId
       ? active
@@ -300,8 +321,10 @@ export function createWorkingDraftList(
   }
 
   return {
-    beginCatalogRead() {
-      return ++catalogOrder;
+    beginCatalogRead(observer?: AbortSignal) {
+      const order = ++catalogOrder;
+      if (observer) signedCatalog = { observer, order };
+      return order;
     },
     open(scope: Scope, availability: DraftListAvailability) {
       if (active) stop(active);
@@ -430,24 +453,15 @@ export function createWorkingDraftList(
       if (!list || snapshot?.status !== "failed") return;
       // Only a new observation can queue a follow-up behind an active read.
       // Repeated clicks share the existing attempt on each failed source.
-      if (list.readFailed && !list.reading) readAgain(list);
-      if (
+      const local = list.readFailed && !list.reading;
+      const sync =
         list.refreshFailed &&
         list.availability.online &&
-        request?.list !== list
-      ) {
-        // A pending directory read only proves membership for departures
-        // observed before it started. A replay during that read needs a newer one.
-        if (list.availability.catalogPending) {
-          if (
-            observation &&
-            Array.from(observation.channels.values()).includes(catalogOrder)
-          )
-            list.scope.recheckCatalog();
-        } else if (!list.availability.catalog) list.scope.recheckCatalog();
-        else if (list.refreshNeeded !== "signed") recheckAccess(list);
-        refreshAgain(list, "signed");
-      }
+        request?.list !== list;
+      if (!local && !sync) return;
+      retryCatalog(list, sync);
+      if (local) readAgain(list);
+      if (sync) refreshAgain(list, "signed");
     },
     reopen(account: Account, teamId: string) {
       const list = selected(account, teamId);
