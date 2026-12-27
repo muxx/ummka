@@ -234,6 +234,12 @@ export function useWorkspaceProfiles(
 
     function publishNames(rows: SavedProfiles, order: number) {
       if (order !== aliasRead) return;
+      // ID-only readers already subscribe to the account snapshot. Publishing
+      // empty aliases would invalidate every message even on an unchanged read.
+      if (!usernames.length && !seen.observed.size) {
+        setResult(null);
+        return;
+      }
       const aliases = usernames.flatMap((name) => {
         const match = seen.observed.get(name);
         if (match?.outcome === "refused") return [];
