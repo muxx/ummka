@@ -1292,3 +1292,48 @@ test("the roster retry keeps focus across failed rechecks after access was denie
   expect(roster.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(read).toHaveBeenCalledTimes(4);
 });
+
+test.each(["refusal", "close"])(
+  "automatic roster recovery keeps focus in the dialog from %s",
+  async (from) => {
+    const account = mount(true, true, { directoryPermissions: ["view_team"] });
+    const read = account.readTeamMemberDirectory;
+    read.mockResolvedValue({
+      members: [
+        {
+          profile: channelProfile({ id: foreign, username: "vera" }),
+          role: { kind: "known", schemeAdmin: false, schemeGuest: false },
+        },
+      ],
+      nextPage: null,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Team members" }),
+    );
+    await roster.findByRole("listitem");
+    roster.getByRole("searchbox").focus();
+    await act(async () => account.setOnline(false));
+    read.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await act(async () => account.setOnline(true));
+    const refusal = await roster.findByRole("heading", {
+      name: /You don’t have access/,
+    });
+    expect(document.activeElement).toBe(refusal);
+    await act(async () => account.setOnline(false));
+    const close = roster.getByRole("button", { name: "Close" });
+    if (from === "close") close.focus();
+    await act(async () => account.setOnline(true));
+    await roster.findByRole("listitem");
+    expect(refusal.isConnected).toBe(false);
+    const title = roster.getByRole("heading", { name: "Team members" });
+    expect(document.activeElement === (from === "close" ? close : title)).toBe(
+      true,
+    );
+  },
+);
