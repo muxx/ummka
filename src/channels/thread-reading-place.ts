@@ -38,13 +38,21 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
       if (!header) break;
       const zoom = pane.currentCSSZoom ?? 1;
       const height = header.getBoundingClientRect().height / zoom;
-      // A short reply can sit lower without sacrificing any of its text.
-      // Keep half the pane available when reading a long reply.
-      const readingRoom = Math.min(
-        row.getBoundingClientRect().height / zoom,
-        pane.clientHeight / 2,
-      );
-      return Math.min(preferred + height, pane.clientHeight - readingRoom);
+      const preferredTop = preferred + height;
+      const box = row.getBoundingClientRect();
+      const available = pane.clientHeight - preferredTop;
+      // In a low pane, reserve the full heading only if the leading
+      // content still fits. Otherwise leave half the pane for reading.
+      const fallback =
+        pane.clientHeight - Math.min(box.height / zoom, pane.clientHeight / 2);
+      if (preferredTop <= fallback) return preferredTop;
+      const bounds = available > 0 && replyContentBounds(pane, row);
+      if (bounds) {
+        const bottom = firstLineBottom(bounds.content);
+        if (bottom !== undefined && bottom - box.top <= available * zoom)
+          return preferredTop;
+      }
+      return fallback;
     }
     previous = previous.previousElementSibling;
   }
@@ -71,7 +79,10 @@ export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
 // Measure inline boxes and formula wrappers as units. The wrapper also
 // accounts for a clipped mobile preview. Walking into KaTeX would treat
 // its MathML copy, numerator and denominator as separate lines.
-function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
+function* lineFragments(
+  parent: Element,
+  range: Range,
+): Generator<DOMRect | HTMLTableRowElement> {
   for (const child of parent.childNodes) {
     if (child instanceof Text && child.data.trim()) {
       range.selectNodeContents(child);
@@ -80,9 +91,8 @@ function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
     } else if (child instanceof Element) {
       const { display, visibility } = getComputedStyle(child);
       if (display === "none" || visibility === "hidden") continue;
-      // A wrapped cell can have a second line before its taller neighbor.
-      if (
-        display === "table-row" ||
+      if (child instanceof HTMLTableRowElement) yield child;
+      else if (
         display.startsWith("inline-") ||
         child.firstElementChild?.hasAttribute("data-formula") ||
         child.matches("img, svg, video, canvas")
@@ -95,16 +105,31 @@ function* lineFragments(parent: Element, range: Range): Generator<DOMRect> {
 
 // Quoted headings can have their own padding and font. Only measure
 // individual fragments when clearing the date could clip the content.
-function firstLineFits(content: Element, bottom: number) {
-  const range = content.ownerDocument.createRange();
+function firstLineBottom(
+  content: Element,
+  range = content.ownerDocument.createRange(),
+): number | undefined {
   let first: DOMRect | undefined;
-  for (const rect of lineFragments(content, range)) {
-    if (!rect.width || !rect.height) continue;
-    if (first && rect.top >= first.bottom) return true;
-    if (rect.bottom > bottom) return false;
-    first ??= rect;
+  let bottom: number | undefined;
+  for (const fragment of lineFragments(content, range)) {
+    if (fragment instanceof HTMLTableRowElement) {
+      if (first) break;
+      // Each cell starts a separate line. A second line in one column
+      // must neither hide a taller neighbor nor count as its first line.
+      for (const cell of fragment.cells) {
+        const edge = firstLineBottom(cell, range);
+        if (edge !== undefined && (bottom === undefined || edge > bottom))
+          bottom = edge;
+      }
+      return bottom ?? fragment.getBoundingClientRect().bottom;
+    }
+    if (!fragment.width || !fragment.height) continue;
+    if (first && fragment.top >= first.bottom) break;
+    first ??= fragment;
+    if (bottom === undefined || fragment.bottom > bottom)
+      bottom = fragment.bottom;
   }
-  return !!first;
+  return bottom;
 }
 
 export function confirmedReplyOffset(
@@ -133,7 +158,7 @@ export function confirmedReplyOffset(
   // its text starts very close to the bottom of the pane.
   const available = (pane.clientHeight - clear - inset) * zoom;
   if (available <= 0) return wanted;
-  return box.height <= available || firstLineFits(content, box.top + available)
-    ? clear
-    : wanted;
+  if (box.height <= available) return clear;
+  const bottom = firstLineBottom(content);
+  return bottom !== undefined && bottom <= box.top + available ? clear : wanted;
 }

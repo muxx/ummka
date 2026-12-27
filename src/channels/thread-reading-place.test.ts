@@ -96,7 +96,7 @@ test("the compact drawer hides the thread without measuring its mounted replies"
   expect(reads()).toBe(0);
 });
 
-test("a wrapped heading reserves room only for its own group and leaves half the pane free", () => {
+test("a wrapped heading reserves room only for its group while the first line fits", () => {
   const { pane, rows } = replies();
   Object.defineProperties(pane, {
     currentCSSZoom: { value: 1.25 },
@@ -116,6 +116,17 @@ test("a wrapped heading reserves room only for its own group and leaves half the
   expect(threadPreviewInset(pane, target)).toBe(64 + 52);
   target.getBoundingClientRect = () => new DOMRect(0, 0, 240, 220);
   header.getBoundingClientRect = () => new DOMRect(0, 0, 240, 120);
+  expect(threadPreviewInset(pane, target)).toBe(140);
+  const targetBody = document.createElement("div");
+  targetBody.className = "timeline-post-body";
+  const paragraph = document.createElement("p");
+  paragraph.textContent = "First line";
+  targetBody.append(paragraph);
+  target.append(targetBody);
+  let top = 120;
+  mockTextLines(() => top, 28);
+  expect(threadPreviewInset(pane, target)).toBe(160);
+  top = 130;
   expect(threadPreviewInset(pane, target)).toBe(140);
   target.getBoundingClientRect = () => new DOMRect(0, 0, 240, 50);
   expect(threadPreviewInset(pane, target)).toBe(160);
@@ -249,4 +260,18 @@ test("a wrapped first cell cannot hide a taller formula in the next column", () 
   text.append(table);
   expect(offsetAt(174)).toBe(36);
   expect(offsetAt(180)).toBe(60);
+});
+
+test("later wrapped lines in a text cell do not block date clearance", () => {
+  const { text, offsetAt } = pinnedReply();
+  mockTextLines(() => 225, 28);
+  const table = document.createElement("table");
+  const row = table.createTHead().insertRow();
+  row.insertCell().textContent = "Long wrapped heading";
+  row.insertCell().textContent = "Label";
+  row.insertCell();
+  row.getBoundingClientRect = () => new DOMRect(0, 225, 180, 65);
+  text.append(table);
+  expect(offsetAt(150)).toBe(60);
+  expect(offsetAt(149)).toBe(36);
 });
