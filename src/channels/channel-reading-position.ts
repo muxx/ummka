@@ -40,7 +40,10 @@ export class ChannelReadingPosition {
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
   private saved?: ReadingSnapshot &
-    ReturnType<typeof recordTimelineScroll> & { manual?: boolean };
+    ReturnType<typeof recordTimelineScroll> & {
+      manual?: boolean;
+      opening?: boolean;
+    };
 
   discardSample() {
     this.saved = undefined;
@@ -91,6 +94,21 @@ export class ChannelReadingPosition {
     this.followedEndAt = historical ? undefined : pane.scrollTop;
   }
 
+  rememberOpening(pane: HTMLElement, context: ReadingContext, unread: string) {
+    // The partially visible row above the divider can rewrap on first layout.
+    // Prefer the unread row for this sample without turning it into a link.
+    this.resetCorrection();
+    this.saved = {
+      ...this.measureReading(
+        pane,
+        context.historical,
+        context.linkedPost,
+        unread,
+      ),
+      opening: true,
+    };
+  }
+
   rememberDisclosure(pane: HTMLElement, context: ReadingContext) {
     this.resetCorrection();
     // The requested message becomes the reading position even when scrollTop stays put.
@@ -123,8 +141,13 @@ export class ChannelReadingPosition {
     pane: HTMLElement,
     historical: boolean,
     linkedPost?: string,
+    unread?: string,
   ) {
-    const place = this.place(pane, historical, linkedPost);
+    const place = this.place(
+      pane,
+      !historical && !linkedPost,
+      linkedPost ?? unread,
+    );
     return {
       ...recordTimelineScroll(pane),
       place,
@@ -205,7 +228,8 @@ export class ChannelReadingPosition {
       saved &&
       isReadingVisible(pane) &&
       isTimelineScrollPosition(pane, saved) &&
-      ((saved.manual && !context.centering) ||
+      (((saved.manual || (saved.opening && saved.place)) &&
+        !context.centering) ||
         (context.linkedPost &&
           saved.place?.anchors[0]?.id === context.linkedPost) ||
         (!historical && saved.place === null))
@@ -224,8 +248,7 @@ export class ChannelReadingPosition {
     return this.measureReading(pane, historical, context.linkedPost);
   }
 
-  private place(pane: HTMLElement, historical: boolean, linkedPost?: string) {
-    const followEnd = !historical && !linkedPost;
+  private place(pane: HTMLElement, followEnd: boolean, preferred?: string) {
     const place = measureTimeline(pane, followEnd);
     // Content can grow before React's next update while the scrollTop stays
     // where the reader last followed the end.
@@ -238,9 +261,9 @@ export class ChannelReadingPosition {
     )
       return null;
     this.followedEndAt = undefined;
-    if (linkedPost) {
+    if (preferred) {
       const index = place.anchors.findIndex(
-        (anchor) => anchor.id === linkedPost,
+        (anchor) => anchor.id === preferred,
       );
       if (index > 0) place.anchors.unshift(...place.anchors.splice(index, 1));
     }

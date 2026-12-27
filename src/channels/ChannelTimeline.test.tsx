@@ -3844,6 +3844,55 @@ test.each(["older", "newer"] as const)(
   },
 );
 
+test.each([
+  [1, "stationary"],
+  [1.25, "stationary"],
+  [1.25, "pending"],
+  [1.25, "delivered"],
+] as const)(
+  "a reflow above the first unread row respects the opening position at zoom %s (%s)",
+  (zoom, movement) => {
+    const unread = createLiveUnread();
+    const first = post("unread", 2);
+    const show = (message: string, marker?: string) => (
+      <ChannelTimeline
+        {...base}
+        page={page(first, { ...post("read", 1), message })}
+        unread={unread}
+        initialUnreadId={marker}
+      />
+    );
+    const view = render(show("expanded"));
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1600 },
+      currentCSSZoom: { value: zoom },
+    });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const at = (top: number, height: number) =>
+          new DOMRect(0, (top - pane.scrollTop) * zoom, 400, height * zoom);
+        const edge = pane.textContent?.includes("expanded") ? 800 : 700;
+        if (this === pane) return new DOMRect(0, 0, 400, 400 * zoom);
+        if (this.hasAttribute("data-live-unread")) return at(edge, 20);
+        if (this.dataset.postId === "read") return at(100, edge - 100);
+        if (this.dataset.postId === first.id) return at(edge + 20, 700);
+        return original.call(this);
+      },
+    );
+    view.rerender(show("expanded", first.id));
+    expect(pane.scrollTop).toBe(732);
+    if (movement !== "stationary") {
+      pane.scrollTop -= 120;
+      if (movement === "delivered") fireEvent.scroll(pane);
+    }
+    view.rerender(show("short", first.id));
+    expect(pane.scrollTop).toBe(movement === "stationary" ? 632 : 612);
+  },
+);
+
 test.each(["delivered", "pending", "previous channel", "none"] as const)(
   "a late unread marker respects reader movement (%s)",
   (movement) => {
