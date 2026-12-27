@@ -65,6 +65,13 @@ export function ChannelMemberPicker({
   const access = useRef({ allowed, online });
   useLayoutEffect(() => {
     access.current = { allowed, online };
+    // Going offline removes the focused candidate from the open dialog.
+    if (
+      !online &&
+      dialog.current?.open &&
+      document.activeElement === document.body
+    )
+      heading.current?.focus({ preventScroll: true });
   }, [allowed, online]);
   useLayoutEffect(() => () => operation.current?.abort(), []);
   useModalDialog(dialog, field);
@@ -107,9 +114,14 @@ export function ChannelMemberPicker({
     scroll,
     search: field,
     automatic: false,
-    online: online && allowed,
+    online,
+    accessError: allowed ? undefined : t.cannotAdd,
     language,
-    copy: { more: t.more, loading: t.loading, denied: t.loadError },
+    copy: {
+      more: t.more,
+      loading: t.loading,
+      denied: t.loadError,
+    },
     empty: { title: t.noCandidates },
   });
   const held = unknown.size > 0;
@@ -184,6 +196,7 @@ export function ChannelMemberPicker({
           ref={field}
           type="search"
           aria-label={t.search}
+          disabled={!allowed}
           placeholder={t.search}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -213,11 +226,7 @@ export function ChannelMemberPicker({
         {controls.bottom}
       </div>
       <footer className="recipient-picker__footer">
-        <span role="status">
-          {!allowed && !held
-            ? t.permission
-            : status.message || t.selected(selected.size)}
-        </span>
+        <span role="status">{status.message || t.selected(selected.size)}</span>
         <button
           type="button"
           className="recipient-picker__primary"

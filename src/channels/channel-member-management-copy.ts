@@ -1,5 +1,6 @@
 const en = {
   add: "Add members",
+  cannotAdd: "You don’t have permission to add members",
   addSelected: "Add",
   search: "Find people to add",
   loading: "Loading people…",
@@ -30,6 +31,7 @@ const en = {
 };
 const ru: typeof en = {
   add: "Добавить участников",
+  cannotAdd: "Нет права добавлять участников",
   addSelected: "Добавить",
   search: "Найти, кого добавить",
   loading: "Загружаем список участников…",
