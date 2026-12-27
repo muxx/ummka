@@ -1365,6 +1365,121 @@ test("channel read recovery refreshes the badge only", async () => {
   expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
 });
 
+test.each([
+  [1, "still"],
+  [1.25, "still"],
+  [1.25, "pending"],
+  [1.25, "delivered"],
+] as const)(
+  "confirming the same previewed reply preserves its position at zoom %s (%s)",
+  async (zoom, movement) => {
+    const account = mount(true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const before = {
+      ...reply,
+      id: "j".repeat(26),
+      createAt: 120,
+      message: "Earlier reply",
+    };
+    const unread = { ...reply, userId: foreign };
+    const later = {
+      ...reply,
+      id: "k".repeat(26),
+      createAt: 240,
+      updateAt: 240,
+      message: "Later reply",
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: localRoot(),
+      replies: [before, unread, later].map((row) => ({
+        ...row,
+        rootId: root.id,
+        messageSource: null,
+      })),
+      up: { kind: "end" },
+      down: { kind: "remote", cursor: later },
+    });
+    const forward = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === "down") await forward.promise;
+      return {
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies: direction === "down" ? [unread, later] : [before],
+      };
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(reply.message);
+    const feed = pane.getByLabelText("Replies");
+    Object.defineProperties(feed, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1800 },
+      currentCSSZoom: { value: zoom },
+    });
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this === feed) return new DOMRect(0, 0, 400 * zoom, 400 * zoom);
+        if (!feed.contains(this)) return bounds.call(this);
+        const at = (top: number, height: number) =>
+          new DOMRect(
+            0,
+            (top - feed.scrollTop) * zoom,
+            400 * zoom,
+            height * zoom,
+          );
+        const extra = feed.querySelector("[data-live-unread]") ? 26 : 0;
+        if (this.matches("[data-live-unread]")) return at(606, 20);
+        switch (this.getAttribute("data-post-id")) {
+          case before.id:
+            return at(400, 200);
+          case unread.id:
+            return at(600 + extra, 100);
+          case later.id:
+            return at(700 + extra, 1100);
+          default:
+            return bounds.call(this);
+        }
+      });
+    try {
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          following: true,
+          lastViewedAt: 150,
+          unreadReplies: 2,
+          unreadMentions: 0,
+          lastReplyAt: 240,
+        }),
+      );
+      expect(feed.querySelector("[data-live-unread]")).toBeNull();
+      expect(feed.scrollTop).toBe(536);
+      if (movement !== "still") {
+        feed.scrollTop -= 120;
+        if (movement === "delivered") fireEvent.scroll(feed);
+      }
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      const top = feed.scrollTop;
+      await act(async () => forward.resolve());
+      expect(
+        pane.getByRole("separator", { name: "Unread replies" }),
+      ).toBeTruthy();
+      expect(feed.scrollTop).toBe(movement === "still" ? top + 26 : top);
+    } finally {
+      geometry.mockRestore();
+    }
+  },
+);
+
 test("a channel thread uses its signed unread boundary", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({
