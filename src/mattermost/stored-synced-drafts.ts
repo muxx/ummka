@@ -16,6 +16,7 @@ type ConfirmedDraftState = Exclude<StoredSyncedDrafts["kind"], "unloaded">;
 type DraftRefresh = {
   installation?: boolean;
   published: (kind: ConfirmedDraftState) => void;
+  superseded?: () => void;
 };
 
 export function storedSyncedDrafts(
@@ -67,6 +68,7 @@ export function storedSyncedDrafts(
             });
             active.throwIfAborted();
             if (applied) observation?.published(publication.kind);
+            else observation?.superseded?.();
             return applied;
           },
         );

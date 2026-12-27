@@ -1194,3 +1194,24 @@ test("a retained draft reports both failed sources and only the remaining failur
   expect(state()?.status).toBe("offline");
   expect(state()?.value).toEqual(saved);
 });
+
+test("a superseded draft publication still reads the newer snapshot after a sync failure", async () => {
+  const account = signed();
+  const storage = files(known([row("Old", 10)]));
+  const { state, reopen, retry } = open(account, storage);
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  account.refresh.mockRejectedValueOnce(Error("network"));
+  await act(async () => reopen());
+  expect(state()?.failure?.sync).toBe(true);
+  const updated = known([row("New", 20)]);
+  storage.read.mockResolvedValueOnce(updated);
+  account.refresh.mockImplementationOnce(
+    async (_team, _signal, observation) => {
+      observation?.superseded?.();
+      return false;
+    },
+  );
+  await act(async () => retry());
+  expect(state()?.failure).toBeUndefined();
+  expect(state()?.value).toEqual(updated);
+});

@@ -238,7 +238,11 @@ export function createWorkingDraftList(
     } = attempt;
     const { account, teamId } = list.scope;
     try {
-      await account.refreshStoredSyncedDrafts(teamId, signal, {
+      let superseded = false;
+      const applied = await account.refreshStoredSyncedDrafts(teamId, signal, {
+        superseded() {
+          superseded = true;
+        },
         installation,
         published(kind) {
           if (active !== list || signal.aborted) return;
@@ -253,8 +257,10 @@ export function createWorkingDraftList(
       if (active !== list || signal.aborted) return;
       // A retry is still pending until the published snapshot can replace
       // the retained rows, including a reread queued behind a local read.
-      list.syncIssue =
-        list.syncIssue && list.value?.drafts.length ? "reading" : undefined;
+      // Without a native ticket no signed check ran. Keep any earlier failure.
+      if (applied || superseded)
+        list.syncIssue =
+          list.syncIssue && list.value?.drafts.length ? "reading" : undefined;
       // Even a superseded ticket can leave a newer signed snapshot in SQLite.
       readAgain(list);
     } catch (error) {

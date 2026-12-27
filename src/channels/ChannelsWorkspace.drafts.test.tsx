@@ -1624,3 +1624,62 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(screen.queryByText("Draft sync check completed")).toBeNull();
   },
 );
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a retry without a ticket keeps the sync failure even when the local reread fails",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    const refresh = account.refreshStoredSyncedDrafts;
+    refresh.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(enter);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Couldn’t sync drafts" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    refresh.mockResolvedValueOnce(false);
+    readWorkingDrafts.mockRejectedValueOnce(Error("busy"));
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(within(dialog).getByRole("heading").textContent).toBe(
+      "Couldn’t read or sync drafts",
+    );
+    expect(screen.queryByText("Draft sync check completed")).toBeNull();
+    const attempts = refresh.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(refresh).toHaveBeenCalledTimes(attempts + 1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "closing and reopening an offline draft warning preserves the explanation without another live update",
+  async () => {
+    const { account, readWorkingDrafts } = mountSavedChannelDraft();
+    const enter = await screen.findByRole("button", { name: /^Drafts/ });
+    readWorkingDrafts.mockRejectedValue(Error("busy"));
+    fireEvent.click(enter);
+    const button = await screen.findByRole("button", {
+      name: "Couldn’t read drafts on this device",
+    });
+    fireEvent.click(button);
+    await act(async () => account.setOnline(false));
+    const offline = "Offline. Showing the last saved drafts.";
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("status").textContent).toBe(offline);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(
+      screen.getByText(offline).closest('[role="status"],[aria-live="polite"]'),
+    ).toBeNull();
+    fireEvent.click(button);
+    expect(
+      within(screen.getByRole("dialog"))
+        .getByText(offline)
+        .closest('[role="status"],[aria-live="polite"]'),
+    ).toBeNull();
+  },
+);

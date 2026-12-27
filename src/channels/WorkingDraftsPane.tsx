@@ -24,7 +24,7 @@ import {
 import { ListLoading } from "./ListLoading.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PaneVisible } from "./pane-visible.ts";
-import { useRefreshStatus } from "./RefreshStatus.tsx";
+import { RefreshContext, useRefreshStatus } from "./RefreshStatus.tsx";
 import type { useWorkingDraftList } from "./use-working-draft-list.ts";
 import type {
   WorkingDraftRow,
@@ -474,9 +474,10 @@ export function WorkingDraftHeading({
               : text.caption}
         </span>
       </div>
-      <span className="list-announcement" role="status">
-        {status.inDialog ? "" : context}
-      </span>
+      <RefreshContext
+        value={status.inDialog ? "" : context}
+        announce={status.headerContext}
+      />
       <span className="list-announcement" aria-live="polite">
         {status.announcement}
       </span>
