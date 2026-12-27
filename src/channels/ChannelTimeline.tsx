@@ -367,7 +367,7 @@ class TimelineScroller extends Component<ScrollProps> {
       return false;
     }
     this.position.moveTo(pane, divider, Math.min(95, pane.clientHeight * 0.17));
-    this.rememberReading(pane);
+    this.position.rememberOpening(pane, this.readingContext(), id);
     return true;
   }
   focusUnread(id: string, loaded = false) {

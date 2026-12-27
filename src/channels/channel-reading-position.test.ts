@@ -174,3 +174,35 @@ test.each([1, 1.25])(
     expect(position.readScroll(pane)?.movement).toBe(0);
   },
 );
+
+test.each([300, 900])(
+  "opening the last unread post still follows the live end (height %i)",
+  (height) => {
+    const pane = document.createElement("section");
+    const row = document.createElement("article");
+    row.dataset.postId = "last";
+    pane.append(row);
+    let extent = height;
+    let top = Math.max(0, extent - 400);
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => extent },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, extent - 400));
+        },
+      },
+    });
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, height - 90 - top, 400, 90);
+    const position = new ChannelReadingPosition();
+    position.rememberOpening(pane, live, "last");
+    const saved = position.beforeLayout(pane, live);
+    expect(saved.place).toBeNull();
+    extent += 220;
+    position.restore(pane, saved);
+    expect(top).toBe(extent - 400);
+  },
+);
