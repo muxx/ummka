@@ -400,7 +400,11 @@ test.each([true, false])(
   "the joined directory keeps a focused filter and matches through a failed device reread (role failure %s)",
   async (failRoles) => {
     const account = mount(true, true, {
-      directoryPermissions: ["list_team_channels", "join_public_channels"],
+      directoryPermissions: [
+        "list_team_channels",
+        "join_public_channels",
+        "create_public_channel",
+      ],
     });
     await screen.findByRole("textbox", { name: "Message #General…" });
     fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
@@ -413,6 +417,10 @@ test.each([true, false])(
     const pane = within(screen.getByRole("region", { name: "My channels" }));
     const row = pane.getByRole("button", { name: /Design/ });
     expect(screen.getByRole("tab", { name: "Available" })).toBeTruthy();
+    const create = pane.getByRole("button", {
+      name: "Create channel",
+    }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
     const requests = account.refreshTeamSidebar.mock.calls.length;
     account.readTeamSidebar.mockRejectedValueOnce(
       "history_storage_unavailable",
@@ -426,6 +434,17 @@ test.each([true, false])(
       name: "Couldn’t read channels on this device",
     });
     expect(!!screen.queryByRole("tab", { name: "Available" })).toBe(!failRoles);
+    if (failRoles) {
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(
+        screen
+          .getByRole("heading", { name: "My channels" })
+          .closest(".directory-tab-strip"),
+      ).toBeTruthy();
+      expect(pane.queryByRole("button", { name: "Create channel" })).toBeNull();
+      expect(create.isConnected).toBe(true);
+      expect(create.disabled).toBe(true);
+    }
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("Des");
     expect(pane.getByRole("button", { name: /Design/ })).toBe(row);
@@ -446,6 +465,8 @@ test.each([true, false])(
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("Des");
     expect(row.isConnected).toBe(true);
+    expect(pane.getByRole("button", { name: "Create channel" })).toBe(create);
+    expect(create.disabled).toBe(false);
   },
 );
 

@@ -1,7 +1,6 @@
 import {
   type ReactNode,
   type RefObject,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -31,7 +30,7 @@ function folded(value: string) {
 
 export function JoinedChannelDirectory({
   state,
-  headingVisible = true,
+  canBrowse = false,
   language,
   choose,
   retry,
@@ -41,7 +40,7 @@ export function JoinedChannelDirectory({
   createAction,
 }: {
   state: WorkspaceRead<TeamSidebar>;
-  headingVisible?: boolean;
+  canBrowse?: boolean;
   language: EntryLanguage;
   choose: (channelId: string) => void;
   retry: () => void;
@@ -52,7 +51,6 @@ export function JoinedChannelDirectory({
 }) {
   const text = directoryCopy[language],
     workspace = workspaceCopy[language];
-  const heading = useId();
   const emptyHeading = useRef<HTMLHeadingElement>(null);
   const [input, setInput] = useState(initial?.filter ?? "");
   const channels = state.value?.data.channels;
@@ -86,11 +84,8 @@ export function JoinedChannelDirectory({
     <section
       className="channel-directory panel-column"
       data-loading={firstRead || undefined}
-      aria-labelledby={heading}
+      aria-label={text.joined}
     >
-      <h2 id={heading} tabIndex={-1} hidden={!headingVisible}>
-        {text.joined}
-      </h2>
       {!denied && state.value && (
         <DirectorySearch
           language={language}
@@ -128,7 +123,7 @@ export function JoinedChannelDirectory({
           {firstRead && <ListLoading message={workspace.loading} />}
           {state.value &&
             (matches.length ? (
-              <ul aria-labelledby={heading} data-directory-rows>
+              <ul aria-label={text.joined} data-directory-rows>
                 {matches.map(({ channel, title }) => {
                   const kind = channel.kind === "P" ? "private" : "public";
                   const meta = channel.deleteAt > 0 ? text.archived : undefined;
@@ -155,9 +150,7 @@ export function JoinedChannelDirectory({
                 role="status"
                 title={text.noMatches}
                 titleRef={emptyHeading}
-                message={
-                  headingVisible ? text.changeQuery : text.changeQueryOrTab
-                }
+                message={canBrowse ? text.changeQueryOrTab : text.changeQuery}
               />
             ) : (
               <PanelState
@@ -178,7 +171,7 @@ export function JoinedChannelDirectory({
       visible={visible}
       query={query}
       rows={matches}
-      layout={[language, headingVisible, status, Boolean(state.value)]}
+      layout={[language, canBrowse, status, Boolean(state.value)]}
     >
       {content}
     </DirectoryPosition>

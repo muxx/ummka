@@ -5855,6 +5855,7 @@ export function ChannelsWorkspace({
               account: connection,
               createPublic: createPublic === "allowed",
               createPrivate: createPrivate === "allowed",
+              rolesUnavailable: !roles.state.value,
               choose: chooseCreated,
             }}
             online={online}
