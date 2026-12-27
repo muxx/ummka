@@ -218,23 +218,35 @@
   font-size: 0.9375rem;
   line-height: 1.4;
 }
-/* Keep the full wrapped name in the same grid cell while React swaps it
-   for a profile trigger. WebKit can clamp the scroll position before
-   :empty takes effect when several authors resolve together. */
+/* Android 7 WebViews without Grid need a single block, with a sizing
+   label only while React swaps the name for its profile trigger. */
 .timeline-author-line [data-author-name] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: block;
   min-width: 0;
-}
-.timeline-author-line [data-author-name]::before,
-:where(.timeline-author-line) [data-author-name] > * {
-  grid-area: 1 / 1;
-  min-width: 0;
+  min-height: 1.4em;
 }
 .timeline-author-line [data-author-name]::before {
-  content: attr(data-author-name);
   visibility: hidden;
   pointer-events: none;
+}
+.timeline-author-line [data-author-name]:empty::before {
+  content: attr(data-author-name);
+}
+@supports (display: grid) {
+  /* WebKit can clamp the scroll position before :empty takes effect
+     when several wrapped names resolve together. Keep both in one cell. */
+  .timeline-author-line [data-author-name] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .timeline-author-line [data-author-name]::before {
+    content: attr(data-author-name);
+    grid-area: 1 / 1;
+  }
+  [data-author-name] > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
 }
 .timeline-author-profile {
   display: block;
