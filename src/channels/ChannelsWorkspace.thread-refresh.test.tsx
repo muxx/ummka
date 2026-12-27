@@ -14,13 +14,18 @@ import {
   page,
   reply,
 } from "./workspace-thread.test-utils.ts";
+import { liveWorkspace } from "./workspace-thread-actions.test-utils.tsx";
 import {
   deferred,
   inboxRow,
   mount,
 } from "./workspace-thread-mount.test-utils.tsx";
 
-async function openSavedThread(inbox: boolean, gap = false) {
+async function openSavedThread(
+  inbox: boolean,
+  gap = false,
+  failure: "history" | "mark" = "history",
+) {
   const account = mount(true, true, { writable: true });
   const root = inbox ? inboxRow(account) : localRoot();
   const saved = {
@@ -38,7 +43,9 @@ async function openSavedThread(inbox: boolean, gap = false) {
     up: { kind: "end" },
     down: gap ? { kind: "remote", cursor: saved } : { kind: "end" },
   });
-  account.readThreadPage.mockRejectedValueOnce(Error("network"));
+  if (failure === "mark")
+    account.readFollowedThreadState.mockRejectedValueOnce(TypeError("network"));
+  else account.readThreadPage.mockRejectedValueOnce(Error("network"));
   if (inbox)
     fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
   fireEvent.click(
@@ -288,12 +295,461 @@ test.each([false, true])(
       const retry = await within(feed).findByRole("button", {
         name: /Try again$/,
       });
-      expect(pane.querySelector(".channel-refresh-info")).toBeNull();
+      expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
       fireEvent.click(retry);
     }
     expect(await within(pane).findByText(rows[125].message)).toBeTruthy();
     expect(pane.querySelector(".channel-refresh-info")).toBeTruthy();
     expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["success", "mark failure", "history failure", "gap", "closed"])(
+  "a saved thread keeps a single retry across the mark and history requests (%s)",
+  async (outcome) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+    const { account, pane, row } = await openSavedThread(
+      false,
+      outcome === "gap",
+      "mark",
+    );
+    const thread = within(pane);
+    const feed = thread.getByLabelText("Replies");
+    const retry = await thread.findByRole("button", { name: "Try again" });
+    expect(feed.contains(retry)).toBe(false);
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    const mark =
+      deferred<Awaited<ReturnType<typeof account.readFollowedThreadState>>>();
+    const history = deferred<typeof page>();
+    account.readFollowedThreadState.mockReturnValueOnce(mark.promise);
+    account.readThreadPage.mockReturnValueOnce(history.promise);
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
+    );
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    if (outcome === "closed") {
+      fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+      await act(async () => mark.reject(TypeError("network")));
+      expect(screen.queryByText("Messages updated")).toBeNull();
+      expect(
+        screen.queryByRole("complementary", { name: "Thread" }),
+      ).toBeNull();
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome === "mark failure") {
+      await act(async () => mark.reject(TypeError("network")));
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+    } else {
+      await act(async () =>
+        mark.resolve({
+          id: localRoot().id,
+          lastViewedAt: 202,
+          unreadReplies: 0,
+          unreadMentions: 0,
+          following: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(1),
+      );
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      expect(thread.queryByText("Messages updated")).toBeNull();
+      if (outcome === "success") {
+        await act(async () => history.resolve(page));
+        await thread.findByText("Messages updated");
+        expect(document.activeElement).toBe(feed);
+        expect(thread.getByText(reply.message)).toBe(row);
+        return;
+      }
+      await act(async () => history.reject(TypeError("network")));
+    }
+    expect(thread.queryByText("Messages updated")).toBeNull();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    expect(thread.getByText(reply.message)).toBe(row);
+    if (outcome === "gap") {
+      expect(pane.querySelector(".channel-refresh-info")).toBeNull();
+      expect(
+        within(feed).getByRole("button", { name: /Try again$/ }),
+      ).toBeTruthy();
+    } else {
+      expect(thread.getByRole("button", { name: "Try again" })).toBe(retry);
+      expect(document.activeElement).toBe(retry);
+      expect(retry.hasAttribute("aria-disabled")).toBe(false);
+    }
+  },
+);
+
+test("an earlier local page error cannot end a pending opening retry", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+  const markers = observePageMarkers();
+  const account = mount(true, true, { writable: true });
+  const root = localRoot();
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...reply,
+    id: String(i + 1).padStart(26, "r"),
+    rootId: root.id,
+    channelId: root.channelId,
+    createAt: 201 + i,
+    updateAt: 201 + i,
+    messageSource: null,
+    message: "Saved reply " + i,
+  }));
+  account.readThreadWindow.mockImplementation(async ({ position }) => {
+    if (position.kind === "before") throw new Error("storage");
+    return {
+      kind: "ready",
+      root,
+      replies: rows,
+      up: { kind: "local", cursor: rows[0] },
+      down: { kind: "end" },
+    };
+  });
+  const mark =
+    deferred<Awaited<ReturnType<typeof account.readFollowedThreadState>>>();
+  account.readFollowedThreadState
+    .mockRejectedValueOnce(TypeError("network"))
+    .mockReturnValueOnce(mark.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const retry = await within(pane).findByRole("button", { name: "Try again" });
+  const feed = within(pane).getByLabelText("Replies");
+  const edge = pane.querySelector('[data-thread-edge="up"]');
+  const enter = edge && markers.get(edge);
+  if (!enter) throw Error("Expected earlier local page");
+  await act(async () => enter());
+  const localRetry = await within(feed).findByRole("button", {
+    name: /Try again$/,
+  });
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
+  );
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  expect(localRetry.isConnected).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  await act(async () => mark.reject(TypeError("network")));
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBeNull();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+});
+
+test.each([true, false])(
+  "a saved Threads selection retries destination confirmation in place (mark failed %s)",
+  async (failMark) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+    const { account, teamRead } = liveWorkspace();
+    const root = inboxRow(account);
+    const saved = {
+      ...reply,
+      rootId: root.id,
+      channelId: root.channelId,
+      createAt: 202,
+      updateAt: 202,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root,
+      replies: [saved],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    const mark = {
+      id: root.id,
+      lastViewedAt: 202,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      following: true as const,
+    };
+    if (failMark)
+      account.readFollowedThreadState.mockRejectedValueOnce(
+        TypeError("network"),
+      );
+    account.readFollowedThreadState.mockResolvedValue(mark);
+    account.readPostDestination
+      .mockRejectedValueOnce(TypeError("network"))
+      .mockRejectedValueOnce(TypeError("network"));
+    const pane = await openStaleSelection(account, teamRead);
+    const row = await within(pane).findByText(reply.message);
+    const retry = await within(pane).findByRole("button", {
+      name: "Try again",
+    });
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(1);
+    expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+    const pendingMark = deferred<typeof mark>();
+    if (failMark)
+      account.readFollowedThreadState.mockReturnValueOnce(pendingMark.promise);
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(account.readPostDestination).toHaveBeenCalledTimes(2),
+    );
+    if (failMark) {
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => pendingMark.resolve(mark));
+    }
+    await waitFor(() => expect(retry.getAttribute("aria-disabled")).toBeNull());
+    expect(document.activeElement).toBe(retry);
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    const history = deferred<typeof page>();
+    account.readThreadPage.mockReturnValueOnce(history.promise);
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(1),
+    );
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(
+      failMark ? 2 : 1,
+    );
+    expect(account.readPostDestination).toHaveBeenCalledTimes(3);
+    expect(within(pane).getByText(reply.message)).toBe(row);
+    await act(async () =>
+      history.resolve({
+        ...page,
+        root: { ...root, rootId: "" },
+        replies: [saved],
+      }),
+    );
+    await within(pane).findByText("Messages updated");
+  },
+);
+
+async function openStaleSelection(
+  account: ReturnType<typeof liveWorkspace>["account"],
+  teamRead: () => Promise<void>,
+) {
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  const entry = () =>
+    screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await entry();
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  account.readFollowedThreads.mockReturnValue(
+    deferred<Awaited<ReturnType<typeof account.readFollowedThreads>>>().promise,
+  );
+  await teamRead();
+  fireEvent.click(threads());
+  fireEvent.click(await entry());
+  return screen.findByRole("complementary", { name: "Thread" });
+}
+
+test.each(["ready", "error", "closed", "offline", "reconnected"])(
+  "a mark retry waits for the signed page when SQLite owns the newer edge (%s)",
+  async (outcome) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+    const markers = observePageMarkers();
+    const { account, teamRead } = liveWorkspace();
+    const root = inboxRow(account);
+    const rows = Array.from({ length: 126 }, (_, i) => ({
+      ...reply,
+      id: String(i + 1).padStart(26, "r"),
+      rootId: root.id,
+      channelId: root.channelId,
+      createAt: 201 + i,
+      updateAt: 201 + i,
+      messageSource: null,
+      message: "Saved reply " + i,
+    }));
+    let continuation = deferred<void>();
+    account.readThreadWindow.mockImplementation(async ({ position }) => {
+      const newer = position.kind === "after";
+      if (newer) await continuation.promise;
+      return {
+        kind: "ready",
+        root,
+        replies: newer ? rows.slice(120) : rows.slice(0, 120),
+        up: { kind: "end" },
+        down: newer ? { kind: "end" } : { kind: "local", cursor: rows[119] },
+      };
+    });
+    account.readFollowedThreadState
+      .mockRejectedValueOnce(TypeError("network"))
+      .mockResolvedValue({
+        id: root.id,
+        lastViewedAt: 325,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        following: true,
+      });
+    const history = deferred<typeof page>();
+    account.readThreadPage.mockReturnValueOnce(history.promise);
+    const pane = await openStaleSelection(account, teamRead);
+    const thread = within(pane);
+    const retry = await thread.findByRole("button", { name: "Try again" });
+    const edge = pane.querySelector('[data-thread-edge="down"]');
+    const enter = edge && markers.get(edge);
+    if (!enter) throw Error("Expected newer local edge");
+    await act(async () => enter());
+    expect(
+      account.readThreadWindow.mock.calls.some(
+        ([request]) => request.position.kind === "after",
+      ),
+    ).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
+    );
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    if (outcome === "closed")
+      fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+    if (outcome === "offline" || outcome === "reconnected")
+      await act(async () => account.setOnline(false));
+    if (outcome === "reconnected")
+      await act(async () => account.setOnline(true));
+    await act(async () =>
+      outcome === "error"
+        ? continuation.reject(Error("storage"))
+        : continuation.resolve(),
+    );
+    if (outcome === "closed") {
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome === "offline") {
+      await thread.findByText("Saved reply 125");
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      await act(async () => account.setOnline(true));
+    }
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(1),
+    );
+    if (outcome === "offline" || outcome === "reconnected") {
+      expect(account.readThreadPage.mock.calls[0][0]).toMatchObject({
+        direction: "down",
+        cursor: { id: rows[124].id },
+      });
+      await act(async () =>
+        history.resolve({
+          ...page,
+          root: { ...root, rootId: "" },
+          replies: [rows[125]],
+        }),
+      );
+      expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      return;
+    }
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(thread.queryByText("Messages updated")).toBeNull();
+    if (outcome === "error") {
+      const feed = thread.getByLabelText("Replies");
+      const local = within(feed).getByRole("button", { name: /Try again$/ });
+      expect(local.getAttribute("aria-disabled")).toBe("true");
+      const reads = account.readThreadWindow.mock.calls.length;
+      local.focus();
+      fireEvent.click(local);
+      expect(document.activeElement).toBe(local);
+      expect(account.readThreadWindow).toHaveBeenCalledTimes(reads);
+      await act(async () => history.reject(TypeError("network")));
+      expect(document.activeElement).toBe(local);
+      expect(local.hasAttribute("aria-disabled")).toBe(false);
+      continuation = deferred<void>();
+      const boundary = local.closest("[data-thread-edge]");
+      local.focus();
+      fireEvent.click(local);
+      expect(document.activeElement).toBe(boundary);
+      await act(async () => continuation.reject(Error("storage")));
+      const again = within(feed).getByRole("button", { name: /Try again$/ });
+      expect(document.activeElement).toBe(again);
+      expect(thread.queryByText("Messages updated")).toBeNull();
+      expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+      expect(retry.isConnected).toBe(true);
+      const next = deferred<typeof page>();
+      account.readThreadPage.mockReturnValueOnce(next.promise);
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      expect(again.getAttribute("aria-disabled")).toBe("true");
+      await act(async () =>
+        next.resolve({
+          ...page,
+          root: { ...root, rootId: "" },
+          replies: rows.slice(120),
+        }),
+      );
+      await thread.findByText("Messages updated");
+      expect(again.isConnected).toBe(false);
+    } else {
+      expect(account.readThreadPage.mock.calls[0][0]).toMatchObject({
+        direction: "down",
+        cursor: { id: rows[124].id },
+      });
+      await act(async () =>
+        history.resolve({
+          ...page,
+          root: { ...root, rootId: "" },
+          replies: [rows[125]],
+        }),
+      );
+      await thread.findByText("Messages updated");
+    }
+  },
+);
+
+test.each(["up", "down", "neither"] as const)(
+  "a mark retry checks both signed pages at an earlier unread boundary (%s failed)",
+  async (failed) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(850);
+    const { account, teamRead } = liveWorkspace();
+    const root = inboxRow(account);
+    const saved = {
+      ...reply,
+      rootId: root.id,
+      channelId: root.channelId,
+      createAt: 250,
+      updateAt: 250,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root,
+      replies: [saved],
+      up: { kind: "remote", cursor: saved },
+      down: { kind: "end" },
+    });
+    account.readFollowedThreadState
+      .mockRejectedValueOnce(TypeError("offline"))
+      .mockResolvedValue({
+        id: root.id,
+        lastViewedAt: 200,
+        unreadReplies: 1,
+        unreadMentions: 0,
+        following: true,
+      });
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === failed) throw TypeError("offline");
+      return {
+        ...page,
+        root: { ...root, rootId: "", messageSource: undefined },
+        replies:
+          direction === "up" ? [] : [{ ...saved, messageSource: undefined }],
+      };
+    });
+    const pane = await openStaleSelection(account, teamRead);
+    const thread = within(pane);
+    fireEvent.click(await thread.findByRole("button", { name: "Try again" }));
+    if (failed === "neither") {
+      await thread.findByText("Messages updated");
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+      return;
+    }
+    const feed = within(thread.getByLabelText("Replies"));
+    await feed.findByRole("button", { name: /Try again$/ });
+    expect(
+      account.readThreadPage.mock.calls.map(([q]) => q.direction).sort(),
+    ).toEqual(["down", "up"]);
+    expect(thread.queryByText("Messages updated")).toBeNull();
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   },
 );

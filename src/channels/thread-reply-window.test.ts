@@ -2786,6 +2786,46 @@ test("a saved latest window opens at the end before a signed refresh and reports
   expect(seed.down.local).not.toHaveBeenCalled();
 });
 
+test.each(["up", "down"] as const)(
+  "an earlier unread boundary displaces a pending local %s page",
+  async (direction) => {
+    const parent = { ...local("r", 1), rootId: null };
+    const saved = local("a", 151);
+    const localPage = pendingPage<{ kind: "unavailable"; reason: "deleted" }>();
+    const readLocal = vi.fn().mockReturnValue(localPage.promise);
+    const readThreadPage = vi.fn().mockResolvedValue(page([]));
+    const view = openThreadReplyWindow(
+      { readThreadPage },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [saved],
+        up: { status: "ready", cursor: saved, local: readLocal },
+        down: { status: "ready", cursor: saved, local: readLocal },
+      },
+    );
+    const displaced = view.more(direction);
+    await vi.waitFor(() => expect(readLocal).toHaveBeenCalledOnce());
+    const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) });
+    expect(readLocal.mock.calls[0][2].aborted).toBe(true);
+    await Promise.resolve();
+    expect(readThreadPage).toHaveBeenCalledTimes(2);
+    await opening;
+    expect(
+      readThreadPage.mock.calls.map(([q]) => [q.direction, q.fromCreateAt]),
+    ).toEqual([
+      ["up", 21],
+      ["down", 20],
+    ]);
+    localPage.resolve({ kind: "unavailable", reason: "deleted" });
+    await displaced;
+    expect(view.getSnapshot().unavailable).toBeUndefined();
+    view.close();
+  },
+);
+
 test("returning to reply 211 keeps its window while the unread boundary before reply 21 is pending", async () => {
   const parent = { ...local("r", 1), rootId: null };
   const rows = Array.from({ length: 120 }, (_, i) => ({
@@ -3347,7 +3387,7 @@ test.each([true, false])(
   },
 );
 
-test.each(["after", "during", "after local failure"])(
+test.each(["after", "during", "after local failure", "disconnect"])(
   "a failed check keeps saved replies pageable (%s)",
   async (timing) => {
     const parent = { ...root, rootId: null, messageSource: null };
@@ -3356,7 +3396,7 @@ test.each(["after", "during", "after local failure"])(
     const reads = vi
       .fn()
       .mockRejectedValueOnce(Error("network"))
-      .mockResolvedValueOnce(page([last]));
+      .mockResolvedValue(page([last]));
     const localPage = vi.fn().mockResolvedValue({
       kind: "ready",
       root: parent,
@@ -3381,20 +3421,32 @@ test.each(["after", "during", "after local failure"])(
     if (failed) {
       localPage.mockRejectedValueOnce("history_storage_unavailable");
       const failedPage = view.more("down");
+      reads.mockRejectedValueOnce(Error("network"));
       await Promise.all([failedPage, view.retryRefresh()]);
       expect(view.getSnapshot().down.status).toBe("error");
-      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(reads.mock.calls[1][0]).toEqual(reads.mock.calls[0][0]);
     }
     const paging = failed ? view.retry("down") : view.more("down");
-    const pending = timing === "during" ? view.retryRefresh() : undefined;
+    const disconnect = timing === "disconnect";
+    const pending =
+      timing === "during" || disconnect ? view.retryRefresh() : undefined;
+    if (disconnect) view.cancelQueuedCheck();
     await paging;
+    if (disconnect) {
+      await pending;
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(view.getSnapshot().refreshFailure?.busy).toBeUndefined();
+      await view.open();
+      expect(reads).toHaveBeenCalledTimes(2);
+    }
     expect(messages(view)).toEqual(["a", "b"]);
     if (!pending) {
-      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads).toHaveBeenCalledTimes(failed ? 2 : 1);
       expect(view.getSnapshot().refreshFailure).toBeTruthy();
     }
     await (pending ?? view.retryRefresh());
-    expect(reads.mock.calls[1][0]).toMatchObject({
+    expect(reads.mock.calls.at(-1)?.[0]).toMatchObject({
       verifyTail: true,
       cursor: cursor(first),
     });

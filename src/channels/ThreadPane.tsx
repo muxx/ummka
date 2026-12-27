@@ -246,6 +246,8 @@ type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
 type SelectionMotion = Direction | "neutral";
 type InboxWindow = {
+  retryRoot?: () => void;
+  rootStorageFailure?: boolean;
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
@@ -1416,7 +1418,8 @@ function ThreadContent({
   // The actual reads are asynchronous and can finish in either order.
   useLayoutEffect(() => {
     let active = true;
-    if (online && mayOpen) {
+    if (!online) reader.cancelQueuedCheck();
+    else if (mayOpen) {
       if (confirmedRoot) reader.confirmRoot(confirmedRoot);
       void reader
         .open(
@@ -1716,20 +1719,59 @@ function ThreadContent({
     }),
     [feedRef],
   );
+  // Only a blocking mark lookup belongs to the saved history status.
+  // Permalinks can read their page independently of the mark.
+  const markFailure = waitingForMark ? retryObservation : undefined;
+  const rootFailure = !hasAvailableRoot ? inboxWindow?.retryRoot : undefined;
+  const rootStorageFailure = !!rootFailure && inboxWindow?.rootStorageFailure;
+  const [retryingOpening, setRetryingOpening] = useState<Reader>();
   const check = state.refreshFailure;
+  const pageFailed =
+    state.up.status === "error" || state.down.status === "error";
+  // The mark and root can finish in either order. Wait for both before
+  // offering another attempt, even if the first one has already failed.
+  const openingPending =
+    (waitingForMark && !markFailure) || inboxWindow?.opening;
+  const checkingOpening =
+    retryingOpening === reader &&
+    online &&
+    (openingPending || (!markFailure && !rootFailure)) &&
+    !check &&
+    refreshed !== reader;
+  useEffect(() => {
+    if (retryingOpening && !checkingOpening) setRetryingOpening(undefined);
+  }, [retryingOpening, checkingOpening]);
+  const showCheck = !!(check || markFailure || rootFailure || checkingOpening);
   const refreshStatus = useMemo(
     () =>
-      check
+      showCheck
         ? {
             failure: {
               viewport,
-              storage: check.storage,
-              busy: check.busy,
-              retry: () => void reader.retryRefresh(),
+              storage: check?.storage ?? !!rootStorageFailure,
+              // Only the opening request ends this retry. A separate local
+              // page can fail at either edge while the opening is pending.
+              busy: checkingOpening ? reader.signal : check?.busy,
+              retry: () => {
+                if (markFailure || rootFailure) {
+                  setRetryingOpening(reader);
+                  markFailure?.();
+                  rootFailure?.();
+                } else void reader.retryRefresh();
+              },
             },
           }
         : { refreshed: viewport },
-    [check, reader, viewport],
+    [
+      showCheck,
+      check,
+      checkingOpening,
+      markFailure,
+      rootFailure,
+      rootStorageFailure,
+      reader,
+      viewport,
+    ],
   );
   const playedSelectionMotion = useRef(false);
   const offset = reader.hasStoredWindow
@@ -1938,14 +1980,13 @@ function ThreadContent({
           !inaccessible &&
           !deletedRoot &&
           !localFailure &&
-          (!check || !hasPageRetry(state[check.direction])) &&
-          (check || (refreshed === reader && reader.hasReadPage()) ? (
+          (!check ||
+            reader.hasLocalEdge(check.direction) ||
+            !hasPageRetry(state[check.direction])) &&
+          (showCheck || (refreshed === reader && reader.hasCheckedOpening()) ? (
             <ThreadRefreshing status={refreshStatus} />
           ) : (
-            !retryObservation &&
-            refreshed !== reader &&
-            state.up.status !== "error" &&
-            state.down.status !== "error" && <ThreadRefreshing />
+            refreshed !== reader && !pageFailed && <ThreadRefreshing />
           ))}
         <ThreadFeed
           onJumpToLatest={onJumpToLatest}
@@ -2062,13 +2103,13 @@ function ThreadContent({
                 {formatReplyCount(shownReplyCount, locale)}
               </p>
             )}
-          {!deletedRoot && online && waitingForMark && retryObservation ? (
+          {firstRead && markFailure ? (
             <PanelState
               variant="error"
               role="alert"
               message={workspace.network}
               action={
-                <PanelRetry ref={restoreRetryFocus} onClick={retryObservation}>
+                <PanelRetry ref={restoreRetryFocus} onClick={markFailure}>
                   {workspace.retry}
                 </PanelRetry>
               }
@@ -2358,11 +2399,12 @@ function ThreadEdge({
   }, [canPageRemote, pendingTail, reader]);
   // The initial intersection may have joined the opening check. Observe
   // again when it fails, so a still-visible local page can resume.
-  const { refreshFailure } = reader.getSnapshot();
+  const { refreshFailure, checkingLocal } = reader.getSnapshot();
   const localFailure =
     local && refreshFailure?.direction === direction
       ? refreshFailure
       : undefined;
+  const checking = checkingLocal === direction || !!localFailure?.busy;
   // A signed opening replaces the provisional SQLite cursors. Warm the
   // only continuation once the opening settles, or on first movement.
   const warm =
@@ -2465,7 +2507,7 @@ function ThreadEdge({
           edge.status === "ready")
           ? {
               label: text.more,
-              busy: edge.status === "loading",
+              busy: edge.status === "loading" || checking,
               run: () => {
                 if (failed)
                   void reader.retry(direction, local ? capacity : undefined);

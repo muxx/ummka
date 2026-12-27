@@ -114,6 +114,8 @@ type Edge =
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
+  // The first signed check can own a saved edge before any refresh failure.
+  checkingLocal?: Direction;
   // A failed check of an already readable interval is not a missing page.
   refreshFailure?: {
     direction: Direction;
@@ -550,6 +552,8 @@ export function openThreadReplyWindow(
             };
           });
   function publish(next: ReplyWindow) {
+    if (next.checkingLocal && !requests[next.checkingLocal])
+      next = { ...next, checkingLocal: undefined };
     const failure = next.refreshFailure;
     if (
       failure &&
@@ -620,7 +624,8 @@ export function openThreadReplyWindow(
         ...next,
         followingCheck: refreshFailed ? "refresh-failed" : "unknown",
       });
-    } else if (next !== state) publish(next);
+    } else if (next !== state || next.checkingLocal === direction)
+      publish(next);
   }
   function stop(
     reason?: ReplyWindow["unavailable"] | "missing",
@@ -1252,6 +1257,7 @@ export function openThreadReplyWindow(
         pendingTail: true,
         cursor: verifyLinkedFrom,
       };
+      delete failedReads[direction];
       setLocalEdge(direction, pendingLinkedTail);
       cursors[direction] = verifyLinkedFrom ?? visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
@@ -1338,8 +1344,14 @@ export function openThreadReplyWindow(
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const failed = status === "error" ? failedReads[direction] : undefined;
-    delete failedReads[direction];
+    // A signed check never retries a failed SQLite continuation. Keep that
+    // action at its edge until the check supplies a replacement cursor.
+    const failed =
+      status === "error" &&
+      !(kind === "retained" && localEdges[direction]?.local)
+        ? failedReads[direction]
+        : undefined;
+    if (failed) delete failedReads[direction];
     const { signal } = pageReads;
     const pending = trackRead(
       Promise.resolve().then(() =>
@@ -1359,6 +1371,8 @@ export function openThreadReplyWindow(
         ...state,
         refreshFailure: { ...state.refreshFailure, busy: signal },
       });
+    else if (kind === "retained" && localEdges[direction]?.local)
+      publish({ ...state, checkingLocal: direction });
     else if (kind !== "retained")
       publish({
         ...state,
@@ -1370,20 +1384,50 @@ export function openThreadReplyWindow(
       });
     return pending;
   }
+  // A disconnect cancels only the continuation, not the SQLite page.
+  // Reconnecting before that page settles can queue a new check on it.
+  let queuedCheck: Promise<void> | undefined;
+  function cancelQueuedCheck() {
+    if (!queuedCheck) return;
+    queuedCheck = undefined;
+    opened = undefined;
+  }
+  function afterPage(
+    pending: Promise<void>,
+    check: () => Promise<void> | undefined,
+  ) {
+    const { signal } = pageReads;
+    const queued = pending.then(() => {
+      if (queuedCheck !== queued) return;
+      queuedCheck = undefined;
+      if (!signal.aborted && !lifetime.signal.aborted) return check();
+    });
+    queuedCheck = queued;
+    return queued;
+  }
+  function checkRetained(direction: Direction): Promise<void> {
+    // The mark or destination may arrive while the user is paging through
+    // stored replies. Recompute the signed query from the resulting cursor.
+    const pending = requests[direction];
+    if (localEdges[direction]?.local && pending)
+      return afterPage(pending, () => checkRetained(direction));
+    return load(direction, state[direction].status, "retained");
+  }
   function retryRefresh(): Promise<void> {
     const failure = state.refreshFailure;
     if (!failure || lifetime.signal.aborted) return Promise.resolve();
     const { direction } = failure;
-    // A queued retry must not consume a page error or its saved request.
-    if (state[direction].status === "error") return Promise.resolve();
+    // Only a remote gap owns both retries. A failed local read is independent.
+    if (state[direction].status === "error" && !localEdges[direction]?.local)
+      return Promise.resolve();
     const pending = requests[direction];
     if (pending) {
       if (failure.busy) return pending;
       // Do not swallow a click during local paging or check a stale cursor.
       const { signal } = pageReads;
       publish({ ...state, refreshFailure: { ...failure, busy: signal } });
-      return pending.then(() => {
-        if (!signal.aborted && state.refreshFailure?.direction === direction)
+      return afterPage(pending, () => {
+        if (state.refreshFailure?.direction === direction)
           return retryRefresh();
       });
     }
@@ -1658,6 +1702,7 @@ export function openThreadReplyWindow(
     });
   }
   function cancelPages() {
+    queuedCheck = undefined;
     servedEdges.clear();
     ahead.cancel();
     pageReads.abort();
@@ -2180,6 +2225,15 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
+    // open() settles even when one side of the signed window needs a retry.
+    // A separate SQLite continuation can fail without invalidating the check.
+    hasCheckedOpening: () =>
+      readReplies &&
+      (!openingAtUnread ||
+        readForwardPage ||
+        unread?.lastViewedAt === Number.MAX_SAFE_INTEGER) &&
+      failedReads.up?.kind !== "initial" &&
+      failedReads.down?.kind !== "initial",
     jumpToLatest: (
       attempt: AbortSignal,
       online: boolean,
@@ -2194,6 +2248,7 @@ export function openThreadReplyWindow(
       beforePublish?: (lastId?: string) => void,
     ) => trackRead(jump(attempt, { target, beforePublish })),
     retryRefresh,
+    cancelQueuedCheck,
     verifyEnd() {
       if (
         state.refreshFailure ||
@@ -2297,8 +2352,10 @@ export function openThreadReplyWindow(
             ((placement?.pendingUnread && placement.newUnread) ||
               beforeRetained)));
       if (boundary && !lifetime.signal.aborted && (replace || startAtUnread)) {
+        // Even before the first signed open, a saved page can own either
+        // direction. Retire both requests before replacing their cursors.
+        cancelPages();
         if (replace) {
-          cancelPages();
           opened = undefined;
           readReplies = readForwardPage = false;
         }
@@ -2320,7 +2377,7 @@ export function openThreadReplyWindow(
           : "down";
       opened ??=
         retained && (localEdges.up || localEdges.down)
-          ? load(refreshSide, state[refreshSide].status, "retained")
+          ? checkRetained(refreshSide)
           : opensAtEnd
             ? load("up", "ready", "initial")
             : Promise.all([
