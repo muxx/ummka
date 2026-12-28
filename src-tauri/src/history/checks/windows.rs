@@ -3572,6 +3572,7 @@ fn a_new_body_revision_retires_a_later_requests_stale_sort_key() -> Result<(), H
 
 #[cfg(test)]
 mod thread_evidence {
+    mod unread_pair;
     use super::*;
     use crate::history::thread_windows::read::{Denial, Edge, Query, Slice};
     use serde_json::{Value, json};
