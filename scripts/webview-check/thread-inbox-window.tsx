@@ -35,7 +35,7 @@ import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { checkListProgress } from "./list-progress.ts";
 import { checkPairedOpening } from "./paired-opening.tsx";
-import { checkPairedContent } from "./paired-thread-content.tsx";
+
 import {
   checkThreadPermalink,
   openThreadFromMessageMenu,
@@ -265,6 +265,7 @@ async function controlStep(
     | "revisit-wait"
     | "revisit-release"
     | "revisit-end"
+    | "revisit-next-page"
     | "inbox-verify"
     | "inbox-bulk-verify"
     | "directory-create-tap"
@@ -816,11 +817,49 @@ export async function checkThreadInboxWindow(url: string) {
     } finally {
       await controlStep(url, "revisit-release");
     }
-    await fixtureStep("revisit-unread-pair", () => checkPairedOpening(url));
-    await controlStep(url, "revisit-end");
-    await fixtureStep("revisit-unread-panel", () =>
-      checkPairedContent(android),
+    await fixtureStep("revisit-unread-pair", () =>
+      checkPairedOpening(url, () => controlStep(url, "revisit-next-page")),
     );
+    await controlStep(url, "revisit-end");
+    await fixtureStep("revisit-unread-panel", async () => {
+      for (const [width, scale] of android
+        ? [
+            [390, 100],
+            [320, 130],
+          ]
+        : [
+            [1250, 100],
+            [950, 125],
+            [400, 125],
+          ]) {
+        const frame = document.createElement("iframe");
+        frame.style.cssText =
+          "position:fixed;left:0;top:0;height:600px;border:0;width:" +
+          width +
+          "px";
+        frame.src = "#thread-" + width + "-" + scale;
+        let result: string | undefined;
+        const receive = (event: MessageEvent) => {
+          if (
+            event.source === frame.contentWindow &&
+            typeof event.data?.paired === "string"
+          )
+            result = event.data.paired;
+        };
+        window.addEventListener("message", receive);
+        try {
+          document.body.append(frame);
+          await waitFor(() => {
+            if (!result) throw Error("Waiting for thread viewport " + width);
+          });
+          if (result !== "pass")
+            throw Error("Thread viewport " + width + " " + result);
+        } finally {
+          window.removeEventListener("message", receive);
+          frame.remove();
+        }
+      }
+    });
     // The test server has restored the original inbox. Start a new workspace
     // so the six-discussion fixture cannot supply the next scenario's totals.
     flushSync(() => root.render(<App key="after-six-visits" language="en" />));

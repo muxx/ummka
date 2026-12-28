@@ -428,6 +428,8 @@ jobs:
           # the real app when the Android project changes, without publishing it.
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
+          elif ! git diff --quiet HEAD^1 HEAD -- scripts/webview-check/paired-*.tsx scripts/native-http/thread-revisit.ts scripts/webview-check/thread-inbox-window.tsx; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
           elif [[ "${{ matrix.task }}" == check-android-package ]] && ! git diff --quiet HEAD^1 HEAD -- src-tauri/gen/android; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
           fi
@@ -457,10 +459,10 @@ jobs:
           fi
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Install Android SDK for companion unit tests
-        if: github.event_name == 'pull_request' && matrix.task == 'check-android-http'
+        if: steps.native.outputs.build != 'true' && matrix.task == 'check-android-http'
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
       - name: Prepare the Android test emulator
-        if: github.event_name != 'pull_request' && matrix.task == 'check-android-http'
+        if: steps.native.outputs.build == 'true' && matrix.task == 'check-android-http'
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' 'system-images;android-36;default;x86_64'
@@ -517,7 +519,7 @@ jobs:
       - run: make check-contract
         if: matrix.task == 'check-android-package'
       - run: make check-android-unit
-        if: github.event_name == 'pull_request' && matrix.task == 'check-android-http'
+        if: steps.native.outputs.build != 'true' && matrix.task == 'check-android-http'
       - run: make ${{ matrix.task }}
         if: steps.native.outputs.build == 'true'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

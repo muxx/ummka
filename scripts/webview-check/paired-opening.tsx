@@ -13,14 +13,17 @@ const userId = "f".repeat(26);
 const teamId = "Team0123456789012345678901";
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
 
-export async function checkPairedOpening(url: string) {
+export async function checkPairedOpening(
+  url: string,
+  release: () => Promise<void>,
+) {
   const account = await openAccountRestConnection(url, userId);
   try {
-    await checkPair(account, "g", 3, "up", false);
-    await checkPair(account, "h", 3, "down", false);
-    await checkPair(account, "i", 14, "up", false);
-    await checkPair(account, "j", 14, "down", false);
-    await checkPair(account, "k", 14, "down", true);
+    await checkPair(account, release, "g", 3, "up", false);
+    await checkPair(account, release, "h", 3, "down", false);
+    await checkPair(account, release, "i", 14, "up", false);
+    await checkPair(account, release, "j", 14, "down", false);
+    await checkPair(account, release, "k", 14, "down", true);
   } finally {
     await account.close();
   }
@@ -28,6 +31,7 @@ export async function checkPairedOpening(url: string) {
 
 async function checkPair(
   account: Account,
+  release: () => Promise<void>,
   letter: string,
   count: number,
   first: "up" | "down",
@@ -52,10 +56,7 @@ async function checkPair(
   )
     throw Error("Missing saved thread end " + letter);
   const boundary = { userId, lastViewedAt: saved.replies[count - 1].createAt };
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const finished: string[] = [];
   const calls: string[] = [];
   // Keep author preparation independent of the preceding visits.
   const visit = new AbortController();
@@ -79,12 +80,10 @@ async function checkPair(
       completeThreadHistory: async () => {},
       async readThreadPage(query, signal) {
         calls.push(query.direction);
-        if (query.direction !== first) await wait;
-        try {
-          return await account.readThreadPage(query, signal);
-        } finally {
-          release();
-        }
+        const page = await account.readThreadPage(query, signal);
+        finished.push(query.direction);
+        if (query.direction === first) await release();
+        return page;
       },
     },
     teamId,
@@ -212,7 +211,13 @@ async function checkPair(
       failure = "Incomplete pair " + up.status + "/" + down.status;
     if (manual && (!moved || !checkedAnchor))
       failure = "Missing projection recheck after input";
-    if (failure || finalTop === undefined || calls.sort().join() !== "down,up")
+    if (
+      failure ||
+      finalTop === undefined ||
+      calls.join() !== "up,down" ||
+      finished.length !== 2 ||
+      finished[0] !== first
+    )
       throw Error(
         [
           letter,
@@ -222,7 +227,6 @@ async function checkPair(
         ].join(" "),
       );
   } finally {
-    release();
     stop?.();
     reader.close();
     visit.abort();

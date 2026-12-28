@@ -19,6 +19,8 @@ async function check() {
       window.addEventListener("load", () => ready(), { once: true }),
     );
   }
+  if (location.hash.startsWith("#thread-"))
+    return checkPairedContent(Number(location.hash.slice(8)), 100);
   if (window.innerWidth <= 740) return checkSearchScrollbars(true);
   const host = document.getElementById("root");
   if (!host) throw Error("Missing Channels mount");
@@ -83,7 +85,6 @@ async function check() {
   if (host.querySelector("pre code .syntax-keyword")?.textContent !== "const")
     throw Error("Missing highlighted code in the Linux timeline");
   await checkSingleThreadHeader();
-  await checkPairedContent(false);
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");

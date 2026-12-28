@@ -37,6 +37,18 @@ export function threadRevisitFixture(
   });
   // G through K exercise the reader directly, outside the six-row inbox.
   const discussions = all.slice(0, 6);
+  // Reserve both native observations before serving either response.
+  // The client releases the second only after the first native commit.
+  let expired = false;
+  let pair:
+    | {
+        root: string;
+        responses: Map<string, () => void>;
+        first: string;
+        timeout: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
+  const served: string[] = [];
   let phase: "before" | "active" | "finished" = "before";
   let blocked = false,
     held = 0;
@@ -67,8 +79,29 @@ export function threadRevisitFixture(
         assert(held > 0, "The warm visit must race a real held HTTP read");
         blocked = false;
         release?.();
-      } else if (query.step === "revisit-end") phase = "finished";
-      else throw Error("Unknown thread revisit step");
+      } else if (query.step === "revisit-next-page") {
+        assert(pair);
+        assert.equal(pair.responses.size, 2);
+        clearTimeout(pair.timeout);
+        const second = pair.first === "up" ? "down" : "up";
+        pair.responses.get(second)?.();
+        pair = undefined;
+      } else if (query.step === "revisit-end") {
+        assert(!expired, "Timed out waiting for the first page to commit");
+        assert.deepEqual(served, [
+          "g-up",
+          "g-down",
+          "h-down",
+          "h-up",
+          "i-up",
+          "i-down",
+          "j-down",
+          "j-up",
+          "k-down",
+          "k-up",
+        ]);
+        phase = "finished";
+      } else throw Error("Unknown thread revisit step");
       res.writeHead(204).end();
       return true;
     }
@@ -155,6 +188,37 @@ export function threadRevisitFixture(
       };
     } else
       result = path.startsWith("posts/") ? discussion.root : row(discussion);
+    if (
+      discussion &&
+      !discussions.includes(discussion) &&
+      path.endsWith("/thread") &&
+      query.fromCreateAt
+    ) {
+      const letter = discussion.root.id[5];
+      if (!pair) {
+        const responses = new Map<string, () => void>();
+        pair = {
+          root: letter,
+          first: letter === "g" || letter === "i" ? "up" : "down",
+          responses,
+          timeout: setTimeout(() => {
+            expired = true;
+            for (const respond of responses.values()) respond();
+          }, 10000),
+        };
+      }
+      assert.equal(pair.root, letter);
+      assert(!pair.responses.has(query.direction));
+      pair.responses.set(query.direction, () => {
+        if (res.writableEnded) return;
+        served.push(letter + "-" + query.direction);
+        res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify(result));
+      });
+      if (pair.responses.size === 2) pair.responses.get(pair.first)?.();
+      return true;
+    }
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(JSON.stringify(result));

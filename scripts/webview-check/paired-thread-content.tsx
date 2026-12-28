@@ -37,36 +37,22 @@ function gate() {
 
 // WebKitGTK has no signed HTTP test runner. Replay the two publications
 // using the real panel, including day groups, loaders and receipt divider.
-export async function checkPairedContent(mobile: boolean) {
-  const sizes = mobile
-    ? [
-        [390, 100],
-        [320, 130],
-      ]
-    : [
-        [1250, 100],
-        [950, 125],
-        [400, 125],
-      ];
-  for (const [width, percent] of sizes) {
-    for (const count of [3, 14]) {
-      const up = await renderPair(width, percent, count, "up");
-      const down = await renderPair(width, percent, count, "down");
-      if (Math.abs(up - down) > 1)
-        throw Error(
-          "Page order changed reply position " +
-            [width, percent, count, up, down],
-        );
-    }
+export async function checkPairedContent(width: number, percent: number) {
+  if (window.innerWidth !== width)
+    throw Error("Wrong thread viewport " + [window.innerWidth, width]);
+  document.documentElement.style.fontSize = percent + "%";
+  for (const count of [3, 14]) {
+    const up = await renderPair(count, "up");
+    const down = await renderPair(count, "down");
+    if (Math.abs(up - down) > 1)
+      throw Error(
+        "Page order changed reply position " +
+          [width, percent, count, up, down],
+      );
   }
 }
 
-async function renderPair(
-  width: number,
-  percent: number,
-  count: number,
-  first: "up" | "down",
-) {
+async function renderPair(count: number, first: "up" | "down") {
   const replies = Array.from({ length: count === 3 ? 5 : 15 }, (_, i) => ({
     ...parent,
     rootId: parent.id,
@@ -137,11 +123,7 @@ async function renderPair(
   );
   const host = document.createElement("section");
   host.style.cssText =
-    "position:fixed;left:0;top:0;width:" +
-    width +
-    "px;height:340px;zoom:" +
-    percent +
-    "%;z-index:11";
+    "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
   document.body.append(host);
   const root = createRoot(host);
   const check = () => {
@@ -156,6 +138,11 @@ async function renderPair(
     rows.forEach((row, i) => {
       if (row.dataset.postId !== replies[i].id) throw Error("Unexpected row");
     });
+    if (
+      feed.querySelector(".thread-count")?.textContent !==
+      rows.length + " replies"
+    )
+      throw Error("Missing total " + [count, first, rows.length]);
     const marker = feed.querySelector("[data-live-unread]");
     if (!marker) return;
     const target = rows[count];
@@ -179,8 +166,8 @@ async function renderPair(
         confirmed !== undefined &&
         (top === undefined || Math.abs(top - confirmed) > 1)
       )
-        throw Error("Lost unread position");
-      if (top !== undefined) confirmed = top;
+        throw Error("Lost unread position " + [count, first, confirmed, top]);
+      if (top !== undefined) confirmed ??= top;
     } catch (error) {
       failure ??= error;
     }
@@ -236,6 +223,12 @@ async function renderPair(
     capture();
     if (completed.length !== 1 || completed[0] !== first)
       throw Error("Wrong first page " + completed);
+    if (failure) throw failure;
+    if (
+      reader.getSnapshot()[first].status !== "end" ||
+      (confirmed !== undefined) !== (first === "down")
+    )
+      throw Error("Missing first publication " + [first, count, confirmed]);
     gateUp.release();
     gateDown.release();
     await opening;

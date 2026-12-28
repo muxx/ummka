@@ -30,6 +30,7 @@ import {
 } from "./generated.ts";
 import { checkNotificationSoundAssets } from "./notification-sounds.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
+import { checkPairedContent } from "./paired-thread-content.tsx";
 import { checkPaletteSurfaces } from "./palette.ts";
 import { checkPublishedCardImages } from "./published-card-images.tsx";
 import { checkRecipientWindow } from "./recipient-window.tsx";
@@ -108,6 +109,16 @@ async function checkResources() {
     await new Promise<void>((resolve) =>
       window.addEventListener("load", () => resolve(), { once: true }),
     );
+  }
+  if (window.parent !== window && location.hash.startsWith("#thread-")) {
+    const [, width, scale] = location.hash.split("-");
+    try {
+      await checkPairedContent(Number(width), Number(scale));
+      window.parent.postMessage({ paired: "pass" }, "*");
+    } catch (error) {
+      window.parent.postMessage({ paired: String(error) }, "*");
+    }
+    return;
   }
   const ports = String(import.meta.env.VITE_UMMKA_CHECK_PORTS).split(",");
   const parameters = new URLSearchParams(location.search);
