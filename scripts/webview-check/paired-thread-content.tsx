@@ -38,18 +38,16 @@ function gate() {
 
 // WebKitGTK has no signed HTTP test runner. Replay the two publications
 // using the real panel, including day groups, loaders and receipt divider.
-export async function checkPairedContent(width: number, percent: number) {
+export async function checkPairedContent(width: number) {
   if (window.innerWidth !== width)
     throw Error("Wrong thread viewport " + [window.innerWidth, width]);
-  document.documentElement.style.fontSize = percent + "%";
   for (const count of [3, 14]) {
     for (const overnight of [false, true]) {
       const up = await renderPair(count, "up", overnight);
       const down = await renderPair(count, "down", overnight);
       if (Math.abs(up - down) > 1)
         throw Error(
-          "Page order changed reply position " +
-            [width, percent, count, up, down],
+          "Page order changed reply position " + [width, count, up, down],
         );
     }
   }

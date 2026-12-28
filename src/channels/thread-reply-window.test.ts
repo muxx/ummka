@@ -2767,7 +2767,7 @@ test.each(["end", "ready"] as const)(
       parent,
       {
         root: parent,
-        replies: [saved],
+        replies: [local("b", 130), local("c", 135), saved],
         up: { status: "end" },
         down: { status, cursor: saved },
       },
@@ -2780,7 +2780,11 @@ test.each(["end", "ready"] as const)(
       expect(reader.getSnapshot().down.status).toBe("loading"),
     );
     expect(reader.showingSavedStart()).toBe(true);
-    expect(reader.showingSavedEnd()).toBe(status === "end");
+    expect(reader.canInferReplyCount()).toBe(status === "end");
+    reader.restrictHistory({ kind: "unavailable", postId: local("b", 130).id });
+    expect(reader.getSnapshot().replies).toHaveLength(2);
+    expect(reader.showingSavedStart()).toBe(true);
+    expect(reader.canInferReplyCount()).toBe(false);
     held.resolve(page([]));
     await opening;
     reader.close();
@@ -3598,7 +3602,7 @@ test("retrying a continuation at the retained tail does not restore a total", as
   expect(reader.getSnapshot().down.status).toBe("error");
   const pending = reader.retry("down");
   expect(reader.getSnapshot().down.status).toBe("loading");
-  expect(reader.showingSavedEnd()).toBe(false);
+  expect(reader.canInferReplyCount()).toBe(false);
   retry.resolve(page([]));
   await pending;
   reader.close();

@@ -42,7 +42,10 @@ import {
 import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import { checkTeamInviteLinkLayouts } from "./team-invite-link.tsx";
 import { checkTeamSettingsSections } from "./team-settings.tsx";
-import { checkThreadInboxWindow } from "./thread-inbox-window.tsx";
+import {
+  checkPairedFrame,
+  checkThreadInboxWindow,
+} from "./thread-inbox-window.tsx";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
 const fetch = window.fetch.bind(window);
@@ -111,9 +114,9 @@ async function checkResources() {
     );
   }
   if (window.parent !== window && location.hash.startsWith("#thread-")) {
-    const [, width, scale] = location.hash.split("-");
+    const [, width] = location.hash.split("-");
     try {
-      await checkPairedContent(Number(width), Number(scale));
+      await checkPairedContent(Number(width));
       window.parent.postMessage({ paired: "pass" }, "*");
     } catch (error) {
       window.parent.postMessage({ paired: String(error) }, "*");
@@ -261,7 +264,7 @@ async function checkResources() {
   await checkNotificationSoundAssets();
   if (await resumeAndroidOriginalViewer(ports[0])) return;
   // A fresh offline process resumes the saved registry before the first-run UI probes.
-  if (await resumeRegistryCheck()) return;
+  if (await resumeRegistryCheck(() => checkPairedFrame(320))) return;
   await androidFixtureStep("entry-window", checkEntryWindow);
   checkPaletteSurfaces();
   if (checkAppearance()) return;

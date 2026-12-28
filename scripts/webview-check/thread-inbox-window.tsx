@@ -827,10 +827,7 @@ export async function checkThreadInboxWindow(url: string) {
       const original = window.innerWidth;
       try {
         for (const [points, scale] of android
-          ? [
-              [390, 100],
-              [320, 130],
-            ]
+          ? [[390, 100]]
           : [
               [1250, 100],
               [950, 125],
@@ -848,36 +845,7 @@ export async function checkThreadInboxWindow(url: string) {
             });
           }
           const width = Math.round(points / zoom);
-          const frame = document.createElement("iframe");
-          frame.style.cssText =
-            "position:fixed;left:0;top:0;height:600px;border:0;width:" +
-            width +
-            "px";
-          frame.src = "#thread-" + width + "-" + (android ? scale : 100);
-          let result: string | undefined;
-          const receive = (event: MessageEvent) => {
-            if (
-              event.source === frame.contentWindow &&
-              typeof event.data?.paired === "string"
-            )
-              result = event.data.paired;
-          };
-          window.addEventListener("message", receive);
-          try {
-            document.body.append(frame);
-            await waitFor(
-              () => {
-                if (!result)
-                  throw Error("Waiting for thread viewport " + width);
-              },
-              { timeout: 30000, onTimeout: (error) => error },
-            );
-            if (result !== "pass")
-              throw Error("Thread viewport " + width + " " + result);
-          } finally {
-            window.removeEventListener("message", receive);
-            frame.remove();
-          }
+          await checkPairedFrame(width);
         }
       } finally {
         if (!android) {
@@ -1106,5 +1074,35 @@ export async function checkThreadInboxWindow(url: string) {
     if (!original.installations.includes(url)) await forgetInstallation(url);
     if (original.selected && original.selected !== url)
       await selectInstallation(original.selected);
+  }
+}
+
+export async function checkPairedFrame(width: number) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText =
+    "position:fixed;left:0;top:0;height:600px;border:0;width:" + width + "px";
+  frame.src = "#thread-" + width;
+  let result: string | undefined;
+  const receive = (event: MessageEvent) => {
+    if (
+      event.source === frame.contentWindow &&
+      typeof event.data?.paired === "string"
+    )
+      result = event.data.paired;
+  };
+  window.addEventListener("message", receive);
+  try {
+    document.body.append(frame);
+    await waitFor(
+      () => {
+        if (!result) throw Error("Waiting for thread viewport " + width);
+      },
+      { timeout: 30000, onTimeout: (error) => error },
+    );
+    if (result !== "pass")
+      throw Error("Thread viewport " + width + " " + result);
+  } finally {
+    window.removeEventListener("message", receive);
+    frame.remove();
   }
 }

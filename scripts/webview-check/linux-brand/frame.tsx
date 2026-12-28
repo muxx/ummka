@@ -20,7 +20,7 @@ async function check() {
     );
   }
   if (location.hash.startsWith("#thread-"))
-    return checkPairedContent(Number(location.hash.slice(8)), 100);
+    return checkPairedContent(Number(location.hash.slice(8)));
   if (window.innerWidth <= 740) return checkSearchScrollbars(true);
   const host = document.getElementById("root");
   if (!host) throw Error("Missing Channels mount");
