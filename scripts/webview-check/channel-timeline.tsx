@@ -556,31 +556,36 @@ export async function checkChannelTimeline() {
     for (const width of [390, 820]) {
       await resize(width, 260);
       for (const useMilitaryTime of [true, false]) {
-        flushSync(() =>
-          root.render(
-            <DisplayPreferences
-              value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
-            >
-              <PublishedReaderWindow value={{ limit: 3, open: () => () => {} }}>
-                <GroupedMessageActions>
-                  <ChannelTimeline
-                    channelId={groupedChannel}
-                    locale="en"
-                    timeZone="UTC"
-                    offline={false}
-                    author={() => ({ name: "Ada Example", isBot: false })}
-                    page={{
-                      posts: [...grouped].reverse(),
-                      older: { kind: "end" },
-                      newer: { kind: "end" },
-                      firstInaccessiblePostTime: 0,
-                    }}
-                  />
-                </GroupedMessageActions>
-              </PublishedReaderWindow>
-            </DisplayPreferences>,
-          ),
-        );
+        const drawGroup = (initialUnreadId?: string) =>
+          flushSync(() =>
+            root.render(
+              <DisplayPreferences
+                value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
+              >
+                <PublishedReaderWindow
+                  value={{ limit: 3, open: () => () => {} }}
+                >
+                  <GroupedMessageActions>
+                    <ChannelTimeline
+                      channelId={groupedChannel}
+                      initialUnreadId={initialUnreadId}
+                      locale="en"
+                      timeZone="UTC"
+                      offline={false}
+                      author={() => ({ name: "Ada Example", isBot: false })}
+                      page={{
+                        posts: [...grouped].reverse(),
+                        older: { kind: "end" },
+                        newer: { kind: "end" },
+                        firstInaccessiblePostTime: 0,
+                      }}
+                    />
+                  </GroupedMessageActions>
+                </PublishedReaderWindow>
+              </DisplayPreferences>,
+            ),
+          );
+        drawGroup();
         const rows = [...host.querySelectorAll(".timeline-post")];
         const continued = rows
           .filter((row) => row.hasAttribute("data-continuation"))
@@ -695,6 +700,27 @@ export async function checkChannelTimeline() {
             Math.abs(gap - parseFloat(getComputedStyle(rows[1]).columnGap)) > 1)
         )
           throw Error("The grouped channel clock must clear the message body");
+        if (isAndroid && compactTouch) {
+          drawGroup(grouped[1].id);
+          const promoted =
+            host.querySelector("[data-live-unread]")?.nextElementSibling;
+          const menu = promoted
+            ?.querySelector(".timeline-post-actions")
+            ?.getBoundingClientRect();
+          if (
+            promoted !== rows[1] ||
+            promoted.hasAttribute("data-continuation") ||
+            first.width <= second.width ||
+            body(promoted)?.width !== second.width ||
+            !menu ||
+            menu.width !== 44 ||
+            menu.height < 32
+          )
+            throw Error(
+              "Showing an author must preserve the text width and menu target",
+            );
+          drawGroup();
+        }
       }
     }
   } finally {
