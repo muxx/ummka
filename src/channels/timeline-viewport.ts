@@ -1,6 +1,9 @@
 import type { RefObject } from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
-import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
+import {
+  clampedTimelineOffset,
+  timelineZoom,
+} from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null> & {
   fitBeforePaint?: (inset: HTMLElement | null) => void;
@@ -27,7 +30,7 @@ const scrollOffsets = new WeakMap<
 function scrollRecord(pane: HTMLElement) {
   const top = pane.scrollTop;
   const previous = scrollOffsets.get(pane);
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   let movement = 0;
   if (previous) {
     if (previous.top === top && previous.zoom === zoom) return previous;
@@ -69,8 +72,7 @@ function timelineExtent(pane: HTMLElement) {
 
 export function timelinePixelScale(pane: HTMLElement) {
   return (
-    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
-    (pane.currentCSSZoom ?? 1)
+    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) * timelineZoom(pane)
   );
 }
 
@@ -83,7 +85,7 @@ export function scrollRangeRounding(pane: HTMLElement) {
 // Chromium can snap to a layout pixel before dividing out CSS zoom.
 // Widen only the band for probing, never the final movement threshold.
 function rangeProbeTolerance(pane: HTMLElement) {
-  return scrollRangeRounding(pane) + 1 / (pane.currentCSSZoom ?? 1);
+  return scrollRangeRounding(pane) + 1 / timelineZoom(pane);
 }
 
 // SQLite projection and the rendered list use the same pre-layout reading position.
@@ -96,7 +98,7 @@ const observedScroll = new WeakMap<
 const inputZoom = new WeakMap<HTMLElement, number>();
 
 export function beginTimelineInput(pane: HTMLElement) {
-  inputZoom.set(pane, pane.currentCSSZoom ?? 1);
+  inputZoom.set(pane, timelineZoom(pane));
 }
 
 function timelineRange(pane: HTMLElement, top: number) {
@@ -118,7 +120,7 @@ export function recordTimelineScroll(
   const top = pane.scrollTop;
   const sample = {
     ...timelineRange(pane, top),
-    zoom: pane.currentCSSZoom ?? 1,
+    zoom: timelineZoom(pane),
     withinFollowDistance,
   };
   const offset = scrollOffsets.get(pane);
@@ -162,7 +164,7 @@ export function isTimelineZoomSnap(
   pane: HTMLElement,
   previous: { top: number; zoom: number },
   top = pane.scrollTop,
-  zoom = pane.currentCSSZoom ?? 1,
+  zoom = timelineZoom(pane),
 ) {
   return (
     previous.zoom !== zoom &&
@@ -195,7 +197,7 @@ export function isTimelineScrollPosition(
 // CSS zoom, which applying those dimensions as inline styles would repeat.
 export function measureTimelineFrame(frame: HTMLElement) {
   const { width, height } = frame.getBoundingClientRect();
-  const zoom = frame.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(frame);
   return { width: width / zoom, height: height / zoom };
 }
 
@@ -222,7 +224,7 @@ export function matchesTimelineWheel(
   const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
   // Wheel pixels use viewport coordinates. scrollTop uses the pane's
   // local coordinates, including when CSS zoom scales the workspace.
-  const localDelta = delta / (pane.currentCSSZoom ?? 1);
+  const localDelta = delta / timelineZoom(pane);
   const target = Math.min(end, Math.max(0, start + localDelta));
   return (
     (pane.scrollTop - start) * delta > 0 &&
@@ -309,7 +311,7 @@ export function positionTimelineTarget(
   const current = pane.scrollTop;
   const viewport = pane.getBoundingClientRect();
   const bounds = target.getBoundingClientRect();
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const inset =
     position === "center"
       ? Math.max(
@@ -351,10 +353,7 @@ export function isWithinFollowDistance(pane: HTMLElement) {
 // the native Android limit can be narrower than the 8px thread end check.
 export function withinThreadReceiptDistance(pane: HTMLElement) {
   if (isAndroid) return withinEndDistance(pane, 60, timelinePixelScale(pane));
-  return withinEndDistance(
-    pane,
-    isMobile ? 60 / (pane.currentCSSZoom ?? 1) : 10,
-  );
+  return withinEndDistance(pane, isMobile ? 60 / timelineZoom(pane) : 10);
 }
 
 export function withinEndDistance(
@@ -502,7 +501,7 @@ export function captureReceiptPosition(
   const remaining = atEnd
     ? end.getBoundingClientRect().top - before.top
     : undefined;
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   // Only reconcile the same destination. An opening at the end can
   // still need fractional compensation. A new send resets it above.
   const restore = (destination?: "end" | "target") => {
@@ -511,7 +510,7 @@ export function captureReceiptPosition(
       (destination === "end" && !atEnd) ||
       !pane.isConnected ||
       pane.scrollTop <= 0 ||
-      (pane.currentCSSZoom ?? 1) !== zoom
+      timelineZoom(pane) !== zoom
     )
       return;
     const confirmed =
@@ -652,7 +651,7 @@ export function measureTimeline(
   if (followEnd && atBottom) return place;
   const bounds = pane.getBoundingClientRect();
   if (bounds.bottom <= bounds.top) return place;
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const rows = row
     ? [row]
     : pane.querySelectorAll<HTMLElement>("[data-post-id]");
@@ -694,14 +693,15 @@ export type TimelineScrollCorrection = {
 export function restoreTimelineAnchor(
   pane: HTMLElement,
   row: HTMLElement,
-  place: { top: number; offset: number; keepVisible?: boolean },
+  place: { top?: number; offset: number; keepVisible?: boolean },
   correction?: TimelineScrollCorrection,
 ): TimelineScrollCorrection {
   // WebKit quantizes scrollTop. Carry the unapplied fraction while the reader stays put.
-  const remainder = correction?.top === place.top ? correction.remainder : 0;
+  const remainder =
+    correction && correction.top === place.top ? correction.remainder : 0;
   const box = row.getBoundingClientRect();
   const viewport = pane.getBoundingClientRect();
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const offset = (box.top - viewport.top) / zoom;
   // A keyboard or taller card can put the old offset outside the new pane.
   // Keep the entire target (or the same slice of an oversized post) visible.
@@ -719,7 +719,13 @@ export function restoreTimelineAnchor(
   const desired = current + (offset - wanted) + remainder;
   const maximum = pane.scrollHeight - pane.clientHeight;
   const target = Math.min(Math.max(0, desired), maximum);
-  if (target !== current) setTimelineScrollTop(pane, target);
+  // A new anchor has no previous scroll position. Let the browser clamp
+  // it to the physical end, which can exceed the rounded CSSOM range.
+  // Restoring an existing anchor must not repeat a clipped write there.
+  if (desired > maximum) {
+    if (place.top === undefined || current < maximum)
+      setTimelineScrollTop(pane, desired);
+  } else if (target !== current) setTimelineScrollTop(pane, target);
   // WebKit can truncate a fractional write. Prefer the nearer integer only
   // when the engine dropped the fraction and we cannot snap to the live end.
   const applied = pane.scrollTop;

@@ -57,6 +57,7 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   setTimelineScrollTop,
   trackTimelineReader,
@@ -204,7 +205,7 @@ function editCaretBounds(
   const both =
     wrapped && next.bottom - previous.top <= Math.min(available, bounds.height);
   // A pointer gives the visual row in text coordinates, before the resize.
-  const scale = field.currentCSSZoom ?? 1;
+  const scale = timelineZoom(field);
   const atEnd =
     side === "end" || (typeof side === "number" && side * scale < next.top - y);
   const line = wrapped && atEnd ? previous : next;
@@ -257,7 +258,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
           readerStayed = trackTimelineReader(pane);
         side =
           (event.clientY - field.getBoundingClientRect().top) /
-            (field.currentCSSZoom ?? 1) +
+            timelineZoom(field) +
           field.scrollTop;
       }
     } else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
@@ -271,7 +272,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     const unit = Number.parseFloat(
       getComputedStyle(document.documentElement).fontSize,
     );
-    const short = viewport.height < 9 * unit * (pane.currentCSSZoom ?? 1);
+    const short = viewport.height < 9 * unit * timelineZoom(pane);
     const compact = frame.hasAttribute("data-short-edit");
     if (short && editor.contains(document.activeElement))
       frame.setAttribute("data-short-edit", "");
@@ -324,10 +325,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
         ? target.bottom - bottom
         : Math.min(0, target.top - top);
     if (shift)
-      setTimelineScrollTop(
-        pane,
-        pane.scrollTop + shift / (pane.currentCSSZoom ?? 1),
-      );
+      setTimelineScrollTop(pane, pane.scrollTop + shift / timelineZoom(pane));
   };
   // Keep the compact layout while editing. Only the opening correction
   // follows the keyboard, and only until the reader types or scrolls.

@@ -1,4 +1,5 @@
 import { threadReplyEntranceY } from "./thread-selection-motion.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   dateInset,
   firstVisibleTimelineRow,
@@ -7,7 +8,7 @@ import {
 
 export function firstVisibleThreadReply(pane: HTMLElement, bounds: DOMRect) {
   if (bounds.bottom <= bounds.top) return;
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   return firstVisibleTimelineRow(
     pane.querySelectorAll<HTMLElement>(".thread-reply [data-post-id]"),
     bounds,
@@ -21,7 +22,7 @@ export function visibleThreadReplyOffset(
   bounds: DOMRect,
 ) {
   const box = row.getBoundingClientRect();
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const offset = (box.top - bounds.top) / zoom - threadReplyEntranceY(row);
   if (offset < bounds.height / zoom && offset + box.height / zoom > 0)
     return offset;
@@ -39,7 +40,7 @@ export function threadUnreadInset(pane: HTMLElement, marker: HTMLElement) {
   const base = replyTop(pane);
   if (!(row instanceof HTMLElement) || !row.hasAttribute("data-post-id"))
     return base;
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const box = row.getBoundingClientRect();
   const gap = (box.top - marker.getBoundingClientRect().top) / zoom;
   if (!box.height || gap <= 0) return base;
@@ -58,7 +59,7 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
     if (post && !post.hasAttribute("data-continuation")) {
       const header = post.querySelector(".timeline-post-body > header");
       if (!header) break;
-      const zoom = pane.currentCSSZoom ?? 1;
+      const zoom = timelineZoom(pane);
       const height = header.getBoundingClientRect().height / zoom;
       // Splitting the group also changes the padding around the body.
       const expanded = replyContentBounds(pane, post);
@@ -92,7 +93,7 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
 export function replyContentBounds(pane: HTMLElement, row: HTMLElement) {
   const content = leadingTimelineContent(row);
   if (!content) return;
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const box = content.getBoundingClientRect();
   return {
     inset: (box.top - row.getBoundingClientRect().top) / zoom,
@@ -172,7 +173,7 @@ export function confirmedReplyOffset(
   if (!manual && marker?.hasAttribute("data-live-unread")) {
     const gap =
       (row.getBoundingClientRect().top - marker.getBoundingClientRect().top) /
-      (pane.currentCSSZoom ?? 1);
+      timelineZoom(pane);
     if (gap > 0) return readableReplyOffset(pane, row, gap);
   }
   if (previousInset === undefined) return offset;
@@ -184,7 +185,7 @@ export function confirmedReplyOffset(
 // can use up the available space even without the date or divider.
 function readableReplyOffset(pane: HTMLElement, row: HTMLElement, gap: number) {
   const wanted = replyTop(pane);
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const date = dateInset(row, Infinity) / zoom;
   const clear = Math.max(wanted, Math.ceil(date + gap));
   const box = row.getBoundingClientRect();

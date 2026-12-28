@@ -136,6 +136,7 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
@@ -3082,7 +3083,6 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         this.placedUnread = true;
         if (action === "keepUnread") return;
         restoreTimelineAnchor(pane, marker, {
-          top: pane.scrollTop,
           offset: threadUnreadInset(pane, marker),
         });
         return "target";
@@ -3453,7 +3453,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       id: row.dataset.postId,
       fragment:
         top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
-      offset: (top - bounds.top) / (pane.currentCSSZoom ?? 1),
+      offset: (top - bounds.top) / timelineZoom(pane),
     };
   }
   isReceiptEnd() {
@@ -3483,7 +3483,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (start < 0) return place;
     if (place.atEnd) return { ...place, visibleCount: replies.length - start };
     const bottom = pane.getBoundingClientRect().bottom;
-    const zoom = pane.currentCSSZoom ?? 1;
+    const zoom = timelineZoom(pane);
     let low = start;
     let high = replies.length;
     while (low + 1 < high) {
@@ -3582,7 +3582,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           ? part.offset -
             (part.node.getBoundingClientRect().top -
               row.getBoundingClientRect().top) /
-              (pane.currentCSSZoom ?? 1)
+              timelineZoom(pane)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
       // Keep the intended offset through fractional writes. A physical

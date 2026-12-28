@@ -462,6 +462,8 @@ test.each([false, true])(
 test.each([
   { first: "up", zoom: 1, gap: 19 },
   { first: "down", zoom: 1, gap: 19 },
+  { first: "up", zoom: 1.25, gap: 24, legacy: true },
+  { first: "down", zoom: 1.25, gap: 24, legacy: true },
   { first: "up", zoom: 1.25, gap: 24 },
   { first: "down", zoom: 1.25, gap: 24 },
   { first: "up", zoom: 1.25, gap: 24, height: 260 },
@@ -470,7 +472,7 @@ test.each([
   { first: "down", zoom: 1, gap: 19, height: 115 },
 ])(
   "the first saved unread reply lands on the same line %j",
-  async ({ first, zoom, gap, height = 460 }) => {
+  async ({ first, zoom, gap, height = 460, legacy = false }) => {
     const older = deferred<void>();
     const { account, pane, pending } = await openSavedThread(
       "inbox",
@@ -484,8 +486,11 @@ test.each([
     Object.defineProperties(feed, {
       clientHeight: { value: height },
       scrollHeight: { value: 1400 },
-      currentCSSZoom: { value: zoom },
+      currentCSSZoom: { value: legacy ? undefined : zoom },
+      offsetWidth: { value: 400 },
     });
+    if (legacy && feed.parentElement)
+      feed.parentElement.style.zoom = String(zoom);
     const firstRow = () => {
       const row = pane.getByText("Saved reply 1").closest("article");
       if (!row) throw Error("Missing first reply");

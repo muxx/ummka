@@ -60,6 +60,7 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
@@ -667,7 +668,7 @@ class TimelineScroller extends Component<ScrollProps> {
           const box = gap.getBoundingClientRect();
           const frame = pane.getBoundingClientRect();
           if (box.height && box.top >= frame.top && box.top < frame.bottom)
-            gapPosition = (box.top - frame.top) / (pane.currentCSSZoom ?? 1);
+            gapPosition = (box.top - frame.top) / timelineZoom(pane);
         }
       }
     }
@@ -689,7 +690,7 @@ class TimelineScroller extends Component<ScrollProps> {
         focusAnchor = {
           node: focused,
           top: pane.scrollTop,
-          offset: (box.top - frame.top) / (pane.currentCSSZoom ?? 1),
+          offset: (box.top - frame.top) / timelineZoom(pane),
         };
     }
     const reading = this.position.beforeLayout(

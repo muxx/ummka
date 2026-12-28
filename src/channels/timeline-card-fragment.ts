@@ -1,3 +1,4 @@
+import { timelineZoom } from "./timeline-scroll-range.ts";
 export type ReadingFragment = {
   row: HTMLElement;
   parts: { node: HTMLElement; offset: number }[];
@@ -19,7 +20,7 @@ export function captureCardFragment(
   );
   if (!firstCard && !preview) return;
   const bounds = pane.getBoundingClientRect();
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const top = bounds.top + entranceY,
     bottom = bounds.bottom + entranceY;
   const parts: ReadingFragment["parts"] = [];
@@ -92,7 +93,7 @@ export function captureCardFragment(
 
 export function visibleCardPart(pane: HTMLElement, fragment?: ReadingFragment) {
   if (!fragment || !pane.contains(fragment.row)) return;
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   return fragment.parts.find(
     ({ node, offset }) =>
       fragment.row.contains(node) &&

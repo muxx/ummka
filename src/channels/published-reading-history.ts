@@ -15,6 +15,7 @@ import type { integrationCardFields } from "./published-post-summary.ts";
 import { isReadingLinkExpanded } from "./reading-disclosure.ts";
 import { createReadingHistory } from "./reading-history.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type {
   CollectionSource,
@@ -365,8 +366,7 @@ export function capturePublishedReadingOrigin(
       href,
       occurrence,
       offsetInPost:
-        (link.top - row.getBoundingClientRect().top) /
-        (pane.currentCSSZoom ?? 1),
+        (link.top - row.getBoundingClientRect().top) / timelineZoom(pane),
       ...(card && { card }),
       ...(isReadingLinkExpanded(anchor) && { expanded: true }),
     },
