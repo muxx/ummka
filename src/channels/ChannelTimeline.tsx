@@ -888,7 +888,19 @@ class TimelineScroller extends Component<ScrollProps> {
         ?.focus({ preventScroll: true });
       return;
     }
-    if (!page || (page === previous.page && !previous.edgeReads[key])) return;
+    if (!page) return;
+    if (page === previous.page) {
+      // A discarded read leaves the original action available. A focused
+      // boundary without a surviving button still needs a reading target.
+      const active = document.activeElement;
+      if (
+        !previous.edgeReads[key] ||
+        (active instanceof HTMLButtonElement &&
+          pane.contains(active) &&
+          !active.disabled)
+      )
+        return;
+    }
     const older = direction === "older";
     const boundaryId =
       gapId ??

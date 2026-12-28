@@ -2383,20 +2383,33 @@ test.each(["older", "newer"] as const)(
     const adjacent = post("adjacent", older ? 50 : 250);
     const postId = older ? first.id : last.id;
     const read = vi.fn();
-    const view = render(
+    const initial = {
+      ...page(last, first),
+      [direction]: { kind: "more" as const, postId },
+    };
+    const pending = (
       <ChannelTimeline
         {...base}
-        page={{ ...page(last, first), [direction]: { kind: "more", postId } }}
+        page={initial}
         edgeReads={{ [direction]: { postId, status: "loading" } }}
         onReadEdge={read}
-      />,
+      />
     );
+    const view = render(pending);
     Object.defineProperty(screen.getByRole("region"), "clientHeight", {
       value: 400,
     });
-    screen
-      .getByRole("button", { name: /Show (earlier|later) messages/ })
-      .focus();
+    const action = screen.getByRole("button", {
+      name: /Show (earlier|later) messages/,
+    });
+    action.focus();
+    // Reversing direction can discard a prepared page before it commits.
+    view.rerender(
+      <ChannelTimeline {...base} page={initial} onReadEdge={read} />,
+    );
+    expect(document.activeElement).toBe(action);
+    expect(action.hasAttribute("aria-disabled")).toBe(false);
+    view.rerender(pending);
     view.rerender(
       <ChannelTimeline
         {...base}
