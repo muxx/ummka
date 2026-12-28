@@ -1649,8 +1649,7 @@ function ThreadContent({
     history,
     placement:
       state.down.status === "end" ||
-      (reader.pendingTailCursor() !== undefined &&
-        state.down.status !== "error")
+      (reader.pendingTailCursor() !== undefined && !hasPageRetry(state.down))
         ? "timeline"
         : "afterGap",
     locale,

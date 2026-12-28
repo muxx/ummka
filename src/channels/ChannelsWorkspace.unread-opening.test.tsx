@@ -29,11 +29,33 @@ async function openSavedThread(
     rootGate?: Promise<void>;
     older?: Promise<void>;
     retryTail?: Promise<void>;
+    queued?: boolean;
   } = {},
 ) {
   const account = mount(true, true);
   const earlier = history === "earlier";
   const parent = entry === "inbox" ? inboxRow(account) : localRoot();
+  if (options.queued) {
+    account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+      rootId === parent.id
+        ? [
+            {
+              pendingId: "queued-local-reply",
+              channelId: parent.channelId,
+              rootId,
+              sequence: 1,
+              createdAt: 350,
+              previousLogin: false,
+              attempt: 1,
+              refusal: null,
+              confirmedPostId: null,
+              files: [],
+              message: "Queued local reply",
+            },
+          ]
+        : [],
+    );
+  }
   if (options.rootGate) {
     const lookup = account.readPostAnchor.getMockImplementation();
     if (!lookup) throw new Error("Missing root lookup");
@@ -390,24 +412,41 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
-test("a failed pending tail keeps its boundary throughout an explicit retry", async () => {
-  const retry = deferred<void>();
-  const { pane, pending, next } = await openSavedThread("channel", "pending", {
-    twoUnread: true,
-    retryTail: retry.promise,
-  });
-  expect(pane.queryByText("Loading messages…")).toBeNull();
-  await act(async () => pending.resolve());
-  const action = await pane.findByRole("button", { name: /Try again/ });
-  const edge = action.closest('[data-thread-edge="down"]');
-  expect(edge).toBeTruthy();
-  await act(async () => {
-    fireEvent.click(action);
-  });
-  expect(
-    pane.getByText("Loading messages…").closest("[data-thread-edge]"),
-  ).toBe(edge);
-  await act(async () => retry.resolve());
-  await pane.findByText(next.message);
-  expect(pane.queryByText("Loading messages…")).toBeNull();
-});
+test.each([false, true])(
+  "a failed pending tail keeps its boundary throughout an explicit retry (queued reply: %s)",
+  async (queued) => {
+    const retry = deferred<void>();
+    const { pane, pending, next } = await openSavedThread(
+      "channel",
+      "pending",
+      {
+        twoUnread: true,
+        queued,
+        retryTail: retry.promise,
+      },
+    );
+    expect(pane.queryByText("Loading messages…")).toBeNull();
+    await act(async () => pending.resolve());
+    const action = await pane.findByRole("button", { name: /Try again/ });
+    const edge = action.closest<HTMLElement>('[data-thread-edge="down"]');
+    if (!edge) throw Error("Missing failed edge");
+    const status = within(edge).getByRole("status");
+    action.focus();
+    await act(async () => {
+      fireEvent.click(action, { detail: 0 });
+    });
+    expect(
+      pane.getByText("Loading messages…").closest("[data-thread-edge]"),
+    ).toBe(edge);
+    expect(edge.querySelector('[role="status"]')).toBe(status);
+    expect(document.activeElement === edge).toBe(true);
+    if (queued)
+      expect(
+        edge.compareDocumentPosition(pane.getByText("Queued local reply")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    await act(async () => retry.resolve());
+    await pane.findByText(next.message);
+    expect(pane.queryByText("Loading messages…")).toBeNull();
+  },
+);
