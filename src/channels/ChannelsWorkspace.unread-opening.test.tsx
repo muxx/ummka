@@ -416,7 +416,7 @@ test.each([false, true])(
   "a failed pending tail keeps its boundary throughout an explicit retry (queued reply: %s)",
   async (queued) => {
     const retry = deferred<void>();
-    const { pane, pending, next } = await openSavedThread(
+    const { account, pane, pending, next } = await openSavedThread(
       "channel",
       "pending",
       {
@@ -440,11 +440,19 @@ test.each([false, true])(
     ).toBe(edge);
     expect(edge.querySelector('[role="status"]')).toBe(status);
     expect(document.activeElement === edge).toBe(true);
-    if (queued)
+    if (queued) {
       expect(
         edge.compareDocumentPosition(pane.getByText("Queued local reply")) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      account.readPendingPosts.mockResolvedValue([]);
+      await act(async () => fireEvent.focus(window));
+      expect(pane.queryByText("Queued local reply")).toBeNull();
+      expect(edge.isConnected).toBe(true);
+      expect(document.activeElement === edge).toBe(true);
+      expect(within(edge).getByRole("status")).toBe(status);
+      expect(within(edge).getByText("Loading messages…")).toBeTruthy();
+    }
     await act(async () => retry.resolve());
     await pane.findByText(next.message);
     expect(pane.queryByText("Loading messages…")).toBeNull();
