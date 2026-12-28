@@ -1787,9 +1787,12 @@ export function ThreadContent({
         typing={!!connection.incomingTyping}
       />
     );
-  const firstRead = !deletedRoot && online && !reader.hasStoredWindow;
-  // A reply from the channel can be readable before either side of its
-  // context has arrived. Keep progress below it so the target stays put.
+  // A disconnected page is readable context, not proof of continuity. Use
+  // the header for its refresh. Even a hidden inline loader moves the last
+  // linked reply when the first signed page removes it.
+  const hasSavedContext =
+    reader.hasStoredWindow || Boolean(state.earlier?.replies.length);
+  const firstRead = !deletedRoot && online && !hasSavedContext;
   const waitingAroundReply =
     firstRead &&
     !reader.hasReadPage() &&
@@ -1911,7 +1914,7 @@ export function ThreadContent({
         }
       >
         {online &&
-          reader.hasStoredWindow &&
+          hasSavedContext &&
           !inaccessible &&
           !deletedRoot &&
           !localFailure &&
