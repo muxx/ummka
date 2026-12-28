@@ -113,7 +113,7 @@ type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
   | { status: "ready" | "end" | "restricted" }
-  | { status: "loading"; initial?: true; retrying?: true }
+  | { status: "loading"; initial?: true; retrying?: ReadKind }
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
@@ -522,7 +522,8 @@ export function openThreadReplyWindow(
     const edge = state[direction];
     if (
       !(
-        (edge.status === "loading" && (edge.initial || edge.retrying)) ||
+        (edge.status === "loading" &&
+          (edge.initial || edge.retrying === "initial")) ||
         (edge.status === "error" && failedReads[direction]?.kind === "initial")
       )
     )
@@ -1438,7 +1439,7 @@ export function openThreadReplyWindow(
         [direction]: {
           status: "loading",
           ...(kind === "initial" && { initial: true }),
-          ...(failed && { retrying: true }),
+          ...(failed && { retrying: failed.kind }),
         },
       });
     return pending;

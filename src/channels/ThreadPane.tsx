@@ -2370,7 +2370,7 @@ function approachThreadEdge(
 }
 
 function retryingPage(edge: WindowState[Direction]) {
-  return edge.status === "loading" && edge.retrying;
+  return edge.status === "loading" && !!edge.retrying;
 }
 
 function hasPageRetry(edge: WindowState[Direction]) {
@@ -2497,7 +2497,7 @@ function ThreadEdge({
   // to the adjacent reply or back to the retry button.
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
-  const loading = edge.status === "loading" && (!local || edge.retrying);
+  const loading = edge.status === "loading" && (!local || !!edge.retrying);
   const description = failed
     ? historyPageError(
         locale,

@@ -114,7 +114,7 @@ test.each([false, true])(
       if (checks === 4)
         expect(reader.getSnapshot().down).toMatchObject({
           status: "loading",
-          retrying: true,
+          retrying: "edge",
         });
       return checks <= (stallAgain ? 3 : 1)
         ? { ...page([]), stored: seed }
@@ -3564,3 +3564,42 @@ test.each([false, true])(
     expect(messages(view)).toEqual(["o"]);
   },
 );
+
+test("retrying a continuation at the retained tail does not restore a total", async () => {
+  const parent = { ...local("r", 1), rootId: null };
+  const last = local("a", 150);
+  const retry = pendingPage();
+  let reads = 0;
+  const reader = openThreadReplyWindow(
+    {
+      async readThreadPage({ direction }) {
+        if (direction === "up") return page([last]);
+        if (++reads === 1) return page([last], cursor(last));
+        if (reads === 2) throw Error("Offline");
+        return retry.promise;
+      },
+    },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [last],
+      up: { status: "end" },
+      down: { status: "end" },
+    },
+  );
+  await reader.open(
+    { lastViewedAt: 145, userId: "v".repeat(26) },
+    { pendingUnread: true, newUnread: true },
+  );
+  expect(reader.getSnapshot().down.status).toBe("ready");
+  await reader.more("down");
+  expect(reader.getSnapshot().down.status).toBe("error");
+  const pending = reader.retry("down");
+  expect(reader.getSnapshot().down.status).toBe("loading");
+  expect(reader.showingSavedEnd()).toBe(false);
+  retry.resolve(page([]));
+  await pending;
+  reader.close();
+});
