@@ -1525,6 +1525,13 @@ test.each([
     const inside = movement.includes("inside");
     const still = movement === "still" || movement === "hidden";
     const visibility = vi.spyOn(document, "visibilityState", "get");
+    // A marker removed in a layout effect can already have moved the
+    // viewport. Check every commit, not just the settled markup.
+    const inserted: Node[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) inserted.push(...record.addedNodes);
+    });
+    watch.observe(feed, { childList: true, subtree: true });
     try {
       await act(async () =>
         mark.resolve({
@@ -1536,6 +1543,15 @@ test.each([
           lastReplyAt: 240,
         }),
       );
+      watch.disconnect();
+      expect(
+        inserted.some(
+          (node) =>
+            node instanceof Element &&
+            (node.matches("[data-live-unread]") ||
+              node.querySelector("[data-live-unread]")),
+        ),
+      ).toBe(false);
       expect(feed.querySelector("[data-live-unread]")).toBeNull();
       expect(target.hasAttribute("data-continuation")).toBe(grouped);
       expect(feed.scrollTop).toBe(grouped ? 508 : 536);
@@ -2551,7 +2567,9 @@ async function openLinkedReply(
     };
   });
   await screen.findByText(root.message);
-  account.setPosition(replyNotification(account.rid, incoming));
+  const setOnline = account.setPosition(
+    replyNotification(account.rid, incoming),
+  );
   const feed = await screen.findByRole("region", { name: "Replies" });
   const row = (await within(feed).findByText(incoming.message)).closest(
     "article",
@@ -2602,6 +2620,7 @@ async function openLinkedReply(
     new DOMRect(0, -feed.scrollTop, 400, options.largePage ? 405 : 70);
 
   return {
+    setOnline,
     feed,
     row,
     editor,
@@ -3019,14 +3038,23 @@ test.each(["page", "failure", "reader"] as const)(
     const { feed, row, settle, failNewer } = await openLinkedReply({
       more: "down",
     });
-    await settle("up");
-    expect(within(feed).queryByText("Earlier reply")).toBeNull();
-    expect(row.getBoundingClientRect().top).toBe(120);
-    if (release === "reader") fireEvent.wheel(feed, { deltaY: -1 });
-    else if (release === "failure") await failNewer();
-    else await settle("down");
-    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
-    if (release === "reader") await settle("down");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await settle("up");
+      expect(within(feed).queryByText("Earlier reply")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(within(feed).queryByText("Earlier reply")).toBeNull();
+      expect(row.getBoundingClientRect().top).toBe(120);
+      if (release === "reader") fireEvent.wheel(feed, { deltaY: -1 });
+      else if (release === "failure") await failNewer();
+      else await settle("down");
+      expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+      if (release === "reader") await settle("down");
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 
@@ -3285,28 +3313,38 @@ test.each(["down", undefined] as const)(
   },
 );
 
-test("a stalled forward request cannot hide committed earlier replies", async ({
-  onTestFinished,
-}) => {
-  const { feed, row, settle } = await openLinkedReply({ more: "down" });
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  await settle("up");
-  expect(within(feed).queryByText("Earlier reply")).toBeNull();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(200);
-  });
-  expect(within(feed).getByText("Earlier reply")).toBeTruthy();
-  const top = row.getBoundingClientRect().top;
-  expect(top).toBeGreaterThanOrEqual(0);
-  expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    feed.clientHeight,
-  );
-  await settle("down");
-  expect(row.getBoundingClientRect().top).toBe(top);
-});
+test.for([null, 100, 200])(
+  "a stalled page cannot hide committed replies again (reconnect at %s ms)",
+  async (delay, { onTestFinished }) => {
+    const { setOnline, feed, row, settle } = await openLinkedReply({
+      more: "down",
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await settle("up");
+    expect(within(feed).queryByText("Earlier reply")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(delay ?? 200);
+    });
+    if (delay !== null && delay < 150)
+      expect(within(feed).queryByText("Earlier reply")).toBeNull();
+    else expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    if (delay !== null) await act(async () => setOnline(false));
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    const top = row.getBoundingClientRect().top;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      feed.clientHeight,
+    );
+    if (delay !== null) await act(async () => setOnline(true));
+    expect(feed.isConnected).toBe(true);
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    await settle("down");
+    expect(row.getBoundingClientRect().top).toBe(top);
+  },
+);
 
 async function openSavedStart(detached = false) {
   const account = mount(true, true);
@@ -3525,3 +3563,70 @@ test("both opening failures keep the focused retry below the saved start", async
     within(feed).getAllByRole("button", { name: /Try again/ }),
   ).toHaveLength(2);
 });
+
+test.each([151, 152])(
+  "a late mark at 150 uses the saved time edge at %i for both render and selection",
+  async (fromCreateAt) => {
+    const account = mount(true, true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const cached = {
+      ...reply,
+      userId: foreign,
+      rootId: root.id,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: localRoot(),
+      replies: [cached],
+      up: { kind: "time", fromCreateAt },
+      down: { kind: "end" },
+    });
+    const held = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      await held.promise;
+      return {
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+      };
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const feed = await screen.findByRole("region", { name: "Replies" });
+    await within(feed).findByText(reply.message);
+    const markers: Node[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof Element && node.matches("[data-live-unread]"))
+            markers.push(node);
+    });
+    watch.observe(feed, { childList: true, subtree: true });
+    try {
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          following: true,
+          lastViewedAt: 150,
+          unreadReplies: 1,
+          unreadMentions: 0,
+          lastReplyAt: reply.createAt,
+        }),
+      );
+      await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+      const covered = fromCreateAt === 151;
+      expect(markers.length).toBe(covered ? 1 : 0);
+      expect(feed.querySelector("[data-live-unread]")).toBe(markers[0] ?? null);
+      expect(
+        account.readThreadPage.mock.calls.map(([q]) => q.direction),
+      ).toEqual(covered ? ["up"] : ["up", "down"]);
+    } finally {
+      watch.disconnect();
+      await act(async () => held.resolve());
+    }
+  },
+);

@@ -1906,13 +1906,14 @@ export function openThreadReplyWindow(
     }
   }
   if (removedRoot) stop("deleted");
-  function getUnreadPosition(boundary = unread) {
-    if (!boundary || lifetime.signal.aborted) return null;
-    // Both a parked slice and a previous opening page can start after the new mark.
-    if (
-      (retained ||
-        opensAtEnd ||
-        (unread && boundary.lastViewedAt < unread.lastViewedAt)) &&
+  function selectingLatest() {
+    return !opened && !readReplies && opensAtEnd && !!retained;
+  }
+  function checkingTail() {
+    return state.down.status === "end" || localEdges.down?.pendingTail;
+  }
+  function beforeSavedStart(boundary: ReadBoundary) {
+    return (
       state.up.status !== "end" &&
       !(
         localEdges.up?.fromCreateAt !== undefined &&
@@ -1920,6 +1921,20 @@ export function openThreadReplyWindow(
       ) &&
       (!state.replies.length ||
         state.replies[0].createAt > boundary.lastViewedAt)
+    );
+  }
+  function getUnreadPosition(boundary = unread, entering = false) {
+    if (!boundary || lifetime.signal.aborted) return null;
+    // A late membership can change a latest read into a pair in the
+    // next layout effect. That transient marker would move the viewport.
+    if (entering && selectingLatest() && !checkingTail())
+      return { kind: "pending" as const };
+    // Both a parked slice and a previous opening page can start after the new mark.
+    if (
+      (retained ||
+        opensAtEnd ||
+        (unread && boundary.lastViewedAt < unread.lastViewedAt)) &&
+      beforeSavedStart(boundary)
     )
       return { kind: "pending" as const };
     const first = firstUnreadReply(state.replies, boundary);
@@ -2371,21 +2386,14 @@ export function openThreadReplyWindow(
         placement?.pendingUnread &&
         boundary.lastViewedAt !== unread?.lastViewedAt &&
         getUnreadPosition(boundary)?.kind === "pending";
-      const beforeRetained =
-        boundary &&
-        state.up.status !== "end" &&
-        (!state.replies.length ||
-          state.replies[0].createAt > boundary.lastViewedAt);
+      const beforeRetained = boundary && beforeSavedStart(boundary);
       // A membership check can supply the boundary after SQLite selected
       // the latest window. Keep a covered divider through the usual tail
       // verification, just as when the mark was available before selection.
       if (
-        !opened &&
-        !readReplies &&
-        opensAtEnd &&
+        selectingLatest() &&
         boundary &&
-        retained &&
-        (state.down.status === "end" || localEdges.down?.pendingTail) &&
+        checkingTail() &&
         getUnreadPosition(boundary)?.kind === "found"
       ) {
         unread = { ...boundary };
