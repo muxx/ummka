@@ -466,6 +466,8 @@ test.each([
   { first: "down", zoom: 1.25, gap: 24 },
   { first: "up", zoom: 1.25, gap: 24, height: 260 },
   { first: "down", zoom: 1.25, gap: 24, height: 260 },
+  { first: "up", zoom: 1, gap: 19, height: 115 },
+  { first: "down", zoom: 1, gap: 19, height: 115 },
 ])(
   "the first saved unread reply lands on the same line %j",
   async ({ first, zoom, gap, height = 460 }) => {
@@ -504,7 +506,7 @@ test.each([
           this.textContent?.includes("Saved reply 1")
         ) {
           const y = feed.querySelector("[data-live-unread]") ? 170 + gap : 110;
-          return rect(y - feed.scrollTop, 68);
+          return rect(y - feed.scrollTop, 53);
         }
         return bounds.call(this);
       });

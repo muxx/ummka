@@ -33,24 +33,17 @@ function replyTop(pane: HTMLElement) {
 }
 
 // A preview places the reply before the divider exists. If both pages
-// arrive together, measure the divider and land the reply on the same
-// line. Keep the date clear within the existing short-pane budget.
-function unreadLayout(pane: HTMLElement, marker: Element) {
+// arrive together, use the same reading line and subtract the divider.
+export function threadUnreadInset(pane: HTMLElement, marker: HTMLElement) {
   const row = marker.nextElementSibling;
-  if (!row?.hasAttribute("data-post-id")) return;
+  const base = replyTop(pane);
+  if (!(row instanceof HTMLElement) || !row.hasAttribute("data-post-id"))
+    return base;
   const zoom = pane.currentCSSZoom ?? 1;
   const box = row.getBoundingClientRect();
-  if (!box.height) return;
   const gap = (box.top - marker.getBoundingClientRect().top) / zoom;
-  if (gap <= 0) return;
-  const date = dateInset(row, pane.clientHeight * zoom) / zoom;
-  const base = replyTop(pane);
-  return { gap, minimum: Math.min(base, date) };
-}
-export function threadUnreadInset(pane: HTMLElement, marker: HTMLElement) {
-  const layout = unreadLayout(pane, marker);
-  const base = replyTop(pane);
-  return layout ? Math.max(layout.minimum, base - layout.gap) : base;
+  if (!box.height || gap <= 0) return base;
+  return clearDate(pane, row, gap, base) - gap;
 }
 
 // Reserve room by placing the saved continuation lower in the viewport.
@@ -61,13 +54,19 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
   if (!row.hasAttribute("data-continuation")) return base;
   let previous = row.closest(".thread-reply")?.previousElementSibling;
   while (previous?.classList.contains("thread-reply")) {
-    const post = previous.querySelector(":scope > article");
-    if (!post?.hasAttribute("data-continuation")) {
-      const header = post?.querySelector(".timeline-post-body > header");
+    const post = previous.querySelector<HTMLElement>(":scope > article");
+    if (post && !post.hasAttribute("data-continuation")) {
+      const header = post.querySelector(".timeline-post-body > header");
       if (!header) break;
       const zoom = pane.currentCSSZoom ?? 1;
       const height = header.getBoundingClientRect().height / zoom;
-      const preferredTop = preferredReplyTop + height;
+      // Splitting the group also changes the padding around the body.
+      const expanded = replyContentBounds(pane, post);
+      const compact = replyContentBounds(pane, row);
+      const preferredTop =
+        expanded?.box.height && compact?.box.height
+          ? base + expanded.inset - compact.inset
+          : preferredReplyTop + height;
       const box = row.getBoundingClientRect();
       const available = pane.clientHeight - preferredTop;
       // In a low pane, reserve the full heading only if the leading
@@ -75,7 +74,7 @@ export function threadPreviewInset(pane: HTMLElement, row: HTMLElement) {
       const fallback =
         pane.clientHeight - Math.min(box.height / zoom, pane.clientHeight / 2);
       if (preferredTop <= fallback) return preferredTop;
-      const bounds = available > 0 && replyContentBounds(pane, row);
+      const bounds = available > 0 && compact;
       if (bounds) {
         const bottom = firstLineBottom(bounds.content);
         if (bottom !== undefined && bottom - box.top <= available * zoom)
@@ -166,28 +165,41 @@ export function confirmedReplyOffset(
   manual: boolean,
 ) {
   const marker = row.previousElementSibling;
-  if (previousInset === undefined) {
-    if (manual || !marker?.hasAttribute("data-live-unread")) return offset;
-    const layout = unreadLayout(pane, marker);
-    return layout ? Math.max(offset, layout.minimum + layout.gap) : offset;
-  }
-  const bounds = replyContentBounds(pane, row);
-  if (!bounds) return offset;
-  const { inset, box, content } = bounds;
-  const wanted = offset + previousInset - inset;
+  const bounds =
+    previousInset === undefined ? undefined : replyContentBounds(pane, row);
+  if (previousInset !== undefined && !bounds) return offset;
+  const wanted =
+    bounds && previousInset !== undefined
+      ? offset + previousInset - bounds.inset
+      : offset;
   if (manual || !marker?.hasAttribute("data-live-unread")) return wanted;
-
-  // If a wrapped heading needs more space than predicted, keep the divider
-  // below the sticky date unless that would push the text out of view.
-  const zoom = pane.currentCSSZoom ?? 1;
-  const date = dateInset(row, pane.clientHeight * zoom);
   const gap =
-    row.getBoundingClientRect().top - marker.getBoundingClientRect().top;
-  const clear = Math.ceil((date + gap) / zoom);
+    (row.getBoundingClientRect().top - marker.getBoundingClientRect().top) /
+    (pane.currentCSSZoom ?? 1);
+  return gap > 0 ? clearDate(pane, row, gap, wanted, bounds) : wanted;
+}
+
+// Keep the divider clear of the sticky date when the leading line fits.
+// Measure individual fragments only in panes too short for the whole row.
+function clearDate(
+  pane: HTMLElement,
+  row: HTMLElement,
+  gap: number,
+  wanted: number,
+  bounds?: ReturnType<typeof replyContentBounds>,
+) {
+  const zoom = pane.currentCSSZoom ?? 1;
+  const clear = Math.ceil(
+    dateInset(row, pane.clientHeight * zoom) / zoom + gap,
+  );
   if (clear <= wanted) return wanted;
-  // Leave the entire first line visible. A short reply can fit even when
-  // its text starts very close to the bottom of the pane.
-  const available = (pane.clientHeight - clear - inset) * zoom;
+  const remaining = (pane.clientHeight - clear) * zoom;
+  if (remaining <= 0) return wanted;
+  if (row.getBoundingClientRect().height <= remaining) return clear;
+  bounds ??= replyContentBounds(pane, row);
+  if (!bounds?.box.height) return wanted;
+  const { inset, box, content } = bounds;
+  const available = remaining - inset * zoom;
   if (available <= 0) return wanted;
   if (box.height <= available) return clear;
   const bottom = firstLineBottom(content);

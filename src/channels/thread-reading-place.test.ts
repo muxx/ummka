@@ -4,6 +4,7 @@ import {
   firstVisibleThreadReply,
   replyContentBounds,
   threadPreviewInset,
+  threadUnreadInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
 
@@ -275,3 +276,44 @@ test("later wrapped lines in a text cell do not block date clearance", () => {
   expect(offsetAt(150)).toBe(60);
   expect(offsetAt(149)).toBe(36);
 });
+
+test.each([1, 1.25])(
+  "grouping and page order agree on the first unread text at zoom %s",
+  (zoom) => {
+    const { pane, rows } = replies();
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
+      clientHeight: { value: 268 },
+    });
+    const rect = (top: number, height: number) =>
+      new DOMRect(0, top * zoom, 320 * zoom, height * zoom);
+    const expanded = rows[0].row;
+    const target = rows[1].row;
+    function body(row: HTMLElement, top: number, inset: number) {
+      const body = document.createElement("div");
+      body.className = "timeline-post-body";
+      const text = document.createElement("p");
+      body.append(text);
+      row.append(body);
+      row.getBoundingClientRect = () => rect(top, 54);
+      text.getBoundingClientRect = () => rect(top + inset, 18);
+      return { body, text };
+    }
+    const header = document.createElement("header");
+    header.getBoundingClientRect = () => rect(0, 24);
+    body(expanded, 0, 32).body.prepend(header);
+    target.dataset.continuation = "";
+    const { text } = body(target, 100, 5);
+    const preview = threadPreviewInset(pane, target);
+    const marker = document.createElement("div");
+    marker.dataset.liveUnread = "";
+    marker.getBoundingClientRect = () => rect(81, 19);
+    target.before(marker);
+    delete target.dataset.continuation;
+    text.getBoundingClientRect = () => rect(132, 18);
+    const confirmed = confirmedReplyOffset(pane, target, preview, 5, false);
+    expect(confirmed).toBeCloseTo(268 / 5);
+    expect(threadUnreadInset(pane, marker) + 19).toBeCloseTo(confirmed);
+    expect(confirmed + 32).toBeCloseTo(preview + 5);
+  },
+);
