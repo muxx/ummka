@@ -55,6 +55,7 @@ import {
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import type {
@@ -128,6 +129,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
+import { UnreadReveal } from "./timeline-reveal.ts";
 import {
   createTimelineScrollInput,
   startsTimelineDrag,
@@ -1467,6 +1469,7 @@ function ThreadContent({
       : undefined;
   const own = useContext(OwnPublishedPost);
   const menu = useContext(PostActionScope);
+  const paneVisible = useContext(PaneVisible);
   const reactions = useContext(PublishedReactions);
   const readerOpener = useContext(PublishedReaderWindow)?.opener;
   const formOrigin = own?.form?.kind === "edit" ? undefined : own?.form?.origin;
@@ -1993,6 +1996,7 @@ function ThreadContent({
             refreshed !== reader && !pageFailed && <ThreadRefreshing />
           ))}
         <ThreadFeed
+          paneVisible={paneVisible}
           onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}
           ref={feedRef}
@@ -2525,6 +2529,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  paneVisible: boolean;
   onJumpToLatest?: () => void;
   ownsRoute?: () => boolean;
   reader: Reader;
@@ -2557,6 +2562,7 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  revealUnread?: () => void;
   receipt?: ReturnType<typeof captureReceiptPosition>;
   jumpFocused: boolean;
   rootFocused: boolean;
@@ -2846,6 +2852,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.rememberPlace();
     },
   };
+  private readonly unreadReveal = new UnreadReveal();
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
@@ -3080,6 +3087,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   componentWillUnmount() {
+    this.unreadReveal.cancel();
     this.jumping?.abort();
     this.jumping = undefined;
     this.pane.current?.ownerDocument.removeEventListener(
@@ -3304,6 +3312,19 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       openingAnchor = this.confirmedPreview(pane, previous, place);
     }
     return {
+      revealUnread:
+        !previous.firstUnread &&
+        this.props.firstUnread &&
+        !this.props.focusedId &&
+        !previous.focusedId &&
+        this.props.arrivalRequest === undefined &&
+        !this.props.retainedPlace
+          ? this.unreadReveal.capture(
+              pane,
+              this.props.firstUnread,
+              () => previous.paneVisible && this.props.paneVisible,
+            )
+          : undefined,
       receipt: openingAnchor ? undefined : receipt,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
@@ -3569,6 +3590,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     _state: unknown,
     snapshot: FeedSnapshot | null,
   ) {
+    if (!this.props.paneVisible) this.unreadReveal.cancel();
     if (
       previous.focusedId !== this.props.focusedId ||
       previous.arrivalRequest !== this.props.arrivalRequest
@@ -3644,6 +3666,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     }
     this.placeOpeningEnd();
     this.placeUnread(openingAnchor?.id);
+    snapshot.revealUnread?.();
     this.placeAcceptedReply();
     if (snapshot.receipt?.restore()) this.lastCorrection = undefined;
     this.rememberPlace();

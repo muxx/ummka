@@ -42,7 +42,14 @@ export function captureTimelineDayFocus(
   if (eventFocus)
     return (pane: Element) => eventFocus(pane)?.focus({ preventScroll: true });
   const post = control?.closest<HTMLElement>("article[data-post-id]");
-  if (!regrouped && !post?.dataset.outgoing) return;
+  // Splitting a group moves the same permalink from the gutter to the
+  // author line, even when the day and the article both stay mounted.
+  if (
+    !regrouped &&
+    !post?.dataset.outgoing &&
+    !control?.matches("time > a.message-metadata-link")
+  )
+    return;
   const postId = post?.dataset.postId;
   if (!control || !post || !postId) return;
   const href = control.getAttribute("href");

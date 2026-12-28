@@ -1,4 +1,5 @@
 import { type Ref, useContext, useLayoutEffect, useState } from "react";
+import { motionPreference } from "../appearance/motion.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelState } from "./PanelState.tsx";
@@ -49,7 +50,7 @@ export function LoadingStatus({
 
 // A reversed CSS transition shortens the fade when a request finishes mid-entry.
 function fadeProgress(node: HTMLElement, setFading: (value: boolean) => void) {
-  const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)");
+  const motion = motionPreference();
   if (!motion || !node.animate) return;
 
   let fade = motion.matches

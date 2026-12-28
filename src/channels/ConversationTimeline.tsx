@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { motionPreference } from "../appearance/motion.ts";
 import { isMobile } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline, type TimelineProps } from "./ChannelTimeline.tsx";
@@ -33,11 +34,7 @@ export function useChannelSwitchFade(
     }
     if (!pending.current || !hasPage || !viewport.current) return;
     pending.current = false;
-    if (
-      isMobile ||
-      !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches
-    )
-      return;
+    if (isMobile || !motionPreference()?.matches) return;
     const animation = viewport.current.animate?.(
       [{ opacity: 0.55 }, { opacity: 1 }],
       { duration: 150, easing: "ease-out" },

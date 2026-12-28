@@ -1,3 +1,5 @@
+import { motionPreference } from "../appearance/motion.ts";
+
 type ReplyMotion = "up" | "down" | "neutral";
 
 type SelectionMotion =
@@ -38,8 +40,7 @@ export function playThreadSelectionMotion(
   node: HTMLElement,
   motion: SelectionMotion,
 ) {
-  if (!window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches)
-    return;
+  if (!motionPreference()?.matches) return;
 
   const row = motion.kind === "row";
   const marker = row ? "data-selection-slide" : "data-selection-motion";

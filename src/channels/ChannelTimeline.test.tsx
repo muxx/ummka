@@ -25,6 +25,7 @@ import {
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -38,6 +39,7 @@ import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 const base = {
@@ -1313,28 +1315,76 @@ test.each([
   },
 );
 
-test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
+test.each([
+  "opening",
+  "loading",
+  "other loading",
+  "leading loading",
+  "leading omitted loading",
+  "leading stale loading",
+  "newer loading",
+  "own gap loading",
+  "own gap newer loading",
+  "cover during reveal",
+  "uncovered",
+  "covered",
+  "hidden",
+  "pending scroll",
+  "delivered scroll",
+] as const)(
   "a missing unread interval filled with own posts keeps the same visible post during %s",
-  (movement) => {
+  async (movement) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const unread = createLiveUnread();
     const seen = post("seen", 1);
     const mine = post("mine", 2, "me");
     const after = post("after", 3);
-    const show = (step: "empty" | "gap" | "filled") => (
-      <ChannelTimeline
-        {...base}
-        page={
-          step === "filled"
-            ? page(after, mine, seen)
-            : {
-                ...page(after, seen),
-                gapsBefore: step === "gap" ? [after.id] : [],
-              }
+    const leading = movement.startsWith("leading ");
+    const cursor = movement === "leading loading" ? after.id : mine.id;
+    const newer = movement.endsWith("newer loading");
+    const ownGap = movement.startsWith("own gap");
+    const gap = ownGap ? mine.id : after.id;
+    const show = (step: "empty" | "gap" | "filled", covered = false) => (
+      <PaneVisible
+        value={
+          !covered &&
+          movement !== "covered" &&
+          (movement !== "uncovered" || step === "filled")
         }
-        unread={unread}
-        initialUnreadId={step === "empty" ? null : after.id}
-        initialUnreadGapId={step === "gap" ? after.id : null}
-      />
+      >
+        <ChannelTimeline
+          {...base}
+          edgeReads={
+            step === "gap" && movement.endsWith("loading")
+              ? {
+                  [movement === "loading" || newer || ownGap ? gap : "older"]: {
+                    postId:
+                      movement === "other loading"
+                        ? seen.id
+                        : leading && movement !== "leading stale loading"
+                          ? cursor
+                          : gap,
+                    status: "loading",
+                  },
+                }
+              : undefined
+          }
+          page={{
+            ...(step === "filled"
+              ? page(after, mine, seen)
+              : leading
+                ? { ...page(after), older: { kind: "more", postId: cursor } }
+                : {
+                    ...(ownGap ? page(after, mine, seen) : page(after, seen)),
+                    gapsBefore: step === "gap" ? [gap] : [],
+                  }),
+            newer: newer ? { kind: "more", postId: after.id } : end,
+          }}
+          unread={unread}
+          initialUnreadId={step === "empty" ? null : after.id}
+          initialUnreadGapId={step === "gap" ? gap : null}
+        />
+      </PaneVisible>
     );
     const view = render(show("empty"));
     const pane = screen.getByRole("region");
@@ -1353,20 +1403,45 @@ test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
         if (this.classList.contains("timeline-gap")) return at(800, 50);
         if (this.hasAttribute("data-live-unread")) return at(1000, 20);
         if (this.dataset.postId === seen.id) return at(600, 200);
-        if (this.dataset.postId === mine.id) return at(800, 200);
+        if (this.dataset.postId === mine.id)
+          return ownGap && pane.querySelector(".timeline-gap")
+            ? at(850, 40)
+            : at(800, 200);
+        if (
+          this.dataset.postId === after.id &&
+          leading &&
+          !pane.querySelector('[data-post-id="mine"]')
+        )
+          return at(118, 400);
         if (this.dataset.postId === after.id)
           return at(
             pane.querySelector(".timeline-gap")
-              ? 850
+              ? ownGap
+                ? 890
+                : 850
               : pane.querySelector("[data-live-unread]")
                 ? 1020
                 : 1000,
             400,
           );
+        if (this.classList.contains("published-post")) {
+          const article = this.closest("article");
+          if (article?.dataset.postId === after.id) {
+            // Gap removal and marker insertion can be separate commits.
+            // Only their initial and final layout reach the screen.
+            if (
+              pane.querySelector('[data-post-id="mine"]') &&
+              !pane.querySelector(".timeline-gap, [data-live-unread]")
+            )
+              return at(979, 400);
+            return article.getBoundingClientRect();
+          }
+        }
         return bounds.call(this);
       },
     );
     view.rerender(show("gap"));
+    if (leading) pane.scrollTop = 0;
     if (movement === "hidden")
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const moved =
@@ -1377,15 +1452,39 @@ test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
     }
     const offset = () =>
       pane.querySelector('[data-post-id="after"]')?.getBoundingClientRect().top;
+    if (ownGap) {
+      const row = pane.querySelector<HTMLElement>('[data-post-id="after"]');
+      if (!row) throw Error("Missing incoming row");
+      row.tabIndex = -1;
+      row.focus();
+    }
     const before = offset();
-    expect(before).toBe((moved ? 18 : 118) * zoom);
+    expect(before).toBe((moved ? 18 : ownGap ? 158 : 118) * zoom);
+    pane.animate = vi.fn();
     view.rerender(show("filled"));
-    expect(
-      pane
-        .querySelector("[data-live-unread]")
-        ?.nextElementSibling?.getAttribute("data-post-id"),
-    ).toBe(after.id);
+    const divider = pane.querySelector<HTMLElement>("[data-live-unread]");
+    if (!divider) throw new Error("Missing unread divider");
+    const cancel = vi.fn();
+    divider.animate = vi.fn(() => ({ cancel }) as unknown as Animation);
+    expect(divider.nextElementSibling?.getAttribute("data-post-id")).toBe(
+      after.id,
+    );
+    await Promise.resolve();
+    expect(divider.animate).toHaveBeenCalledTimes(
+      movement === "opening" ||
+        movement === "loading" ||
+        (leading && movement !== "leading stale loading") ||
+        newer ||
+        ownGap ||
+        movement === "cover during reveal"
+        ? 1
+        : 0,
+    );
     expect(offset()).toBe(before);
+    if (movement === "cover during reveal") {
+      view.rerender(show("filled", true));
+      expect(cancel).toHaveBeenCalledOnce();
+    }
   },
 );
 
@@ -1747,6 +1846,43 @@ test("renders oldest first, preserves tie order, local calendar days and escaped
   expect(container.querySelectorAll(".timeline-day")).toHaveLength(1);
   expect(screen.getByText("Неизвестный пользователь")).toBeTruthy();
   expect(screen.getByRole("region").tabIndex).toBe(0);
+});
+
+test("the focused timestamp follows a continuation into its unread heading", () => {
+  const known = {
+    fromWebhook: false,
+    displayPriority: "standard",
+    aiAttribution: { kind: "none" },
+  } as const;
+  const first = { ...post("first", 1), ...known };
+  const last = { ...post("b".repeat(26), 2), ...known };
+  const history = page(last, first);
+  const show = (marked: boolean) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.org", open: vi.fn() }}
+    >
+      <ChannelTimeline
+        {...base}
+        author={() => ({ name: "Ada", isBot: false })}
+        page={history}
+        initialUnreadId={marked ? last.id : null}
+      />
+    </PublishedLinkNavigation>
+  );
+  const view = render(show(false));
+  const row = screen.getByText(last.message).closest("article");
+  const link = row?.querySelector<HTMLAnchorElement>(
+    ".timeline-continuation-time a",
+  );
+  if (!link || !row) throw Error("Missing continuation permalink");
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  link.focus();
+  expect(document.activeElement).toBe(link);
+  view.rerender(show(true));
+  expect(row.hasAttribute("data-continuation")).toBe(false);
+  expect(document.activeElement).toBe(row.querySelector("header time a"));
 });
 
 test("reveals priority and regrouping within the same post when history changes", () => {

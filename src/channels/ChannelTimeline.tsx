@@ -39,6 +39,7 @@ import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import { ReadingPaneLoading } from "./ReadingPaneLoading.tsx";
@@ -59,6 +60,7 @@ import type {
   TimelineDirection,
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
+import { UnreadReveal } from "./timeline-reveal.ts";
 import {
   createTimelineScrollInput,
   startsTimelineDrag,
@@ -128,8 +130,23 @@ const copy = {
   },
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
-const edgeLoading = (edges: TimelineEdgeReads) =>
-  Object.values(edges).some((edge) => edge?.status === "loading");
+const edgeLoading = (edges: TimelineEdgeReads, confirming?: ScrollProps) =>
+  Object.keys(edges).some((key) => {
+    const read = edges[key];
+    if (read?.status !== "loading") return false;
+    const gap = confirming?.unreadGap;
+    if (!gap) return true;
+    if (key === gap) return read.postId !== gap;
+    // A leading gap names the first visible post. Its cursor can instead
+    // point to the first post outside the saved window.
+    const page = confirming.page;
+    return (
+      key !== "older" ||
+      page?.older.kind !== "more" ||
+      page.posts.at(-1)?.id !== gap ||
+      page.older.postId !== read.postId
+    );
+  });
 export type TimelineProps = {
   initialUnreadId?: string | null;
   initialUnreadGapId?: string | null;
@@ -172,6 +189,7 @@ export type TimelineProps = {
 };
 
 type ScrollProps = {
+  paneVisible: boolean;
   ownsRoute?: () => boolean;
   channelId: string;
   timeZone?: string;
@@ -197,6 +215,7 @@ type ScrollProps = {
   isOpeningGap: (id: string) => boolean;
 };
 type ScrollSnapshot = ReadingSnapshot & {
+  revealUnread?: () => void;
   gapPosition?: number | "end";
   retainedGapRow?: string;
   receipt?: ReturnType<typeof captureReceiptPosition>;
@@ -210,6 +229,7 @@ const readingFocusSelector =
   "article[data-post-id], [data-channel-edge], [data-history-gap]";
 
 class TimelineScroller extends Component<ScrollProps> {
+  private readonly unreadReveal = new UnreadReveal();
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
@@ -596,6 +616,7 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   componentWillUnmount() {
+    this.unreadReveal.cancel();
     this.finishFocusScroll();
     this.cancelArrival();
     this.resize?.disconnect();
@@ -623,12 +644,10 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.position.isLayoutScroll(pane)
     )
       this.linkedPost = undefined;
+    const navigating = !!this.linkedPost || edgeLoading(this.props.edgeReads);
+    const hasNewer = previous.historical || this.props.historical;
     const historical =
-      !!this.linkedPost ||
-      previous.historical ||
-      this.props.historical ||
-      edgeLoading(previous.edgeReads) ||
-      edgeLoading(this.props.edgeReads);
+      navigating || hasNewer || edgeLoading(previous.edgeReads);
     const append =
       !historical &&
       previous.page?.newer.kind === "end" &&
@@ -711,6 +730,26 @@ class TimelineScroller extends Component<ScrollProps> {
     return {
       ...reading,
       place,
+      // Measure before the gap disappears. The live marker can follow in
+      // a second commit before paint, after the post has already moved.
+      revealUnread:
+        !navigating &&
+        // An unread window may still have newer pages on both sides of
+        // confirmation. The same gap and visible post identify the visit.
+        (!hasNewer || id) &&
+        !this.pendingReturn &&
+        previous.channelId === this.props.channelId &&
+        previous.unread === this.props.unread &&
+        !previous.confirmedUnread &&
+        this.props.confirmedUnread &&
+        // The gap may end at our own post before the first incoming one.
+        !edgeLoading(previous.edgeReads, previous)
+          ? this.unreadReveal.capture(
+              pane,
+              this.props.confirmedUnread,
+              () => previous.paneVisible && this.props.paneVisible,
+            )
+          : undefined,
       retainedGapRow,
       gapPosition,
       focusAnchor,
@@ -739,6 +778,7 @@ class TimelineScroller extends Component<ScrollProps> {
     _state: unknown,
     snapshot: ScrollSnapshot | "hidden",
   ) {
+    if (!this.props.paneVisible) this.unreadReveal.cancel();
     const pane = this.pane.current;
     if (previous.channelId !== this.props.channelId) {
       // The pane is reused. A pending native scroll belongs to the old
@@ -807,6 +847,7 @@ class TimelineScroller extends Component<ScrollProps> {
         snapshot.retainedGapRow,
       );
     } else this.rememberReading(pane);
+    if (snapshot !== "hidden") snapshot.revealUnread?.();
     this.observeUnread();
   }
 
@@ -1127,6 +1168,7 @@ export function ChannelTimeline({
     );
   }
   const ownsRoute = useContext(PostActionScope)?.ownsRoute;
+  const paneVisible = useContext(PaneVisible);
   const own = useContext(OwnPublishedPost);
   const feed: readonly TimelineMessage[] =
     messages ?? [...(page?.posts ?? [])].reverse();
@@ -1277,6 +1319,7 @@ export function ChannelTimeline({
         </div>
       )}
       <TimelineScroller
+        paneVisible={paneVisible}
         ownsRoute={ownsRoute}
         ref={scroller}
         channelId={channelId}
