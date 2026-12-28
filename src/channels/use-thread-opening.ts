@@ -79,6 +79,8 @@ export function useThreadOpening(
     online && staged === state.down && state.replies.at(-1)?.id === linkedId;
   const expired = useDelayedVisibility(coalescing ? state.down : false, 150);
   const holdOlder = coalescing && !expired;
+  // Once published, the older page must stay visible across reconnects.
+  if (staged && !holdOlder) setStaged(undefined);
   const release = useCallback(() => setStaged(undefined), []);
   const history = useMemo(
     () => (holdOlder ? state.replies.slice(-1) : [...state.replies].reverse()),

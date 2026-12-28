@@ -2567,7 +2567,9 @@ async function openLinkedReply(
     };
   });
   await screen.findByText(root.message);
-  account.setPosition(replyNotification(account.rid, incoming));
+  const setOnline = account.setPosition(
+    replyNotification(account.rid, incoming),
+  );
   const feed = await screen.findByRole("region", { name: "Replies" });
   const row = (await within(feed).findByText(incoming.message)).closest(
     "article",
@@ -2618,6 +2620,7 @@ async function openLinkedReply(
     new DOMRect(0, -feed.scrollTop, 400, options.largePage ? 405 : 70);
 
   return {
+    setOnline,
     feed,
     row,
     editor,
@@ -3310,28 +3313,38 @@ test.each(["down", undefined] as const)(
   },
 );
 
-test("a stalled forward request cannot hide committed earlier replies", async ({
-  onTestFinished,
-}) => {
-  const { feed, row, settle } = await openLinkedReply({ more: "down" });
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  await settle("up");
-  expect(within(feed).queryByText("Earlier reply")).toBeNull();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(200);
-  });
-  expect(within(feed).getByText("Earlier reply")).toBeTruthy();
-  const top = row.getBoundingClientRect().top;
-  expect(top).toBeGreaterThanOrEqual(0);
-  expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    feed.clientHeight,
-  );
-  await settle("down");
-  expect(row.getBoundingClientRect().top).toBe(top);
-});
+test.for([null, 100, 200])(
+  "a stalled page cannot hide committed replies again (reconnect at %s ms)",
+  async (delay, { onTestFinished }) => {
+    const { setOnline, feed, row, settle } = await openLinkedReply({
+      more: "down",
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await settle("up");
+    expect(within(feed).queryByText("Earlier reply")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(delay ?? 200);
+    });
+    if (delay !== null && delay < 150)
+      expect(within(feed).queryByText("Earlier reply")).toBeNull();
+    else expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    if (delay !== null) await act(async () => setOnline(false));
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    const top = row.getBoundingClientRect().top;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      feed.clientHeight,
+    );
+    if (delay !== null) await act(async () => setOnline(true));
+    expect(feed.isConnected).toBe(true);
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+    await settle("down");
+    expect(row.getBoundingClientRect().top).toBe(top);
+  },
+);
 
 async function openSavedStart(detached = false) {
   const account = mount(true, true);

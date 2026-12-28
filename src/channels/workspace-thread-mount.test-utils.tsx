@@ -950,15 +950,17 @@ export function mount(
         "sidebar"
       >,
     ) {
-      view.rerender(
-        renderWorkspace(online, {
-          ...workspace.messages,
-          position: {
-            ...position,
-            sidebar: { selectedChannel: general, data },
-          },
-        }),
-      );
+      const messages = {
+        ...workspace.messages,
+        position: {
+          ...position,
+          sidebar: { selectedChannel: general, data },
+        },
+      };
+      const setOnline = (next: boolean) =>
+        view.rerender(renderWorkspace(next, messages));
+      setOnline(online);
+      return setOnline;
     },
     disableThreads() {
       view.rerender(
