@@ -2483,7 +2483,7 @@ function ThreadEdge({
   // to the adjacent reply or back to the retry button.
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
-  const loading = edge.status === "loading" && !local;
+  const loading = edge.status === "loading" && (!local || edge.retrying);
   const description = failed
     ? historyPageError(
         locale,

@@ -40,6 +40,8 @@ test.each(["up", "down", "older", "newer", "gap"] as const)(
     const first = {},
       second = {};
     const { rerender } = render(view(first));
+    const status = screen.getByRole("status");
+    expect(status.closest("[data-loading]")).toBeTruthy();
     wait(600);
     rerender(view(second));
     wait(999);
@@ -55,6 +57,7 @@ test.each(["up", "down", "older", "newer", "gap"] as const)(
     rerender(view(second));
     wait(1);
     expect(screen.getByRole("status").textContent).toBe(loading);
+    expect(screen.getByRole("status")).toBe(status);
     expect(screen.queryByRole("button")).toBeNull();
     rerender(view());
     expect(screen.queryByText(loading)).toBeNull();
@@ -62,7 +65,8 @@ test.each(["up", "down", "older", "newer", "gap"] as const)(
     wait(400);
     rerender(view(undefined, true, true));
     wait(1000);
-    expect(screen.getByRole("status").textContent).toBe("Offline");
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("Offline");
     fireEvent.click(screen.getByRole("button", { name: "Offline Try again" }));
     expect(run).toHaveBeenCalledOnce();
     rerender(view(second));

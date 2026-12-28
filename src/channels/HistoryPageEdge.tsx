@@ -1,4 +1,4 @@
-import { type Ref, useContext, useLayoutEffect, useState } from "react";
+import { type Ref, useContext, useLayoutEffect, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PaneVisible } from "./pane-visible.ts";
@@ -37,14 +37,16 @@ type PageAction = {
 };
 
 function HistoryPageAction({
+  ref,
   label,
   run,
   busy,
   disabled,
   description,
-}: PageAction & { description?: string }) {
+}: PageAction & { description?: string; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
+      ref={ref}
       className="page-edge__action text-action"
       type="button"
       aria-label={description ? `${description} ${label}` : undefined}
@@ -95,7 +97,18 @@ export function HistoryPageEdge({
   }, [request, failed, description]);
   const retrying = !!request && failure !== undefined;
   const delayed = useDelayedVisibility(visible && (request ?? false));
-  const progress = delayed || (visible && retrying);
+  // A reader can tab to an automatic page action during the delay.
+  // Transfer focus before the sizing copy replaces the real button.
+  const button = useRef<HTMLButtonElement>(null);
+  const [ready, setReady] = useState<object>();
+  useLayoutEffect(() => {
+    if (delayed && button.current === document.activeElement)
+      button.current
+        ?.closest<HTMLElement>(".page-edge")
+        ?.focus({ preventScroll: true });
+    setReady(delayed ? request : undefined);
+  }, [delayed, request]);
+  const progress = (delayed && ready === request) || (visible && retrying);
   const text = workspaceCopy[locale];
   return (
     <PageEdge
@@ -107,6 +120,7 @@ export function HistoryPageEdge({
       data-thread-edge={channel || direction === "gap" ? undefined : direction}
       description={retrying ? failure : (description ?? "")}
       announce="status"
+      loading={!!request}
       progress={progress ? text.loadingHistory : undefined}
       aria-busy={request && !progress ? true : undefined}
       failed={failed}
@@ -123,6 +137,7 @@ export function HistoryPageEdge({
         action && (
           <HistoryPageAction
             {...action}
+            ref={button}
             disabled={progress || action.disabled}
             busy={!!request || action.busy}
             description={description}

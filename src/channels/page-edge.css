@@ -10,21 +10,21 @@
   border-radius: 6px;
   --focus-offset: 2px;
 }
-/* Both lines share a cell. The resting label and action still size the
-   boundary when progress replaces them, including after a font change. */
+/* Overlap full-width lines even on WebViews without Grid or flex gap.
+   The resting line keeps sizing the boundary during progress. */
 .page-edge--history {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-height: max(44px, 2.25rem);
+  gap: 0;
+  min-height: 44px;
 }
 .page-edge__line {
-  grid-area: 1 / 1;
+  flex: 0 0 100%;
+  min-height: 2.25rem;
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
 }
 .page-edge__line[aria-hidden] {
+  margin-left: -100%;
   visibility: hidden;
 }
 .page-edge__line::before,
@@ -33,6 +33,13 @@
   flex: 1 1 0;
   min-width: 6px;
   border-top: 1px dashed var(--strong-divider);
+}
+.page-edge__line::before,
+.page-edge__line .page-edge__caption:not(:empty) {
+  margin-right: 10px;
+}
+.page-edge__line .page-edge__action {
+  margin-right: 10px;
 }
 .page-edge__caption {
   display: flex;

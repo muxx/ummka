@@ -2425,6 +2425,10 @@ test.each([
       view.rerender(loading);
       act(() => vi.advanceTimersByTime(999));
       expect(screen.queryByText("Loading messages…")).toBeNull();
+      // Tab to the busy action after automatic paging has started.
+      screen
+        .getByRole("button", { name: /Show (earlier|later) messages/ })
+        .focus();
       expect(
         screen.getByRole("status").closest("[aria-busy=true]"),
       ).toBeTruthy();
