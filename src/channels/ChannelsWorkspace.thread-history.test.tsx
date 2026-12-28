@@ -1372,6 +1372,7 @@ test.each([
   [1.25, "hidden", true],
   [1.25, "hidden pending", true],
   [1.25, "hidden delivered", true],
+  [1.25, "hidden stationary End", true],
   [1.25, "hidden inside pending", true],
   [1.25, "hidden inside before confirmation", true],
   [1.25, "hidden inside after confirmation", true],
@@ -1446,7 +1447,8 @@ test.each([
     );
     await pane.findByText(reply.message);
     const feed = pane.getByLabelText("Replies");
-    const nearEnd = movement === "one pixel from end";
+    const stationary = movement === "hidden stationary End";
+    const nearEnd = stationary || movement === "one pixel from end";
     Object.defineProperties(feed, {
       clientHeight: { value: 400 },
       scrollHeight: {
@@ -1523,8 +1525,10 @@ test.each([
       expect(target.hasAttribute("data-continuation")).toBe(grouped);
       expect(feed.scrollTop).toBe(grouped ? 508 : 536);
       if (nearEnd) {
-        feed.scrollTop = feed.scrollHeight - feed.clientHeight - 1;
+        feed.scrollTop =
+          feed.scrollHeight - feed.clientHeight - (stationary ? 0 : 1);
         fireEvent.scroll(feed);
+        if (stationary) fireEvent.keyDown(feed, { key: "End" });
       } else if (!still) {
         feed.scrollTop += inside ? 100 : -120;
         if (movement.endsWith("delivered")) fireEvent.scroll(feed);

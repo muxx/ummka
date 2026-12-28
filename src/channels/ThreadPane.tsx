@@ -2814,20 +2814,23 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const pane = this.pane.current;
     if (!pane) return;
     if (!isReadingVisible(pane)) {
-      // The last gesture may have reached the pane before its scroll event.
       if (
-        this.props.openingPreview &&
-        pane.clientHeight &&
-        this.lastViewport &&
+        !this.props.openingPreview ||
+        !pane.clientHeight ||
+        !this.lastViewport
+      )
+        return;
+      // The last gesture may have reached the pane before its scroll event.
+      const moved =
         !isTimelineScrollPosition(pane, this.lastViewport) &&
-        !this.savedPlaceAtOffset(pane)
-      ) {
-        this.readingPlace = this.capturePlace() ?? undefined;
-        this.rememberPreview(pane);
-        // A leading preview already accounts for this gesture. Its queued
-        // scroll must not discard the anchor before or after confirmation.
-        if (this.savedPreview) observeTimelineOffset(pane);
-      }
+        !this.savedPlaceAtOffset(pane);
+      if (moved) this.readingPlace = this.capturePlace() ?? undefined;
+      // End at the scroll limit cancels automatic placement without moving
+      // the leading reply. Revalidate it against the reader's current place.
+      if (moved || !this.savedPreview) this.rememberPreview(pane);
+      // A leading preview already accounts for this gesture. Its queued
+      // scroll must not discard the anchor before or after confirmation.
+      if (moved && this.savedPreview) observeTimelineOffset(pane);
       return;
     }
     this.restoreLayout(
