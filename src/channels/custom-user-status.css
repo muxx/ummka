@@ -77,7 +77,7 @@
 }
 
 .timeline-post-body strong[data-custom-status] bdi,
-.timeline-post-body strong[data-custom-status] [data-author-name]:empty {
+.timeline-post-body strong[data-custom-status] [data-author-name]::before {
   display: block;
   min-width: 0;
   overflow: hidden;
