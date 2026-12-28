@@ -1916,12 +1916,7 @@ export function openThreadReplyWindow(
     if (!boundary || lifetime.signal.aborted) return null;
     // A late membership can change a latest read into a pair in the
     // next layout effect. That transient marker would move the viewport.
-    if (
-      entering &&
-      selectingLatest() &&
-      state.down.status === "ready" &&
-      !checkingTail()
-    )
+    if (entering && selectingLatest() && !checkingTail())
       return { kind: "pending" as const };
     // Both a parked slice and a previous opening page can start after the new mark.
     if (
