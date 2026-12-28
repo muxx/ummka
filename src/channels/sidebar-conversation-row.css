@@ -1,3 +1,13 @@
+:root {
+  --sidebar-selected-weight: 600;
+  --sidebar-unread-weight: 700;
+}
+@supports (font-weight: 650) {
+  :root {
+    --sidebar-selected-weight: 650;
+    --sidebar-unread-weight: 730;
+  }
+}
 .sidebar-conversation-row {
   display: flex;
   align-items: center;
@@ -21,11 +31,11 @@
 }
 .sidebar-conversation-row[aria-current="page"],
 .panel-navigation__item[aria-current="page"] {
-  --sidebar-conversation-weight: 650;
+  --sidebar-conversation-weight: var(--sidebar-selected-weight);
 }
 .sidebar-conversation-row[data-unread],
 .panel-navigation__item[data-unread] {
-  --sidebar-conversation-weight: 730;
+  --sidebar-conversation-weight: var(--sidebar-unread-weight);
 }
 [data-sidebar-drop-area]:not([data-sidebar-drop="category"])
   li:not(:hover):not([data-sidebar-drag-source])
