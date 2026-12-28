@@ -2081,6 +2081,7 @@ test.each([
   "offline",
   "joined by older",
   "older failed",
+  "retry pending",
   "newer first",
   "withdrawn",
   "connected",
@@ -2102,6 +2103,8 @@ test.each([
     const older = pendingResult<void>();
     const newer = pendingResult<void>();
     const join = pendingResult<void>();
+    const failedFirst = order === "older failed" || order === "retry pending";
+    let failed = false;
     let connected = order === "connected";
     const account = {
       lifetime: new AbortController().signal,
@@ -2123,8 +2126,14 @@ test.each([
             connected = true;
           } else {
             await older.promise;
-            if (order === "older failed" && !connected)
+            if (failedFirst && !failed) {
+              failed = true;
               throw new Error("Offline");
+            }
+            if (order === "retry pending") {
+              await join.promise;
+              connected = true;
+            }
             if (order === "joined by older") connected = true;
           }
           return {
@@ -2154,7 +2163,7 @@ test.each([
             ...prefix,
             replies: incoming,
             up:
-              order === "joined by older" || order === "older failed"
+              order === "joined by older" || failedFirst
                 ? { kind: "time", fromCreateAt: saved[2].createAt + 1 }
                 : { kind: "remote", cursor: incoming[0] },
             down: end,
@@ -2193,7 +2202,7 @@ test.each([
       );
     }
     older.resolve();
-    if (order === "older failed") {
+    if (failedFirst) {
       await vi.waitFor(() =>
         expect(reader.getSnapshot().up.status).toBe("error"),
       );
@@ -2204,8 +2213,17 @@ test.each([
       await vi.waitFor(() =>
         expect(account.readThreadWindow).toHaveBeenCalled(),
       );
+    const retry = order === "retry pending" ? reader.retry("up") : undefined;
     newer.resolve();
-    if (order === "older failed") {
+    if (retry) {
+      await vi.waitFor(() =>
+        expect(account.readThreadWindow).toHaveBeenCalled(),
+      );
+      expect(new Set(frames)).toEqual(new Set(["123"]));
+      expect(reader.showingSavedStart()).toBe(true);
+      join.resolve();
+      await retry;
+    } else if (order === "older failed") {
       await opening;
       expect(reader.getSnapshot().up.status).toBe("error");
       expect(reader.getSnapshot().earlier?.replies).toEqual(saved);

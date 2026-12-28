@@ -78,7 +78,7 @@ export type ThreadViewPageRequest = ThreadPageRequest & {
 };
 type OpeningPrefix = {
   last: Cursor;
-  checkingStart?: Promise<void>;
+  checkingStart: () => Promise<void> | undefined;
 };
 
 type Account = Pick<
@@ -982,8 +982,8 @@ export function openThreadReplyWindow(
       source === "down" &&
       !focus &&
       retained?.up.status === "end" &&
-      opposite.status === "error" &&
-      failedReads.up?.kind === "initial" &&
+      ((opposite.status === "error" && failedReads.up?.kind === "initial") ||
+        (opposite.status === "loading" && opposite.retrying)) &&
       seed.up.status === "ready" &&
       !state.earlier;
     return {
@@ -1209,7 +1209,7 @@ export function openThreadReplyWindow(
           (kind === "initial" || quietly) &&
           last &&
           last.createAt <= unread.lastViewedAt
-            ? { last: cursorFor(last), checkingStart: requests.up }
+            ? { last: cursorFor(last), checkingStart: () => requests.up }
             : undefined;
         const page = await account.readThreadPage(
           prefix ? { ...request, prefix } : request,

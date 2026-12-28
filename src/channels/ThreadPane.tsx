@@ -1829,9 +1829,10 @@ function ThreadContent({
     : 0;
   // An earlier server page inserts above the first reply too. Keeping the
   // root pinned above its marker would immediately request the next page.
+  const savedStart = reader.showingSavedStart();
   const showStart =
     holdOlder ||
-    reader.showingSavedStart() ||
+    savedStart ||
     !!state.earlier ||
     (!reader.hasLocalEdge("up") &&
       (!online ||
@@ -1898,11 +1899,20 @@ function ThreadContent({
         )
       : null;
   const canPageRemote = online && mayOpen;
+  // Until the other half of the unread window arrives, a failed check
+  // belongs after the saved start, where the gap will be.
+  const afterStart =
+    savedStart &&
+    !state.earlier &&
+    hasPageRetry(state.up) &&
+    initialReplyRead(state.down) &&
+    !outgoing.afterGap.length;
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
       gap={
         !!state.earlier ||
+        !!afterStart ||
         (!!showStart &&
           !!post.rootId &&
           state.up.status === "loading" &&
@@ -1921,7 +1931,8 @@ function ThreadContent({
   const context = state.earlier?.replies ?? [];
   const boundaries = new Map<number, ReactNode>();
   if (context.length) boundaries.set(context.length, earlierEdge);
-  if (!waitingForReplies && !deletedRoot)
+  if (afterStart) boundaries.set(liveRows.length, earlierEdge);
+  else if (!waitingForReplies && !deletedRoot)
     boundaries.set(
       context.length + liveRows.length,
       <ThreadEdge
@@ -2135,7 +2146,7 @@ function ThreadContent({
               announce={false}
             />
           )}
-          {!state.earlier && earlierEdge}
+          {!state.earlier && !afterStart && earlierEdge}
           {outgoing.localNotice}
           <OutgoingRecoveryActions value={outgoing.recoveryActions}>
             <TimelineDays

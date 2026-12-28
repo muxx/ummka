@@ -483,6 +483,7 @@ export function threadHistoryAccount(
         signed.replies.length && !verifyTail
           ? pagingPosition?.cursor
           : undefined;
+      let checking = prefix?.checkingStart();
       let snapshot = await readWindow(position);
       // An unread tail can commit as a separate interval before its older
       // neighbour. Let that read finish first. If still detached, pull the
@@ -503,10 +504,16 @@ export function threadHistoryAccount(
         return window.up;
       }
       if (prefix && detachedStart(snapshot, prefix.last)) {
-        if (prefix.checkingStart) {
-          await prefix.checkingStart;
+        // Retry replaces the failed request, including while SQLite is
+        // preparing this snapshot. Follow the active check, not the first one.
+        checking ??= prefix.checkingStart();
+        while (checking && detachedStart(snapshot, prefix.last)) {
+          await checking;
           signal?.throwIfAborted();
           snapshot = await readWindow(position);
+          const active = prefix.checkingStart();
+          if (active === checking) break;
+          checking = active;
         }
         const edge = detachedStart(snapshot, prefix.last);
         // A time edge belongs to the paired unread query. It already has
