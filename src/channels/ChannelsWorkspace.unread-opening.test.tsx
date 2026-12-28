@@ -28,6 +28,7 @@ async function openSavedThread(
     newerLocalTail?: boolean;
     rootGate?: Promise<void>;
     older?: Promise<void>;
+    retryTail?: Promise<void>;
   } = {},
 ) {
   const account = mount(true, true);
@@ -89,6 +90,7 @@ async function openSavedThread(
     createAt: 199,
     updateAt: 199,
   };
+  let failedTail = false;
   let receivedOlder = false;
   let received = history === "covered";
   account.readThreadWindow.mockImplementation(async () => ({
@@ -112,6 +114,13 @@ async function openSavedThread(
     async ({ direction, cursor, fromCreateAt }) => {
       if (direction === "up" && options.older) await options.older;
       else if (!options.rootGate || direction === "down") await pending.promise;
+      if (direction === "down" && options.retryTail) {
+        if (!failedTail) {
+          failedTail = true;
+          throw Error("Offline");
+        }
+        await options.retryTail;
+      }
       if (direction === "down") received = true;
       const bound = cursor?.createAt ?? fromCreateAt;
       const rows = (options.newerLocalTail ? saved : [...saved, next]).filter(
@@ -380,3 +389,25 @@ test.each(["inbox", "channel"] as const)(
     expect(feed.scrollTop).toBe(899);
   },
 );
+
+test("a failed pending tail keeps its boundary throughout an explicit retry", async () => {
+  const retry = deferred<void>();
+  const { pane, pending, next } = await openSavedThread("channel", "pending", {
+    twoUnread: true,
+    retryTail: retry.promise,
+  });
+  expect(pane.queryByText("Loading messages…")).toBeNull();
+  await act(async () => pending.resolve());
+  const action = await pane.findByRole("button", { name: /Try again/ });
+  const edge = action.closest('[data-thread-edge="down"]');
+  expect(edge).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(action);
+  });
+  expect(
+    pane.getByText("Loading messages…").closest("[data-thread-edge]"),
+  ).toBe(edge);
+  await act(async () => retry.resolve());
+  await pane.findByText(next.message);
+  expect(pane.queryByText("Loading messages…")).toBeNull();
+});

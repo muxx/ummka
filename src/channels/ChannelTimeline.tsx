@@ -628,8 +628,14 @@ class TimelineScroller extends Component<ScrollProps> {
       active instanceof HTMLElement && pane.contains(active)
         ? active
         : undefined;
-    const gapId = focused?.dataset.historyGap;
-    const direction = gapId ? "older" : focused?.dataset.channelEdge;
+    // A fast read can finish while its action still has keyboard focus.
+    // Idle actions must keep focus on unrelated timeline updates.
+    const boundary =
+      focused?.closest<HTMLElement>(
+        "[data-channel-edge][data-loading], [data-history-gap][data-loading]",
+      ) ?? focused;
+    const gapId = boundary?.dataset.historyGap;
+    const direction = gapId ? "older" : boundary?.dataset.channelEdge;
     // A native scrollbar drag can precede its scroll event. Do not
     // clamp a partially visible link back into the pane during that gap.
     if (

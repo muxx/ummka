@@ -111,7 +111,12 @@ test.each([false, true])(
     let checks = 0;
     const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>(async () => {
       checks++;
-      return checks <= (stallAgain ? 2 : 1)
+      if (checks === 4)
+        expect(reader.getSnapshot().down).toMatchObject({
+          status: "loading",
+          retrying: true,
+        });
+      return checks <= (stallAgain ? 3 : 1)
         ? { ...page([]), stored: seed }
         : page([next]);
     });
@@ -132,7 +137,7 @@ test.each([false, true])(
       expect(reader.getSnapshot().down.status).toBe("error");
       expect(reader.pendingTailCursor()).toBe(prior.id);
       await reader.retry("down");
-      expect(checks).toBe(3);
+      expect(checks).toBe(4);
     }
     expect(reader.getSnapshot().down.status).toBe("end");
     expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([

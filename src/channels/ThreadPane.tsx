@@ -2472,7 +2472,7 @@ function ThreadEdge({
   if (
     edge.status === "end" ||
     edge.status === "restricted" ||
-    (pendingTail !== undefined && edge.status !== "error")
+    (pendingTail !== undefined && !hasPageRetry(edge))
   )
     return null;
   // An initial read around an available post can have two requests.

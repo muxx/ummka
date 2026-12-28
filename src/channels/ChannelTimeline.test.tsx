@@ -2374,6 +2374,42 @@ test("parses 60 mounted canonical bodies once and only reparses the changed mess
   expect(screen.getByRole("cell", { name: "Visible table" })).toBeTruthy();
 });
 
+test.each(["older", "newer"] as const)(
+  "a fast %s page returns focus from its busy action to the nearest result",
+  (direction) => {
+    const first = post("loaded-first", 100);
+    const last = post("loaded-last", 200);
+    const older = direction === "older";
+    const adjacent = post("adjacent", older ? 50 : 250);
+    const postId = older ? first.id : last.id;
+    const read = vi.fn();
+    const view = render(
+      <ChannelTimeline
+        {...base}
+        page={{ ...page(last, first), [direction]: { kind: "more", postId } }}
+        edgeReads={{ [direction]: { postId, status: "loading" } }}
+        onReadEdge={read}
+      />,
+    );
+    Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+      value: 400,
+    });
+    screen
+      .getByRole("button", { name: /Show (earlier|later) messages/ })
+      .focus();
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        page={older ? page(last, first, adjacent) : page(adjacent, last, first)}
+        onReadEdge={read}
+      />,
+    );
+    expect(document.activeElement?.getAttribute("data-post-id")).toBe(
+      adjacent.id,
+    );
+  },
+);
+
 test.each([
   ["older", "activate"],
   ["newer", "activate"],

@@ -1292,7 +1292,15 @@ export function openThreadReplyWindow(
         savedEdge.cursor?.id === tail.cursor?.id
       ) {
         if (recheckTail) {
-          publish({ ...next, down: { status: "loading" } });
+          // A second verification is still part of the same manual retry.
+          const down = state.down;
+          publish({
+            ...next,
+            down:
+              down.status === "loading" && down.retrying
+                ? down
+                : { status: "loading" },
+          });
           return read(signal, "down", "edge", undefined, false);
         }
         failedReads.down = { kind: "edge" };
