@@ -130,13 +130,22 @@ const copy = {
   },
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
-const edgeLoading = (edges: TimelineEdgeReads, exceptGap?: string | null) =>
+const edgeLoading = (edges: TimelineEdgeReads, confirming?: ScrollProps) =>
   Object.keys(edges).some((key) => {
     const read = edges[key];
     if (read?.status !== "loading") return false;
-    // Internal gaps use the post ID. The same gap at the start of the
-    // saved window is loaded by the older edge.
-    return read.postId !== exceptGap || (key !== exceptGap && key !== "older");
+    const gap = confirming?.unreadGap;
+    if (!gap) return true;
+    if (key === gap) return read.postId !== gap;
+    // A leading gap names the first visible post. Its cursor can instead
+    // point to the first post outside the saved window.
+    const page = confirming.page;
+    return (
+      key !== "older" ||
+      page?.older.kind !== "more" ||
+      page.posts.at(-1)?.id !== gap ||
+      page.older.postId !== read.postId
+    );
   });
 export type TimelineProps = {
   initialUnreadId?: string | null;
@@ -734,7 +743,7 @@ class TimelineScroller extends Component<ScrollProps> {
         !previous.confirmedUnread &&
         this.props.confirmedUnread &&
         // The gap may end at our own post before the first incoming one.
-        !edgeLoading(previous.edgeReads, id)
+        !edgeLoading(previous.edgeReads, previous)
           ? this.unreadReveal.capture(
               pane,
               this.props.confirmedUnread,

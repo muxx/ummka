@@ -1320,6 +1320,8 @@ test.each([
   "loading",
   "other loading",
   "leading loading",
+  "leading omitted loading",
+  "leading stale loading",
   "newer loading",
   "own gap loading",
   "own gap newer loading",
@@ -1337,7 +1339,8 @@ test.each([
     const seen = post("seen", 1);
     const mine = post("mine", 2, "me");
     const after = post("after", 3);
-    const leading = movement === "leading loading";
+    const leading = movement.startsWith("leading ");
+    const cursor = movement === "leading loading" ? after.id : mine.id;
     const newer = movement.endsWith("newer loading");
     const ownGap = movement.startsWith("own gap");
     const gap = ownGap ? mine.id : after.id;
@@ -1355,7 +1358,12 @@ test.each([
             step === "gap" && movement.endsWith("loading")
               ? {
                   [movement === "loading" || newer || ownGap ? gap : "older"]: {
-                    postId: movement === "other loading" ? seen.id : gap,
+                    postId:
+                      movement === "other loading"
+                        ? seen.id
+                        : leading && movement !== "leading stale loading"
+                          ? cursor
+                          : gap,
                     status: "loading",
                   },
                 }
@@ -1365,7 +1373,7 @@ test.each([
             ...(step === "filled"
               ? page(after, mine, seen)
               : leading
-                ? { ...page(after), older: { kind: "more", postId: after.id } }
+                ? { ...page(after), older: { kind: "more", postId: cursor } }
                 : {
                     ...(ownGap ? page(after, mine, seen) : page(after, seen)),
                     gapsBefore: step === "gap" ? [gap] : [],
@@ -1465,7 +1473,7 @@ test.each([
     expect(divider.animate).toHaveBeenCalledTimes(
       movement === "opening" ||
         movement === "loading" ||
-        leading ||
+        (leading && movement !== "leading stale loading") ||
         newer ||
         ownGap ||
         movement === "cover during reveal"
