@@ -496,7 +496,8 @@ export function threadHistoryAccount(
         if (
           window.kind !== "ready" ||
           (window.up.kind !== "remote" && window.up.kind !== "time") ||
-          window.down.kind !== "end" ||
+          // Even a full first unread page shares the older time check.
+          (window.up.kind === "remote" && window.down.kind !== "end") ||
           !window.replies.length ||
           compareReplies(last, window.replies[0]) >= 0
         )

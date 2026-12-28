@@ -3690,6 +3690,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           state[edge].status !== "loading")
       )
         pane.focus({ preventScroll: true });
+      else if (edge && state[edge].status === "loading")
+        // A retry can move into the detached page before it settles.
+        pane
+          .querySelector<HTMLElement>(`[data-thread-edge="${edge}"]`)
+          ?.focus({ preventScroll: true });
       else postFocus?.(pane);
     }
     if (!edge || state[edge].status === "loading") return;

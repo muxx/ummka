@@ -2080,6 +2080,7 @@ test.each([
   "cancelled",
   "offline",
   "joined by older",
+  "continued",
   "older failed",
   "retry pending",
   "newer first",
@@ -2089,10 +2090,15 @@ test.each([
 ] as const)(
   "a short unread opening never substitutes a detached tail for the saved start (%s)",
   async (order) => {
-    const rows = numberedReplies(5);
+    const joinedByOlder = order === "joined by older" || order === "continued";
+    const rows = numberedReplies(order === "continued" ? 63 : 5);
     const saved = rows.slice(0, 3);
     const incoming = rows.slice(3);
     const end = { kind: "end" } as const;
+    const down =
+      order === "continued"
+        ? { kind: "remote" as const, cursor: rows[rows.length - 1] }
+        : end;
     const prefix = {
       kind: "ready",
       root,
@@ -2134,7 +2140,7 @@ test.each([
               await join.promise;
               connected = true;
             }
-            if (order === "joined by older") connected = true;
+            if (joinedByOlder) connected = true;
           }
           return {
             kind: "page",
@@ -2147,13 +2153,16 @@ test.each([
               rootId: root.id,
               messageSource: undefined,
             })),
-            next: null,
+            next:
+              direction === "down" && down.kind === "remote"
+                ? { id: down.cursor.id, createAt: down.cursor.createAt }
+                : null,
           };
         },
       ),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
-          if (connected) return { ...prefix, replies: rows, down: end };
+          if (connected) return { ...prefix, replies: rows, down };
           if (
             position.kind === "around" &&
             saved.some((row) => row.id === position.postId)
@@ -2163,10 +2172,10 @@ test.each([
             ...prefix,
             replies: incoming,
             up:
-              order === "joined by older" || failedFirst
+              joinedByOlder || failedFirst
                 ? { kind: "time", fromCreateAt: saved[2].createAt + 1 }
                 : { kind: "remote", cursor: incoming[0] },
-            down: end,
+            down,
           };
         },
       ),
@@ -2195,11 +2204,12 @@ test.each([
       newUnread: order !== "retained",
     });
     if (order !== "retained") expect(reader.showingSavedStart()).toBe(true);
-    if (order === "newer first" || order === "joined by older") {
+    if (order === "newer first" || joinedByOlder) {
       newer.resolve();
       await vi.waitFor(() =>
         expect(account.readThreadWindow).toHaveBeenCalled(),
       );
+      expect(new Set(frames)).toEqual(new Set(["123"]));
     }
     older.resolve();
     if (failedFirst) {
@@ -2231,7 +2241,7 @@ test.each([
       connected = true;
       await reader.retry("up");
       expect(reader.getSnapshot().earlier).toBeUndefined();
-    } else if (!connected && order !== "joined by older") {
+    } else if (!connected && !joinedByOlder) {
       await vi.waitFor(() =>
         expect(
           account.readThreadPage.mock.calls.some(
@@ -2258,17 +2268,17 @@ test.each([
       expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
         rows.map((row) => row.id),
       );
-      expect(new Set(frames)).toEqual(new Set(["123", "12345"]));
+      expect(new Set(frames)).toEqual(
+        new Set(["123", rows.map((row) => row.id.at(-1)).join("")]),
+      );
+      if (order === "continued")
+        expect(reader.getSnapshot().down.status).toBe("ready");
       expect(reader.getUnreadPosition()).toEqual({
         kind: "found",
         postId: incoming[0].id,
       });
       expect(account.readThreadPage).toHaveBeenCalledTimes(
-        order === "connected" ||
-          order === "retained" ||
-          order === "joined by older"
-          ? 2
-          : 3,
+        order === "connected" || order === "retained" || joinedByOlder ? 2 : 3,
       );
     }
     reader.close();

@@ -3410,6 +3410,32 @@ test("a detached tail keeps keyboard focus on the older retry", async () => {
   expect(document.activeElement).toBe(retry());
 });
 
+test("retrying while a detached tail prepares authors keeps focus on the loading edge", async () => {
+  const { account, feed, older, newer, incoming, retry } =
+    await openSavedStart(true);
+  await act(async () => older.resolve());
+  const action = within(feed).getByRole("button", { name: /Try again/ });
+  const profiles = deferred<void>();
+  account.readSavedProfiles.mockImplementationOnce(async () => {
+    await profiles.promise;
+    return { profiles: {}, usernames: {} };
+  });
+  await act(async () => newer.resolve());
+  expect(within(feed).queryByText(incoming.message)).toBeNull();
+  const edge = () => feed.querySelector('[data-thread-edge="up"]');
+  action.focus();
+  fireEvent.click(action, { detail: 0 });
+  expect(document.activeElement === edge()).toBe(true);
+  await act(async () => profiles.resolve());
+  await within(feed).findByText(incoming.message);
+  expect(document.activeElement === edge()).toBe(true);
+  await act(async () => retry.resolve());
+  expect(
+    document.activeElement ===
+      within(feed).getByRole("button", { name: /Try again/ }),
+  ).toBe(true);
+});
+
 test("both opening failures keep the focused retry below the saved start", async () => {
   const { feed, saved, older, newer, retry } = await openSavedStart();
   await act(async () => older.resolve());
