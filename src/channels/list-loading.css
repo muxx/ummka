@@ -18,6 +18,7 @@
   opacity: 0;
 }
 .panel-state.list-loading .panel-state__message,
+.page-edge__progress,
 .list-refresh {
   color: var(--muted);
   font-size: 0.8125rem;
@@ -43,13 +44,15 @@
 .list-refresh[data-narrow] .list-refresh__label {
   display: none;
 }
-.panel-state.list-loading::before {
+.panel-state.list-loading::before,
+.page-edge__progress::before {
   margin-right: 8px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .panel-state.list-loading:not([data-quiet])::before,
   .channel-refresh-info::before,
   .channel-refresh-retry::before,
+  .page-edge__progress::before,
   .list-refresh::before {
     animation: list-pulse 2.4s ease-in-out infinite;
   }

@@ -2484,35 +2484,33 @@ function ThreadEdge({
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const loading = edge.status === "loading" && !local;
-  const description = loading
-    ? workspaceCopy[locale].loadingHistory
-    : failed
-      ? historyPageError(
-          locale,
-          gap && pendingTail === undefined
-            ? text.gapError
-            : direction === "up"
-              ? text.upError
-              : text.downError,
-          edge.reason,
-        )
-      : gap
-        ? text.gap
-        : text[direction];
+  const description = failed
+    ? historyPageError(
+        locale,
+        gap && pendingTail === undefined
+          ? text.gapError
+          : direction === "up"
+            ? text.upError
+            : text.downError,
+        edge.reason,
+      )
+    : gap
+      ? text.gap
+      : text[direction];
   return (
     <HistoryPageEdge
       marker={marker}
       direction={direction}
       locale={locale}
       description={description}
-      loading={loading}
+      request={loading ? edge : undefined}
       failed={failed}
       action={
         failed ||
         (gap && local) ||
         ((gap || (manual && !local)) &&
           canPageRemote &&
-          edge.status === "ready")
+          (edge.status === "ready" || loading))
           ? {
               label: text.more,
               busy: edge.status === "loading" || checking,

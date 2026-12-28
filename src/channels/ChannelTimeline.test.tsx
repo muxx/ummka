@@ -2420,7 +2420,18 @@ test.each([
         onReadEdge={read}
       />
     );
-    view.rerender(loading);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      view.rerender(loading);
+      act(() => vi.advanceTimersByTime(999));
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(
+        screen.getByRole("status").closest("[aria-busy=true]"),
+      ).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(document.activeElement?.getAttribute("data-channel-edge")).toBe(
       direction,
     );
@@ -2444,6 +2455,7 @@ test.each([
     fireEvent.click(retry, { detail: 0 });
     expect(read.mock.calls).toEqual([firstCall, [direction, edge.id]]);
     view.rerender(loading);
+    expect(screen.getByRole("status").textContent).toBe("Loading messages…");
     view.rerender(
       <ChannelTimeline
         {...base}
@@ -2954,6 +2966,9 @@ test("scrolling across a visible interior gap pages online and keeps offline his
   expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper", "scroll");
   rerender(view(false, "loading"));
   expect(within(gap).getByRole("status")).toBe(caption);
+  expect(caption.textContent).toBe(
+    "History between these messages hasn’t loaded yet.",
+  );
   rerender(view(false, "error"));
   expect(within(gap).getByRole("status")).toBe(caption);
   expect(caption.textContent).toContain("the server didn’t return the page");

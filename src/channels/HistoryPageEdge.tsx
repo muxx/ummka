@@ -1,8 +1,11 @@
-import type { Ref } from "react";
+import { type Ref, useContext, useLayoutEffect, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PageEdge } from "./PageEdge.tsx";
+import { PaneVisible } from "./pane-visible.ts";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { HistoryPageFailure } from "./workspace-data.ts";
+import "./list-loading.css";
 
 const copy = {
   en: {
@@ -33,7 +36,7 @@ type PageAction = {
   disabled?: boolean;
 };
 
-export function HistoryPageAction({
+function HistoryPageAction({
   label,
   run,
   busy,
@@ -53,7 +56,9 @@ export function HistoryPageAction({
           event.detail === 0 ||
           event.currentTarget === document.activeElement
         )
-          event.currentTarget.parentElement?.focus({ preventScroll: true });
+          event.currentTarget
+            .closest<HTMLElement>(".page-edge")
+            ?.focus({ preventScroll: true });
         run();
       }}
     >
@@ -67,38 +72,63 @@ export function HistoryPageEdge({
   direction,
   locale,
   description,
-  loading = false,
+  request,
+  gapId,
   failed = false,
   action,
 }: {
   marker?: Ref<HTMLDivElement>;
-  direction: "older" | "newer" | "up" | "down";
+  direction: "older" | "newer" | "up" | "down" | "gap";
   locale: EntryLanguage;
   description?: string;
-  loading?: boolean;
+  request?: object;
+  gapId?: string;
   failed?: boolean;
   action?: PageAction;
 }) {
   const channel = direction === "older" || direction === "newer";
-  const retry = workspaceCopy[locale].retry;
+  const visible = useContext(PaneVisible);
+  // Keep the failed line as the sizing reference throughout its retry.
+  const [failure, setFailure] = useState<string>();
+  useLayoutEffect(() => {
+    if (!request) setFailure(failed ? description : undefined);
+  }, [request, failed, description]);
+  const retrying = !!request && failure !== undefined;
+  const delayed = useDelayedVisibility(visible && (request ?? false));
+  const progress = delayed || (visible && retrying);
+  const text = workspaceCopy[locale];
   return (
     <PageEdge
       surface="history"
       ref={marker}
-      className={channel ? "page-edge--channel" : undefined}
+      className={direction === "gap" ? "timeline-gap" : undefined}
+      data-history-gap={gapId}
       data-channel-edge={channel ? direction : undefined}
-      data-thread-edge={channel ? undefined : direction}
-      description={description ?? ""}
+      data-thread-edge={channel || direction === "gap" ? undefined : direction}
+      description={retrying ? failure : (description ?? "")}
       announce="status"
-      loading={loading}
+      progress={progress ? text.loadingHistory : undefined}
+      aria-busy={request && !progress ? true : undefined}
       failed={failed}
     >
-      {action && !loading && (
-        <HistoryPageAction
-          {...action}
-          description={description}
-          label={failed ? retry : action.label}
-        />
+      {retrying ? (
+        <button
+          type="button"
+          className="page-edge__action text-action page-edge__retry-size"
+          disabled
+        >
+          {text.retry}
+        </button>
+      ) : (
+        action && (
+          <HistoryPageAction
+            {...action}
+            disabled={progress || action.disabled}
+            busy={!!request || action.busy}
+            description={description}
+            label={failed ? text.retry : action.label}
+          />
+        )
       )}
     </PageEdge>
   );

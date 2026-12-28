@@ -2978,7 +2978,10 @@ test.each(["up", "down"] as const)(
     const gap = () => feed.querySelector('[data-thread-edge="up"]');
     const marker = gap();
     if (!marker) throw Error("Missing history gap");
-    expect(within(feed).getAllByText("Loading messages…")).toHaveLength(1);
+    expect(within(feed).queryByText("Loading messages…")).toBeNull();
+    expect(within(marker as HTMLElement).getByRole("status").textContent).toBe(
+      "Replies between these messages haven’t been loaded.",
+    );
     expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
     expect(
       earlier().compareDocumentPosition(marker) &
@@ -3025,7 +3028,7 @@ test("an earlier fragment with its own local continuation preserves the root and
       .getAllByRole("status")
       .map((node) => node.textContent)
       .filter(Boolean),
-  ).toEqual(["Loading messages…"]);
+  ).toEqual(["Replies between these messages haven’t been loaded."]);
   expect(
     gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -3258,7 +3261,9 @@ test.each(["down", undefined] as const)(
   async (more) => {
     const { feed, row, settle } = await openLinkedReply({ more });
     await settle("down");
-    const marker = within(feed).getByText("Loading messages…");
+    const marker = within(feed).getByText(
+      "Replies between these messages haven’t been loaded.",
+    );
     expect(
       marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

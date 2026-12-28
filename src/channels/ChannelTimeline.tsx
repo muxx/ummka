@@ -20,11 +20,7 @@ import {
 } from "./channel-reading-position.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { articleKey } from "./conversation-rows.ts";
-import {
-  HistoryPageAction,
-  HistoryPageEdge,
-  historyPageError,
-} from "./HistoryPageEdge.tsx";
+import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
   focusLiveUnread,
   LiveUnreadDivider,
@@ -34,7 +30,6 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
-import { PageEdge } from "./PageEdge.tsx";
 import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
@@ -94,8 +89,8 @@ const copy = {
     empty: "There are no messages in this channel yet.",
     partial: "No messages in this part of the history.",
     limited: "Earlier messages are unavailable on this server.",
-    loading: "Loading messages…",
     failed: {
+      gap: "Couldn’t load messages in this gap",
       older: "Couldn’t load earlier messages",
       newer: "Couldn’t load later messages",
     },
@@ -115,9 +110,8 @@ const copy = {
     empty: "В этом канале пока нет сообщений.",
     partial: "В этом участке истории нет сообщений.",
     limited: "Более ранние сообщения недоступны на сервере.",
-    loading: "Загружаем ленту…",
     failed: {
-      gap: "Лента между этими сообщениями ещё не загружена.",
+      gap: "Не удалось загрузить сообщения в пропуске",
       older: "Лента выше не загрузилась",
       newer: "Лента ниже не загрузилась",
     },
@@ -1103,32 +1097,30 @@ export function ChannelTimeline({
   function gapMarker(postId: string) {
     const read = edgeReads[postId];
     const busy = edgeLoading(edgeReads);
-    const description =
-      read?.status === "error"
-        ? historyPageError(locale, text.failed.older, read.reason)
-        : read?.status === "loading"
-          ? text.loading
-          : text.gap;
+    const failed = read?.status === "error";
     return (
-      <PageEdge
-        surface="history"
-        className="timeline-gap"
-        description={description}
-        announce="status"
-        failed={read?.status === "error"}
-        loading={read?.status === "loading"}
-        data-history-gap={offline ? undefined : postId}
-      >
-        {read?.status === "error" && (
-          <HistoryPageAction
-            label={workspaceCopy[locale].retry}
-            description={description}
-            disabled={offline}
-            busy={busy}
-            run={() => readEdge("older", postId)}
-          />
-        )}
-      </PageEdge>
+      <HistoryPageEdge
+        direction="gap"
+        gapId={offline ? undefined : postId}
+        locale={locale}
+        description={
+          failed
+            ? historyPageError(locale, text.failed.gap, read.reason)
+            : text.gap
+        }
+        failed={failed}
+        request={read?.status === "loading" ? read : undefined}
+        action={
+          failed
+            ? {
+                label: workspaceCopy[locale].retry,
+                disabled: offline,
+                busy,
+                run: () => readEdge("older", postId),
+              }
+            : undefined
+        }
+      />
     );
   }
   function boundary(direction: TimelineDirection) {
@@ -1149,19 +1141,17 @@ export function ChannelTimeline({
           }
         : undefined;
     const description =
-      read?.status === "loading"
-        ? text.loading
-        : read?.status === "error"
-          ? historyPageError(locale, text.failed[direction], read.reason)
-          : action
-            ? undefined
-            : text[direction];
+      read?.status === "error"
+        ? historyPageError(locale, text.failed[direction], read.reason)
+        : action
+          ? undefined
+          : text[direction];
     return (
       <HistoryPageEdge
         direction={direction}
         locale={locale}
         description={description}
-        loading={read?.status === "loading"}
+        request={read?.status === "loading" ? read : undefined}
         failed={read?.status === "error"}
         action={action}
       />
