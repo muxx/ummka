@@ -45,6 +45,7 @@ import {
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
+import { pairedOpening } from "./thread-opening-selection.ts";
 import { compareReplies, linkedReplyPlacement } from "./thread-page-policy.ts";
 import { timelinePreparation } from "./timeline-paging.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
@@ -74,12 +75,6 @@ export type ThreadPage =
 export type ThreadViewPageRequest = ThreadPageRequest & {
   verifyTail?: true;
   linkedCursor?: true;
-  prefix?: OpeningPrefix;
-};
-type OpeningPrefix = {
-  last: Cursor;
-  checkingStart: () => Promise<void> | undefined;
-  startReplies: () => readonly LocalPost[];
 };
 
 type Account = Pick<
@@ -96,6 +91,7 @@ type Account = Pick<
     query: ThreadViewPageRequest,
     signal?: AbortSignal,
     keepPlace?: boolean | "openingUnread",
+    selection?: ReturnType<typeof pairedOpening>,
   ): Promise<ThreadPage>;
 };
 export type ReplyPageObserver = (
@@ -1201,7 +1197,7 @@ export function openThreadReplyWindow(
       const visible = await retryPostObservation(async () => {
         const revision = accessRevision;
         const last = state.replies.at(-1);
-        const prefix =
+        const selection =
           retained?.up.status === "end" &&
           !focus &&
           unread &&
@@ -1210,17 +1206,15 @@ export function openThreadReplyWindow(
           (kind === "initial" || quietly) &&
           last &&
           last.createAt <= unread.lastViewedAt
-            ? {
-                last: cursorFor(last),
-                checkingStart: () => requests.up,
-                startReplies: () => state.replies,
-              }
+            ? pairedOpening(
+                cursorFor(last),
+                () => ({ pending: requests.up, replies: state.replies }),
+                signal,
+              )
             : undefined;
-        const page = await account.readThreadPage(
-          prefix ? { ...request, prefix } : request,
-          signal,
-          keepPlace,
-        );
+        const page = selection
+          ? await account.readThreadPage(request, signal, keepPlace, selection)
+          : await account.readThreadPage(request, signal, keepPlace);
         signal.throwIfAborted();
         const result = await prepareVisiblePage(
           page,
