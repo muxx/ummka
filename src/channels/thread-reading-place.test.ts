@@ -192,16 +192,17 @@ function mockTextLines(top: () => number, lineStep: number) {
   onTestFinished(() => ranges.mockRestore());
 }
 
-test("a moved pin and a taller author preserve the text until it meets the sticky date", () => {
+test("a moved pin uses the confirmed header unless the reader has scrolled", () => {
   const { text, offsetAt } = pinnedReply();
-  expect(offsetAt(400, 120)).toBe(76);
-  expect(offsetAt(400)).toBe(60);
+  expect(offsetAt(400, 120, true)).toBe(76);
+  expect(offsetAt(400, 120)).toBe(64);
+  expect(offsetAt(400)).toBe(64);
   expect(offsetAt(400, -5, true)).toBe(-49);
 
   // A single short line fits below the date even in the bottom fifth.
   text.getBoundingClientRect = () => new DOMRect(0, 225, 320, 25);
   expect(offsetAt(149)).toBe(60);
-  expect(offsetAt(140)).toBe(36);
+  expect(offsetAt(140)).toBe(140 / 5);
   text.remove();
   expect(offsetAt(140)).toBe(80);
 });
@@ -220,7 +221,7 @@ test("clearing the date leaves room for the first line including a quoted headin
   quote.append(heading);
   text.replaceChildren(quote);
   top += 20;
-  expect(offsetAt(150)).toBe(36);
+  expect(offsetAt(150)).toBe(150 / 5);
   expect(offsetAt(166)).toBe(60);
 });
 
@@ -242,7 +243,7 @@ test.each([
     wrapper.append(formula);
     wrapper.getBoundingClientRect = () => new DOMRect(0, 225, 85, 65);
     text.replaceChildren(wrapper, " adjacent text");
-    expect(offsetAt(166)).toBe(36);
+    expect(offsetAt(166)).toBe(166 / 5);
     expect(offsetAt(180)).toBe(60);
   },
 );
@@ -259,7 +260,7 @@ test("a wrapped first cell cannot hide a taller formula in the next column", () 
   row.insertCell().append(formula);
   row.getBoundingClientRect = () => new DOMRect(0, 225, 180, 65);
   text.append(table);
-  expect(offsetAt(174)).toBe(36);
+  expect(offsetAt(174)).toBe(174 / 5);
   expect(offsetAt(180)).toBe(60);
 });
 
@@ -274,7 +275,7 @@ test("later wrapped lines in a text cell do not block date clearance", () => {
   row.getBoundingClientRect = () => new DOMRect(0, 225, 180, 65);
   text.append(table);
   expect(offsetAt(150)).toBe(60);
-  expect(offsetAt(149)).toBe(36);
+  expect(offsetAt(149)).toBe(149 / 5);
 });
 
 test.each([1, 1.25])(
@@ -301,10 +302,15 @@ test.each([1, 1.25])(
     }
     const header = document.createElement("header");
     header.getBoundingClientRect = () => rect(0, 24);
-    body(expanded, 0, 32).body.prepend(header);
+    const group = body(expanded, 0, 32);
+    group.body.prepend(header);
     target.dataset.continuation = "";
     const { text } = body(target, 100, 5);
     const preview = threadPreviewInset(pane, target);
+    header.getBoundingClientRect = () => rect(0, 41);
+    group.text.getBoundingClientRect = () => rect(49, 18);
+    const wrappedPreview = threadPreviewInset(pane, target);
+    expect(wrappedPreview).toBeCloseTo(preview + 17);
     const marker = document.createElement("div");
     marker.dataset.liveUnread = "";
     marker.getBoundingClientRect = () => rect(81, 19);
@@ -315,5 +321,46 @@ test.each([1, 1.25])(
     expect(confirmed).toBeCloseTo(268 / 5);
     expect(threadUnreadInset(pane, marker) + 19).toBeCloseTo(confirmed);
     expect(confirmed + 32).toBeCloseTo(preview + 5);
+    // The pinned, edited group header wrapped, but the new header did not.
+    expect(
+      confirmedReplyOffset(pane, target, wrappedPreview, 5, false),
+    ).toBeCloseTo(confirmed);
+    expect(
+      confirmedReplyOffset(pane, target, wrappedPreview, 5, true),
+    ).toBeCloseTo(confirmed + 17);
+  },
+);
+
+test.each([1, 1.25])(
+  "a wrapped heading leaves the first unread line visible in a short pane at zoom %s",
+  (zoom) => {
+    const { pane, rows } = replies();
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
+      clientHeight: { value: 115 },
+    });
+    const rect = (top: number, height: number) =>
+      new DOMRect(0, top * zoom, 290 * zoom, height * zoom);
+    pane.className = "timeline-day-group";
+    const date = document.createElement("div");
+    date.className = "timeline-day";
+    date.getBoundingClientRect = () => rect(0, 35);
+    pane.prepend(date);
+    const target = rows[1].row;
+    const marker = document.createElement("div");
+    marker.dataset.liveUnread = "";
+    marker.getBoundingClientRect = () => rect(81, 19);
+    target.before(marker);
+    target.getBoundingClientRect = () => rect(100, 160);
+    const body = document.createElement("div");
+    body.className = "timeline-post-body";
+    const text = document.createElement("p");
+    text.getBoundingClientRect = () => rect(190, 22);
+    body.append(document.createElement("header"), text);
+    target.append(body);
+    const direct = threadUnreadInset(pane, marker) + 19;
+    expect(direct).toBe(2);
+    expect(confirmedReplyOffset(pane, target, 86, 5, false)).toBe(direct);
+    expect(confirmedReplyOffset(pane, target, 86, 5, true)).toBe(1);
   },
 );

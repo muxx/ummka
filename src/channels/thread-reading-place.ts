@@ -43,7 +43,7 @@ export function threadUnreadInset(pane: HTMLElement, marker: HTMLElement) {
   const box = row.getBoundingClientRect();
   const gap = (box.top - marker.getBoundingClientRect().top) / zoom;
   if (!box.height || gap <= 0) return base;
-  return clearDate(pane, row, gap, base) - gap;
+  return readableReplyOffset(pane, row, gap) - gap;
 }
 
 // Reserve room by placing the saved continuation lower in the viewport.
@@ -165,43 +165,49 @@ export function confirmedReplyOffset(
   manual: boolean,
 ) {
   const marker = row.previousElementSibling;
-  const bounds =
-    previousInset === undefined ? undefined : replyContentBounds(pane, row);
-  if (previousInset !== undefined && !bounds) return offset;
-  const wanted =
-    bounds && previousInset !== undefined
-      ? offset + previousInset - bounds.inset
-      : offset;
-  if (manual || !marker?.hasAttribute("data-live-unread")) return wanted;
-  const gap =
-    (row.getBoundingClientRect().top - marker.getBoundingClientRect().top) /
-    (pane.currentCSSZoom ?? 1);
-  return gap > 0 ? clearDate(pane, row, gap, wanted, bounds) : wanted;
+  if (previousInset !== undefined && !leadingTimelineContent(row))
+    return offset;
+  // The preceding header is only a prediction. A pin, edit or long name
+  // can wrap it differently from the confirmed reply's own header.
+  if (!manual && marker?.hasAttribute("data-live-unread")) {
+    const gap =
+      (row.getBoundingClientRect().top - marker.getBoundingClientRect().top) /
+      (pane.currentCSSZoom ?? 1);
+    if (gap > 0) return readableReplyOffset(pane, row, gap);
+  }
+  if (previousInset === undefined) return offset;
+  const bounds = replyContentBounds(pane, row);
+  return bounds ? offset + previousInset - bounds.inset : offset;
 }
 
-// Keep the divider clear of the sticky date when the leading line fits.
-// Measure individual fragments only in panes too short for the whole row.
-function clearDate(
-  pane: HTMLElement,
-  row: HTMLElement,
-  gap: number,
-  wanted: number,
-  bounds?: ReturnType<typeof replyContentBounds>,
-) {
+// Leave the whole leading line visible. In a short pane a wrapped heading
+// can use up the available space even without the date or divider.
+function readableReplyOffset(pane: HTMLElement, row: HTMLElement, gap: number) {
+  const wanted = replyTop(pane);
   const zoom = pane.currentCSSZoom ?? 1;
-  const clear = Math.ceil(
-    dateInset(row, pane.clientHeight * zoom) / zoom + gap,
+  const clear = Math.max(
+    wanted,
+    Math.ceil(dateInset(row, pane.clientHeight * zoom) / zoom + gap),
   );
-  if (clear <= wanted) return wanted;
-  const remaining = (pane.clientHeight - clear) * zoom;
-  if (remaining <= 0) return wanted;
-  if (row.getBoundingClientRect().height <= remaining) return clear;
-  bounds ??= replyContentBounds(pane, row);
+  const box = row.getBoundingClientRect();
+  if (clear + box.height / zoom <= pane.clientHeight) return clear;
+  const bounds = replyContentBounds(pane, row);
   if (!bounds?.box.height) return wanted;
-  const { inset, box, content } = bounds;
-  const available = remaining - inset * zoom;
-  if (available <= 0) return wanted;
-  if (box.height <= available) return clear;
-  const bottom = firstLineBottom(content);
-  return bottom !== undefined && bottom <= box.top + available ? clear : wanted;
+  if (bounds.box.bottom <= box.top + (pane.clientHeight - clear) * zoom)
+    return clear;
+  // A text range excludes the leading above and below the glyphs.
+  const lineHeight = Number.parseFloat(
+    getComputedStyle(bounds.content).lineHeight,
+  );
+  const line = Number.isFinite(lineHeight)
+    ? Math.min(bounds.box.height, lineHeight * zoom)
+    : 0;
+  const bottom = Math.max(
+    bounds.box.top + line,
+    firstLineBottom(bounds.content) ?? bounds.box.bottom,
+  );
+  const limit = Math.floor(pane.clientHeight - (bottom - box.top) / zoom);
+  if (clear <= limit) return clear;
+  // Leave a layout pixel for fractional scroll quantization at the fold.
+  return Math.min(wanted, Math.max(-bounds.inset, limit - 1));
 }

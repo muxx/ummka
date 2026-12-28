@@ -3081,7 +3081,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         if (!marker) return;
         this.placedUnread = true;
         if (action === "keepUnread") return;
-        positionTimelineTarget(pane, marker, threadUnreadInset(pane, marker));
+        restoreTimelineAnchor(pane, marker, {
+          top: pane.scrollTop,
+          offset: threadUnreadInset(pane, marker),
+        });
         return "target";
       }
       case "preview": {
