@@ -101,6 +101,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.working-drafts-trigger .panel-navigation__label {
   font-weight: 500;
 }
 .workspace-row.panel-navigation__item[aria-current="page"]:hover {
