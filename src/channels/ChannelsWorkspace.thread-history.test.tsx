@@ -1368,6 +1368,16 @@ test("channel read recovery refreshes the badge only", async () => {
 });
 
 test.each([
+  [1, "hidden", false],
+  [1.25, "hidden", true],
+  [1.25, "hidden pending", true],
+  [1.25, "hidden delivered", true],
+  [1.25, "hidden stationary End", true],
+  [1.25, "hidden inside pending", true],
+  [1.25, "hidden inside before confirmation", true],
+  [1.25, "hidden inside after confirmation", true],
+  [1.25, "hidden inside resize before confirmation", true],
+  [1.25, "hidden inside resize after confirmation", true],
   [1, "still", false],
   [1.25, "still", false],
   [1.25, "pending", false],
@@ -1439,7 +1449,8 @@ test.each([
     );
     await pane.findByText(reply.message);
     const feed = pane.getByLabelText("Replies");
-    const nearEnd = movement === "one pixel from end";
+    const stationary = movement === "hidden stationary End";
+    const nearEnd = stationary || movement === "one pixel from end";
     Object.defineProperties(feed, {
       clientHeight: { value: 400 },
       scrollHeight: {
@@ -1497,6 +1508,10 @@ test.each([
             return bounds.call(this);
         }
       });
+    const hidden = movement.startsWith("hidden");
+    const inside = movement.includes("inside");
+    const still = movement === "still" || movement === "hidden";
+    const visibility = vi.spyOn(document, "visibilityState", "get");
     try {
       await act(async () =>
         mark.resolve({
@@ -1512,34 +1527,53 @@ test.each([
       expect(target.hasAttribute("data-continuation")).toBe(grouped);
       expect(feed.scrollTop).toBe(grouped ? 508 : 536);
       if (nearEnd) {
-        feed.scrollTop = feed.scrollHeight - feed.clientHeight - 1;
+        feed.scrollTop =
+          feed.scrollHeight - feed.clientHeight - (stationary ? 0 : 1);
         fireEvent.scroll(feed);
-      } else if (movement !== "still") {
-        feed.scrollTop += movement === "inside" ? 100 : -120;
-        if (movement === "delivered") fireEvent.scroll(feed);
+        if (stationary) fireEvent.keyDown(feed, { key: "End" });
+      } else if (!still) {
+        feed.scrollTop += inside ? 100 : -120;
+        if (movement.endsWith("delivered")) fireEvent.scroll(feed);
       }
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
       const top = feed.scrollTop;
       const textTop = text.getBoundingClientRect().top;
+      const resizeReply = () => {
+        const earlier = pane.getByText(before.message).closest(".thread-reply");
+        const resize = earlier && fits.get(earlier);
+        if (!resize) throw Error("Earlier reply is not observed");
+        act(() => resize([]));
+      };
+      if (movement.includes("resize")) resizeReply();
+      if (hidden) {
+        visibility.mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+      }
+      if (movement.endsWith("before confirmation")) fireEvent.scroll(feed);
       await act(async () => forward.resolve());
+      if (movement.endsWith("after confirmation")) fireEvent.scroll(feed);
+      if (hidden) {
+        expect(feed.scrollTop).toBe(top);
+        expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+        visibility.mockReturnValue("visible");
+        fireEvent(document, new Event("visibilitychange"));
+      }
       expect(
         pane.getByRole("separator", { name: "Unread replies" }),
       ).toBeTruthy();
       expect(target.hasAttribute("data-continuation")).toBe(false);
-      if (nearEnd || movement === "still" || movement === "inside")
+      if (nearEnd || still || inside)
         expect(text.getBoundingClientRect().top).toBeCloseTo(textTop);
       else expect(feed.scrollTop).toBe(top);
       const confirmed = feed.scrollTop;
-      if (movement === "still") {
-        const earlier = pane.getByText(before.message).closest(".thread-reply");
-        const resize = earlier && fits.get(earlier);
-        if (!resize) throw Error("Earlier reply is not observed");
+      if (still) {
         growth = 37;
-        act(() => resize([]));
+        resizeReply();
         expect(feed.scrollTop).toBe(confirmed);
       }
     } finally {
       geometry.mockRestore();
+      visibility.mockRestore();
     }
   },
 );

@@ -2675,6 +2675,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
   private readingPlace?: FeedPlace;
+  private savedPreview?: FeedSnapshot["openingAnchor"];
+  private confirmedOnReturn?: FeedSnapshot["openingAnchor"];
   private lastViewport?: ReturnType<typeof recordTimelineScroll>;
 
   private withinReceiptDistance = true;
@@ -2701,10 +2703,21 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.followOnReturn =
       this.props.state.down.status === "end" &&
       this.lastViewport.withinFollowDistance;
-    if (this.lastCorrection?.top === pane.scrollTop) return;
-    this.lastCorrection = undefined;
-    this.readingPlace = this.capturePlace() ?? undefined;
+    if (this.lastCorrection?.top !== pane.scrollTop) {
+      this.lastCorrection = undefined;
+      this.readingPlace = this.capturePlace() ?? undefined;
+    }
+    this.rememberPreview(pane);
   };
+
+  private rememberPreview(pane: HTMLElement) {
+    // A covered WebView may suspend layout before the divider arrives.
+    const id = this.props.openingPreview?.postId;
+    this.savedPreview =
+      id && this.readingPlace
+        ? this.previewAnchor(pane, id, this.readingPlace)
+        : undefined;
+  }
 
   private watchContent(pane: HTMLElement) {
     if (this.resize)
@@ -2780,13 +2793,15 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         threadReplyEntranceY(target),
       );
     } else if (place)
-      this.restorePlace(
+      this.restoreAnchoredPlace(
         pane,
         place,
+        this.confirmedOnReturn,
         place.atEnd &&
           !this.openingLink &&
           this.props.state.down.status === "end",
       );
+    this.confirmedOnReturn = undefined;
     this.rememberPlace();
     this.observeUnread();
   };
@@ -2797,13 +2812,31 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
   private onVisibilityChange = () => {
     const pane = this.pane.current;
-    if (pane && isReadingVisible(pane))
-      this.restoreLayout(
-        this.frame.current
-          ? measureTimelineFrame(this.frame.current)
-          : undefined,
-        this.readingPlace,
-      );
+    if (!pane) return;
+    if (!isReadingVisible(pane)) {
+      if (
+        !this.props.openingPreview ||
+        !pane.clientHeight ||
+        !this.lastViewport
+      )
+        return;
+      // The last gesture may have reached the pane before its scroll event.
+      const moved =
+        !isTimelineScrollPosition(pane, this.lastViewport) &&
+        !this.savedPlaceAtOffset(pane);
+      if (moved) this.readingPlace = this.capturePlace() ?? undefined;
+      // End at the scroll limit cancels automatic placement without moving
+      // the leading reply. Revalidate it against the reader's current place.
+      if (moved || !this.savedPreview) this.rememberPreview(pane);
+      // A resize may have saved the new offset before visibility changed.
+      // In either order the preview already includes this pending scroll.
+      if (this.savedPreview) observeTimelineOffset(pane);
+      return;
+    }
+    this.restoreLayout(
+      this.frame.current ? measureTimelineFrame(this.frame.current) : undefined,
+      this.readingPlace,
+    );
   };
   private readonly layoutScroll: TimelineLayoutScroll = {
     disclosure: (place) => {
@@ -2881,6 +2914,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.readingPlace = undefined;
       this.lastCorrection = undefined;
     }
+    this.savedPreview = undefined;
+    this.confirmedOnReturn = undefined;
     this.userNavigated = true;
     this.jumping?.abort();
     this.positionOpeningReply = false;
@@ -3123,8 +3158,20 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       previous.focusedId ||
       this.props.focusedId ||
       this.props.arrivalRequest !== undefined ||
-      this.props.retainedPlace ||
-      !isReadingVisible(pane) ||
+      this.props.retainedPlace
+    )
+      return;
+    if (!isReadingVisible(pane))
+      return this.savedPreview?.id === id ? this.savedPreview : undefined;
+    return this.previewAnchor(pane, id, place);
+  }
+
+  private previewAnchor(
+    pane: HTMLElement,
+    id: string,
+    place: FeedPlace,
+  ): FeedSnapshot["openingAnchor"] {
+    if (
       pane.scrollTop <= 0 ||
       (this.positionOpeningReply && isTimelineAtEnd(pane))
     )
@@ -3425,6 +3472,36 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       parked.pendingUnread = true;
     return parked;
   }
+  private restoreAnchoredPlace(
+    pane: HTMLElement,
+    place: FeedPlace,
+    openingAnchor: FeedSnapshot["openingAnchor"],
+    followEnd?: boolean,
+  ) {
+    const row = openingAnchor && this.postRow(pane, openingAnchor.id);
+    if (openingAnchor && row) {
+      this.restorePlace(pane, {
+        ...place,
+        id: openingAnchor.id,
+        offset:
+          openingAnchor.contentInset === undefined
+            ? openingAnchor.offset
+            : confirmedReplyOffset(
+                pane,
+                row,
+                openingAnchor.offset,
+                openingAnchor.contentInset,
+                !this.positionOpeningReply,
+              ),
+        fragment: undefined,
+      });
+      // After the divider commit, remember the ordinary first visible row.
+      if (openingAnchor.preview) this.lastCorrection = undefined;
+    } else {
+      this.restorePlace(pane, place, followEnd);
+    }
+  }
+
   private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {
     if (followEnd) {
       this.lastCorrection = undefined;
@@ -3511,29 +3588,28 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // A live append can precede the older page. Only cancel this frame:
     // keyboard focus can still move before the opening finishes.
     if (followsReply && this.props.focusedId) this.centering.cancel();
-    if (isReadingVisible(pane)) {
-      const row = openingAnchor && this.postRow(pane, openingAnchor.id);
-      if (openingAnchor && row) {
-        this.restorePlace(pane, {
-          ...place,
-          id: openingAnchor.id,
-          offset:
-            openingAnchor.contentInset === undefined
-              ? openingAnchor.offset
-              : confirmedReplyOffset(
-                  pane,
-                  row,
-                  openingAnchor.offset,
-                  openingAnchor.contentInset,
-                  !this.positionOpeningReply,
-                ),
-          fragment: undefined,
-        });
-        // After the divider commit, remember the ordinary first visible row.
-        if (openingAnchor.preview) this.lastCorrection = undefined;
-      } else {
-        this.restorePlace(pane, place, liveEnd || followsReply);
-      }
+    if (
+      followsReply ||
+      snapshot.receipt ||
+      this.props.focusedId ||
+      this.props.arrivalRequest !== undefined ||
+      this.props.retainedPlace ||
+      this.confirmedOnReturn?.id !== this.props.firstUnread
+    )
+      this.confirmedOnReturn = undefined;
+    const visible = isReadingVisible(pane);
+    if (!visible && openingAnchor?.preview)
+      this.confirmedOnReturn = openingAnchor;
+    if (this.savedPreview?.id !== this.props.openingPreview?.postId)
+      this.savedPreview = undefined;
+    if (visible) {
+      this.restoreAnchoredPlace(
+        pane,
+        place,
+        openingAnchor ?? this.confirmedOnReturn,
+        liveEnd || followsReply,
+      );
+      this.confirmedOnReturn = undefined;
     } else if (targetPlatform === "darwin") {
       // WebKit can suspend layout in a covered window. Apply the saved intent on return.
       if (previous.state.down.status !== "end" || state.down.status !== "end")
