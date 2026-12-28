@@ -157,7 +157,23 @@ fn different_time_edges_do_not_bridge_a_gap() -> Result<(), HistoryError> {
     let (right, up, _) = around(&mut db, D)?;
     assert_eq!(left, [B]);
     assert_eq!(right, [D]);
-    assert!(!matches!(up, Edge::End));
-    assert!(!matches!(down, Edge::End));
+    assert!(
+        matches!(
+            up,
+            Edge::Time {
+                from_create_at: 121
+            }
+        ),
+        "{up:?}"
+    );
+    assert!(
+        matches!(
+            down,
+            Edge::Time {
+                from_create_at: 110
+            }
+        ),
+        "{down:?}"
+    );
     Ok(())
 }
