@@ -1372,6 +1372,9 @@ test.each([
   [1.25, "hidden", true],
   [1.25, "hidden pending", true],
   [1.25, "hidden delivered", true],
+  [1.25, "hidden inside pending", true],
+  [1.25, "hidden inside before confirmation", true],
+  [1.25, "hidden inside after confirmation", true],
   [1, "still", false],
   [1.25, "still", false],
   [1.25, "pending", false],
@@ -1502,6 +1505,7 @@ test.each([
         }
       });
     const hidden = movement.startsWith("hidden");
+    const inside = movement.includes("inside");
     const still = movement === "still" || movement === "hidden";
     const visibility = vi.spyOn(document, "visibilityState", "get");
     try {
@@ -1522,7 +1526,7 @@ test.each([
         feed.scrollTop = feed.scrollHeight - feed.clientHeight - 1;
         fireEvent.scroll(feed);
       } else if (!still) {
-        feed.scrollTop += movement === "inside" ? 100 : -120;
+        feed.scrollTop += inside ? 100 : -120;
         if (movement.endsWith("delivered")) fireEvent.scroll(feed);
       }
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
@@ -1532,7 +1536,11 @@ test.each([
         visibility.mockReturnValue("hidden");
         fireEvent(document, new Event("visibilitychange"));
       }
+      if (movement === "hidden inside before confirmation")
+        fireEvent.scroll(feed);
       await act(async () => forward.resolve());
+      if (movement === "hidden inside after confirmation")
+        fireEvent.scroll(feed);
       if (hidden) {
         expect(feed.scrollTop).toBe(top);
         expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
@@ -1543,7 +1551,7 @@ test.each([
         pane.getByRole("separator", { name: "Unread replies" }),
       ).toBeTruthy();
       expect(target.hasAttribute("data-continuation")).toBe(false);
-      if (nearEnd || still || movement === "inside")
+      if (nearEnd || still || inside)
         expect(text.getBoundingClientRect().top).toBeCloseTo(textTop);
       else expect(feed.scrollTop).toBe(top);
       const confirmed = feed.scrollTop;

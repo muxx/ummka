@@ -2824,6 +2824,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       ) {
         this.readingPlace = this.capturePlace() ?? undefined;
         this.rememberPreview(pane);
+        // A leading preview already accounts for this gesture. Its queued
+        // scroll must not discard the anchor before or after confirmation.
+        if (this.savedPreview) observeTimelineOffset(pane);
       }
       return;
     }
