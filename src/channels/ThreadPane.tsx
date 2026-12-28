@@ -1899,14 +1899,9 @@ function ThreadContent({
         )
       : null;
   const canPageRemote = online && mayOpen;
-  // Until the other half of the unread window arrives, a failed check
-  // belongs after the saved start, where the gap will be.
-  const afterStart =
-    savedStart &&
-    !state.earlier &&
-    hasPageRetry(state.up) &&
-    initialReplyRead(state.down) &&
-    !outgoing.afterGap.length;
+  // Both checks can fail independently. Keep their keyed actions together
+  // below the saved start so one failure cannot displace the other retry.
+  const afterStart = savedStart && !state.earlier && hasPageRetry(state.up);
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
@@ -1931,10 +1926,9 @@ function ThreadContent({
   const context = state.earlier?.replies ?? [];
   const boundaries = new Map<number, ReactNode>();
   if (context.length) boundaries.set(context.length, earlierEdge);
-  if (afterStart) boundaries.set(liveRows.length, earlierEdge);
-  else if (!waitingForReplies && !deletedRoot)
-    boundaries.set(
-      context.length + liveRows.length,
+  if (!waitingForReplies && !deletedRoot)
+    boundaries.set(context.length + liveRows.length, [
+      afterStart && earlierEdge,
       <ThreadEdge
         key="reply-window-boundary"
         reader={reader}
@@ -1945,7 +1939,7 @@ function ThreadContent({
         locale={locale}
         gap={outgoing.afterGap.length > 0}
       />,
-    );
+    ]);
   function renderReply(row: TimelineDayPost, hasContinuation: boolean) {
     return (
       <div key={articleKey(row.post)} className="thread-reply">

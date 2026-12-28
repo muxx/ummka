@@ -3289,3 +3289,78 @@ test("a stalled forward request cannot hide committed earlier replies", async ({
   await settle("down");
   expect(row.getBoundingClientRect().top).toBe(top);
 });
+
+test("both opening failures keep the focused retry below the saved start", async () => {
+  const account = mount(true, true);
+  const parent = localRoot();
+  const last = {
+    ...reply,
+    channelId: parent.channelId,
+    rootId: parent.id,
+    createAt: 200,
+    updateAt: 200,
+    userId: foreign,
+    messageSource: null,
+  };
+  const item = {
+    ...inboxItem(parent),
+    replyCount: 2,
+    lastReplyAt: 250,
+    lastViewedAt: 210,
+    unreadReplies: 1,
+  };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  account.readFollowedThreadState.mockResolvedValue({
+    ...item,
+    following: true,
+  });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root: parent,
+    replies: [last],
+    up: { kind: "end" },
+    down: { kind: "remote", cursor: last },
+  });
+  const older = deferred<void>(),
+    newer = deferred<void>(),
+    retry = deferred<void>();
+  let attempted = false;
+  account.readThreadPage.mockImplementation(async ({ direction }) => {
+    if (direction === "down") await newer.promise;
+    else if (attempted) await retry.promise;
+    else {
+      attempted = true;
+      await older.promise;
+    }
+    throw Error("Offline");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Original question/ });
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const feed = await screen.findByRole("region", { name: "Replies" });
+  const saved = await within(feed).findByText(last.message);
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  await act(async () => older.resolve());
+  const button = await within(feed).findByRole("button", { name: /Try again/ });
+  const edge = button.closest('[data-thread-edge="up"]');
+  if (!edge) throw Error("Missing retry boundary");
+  button.focus();
+  fireEvent.click(button, { detail: 0 });
+  expect(document.activeElement).toBe(edge);
+  await act(async () => newer.resolve());
+  expect(document.activeElement).toBe(edge);
+  expect(
+    saved.compareDocumentPosition(edge) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(feed.querySelector('[data-thread-edge="down"] button')).toBeTruthy();
+  await act(async () => retry.resolve());
+  expect(
+    within(feed).getAllByRole("button", { name: /Try again/ }),
+  ).toHaveLength(2);
+});
