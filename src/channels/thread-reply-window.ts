@@ -1906,8 +1906,23 @@ export function openThreadReplyWindow(
     }
   }
   if (removedRoot) stop("deleted");
-  function getUnreadPosition(boundary = unread) {
+  function selectingLatest() {
+    return !opened && !readReplies && opensAtEnd && !!retained;
+  }
+  function checkingTail() {
+    return state.down.status === "end" || localEdges.down?.pendingTail;
+  }
+  function getUnreadPosition(boundary = unread, entering = false) {
     if (!boundary || lifetime.signal.aborted) return null;
+    // A late membership can change a latest read into a pair in the
+    // next layout effect. That transient marker would move the viewport.
+    if (
+      entering &&
+      selectingLatest() &&
+      state.down.status === "ready" &&
+      !checkingTail()
+    )
+      return { kind: "pending" as const };
     // Both a parked slice and a previous opening page can start after the new mark.
     if (
       (retained ||
@@ -2380,12 +2395,9 @@ export function openThreadReplyWindow(
       // the latest window. Keep a covered divider through the usual tail
       // verification, just as when the mark was available before selection.
       if (
-        !opened &&
-        !readReplies &&
-        opensAtEnd &&
+        selectingLatest() &&
         boundary &&
-        retained &&
-        (state.down.status === "end" || localEdges.down?.pendingTail) &&
+        checkingTail() &&
         getUnreadPosition(boundary)?.kind === "found"
       ) {
         unread = { ...boundary };

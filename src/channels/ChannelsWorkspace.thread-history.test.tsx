@@ -1525,6 +1525,13 @@ test.each([
     const inside = movement.includes("inside");
     const still = movement === "still" || movement === "hidden";
     const visibility = vi.spyOn(document, "visibilityState", "get");
+    // A marker removed in a layout effect can already have moved the
+    // viewport. Check every commit, not just the settled markup.
+    const inserted: Node[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) inserted.push(...record.addedNodes);
+    });
+    watch.observe(feed, { childList: true, subtree: true });
     try {
       await act(async () =>
         mark.resolve({
@@ -1536,6 +1543,15 @@ test.each([
           lastReplyAt: 240,
         }),
       );
+      watch.disconnect();
+      expect(
+        inserted.some(
+          (node) =>
+            node instanceof Element &&
+            (node.matches("[data-live-unread]") ||
+              node.querySelector("[data-live-unread]")),
+        ),
+      ).toBe(false);
       expect(feed.querySelector("[data-live-unread]")).toBeNull();
       expect(target.hasAttribute("data-continuation")).toBe(grouped);
       expect(feed.scrollTop).toBe(grouped ? 508 : 536);
@@ -3019,14 +3035,23 @@ test.each(["page", "failure", "reader"] as const)(
     const { feed, row, settle, failNewer } = await openLinkedReply({
       more: "down",
     });
-    await settle("up");
-    expect(within(feed).queryByText("Earlier reply")).toBeNull();
-    expect(row.getBoundingClientRect().top).toBe(120);
-    if (release === "reader") fireEvent.wheel(feed, { deltaY: -1 });
-    else if (release === "failure") await failNewer();
-    else await settle("down");
-    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
-    if (release === "reader") await settle("down");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await settle("up");
+      expect(within(feed).queryByText("Earlier reply")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(within(feed).queryByText("Earlier reply")).toBeNull();
+      expect(row.getBoundingClientRect().top).toBe(120);
+      if (release === "reader") fireEvent.wheel(feed, { deltaY: -1 });
+      else if (release === "failure") await failNewer();
+      else await settle("down");
+      expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+      if (release === "reader") await settle("down");
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 

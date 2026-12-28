@@ -111,7 +111,6 @@ import {
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
 import {
-  firstUnreadReply,
   isLatestThreadWindow,
   knownThreadEnd,
   openThreadReplyWindow,
@@ -164,6 +163,7 @@ import {
   timelinePostRevision,
 } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
+import { useThreadOpening } from "./use-thread-opening.ts";
 import { coversUnread, useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -986,43 +986,38 @@ function ThreadContent({
           ?.focus({ preventScroll: true });
     };
   }, []);
-  const [unseenReply, setUnseenReply] = useState<{
-    reader: Reader;
-    id: string;
-  }>();
-  // With only the linked reply, prepending a full page can force it to
-  // the bottom. Let the already pending forward page supply the missing
-  // scroll range. Only defer presentation, never commits or access changes.
-  const [shortOpening, setShortOpening] = useState<Reader>();
-  const announcedBy = useRef<Reader>(undefined);
-  const subscribe = useCallback(
-    (changed: () => void) =>
-      reader.subscribe(() => {
-        const next = reader.getSnapshot();
-        if (
-          next.down.status === "loading" &&
-          next.down.initial &&
-          next.up.status !== "loading" &&
-          next.replies.length > 1 &&
-          feedRef.current?.isShortOpening()
-        )
-          setShortOpening(reader);
-        const incoming = next.newReply;
-        if (incoming?.source === "reopened" && announcedBy.current !== reader) {
-          announcedBy.current = reader;
-          if (feedRef.current?.isReadingAtEnd() === false)
-            setUnseenReply({ reader, id: incoming.id });
-        }
-        changed();
-      }),
-    [reader, feedRef],
-  );
-  const state = useSyncExternalStore(subscribe, reader.getSnapshot);
   const historyAccess = historyByChannel?.get(post.channelId);
   const review = useSyncExternalStore(
     readVisit?.subscribeAutoReview ?? noSubscription,
     readVisit?.getAutoReview ?? noReview,
   );
+  const missingMembership = manual?.status === "checked" && !manual.mark;
+  const observed = review?.mark;
+  const boundary = observed?.lastViewedAt ?? lastViewedAt;
+  const {
+    state,
+    history,
+    holdOlder,
+    releaseOlder,
+    firstUnread,
+    openingPreview,
+    waitingForEarlierUnread,
+    placeOpeningAtEnd,
+    savedStart,
+    showStart,
+  } = useThreadOpening(reader, feedRef, {
+    online,
+    linkedId: post.rootId ? post.id : undefined,
+    openingBoundary,
+    userId,
+    boundary:
+      missingMembership || (manual?.mark ?? observed)?.unreadReplies === 0
+        ? undefined
+        : boundary,
+    manualId: manual?.postId,
+    showReopened:
+      !observed && !missingMembership && manual?.mark?.unreadReplies !== 0,
+  });
   const arrival = useSyncExternalStore(
     liveUnread?.subscribe ?? noSubscription,
     () =>
@@ -1110,15 +1105,6 @@ function ThreadContent({
     return confirmed;
   });
   const [refreshed, setRefreshed] = useState<Reader>();
-  const missingMembership = manual?.status === "checked" && !manual.mark;
-  const observed = review?.mark;
-  const boundary = observed?.lastViewedAt ?? lastViewedAt;
-  const position =
-    missingMembership ||
-    boundary === undefined ||
-    (manual?.mark ?? observed)?.unreadReplies === 0
-      ? null
-      : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   useEffect(() => {
     if (state.down.status === "error") checkingEnd.current = undefined;
     if (
@@ -1161,7 +1147,7 @@ function ThreadContent({
       reader.hasReadPage() &&
       (!linkedEnd || !reachedEnd || verifiedEnd) &&
       reader.pendingTailCursor() === undefined &&
-      (post.rootId || verifiedEnd || position?.kind !== "pending") &&
+      (post.rootId || verifiedEnd || !waitingForEarlierUnread) &&
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
@@ -1535,23 +1521,6 @@ function ThreadContent({
     root !== null &&
     root.type !== "burn_on_read" &&
     root.type !== "system_fake_parent_deleted";
-  const holdOlder =
-    online &&
-    shortOpening === reader &&
-    state.down.status === "loading" &&
-    state.down.initial &&
-    !state.down.retrying &&
-    state.replies.at(-1)?.id === post.id;
-  useEffect(() => {
-    if (!holdOlder) return;
-    // Coalesce nearby page commits without waiting for a network timeout.
-    const timer = setTimeout(() => setShortOpening(undefined), 150);
-    return () => clearTimeout(timer);
-  }, [holdOlder]);
-  const history = useMemo(
-    () => (holdOlder ? state.replies.slice(-1) : [...state.replies].reverse()),
-    [holdOlder, state.replies],
-  );
   const contentRef = useRef<HTMLDivElement>(null);
   const wantedFocus = inboxWindow?.restoreFocus
     ? retained?.place.focus
@@ -1598,40 +1567,6 @@ function ThreadContent({
             ? text.viewCheckedUnread
             : text.viewCheckedRead;
   }
-  const waitingForEarlierUnread = position?.kind === "pending";
-  // The target may be beyond the last saved reply even when the cached
-  // window reports an end and its forward check runs in the background.
-  const unreadBeyondSaved =
-    openingBoundary !== undefined &&
-    reader.hasStoredWindow &&
-    !reader.hasReadPage() &&
-    state.replies.length > 0 &&
-    (position?.kind === "none" ||
-      (position?.kind === "pending" && position.beyondSaved === true));
-  const openingPreview =
-    waitingForEarlierUnread &&
-    boundary !== undefined &&
-    !post.rootId &&
-    state.down.status === "loading" &&
-    state.up.status !== "loading"
-      ? {
-          postId: firstUnreadReply(state.replies, {
-            lastViewedAt: boundary,
-            userId,
-          })?.id,
-        }
-      : undefined;
-  const firstUnread =
-    manual?.postId ??
-    (position?.kind === "found"
-      ? position.postId
-      : !waitingForEarlierUnread &&
-          !observed &&
-          !missingMembership &&
-          manual?.mark?.unreadReplies !== 0 &&
-          unseenReply?.reader === reader
-        ? unseenReply.id
-        : undefined);
   function beginReply() {
     const feed = feedRef.current;
     const pane = feed?.getScrollPane();
@@ -1827,24 +1762,6 @@ function ThreadContent({
         return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
       }).length
     : 0;
-  // An earlier server page inserts above the first reply too. Keeping the
-  // root pinned above its marker would immediately request the next page.
-  const savedStart = reader.showingSavedStart();
-  const showStart =
-    holdOlder ||
-    savedStart ||
-    !!state.earlier ||
-    (!reader.hasLocalEdge("up") &&
-      (!online ||
-        !state.replies.length ||
-        state.up.status === "end" ||
-        state.up.status === "restricted" ||
-        (!reader.hasStoredWindow &&
-          (!reader.hasReadPage() ||
-            // A forward page can already project older rows from SQLite.
-            (post.rootId &&
-              state.up.status === "loading" &&
-              state.up.initial)))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount =
     replyCount !== undefined ||
@@ -2024,9 +1941,7 @@ function ThreadContent({
               ? setReached
               : undefined
           }
-          releaseOlder={
-            holdOlder ? () => setShortOpening(undefined) : undefined
-          }
+          releaseOlder={releaseOlder}
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}
           outgoingTail={
@@ -2040,12 +1955,7 @@ function ThreadContent({
           }
           arrivalRequest={inboxLink ?? arrivalRequest}
           firstUnread={firstUnread}
-          placeOpeningAtEnd={
-            unreadBeyondSaved ||
-            (openingBoundary === undefined &&
-              reader.opensAtEnd &&
-              (reader.hasStoredWindow || reader.hasReadPage()))
-          }
+          placeOpeningAtEnd={placeOpeningAtEnd}
           newOpeningUnread={newOpeningUnread}
           canPageRemote={canPageRemote}
           waitingForMark={checkingOpeningMark}
@@ -2881,15 +2791,15 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   isShortOpening() {
     const { state } = this.props;
     const pane = this.pane.current;
-    return (
+    return Boolean(
       this.openingLink &&
-      !state.earlier &&
-      state.replies.length === 1 &&
-      state.up.status === "loading" &&
-      state.up.initial &&
-      pane &&
-      pane.clientHeight > 0 &&
-      pane.scrollHeight <= pane.clientHeight
+        !state.earlier &&
+        state.replies.length === 1 &&
+        state.up.status === "loading" &&
+        state.up.initial &&
+        pane &&
+        pane.clientHeight > 0 &&
+        pane.scrollHeight <= pane.clientHeight,
     );
   }
 
