@@ -1,3 +1,4 @@
+import { checkPairedContent } from "../paired-thread-content.tsx";
 import "../../../src/appearance/base.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -18,6 +19,8 @@ async function check() {
       window.addEventListener("load", () => ready(), { once: true }),
     );
   }
+  if (location.hash.startsWith("#thread-"))
+    return checkPairedContent(Number(location.hash.slice(8)));
   if (window.innerWidth <= 740) return checkSearchScrollbars(true);
   const host = document.getElementById("root");
   if (!host) throw Error("Missing Channels mount");

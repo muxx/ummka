@@ -30,6 +30,7 @@ import {
 } from "./generated.ts";
 import { checkNotificationSoundAssets } from "./notification-sounds.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
+import { checkPairedContent } from "./paired-thread-content.tsx";
 import { checkPaletteSurfaces } from "./palette.ts";
 import { checkPublishedCardImages } from "./published-card-images.tsx";
 import { checkRecipientWindow } from "./recipient-window.tsx";
@@ -41,7 +42,10 @@ import {
 import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import { checkTeamInviteLinkLayouts } from "./team-invite-link.tsx";
 import { checkTeamSettingsSections } from "./team-settings.tsx";
-import { checkThreadInboxWindow } from "./thread-inbox-window.tsx";
+import {
+  checkPairedFrame,
+  checkThreadInboxWindow,
+} from "./thread-inbox-window.tsx";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
 const fetch = window.fetch.bind(window);
@@ -108,6 +112,16 @@ async function checkResources() {
     await new Promise<void>((resolve) =>
       window.addEventListener("load", () => resolve(), { once: true }),
     );
+  }
+  if (window.parent !== window && location.hash.startsWith("#thread-")) {
+    const [, width] = location.hash.split("-");
+    try {
+      await checkPairedContent(Number(width));
+      window.parent.postMessage({ paired: "pass" }, "*");
+    } catch (error) {
+      window.parent.postMessage({ paired: String(error) }, "*");
+    }
+    return;
   }
   const ports = String(import.meta.env.VITE_UMMKA_CHECK_PORTS).split(",");
   const parameters = new URLSearchParams(location.search);
@@ -250,7 +264,7 @@ async function checkResources() {
   await checkNotificationSoundAssets();
   if (await resumeAndroidOriginalViewer(ports[0])) return;
   // A fresh offline process resumes the saved registry before the first-run UI probes.
-  if (await resumeRegistryCheck()) return;
+  if (await resumeRegistryCheck(() => checkPairedFrame(320))) return;
   await androidFixtureStep("entry-window", checkEntryWindow);
   checkPaletteSurfaces();
   if (checkAppearance()) return;

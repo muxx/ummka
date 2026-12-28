@@ -34,6 +34,8 @@ import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { checkListProgress } from "./list-progress.ts";
+import { checkPairedOpening } from "./paired-opening.tsx";
+
 import {
   checkThreadPermalink,
   openThreadFromMessageMenu,
@@ -263,6 +265,7 @@ async function controlStep(
     | "revisit-wait"
     | "revisit-release"
     | "revisit-end"
+    | "revisit-next-page"
     | "inbox-verify"
     | "inbox-bulk-verify"
     | "directory-create-tap"
@@ -291,6 +294,8 @@ async function controlStep(
     const result = await control.fetchApi(
       `${control.basePath}/api/v4/system/ping?${query}`,
     );
+    if (result.status === 504 && name.startsWith("revisit-"))
+      throw Error("Thread page gate expired");
     if (result.status !== 204)
       throw Error(`The native fixture did not confirm ${name}`);
   } finally {
@@ -814,7 +819,44 @@ export async function checkThreadInboxWindow(url: string) {
     } finally {
       await controlStep(url, "revisit-release");
     }
+    await fixtureStep("revisit-unread-pair", () =>
+      checkPairedOpening(url, () => controlStep(url, "revisit-next-page")),
+    );
     await controlStep(url, "revisit-end");
+    await fixtureStep("revisit-unread-panel", async () => {
+      const original = window.innerWidth;
+      try {
+        for (const [points, scale] of android
+          ? [[390, 100]]
+          : [
+              [1250, 100],
+              [950, 125],
+              [400, 125],
+            ]) {
+          const zoom = android ? 1 : scale / 100;
+          if (!android) {
+            await getCurrentWebview().setZoom(zoom);
+            await waitFor(() => {
+              if (Math.abs(window.innerWidth - original / zoom) > 1)
+                throw Error(
+                  "Unexpected native zoom " +
+                    [original, zoom, window.innerWidth],
+                );
+            });
+          }
+          const width = Math.round(points / zoom);
+          await checkPairedFrame(width);
+        }
+      } finally {
+        if (!android) {
+          await getCurrentWebview().setZoom(1);
+          await waitFor(() => {
+            if (window.innerWidth !== original)
+              throw Error("Zoom not restored");
+          });
+        }
+      }
+    });
     // The test server has restored the original inbox. Start a new workspace
     // so the six-discussion fixture cannot supply the next scenario's totals.
     flushSync(() => root.render(<App key="after-six-visits" language="en" />));
@@ -1032,5 +1074,35 @@ export async function checkThreadInboxWindow(url: string) {
     if (!original.installations.includes(url)) await forgetInstallation(url);
     if (original.selected && original.selected !== url)
       await selectInstallation(original.selected);
+  }
+}
+
+export async function checkPairedFrame(width: number) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText =
+    "position:fixed;left:0;top:0;height:600px;border:0;width:" + width + "px";
+  frame.src = "#thread-" + width;
+  let result: string | undefined;
+  const receive = (event: MessageEvent) => {
+    if (
+      event.source === frame.contentWindow &&
+      typeof event.data?.paired === "string"
+    )
+      result = event.data.paired;
+  };
+  window.addEventListener("message", receive);
+  try {
+    document.body.append(frame);
+    await waitFor(
+      () => {
+        if (!result) throw Error("Waiting for thread viewport " + width);
+      },
+      { timeout: 30000, onTimeout: (error) => error },
+    );
+    if (result !== "pass")
+      throw Error("Thread viewport " + width + " " + result);
+  } finally {
+    window.removeEventListener("message", receive);
+    frame.remove();
   }
 }

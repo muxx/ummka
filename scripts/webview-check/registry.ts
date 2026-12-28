@@ -78,7 +78,9 @@ async function checkLink(server: string, saved: boolean) {
 }
 
 // Each fresh host process must report the phase expected by the external runner.
-export async function resumeRegistryCheck(): Promise<boolean> {
+export async function resumeRegistryCheck(
+  checkEnlarged: () => Promise<void>,
+): Promise<boolean> {
   let launch: Awaited<ReturnType<typeof getDeviceLaunchContext>>;
   try {
     launch = await getDeviceLaunchContext();
@@ -295,6 +297,7 @@ export async function resumeRegistryCheck(): Promise<boolean> {
     await forgetInstallation(first);
     if ((await resumeChannelsLink(pending)) !== null)
       throw Error("a removed installation still owns a pending link");
+    if (navigator.userAgent.includes("Android")) await checkEnlarged();
     location.replace("/ipc-result.html?registry-removed");
   } else if (urls.length === 1 && urls[0] === second) {
     if (navigator.userAgent.includes("Android"))

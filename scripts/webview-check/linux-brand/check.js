@@ -4,10 +4,19 @@ imports.gi.versions.WebKit2 = "4.1";
 const { Gio, Gtk, WebKit2 } = imports.gi;
 Gtk.init(null);
 // Use real WebView widths for the split workspace and full-screen search.
-for (const width of [1100, 700]) {
+// Use native page zoom, as the Linux desktop does. Older WebKitGTK
+// applies CSS zoom twice to some percentage-height descendants.
+for (const [width, zoom] of [
+  [1100],
+  [700],
+  [1250, 1],
+  [950, 1.25],
+  [400, 1.25],
+]) {
   const window = new Gtk.Window();
   window.set_default_size(width, 800);
   const view = new WebKit2.WebView();
+  if (zoom) view.set_zoom_level(zoom);
   view.get_settings().set_allow_file_access_from_file_urls(true);
   let result;
   view.connect("notify::title", () => {
@@ -19,9 +28,12 @@ for (const width of [1100, 700]) {
   });
   window.add(view);
   window.show_all();
-  view.load_uri(Gio.File.new_for_commandline_arg(ARGV[0]).get_uri());
+  view.load_uri(
+    Gio.File.new_for_commandline_arg(ARGV[0]).get_uri() +
+      (zoom ? "#thread-" + Math.round(width / zoom) : ""),
+  );
   Gtk.main();
   window.destroy();
   if (result !== "PASS") throw Error(result);
 }
-print("Linux Channels passed split-view and full-screen search checks.");
+print("Linux Channels passed search and paired thread checks.");

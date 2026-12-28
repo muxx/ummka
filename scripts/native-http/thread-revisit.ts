@@ -20,19 +20,35 @@ export function threadRevisitFixture(
     is_pinned: false,
     message,
   });
-  const discussions = Array.from("ABCDEF", (letter, index) => {
+  const all = Array.from("ABCDEFGHIJK", (letter, index) => {
     const id = ("visit" + letter.toLowerCase()).padEnd(26, "0");
     const root = post(id, "", 10 + index, "Discussion " + letter);
-    const replies = Array.from({ length: index === 0 ? 36 : 1 }, (_, n) =>
-      post(
-        id.slice(0, 6) + String(n + 1).padStart(20, "0"),
-        id,
-        100 + n,
-        "Reading " + letter + " reply " + (n + 1),
-      ),
+    const replies = Array.from(
+      { length: index === 0 ? 36 : index < 6 ? 1 : index < 8 ? 5 : 15 },
+      (_, n) =>
+        post(
+          id.slice(0, 6) + String(n + 1).padStart(20, "0"),
+          id,
+          100 + n,
+          "Reading " + letter + " reply " + (n + 1),
+        ),
     );
     return { root, replies };
   });
+  // G through K exercise the reader directly, outside the six-row inbox.
+  const discussions = all.slice(0, 6);
+  // Reserve both native observations before serving either response.
+  // The client releases the second only after the first native commit.
+  let expired = false;
+  let pair:
+    | {
+        root: string;
+        responses: Map<string, () => void>;
+        first: string;
+        timeout: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
+  const served: string[] = [];
   let phase: "before" | "active" | "finished" = "before";
   let blocked = false,
     held = 0;
@@ -48,6 +64,10 @@ export function threadRevisitFixture(
   ) => {
     if (path === "system/ping" && query.step?.startsWith("revisit-")) {
       assert.equal(req.headers.authorization, undefined);
+      if (expired) {
+        res.writeHead(504).end("Thread page gate expired");
+        return true;
+      }
       if (query.step === "revisit-start") phase = "active";
       else if (query.step === "revisit-hold") {
         blocked = true;
@@ -63,12 +83,32 @@ export function threadRevisitFixture(
         assert(held > 0, "The warm visit must race a real held HTTP read");
         blocked = false;
         release?.();
-      } else if (query.step === "revisit-end") phase = "finished";
-      else throw Error("Unknown thread revisit step");
+      } else if (query.step === "revisit-next-page") {
+        assert(pair);
+        assert.equal(pair.responses.size, 2);
+        clearTimeout(pair.timeout);
+        const second = pair.first === "up" ? "down" : "up";
+        pair.responses.get(second)?.();
+        pair = undefined;
+      } else if (query.step === "revisit-end") {
+        assert.deepEqual(served, [
+          "g-up",
+          "g-down",
+          "h-down",
+          "h-up",
+          "i-up",
+          "i-down",
+          "j-down",
+          "j-up",
+          "k-down",
+          "k-up",
+        ]);
+        phase = "finished";
+      } else throw Error("Unknown thread revisit step");
       res.writeHead(204).end();
       return true;
     }
-    const discussion = discussions.find(
+    const discussion = all.find(
       (d) =>
         path.startsWith("posts/" + d.root.id) ||
         path.endsWith("/threads/" + d.root.id),
@@ -124,7 +164,15 @@ export function threadRevisitFixture(
       };
     else if (path.endsWith("/thread")) {
       const up = query.direction === "up";
-      const replies = discussion.replies.filter(
+      // An unbounded first call seeds the previous complete end in SQLite.
+      const seed =
+        !discussions.includes(discussion) &&
+        !query.fromCreateAt &&
+        !query.fromPost;
+      const available = seed
+        ? discussion.replies.slice(0, discussion.replies.length === 5 ? 3 : 14)
+        : discussion.replies;
+      const replies = available.filter(
         (r) =>
           !query.fromCreateAt ||
           (up
@@ -143,6 +191,41 @@ export function threadRevisitFixture(
       };
     } else
       result = path.startsWith("posts/") ? discussion.root : row(discussion);
+    if (
+      discussion &&
+      !discussions.includes(discussion) &&
+      path.endsWith("/thread") &&
+      query.fromCreateAt
+    ) {
+      if (expired) {
+        res.writeHead(504).end("Thread page gate expired");
+        return true;
+      }
+      const letter = discussion.root.id[5];
+      if (!pair) {
+        const responses = new Map<string, () => void>();
+        pair = {
+          root: letter,
+          first: letter === "g" || letter === "i" ? "up" : "down",
+          responses,
+          timeout: setTimeout(() => {
+            expired = true;
+            for (const respond of responses.values()) respond();
+          }, 10000),
+        };
+      }
+      assert.equal(pair.root, letter);
+      assert(!pair.responses.has(query.direction));
+      pair.responses.set(query.direction, () => {
+        if (res.writableEnded) return;
+        served.push(letter + "-" + query.direction);
+        res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify(result));
+      });
+      if (pair.responses.size === 2) pair.responses.get(pair.first)?.();
+      return true;
+    }
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(JSON.stringify(result));

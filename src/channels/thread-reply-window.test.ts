@@ -114,7 +114,7 @@ test.each([false, true])(
       if (checks === 4)
         expect(reader.getSnapshot().down).toMatchObject({
           status: "loading",
-          retrying: true,
+          retrying: "edge",
         });
       return checks <= (stallAgain ? 3 : 1)
         ? { ...page([]), stored: seed }
@@ -2790,6 +2790,61 @@ test("losing a refreshed reply cursor keeps the root live for a later signed del
   expect(view.getSnapshot().unavailable).toBe("forbidden");
 });
 
+test.each(["end", "ready", "published"] as const)(
+  "only a saved end can supply the total during a paired check (%s)",
+  async (status) => {
+    const parent = { ...local("r", 1), rootId: null };
+    const saved = local("a", 150);
+    const added = local("d", 160);
+    const held = pendingPage<ReturnType<typeof page>>();
+    const reader = openThreadReplyWindow(
+      {
+        readThreadPage: async ({ direction }) =>
+          status === "published" && direction === "down"
+            ? page([added])
+            : held.promise,
+      },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [local("b", 130), local("c", 135), saved],
+        up: { status: "end" },
+        down: {
+          status: status === "published" ? "end" : status,
+          cursor: saved,
+        },
+      },
+    );
+    const opening = reader.open(
+      { lastViewedAt: 145, userId: "v".repeat(26) },
+      { pendingUnread: true, newUnread: true },
+    );
+    await vi.waitFor(() =>
+      expect(reader.getSnapshot().down.status).toBe(
+        status === "published" ? "end" : "loading",
+      ),
+    );
+    expect(reader.showingSavedStart()).toBe(true);
+    expect(reader.canInferReplyCount()).toBe(status !== "ready");
+    reader.restrictHistory({ kind: "unavailable", postId: local("x", 140).id });
+    expect(reader.canInferReplyCount()).toBe(status !== "ready");
+    reader.restrictHistory({
+      kind: "unavailable",
+      postId: status === "published" ? added.id : local("b", 130).id,
+    });
+    expect(reader.getSnapshot().replies).toHaveLength(
+      status === "published" ? 3 : 2,
+    );
+    expect(reader.showingSavedStart()).toBe(true);
+    expect(reader.canInferReplyCount()).toBe(false);
+    held.resolve(page([]));
+    await opening;
+    reader.close();
+  },
+);
+
 test("a saved latest window opens at the end before a signed refresh and reports a retryable SQLite failure", async () => {
   const row = local("x", 130);
   const seed = {
@@ -3567,3 +3622,42 @@ test.each([false, true])(
     expect(messages(view)).toEqual(["o"]);
   },
 );
+
+test("retrying a continuation at the retained tail does not restore a total", async () => {
+  const parent = { ...local("r", 1), rootId: null };
+  const last = local("a", 150);
+  const retry = pendingPage();
+  let reads = 0;
+  const reader = openThreadReplyWindow(
+    {
+      async readThreadPage({ direction }) {
+        if (direction === "up") return page([last]);
+        if (++reads === 1) return page([last], cursor(last));
+        if (reads === 2) throw Error("Offline");
+        return retry.promise;
+      },
+    },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [last],
+      up: { status: "end" },
+      down: { status: "end" },
+    },
+  );
+  await reader.open(
+    { lastViewedAt: 145, userId: "v".repeat(26) },
+    { pendingUnread: true, newUnread: true },
+  );
+  expect(reader.getSnapshot().down.status).toBe("ready");
+  await reader.more("down");
+  expect(reader.getSnapshot().down.status).toBe("error");
+  const pending = reader.retry("down");
+  expect(reader.getSnapshot().down.status).toBe("loading");
+  expect(reader.canInferReplyCount()).toBe(false);
+  retry.resolve(page([]));
+  await pending;
+  reader.close();
+});

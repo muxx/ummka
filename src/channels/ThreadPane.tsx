@@ -907,7 +907,7 @@ export function ThreadPane(props: Props) {
   );
 }
 
-function ThreadContent({
+export function ThreadContent({
   reader,
   onJumpToLatest,
   waitingForContext,
@@ -1764,8 +1764,7 @@ function ThreadContent({
     : 0;
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount =
-    replyCount !== undefined ||
-    (state.up.status === "end" && state.down.status === "end")
+    replyCount !== undefined || reader.canInferReplyCount()
       ? Math.max(replyCount ?? 0, visibleReplyCount)
       : 0;
   if (
@@ -2279,7 +2278,7 @@ function approachThreadEdge(
 }
 
 function retryingPage(edge: WindowState[Direction]) {
-  return edge.status === "loading" && edge.retrying;
+  return edge.status === "loading" && !!edge.retrying;
 }
 
 function hasPageRetry(edge: WindowState[Direction]) {
@@ -2406,7 +2405,7 @@ function ThreadEdge({
   // to the adjacent reply or back to the retry button.
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
-  const loading = edge.status === "loading" && (!local || edge.retrying);
+  const loading = edge.status === "loading" && (!local || !!edge.retrying);
   const description = failed
     ? historyPageError(
         locale,

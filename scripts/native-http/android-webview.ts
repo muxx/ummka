@@ -952,8 +952,24 @@ export async function checkWebviewProcesses(
     assert(Date.now() < deadline, "the emulator still has a default network");
     await delay(250);
   }
-  const removed = await launchWebview(adb, app, activity, "registry-removed");
-  await stop(adb, app);
+  // Use the cold offline process so the WebView reads Android's text scale
+  // on creation. Restore the disposable emulator before the next launch.
+  const font = async () =>
+    (await adb("shell", "settings", "get", "system", "font_scale")).trim();
+  const original = await font();
+  let removed: string;
+  try {
+    await adb("shell", "settings", "put", "system", "font_scale", "1.3");
+    assert.equal(Number(await font()), 1.3);
+    removed = await launchWebview(adb, app, activity, "registry-removed");
+    await stop(adb, app);
+  } finally {
+    if (original === "null")
+      await adb("shell", "settings", "delete", "system", "font_scale");
+    else
+      await adb("shell", "settings", "put", "system", "font_scale", original);
+    assert.equal(await font(), original);
+  }
   const confirmed = await launchWebview(
     adb,
     app,
