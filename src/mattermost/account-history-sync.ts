@@ -22,6 +22,7 @@ import { PostObservationSuperseded } from "./message-anchors.ts";
 import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
   historyRetryAfter,
+  type ThreadFillResult,
   type ThreadHistoryAddress,
 } from "./thread-history-sync.ts";
 
@@ -144,7 +145,7 @@ type Owner = {
     address: ThreadHistoryAddress,
     refresh: boolean,
     verify?: boolean,
-  ): Promise<void>;
+  ): Promise<ThreadFillResult>;
   summary(address: ThreadHistoryAddress, owner?: AbortSignal): Promise<void>;
   resumeVisit(address: ThreadHistoryAddress): Promise<void>;
   cancel(
@@ -270,7 +271,7 @@ export function accountHistorySync(
     });
     return pending;
   }
-  const activeFills = new Map<string, Promise<void>>();
+  const activeFills = new Map<string, Promise<ThreadFillResult>>();
   function prepare(
     address: ThreadHistoryAddress,
     refresh = true,
@@ -553,14 +554,23 @@ export function accountHistorySync(
         );
     }
     const threadMarks: Record<string, number> = Object.create(null);
-    const fills = new Map<string, Promise<void>>();
+    const fills = new Map<string, Promise<ThreadFillResult>>();
     const ready = new Set<string>();
-    function track(id: string, fill: Promise<void>) {
+    function track(id: string, task: Promise<ThreadFillResult>) {
+      const previous = fills.get(id);
+      if (previous === task) return;
+      // A delta refresh may start after the archive job ended. The mark
+      // certifies both, even if access returned in time for the refresh.
+      const fill: Promise<ThreadFillResult> = previous
+        ? Promise.all([previous, task]).then((results) =>
+            results.includes("incomplete") ? "incomplete" : "complete",
+          )
+        : task;
       ready.delete(id);
       fills.set(id, fill);
       void fill.then(
-        () => {
-          if (fills.get(id) === fill) ready.add(id);
+        (result) => {
+          if (result === "complete" && fills.get(id) === fill) ready.add(id);
         },
         () => {},
       );
@@ -730,8 +740,9 @@ export function accountHistorySync(
         const address = state.threads.get(id);
         if (!address) continue;
         void fill
-          .then(async () => {
+          .then(async (result) => {
             if (
+              result === "complete" &&
               !signal.aborted &&
               generation === queueGeneration &&
               catalog?.threads.has(id)

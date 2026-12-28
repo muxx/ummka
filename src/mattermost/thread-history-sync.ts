@@ -22,6 +22,8 @@ type SummaryRead = (
   address: ThreadHistoryAddress,
   signal: AbortSignal,
 ) => Promise<void>;
+// Loss of access ends this sweep without certifying the saved history.
+export type ThreadFillResult = "complete" | "incomplete";
 type Job = {
   readSummary?: SummaryRead;
   summaryOwner?: AbortSignal;
@@ -41,8 +43,8 @@ type Job = {
   older?: Cursor;
   retryAt: number;
   backoff: number;
-  promise: Promise<void>;
-  resolve: () => void;
+  promise: Promise<ThreadFillResult>;
+  resolve: (result: ThreadFillResult) => void;
   reject: (error: unknown) => void;
 };
 
@@ -179,7 +181,7 @@ export function accountThreadHistorySync(
     return job.verify ? "verify" : "older";
   }
 
-  async function step(job: Job) {
+  async function step(job: Job): Promise<boolean | "incomplete"> {
     const { address, signal: controller } = job;
     const signal = controller.signal;
     if (job.readSummary) {
@@ -243,20 +245,14 @@ export function accountThreadHistorySync(
           position: { kind: "latest" },
         });
         signal.throwIfAborted();
-        if (latest.kind === "unavailable") {
-          job.afterFill = undefined;
-          return true;
-        }
+        if (latest.kind === "unavailable") return "incomplete";
         if (latest.kind === "missing") {
           job.refresh = true;
           return false;
         }
         down = latest.down;
       }
-      if (snapshot.kind === "unavailable") {
-        job.afterFill = undefined;
-        return true;
-      }
+      if (snapshot.kind === "unavailable") return "incomplete";
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
       } else if (down?.kind === "pendingTail") {
@@ -312,10 +308,7 @@ export function accountThreadHistorySync(
     job.previous = token;
     const page = await fetch(query, signal);
     signal.throwIfAborted();
-    if (page.kind === "inaccessible") {
-      job.afterFill = undefined;
-      return true;
-    }
+    if (page.kind === "inaccessible") return "incomplete";
     if (
       (verifying || query.direction === "down") &&
       page.next &&
@@ -398,13 +391,13 @@ export function accountThreadHistorySync(
         else ordinaryTurn = Boolean(refreshTurn);
         const refresh = job.refresh;
         const olderTurn = job.olderTurn;
-        let complete: boolean;
+        let complete: boolean | "incomplete";
         const summary = job.readSummary;
         try {
           complete = await step(job);
           // A new event or a full fill can join while the summary is in flight.
           if (summary && (!job.readSummary || job.refresh)) complete = false;
-          if (complete && job.afterFill && jobs.get(key) === job) {
+          if (complete === true && job.afterFill && jobs.get(key) === job) {
             await job.afterFill();
             job.afterFill = undefined;
             complete = !job.refresh && !job.forward && !job.verify;
@@ -427,7 +420,7 @@ export function accountThreadHistorySync(
             [403, 404].includes(error.response.status)
           ) {
             jobs.delete(key);
-            job.resolve();
+            job.resolve("incomplete");
             continue;
           }
           const transient =
@@ -447,7 +440,9 @@ export function accountThreadHistorySync(
         }
         if (jobs.get(key) !== job) continue;
         jobs.delete(key);
-        if (complete && !(job.checkVisit && reconcileVisit)) job.resolve();
+        if (complete === "incomplete") job.resolve("incomplete");
+        else if (complete && !(job.checkVisit && reconcileVisit))
+          job.resolve("complete");
         else jobs.set(key, job);
       }
     } finally {
@@ -516,7 +511,7 @@ export function accountThreadHistorySync(
       return existing.promise;
     }
     if (!jobs.size) ordinaryTurn = false;
-    const promise: Promise<void> = new Promise<void>((resolve, reject) => {
+    const promise: Job["promise"] = new Promise((resolve, reject) => {
       jobs.set(key, {
         address,
         readSummary,

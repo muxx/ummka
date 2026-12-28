@@ -153,7 +153,7 @@ test("ends work on lost access and rejects a repeated continuation", async () =>
   );
   await expect(sync.ensure(address)).rejects.toThrow("did not advance");
   denied = true;
-  await expect(sync.ensure(address)).resolves.toBeUndefined();
+  await expect(sync.ensure(address)).resolves.toBe("incomplete");
 });
 
 test.each([403, 404])(
@@ -170,8 +170,8 @@ test.each([403, 404])(
     );
     const first = worker.ensure(address, false, true);
     const next = worker.ensure({ ...address, rootId: "another" }, false, true);
-    await expect(first).resolves.toBeUndefined();
-    await expect(next).resolves.toBeUndefined();
+    await expect(first).resolves.toBe("incomplete");
+    await expect(next).resolves.toBe("complete");
     expect(page).toHaveBeenCalledTimes(2);
   },
 );
@@ -219,7 +219,7 @@ test("unfollowing cancels background work but keeps a fill requested by a visit"
     name: "AbortError",
   });
   sync.cancel((_address, fromVisit) => !fromVisit);
-  await Promise.all([cancelled, expect(visited).resolves.toBeUndefined()]);
+  await Promise.all([cancelled, expect(visited).resolves.toBe("incomplete")]);
   account.abort();
 });
 
@@ -986,7 +986,9 @@ test("a denied fresh page stops verification without advancing the checkpoint", 
     },
     async () => ({ verify: true, afterFill }),
   );
-  await worker.ensure(address, true, false, true);
+  await expect(worker.ensure(address, true, false, true)).resolves.toBe(
+    "incomplete",
+  );
   expect(calls).toEqual(["up", "down"]);
   expect(afterFill).not.toHaveBeenCalled();
 });
