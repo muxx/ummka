@@ -60,16 +60,33 @@ function fixture({ thread = false, reduced = false } = {}) {
 }
 
 test.each([true, false])(
-  "only new content fades after layout at fractional scale (thread %s)",
+  "only new content fades after layout (thread %s)",
   async (thread) => {
     const { pane, menu, author, marker, plays, confirm } = fixture({ thread });
     pane.scrollTop = 75;
     menu.focus();
-    await confirm(1.25);
+    await confirm(1);
     expect(plays).toEqual(thread ? [marker, author] : [marker]);
     expect(pane.scrollTop).toBe(75);
     expect(document.activeElement).toBe(menu);
     expect(captureUnreadReveal(pane, "unread")).toBeUndefined();
+  },
+);
+
+test.each([
+  [1, 1, true],
+  [1, 1.5, false],
+  [1, -2, false],
+  [1.25, -1, true],
+  [1.25, -1.015625, false],
+  [1.25, 1.25, false],
+] as const)(
+  "at zoom %s a %s CSS px shift allows the fade: %s",
+  async (zoom, shift, allowed) => {
+    const { pane, plays, confirm } = fixture();
+    Object.defineProperty(pane, "currentCSSZoom", { value: zoom });
+    await confirm(shift);
+    expect(plays).toHaveLength(allowed ? 1 : 0);
   },
 );
 

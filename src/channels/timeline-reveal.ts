@@ -38,9 +38,8 @@ export function captureUnreadReveal(pane: HTMLElement, id: string) {
         !isReadingVisible(pane) ||
         !divider?.hasAttribute("data-live-unread") ||
         !motionPreference()?.matches ||
-        // Fractional line boxes and rounded WebKit scroll offsets can differ
-        // by slightly more than a pixel at increased text sizes.
-        Math.abs(content.getBoundingClientRect().top - top) > 2
+        // Both rectangles are already in viewport CSS pixels, including zoom.
+        Math.abs(content.getBoundingClientRect().top - top) > 1
       )
         return;
       const bounds = divider.getBoundingClientRect();
