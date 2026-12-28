@@ -173,6 +173,15 @@ async function renderPair(
     if (!target || marker.nextElementSibling !== target)
       throw Error("Wrong target");
     const box = feed.getBoundingClientRect();
+    const divider = marker.getBoundingClientRect();
+    if (
+      getComputedStyle(marker).visibility !== "visible" ||
+      !divider.width ||
+      !divider.height ||
+      divider.top < box.top ||
+      divider.bottom > box.bottom
+    )
+      throw Error("Hidden unread divider");
     const top = target.getBoundingClientRect().top - box.top;
     if (top < 0 || top >= box.height)
       throw Error("Unread outside " + top + "/" + box.height);
