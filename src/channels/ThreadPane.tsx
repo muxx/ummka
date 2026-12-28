@@ -2635,7 +2635,6 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
   beginLink() {
-    this.acceptedReply = undefined;
     if (typeof this.props.arrivalRequest === "object")
       this.cancelLinkPosition();
     if (!this.jumping) return;
@@ -2908,6 +2907,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     signal: AbortSignal,
     landed: (notice?: PublishedLinkLanding) => void,
   ) {
+    this.acceptedReply = undefined;
     this.holdLinkEnd(this.props.state.replies.at(-1)?.id);
     this.cancelLinkPosition();
     const stop = restoreReadingLink(

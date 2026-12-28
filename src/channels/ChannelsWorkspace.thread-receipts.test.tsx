@@ -1026,7 +1026,7 @@ test.each([1, 1.25])(
   },
 );
 
-test.each(["send", "link", "direct"] as const)(
+test.each(["send", "link", "direct", "unresolved"] as const)(
   "pending acceptance resets the previous inset and respects %s placement",
   (destination) => {
     const reader = receiptReader();
@@ -1046,7 +1046,8 @@ test.each(["send", "link", "direct"] as const)(
     );
     const ref: { current: ThreadFeed | null } = { current: null };
     const view = (insert: boolean) => {
-      const linked = insert && destination !== "send";
+      const linked =
+        insert && (destination === "link" || destination === "direct");
       return (
         <ThreadFeed
           ref={ref}
@@ -1089,7 +1090,7 @@ test.each(["send", "link", "direct"] as const)(
         get: () => (pane.querySelectorAll("article").length === 1 ? 600 : 900),
       },
     });
-    let top = 300;
+    let top = destination === "unresolved" ? 150 : 300;
     const writes: number[] = [];
     Object.defineProperty(pane, "scrollTop", {
       get: () => top,
@@ -1102,19 +1103,22 @@ test.each(["send", "link", "direct"] as const)(
       () => pane.scrollHeight - pane.clientHeight,
     );
     fireEvent.scroll(pane);
-    start.style.marginBottom = "0.5px";
-    end.style.marginTop = "-0.5px";
+    if (destination !== "unresolved") {
+      start.style.marginBottom = "0.5px";
+      end.style.marginTop = "-0.5px";
+    }
     const feed = ref.current;
     if (!feed) throw Error("Missing feed");
     feed.showAcceptedReply(posted.id, pending.id);
-    if (destination === "link") feed.beginLink();
+    if (destination === "link" || destination === "unresolved")
+      feed.beginLink();
     ui.rerender(view(true));
-    if (destination !== "send") {
+    if (destination === "link" || destination === "direct") {
       expect(writes.every((y) => y < 600)).toBe(true);
       const target = pane.querySelector("article");
       expect(target?.hasAttribute("data-post-arrival")).toBe(true);
       expect(document.activeElement).toBe(target);
-    } else expect(pane.scrollTop).toBeGreaterThan(300);
+    } else expect(pane.scrollTop).toBe(600);
     expect(start.style.marginBottom).toBe("");
     expect(end.style.marginTop).toBe("");
   },
