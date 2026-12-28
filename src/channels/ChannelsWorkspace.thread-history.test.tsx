@@ -1376,6 +1376,8 @@ test.each([
   [1.25, "hidden inside pending", true],
   [1.25, "hidden inside before confirmation", true],
   [1.25, "hidden inside after confirmation", true],
+  [1.25, "hidden inside resize before confirmation", true],
+  [1.25, "hidden inside resize after confirmation", true],
   [1, "still", false],
   [1.25, "still", false],
   [1.25, "pending", false],
@@ -1536,15 +1538,20 @@ test.each([
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
       const top = feed.scrollTop;
       const textTop = text.getBoundingClientRect().top;
+      const resizeReply = () => {
+        const earlier = pane.getByText(before.message).closest(".thread-reply");
+        const resize = earlier && fits.get(earlier);
+        if (!resize) throw Error("Earlier reply is not observed");
+        act(() => resize([]));
+      };
+      if (movement.includes("resize")) resizeReply();
       if (hidden) {
         visibility.mockReturnValue("hidden");
         fireEvent(document, new Event("visibilitychange"));
       }
-      if (movement === "hidden inside before confirmation")
-        fireEvent.scroll(feed);
+      if (movement.endsWith("before confirmation")) fireEvent.scroll(feed);
       await act(async () => forward.resolve());
-      if (movement === "hidden inside after confirmation")
-        fireEvent.scroll(feed);
+      if (movement.endsWith("after confirmation")) fireEvent.scroll(feed);
       if (hidden) {
         expect(feed.scrollTop).toBe(top);
         expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
@@ -1560,11 +1567,8 @@ test.each([
       else expect(feed.scrollTop).toBe(top);
       const confirmed = feed.scrollTop;
       if (still) {
-        const earlier = pane.getByText(before.message).closest(".thread-reply");
-        const resize = earlier && fits.get(earlier);
-        if (!resize) throw Error("Earlier reply is not observed");
         growth = 37;
-        act(() => resize([]));
+        resizeReply();
         expect(feed.scrollTop).toBe(confirmed);
       }
     } finally {

@@ -2828,9 +2828,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       // End at the scroll limit cancels automatic placement without moving
       // the leading reply. Revalidate it against the reader's current place.
       if (moved || !this.savedPreview) this.rememberPreview(pane);
-      // A leading preview already accounts for this gesture. Its queued
-      // scroll must not discard the anchor before or after confirmation.
-      if (moved && this.savedPreview) observeTimelineOffset(pane);
+      // A resize may have saved the new offset before visibility changed.
+      // In either order the preview already includes this pending scroll.
+      if (this.savedPreview) observeTimelineOffset(pane);
       return;
     }
     this.restoreLayout(
