@@ -22,6 +22,8 @@ type SummaryRead = (
   address: ThreadHistoryAddress,
   signal: AbortSignal,
 ) => Promise<void>;
+// Loss of access ends this sweep without certifying the saved history.
+export type ThreadFillResult = "complete" | "incomplete";
 type Job = {
   readSummary?: SummaryRead;
   summaryOwner?: AbortSignal;
@@ -34,14 +36,15 @@ type Job = {
   afterFill?: () => Promise<void>;
   forward?: Cursor;
   olderTurn?: boolean;
+  recheckTail?: boolean;
   previous?: string;
   repeatedPendingTail?: boolean;
   verify?: boolean;
   older?: Cursor;
   retryAt: number;
   backoff: number;
-  promise: Promise<void>;
-  resolve: () => void;
+  promise: Promise<ThreadFillResult>;
+  resolve: (result: ThreadFillResult) => void;
   reject: (error: unknown) => void;
 };
 
@@ -167,7 +170,18 @@ export function accountThreadHistorySync(
   const keyOf = (a: ThreadHistoryAddress) =>
     JSON.stringify([a.channelId, a.rootId, a.collapsedThreads]);
 
-  async function step(job: Job) {
+  // Start verification at the signed head. After that, alternate its saved
+  // cursor with live work just as we do for ordinary backfill.
+  function nextPage(job: Job) {
+    if (job.verify && !job.older) return "head";
+    if (!job.olderTurn) {
+      if (job.forward) return "forward";
+      if (job.refresh) return "refresh";
+    }
+    return job.verify ? "verify" : "older";
+  }
+
+  async function step(job: Job): Promise<boolean | "incomplete"> {
     const { address, signal: controller } = job;
     const signal = controller.signal;
     if (job.readSummary) {
@@ -195,15 +209,18 @@ export function accountThreadHistorySync(
     }
     let query: ThreadPageRequest;
     let pendingTail = false;
-    const verifying = job.verify;
+    const turn = nextPage(job);
+    const verifying = turn === "head" || turn === "verify";
     if (verifying) {
       query = { ...address, direction: "up", cursor: job.older };
-    } else if (job.forward && !job.olderTurn) {
+    } else if (turn === "forward") {
       query = { ...address, direction: "down", cursor: job.forward };
     } else {
-      const refresh = job.refresh && !job.olderTurn;
+      const refresh = turn === "refresh";
       job.olderTurn = false;
       if (refresh) {
+        // Even a refused cursor can become usable while the archive advances.
+        job.recheckTail = true;
         job.refresh = false;
         job.previous = undefined;
       }
@@ -213,16 +230,20 @@ export function accountThreadHistorySync(
         position: { kind: refresh ? "latest" : "oldestInLatest" },
       });
       signal.throwIfAborted();
-      // A one-row slice at the start of a complete window cannot describe its
-      // far edge. Check that edge before declaring the whole job complete.
+      if (snapshot.kind === "unavailable") return "incomplete";
+      const atStart =
+        snapshot.kind === "ready" &&
+        (snapshot.up.kind === "end" ||
+          snapshot.up.kind === "restricted" ||
+          (snapshot.down.kind === "restricted" && !snapshot.replies.length));
+      // A local continuation or a refused older reply hides the far edge
+      // of this one-row slice. Only the latest slice can confirm the tail.
       let down = snapshot.kind === "ready" ? snapshot.down : undefined;
       if (
         !refresh &&
         !job.forward &&
         !job.refresh &&
-        snapshot.kind === "ready" &&
-        (snapshot.up.kind === "end" || snapshot.up.kind === "restricted") &&
-        down?.kind === "local"
+        (down?.kind === "restricted" || (atStart && down?.kind === "local"))
       ) {
         const latest = await read({
           ...address,
@@ -230,19 +251,12 @@ export function accountThreadHistorySync(
           position: { kind: "latest" },
         });
         signal.throwIfAborted();
-        if (latest.kind === "unavailable") {
-          job.afterFill = undefined;
-          return true;
-        }
+        if (latest.kind === "unavailable") return "incomplete";
         if (latest.kind === "missing") {
           job.refresh = true;
           return false;
         }
         down = latest.down;
-      }
-      if (snapshot.kind === "unavailable") {
-        job.afterFill = undefined;
-        return true;
       }
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
@@ -256,8 +270,8 @@ export function accountThreadHistorySync(
       } else if (refresh) {
         const last = snapshot.replies.at(-1);
         if (snapshot.down.kind === "restricted") {
-          job.afterFill = undefined;
-          return true;
+          job.olderTurn = true;
+          return job.verify ? false : "incomplete";
         }
         query = last
           ? {
@@ -268,12 +282,10 @@ export function accountThreadHistorySync(
           : { ...address, direction: "up" };
       } else {
         const edge = snapshot.up;
-        if (
-          edge.kind === "end" ||
-          edge.kind === "restricted" ||
-          (snapshot.down.kind === "restricted" && !snapshot.replies.length)
-        )
-          return !job.forward && !job.refresh && !job.verify;
+        if (atStart) {
+          if (job.forward || job.refresh || job.verify) return false;
+          return down?.kind === "restricted" ? "incomplete" : true;
+        }
         if (edge.kind !== "remote" && edge.kind !== "time")
           throw Error("Expected the beginning of the stored thread window.");
         query = {
@@ -298,32 +310,37 @@ export function accountThreadHistorySync(
     job.previous = token;
     const page = await fetch(query, signal);
     signal.throwIfAborted();
-    if (page.kind === "inaccessible") {
-      job.afterFill = undefined;
-      return true;
-    }
+    if (page.kind === "inaccessible") return "incomplete";
+    if (
+      (verifying || query.direction === "down") &&
+      page.next &&
+      query.cursor?.id === page.next.id &&
+      query.cursor.createAt === page.next.createAt
+    )
+      throw Error("Thread synchronization did not advance.");
     // A verification joining an in-flight older page still needs the signed head.
     if (
       verifying ||
       (job.verify &&
+        !job.older &&
         query.direction === "up" &&
         !query.cursor &&
         query.fromCreateAt === undefined)
     ) {
+      job.olderTurn = false;
       job.older = page.next ?? undefined;
       job.verify = !!page.next;
-      return !job.verify && !job.refresh;
+      // An interleaved request can share a page that predates a new reply.
+      // Let the ordinary SQLite edge check run before advancing the checkpoint.
+      return !job.verify && !job.refresh && !job.forward && !job.recheckTail;
     }
     if (query.direction === "down") {
-      if (
-        page.next &&
-        query.cursor?.id === page.next.id &&
-        query.cursor.createAt === page.next.createAt
-      )
-        throw Error("Thread synchronization did not advance.");
+      job.recheckTail = true;
       job.forward = page.next ?? undefined;
-      job.olderTurn = true;
     }
+    // Even a refresh with no saved cursor (a head read) yields to the
+    // interrupted verification. Do not replace its cursor with the new head.
+    if (query.direction === "down" || job.verify) job.olderTurn = true;
     return false;
   }
 
@@ -335,9 +352,8 @@ export function accountThreadHistorySync(
       (job.checkVisit && reconcileVisit)
     )
       return false;
-    // A queued verification starts at the latest page. Its subsequent
-    // pages walk the archive and must keep their signed cursor.
-    return job.verify ? !job.older : !job.forward && !job.olderTurn;
+    const turn = nextPage(job);
+    return turn === "head" || turn === "refresh";
   }
 
   async function drain() {
@@ -378,13 +394,13 @@ export function accountThreadHistorySync(
         else ordinaryTurn = Boolean(refreshTurn);
         const refresh = job.refresh;
         const olderTurn = job.olderTurn;
-        let complete: boolean;
+        let complete: boolean | "incomplete";
         const summary = job.readSummary;
         try {
           complete = await step(job);
           // A new event or a full fill can join while the summary is in flight.
           if (summary && (!job.readSummary || job.refresh)) complete = false;
-          if (complete && job.afterFill && jobs.get(key) === job) {
+          if (complete === true && job.afterFill && jobs.get(key) === job) {
             await job.afterFill();
             job.afterFill = undefined;
             complete = !job.refresh && !job.forward && !job.verify;
@@ -407,7 +423,7 @@ export function accountThreadHistorySync(
             [403, 404].includes(error.response.status)
           ) {
             jobs.delete(key);
-            job.resolve();
+            job.resolve("incomplete");
             continue;
           }
           const transient =
@@ -427,7 +443,9 @@ export function accountThreadHistorySync(
         }
         if (jobs.get(key) !== job) continue;
         jobs.delete(key);
-        if (complete && !(job.checkVisit && reconcileVisit)) job.resolve();
+        if (complete === "incomplete") job.resolve("incomplete");
+        else if (complete && !(job.checkVisit && reconcileVisit))
+          job.resolve("complete");
         else jobs.set(key, job);
       }
     } finally {
@@ -496,7 +514,7 @@ export function accountThreadHistorySync(
       return existing.promise;
     }
     if (!jobs.size) ordinaryTurn = false;
-    const promise: Promise<void> = new Promise<void>((resolve, reject) => {
+    const promise: Job["promise"] = new Promise((resolve, reject) => {
       jobs.set(key, {
         address,
         readSummary,

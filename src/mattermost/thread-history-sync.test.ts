@@ -5,6 +5,7 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "./local-history.ts";
+import { shareThreadPage } from "./shared-thread-page.ts";
 import {
   accountBackgroundPages,
   accountThreadHistorySync,
@@ -152,7 +153,7 @@ test("ends work on lost access and rejects a repeated continuation", async () =>
   );
   await expect(sync.ensure(address)).rejects.toThrow("did not advance");
   denied = true;
-  await expect(sync.ensure(address)).resolves.toBeUndefined();
+  await expect(sync.ensure(address)).resolves.toBe("incomplete");
 });
 
 test.each([403, 404])(
@@ -169,8 +170,8 @@ test.each([403, 404])(
     );
     const first = worker.ensure(address, false, true);
     const next = worker.ensure({ ...address, rootId: "another" }, false, true);
-    await expect(first).resolves.toBeUndefined();
-    await expect(next).resolves.toBeUndefined();
+    await expect(first).resolves.toBe("incomplete");
+    await expect(next).resolves.toBe("complete");
     expect(page).toHaveBeenCalledTimes(2);
   },
 );
@@ -218,7 +219,7 @@ test("unfollowing cancels background work but keeps a fill requested by a visit"
     name: "AbortError",
   });
   sync.cancel((_address, fromVisit) => !fromVisit);
-  await Promise.all([cancelled, expect(visited).resolves.toBeUndefined()]);
+  await Promise.all([cancelled, expect(visited).resolves.toBe("incomplete")]);
   account.abort();
 });
 
@@ -865,4 +866,186 @@ test("a superseded visit delta does not take a ready reply refresh turn", async 
   ]);
   expect(calls.slice(0, 3)).toEqual([address.rootId, "visit current", "fresh"]);
   expect(calls).toContain("visit previous");
+});
+
+test("a reply announced during verification does not wait behind 637 replies", async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(637)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async ({ direction, cursor: edge }) => {
+      calls.push(`${direction} ${edge?.id ?? "head"}`);
+      if (!edge) await first;
+      const older = (edge?.createAt ?? 638) - 60;
+      return {
+        kind: "page",
+        next: direction === "up" && older > 1 ? cursor(older) : null,
+      };
+    },
+  );
+  const archive = worker.ensure(address, false, true);
+  expect(worker.ensure(address)).toBe(archive);
+  expect(worker.ensure(address)).toBe(archive);
+  release();
+  await archive;
+  expect(calls).toEqual([
+    "up head",
+    "down 637",
+    ...Array.from({ length: 10 }, (_, n) => `up ${578 - 60 * n}`),
+  ]);
+});
+
+test("verification and new replies alternate without losing either continuation", async () => {
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(117)],
+      up: { kind: "end" },
+      down: calls.includes("down 117")
+        ? { kind: "end" }
+        : { kind: "pendingTail", cursor: cursor(117) },
+    }),
+    async ({ direction, cursor: edge }) => {
+      calls.push(`${direction} ${edge?.id ?? "head"}`);
+      if (direction === "up")
+        return { kind: "page", next: edge ? null : cursor(58) };
+      return { kind: "page", next: edge?.id === "117" ? cursor(177) : null };
+    },
+  );
+  await worker.ensure(address, true, true);
+  expect(calls).toEqual(["up head", "down 117", "up 58", "down 177"]);
+});
+
+test("a rate-limited live turn retries before resuming the interrupted archive", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const calls: string[] = [];
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({
+        kind: "ready",
+        root: row(0),
+        replies: [row(100)],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      }),
+      async ({ direction, cursor: edge }) => {
+        calls.push(`${direction} ${edge?.id ?? "head"}`);
+        if (calls.length === 2)
+          throw new ResponseError(
+            new Response(null, {
+              status: 429,
+              headers: { "Retry-After": "9" },
+            }),
+          );
+        return { kind: "page", next: edge ? null : cursor(41) };
+      },
+    );
+    const done = worker.ensure(address, true, true);
+    await vi.advanceTimersByTimeAsync(8999);
+    expect(calls).toEqual(["up head", "down 100"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(calls).toEqual(["up head", "down 100", "down 100", "up 41"]);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a denied fresh page stops verification without advancing the checkpoint", async () => {
+  const afterFill = vi.fn(async () => {});
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(100)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async ({ direction }) => {
+      calls.push(direction);
+      if (direction === "down") return { kind: "inaccessible" };
+      return { kind: "page", next: cursor(41) };
+    },
+    async () => ({ verify: true, afterFill }),
+  );
+  await expect(worker.ensure(address, true, false, true)).resolves.toBe(
+    "incomplete",
+  );
+  expect(calls).toEqual(["up", "down"]);
+  expect(afterFill).not.toHaveBeenCalled();
+});
+
+test("verification rechecks a pending tail after sharing a stale foreground page", async () => {
+  const lifetime = new AbortController();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: string[] = [];
+  let pending = true;
+  const shared = shareThreadPage(async ({ direction, cursor: edge }) => {
+    calls.push(`${direction} ${edge?.id ?? "head"}`);
+    if (direction === "up")
+      return { kind: "page" as const, next: edge ? null : cursor(41) };
+    if (calls.length === 1) await held;
+    else pending = false;
+    return { kind: "page" as const, next: null };
+  }, lifetime.signal);
+  const foreground = shared({
+    ...address,
+    direction: "down",
+    cursor: cursor(100),
+  });
+  const worker = accountThreadHistorySync(
+    lifetime.signal,
+    async ({ position }) => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(position.kind === "latest" ? 100 : 1)],
+      up: { kind: "end" },
+      down:
+        position.kind !== "latest"
+          ? { kind: "local", cursor: cursor(1) }
+          : pending
+            ? { kind: "pendingTail", cursor: cursor(100) }
+            : { kind: "end" },
+    }),
+    (query, signal) => {
+      const page = shared(query, signal);
+      if (query.direction === "down") release();
+      return page;
+    },
+    async () => ({
+      verify: true,
+      afterFill: async () => {
+        calls.push(pending ? "premature checkpoint" : "checkpoint");
+      },
+    }),
+  );
+  await Promise.all([foreground, worker.ensure(address, true, false, true)]);
+  expect(calls).toEqual([
+    "down 100",
+    "up head",
+    "up 41",
+    "down 100",
+    "checkpoint",
+  ]);
 });

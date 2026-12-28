@@ -3042,8 +3042,9 @@ export async function openAccountRestConnection(
         );
       return sharedThreadPage(query, signal);
     },
-    completeThreadHistory: (address: ThreadHistoryAddress, refresh = true) =>
-      threadHistorySync.ensure(address, refresh, false, true),
+    async completeThreadHistory(address: ThreadHistoryAddress, refresh = true) {
+      await threadHistorySync.ensure(address, refresh, false, true);
+    },
     readSearchTimezone(signal?: AbortSignal) {
       return readWhileOpen(
         () => readSearchTimezone(config, userId, signal),
@@ -4830,8 +4831,9 @@ export async function openAccountRestConnection(
       confirmAbsent: (teamId, channelId, signal) =>
         api.reconcileChannelMembership(teamId, channelId, "absent", signal),
       following: checkThreadHead,
-      summary: (address, owner) =>
-        threadHistorySync.summary(address, readSummary, owner),
+      async summary(address, owner) {
+        await threadHistorySync.summary(address, readSummary, owner);
+      },
       async page(query, signal) {
         let receipt:
           | import("./channel-history-refresh.ts").HistoryPageReceipt
