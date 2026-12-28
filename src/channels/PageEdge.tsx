@@ -47,11 +47,15 @@ export function PageEdge({
     >
       {surface === "history" ? (
         <>
-          <div className="page-edge__line">{content}</div>
+          <div className="page-edge__line">
+            <div className="page-edge__content">{content}</div>
+          </div>
           {progress && (
             <div className="page-edge__line" aria-hidden="true">
-              <span className="page-edge__caption">{description}</span>
-              {children}
+              <div className="page-edge__content">
+                <span className="page-edge__caption">{description}</span>
+                {children}
+              </div>
             </div>
           )}
         </>

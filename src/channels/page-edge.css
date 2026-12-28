@@ -34,12 +34,20 @@
   min-width: 6px;
   border-top: 1px dashed var(--strong-divider);
 }
-.page-edge__line::before,
-.page-edge__line .page-edge__caption:not(:empty) {
-  margin-right: 10px;
+.page-edge__content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin: 0 5px;
 }
-.page-edge__line .page-edge__action {
-  margin-right: 10px;
+.page-edge__content > * {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 5px;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .page-edge__caption {
   display: flex;
