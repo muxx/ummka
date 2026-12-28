@@ -4,7 +4,26 @@ import {
   leadingTimelineContent,
 } from "./timeline-viewport.ts";
 
-export const timelineRevealTiming = { duration: 180, easing: "ease-out" };
+export function revealTimelinePart(
+  motion: MediaQueryList,
+  node: Element,
+  frames: Keyframe[],
+) {
+  const animation = node.animate?.(frames, {
+    duration: 180,
+    easing: "ease-out",
+  });
+  if (!animation) return;
+  const detach = () => motion.removeEventListener?.("change", stop);
+  const stop = () => {
+    detach();
+    animation.cancel();
+  };
+  motion.addEventListener?.("change", stop);
+  animation.onfinish = detach;
+  animation.oncancel = detach;
+  return stop;
+}
 
 // Reveal only a boundary added to an already visible post. A new visit,
 // a jump to another window or a hidden confirmation starts fully visible.
@@ -13,9 +32,10 @@ export function captureUnreadReveal(
   id: string,
   paneVisible: () => boolean,
 ) {
+  const motion = motionPreference();
   if (
     !paneVisible() ||
-    !motionPreference()?.matches ||
+    !motion?.matches ||
     !isReadingVisible(pane) ||
     !pane.animate ||
     pane.querySelector("[data-live-unread]")
@@ -43,7 +63,7 @@ export function captureUnreadReveal(
         !isReadingVisible(pane) ||
         !divider?.hasAttribute("data-live-unread") ||
         !paneVisible() ||
-        !motionPreference()?.matches ||
+        !motion?.matches ||
         // Both rectangles are already in viewport CSS pixels, including zoom.
         Math.abs(content.getBoundingClientRect().top - top) > 1
       )
@@ -52,7 +72,7 @@ export function captureUnreadReveal(
       const frame = pane.getBoundingClientRect();
       if (bounds.top < frame.top || bounds.bottom > frame.bottom) return;
       const fade = (node: Element) =>
-        node.animate([{ opacity: 0 }, { opacity: 1 }], timelineRevealTiming);
+        revealTimelinePart(motion, node, [{ opacity: 0 }, { opacity: 1 }]);
       fade(divider);
       if (grouped && !row.hasAttribute("data-continuation")) {
         // The permalink and menu were already available in the continuation.

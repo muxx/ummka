@@ -65,7 +65,7 @@ import {
   TimelineRowState,
 } from "./TimelinePostProvider.tsx";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
-import { timelineRevealTiming } from "./timeline-reveal.ts";
+import { revealTimelinePart } from "./timeline-reveal.ts";
 import {
   OwnPublishedPost,
   type TimelinePostRevision,
@@ -162,7 +162,9 @@ function useReplyCountReveal(
   useLayoutEffect(() => {
     const reveal = id && awaitingCount.current === id && visible;
     awaitingCount.current = visible ? null : id;
-    if (!reveal || !motionPreference()?.matches) return;
+    if (!reveal) return;
+    const motion = motionPreference();
+    if (!motion?.matches) return;
     const button = postElement.current?.querySelector<HTMLElement>(
       ".timeline-thread-count",
     );
@@ -178,14 +180,10 @@ function useReplyCountReveal(
       return;
     // Grow the row by its actual (possibly wrapped) height. The timeline's
     // resize observer keeps the reading position through each layout.
-    const animation = button.animate?.(
-      [
-        { marginTop: `-${button.offsetHeight}px`, clipPath: "inset(100% 0 0)" },
-        { marginTop: getComputedStyle(button).marginTop, clipPath: "inset(0)" },
-      ],
-      timelineRevealTiming,
-    );
-    return () => animation?.cancel();
+    return revealTimelinePart(motion, button, [
+      { marginTop: `-${button.offsetHeight}px`, clipPath: "inset(100% 0 0)" },
+      { marginTop: getComputedStyle(button).marginTop, clipPath: "inset(0)" },
+    ]);
   }, [id, visible, postElement]);
 }
 

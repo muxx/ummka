@@ -633,12 +633,10 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.position.isLayoutScroll(pane)
     )
       this.linkedPost = undefined;
-    const changingWindow =
-      !!this.linkedPost ||
-      previous.historical ||
-      this.props.historical ||
-      edgeLoading(this.props.edgeReads);
-    const historical = changingWindow || edgeLoading(previous.edgeReads);
+    const navigating = !!this.linkedPost || edgeLoading(this.props.edgeReads);
+    const hasNewer = previous.historical || this.props.historical;
+    const historical =
+      navigating || hasNewer || edgeLoading(previous.edgeReads);
     const append =
       !historical &&
       previous.page?.newer.kind === "end" &&
@@ -723,9 +721,11 @@ class TimelineScroller extends Component<ScrollProps> {
       place,
       // Measure before the gap disappears. The live marker can follow in
       // a second commit before paint, after the post has already moved.
-      // Finishing this very gap may be the only pre-paint sample.
       revealUnread:
-        !changingWindow &&
+        !navigating &&
+        // An unread window may still have newer pages on both sides of
+        // confirmation. The same gap and visible post identify the visit.
+        (!hasNewer || id === this.props.confirmedUnread) &&
         !this.pendingReturn &&
         previous.channelId === this.props.channelId &&
         previous.unread === this.props.unread &&

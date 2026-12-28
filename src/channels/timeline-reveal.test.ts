@@ -31,7 +31,8 @@ function fixture({ thread = false, reduced = false } = {}) {
   const marker = document.createElement("div");
   marker.setAttribute("data-live-unread", "");
   let y = 202;
-  vi.stubGlobal("matchMedia", () => ({ matches: !reduced }));
+  const preference = Object.assign(new EventTarget(), { matches: !reduced });
+  vi.stubGlobal("matchMedia", () => preference);
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function (this: Element) {
       if (this === pane) return new DOMRect(0, 0, 390, 500);
@@ -40,16 +41,21 @@ function fixture({ thread = false, reduced = false } = {}) {
     },
   );
   const plays: Element[] = [];
+  const animations: Animation[] = [];
   for (const node of [pane, marker, ...pane.querySelectorAll("*")]) {
     node.animate = vi.fn(function (this: Element) {
       plays.push(this);
-      return {} as Animation;
+      const animation = { cancel: vi.fn() } as unknown as Animation;
+      animations.push(animation);
+      return animation;
     });
   }
   let visible = true;
   const reveal = captureUnreadReveal(pane, "unread", () => visible);
   return {
     pane,
+    preference,
+    animations,
     timestamp,
     cover: () => {
       visible = false;
@@ -112,5 +118,26 @@ test.each(["reduced", "hidden", "covered", "moved", "unmounted"])(
     if (mode === "unmounted") pane.remove();
     await confirm(mode === "moved" ? 20 : 0);
     expect(plays).toHaveLength(0);
+  },
+);
+
+test.each(["running", "finished", "cancelled"])(
+  "motion changes only stop running effects (%s)",
+  async (state) => {
+    const { preference, animations, confirm } = fixture({ thread: true });
+    await confirm();
+    expect(animations).toHaveLength(2);
+    for (const animation of animations) {
+      const event = new Event("finish") as AnimationPlaybackEvent;
+      if (state === "finished") animation.onfinish?.(event);
+      if (state === "cancelled") animation.oncancel?.(event);
+    }
+    preference.matches = false;
+    preference.dispatchEvent(new Event("change"));
+    preference.dispatchEvent(new Event("change"));
+    for (const animation of animations)
+      expect(animation.cancel).toHaveBeenCalledTimes(
+        state === "running" ? 1 : 0,
+      );
   },
 );

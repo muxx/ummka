@@ -1320,6 +1320,7 @@ test.each([
   "loading",
   "other loading",
   "leading loading",
+  "newer loading",
   "uncovered",
   "covered",
   "hidden",
@@ -1334,6 +1335,7 @@ test.each([
     const mine = post("mine", 2, "me");
     const after = post("after", 3);
     const leading = movement === "leading loading";
+    const newer = movement === "newer loading";
     const show = (step: "empty" | "gap" | "filled") => (
       <PaneVisible
         value={
@@ -1346,23 +1348,24 @@ test.each([
           edgeReads={
             step === "gap" && movement.endsWith("loading")
               ? {
-                  [movement === "loading" ? after.id : "older"]: {
+                  [movement === "loading" || newer ? after.id : "older"]: {
                     postId: movement === "other loading" ? seen.id : after.id,
                     status: "loading",
                   },
                 }
               : undefined
           }
-          page={
-            step === "filled"
+          page={{
+            ...(step === "filled"
               ? page(after, mine, seen)
               : leading
                 ? { ...page(after), older: { kind: "more", postId: after.id } }
                 : {
                     ...page(after, seen),
                     gapsBefore: step === "gap" ? [after.id] : [],
-                  }
-          }
+                  }),
+            newer: newer ? { kind: "more", postId: after.id } : end,
+          }}
           unread={unread}
           initialUnreadId={step === "empty" ? null : after.id}
           initialUnreadGapId={step === "gap" ? after.id : null}
@@ -1442,7 +1445,9 @@ test.each([
     );
     await Promise.resolve();
     expect(divider.animate).toHaveBeenCalledTimes(
-      movement === "opening" || movement === "loading" || leading ? 1 : 0,
+      movement === "opening" || movement === "loading" || leading || newer
+        ? 1
+        : 0,
     );
     expect(offset()).toBe(before);
   },
