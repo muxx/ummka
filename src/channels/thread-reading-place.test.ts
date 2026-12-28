@@ -337,7 +337,7 @@ test.each([1, 1.25])(
     const { pane, rows } = replies();
     Object.defineProperties(pane, {
       currentCSSZoom: { value: zoom },
-      clientHeight: { value: 115 },
+      clientHeight: { value: 115, configurable: true },
     });
     const rect = (top: number, height: number) =>
       new DOMRect(0, top * zoom, 290 * zoom, height * zoom);
@@ -362,5 +362,19 @@ test.each([1, 1.25])(
     expect(direct).toBe(2);
     expect(confirmedReplyOffset(pane, target, 86, 5, false)).toBe(direct);
     expect(confirmedReplyOffset(pane, target, 86, 5, true)).toBe(1);
+
+    // A compact multiline system post has no author heading to clear the date.
+    Object.defineProperty(pane, "clientHeight", { value: 75 });
+    body.querySelector("header")?.remove();
+    text.textContent = "First visible line";
+    text.getBoundingClientRect = () => rect(105, 120);
+    mockTextLines(() => 105 * zoom, 28 * zoom);
+    const system = threadUnreadInset(pane, marker) + 19;
+    expect(system + 5).toBeGreaterThanOrEqual(35);
+    expect(system + 5 + 27.5 / zoom).toBeLessThanOrEqual(75);
+    expect(confirmedReplyOffset(pane, target, 15, undefined, false)).toBe(
+      system,
+    );
+    expect(confirmedReplyOffset(pane, target, 15, undefined, true)).toBe(15);
   },
 );

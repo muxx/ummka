@@ -185,10 +185,8 @@ export function confirmedReplyOffset(
 function readableReplyOffset(pane: HTMLElement, row: HTMLElement, gap: number) {
   const wanted = replyTop(pane);
   const zoom = pane.currentCSSZoom ?? 1;
-  const clear = Math.max(
-    wanted,
-    Math.ceil(dateInset(row, pane.clientHeight * zoom) / zoom + gap),
-  );
+  const date = dateInset(row, Infinity) / zoom;
+  const clear = Math.max(wanted, Math.ceil(date + gap));
   const box = row.getBoundingClientRect();
   if (clear + box.height / zoom <= pane.clientHeight) return clear;
   const bounds = replyContentBounds(pane, row);
@@ -208,6 +206,9 @@ function readableReplyOffset(pane: HTMLElement, row: HTMLElement, gap: number) {
   );
   const limit = Math.floor(pane.clientHeight - (bottom - box.top) / zoom);
   if (clear <= limit) return clear;
+  // A compact system message can start under the date even at the
+  // preferred inset. Give the first line priority over the divider.
+  const readable = Math.max(wanted, Math.ceil(date - bounds.inset));
   // Leave a layout pixel for fractional scroll quantization at the fold.
-  return Math.min(wanted, Math.max(-bounds.inset, limit - 1));
+  return Math.min(readable, Math.max(-bounds.inset, limit - 1));
 }
