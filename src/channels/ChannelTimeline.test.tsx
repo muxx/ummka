@@ -1321,6 +1321,9 @@ test.each([
   "other loading",
   "leading loading",
   "newer loading",
+  "own gap loading",
+  "own gap newer loading",
+  "cover during reveal",
   "uncovered",
   "covered",
   "hidden",
@@ -1335,10 +1338,13 @@ test.each([
     const mine = post("mine", 2, "me");
     const after = post("after", 3);
     const leading = movement === "leading loading";
-    const newer = movement === "newer loading";
-    const show = (step: "empty" | "gap" | "filled") => (
+    const newer = movement.endsWith("newer loading");
+    const ownGap = movement.startsWith("own gap");
+    const gap = ownGap ? mine.id : after.id;
+    const show = (step: "empty" | "gap" | "filled", covered = false) => (
       <PaneVisible
         value={
+          !covered &&
           movement !== "covered" &&
           (movement !== "uncovered" || step === "filled")
         }
@@ -1348,8 +1354,8 @@ test.each([
           edgeReads={
             step === "gap" && movement.endsWith("loading")
               ? {
-                  [movement === "loading" || newer ? after.id : "older"]: {
-                    postId: movement === "other loading" ? seen.id : after.id,
+                  [movement === "loading" || newer || ownGap ? gap : "older"]: {
+                    postId: movement === "other loading" ? seen.id : gap,
                     status: "loading",
                   },
                 }
@@ -1361,14 +1367,14 @@ test.each([
               : leading
                 ? { ...page(after), older: { kind: "more", postId: after.id } }
                 : {
-                    ...page(after, seen),
-                    gapsBefore: step === "gap" ? [after.id] : [],
+                    ...(ownGap ? page(after, mine, seen) : page(after, seen)),
+                    gapsBefore: step === "gap" ? [gap] : [],
                   }),
             newer: newer ? { kind: "more", postId: after.id } : end,
           }}
           unread={unread}
           initialUnreadId={step === "empty" ? null : after.id}
-          initialUnreadGapId={step === "gap" ? after.id : null}
+          initialUnreadGapId={step === "gap" ? gap : null}
         />
       </PaneVisible>
     );
@@ -1389,7 +1395,10 @@ test.each([
         if (this.classList.contains("timeline-gap")) return at(800, 50);
         if (this.hasAttribute("data-live-unread")) return at(1000, 20);
         if (this.dataset.postId === seen.id) return at(600, 200);
-        if (this.dataset.postId === mine.id) return at(800, 200);
+        if (this.dataset.postId === mine.id)
+          return ownGap && pane.querySelector(".timeline-gap")
+            ? at(850, 40)
+            : at(800, 200);
         if (
           this.dataset.postId === after.id &&
           leading &&
@@ -1399,7 +1408,9 @@ test.each([
         if (this.dataset.postId === after.id)
           return at(
             pane.querySelector(".timeline-gap")
-              ? 850
+              ? ownGap
+                ? 890
+                : 850
               : pane.querySelector("[data-live-unread]")
                 ? 1020
                 : 1000,
@@ -1412,7 +1423,7 @@ test.each([
             // Only their initial and final layout reach the screen.
             if (
               pane.querySelector('[data-post-id="mine"]') &&
-              !pane.querySelector("[data-live-unread]")
+              !pane.querySelector(".timeline-gap, [data-live-unread]")
             )
               return at(979, 400);
             return article.getBoundingClientRect();
@@ -1433,23 +1444,39 @@ test.each([
     }
     const offset = () =>
       pane.querySelector('[data-post-id="after"]')?.getBoundingClientRect().top;
+    if (ownGap) {
+      const row = pane.querySelector<HTMLElement>('[data-post-id="after"]');
+      if (!row) throw Error("Missing incoming row");
+      row.tabIndex = -1;
+      row.focus();
+    }
     const before = offset();
-    expect(before).toBe((moved ? 18 : 118) * zoom);
+    expect(before).toBe((moved ? 18 : ownGap ? 158 : 118) * zoom);
     pane.animate = vi.fn();
     view.rerender(show("filled"));
     const divider = pane.querySelector<HTMLElement>("[data-live-unread]");
     if (!divider) throw new Error("Missing unread divider");
-    divider.animate = vi.fn();
+    const cancel = vi.fn();
+    divider.animate = vi.fn(() => ({ cancel }) as unknown as Animation);
     expect(divider.nextElementSibling?.getAttribute("data-post-id")).toBe(
       after.id,
     );
     await Promise.resolve();
     expect(divider.animate).toHaveBeenCalledTimes(
-      movement === "opening" || movement === "loading" || leading || newer
+      movement === "opening" ||
+        movement === "loading" ||
+        leading ||
+        newer ||
+        ownGap ||
+        movement === "cover during reveal"
         ? 1
         : 0,
     );
     expect(offset()).toBe(before);
+    if (movement === "cover during reveal") {
+      view.rerender(show("filled", true));
+      expect(cancel).toHaveBeenCalledOnce();
+    }
   },
 );
 

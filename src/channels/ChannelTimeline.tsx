@@ -60,7 +60,7 @@ import type {
   TimelineDirection,
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
-import { captureUnreadReveal } from "./timeline-reveal.ts";
+import { UnreadReveal } from "./timeline-reveal.ts";
 import {
   createTimelineScrollInput,
   startsTimelineDrag,
@@ -220,6 +220,7 @@ const readingFocusSelector =
   "article[data-post-id], [data-channel-edge], [data-history-gap]";
 
 class TimelineScroller extends Component<ScrollProps> {
+  private readonly unreadReveal = new UnreadReveal();
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
@@ -606,6 +607,7 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   componentWillUnmount() {
+    this.unreadReveal.cancel();
     this.finishFocusScroll();
     this.cancelArrival();
     this.resize?.disconnect();
@@ -725,17 +727,15 @@ class TimelineScroller extends Component<ScrollProps> {
         !navigating &&
         // An unread window may still have newer pages on both sides of
         // confirmation. The same gap and visible post identify the visit.
-        (!hasNewer || id === this.props.confirmedUnread) &&
+        (!hasNewer || id) &&
         !this.pendingReturn &&
         previous.channelId === this.props.channelId &&
         previous.unread === this.props.unread &&
         !previous.confirmedUnread &&
         this.props.confirmedUnread &&
-        !edgeLoading(
-          previous.edgeReads,
-          id === this.props.confirmedUnread ? id : undefined,
-        )
-          ? captureUnreadReveal(
+        // The gap may end at our own post before the first incoming one.
+        !edgeLoading(previous.edgeReads, id)
+          ? this.unreadReveal.capture(
               pane,
               this.props.confirmedUnread,
               () => previous.paneVisible && this.props.paneVisible,
@@ -769,6 +769,7 @@ class TimelineScroller extends Component<ScrollProps> {
     _state: unknown,
     snapshot: ScrollSnapshot | "hidden",
   ) {
+    if (!this.props.paneVisible) this.unreadReveal.cancel();
     const pane = this.pane.current;
     if (previous.channelId !== this.props.channelId) {
       // The pane is reused. A pending native scroll belongs to the old

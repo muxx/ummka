@@ -1,5 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
-import { captureUnreadReveal } from "./timeline-reveal.ts";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { UnreadReveal } from "./timeline-reveal.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -51,7 +51,9 @@ function fixture({ thread = false, reduced = false } = {}) {
     });
   }
   let visible = true;
-  const reveal = captureUnreadReveal(pane, "unread", () => visible);
+  const effect = new UnreadReveal();
+  onTestFinished(() => effect.cancel());
+  const reveal = effect.capture(pane, "unread", () => visible);
   return {
     pane,
     preference,
@@ -85,7 +87,9 @@ test.each([true, false])(
     expect(plays).toEqual(thread ? [marker, author] : [marker]);
     expect(pane.scrollTop).toBe(75);
     expect(document.activeElement).toBe(timestamp);
-    expect(captureUnreadReveal(pane, "unread", () => true)).toBeUndefined();
+    expect(
+      new UnreadReveal().capture(pane, "unread", () => true),
+    ).toBeUndefined();
   },
 );
 
@@ -141,3 +145,13 @@ test.each(["running", "finished", "cancelled"])(
       );
   },
 );
+
+test("hide stops every running part of a late reveal", async () => {
+  const { confirm, animations } = fixture({ thread: true });
+  await confirm();
+  expect(animations).toHaveLength(2);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  for (const animation of animations)
+    expect(animation.cancel).toHaveBeenCalledOnce();
+});

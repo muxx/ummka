@@ -129,7 +129,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
-import { captureUnreadReveal } from "./timeline-reveal.ts";
+import { UnreadReveal } from "./timeline-reveal.ts";
 import {
   createTimelineScrollInput,
   startsTimelineDrag,
@@ -2852,6 +2852,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.rememberPlace();
     },
   };
+  private readonly unreadReveal = new UnreadReveal();
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
@@ -3086,6 +3087,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   componentWillUnmount() {
+    this.unreadReveal.cancel();
     this.jumping?.abort();
     this.jumping = undefined;
     this.pane.current?.ownerDocument.removeEventListener(
@@ -3317,7 +3319,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         !previous.focusedId &&
         this.props.arrivalRequest === undefined &&
         !this.props.retainedPlace
-          ? captureUnreadReveal(
+          ? this.unreadReveal.capture(
               pane,
               this.props.firstUnread,
               () => previous.paneVisible && this.props.paneVisible,
@@ -3588,6 +3590,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     _state: unknown,
     snapshot: FeedSnapshot | null,
   ) {
+    if (!this.props.paneVisible) this.unreadReveal.cancel();
     if (
       previous.focusedId !== this.props.focusedId ||
       previous.arrivalRequest !== this.props.arrivalRequest
