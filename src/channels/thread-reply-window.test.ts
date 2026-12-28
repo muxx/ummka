@@ -683,6 +683,42 @@ test("publishes replies with only one local batch for the unknown visible author
   reopened.close();
 });
 
+test("late membership cannot confirm a cached unread row during a held forward SQLite page", async () => {
+  const parent = { ...local("r", 1), rootId: null };
+  const before = local("a", 130),
+    candidate = local("b", 151);
+  const localPage = pendingPage<{ kind: "unavailable"; reason: "deleted" }>();
+  const readLocal = vi.fn().mockReturnValue(localPage.promise);
+  const signed = pendingPage<ReturnType<typeof page>>();
+  const readThreadPage = vi.fn().mockReturnValue(signed.promise);
+  const view = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      opensAtEnd: true,
+      replies: [before, candidate],
+      up: { status: "end" },
+      down: { status: "ready", cursor: candidate, local: readLocal },
+    },
+  );
+  const held = view.more("down");
+  await vi.waitFor(() => expect(readLocal).toHaveBeenCalledOnce());
+  expect(view.getSnapshot().down.status).toBe("loading");
+  const mark = { lastViewedAt: 140, userId: "v".repeat(26) };
+  expect(view.getUnreadPosition(mark, true)?.kind).toBe("pending");
+  const opening = view.open(mark);
+  await vi.waitFor(() => expect(readThreadPage).toHaveBeenCalledTimes(2));
+  expect(view.getUnreadPosition(mark)?.kind).toBe("pending");
+  localPage.resolve({ kind: "unavailable", reason: "deleted" });
+  signed.resolve(page([]));
+  await Promise.all([held, opening]);
+  expect(view.getSnapshot().unavailable).toBeUndefined();
+  view.close();
+});
+
 test("a later profile receipt and a reply deletion stay effective during a held local read", async () => {
   const removed = { ...local("e", 160), userId: "w".repeat(26) };
   const stored = pendingPage<typeof savedProfiles>();
@@ -3531,39 +3567,3 @@ test.each([false, true])(
     expect(messages(view)).toEqual(["o"]);
   },
 );
-
-test("late membership cannot confirm a cached unread row during a held forward SQLite page", async () => {
-  const parent = { ...local("r", 1), rootId: null };
-  const before = local("a", 130),
-    candidate = local("b", 151);
-  const localPage = pendingPage<{ kind: "unavailable"; reason: "deleted" }>();
-  const readLocal = vi.fn().mockReturnValue(localPage.promise);
-  const signed = pendingPage<ReturnType<typeof page>>();
-  const readThreadPage = vi.fn().mockReturnValue(signed.promise);
-  const view = openThreadReplyWindow(
-    { readThreadPage },
-    scope,
-    undefined,
-    parent,
-    {
-      root: parent,
-      opensAtEnd: true,
-      replies: [before, candidate],
-      up: { status: "end" },
-      down: { status: "ready", cursor: candidate, local: readLocal },
-    },
-  );
-  const held = view.more("down");
-  await vi.waitFor(() => expect(readLocal).toHaveBeenCalledOnce());
-  expect(view.getSnapshot().down.status).toBe("loading");
-  const mark = { lastViewedAt: 140, userId: "v".repeat(26) };
-  expect(view.getUnreadPosition(mark, true)?.kind).toBe("pending");
-  const opening = view.open(mark);
-  await vi.waitFor(() => expect(readThreadPage).toHaveBeenCalledTimes(2));
-  expect(view.getUnreadPosition(mark)?.kind).toBe("pending");
-  localPage.resolve({ kind: "unavailable", reason: "deleted" });
-  signed.resolve(page([]));
-  await Promise.all([held, opening]);
-  expect(view.getSnapshot().unavailable).toBeUndefined();
-  view.close();
-});
