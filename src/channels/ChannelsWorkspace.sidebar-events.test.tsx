@@ -1005,6 +1005,7 @@ test("a direct conversation stays open while a followed reply updates the Thread
   const channel = await screen.findByText(root.message);
   const nav = await screen.findByRole("button", { name: "Threads" });
   expect(nav.querySelector(".workspace-unread")).toBeNull();
+  expect(nav.hasAttribute("data-unread")).toBe(false);
   account.readFollowedThreadTotals.mockResolvedValue({
     ...counts,
     totalUnreadThreads: 1,
@@ -1021,6 +1022,7 @@ test("a direct conversation stays open while a followed reply updates the Thread
   }
   await updated();
   expect(nav.querySelector(".workspace-unread")).toBeTruthy();
+  expect(nav.hasAttribute("data-unread")).toBe(true);
   await updated();
   expect(nav.getAttribute("aria-label")).toMatch(/: 1$/);
   account.readFollowedThreadTotals.mockResolvedValue({
@@ -1030,9 +1032,11 @@ test("a direct conversation stays open while a followed reply updates the Thread
   });
   await updated();
   expect(nav.querySelector(".workspace-count")?.textContent).toBe("2");
+  expect(nav.hasAttribute("data-unread")).toBe(true);
   account.readFollowedThreadTotals.mockResolvedValue(counts);
   await updated();
   expect(nav.getAttribute("aria-label")).toBe("Threads");
+  expect(nav.hasAttribute("data-unread")).toBe(false);
   expect(channel.isConnected).toBe(true);
   expect(account.readFollowedThreads).toHaveBeenCalledTimes(5);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();

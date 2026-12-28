@@ -436,7 +436,22 @@ export async function checkThreadInboxWindow(url: string) {
       }),
     );
     openChannelNavigation(host, "Channels");
-    click(await ui.findByRole("button", { name: /^Threads/ }));
+    const threads = await ui.findByRole("button", { name: /^Threads/ });
+    const roomLabel = host.querySelector(".sidebar-conversation-row__label");
+    const inboxLabel = within(threads).getByText("Threads");
+    if (!roomLabel) throw Error("Missing channel name in the sidebar");
+    const roomStyle = getComputedStyle(roomLabel);
+    await waitFor(() => {
+      const style = getComputedStyle(inboxLabel);
+      if (
+        style.fontFamily !== roomStyle.fontFamily ||
+        style.fontSize !== roomStyle.fontSize ||
+        style.lineHeight !== roomStyle.lineHeight ||
+        Number(style.fontWeight) < 700
+      )
+        throw Error("Unread Threads must use the channel font in bold");
+    });
+    click(threads);
     const followed = await ui.findByRole("tab", { name: "Followed threads" });
     const header = followed.closest("main")?.querySelector("header");
     if (!header) throw Error("Missing Threads header");

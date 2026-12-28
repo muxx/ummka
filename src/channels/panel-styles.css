@@ -52,7 +52,6 @@
   line-height: var(--panel-secondary-line);
   color: var(--muted);
 }
-.panel-navigation__label,
 .panel-tabs .panel-tabs__tab,
 .panel-text--author,
 .panel-text--body,
@@ -65,8 +64,21 @@
 .panel-state__title {
   font-weight: var(--panel-emphasis);
 }
-:is(.channels-frame, .sidebar-drag-ghost)[data-android]
-  :is(.sidebar-conversation-row__label, .panel-navigation__label) {
+.sidebar-conversation-row__label,
+.panel-navigation__label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.83rem;
+  font-weight: var(--sidebar-conversation-weight, 400);
+}
+.panel-navigation__label {
+  flex: 1;
+}
+.channels-frame[data-android] .sidebar-conversation-row__label,
+.sidebar-drag-ghost[data-android] .sidebar-conversation-row__label,
+.channels-frame[data-android] .panel-navigation__label {
   font-size: 0.9375rem;
   line-height: 1.375rem;
 }
@@ -94,14 +106,6 @@
 }
 .panel-navigation__item[aria-current="page"] > svg {
   color: inherit;
-}
-.panel-navigation__item .panel-navigation__label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 500;
 }
 .workspace-row.panel-navigation__item[aria-current="page"]:hover {
   background: color-mix(in srgb, var(--selected) 90%, var(--on-selected));

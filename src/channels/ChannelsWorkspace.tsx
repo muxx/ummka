@@ -1354,6 +1354,7 @@ export function ChannelsWorkspace({
   const threadRead = useThreadReadAction(workspace, inbox, teamName, language);
   const inboxText = threadInboxCopy[language];
   const counts = inbox.state?.totals.value;
+  const inboxUnread = Boolean(counts && counts.totalUnreadThreads > 0);
   const inboxName = [
     inboxText.title,
     counts?.totalUnreadThreads &&
@@ -2728,6 +2729,7 @@ export function ChannelsWorkspace({
             type="button"
             className="workspace-row panel-navigation__item inbox-trigger"
             aria-label={inboxName}
+            data-unread={inboxUnread || undefined}
             data-surface={inbox.visible ? "selected-navigation" : undefined}
             aria-current={inbox.visible ? "page" : undefined}
             onClick={() => {
@@ -2742,7 +2744,7 @@ export function ChannelsWorkspace({
                 {counts.totalUnreadUrgentMentions > 0 ? "!" : ""}
                 {counts.totalUnreadMentions}
               </span>
-            ) : counts && counts.totalUnreadThreads > 0 ? (
+            ) : inboxUnread ? (
               <span className="workspace-unread" aria-hidden="true" />
             ) : null}
           </button>
