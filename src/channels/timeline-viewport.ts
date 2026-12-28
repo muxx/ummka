@@ -503,8 +503,12 @@ export function captureReceiptPosition(
     ? end.getBoundingClientRect().top - before.top
     : undefined;
   const zoom = pane.currentCSSZoom ?? 1;
-  const restore = () => {
+  // Only reconcile the same destination. An opening at the end can
+  // still need fractional compensation. A new send resets it above.
+  const restore = (destination?: "end" | "target") => {
     if (
+      destination === "target" ||
+      (destination === "end" && !atEnd) ||
       !pane.isConnected ||
       pane.scrollTop <= 0 ||
       (pane.currentCSSZoom ?? 1) !== zoom

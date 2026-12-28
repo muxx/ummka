@@ -101,6 +101,7 @@ import {
   ThreadMentionAuthors,
   threadAuthors,
 } from "./thread-mention-authors.ts";
+import { threadOpeningPosition } from "./thread-opening-position.ts";
 import { compareReplies } from "./thread-page-policy.ts";
 import {
   confirmedReplyOffset,
@@ -2906,6 +2907,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     signal: AbortSignal,
     landed: (notice?: PublishedLinkLanding) => void,
   ) {
+    this.acceptedReply = undefined;
     this.holdLinkEnd(this.props.state.replies.at(-1)?.id);
     this.cancelLinkPosition();
     const stop = restoreReadingLink(
@@ -2968,7 +2970,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.resize.observe(frame);
       this.watchContent(pane);
     }
-    if (pane && this.props.retainedPlace) {
+    if (pane && !this.placeOpening(pane, true) && this.props.retainedPlace) {
       const place = this.props.retainedPlace;
       this.restorePlace(
         pane,
@@ -2977,11 +2979,6 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           this.props.state.down.status === "end" &&
           isReadingVisible(pane),
       );
-      this.placeUnread();
-    } else {
-      this.centerOpeningReply();
-      this.placeOpeningEnd();
-      this.placeUnread();
     }
     this.rememberPlace();
     this.observeUnread();
@@ -3048,53 +3045,70 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     this.positionOpeningReply = false;
     this.lastCorrection = undefined;
     setTimelineScrollTop(pane, pane.scrollHeight);
+    return true;
   }
 
-  private placeOpeningEnd() {
-    const pane = this.pane.current;
-    if (
-      !pane ||
-      !this.positionOpeningReply ||
-      this.props.retainedPlace ||
-      this.props.focusedId
-    )
-      return;
-    // The older half may arrive first. Keep its newest rows in view without
-    // committing the unread divider or a receipt until the forward page arrives.
-    const { openingPreview, state } = this.props;
-    if (openingPreview !== undefined && state.replies.length) {
-      const target =
-        openingPreview.postId &&
-        pane.querySelector<HTMLElement>(
-          `[data-post-id="${CSS.escape(openingPreview.postId)}"]`,
+  private get pendingArrival() {
+    const { arrivalRequest } = this.props;
+    return arrivalRequest !== undefined && this.lastArrival !== arrivalRequest;
+  }
+
+  // Distinguish a position at the end from a specific row. Fall back
+  // to the captured anchor if no destination owns the viewport.
+  private placeOpening(
+    pane: HTMLElement,
+    mount: boolean,
+    keptId?: string,
+  ): "end" | "target" | undefined {
+    const { retainedPlace, openingPreview, state } = this.props;
+    const action = threadOpeningPosition(this.props, {
+      active: this.positionOpeningReply,
+      arrival: mount ? !retainedPlace : this.pendingArrival,
+      retained: !!retainedPlace,
+      placedUnread: this.placedUnread,
+      keptId,
+    });
+    switch (action) {
+      case "restore":
+        return;
+      case "link":
+        this.positionOpeningReply = true;
+        return this.centerOpeningReply() ? "target" : undefined;
+      case "keepUnread":
+      case "unread": {
+        const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
+        if (!marker) return;
+        this.placedUnread = true;
+        if (action === "keepUnread") return;
+        positionTimelineTarget(
+          pane,
+          marker,
+          Math.min(64, pane.clientHeight / 5),
         );
-      if (target)
-        positionTimelineTarget(pane, target, threadPreviewInset(pane, target));
-      else setTimelineScrollTop(pane, pane.scrollHeight);
-      return;
+        return "target";
+      }
+      case "preview": {
+        if (!state.replies.length) return;
+        const target =
+          openingPreview?.postId &&
+          pane.querySelector<HTMLElement>(
+            `[data-post-id="${CSS.escape(openingPreview.postId)}"]`,
+          );
+        if (target)
+          positionTimelineTarget(
+            pane,
+            target,
+            threadPreviewInset(pane, target),
+          );
+        else setTimelineScrollTop(pane, pane.scrollHeight);
+        return target ? "target" : "end";
+      }
+      case "end":
+        this.positionOpeningReply =
+          this.props.waitingForMark || this.props.openingAtUnread;
+        setTimelineScrollTop(pane, pane.scrollHeight);
+        return "end";
     }
-    if (!this.props.placeOpeningAtEnd) return;
-    this.positionOpeningReply =
-      this.props.waitingForMark || this.props.openingAtUnread;
-    setTimelineScrollTop(pane, pane.scrollHeight);
-  }
-
-  private placeUnread(keptId?: string) {
-    const pane = this.pane.current;
-    if (
-      !pane ||
-      !this.positionOpeningReply ||
-      this.placedUnread ||
-      (this.props.retainedPlace && !this.props.newOpeningUnread) ||
-      !this.props.firstUnread ||
-      this.props.focusedId
-    )
-      return;
-    const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
-    if (!marker) return;
-    if (keptId !== this.props.firstUnread)
-      positionTimelineTarget(pane, marker, Math.min(64, pane.clientHeight / 5));
-    this.placedUnread = true;
   }
 
   componentWillUnmount() {
@@ -3118,9 +3132,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
 
   private centerOpeningReply() {
     const pane = this.pane.current;
-    if (!pane || !this.props.focusedId) return;
+    if (!pane || !this.props.focusedId) return false;
     const row = this.postRow(pane, this.props.focusedId);
-    if (!row) return;
+    if (!row) return false;
     if (typeof this.props.arrivalRequest === "object")
       this.holdLinkEnd(this.props.state.replies.at(-1)?.id);
     this.clearArrival?.();
@@ -3134,6 +3148,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     });
     this.lastArrival = this.props.arrivalRequest;
     this.clearArrival = showPostArrival(row);
+    return true;
   }
 
   // While a linked reply opens, focus and layout can move the native scroll
@@ -3336,7 +3351,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
               () => previous.paneVisible && this.props.paneVisible,
             )
           : undefined,
-      receipt: openingAnchor ? undefined : receipt,
+      receipt,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focusOwner &&
@@ -3635,13 +3650,22 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.confirmedOnReturn = openingAnchor;
     if (this.savedPreview?.id !== this.props.openingPreview?.postId)
       this.savedPreview = undefined;
+    // A direct arrival may bypass beginLink. Retire a pending send even
+    // when the link target still needs its page.
+    if (this.props.focusedId && this.pendingArrival)
+      this.acceptedReply = undefined;
+    const placed = this.placeAcceptedReply()
+      ? "end"
+      : this.placeOpening(pane, false, openingAnchor?.id);
     if (visible) {
-      this.restoreAnchoredPlace(
-        pane,
-        place,
-        openingAnchor ?? this.confirmedOnReturn,
-        liveEnd || followsReply,
-      );
+      if (!placed)
+        this.restoreAnchoredPlace(
+          pane,
+          place,
+          openingAnchor ?? this.confirmedOnReturn,
+          liveEnd || followsReply,
+        );
+      else this.lastCorrection = undefined;
       this.confirmedOnReturn = undefined;
     } else if (targetPlatform === "darwin") {
       // WebKit can suspend layout in a covered window. Apply the saved intent on return.
@@ -3668,18 +3692,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         );
       if (added) this.readingPlace = { ...place, atEnd: false };
     }
-    if (
-      this.props.arrivalRequest !== undefined &&
-      this.lastArrival !== this.props.arrivalRequest
-    ) {
-      this.positionOpeningReply = true;
-      this.centerOpeningReply();
-    }
-    this.placeOpeningEnd();
-    this.placeUnread(openingAnchor?.id);
     snapshot.revealUnread?.();
-    this.placeAcceptedReply();
-    if (snapshot.receipt?.restore()) this.lastCorrection = undefined;
+    if (
+      snapshot.receipt?.restore(
+        placed ?? (openingAnchor ? "target" : undefined),
+      )
+    )
+      this.lastCorrection = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;
