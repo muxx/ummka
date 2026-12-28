@@ -2374,6 +2374,55 @@ test("parses 60 mounted canonical bodies once and only reparses the changed mess
   expect(screen.getByRole("cell", { name: "Visible table" })).toBeTruthy();
 });
 
+test.each(["older", "newer"] as const)(
+  "a fast %s page returns focus from its busy action to the nearest result",
+  (direction) => {
+    const first = post("loaded-first", 100);
+    const last = post("loaded-last", 200);
+    const older = direction === "older";
+    const adjacent = post("adjacent", older ? 50 : 250);
+    const postId = older ? first.id : last.id;
+    const read = vi.fn();
+    const initial = {
+      ...page(last, first),
+      [direction]: { kind: "more" as const, postId },
+    };
+    const pending = (
+      <ChannelTimeline
+        {...base}
+        page={initial}
+        edgeReads={{ [direction]: { postId, status: "loading" } }}
+        onReadEdge={read}
+      />
+    );
+    const view = render(pending);
+    Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+      value: 400,
+    });
+    const action = screen.getByRole("button", {
+      name: /Show (earlier|later) messages/,
+    });
+    action.focus();
+    // Reversing direction can discard a prepared page before it commits.
+    view.rerender(
+      <ChannelTimeline {...base} page={initial} onReadEdge={read} />,
+    );
+    expect(document.activeElement).toBe(action);
+    expect(action.hasAttribute("aria-disabled")).toBe(false);
+    view.rerender(pending);
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        page={older ? page(last, first, adjacent) : page(adjacent, last, first)}
+        onReadEdge={read}
+      />,
+    );
+    expect(document.activeElement?.getAttribute("data-post-id")).toBe(
+      adjacent.id,
+    );
+  },
+);
+
 test.each([
   ["older", "activate"],
   ["newer", "activate"],
@@ -2420,7 +2469,22 @@ test.each([
         onReadEdge={read}
       />
     );
-    view.rerender(loading);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      view.rerender(loading);
+      act(() => vi.advanceTimersByTime(999));
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      // Tab to the busy action after automatic paging has started.
+      screen
+        .getByRole("button", { name: /Show (earlier|later) messages/ })
+        .focus();
+      expect(
+        screen.getByRole("status").closest("[aria-busy=true]"),
+      ).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(document.activeElement?.getAttribute("data-channel-edge")).toBe(
       direction,
     );
@@ -2444,6 +2508,7 @@ test.each([
     fireEvent.click(retry, { detail: 0 });
     expect(read.mock.calls).toEqual([firstCall, [direction, edge.id]]);
     view.rerender(loading);
+    expect(screen.getByRole("status").textContent).toBe("Loading messages…");
     view.rerender(
       <ChannelTimeline
         {...base}
@@ -2954,6 +3019,9 @@ test("scrolling across a visible interior gap pages online and keeps offline his
   expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper", "scroll");
   rerender(view(false, "loading"));
   expect(within(gap).getByRole("status")).toBe(caption);
+  expect(caption.textContent).toBe(
+    "History between these messages hasn’t loaded yet.",
+  );
   rerender(view(false, "error"));
   expect(within(gap).getByRole("status")).toBe(caption);
   expect(caption.textContent).toContain("the server didn’t return the page");

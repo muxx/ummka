@@ -1291,12 +1291,15 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   const post = unreadInbox(account);
   const readPage = account.readThreadPage.getMockImplementation();
   if (!readPage) throw Error("Missing signed page fixture");
+  const retried = deferred<void>();
   let failed = false;
   account.readThreadPage.mockImplementation((query, signal) => {
     if (query.direction === "down" && !failed) {
       failed = true;
       return Promise.reject(new TypeError("Connection lost"));
     }
+    if (query.direction === "down")
+      return retried.promise.then(() => readPage(query, signal));
     return readPage(query, signal);
   });
   account.markFollowedThreadRead.mockResolvedValue({
@@ -1314,7 +1317,17 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   );
   const retry = await pane.findByRole("button", { name: /Try again/i });
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
-  fireEvent.click(retry);
+  const edge = retry.closest<HTMLElement>('[data-thread-edge="down"]');
+  if (!edge) throw Error("Missing failed edge");
+  const status = within(edge).getByRole("status");
+  retry.focus();
+  fireEvent.click(retry, { detail: 0 });
+  expect(edge.isConnected).toBe(true);
+  expect(document.activeElement === edge).toBe(true);
+  expect(within(edge).getByRole("status")).toBe(status);
+  expect(within(edge).getByText("Loading messages…")).toBeTruthy();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  await act(async () => retried.resolve());
   await pane.findByText("Unread proof");
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
@@ -2978,7 +2991,10 @@ test.each(["up", "down"] as const)(
     const gap = () => feed.querySelector('[data-thread-edge="up"]');
     const marker = gap();
     if (!marker) throw Error("Missing history gap");
-    expect(within(feed).getAllByText("Loading messages…")).toHaveLength(1);
+    expect(within(feed).queryByText("Loading messages…")).toBeNull();
+    expect(within(marker as HTMLElement).getByRole("status").textContent).toBe(
+      "Replies between these messages haven’t been loaded.",
+    );
     expect(feed.querySelectorAll(".timeline-day")).toHaveLength(1);
     expect(
       earlier().compareDocumentPosition(marker) &
@@ -3025,7 +3041,7 @@ test("an earlier fragment with its own local continuation preserves the root and
       .getAllByRole("status")
       .map((node) => node.textContent)
       .filter(Boolean),
-  ).toEqual(["Loading messages…"]);
+  ).toEqual(["Replies between these messages haven’t been loaded."]);
   expect(
     gap.compareDocumentPosition(within(feed).getByText("Earlier reply")) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -3258,7 +3274,9 @@ test.each(["down", undefined] as const)(
   async (more) => {
     const { feed, row, settle } = await openLinkedReply({ more });
     await settle("down");
-    const marker = within(feed).getByText("Loading messages…");
+    const marker = within(feed).getByText(
+      "Replies between these messages haven’t been loaded.",
+    );
     expect(
       marker.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

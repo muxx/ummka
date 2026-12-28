@@ -10,11 +10,44 @@
   border-radius: 6px;
   --focus-offset: 2px;
 }
-.page-edge--history::before,
-.page-edge--history::after {
+/* Overlap full-width lines even on WebViews without Grid or flex gap.
+   The resting line keeps sizing the boundary during progress. */
+.page-edge--history {
+  gap: 0;
+  min-height: 44px;
+}
+.page-edge__line {
+  flex: 0 0 100%;
+  min-height: 2.25rem;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.page-edge__line[aria-hidden] {
+  margin-left: -100%;
+  visibility: hidden;
+}
+.page-edge__line::before,
+.page-edge__line::after {
   content: "";
-  flex: 1 1 24px;
+  flex: 1 1 0;
+  min-width: 6px;
   border-top: 1px dashed var(--strong-divider);
+}
+.page-edge__content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin: 0 5px;
+}
+.page-edge__content > * {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 5px;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .page-edge__caption {
   display: flex;
@@ -29,14 +62,17 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.page-edge[data-loading] .page-edge__caption::before {
+.page-edge__progress::before,
+.page-edge--list[data-loading] > .page-edge__caption::before {
   content: "";
   flex: none;
   width: 6px;
   height: 6px;
-  margin-right: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+.page-edge--list[data-loading] > .page-edge__caption::before {
+  margin-right: 6px;
 }
 .page-edge[data-failed] {
   color: var(--text);
@@ -46,19 +82,13 @@
   margin-left: 8px;
 }
 .page-edge--list .page-edge__action,
-.page-edge--channel,
-.page-edge--channel:not([data-failed]) .page-edge__action {
+.page-edge--history .page-edge__action {
   min-height: 44px;
 }
-.page-edge[data-failed] .page-edge__action {
+.page-edge[data-failed] .page-edge__action,
+.page-edge__retry-size {
   flex: none;
 }
-@media (max-width: 740px), (pointer: coarse) {
-  .page-edge[data-thread-edge="down"] {
-    min-height: 44px;
-  }
-}
-
 .page-edge--list {
   flex-wrap: wrap;
   justify-content: center;

@@ -294,6 +294,7 @@ function threadHistory(account: Account, path: Path) {
     )
       return { kind: "missing" };
     if (position.kind === "after" && savedFailures > 0) {
+      if (savedFailures === 1) await terminal;
       savedFailures--;
       throw Error("Local page failed");
     }

@@ -6,6 +6,7 @@ export function PageEdge({
   surface,
   description,
   loading,
+  progress,
   failed,
   announce = failed ? "alert" : "status",
   className = "",
@@ -15,9 +16,27 @@ export function PageEdge({
   surface: "history" | "list";
   description?: string;
   loading?: boolean;
+  progress?: string;
   failed?: boolean;
   announce?: "alert" | "status" | false;
 }) {
+  const content = (
+    <>
+      {description !== undefined && (
+        <span
+          className={
+            progress
+              ? "page-edge__caption page-edge__progress"
+              : "page-edge__caption"
+          }
+          role={announce || undefined}
+        >
+          {progress ?? description}
+        </span>
+      )}
+      {!progress && children}
+    </>
+  );
   return (
     <div
       {...props}
@@ -26,12 +45,23 @@ export function PageEdge({
       data-loading={loading || undefined}
       data-failed={failed || undefined}
     >
-      {description !== undefined && (
-        <span className="page-edge__caption" role={announce || undefined}>
-          {description}
-        </span>
+      {surface === "history" ? (
+        <>
+          <div className="page-edge__line">
+            <div className="page-edge__content">{content}</div>
+          </div>
+          {progress && (
+            <div className="page-edge__line" aria-hidden="true">
+              <div className="page-edge__content">
+                <span className="page-edge__caption">{description}</span>
+                {children}
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        content
       )}
-      {children}
     </div>
   );
 }

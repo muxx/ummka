@@ -379,12 +379,16 @@ export function TimelineDays({
       previous = undefined;
     }
   }
+  // A boundary belongs to the preceding message, even at the end.
+  // Adding or removing queued replies must not remount a focused retry.
+  function appendBoundary(index: number) {
+    if (!day || !boundaries?.has(index)) return;
+    day.rows.push({ node: boundaries.get(index) });
+    previous = undefined;
+  }
   for (let index = 0; index < messages.length; index++) {
     const post = messages[index];
-    if (boundaries?.has(index)) {
-      day?.rows.push({ node: boundaries.get(index) });
-      previous = undefined;
-    }
+    appendBoundary(index);
     insertNotices(post.createAt);
     const {
       day: currentDay,
@@ -464,6 +468,7 @@ export function TimelineDays({
     previous = valid ? member : undefined;
   }
   if (groupsChanged || groups.size !== nextGroups.size) setGroups(nextGroups);
+  appendBoundary(messages.length);
   insertNotices(Infinity);
   // Pagination can expose new names in a revealed group. Remember them even
   // if a reply or unread divider later splits them into a different row.
@@ -500,7 +505,6 @@ export function TimelineDays({
               })}
             </div>
           ))}
-          {messages.length > 0 && boundaries?.get(messages.length)}
         </EventProfileFocus.Provider>
       </OutgoingBodies>
       {dialog.card}

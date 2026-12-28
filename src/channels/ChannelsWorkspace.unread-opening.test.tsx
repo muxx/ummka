@@ -28,11 +28,34 @@ async function openSavedThread(
     newerLocalTail?: boolean;
     rootGate?: Promise<void>;
     older?: Promise<void>;
+    retryTail?: Promise<void>;
+    queued?: boolean;
   } = {},
 ) {
   const account = mount(true, true);
   const earlier = history === "earlier";
   const parent = entry === "inbox" ? inboxRow(account) : localRoot();
+  if (options.queued) {
+    account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+      rootId === parent.id
+        ? [
+            {
+              pendingId: "queued-local-reply",
+              channelId: parent.channelId,
+              rootId,
+              sequence: 1,
+              createdAt: 350,
+              previousLogin: false,
+              attempt: 1,
+              refusal: null,
+              confirmedPostId: null,
+              files: [],
+              message: "Queued local reply",
+            },
+          ]
+        : [],
+    );
+  }
   if (options.rootGate) {
     const lookup = account.readPostAnchor.getMockImplementation();
     if (!lookup) throw new Error("Missing root lookup");
@@ -89,6 +112,7 @@ async function openSavedThread(
     createAt: 199,
     updateAt: 199,
   };
+  let failedTail = false;
   let receivedOlder = false;
   let received = history === "covered";
   account.readThreadWindow.mockImplementation(async () => ({
@@ -112,6 +136,13 @@ async function openSavedThread(
     async ({ direction, cursor, fromCreateAt }) => {
       if (direction === "up" && options.older) await options.older;
       else if (!options.rootGate || direction === "down") await pending.promise;
+      if (direction === "down" && options.retryTail) {
+        if (!failedTail) {
+          failedTail = true;
+          throw Error("Offline");
+        }
+        await options.retryTail;
+      }
       if (direction === "down") received = true;
       const bound = cursor?.createAt ?? fromCreateAt;
       const rows = (options.newerLocalTail ? saved : [...saved, next]).filter(
@@ -378,5 +409,52 @@ test.each(["inbox", "channel"] as const)(
     expect(feed.scrollTop).toBe(899);
     await act(async () => pending.resolve());
     expect(feed.scrollTop).toBe(899);
+  },
+);
+
+test.each([false, true])(
+  "a failed pending tail keeps its boundary throughout an explicit retry (queued reply: %s)",
+  async (queued) => {
+    const retry = deferred<void>();
+    const { account, pane, pending, next } = await openSavedThread(
+      "channel",
+      "pending",
+      {
+        twoUnread: true,
+        queued,
+        retryTail: retry.promise,
+      },
+    );
+    expect(pane.queryByText("Loading messages…")).toBeNull();
+    await act(async () => pending.resolve());
+    const action = await pane.findByRole("button", { name: /Try again/ });
+    const edge = action.closest<HTMLElement>('[data-thread-edge="down"]');
+    if (!edge) throw Error("Missing failed edge");
+    const status = within(edge).getByRole("status");
+    action.focus();
+    await act(async () => {
+      fireEvent.click(action, { detail: 0 });
+    });
+    expect(
+      pane.getByText("Loading messages…").closest("[data-thread-edge]"),
+    ).toBe(edge);
+    expect(edge.querySelector('[role="status"]')).toBe(status);
+    expect(document.activeElement === edge).toBe(true);
+    if (queued) {
+      expect(
+        edge.compareDocumentPosition(pane.getByText("Queued local reply")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      account.readPendingPosts.mockResolvedValue([]);
+      await act(async () => fireEvent.focus(window));
+      expect(pane.queryByText("Queued local reply")).toBeNull();
+      expect(edge.isConnected).toBe(true);
+      expect(document.activeElement === edge).toBe(true);
+      expect(within(edge).getByRole("status")).toBe(status);
+      expect(within(edge).getByText("Loading messages…")).toBeTruthy();
+    }
+    await act(async () => retry.resolve());
+    await pane.findByText(next.message);
+    expect(pane.queryByText("Loading messages…")).toBeNull();
   },
 );

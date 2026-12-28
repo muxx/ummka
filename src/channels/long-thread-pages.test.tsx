@@ -235,6 +235,8 @@ test.each(pagePaths.continuation)(longThreadTitle, async (path) => {
     await act(async () => {
       fireEvent.click(retry());
     });
+    expect(pane.getByText("Loading messages…")).toBeTruthy();
+    await act(async () => release());
     expect(document.activeElement).toBe(retry());
     await act(async () => {
       fireEvent.click(retry());

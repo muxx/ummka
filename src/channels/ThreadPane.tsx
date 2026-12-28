@@ -1649,8 +1649,7 @@ function ThreadContent({
     history,
     placement:
       state.down.status === "end" ||
-      (reader.pendingTailCursor() !== undefined &&
-        state.down.status !== "error")
+      (reader.pendingTailCursor() !== undefined && !hasPageRetry(state.down))
         ? "timeline"
         : "afterGap",
     locale,
@@ -1880,9 +1879,13 @@ function ThreadContent({
     state.replies[0].id === post.id &&
     initialReplyRead(state.up) &&
     initialReplyRead(state.down);
+  // An explicit retry owns its progress and keyboard focus even when
+  // the first page failed before any replies could be displayed.
   const waitingForReplies =
     firstRead &&
     state.replies.length === 0 &&
+    !retryingPage(state.up) &&
+    !retryingPage(state.down) &&
     (waitingForMark ||
       (!reader.hasReadPage() && state.up.status === "ready") ||
       inboxWindow?.opening ||
@@ -2364,10 +2367,12 @@ function approachThreadEdge(
   if (capacity()) void reader.more(direction, capacity);
 }
 
+function retryingPage(edge: WindowState[Direction]) {
+  return edge.status === "loading" && edge.retrying;
+}
+
 function hasPageRetry(edge: WindowState[Direction]) {
-  return (
-    edge.status === "error" || (edge.status === "loading" && edge.retrying)
-  );
+  return edge.status === "error" || retryingPage(edge);
 }
 
 function initialReplyRead(edge: WindowState[Direction]) {
@@ -2479,7 +2484,7 @@ function ThreadEdge({
   if (
     edge.status === "end" ||
     edge.status === "restricted" ||
-    (pendingTail !== undefined && edge.status !== "error")
+    (pendingTail !== undefined && !hasPageRetry(edge))
   )
     return null;
   // An initial read around an available post can have two requests.
@@ -2490,36 +2495,34 @@ function ThreadEdge({
   // to the adjacent reply or back to the retry button.
   if (local === "contiguous" && !hasPageRetry(edge))
     return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
-  const loading = edge.status === "loading" && !local;
-  const description = loading
-    ? workspaceCopy[locale].loadingHistory
-    : failed
-      ? historyPageError(
-          locale,
-          gap && pendingTail === undefined
-            ? text.gapError
-            : direction === "up"
-              ? text.upError
-              : text.downError,
-          edge.reason,
-        )
-      : gap
-        ? text.gap
-        : text[direction];
+  const loading = edge.status === "loading" && (!local || edge.retrying);
+  const description = failed
+    ? historyPageError(
+        locale,
+        gap && pendingTail === undefined
+          ? text.gapError
+          : direction === "up"
+            ? text.upError
+            : text.downError,
+        edge.reason,
+      )
+    : gap
+      ? text.gap
+      : text[direction];
   return (
     <HistoryPageEdge
       marker={marker}
       direction={direction}
       locale={locale}
       description={description}
-      loading={loading}
+      request={loading ? edge : undefined}
       failed={failed}
       action={
         failed ||
         (gap && local) ||
         ((gap || (manual && !local)) &&
           canPageRemote &&
-          edge.status === "ready")
+          (edge.status === "ready" || loading))
           ? {
               label: text.more,
               busy: edge.status === "loading" || checking,
