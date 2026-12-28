@@ -8,8 +8,13 @@ export const timelineRevealTiming = { duration: 180, easing: "ease-out" };
 
 // Reveal only a boundary added to an already visible post. A new visit,
 // a jump to another window or a hidden confirmation starts fully visible.
-export function captureUnreadReveal(pane: HTMLElement, id: string) {
+export function captureUnreadReveal(
+  pane: HTMLElement,
+  id: string,
+  paneVisible: () => boolean,
+) {
   if (
+    !paneVisible() ||
     !motionPreference()?.matches ||
     !isReadingVisible(pane) ||
     !pane.animate ||
@@ -37,6 +42,7 @@ export function captureUnreadReveal(pane: HTMLElement, id: string) {
         !pane.contains(row) ||
         !isReadingVisible(pane) ||
         !divider?.hasAttribute("data-live-unread") ||
+        !paneVisible() ||
         !motionPreference()?.matches ||
         // Both rectangles are already in viewport CSS pixels, including zoom.
         Math.abs(content.getBoundingClientRect().top - top) > 1
@@ -49,9 +55,9 @@ export function captureUnreadReveal(pane: HTMLElement, id: string) {
         node.animate([{ opacity: 0 }, { opacity: 1 }], timelineRevealTiming);
       fade(divider);
       if (grouped && !row.hasAttribute("data-continuation")) {
-        // The action menu already existed in the continuation.
+        // The permalink and menu were already available in the continuation.
         for (const piece of row.querySelectorAll(
-          ":scope > .timeline-avatar, :scope > .timeline-post-body > header > .timeline-author-line",
+          ":scope > .timeline-avatar, :scope > .timeline-post-body > header > .timeline-author-line > strong",
         ))
           fade(piece);
       }

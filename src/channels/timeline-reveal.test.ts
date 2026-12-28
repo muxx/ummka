@@ -15,10 +15,14 @@ function fixture({ thread = false, reduced = false } = {}) {
   body.className = "timeline-post-body";
   const text = document.createElement("p");
   const header = document.createElement("header");
-  const author = document.createElement("span");
-  author.className = "timeline-author-line";
+  const line = document.createElement("span");
+  line.className = "timeline-author-line";
+  const author = document.createElement("strong");
+  const timestamp = document.createElement("a");
+  timestamp.href = "#unread";
+  line.append(author, timestamp);
   const menu = document.createElement("button");
-  header.append(author, menu);
+  header.append(line, menu);
   body.append(header, text);
   row.append(body);
   if (thread) row.setAttribute("data-continuation", "");
@@ -42,10 +46,14 @@ function fixture({ thread = false, reduced = false } = {}) {
       return {} as Animation;
     });
   }
-  const reveal = captureUnreadReveal(pane, "unread");
+  let visible = true;
+  const reveal = captureUnreadReveal(pane, "unread", () => visible);
   return {
     pane,
-    menu,
+    timestamp,
+    cover: () => {
+      visible = false;
+    },
     author,
     marker,
     plays,
@@ -62,14 +70,16 @@ function fixture({ thread = false, reduced = false } = {}) {
 test.each([true, false])(
   "only new content fades after layout (thread %s)",
   async (thread) => {
-    const { pane, menu, author, marker, plays, confirm } = fixture({ thread });
+    const { pane, timestamp, author, marker, plays, confirm } = fixture({
+      thread,
+    });
     pane.scrollTop = 75;
-    menu.focus();
+    timestamp.focus();
     await confirm(1);
     expect(plays).toEqual(thread ? [marker, author] : [marker]);
     expect(pane.scrollTop).toBe(75);
-    expect(document.activeElement).toBe(menu);
-    expect(captureUnreadReveal(pane, "unread")).toBeUndefined();
+    expect(document.activeElement).toBe(timestamp);
+    expect(captureUnreadReveal(pane, "unread", () => true)).toBeUndefined();
   },
 );
 
@@ -90,10 +100,13 @@ test.each([
   },
 );
 
-test.each(["reduced", "hidden", "moved", "unmounted"])(
+test.each(["reduced", "hidden", "covered", "moved", "unmounted"])(
   "skip a late reveal when %s",
   async (mode) => {
-    const { pane, plays, confirm } = fixture({ reduced: mode === "reduced" });
+    const { pane, plays, confirm, cover } = fixture({
+      reduced: mode === "reduced",
+    });
+    if (mode === "covered") cover();
     if (mode === "hidden")
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     if (mode === "unmounted") pane.remove();

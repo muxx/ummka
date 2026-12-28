@@ -55,6 +55,7 @@ import {
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import type {
@@ -2585,6 +2586,9 @@ function atThreadEnd(pane: HTMLElement) {
 }
 
 export class ThreadFeed extends Component<FeedProps, JumpState> {
+  static contextType = PaneVisible;
+  declare context: boolean;
+
   state: JumpState = { jump: "idle" };
 
   static getDerivedStateFromProps(
@@ -3313,7 +3317,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         !previous.focusedId &&
         this.props.arrivalRequest === undefined &&
         !this.props.retainedPlace
-          ? captureUnreadReveal(pane, this.props.firstUnread)
+          ? captureUnreadReveal(
+              pane,
+              this.props.firstUnread,
+              () => this.context,
+            )
           : undefined,
       receipt: openingAnchor ? undefined : receipt,
       jumpFocused: focused === this.jumpButton.current,

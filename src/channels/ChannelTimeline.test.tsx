@@ -25,6 +25,7 @@ import {
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -1314,7 +1315,15 @@ test.each([
   },
 );
 
-test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
+test.each([
+  "opening",
+  "loading",
+  "other loading",
+  "covered",
+  "hidden",
+  "pending scroll",
+  "delivered scroll",
+] as const)(
   "a missing unread interval filled with own posts keeps the same visible post during %s",
   async (movement) => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
@@ -1323,20 +1332,32 @@ test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
     const mine = post("mine", 2, "me");
     const after = post("after", 3);
     const show = (step: "empty" | "gap" | "filled") => (
-      <ChannelTimeline
-        {...base}
-        page={
-          step === "filled"
-            ? page(after, mine, seen)
-            : {
-                ...page(after, seen),
-                gapsBefore: step === "gap" ? [after.id] : [],
-              }
-        }
-        unread={unread}
-        initialUnreadId={step === "empty" ? null : after.id}
-        initialUnreadGapId={step === "gap" ? after.id : null}
-      />
+      <PaneVisible value={movement !== "covered"}>
+        <ChannelTimeline
+          {...base}
+          edgeReads={
+            step === "gap" && movement.endsWith("loading")
+              ? {
+                  [movement === "loading" ? after.id : "older"]: {
+                    postId: after.id,
+                    status: "loading",
+                  },
+                }
+              : undefined
+          }
+          page={
+            step === "filled"
+              ? page(after, mine, seen)
+              : {
+                  ...page(after, seen),
+                  gapsBefore: step === "gap" ? [after.id] : [],
+                }
+          }
+          unread={unread}
+          initialUnreadId={step === "empty" ? null : after.id}
+          initialUnreadGapId={step === "gap" ? after.id : null}
+        />
+      </PaneVisible>
     );
     const view = render(show("empty"));
     const pane = screen.getByRole("region");
@@ -1401,7 +1422,7 @@ test.each(["opening", "hidden", "pending scroll", "delivered scroll"] as const)(
     );
     await Promise.resolve();
     expect(divider.animate).toHaveBeenCalledTimes(
-      movement === "opening" ? 1 : 0,
+      movement === "opening" || movement === "loading" ? 1 : 0,
     );
     expect(offset()).toBe(before);
   },
@@ -1765,6 +1786,43 @@ test("renders oldest first, preserves tie order, local calendar days and escaped
   expect(container.querySelectorAll(".timeline-day")).toHaveLength(1);
   expect(screen.getByText("Неизвестный пользователь")).toBeTruthy();
   expect(screen.getByRole("region").tabIndex).toBe(0);
+});
+
+test("the focused timestamp follows a continuation into its unread heading", () => {
+  const known = {
+    fromWebhook: false,
+    displayPriority: "standard",
+    aiAttribution: { kind: "none" },
+  } as const;
+  const first = { ...post("first", 1), ...known };
+  const last = { ...post("b".repeat(26), 2), ...known };
+  const history = page(last, first);
+  const show = (marked: boolean) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.org", open: vi.fn() }}
+    >
+      <ChannelTimeline
+        {...base}
+        author={() => ({ name: "Ada", isBot: false })}
+        page={history}
+        initialUnreadId={marked ? last.id : null}
+      />
+    </PublishedLinkNavigation>
+  );
+  const view = render(show(false));
+  const row = screen.getByText(last.message).closest("article");
+  const link = row?.querySelector<HTMLAnchorElement>(
+    ".timeline-continuation-time a",
+  );
+  if (!link || !row) throw Error("Missing continuation permalink");
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  link.focus();
+  expect(document.activeElement).toBe(link);
+  view.rerender(show(true));
+  expect(row.hasAttribute("data-continuation")).toBe(false);
+  expect(document.activeElement).toBe(row.querySelector("header time a"));
 });
 
 test("reveals priority and regrouping within the same post when history changes", () => {

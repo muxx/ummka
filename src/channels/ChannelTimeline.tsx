@@ -39,6 +39,7 @@ import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
+import { PaneVisible } from "./pane-visible.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import { ReadingPaneLoading } from "./ReadingPaneLoading.tsx";
@@ -129,8 +130,10 @@ const copy = {
   },
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
-const edgeLoading = (edges: TimelineEdgeReads) =>
-  Object.values(edges).some((edge) => edge?.status === "loading");
+const edgeLoading = (edges: TimelineEdgeReads, except?: string | null) =>
+  Object.keys(edges).some(
+    (key) => key !== except && edges[key]?.status === "loading",
+  );
 export type TimelineProps = {
   initialUnreadId?: string | null;
   initialUnreadGapId?: string | null;
@@ -212,6 +215,9 @@ const readingFocusSelector =
   "article[data-post-id], [data-channel-edge], [data-history-gap]";
 
 class TimelineScroller extends Component<ScrollProps> {
+  static contextType = PaneVisible;
+  declare context: boolean;
+
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
@@ -625,12 +631,12 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.position.isLayoutScroll(pane)
     )
       this.linkedPost = undefined;
-    const historical =
+    const changingWindow =
       !!this.linkedPost ||
       previous.historical ||
       this.props.historical ||
-      edgeLoading(previous.edgeReads) ||
       edgeLoading(this.props.edgeReads);
+    const historical = changingWindow || edgeLoading(previous.edgeReads);
     const append =
       !historical &&
       previous.page?.newer.kind === "end" &&
@@ -715,14 +721,23 @@ class TimelineScroller extends Component<ScrollProps> {
       place,
       // Measure before the gap disappears. The live marker can follow in
       // a second commit before paint, after the post has already moved.
+      // Finishing this very gap may be the only pre-paint sample.
       revealUnread:
-        !historical &&
+        !changingWindow &&
         !this.pendingReturn &&
         previous.channelId === this.props.channelId &&
         previous.unread === this.props.unread &&
         !previous.confirmedUnread &&
-        this.props.confirmedUnread
-          ? captureUnreadReveal(pane, this.props.confirmedUnread)
+        this.props.confirmedUnread &&
+        !edgeLoading(
+          previous.edgeReads,
+          id === this.props.confirmedUnread ? id : undefined,
+        )
+          ? captureUnreadReveal(
+              pane,
+              this.props.confirmedUnread,
+              () => this.context,
+            )
           : undefined,
       retainedGapRow,
       gapPosition,
