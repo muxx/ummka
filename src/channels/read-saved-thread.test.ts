@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
+import { pendingResult } from "./navigation.test-utils.ts";
 import { reply, root } from "./navigation-app.test-utils.tsx";
 import {
   readSavedThread,
@@ -2070,6 +2071,227 @@ test.each(["ready", "denied", "cancelled", "failed", "superseded"])(
       });
       expect(reader.isReplyVerified(reply.id)).toBe(false);
     } else expect(reader.getSnapshot()).toBe(before);
+    reader.close();
+  },
+);
+
+test.each([
+  "older first",
+  "cancelled",
+  "offline",
+  "joined by older",
+  "continued",
+  "deleted center",
+  "older failed",
+  "retry pending",
+  "newer first",
+  "withdrawn",
+  "connected",
+  "retained",
+] as const)(
+  "a short unread opening never substitutes a detached tail for the saved start (%s)",
+  async (order) => {
+    const joinedByOlder =
+      order === "joined by older" ||
+      order === "continued" ||
+      order === "deleted center";
+    const signed = numberedReplies(order === "continued" ? 63 : 5);
+    const rows = order === "deleted center" ? signed.slice(0, 4) : signed;
+    const saved = rows.slice(0, 3);
+    const incoming = rows.slice(3);
+    const end = { kind: "end" } as const;
+    const down =
+      order === "continued"
+        ? { kind: "remote" as const, cursor: rows[rows.length - 1] }
+        : end;
+    const prefix = {
+      kind: "ready",
+      root,
+      replies: saved,
+      up: end,
+      down: { kind: "remote", cursor: saved[2] },
+    } as const;
+    const older = pendingResult<void>();
+    const newer = pendingResult<void>();
+    const join = pendingResult<void>();
+    const failedFirst = order === "older failed" || order === "retry pending";
+    let failed = false;
+    let connected = order === "connected";
+    const account = {
+      lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      prepareOpeningPosts: vi.fn(),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async ({ direction, cursor }) => {
+          if (direction === "down") await newer.promise;
+          else if (cursor) {
+            expect(cursor.id).toBe(incoming[0].id);
+            await join.promise;
+            if (order === "offline") throw new Error("Offline");
+            if (order === "withdrawn")
+              return {
+                kind: "inaccessible",
+                firstInaccessiblePostTime: rows[4].createAt,
+              };
+            connected = true;
+          } else {
+            await older.promise;
+            if (failedFirst && !failed) {
+              failed = true;
+              throw new Error("Offline");
+            }
+            if (order === "retry pending") {
+              await join.promise;
+              connected = true;
+            }
+            if (joinedByOlder) connected = true;
+          }
+          return {
+            kind: "page",
+            root: { ...root, rootId: "", messageSource: undefined },
+            replies: (direction === "down"
+              ? signed.slice(3)
+              : [...saved].reverse()
+            ).map((row) => ({
+              ...row,
+              rootId: root.id,
+              messageSource: undefined,
+            })),
+            next:
+              direction === "down" && down.kind === "remote"
+                ? { id: down.cursor.id, createAt: down.cursor.createAt }
+                : null,
+          };
+        },
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position }) => {
+          if (
+            order === "deleted center" &&
+            position.kind === "around" &&
+            position.postId === signed[4].id
+          )
+            return { kind: "unavailable", reason: "reply" };
+          if (connected) return { ...prefix, replies: rows, down };
+          if (
+            position.kind === "around" &&
+            saved.some((row) => row.id === position.postId)
+          )
+            return prefix;
+          return {
+            ...prefix,
+            replies: incoming,
+            up:
+              joinedByOlder || failedFirst
+                ? { kind: "time", fromCreateAt: saved[2].createAt + 1 }
+                : { kind: "remote", cursor: incoming[0] },
+            down,
+          };
+        },
+      ),
+    };
+    const mark = { lastViewedAt: saved[2].createAt, userId: "z".repeat(26) };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, "t".repeat(26)),
+      scope,
+      mark,
+      root,
+      savedThreadSeed(account, { ...scope, teamId: "t".repeat(26) }, prefix),
+    );
+    const frames: string[] = [];
+    function capture() {
+      const state = reader.getSnapshot();
+      frames.push(
+        [...(state.earlier?.replies ?? []), ...state.replies]
+          .map((row) => row.id.at(-1))
+          .join(""),
+      );
+    }
+    capture();
+    reader.subscribe(capture);
+    const opening = reader.open(mark, {
+      pendingUnread: true,
+      newUnread: order !== "retained",
+    });
+    if (order !== "retained") expect(reader.showingSavedStart()).toBe(true);
+    if (order === "newer first" || joinedByOlder) {
+      newer.resolve();
+      await vi.waitFor(() =>
+        expect(account.readThreadWindow).toHaveBeenCalled(),
+      );
+      expect(new Set(frames)).toEqual(new Set(["123"]));
+    }
+    older.resolve();
+    if (failedFirst) {
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().up.status).toBe("error"),
+      );
+      expect(reader.showingSavedStart()).toBe(true);
+      expect(reader.getSnapshot().replies).toEqual(saved);
+    }
+    if (order === "older first")
+      await vi.waitFor(() =>
+        expect(account.readThreadWindow).toHaveBeenCalled(),
+      );
+    const retry = order === "retry pending" ? reader.retry("up") : undefined;
+    newer.resolve();
+    if (retry) {
+      await vi.waitFor(() =>
+        expect(account.readThreadWindow).toHaveBeenCalled(),
+      );
+      expect(new Set(frames)).toEqual(new Set(["123"]));
+      expect(reader.showingSavedStart()).toBe(true);
+      join.resolve();
+      await retry;
+    } else if (order === "older failed") {
+      await opening;
+      expect(reader.getSnapshot().up.status).toBe("error");
+      expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+      expect(reader.hasCheckedOpening()).toBe(false);
+      connected = true;
+      await reader.retry("up");
+      expect(reader.getSnapshot().earlier).toBeUndefined();
+    } else if (!connected && !joinedByOlder) {
+      await vi.waitFor(() =>
+        expect(
+          account.readThreadPage.mock.calls.some(
+            ([query]) => query.direction === "up" && query.cursor,
+          ),
+        ).toBe(true),
+      );
+      expect(reader.readReceiptWindow().atEnd).toBe(false);
+      expect(new Set(frames)).toEqual(new Set(["123"]));
+      if (order === "cancelled") reader.close();
+      join.resolve();
+    }
+    await opening;
+    if (order === "cancelled") {
+      expect(reader.getSnapshot().replies).toHaveLength(0);
+    } else if (order === "offline") {
+      expect(reader.getSnapshot().down.status).toBe("error");
+      expect(new Set(frames)).toEqual(new Set(["123"]));
+      expect(reader.readReceiptWindow().atEnd).toBe(false);
+    } else if (order === "withdrawn") {
+      expect(reader.getSnapshot().unavailable).toBe("limited");
+      expect(reader.getSnapshot().replies).toHaveLength(0);
+    } else {
+      expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+        rows.map((row) => row.id),
+      );
+      expect(new Set(frames)).toEqual(
+        new Set(["123", rows.map((row) => row.id.at(-1)).join("")]),
+      );
+      if (order === "continued")
+        expect(reader.getSnapshot().down.status).toBe("ready");
+      expect(reader.getUnreadPosition()).toEqual({
+        kind: "found",
+        postId: incoming[0].id,
+      });
+      expect(account.readThreadPage).toHaveBeenCalledTimes(
+        order === "connected" || order === "retained" || joinedByOlder ? 2 : 3,
+      );
+    }
     reader.close();
   },
 );

@@ -3289,3 +3289,221 @@ test("a stalled forward request cannot hide committed earlier replies", async ({
   await settle("down");
   expect(row.getBoundingClientRect().top).toBe(top);
 });
+
+async function openSavedStart(detached = false) {
+  const account = mount(true, true);
+  const parent = localRoot();
+  const last = {
+    ...reply,
+    channelId: parent.channelId,
+    rootId: parent.id,
+    createAt: 200,
+    updateAt: 200,
+    userId: foreign,
+    messageSource: null,
+  };
+  const first = {
+    ...last,
+    id: "f".repeat(26),
+    createAt: 180,
+    message: "Earlier saved reply",
+  };
+  const incoming = {
+    ...last,
+    id: "n".repeat(26),
+    createAt: 250,
+    updateAt: 250,
+    message: "Unread tail",
+  };
+  const item = {
+    ...inboxItem(parent),
+    replyCount: 3,
+    lastReplyAt: 250,
+    lastViewedAt: 210,
+    unreadReplies: 1,
+  };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  account.readFollowedThreadState.mockResolvedValue({
+    ...item,
+    following: true,
+  });
+  let arrived = false;
+  account.readThreadWindow.mockImplementation(async () =>
+    arrived
+      ? {
+          kind: "ready",
+          root: parent,
+          replies: [incoming],
+          up: { kind: "time", fromCreateAt: 211 },
+          down: { kind: "end" },
+        }
+      : {
+          kind: "ready",
+          root: parent,
+          replies: [first, last],
+          up: { kind: "end" },
+          down: { kind: "remote", cursor: last },
+        },
+  );
+  const older = deferred<void>(),
+    newer = deferred<void>(),
+    retry = deferred<void>();
+  let attempted = false;
+  account.readThreadPage.mockImplementation(async ({ direction }) => {
+    if (direction === "down") {
+      await newer.promise;
+      if (detached) {
+        arrived = true;
+        return {
+          ...page,
+          root: { ...root, isFollowing: true },
+          replies: [{ ...incoming, messageSource: undefined }],
+        };
+      }
+    } else if (attempted) await retry.promise;
+    else {
+      attempted = true;
+      await older.promise;
+    }
+    throw Error("Offline");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Original question/ });
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const feed = await screen.findByRole("region", { name: "Replies" });
+  const saved = await within(feed).findByText(last.message);
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  return { account, feed, saved, older, newer, retry, first, last, incoming };
+}
+
+test("deleting the first saved reply keeps the root above the surviving replies", async () => {
+  const { account, feed, saved, first } = await openSavedStart();
+  const pane = within(feed);
+  expect(pane.getByText(first.message)).toBeTruthy();
+  expect(pane.getByText(root.message)).toBeTruthy();
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      first.channelId,
+      new AbortController().signal,
+      [{ kind: "remove", id: first.id, channelId: first.channelId }],
+    ),
+  );
+  expect(pane.queryByText(first.message)).toBeNull();
+  expect(pane.getByText(root.message)).toBeTruthy();
+  expect(feed.contains(saved)).toBe(true);
+});
+
+test("a detached tail keeps keyboard focus on the older retry", async () => {
+  const { feed, older, newer, incoming } = await openSavedStart(true);
+  await act(async () => older.resolve());
+  const retry = () => within(feed).getByRole("button", { name: /Try again/ });
+  retry().focus();
+  await act(async () => newer.resolve());
+  await within(feed).findByText(incoming.message);
+  expect(within(feed).getByText(reply.message)).toBeTruthy();
+  expect(document.activeElement).toBe(retry());
+});
+
+test("retrying while a detached tail prepares authors keeps focus on the loading edge", async () => {
+  const { account, feed, older, newer, incoming, retry } =
+    await openSavedStart(true);
+  await act(async () => older.resolve());
+  const action = within(feed).getByRole("button", { name: /Try again/ });
+  const profiles = deferred<void>();
+  account.readSavedProfiles.mockImplementationOnce(async () => {
+    await profiles.promise;
+    return { profiles: {}, usernames: {} };
+  });
+  await act(async () => newer.resolve());
+  expect(within(feed).queryByText(incoming.message)).toBeNull();
+  const edge = () => feed.querySelector('[data-thread-edge="up"]');
+  action.focus();
+  fireEvent.click(action, { detail: 0 });
+  expect(document.activeElement === edge()).toBe(true);
+  await act(async () => profiles.resolve());
+  await within(feed).findByText(incoming.message);
+  expect(document.activeElement === edge()).toBe(true);
+  await act(async () => retry.resolve());
+  expect(
+    document.activeElement ===
+      within(feed).getByRole("button", { name: /Try again/ }),
+  ).toBe(true);
+});
+
+test("a joined retry survives delayed author preparation on the detached tail", async () => {
+  const { account, feed, older, newer, first, last, incoming } =
+    await openSavedStart(true);
+  await act(async () => older.resolve());
+  const action = within(feed).getByRole("button", { name: /Try again/ });
+  const profiles = deferred<void>();
+  account.readSavedProfiles.mockImplementationOnce(async () => {
+    await profiles.promise;
+    return { profiles: {}, usernames: {} };
+  });
+  await act(async () => newer.resolve());
+  expect(within(feed).queryByText(incoming.message)).toBeNull();
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [reply],
+  });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root: localRoot(),
+    replies: [first, last, incoming],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  });
+  action.focus();
+  await act(async () => fireEvent.click(action, { detail: 0 }));
+  function expectJoined() {
+    for (const row of [root, first, last, incoming])
+      expect(!!within(feed).queryByText(row.message)).toBe(true);
+  }
+  expectJoined();
+  await act(async () => profiles.resolve());
+  expectJoined();
+  expect(account.readThreadPage).toHaveBeenCalledTimes(3);
+});
+
+test("a successful older retry below the saved start returns focus to the adjacent reply", async () => {
+  const { account, feed, saved, older } = await openSavedStart();
+  await act(async () => older.resolve());
+  const action = within(feed).getByRole("button", { name: /Try again/ });
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [reply],
+  });
+  action.focus();
+  await act(async () => fireEvent.click(action, { detail: 0 }));
+  expect(within(feed).queryByRole("button", { name: /Try again/ })).toBeNull();
+  expect(document.activeElement === saved.closest("[data-post-id]")).toBe(true);
+});
+
+test("both opening failures keep the focused retry below the saved start", async () => {
+  const { feed, saved, older, newer, retry } = await openSavedStart();
+  await act(async () => older.resolve());
+  const button = await within(feed).findByRole("button", { name: /Try again/ });
+  const edge = button.closest('[data-thread-edge="up"]');
+  if (!edge) throw Error("Missing retry boundary");
+  button.focus();
+  fireEvent.click(button, { detail: 0 });
+  expect(document.activeElement).toBe(edge);
+  await act(async () => newer.resolve());
+  expect(document.activeElement).toBe(edge);
+  expect(
+    saved.compareDocumentPosition(edge) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(feed.querySelector('[data-thread-edge="down"] button')).toBeTruthy();
+  await act(async () => retry.resolve());
+  expect(
+    within(feed).getAllByRole("button", { name: /Try again/ }),
+  ).toHaveLength(2);
+});

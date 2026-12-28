@@ -1829,8 +1829,10 @@ function ThreadContent({
     : 0;
   // An earlier server page inserts above the first reply too. Keeping the
   // root pinned above its marker would immediately request the next page.
+  const savedStart = reader.showingSavedStart();
   const showStart =
     holdOlder ||
+    savedStart ||
     !!state.earlier ||
     (!reader.hasLocalEdge("up") &&
       (!online ||
@@ -1897,11 +1899,15 @@ function ThreadContent({
         )
       : null;
   const canPageRemote = online && mayOpen;
+  // Both checks can fail independently. Keep their keyed actions together
+  // below the saved start so one failure cannot displace the other retry.
+  const afterStart = savedStart && !state.earlier && hasPageRetry(state.up);
   const earlierEdge = !holdOlder && !waitingForReplies && (
     <ThreadEdge
       key="earlier-replies"
       gap={
         !!state.earlier ||
+        !!afterStart ||
         (!!showStart &&
           !!post.rootId &&
           state.up.status === "loading" &&
@@ -1921,8 +1927,8 @@ function ThreadContent({
   const boundaries = new Map<number, ReactNode>();
   if (context.length) boundaries.set(context.length, earlierEdge);
   if (!waitingForReplies && !deletedRoot)
-    boundaries.set(
-      context.length + liveRows.length,
+    boundaries.set(context.length + liveRows.length, [
+      afterStart && earlierEdge,
       <ThreadEdge
         key="reply-window-boundary"
         reader={reader}
@@ -1933,7 +1939,7 @@ function ThreadContent({
         locale={locale}
         gap={outgoing.afterGap.length > 0}
       />,
-    );
+    ]);
   function renderReply(row: TimelineDayPost, hasContinuation: boolean) {
     return (
       <div key={articleKey(row.post)} className="thread-reply">
@@ -1996,6 +2002,7 @@ function ThreadContent({
             refreshed !== reader && !pageFailed && <ThreadRefreshing />
           ))}
         <ThreadFeed
+          olderRetryAfter={afterStart ? state.replies.at(-1)?.id : undefined}
           paneVisible={paneVisible}
           onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}
@@ -2134,7 +2141,7 @@ function ThreadContent({
               announce={false}
             />
           )}
-          {!state.earlier && earlierEdge}
+          {!state.earlier && !afterStart && earlierEdge}
           {outgoing.localNotice}
           <OutgoingRecoveryActions value={outgoing.recoveryActions}>
             <TimelineDays
@@ -2529,6 +2536,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  olderRetryAfter?: string;
   paneVisible: boolean;
   onJumpToLatest?: () => void;
   ownsRoute?: () => boolean;
@@ -3684,20 +3692,27 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           state[edge].status !== "loading")
       )
         pane.focus({ preventScroll: true });
+      else if (edge && state[edge].status === "loading")
+        // A retry can move into the detached page before it settles.
+        pane
+          .querySelector<HTMLElement>(`[data-thread-edge="${edge}"]`)
+          ?.focus({ preventScroll: true });
       else postFocus?.(pane);
     }
+    if (!edge || state[edge].status === "loading") return;
+    // A detached page moves the same retry from the trailing boundary
+    // inside a day group. Recover focus only if the old button went away.
+    const completed = previous.state[edge].status === "loading";
     if (
-      !edge ||
-      previous.state[edge].status !== "loading" ||
-      state[edge].status === "loading"
-    )
-      return;
-    if (state[edge].status === "error") {
+      state[edge].status === "error" &&
+      (completed || document.activeElement === document.body)
+    ) {
       pane
         .querySelector<HTMLButtonElement>(`[data-thread-edge="${edge}"] button`)
         ?.focus({ preventScroll: true });
       return;
     }
+    if (!completed) return;
     // Restore keyboard focus to the reply next to the old boundary, even when
     // both page reads settle in the same render.
     const old =
@@ -3710,10 +3725,19 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         : edge === "up"
           ? state.replies.at(-1)
           : state.replies[0];
-    const target = nearest
-      ? pane.querySelector<HTMLElement>(`[data-post-id="${nearest.id}"]`)
-      : pane;
-    target?.focus({ preventScroll: true });
+    // The opening retry can sit below the saved start even though
+    // it checks the upper edge. Keep its actual neighbour when possible.
+    const adjacent =
+      edge === "up" && previous.olderRetryAfter
+        ? pane.querySelector<HTMLElement>(
+            `[data-post-id="${previous.olderRetryAfter}"]`,
+          )
+        : undefined;
+    const target =
+      adjacent ??
+      (nearest &&
+        pane.querySelector<HTMLElement>(`[data-post-id="${nearest.id}"]`));
+    (target ?? pane).focus({ preventScroll: true });
   }
   render() {
     const { state, online, locale } = this.props;
