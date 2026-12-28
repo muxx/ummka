@@ -5,6 +5,7 @@ import {
 } from "./timeline-card-fragment.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 import {
+  consumeTimelineScroll,
   isReadingVisible,
   isTimelineAtEnd,
   isTimelineLayoutScroll,
@@ -12,13 +13,13 @@ import {
   isTimelineScrollPosition,
   isTimelineZoomSnap,
   measureTimeline,
-  observeTimelineOffset,
   positionTimelineTarget,
   recordTimelineScroll,
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
   type TimelineScrollCorrection,
+  updateTimelineRange,
 } from "./timeline-viewport.ts";
 
 export type ReadingSnapshot = {
@@ -57,22 +58,10 @@ export class ChannelReadingPosition {
     return isTimelineLayoutScroll(pane, this.saved);
   }
 
-  private updateRange(pane: HTMLElement) {
-    const saved = this.saved;
-    if (saved)
-      Object.assign(
-        saved,
-        recordTimelineScroll(pane, saved.withinFollowDistance),
-      );
-  }
-
   readScroll(pane: HTMLElement) {
     const top = pane.scrollTop;
-    const movement = observeTimelineOffset(pane);
-    if (this.isLayoutScroll(pane)) {
-      this.updateRange(pane);
-      return;
-    }
+    const movement = consumeTimelineScroll(pane, this.saved);
+    if (movement === undefined) return;
     // A prior layout pass may already have sampled the reader's new offset.
     return { movement, changed: this.saved?.top !== top || movement !== 0 };
   }
@@ -165,7 +154,7 @@ export class ChannelReadingPosition {
     if (this.lastCorrection?.top !== pane.scrollTop)
       this.lastCorrection = undefined;
     if (this.lastCorrection?.clamped && this.saved?.place) {
-      this.updateRange(pane);
+      updateTimelineRange(pane, this.saved);
       return;
     }
     // Focus can reveal the link before its placement frame. Reader input

@@ -5,10 +5,13 @@ import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
+  consumeTimelineScroll,
   isWithinFollowDistance,
   measureTimeline,
   observeTimelineOffset,
+  pendingTimelineMovement,
   positionTimelineTarget,
+  recordTimelineScroll,
   restoreTimelineAnchor,
   setTimelineScrollTop,
   trackTimelineReader,
@@ -131,6 +134,46 @@ test.runIf(isAndroid)(
     }
   },
 );
+
+test.each([40, 41])(
+  "a range clamp keeps the pre-layout follow decision at %i CSS pixels",
+  (distance) => {
+    const pane = document.createElement("section");
+    let limit = 960;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 320 },
+      scrollHeight: { get: () => 320 + limit },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_, requested) => Math.min(requested, limit),
+    );
+    setTimelineScrollTop(pane, limit - distance);
+    const saved = recordTimelineScroll(pane);
+    limit = 800;
+    pane.scrollTop = limit;
+    expect(consumeTimelineScroll(pane, saved)).toBeUndefined();
+    expect(saved.top).toBe(limit);
+    expect(saved.maxTop).toBe(limit);
+    const first = { id: "first", createAt: 1 };
+    const next = { id: "next", createAt: 2 };
+    expect(appendedMessagePosition(pane, [first], [first, next])).toBe(
+      distance === 40 ? "end" : "anchor",
+    );
+    expect(consumeTimelineScroll(pane, saved)).toBe(0);
+  },
+);
+
+test("a layout sample cannot consume a pending gesture or count an app write as one", () => {
+  const pane = viewport(20);
+  setTimelineScrollTop(pane, 940);
+  pane.scrollTop = 908;
+  expect(pendingTimelineMovement(pane)).toBe(-32);
+  const saved = recordTimelineScroll(pane);
+  expect(consumeTimelineScroll(pane, saved)).toBe(-32);
+  expect(consumeTimelineScroll(pane, saved)).toBe(0);
+  setTimelineScrollTop(pane, 780);
+  expect(consumeTimelineScroll(pane, saved)).toBe(0);
+});
 
 test("only an appended tail can use the visual tolerance", () => {
   const pane = viewport(40);

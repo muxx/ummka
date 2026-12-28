@@ -137,10 +137,10 @@ import {
 import {
   appendedMessagePosition,
   captureReceiptPosition,
+  consumeTimelineScroll,
   focusOutsideTimelinePost,
   isReadingVisible,
   isTimelineAtEnd,
-  isTimelineLayoutScroll,
   isTimelineScrollPosition,
   measureTimelineFrame,
   observeTimelineContent,
@@ -3745,14 +3745,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
-            const movement = observeTimelineOffset(pane);
-            if (isTimelineLayoutScroll(pane, this.lastViewport)) {
-              this.lastViewport = recordTimelineScroll(
-                pane,
-                this.lastViewport?.withinFollowDistance,
-              );
-              return;
-            }
+            const movement = consumeTimelineScroll(pane, this.lastViewport);
+            if (movement === undefined) return;
             if (movement && !this.centering.pending) {
               if (this.holdsOpeningPlace()) {
                 this.restoreLayout(undefined, this.readingPlace);

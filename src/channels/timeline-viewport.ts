@@ -243,6 +243,32 @@ export function observeTimelineOffset(pane: HTMLElement) {
   return movement;
 }
 
+// Update only the geometry. A smaller range can bring a reader close to
+// the end without giving new messages permission to follow it.
+export function updateTimelineRange(
+  pane: HTMLElement,
+  sample: ReturnType<typeof recordTimelineScroll>,
+) {
+  Object.assign(
+    sample,
+    recordTimelineScroll(pane, sample.withinFollowDistance),
+  );
+}
+
+// Consume a delivered scroll once. Layout changes rebase the sample in place
+// and skip reader handling. Zero still lets the caller observe an app write.
+export function consumeTimelineScroll(
+  pane: HTMLElement,
+  sample?: ReturnType<typeof recordTimelineScroll>,
+) {
+  const movement = observeTimelineOffset(pane);
+  if (sample && isTimelineLayoutScroll(pane, sample)) {
+    updateTimelineRange(pane, sample);
+    return;
+  }
+  return movement;
+}
+
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   const record = scrollRecord(pane);
   // Writing the current offset can clamp a native WebKit rubber-band gesture.
