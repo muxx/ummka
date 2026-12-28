@@ -579,8 +579,7 @@ export function openThreadReplyWindow(
         !first ||
         !last ||
         next.unavailable ||
-        !focus ||
-        !canShow(focus) ||
+        (focus && !canShow(focus)) ||
         next.up.status === "end" ||
         next.up.status === "restricted" ||
         compareReplies(last, first) >= 0
@@ -977,7 +976,20 @@ export function openThreadReplyWindow(
       replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
     }
+    // If the older check failed, keep the readable start above the retry.
+    // publish() retires this display-only interval on overlap or access loss.
+    const keepStart =
+      source === "down" &&
+      !focus &&
+      retained?.up.status === "end" &&
+      opposite.status === "error" &&
+      failedReads.up?.kind === "initial" &&
+      seed.up.status === "ready" &&
+      !state.earlier;
     return {
+      ...(keepStart && {
+        earlier: { ...retained, replies: state.replies.filter(canShow) },
+      }),
       root: withCommittedEdits(
         mergePostObservation(seed.root, observed, "refresh"),
       ),
@@ -2193,9 +2205,10 @@ export function openThreadReplyWindow(
     // Rechecking a read boundary does not invalidate the visible start.
     showingSavedStart: () =>
       retained?.up.status === "end" &&
-      state.up.status === "loading" &&
-      !!state.up.initial &&
-      state.replies[0]?.id === retained.replies[0]?.id,
+      state.replies[0]?.id === retained.replies[0]?.id &&
+      ((state.up.status === "loading" &&
+        !!(state.up.initial || state.up.retrying)) ||
+        (state.up.status === "error" && failedReads.up?.kind === "initial")),
     // A standalone post lookup provides the body but no thread interval.
     // Either adjacent page can establish context, even with no neighbours.
     hasTargetContext: () => Boolean(storedTarget || readReplies),

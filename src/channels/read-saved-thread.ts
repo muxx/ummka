@@ -494,13 +494,13 @@ export function threadHistoryAccount(
       ) {
         if (
           window.kind !== "ready" ||
-          window.up.kind !== "remote" ||
+          (window.up.kind !== "remote" && window.up.kind !== "time") ||
           window.down.kind !== "end" ||
           !window.replies.length ||
           compareReplies(last, window.replies[0]) >= 0
         )
           return;
-        return window.up.cursor;
+        return window.up;
       }
       if (prefix && detachedStart(snapshot, prefix.last)) {
         if (prefix.checkingStart) {
@@ -508,8 +508,10 @@ export function threadHistoryAccount(
           signal?.throwIfAborted();
           snapshot = await readWindow(position);
         }
-        const cursor = detachedStart(snapshot, prefix.last);
-        if (cursor) {
+        const edge = detachedStart(snapshot, prefix.last);
+        // A time edge belongs to the paired unread query. It already has
+        // an owner (and its own retry if that check failed).
+        if (edge?.kind === "remote") {
           signal?.throwIfAborted();
           const older = await connection.readThreadPage(
             {
@@ -517,7 +519,7 @@ export function threadHistoryAccount(
               rootId: query.rootId,
               collapsedThreads: query.collapsedThreads,
               direction: "up",
-              cursor,
+              cursor: edge.cursor,
             },
             signal,
           );

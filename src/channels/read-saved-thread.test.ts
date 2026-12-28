@@ -2080,6 +2080,7 @@ test.each([
   "cancelled",
   "offline",
   "joined by older",
+  "older failed",
   "newer first",
   "withdrawn",
   "connected",
@@ -2122,6 +2123,8 @@ test.each([
             connected = true;
           } else {
             await older.promise;
+            if (order === "older failed" && !connected)
+              throw new Error("Offline");
             if (order === "joined by older") connected = true;
           }
           return {
@@ -2150,7 +2153,10 @@ test.each([
           return {
             ...prefix,
             replies: incoming,
-            up: { kind: "remote", cursor: incoming[0] },
+            up:
+              order === "joined by older" || order === "older failed"
+                ? { kind: "time", fromCreateAt: saved[2].createAt + 1 }
+                : { kind: "remote", cursor: incoming[0] },
             down: end,
           };
         },
@@ -2167,7 +2173,11 @@ test.each([
     const frames: string[] = [];
     function capture() {
       const state = reader.getSnapshot();
-      frames.push(state.replies.map((row) => row.id.at(-1)).join(""));
+      frames.push(
+        [...(state.earlier?.replies ?? []), ...state.replies]
+          .map((row) => row.id.at(-1))
+          .join(""),
+      );
     }
     capture();
     reader.subscribe(capture);
@@ -2183,12 +2193,27 @@ test.each([
       );
     }
     older.resolve();
+    if (order === "older failed") {
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().up.status).toBe("error"),
+      );
+      expect(reader.showingSavedStart()).toBe(true);
+      expect(reader.getSnapshot().replies).toEqual(saved);
+    }
     if (order === "older first")
       await vi.waitFor(() =>
         expect(account.readThreadWindow).toHaveBeenCalled(),
       );
     newer.resolve();
-    if (!connected && order !== "joined by older") {
+    if (order === "older failed") {
+      await opening;
+      expect(reader.getSnapshot().up.status).toBe("error");
+      expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
+      expect(reader.hasCheckedOpening()).toBe(false);
+      connected = true;
+      await reader.retry("up");
+      expect(reader.getSnapshot().earlier).toBeUndefined();
+    } else if (!connected && order !== "joined by older") {
       await vi.waitFor(() =>
         expect(
           account.readThreadPage.mock.calls.some(
