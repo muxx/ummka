@@ -3550,3 +3550,70 @@ test("both opening failures keep the focused retry below the saved start", async
     within(feed).getAllByRole("button", { name: /Try again/ }),
   ).toHaveLength(2);
 });
+
+test.each([151, 152])(
+  "a late mark at 150 uses the saved time edge at %i for both render and selection",
+  async (fromCreateAt) => {
+    const account = mount(true, true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const cached = {
+      ...reply,
+      userId: foreign,
+      rootId: root.id,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: localRoot(),
+      replies: [cached],
+      up: { kind: "time", fromCreateAt },
+      down: { kind: "end" },
+    });
+    const held = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      await held.promise;
+      return {
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+      };
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const feed = await screen.findByRole("region", { name: "Replies" });
+    await within(feed).findByText(reply.message);
+    const markers: Node[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof Element && node.matches("[data-live-unread]"))
+            markers.push(node);
+    });
+    watch.observe(feed, { childList: true, subtree: true });
+    try {
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          following: true,
+          lastViewedAt: 150,
+          unreadReplies: 1,
+          unreadMentions: 0,
+          lastReplyAt: reply.createAt,
+        }),
+      );
+      await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+      const covered = fromCreateAt === 151;
+      expect(markers.length).toBe(covered ? 1 : 0);
+      expect(feed.querySelector("[data-live-unread]")).toBe(markers[0] ?? null);
+      expect(
+        account.readThreadPage.mock.calls.map(([q]) => q.direction),
+      ).toEqual(covered ? ["up"] : ["up", "down"]);
+    } finally {
+      watch.disconnect();
+      await act(async () => held.resolve());
+    }
+  },
+);

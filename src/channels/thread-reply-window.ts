@@ -1912,6 +1912,17 @@ export function openThreadReplyWindow(
   function checkingTail() {
     return state.down.status === "end" || localEdges.down?.pendingTail;
   }
+  function beforeSavedStart(boundary: ReadBoundary) {
+    return (
+      state.up.status !== "end" &&
+      !(
+        localEdges.up?.fromCreateAt !== undefined &&
+        localEdges.up.fromCreateAt - 1 <= boundary.lastViewedAt
+      ) &&
+      (!state.replies.length ||
+        state.replies[0].createAt > boundary.lastViewedAt)
+    );
+  }
   function getUnreadPosition(boundary = unread, entering = false) {
     if (!boundary || lifetime.signal.aborted) return null;
     // A late membership can change a latest read into a pair in the
@@ -1923,13 +1934,7 @@ export function openThreadReplyWindow(
       (retained ||
         opensAtEnd ||
         (unread && boundary.lastViewedAt < unread.lastViewedAt)) &&
-      state.up.status !== "end" &&
-      !(
-        localEdges.up?.fromCreateAt !== undefined &&
-        localEdges.up.fromCreateAt - 1 <= boundary.lastViewedAt
-      ) &&
-      (!state.replies.length ||
-        state.replies[0].createAt > boundary.lastViewedAt)
+      beforeSavedStart(boundary)
     )
       return { kind: "pending" as const };
     const first = firstUnreadReply(state.replies, boundary);
@@ -2381,11 +2386,7 @@ export function openThreadReplyWindow(
         placement?.pendingUnread &&
         boundary.lastViewedAt !== unread?.lastViewedAt &&
         getUnreadPosition(boundary)?.kind === "pending";
-      const beforeRetained =
-        boundary &&
-        state.up.status !== "end" &&
-        (!state.replies.length ||
-          state.replies[0].createAt > boundary.lastViewedAt);
+      const beforeRetained = boundary && beforeSavedStart(boundary);
       // A membership check can supply the boundary after SQLite selected
       // the latest window. Keep a covered divider through the usual tail
       // verification, just as when the mark was available before selection.
