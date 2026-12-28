@@ -167,6 +167,17 @@ export function accountThreadHistorySync(
   const keyOf = (a: ThreadHistoryAddress) =>
     JSON.stringify([a.channelId, a.rootId, a.collapsedThreads]);
 
+  // Start verification at the signed head. After that, alternate its saved
+  // cursor with live work just as we do for ordinary backfill.
+  function nextPage(job: Job) {
+    if (job.verify && !job.older) return "head";
+    if (!job.olderTurn) {
+      if (job.forward) return "forward";
+      if (job.refresh) return "refresh";
+    }
+    return job.verify ? "verify" : "older";
+  }
+
   async function step(job: Job) {
     const { address, signal: controller } = job;
     const signal = controller.signal;
@@ -195,13 +206,14 @@ export function accountThreadHistorySync(
     }
     let query: ThreadPageRequest;
     let pendingTail = false;
-    const verifying = job.verify;
+    const turn = nextPage(job);
+    const verifying = turn === "head" || turn === "verify";
     if (verifying) {
       query = { ...address, direction: "up", cursor: job.older };
-    } else if (job.forward && !job.olderTurn) {
+    } else if (turn === "forward") {
       query = { ...address, direction: "down", cursor: job.forward };
     } else {
-      const refresh = job.refresh && !job.olderTurn;
+      const refresh = turn === "refresh";
       job.olderTurn = false;
       if (refresh) {
         job.refresh = false;
@@ -257,7 +269,8 @@ export function accountThreadHistorySync(
         const last = snapshot.replies.at(-1);
         if (snapshot.down.kind === "restricted") {
           job.afterFill = undefined;
-          return true;
+          job.olderTurn = true;
+          return !job.verify;
         }
         query = last
           ? {
@@ -302,28 +315,31 @@ export function accountThreadHistorySync(
       job.afterFill = undefined;
       return true;
     }
+    if (
+      (verifying || query.direction === "down") &&
+      page.next &&
+      query.cursor?.id === page.next.id &&
+      query.cursor.createAt === page.next.createAt
+    )
+      throw Error("Thread synchronization did not advance.");
     // A verification joining an in-flight older page still needs the signed head.
     if (
       verifying ||
       (job.verify &&
+        !job.older &&
         query.direction === "up" &&
         !query.cursor &&
         query.fromCreateAt === undefined)
     ) {
+      job.olderTurn = false;
       job.older = page.next ?? undefined;
       job.verify = !!page.next;
-      return !job.verify && !job.refresh;
+      return !job.verify && !job.refresh && !job.forward;
     }
-    if (query.direction === "down") {
-      if (
-        page.next &&
-        query.cursor?.id === page.next.id &&
-        query.cursor.createAt === page.next.createAt
-      )
-        throw Error("Thread synchronization did not advance.");
-      job.forward = page.next ?? undefined;
-      job.olderTurn = true;
-    }
+    if (query.direction === "down") job.forward = page.next ?? undefined;
+    // Even a refresh with no saved cursor (a head read) yields to the
+    // interrupted verification. Do not replace its cursor with the new head.
+    if (query.direction === "down" || job.verify) job.olderTurn = true;
     return false;
   }
 
@@ -335,9 +351,8 @@ export function accountThreadHistorySync(
       (job.checkVisit && reconcileVisit)
     )
       return false;
-    // A queued verification starts at the latest page. Its subsequent
-    // pages walk the archive and must keep their signed cursor.
-    return job.verify ? !job.older : !job.forward && !job.olderTurn;
+    const turn = nextPage(job);
+    return turn === "head" || turn === "refresh";
   }
 
   async function drain() {

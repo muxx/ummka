@@ -866,3 +866,126 @@ test("a superseded visit delta does not take a ready reply refresh turn", async 
   expect(calls.slice(0, 3)).toEqual([address.rootId, "visit current", "fresh"]);
   expect(calls).toContain("visit previous");
 });
+
+test("a reply announced during verification does not wait behind 637 replies", async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(637)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async ({ direction, cursor: edge }) => {
+      calls.push(`${direction} ${edge?.id ?? "head"}`);
+      if (!edge) await first;
+      const older = (edge?.createAt ?? 638) - 60;
+      return {
+        kind: "page",
+        next: direction === "up" && older > 1 ? cursor(older) : null,
+      };
+    },
+  );
+  const archive = worker.ensure(address, false, true);
+  expect(worker.ensure(address)).toBe(archive);
+  expect(worker.ensure(address)).toBe(archive);
+  release();
+  await archive;
+  expect(calls).toEqual([
+    "up head",
+    "down 637",
+    ...Array.from({ length: 10 }, (_, n) => `up ${578 - 60 * n}`),
+  ]);
+});
+
+test("verification and new replies alternate without losing either continuation", async () => {
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(117)],
+      up: { kind: "end" },
+      down: calls.includes("down 117")
+        ? { kind: "end" }
+        : { kind: "pendingTail", cursor: cursor(117) },
+    }),
+    async ({ direction, cursor: edge }) => {
+      calls.push(`${direction} ${edge?.id ?? "head"}`);
+      if (direction === "up")
+        return { kind: "page", next: edge ? null : cursor(58) };
+      return { kind: "page", next: edge?.id === "117" ? cursor(177) : null };
+    },
+  );
+  await worker.ensure(address, true, true);
+  expect(calls).toEqual(["up head", "down 117", "up 58", "down 177"]);
+});
+
+test("a rate-limited live turn retries before resuming the interrupted archive", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const calls: string[] = [];
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({
+        kind: "ready",
+        root: row(0),
+        replies: [row(100)],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      }),
+      async ({ direction, cursor: edge }) => {
+        calls.push(`${direction} ${edge?.id ?? "head"}`);
+        if (calls.length === 2)
+          throw new ResponseError(
+            new Response(null, {
+              status: 429,
+              headers: { "Retry-After": "9" },
+            }),
+          );
+        return { kind: "page", next: edge ? null : cursor(41) };
+      },
+    );
+    const done = worker.ensure(address, true, true);
+    await vi.advanceTimersByTimeAsync(8999);
+    expect(calls).toEqual(["up head", "down 100"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(calls).toEqual(["up head", "down 100", "down 100", "up 41"]);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a denied fresh page stops verification without advancing the checkpoint", async () => {
+  const afterFill = vi.fn(async () => {});
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(100)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async ({ direction }) => {
+      calls.push(direction);
+      if (direction === "down") return { kind: "inaccessible" };
+      return { kind: "page", next: cursor(41) };
+    },
+    async () => ({ verify: true, afterFill }),
+  );
+  await worker.ensure(address, true, false, true);
+  expect(calls).toEqual(["up", "down"]);
+  expect(afterFill).not.toHaveBeenCalled();
+});
