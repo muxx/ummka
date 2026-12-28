@@ -219,6 +219,8 @@ export function accountThreadHistorySync(
       const refresh = turn === "refresh";
       job.olderTurn = false;
       if (refresh) {
+        // Even a refused cursor can become usable while the archive advances.
+        job.recheckTail = true;
         job.refresh = false;
         job.previous = undefined;
       }
@@ -265,9 +267,8 @@ export function accountThreadHistorySync(
       } else if (refresh) {
         const last = snapshot.replies.at(-1);
         if (snapshot.down.kind === "restricted") {
-          job.afterFill = undefined;
           job.olderTurn = true;
-          return !job.verify;
+          return job.verify ? false : "incomplete";
         }
         query = last
           ? {
@@ -281,9 +282,11 @@ export function accountThreadHistorySync(
         if (
           edge.kind === "end" ||
           edge.kind === "restricted" ||
-          (snapshot.down.kind === "restricted" && !snapshot.replies.length)
-        )
-          return !job.forward && !job.refresh && !job.verify;
+          (down?.kind === "restricted" && !snapshot.replies.length)
+        ) {
+          if (job.forward || job.refresh || job.verify) return false;
+          return down?.kind === "restricted" ? "incomplete" : true;
+        }
         if (edge.kind !== "remote" && edge.kind !== "time")
           throw Error("Expected the beginning of the stored thread window.");
         query = {
@@ -332,9 +335,10 @@ export function accountThreadHistorySync(
       // Let the ordinary SQLite edge check run before advancing the checkpoint.
       return !job.verify && !job.refresh && !job.forward && !job.recheckTail;
     }
-    job.recheckTail =
-      job.verify && (query.direction === "down" || turn === "refresh");
-    if (query.direction === "down") job.forward = page.next ?? undefined;
+    if (query.direction === "down") {
+      job.recheckTail = true;
+      job.forward = page.next ?? undefined;
+    }
     // Even a refresh with no saved cursor (a head read) yields to the
     // interrupted verification. Do not replace its cursor with the new head.
     if (query.direction === "down" || job.verify) job.olderTurn = true;

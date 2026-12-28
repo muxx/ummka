@@ -4240,3 +4240,74 @@ test("a later delta refresh alone cannot certify an interrupted archive", async 
   expect(await store.checkpoint()).not.toHaveProperty(["threads", rootId]);
   lifetime.abort();
 });
+
+test.each([true, false])(
+  "a restricted tail needs fresh evidence after verification (access restored: %s)",
+  async (restored) => {
+    const { accountThreadHistorySync } = await import(
+      "./thread-history-sync.ts"
+    );
+    const { store, owner, address, lifetime } = fixture(100);
+    const head = pending<void>();
+    const cursor = { id: "last", createAt: 100 };
+    const pages: string[] = [];
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async ({ position }) => ({
+        kind: "ready",
+        root: { id: address.rootId } as import("./local-history.ts").LocalPost,
+        replies: [
+          {
+            id: "first",
+            createAt: 1,
+          } as import("./local-history.ts").LocalPost,
+        ],
+        up: { kind: "end" },
+        down:
+          position.kind === "oldestInLatest"
+            ? { kind: "local", cursor }
+            : pages.includes("last")
+              ? { kind: "end" }
+              : restored && pages.includes("older")
+                ? { kind: "pendingTail", cursor }
+                : { kind: "restricted" },
+      }),
+      async (query) => {
+        pages.push(query.cursor?.id ?? "head");
+        if (!query.cursor) await head.promise;
+        return {
+          kind: "page",
+          next: query.cursor ? null : { id: "older", createAt: 40 },
+        };
+      },
+    );
+    const sync = accountHistorySync(
+      store,
+      { ...owner, thread: worker.ensure, cancel: worker.cancel },
+      lifetime.signal,
+    );
+    owner.page.mockImplementation(async () => {
+      const refresh = worker.ensure(address);
+      head.resolve();
+      await refresh;
+      return {
+        changes: [],
+        order: [],
+        oldest: 100,
+        updated: 101,
+        limited: false,
+      };
+    });
+    sync.online(true);
+    await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+    const mark = await store.checkpoint();
+    if (restored) {
+      expect(pages).toEqual(["head", "older", "last"]);
+      expect(mark).toMatchObject({ threads: { [address.rootId]: 101 } });
+    } else {
+      expect(pages).toEqual(["head", "older"]);
+      expect(mark).not.toHaveProperty(["threads", address.rootId]);
+    }
+    lifetime.abort();
+  },
+);
