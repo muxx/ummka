@@ -19,7 +19,8 @@ export async function checkPairedOpening(url: string) {
     await checkPair(account, "g", 3, "up", false);
     await checkPair(account, "h", 3, "down", false);
     await checkPair(account, "i", 14, "up", false);
-    await checkPair(account, "j", 14, "down", true);
+    await checkPair(account, "j", 14, "down", false);
+    await checkPair(account, "k", 14, "down", true);
   } finally {
     await account.close();
   }
@@ -88,6 +89,8 @@ async function checkPair(
     },
     teamId,
   );
+  const feed = { current: null } as { current: ThreadFeed | null };
+  let checkedAnchor = false;
   const reader = openThreadReplyWindow(
     connection,
     scope,
@@ -95,6 +98,18 @@ async function checkPair(
     saved.root,
     savedThreadSeed(account, address, saved),
   );
+  const stop = reader.observeReadingPlace?.(() => {
+    const place = feed.current?.getProjectionPlace();
+    if (
+      moved &&
+      place?.id &&
+      !place.atEnd &&
+      !place.pendingUnread &&
+      place.id !== scope.rootId
+    )
+      checkedAnchor = true;
+    return place;
+  });
   const host = document.createElement("section");
   host.style.cssText =
     "position:fixed;inset:0;height:300px;display:flex;flex-direction:column;z-index:10";
@@ -117,10 +132,11 @@ async function checkPair(
     flushSync(() =>
       root.render(
         <ThreadFeed
+          ref={feed}
           paneVisible
           reader={reader}
           state={state}
-          messages={[]}
+          messages={rows}
           label="Replies"
           online
           locale="en"
@@ -161,7 +177,11 @@ async function checkPair(
       failure = "Lost saved context";
     if (moved && Math.abs(pane.scrollTop - 70) > 1)
       failure = "Lost manual scroll " + pane.scrollTop;
+    const marked = pane.querySelector("[data-live-unread]")?.nextElementSibling;
+    if (finalTop !== undefined && !firstUnread) failure = "Lost confirmation";
     if (firstUnread) {
+      if (marked?.getAttribute("data-post-id") !== expected[count])
+        failure = "Lost divider";
       const line = pane.querySelector<HTMLElement>(
         '[data-post-id="' + firstUnread + '"]',
       );
@@ -183,7 +203,15 @@ async function checkPair(
     reader.subscribe(capture);
     await reader.open(boundary, { pendingUnread: true, newUnread: true });
     capture();
-    if (manual && !moved) failure = "Skipped input during preparation";
+    const { up, down } = reader.getSnapshot();
+    if (
+      !reader.hasCheckedOpening() ||
+      up.status !== "end" ||
+      down.status !== "end"
+    )
+      failure = "Incomplete pair " + up.status + "/" + down.status;
+    if (manual && (!moved || !checkedAnchor))
+      failure = "Missing projection recheck after input";
     if (failure || finalTop === undefined || calls.sort().join() !== "down,up")
       throw Error(
         [
@@ -195,6 +223,7 @@ async function checkPair(
       );
   } finally {
     release();
+    stop?.();
     reader.close();
     visit.abort();
     root.unmount();

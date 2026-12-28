@@ -35,6 +35,7 @@ import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { checkListProgress } from "./list-progress.ts";
 import { checkPairedOpening } from "./paired-opening.tsx";
+import { checkPairedContent } from "./paired-thread-content.tsx";
 import {
   checkThreadPermalink,
   openThreadFromMessageMenu,
@@ -817,6 +818,9 @@ export async function checkThreadInboxWindow(url: string) {
     }
     await fixtureStep("revisit-unread-pair", () => checkPairedOpening(url));
     await controlStep(url, "revisit-end");
+    await fixtureStep("revisit-unread-panel", () =>
+      checkPairedContent(android),
+    );
     // The test server has restored the original inbox. Start a new workspace
     // so the six-discussion fixture cannot supply the next scenario's totals.
     flushSync(() => root.render(<App key="after-six-visits" language="en" />));

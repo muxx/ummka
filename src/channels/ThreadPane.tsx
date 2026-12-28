@@ -906,7 +906,7 @@ export function ThreadPane(props: Props) {
   );
 }
 
-function ThreadContent({
+export function ThreadContent({
   reader,
   onJumpToLatest,
   waitingForContext,

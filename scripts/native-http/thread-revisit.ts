@@ -20,7 +20,7 @@ export function threadRevisitFixture(
     is_pinned: false,
     message,
   });
-  const all = Array.from("ABCDEFGHIJ", (letter, index) => {
+  const all = Array.from("ABCDEFGHIJK", (letter, index) => {
     const id = ("visit" + letter.toLowerCase()).padEnd(26, "0");
     const root = post(id, "", 10 + index, "Discussion " + letter);
     const replies = Array.from(
@@ -35,7 +35,7 @@ export function threadRevisitFixture(
     );
     return { root, replies };
   });
-  // G through J exercise the reader directly, outside the six-row inbox.
+  // G through K exercise the reader directly, outside the six-row inbox.
   const discussions = all.slice(0, 6);
   let phase: "before" | "active" | "finished" = "before";
   let blocked = false,

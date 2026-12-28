@@ -1,3 +1,4 @@
+import { checkPairedContent } from "../paired-thread-content.tsx";
 import "../../../src/appearance/base.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -82,6 +83,7 @@ async function check() {
   if (host.querySelector("pre code .syntax-keyword")?.textContent !== "const")
     throw Error("Missing highlighted code in the Linux timeline");
   await checkSingleThreadHeader();
+  await checkPairedContent(false);
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");
