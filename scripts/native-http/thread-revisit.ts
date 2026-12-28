@@ -64,6 +64,10 @@ export function threadRevisitFixture(
   ) => {
     if (path === "system/ping" && query.step?.startsWith("revisit-")) {
       assert.equal(req.headers.authorization, undefined);
+      if (expired) {
+        res.writeHead(504).end("Thread page gate expired");
+        return true;
+      }
       if (query.step === "revisit-start") phase = "active";
       else if (query.step === "revisit-hold") {
         blocked = true;
@@ -87,7 +91,6 @@ export function threadRevisitFixture(
         pair.responses.get(second)?.();
         pair = undefined;
       } else if (query.step === "revisit-end") {
-        assert(!expired, "Timed out waiting for the first page to commit");
         assert.deepEqual(served, [
           "g-up",
           "g-down",
@@ -194,6 +197,10 @@ export function threadRevisitFixture(
       path.endsWith("/thread") &&
       query.fromCreateAt
     ) {
+      if (expired) {
+        res.writeHead(504).end("Thread page gate expired");
+        return true;
+      }
       const letter = discussion.root.id[5];
       if (!pair) {
         const responses = new Map<string, () => void>();

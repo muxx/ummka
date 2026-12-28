@@ -294,6 +294,8 @@ async function controlStep(
     const result = await control.fetchApi(
       `${control.basePath}/api/v4/system/ping?${query}`,
     );
+    if (result.status === 504 && name.startsWith("revisit-"))
+      throw Error("Thread page gate expired");
     if (result.status !== 204)
       throw Error(`The native fixture did not confirm ${name}`);
   } finally {
@@ -863,9 +865,13 @@ export async function checkThreadInboxWindow(url: string) {
           window.addEventListener("message", receive);
           try {
             document.body.append(frame);
-            await waitFor(() => {
-              if (!result) throw Error("Waiting for thread viewport " + width);
-            });
+            await waitFor(
+              () => {
+                if (!result)
+                  throw Error("Waiting for thread viewport " + width);
+              },
+              { timeout: 30000, onTimeout: (error) => error },
+            );
             if (result !== "pass")
               throw Error("Thread viewport " + width + " " + result);
           } finally {

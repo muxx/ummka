@@ -242,7 +242,17 @@ async function renderPair(
     if (!opening) throw Error("No opening");
     // React updates from the external store commit before the next task.
     // A covered test window may suspend requestAnimationFrame indefinitely.
-    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const settle = () =>
+      new Promise<void>((resolve) => {
+        // A background WebView can also throttle zero-delay timers.
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          port1.close();
+          port2.close();
+          resolve();
+        };
+        port2.postMessage(null);
+      });
     (first === "up" ? gateUp : gateDown).release();
     await settle();
     capture();
@@ -254,6 +264,12 @@ async function renderPair(
       (confirmed !== undefined) !== (first === "down")
     )
       throw Error("Missing first publication " + [first, count, confirmed]);
+    if (count === 14 && !overnight) {
+      // Hold the opposite edge past the one-second history caption delay.
+      await new Promise<void>((resolve) => setTimeout(resolve, 1100));
+      capture();
+      if (failure) throw failure;
+    }
     gateUp.release();
     gateDown.release();
     await opening;

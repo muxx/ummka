@@ -107,6 +107,30 @@ async function checkPair(
   );
   const feed = { current: null } as { current: ThreadFeed | null };
   let checkedAnchor = false;
+  let checkingPreparedPage = false;
+  const read = connection.readThreadPage;
+  connection.readThreadPage = async (...args) => {
+    const page = await read(...args);
+    if (
+      !manual ||
+      args[0].direction !== "up" ||
+      page.kind !== "page" ||
+      !page.recheckPlace
+    )
+      return page;
+    const recheck = page.recheckPlace;
+    return {
+      ...page,
+      recheckPlace() {
+        checkingPreparedPage = true;
+        try {
+          return recheck();
+        } finally {
+          checkingPreparedPage = false;
+        }
+      },
+    };
+  };
   const reader = openThreadReplyWindow(
     connection,
     scope,
@@ -118,6 +142,7 @@ async function checkPair(
     const place = feed.current?.getProjectionPlace();
     if (
       moved &&
+      checkingPreparedPage &&
       place?.id &&
       !place.atEnd &&
       !place.pendingUnread &&
