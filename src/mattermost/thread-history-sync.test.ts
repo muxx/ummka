@@ -5,6 +5,7 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "./local-history.ts";
+import { shareThreadPage } from "./shared-thread-page.ts";
 import {
   accountBackgroundPages,
   accountThreadHistorySync,
@@ -988,4 +989,61 @@ test("a denied fresh page stops verification without advancing the checkpoint", 
   await worker.ensure(address, true, false, true);
   expect(calls).toEqual(["up", "down"]);
   expect(afterFill).not.toHaveBeenCalled();
+});
+
+test("verification rechecks a pending tail after sharing a stale foreground page", async () => {
+  const lifetime = new AbortController();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: string[] = [];
+  let pending = true;
+  const shared = shareThreadPage(async ({ direction, cursor: edge }) => {
+    calls.push(`${direction} ${edge?.id ?? "head"}`);
+    if (direction === "up")
+      return { kind: "page" as const, next: edge ? null : cursor(41) };
+    if (calls.length === 1) await held;
+    else pending = false;
+    return { kind: "page" as const, next: null };
+  }, lifetime.signal);
+  const foreground = shared({
+    ...address,
+    direction: "down",
+    cursor: cursor(100),
+  });
+  const worker = accountThreadHistorySync(
+    lifetime.signal,
+    async ({ position }) => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(position.kind === "latest" ? 100 : 1)],
+      up: { kind: "end" },
+      down:
+        position.kind !== "latest"
+          ? { kind: "local", cursor: cursor(1) }
+          : pending
+            ? { kind: "pendingTail", cursor: cursor(100) }
+            : { kind: "end" },
+    }),
+    (query, signal) => {
+      const page = shared(query, signal);
+      if (query.direction === "down") release();
+      return page;
+    },
+    async () => ({
+      verify: true,
+      afterFill: async () => {
+        calls.push(pending ? "premature checkpoint" : "checkpoint");
+      },
+    }),
+  );
+  await Promise.all([foreground, worker.ensure(address, true, false, true)]);
+  expect(calls).toEqual([
+    "down 100",
+    "up head",
+    "up 41",
+    "down 100",
+    "checkpoint",
+  ]);
 });

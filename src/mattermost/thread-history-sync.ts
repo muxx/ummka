@@ -34,6 +34,7 @@ type Job = {
   afterFill?: () => Promise<void>;
   forward?: Cursor;
   olderTurn?: boolean;
+  recheckTail?: boolean;
   previous?: string;
   repeatedPendingTail?: boolean;
   verify?: boolean;
@@ -334,8 +335,12 @@ export function accountThreadHistorySync(
       job.olderTurn = false;
       job.older = page.next ?? undefined;
       job.verify = !!page.next;
-      return !job.verify && !job.refresh && !job.forward;
+      // An interleaved request can share a page that predates a new reply.
+      // Let the ordinary SQLite edge check run before advancing the checkpoint.
+      return !job.verify && !job.refresh && !job.forward && !job.recheckTail;
     }
+    job.recheckTail =
+      job.verify && (query.direction === "down" || turn === "refresh");
     if (query.direction === "down") job.forward = page.next ?? undefined;
     // Even a refresh with no saved cursor (a head read) yields to the
     // interrupted verification. Do not replace its cursor with the new head.
