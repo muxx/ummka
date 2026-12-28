@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { SavedThread } from "./read-saved-thread.ts";
+import { detachedOpeningEdge } from "./thread-opening-selection.ts";
 import {
   linkedReplyFallback,
   linkedReplyPlacement,
@@ -79,4 +80,27 @@ test("the selected reply appears once at either boundary or between visible rows
     linkedReplyPlacement(edges, rows, link, (row) => row.id !== earlier.id),
   ).toBe("disjoint");
   expect(linkedReplyPlacement(edges, [], link)).toBe("disjoint");
+});
+
+test("only disjoint unread windows with an actionable start wait for their peer", () => {
+  const remote = { kind: "remote", cursor: later } as const;
+  const time = { kind: "time", fromCreateAt: earlier.createAt + 1 } as const;
+  const tail = { ...empty, up: remote, replies: [later] };
+  expect(detachedOpeningEdge(tail, earlier)).toBe(remote);
+  expect(
+    detachedOpeningEdge({ ...tail, down: remote }, earlier),
+  ).toBeUndefined();
+  expect(
+    detachedOpeningEdge({ ...tail, up: time, down: remote }, earlier),
+  ).toBe(time);
+  for (const up of [restricted, end, { kind: "local" as const, cursor: later }])
+    expect(detachedOpeningEdge({ ...tail, up }, earlier)).toBeUndefined();
+  expect(detachedOpeningEdge(tail, later)).toBeUndefined();
+  expect(
+    detachedOpeningEdge({ ...tail, replies: [] }, earlier),
+  ).toBeUndefined();
+  expect(detachedOpeningEdge({ kind: "missing" }, earlier)).toBeUndefined();
+  expect(
+    detachedOpeningEdge({ kind: "unavailable", reason: "team" }, earlier),
+  ).toBeUndefined();
 });

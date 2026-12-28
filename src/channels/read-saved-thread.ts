@@ -14,6 +14,7 @@ import {
   type ThreadOpeningMark,
   type ThreadReadingPlace,
 } from "./thread-inbox.ts";
+import type { pairedOpening } from "./thread-opening-selection.ts";
 import { compareReplies, linkedReplyFallback } from "./thread-page-policy.ts";
 import {
   type ThreadPage,
@@ -411,9 +412,10 @@ export function threadHistoryAccount(
       };
     },
     async readThreadPage(
-      { verifyTail, linkedCursor, prefix, ...query }: ThreadViewPageRequest,
+      { verifyTail, linkedCursor, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
       keepPlace: boolean | "openingUnread" = false,
+      selection?: ReturnType<typeof pairedOpening>,
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
@@ -484,9 +486,7 @@ export function threadHistoryAccount(
           ? pagingPosition?.cursor
           : undefined;
       const refused = new Set<string>();
-      let projectedStart: readonly LocalPost[] | undefined;
       async function readProjection() {
-        projectedStart = prefix?.startReplies();
         const candidate = await readWindow(position);
         // Only a refusal of the request cursor can restrict that edge. A page
         // member used for centering can disappear after the signed commit.
@@ -504,59 +504,22 @@ export function threadHistoryAccount(
         }
         return candidate;
       }
-      let checking = prefix?.checkingStart();
-      let snapshot = await readProjection();
-      // An unread tail can commit as a separate interval before its older
-      // neighbour. Let that read finish first. If still detached, pull the
-      // same upper edge the pane would immediately request on intersection.
-      // Only a new SQLite snapshot may certify adjacency, never timestamps.
-      function detachedStart(
-        window: LocalThreadWindow,
-        last: NonNullable<ThreadViewPageRequest["cursor"]>,
-      ) {
-        if (
-          window.kind !== "ready" ||
-          (window.up.kind !== "remote" && window.up.kind !== "time") ||
-          // Even a full first unread page shares the older time check.
-          (window.up.kind === "remote" && window.down.kind !== "end") ||
-          !window.replies.length ||
-          compareReplies(last, window.replies[0]) >= 0
-        )
-          return;
-        return window.up;
-      }
-      if (prefix && detachedStart(snapshot, prefix.last)) {
-        // Retry replaces the failed request, including while SQLite is
-        // preparing this snapshot. Follow the active check, not the first one.
-        checking ??= prefix.checkingStart();
-        while (checking && detachedStart(snapshot, prefix.last)) {
-          await checking;
-          signal?.throwIfAborted();
-          snapshot = await readProjection();
-          const active = prefix.checkingStart();
-          if (active === checking) break;
-          checking = active;
-        }
-        const edge = detachedStart(snapshot, prefix.last);
-        // A time edge belongs to the paired unread query. It already has
-        // an owner (and its own retry if that check failed).
-        if (edge?.kind === "remote") {
-          signal?.throwIfAborted();
-          const older = await connection.readThreadPage(
-            {
-              channelId: query.channelId,
-              rootId: query.rootId,
-              collapsedThreads: query.collapsedThreads,
-              direction: "up",
-              cursor: edge.cursor,
-            },
-            signal,
-          );
-          signal?.throwIfAborted();
-          if (older.kind !== "page") return older;
-          snapshot = await readProjection();
-        }
-      }
+      const selectedWindow = selection
+        ? await selection.select(readProjection, (cursor) =>
+            connection.readThreadPage(
+              {
+                channelId: query.channelId,
+                rootId: query.rootId,
+                collapsedThreads: query.collapsedThreads,
+                direction: "up",
+                cursor,
+              },
+              signal,
+            ),
+          )
+        : await readProjection();
+      if (selectedWindow.kind === "inaccessible") return selectedWindow;
+      let snapshot: LocalThreadWindow = selectedWindow;
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();
       const link = linkedCursor ? query.cursor : undefined;
@@ -621,20 +584,14 @@ export function threadHistoryAccount(
         )
           return { kind: "after", cursor: snapshot.down.cursor };
       }
-      async function recheckStart() {
-        snapshot = await readProjection();
+      async function recheckStart(pending: Promise<LocalThreadWindow>) {
+        snapshot = await pending;
         checkedLatest = position.kind === "latest";
         return project();
       }
       function recheckPlace() {
-        // A retry can commit a joined window while the detached page
-        // prepares authors or quotes. Reproject that page locally.
-        if (
-          prefix &&
-          prefix.startReplies() !== projectedStart &&
-          detachedStart(snapshot, prefix.last)
-        )
-          return recheckStart();
+        const refresh = selection?.refresh(snapshot, readProjection);
+        if (refresh) return recheckStart(refresh);
         const next = lookup();
         return next ? project(next) : undefined;
       }
