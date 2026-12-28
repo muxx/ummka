@@ -63,7 +63,25 @@ async function checkPair(
   const connection = threadHistoryAccount(
     {
       lifetime: visit.signal,
-      readThreadWindow: account.readThreadWindow,
+      async readThreadWindow(query, options) {
+        const snapshot = await account.readThreadWindow(query, options);
+        // A detached tail cannot publish until the older page proves adjacency.
+        // Observe the actual saved feed while SQLite holds the new interval.
+        if (
+          first === "down" &&
+          finished.length === 1 &&
+          !second &&
+          snapshot.kind === "ready" &&
+          (snapshot.up.kind === "time" || snapshot.up.kind === "remote") &&
+          snapshot.replies[0]?.id === expected[count]
+        ) {
+          if (snapshot.replies.length !== total - count)
+            failure = "Incomplete detached tail";
+          detached = true;
+          capture();
+        }
+        return snapshot;
+      },
       async readSavedProfiles(...args) {
         const saved = await account.readSavedProfiles(...args);
         // Insert real input after the read, before preparation can publish.
@@ -82,7 +100,6 @@ async function checkPair(
         calls.push(query.direction);
         const page = await account.readThreadPage(query, signal);
         finished.push(query.direction);
-        if (query.direction === first) await release();
         return page;
       },
     },
@@ -121,7 +138,9 @@ async function checkPair(
   );
   const frames: string[] = [];
   let moved = false;
+  let detached = false;
   let finalTop: number | undefined;
+  let second: Promise<void> | undefined;
   let failure: string | undefined;
   const capture = () => {
     const state = reader.getSnapshot();
@@ -196,11 +215,27 @@ async function checkPair(
         finalTop = top;
       }
     }
+    // Keep the second native response blocked through the first DOM commit.
+    if (
+      !second &&
+      finished.length === 1 &&
+      (detached || state[first].status === "end")
+    ) {
+      const published = first === "down" && !detached;
+      if (ids.length !== (published ? total : count) || !!marked !== published)
+        failure = "Missing first publication " + first;
+      second = release().catch((error) => {
+        failure = String(error);
+      });
+    }
   };
   try {
     capture();
     reader.subscribe(capture);
     await reader.open(boundary, { pendingUnread: true, newUnread: true });
+    await second;
+    if (!second)
+      throw Error("No intermediate publication " + [letter, frames, finished]);
     capture();
     const { up, down } = reader.getSnapshot();
     if (

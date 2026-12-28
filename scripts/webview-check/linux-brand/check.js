@@ -6,7 +6,13 @@ Gtk.init(null);
 // Use real WebView widths for the split workspace and full-screen search.
 // Use native page zoom, as the Linux desktop does. Older WebKitGTK
 // applies CSS zoom twice to some percentage-height descendants.
-for (const [width, zoom] of [[1100], [700], [1250, 1], [950, 1.25], [400, 1.25]]) {
+for (const [width, zoom] of [
+  [1100],
+  [700],
+  [1250, 1],
+  [950, 1.25],
+  [400, 1.25],
+]) {
   const window = new Gtk.Window();
   window.set_default_size(width, 800);
   const view = new WebKit2.WebView();
@@ -22,7 +28,10 @@ for (const [width, zoom] of [[1100], [700], [1250, 1], [950, 1.25], [400, 1.25]]
   });
   window.add(view);
   window.show_all();
-  view.load_uri(Gio.File.new_for_commandline_arg(ARGV[0]).get_uri() + (zoom ? "#thread-"+Math.round(width/zoom) : ""));
+  view.load_uri(
+    Gio.File.new_for_commandline_arg(ARGV[0]).get_uri() +
+      (zoom ? "#thread-" + Math.round(width / zoom) : ""),
+  );
   Gtk.main();
   window.destroy();
   if (result !== "PASS") throw Error(result);

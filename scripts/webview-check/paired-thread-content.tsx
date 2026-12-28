@@ -8,13 +8,14 @@ import "../../src/channels/timeline.css";
 
 const userId = "f".repeat(26);
 const channelId = "d".repeat(26);
+const start = new Date(2020, 0, 1, 12).getTime();
 const parent: LocalPost = {
   id: "p".repeat(26),
   channelId,
   userId: "w".repeat(26),
   rootId: null,
-  createAt: 10,
-  updateAt: 10,
+  createAt: start,
+  updateAt: start,
   editAt: 0,
   isPinned: false,
   type: "",
@@ -42,23 +43,32 @@ export async function checkPairedContent(width: number, percent: number) {
     throw Error("Wrong thread viewport " + [window.innerWidth, width]);
   document.documentElement.style.fontSize = percent + "%";
   for (const count of [3, 14]) {
-    const up = await renderPair(count, "up");
-    const down = await renderPair(count, "down");
-    if (Math.abs(up - down) > 1)
-      throw Error(
-        "Page order changed reply position " +
-          [width, percent, count, up, down],
-      );
+    for (const overnight of [false, true]) {
+      const up = await renderPair(count, "up", overnight);
+      const down = await renderPair(count, "down", overnight);
+      if (Math.abs(up - down) > 1)
+        throw Error(
+          "Page order changed reply position " +
+            [width, percent, count, up, down],
+        );
+    }
   }
 }
 
-async function renderPair(count: number, first: "up" | "down") {
+async function renderPair(
+  count: number,
+  first: "up" | "down",
+  overnight: boolean,
+) {
+  function stamp(i: number) {
+    return start + 100 + i + (overnight && i >= count ? 86400000 : 0);
+  }
   const replies = Array.from({ length: count === 3 ? 5 : 15 }, (_, i) => ({
     ...parent,
     rootId: parent.id,
     id: String(i + 1).padStart(26, "0"),
-    createAt: 100 + i,
-    updateAt: 100 + i,
+    createAt: stamp(i),
+    updateAt: stamp(i),
     message: "Saved reply " + (i + 1),
   }));
   const boundary = { userId, lastViewedAt: replies[count - 1].createAt };
@@ -126,10 +136,10 @@ async function renderPair(count: number, first: "up" | "down") {
     "position:fixed;left:0;top:0;width:100%;height:340px;z-index:11";
   document.body.append(host);
   const root = createRoot(host);
+  const loader = ".reading-pane-loading, .page-edge__progress";
   const check = () => {
     const feed = host.querySelector<HTMLElement>(".thread-feed");
-    if (!feed || host.querySelector(".reading-pane-loading"))
-      throw Error("Lost saved feed");
+    if (!feed || host.querySelector(loader)) throw Error("Lost saved feed");
     const rows = feed.querySelectorAll<HTMLElement>(
       ".thread-reply article[data-post-id]",
     );
@@ -143,7 +153,23 @@ async function renderPair(count: number, first: "up" | "down") {
       rows.length + " replies"
     )
       throw Error("Missing total " + [count, first, rows.length]);
+    const days = feed.querySelectorAll(".timeline-day");
+    const split = overnight && rows.length > count;
+    if (
+      days.length !== (split ? 2 : 1) ||
+      days[0]?.textContent !== "Wednesday, January 1" ||
+      (split && days[1]?.textContent !== "Thursday, January 2")
+    )
+      throw Error("Unexpected days " + Array.from(days, (d) => d.textContent));
     const marker = feed.querySelector("[data-live-unread]");
+    rows.forEach((row, i) => {
+      const day = days[split && i >= count ? 1 : 0];
+      if (
+        !day.parentElement?.contains(row) ||
+        !(day.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+      )
+        throw Error("Wrong date group " + i);
+    });
     if (!marker) return;
     const target = rows[count];
     if (!target || marker.nextElementSibling !== target)
@@ -177,8 +203,7 @@ async function renderPair(count: number, first: "up" | "down") {
       for (const node of change.addedNodes)
         if (
           node instanceof Element &&
-          (node.matches(".reading-pane-loading") ||
-            node.querySelector(".reading-pane-loading"))
+          (node.matches(loader) || node.querySelector(loader))
         )
           failure ??= Error("Transient history loader");
     capture();
