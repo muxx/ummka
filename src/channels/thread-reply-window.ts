@@ -2205,7 +2205,7 @@ export function openThreadReplyWindow(
     // Rechecking a read boundary does not invalidate the visible start.
     showingSavedStart: () =>
       retained?.up.status === "end" &&
-      state.replies[0]?.id === retained.replies[0]?.id &&
+      state.replies[0]?.id === retained.replies.find(canShow)?.id &&
       ((state.up.status === "loading" &&
         !!(state.up.initial || state.up.retrying)) ||
         (state.up.status === "error" && failedReads.up?.kind === "initial")),

@@ -3290,7 +3290,7 @@ test("a stalled forward request cannot hide committed earlier replies", async ({
   expect(row.getBoundingClientRect().top).toBe(top);
 });
 
-test("both opening failures keep the focused retry below the saved start", async () => {
+async function openSavedStart(detached = false) {
   const account = mount(true, true);
   const parent = localRoot();
   const last = {
@@ -3302,9 +3302,22 @@ test("both opening failures keep the focused retry below the saved start", async
     userId: foreign,
     messageSource: null,
   };
+  const first = {
+    ...last,
+    id: "f".repeat(26),
+    createAt: 180,
+    message: "Earlier saved reply",
+  };
+  const incoming = {
+    ...last,
+    id: "n".repeat(26),
+    createAt: 250,
+    updateAt: 250,
+    message: "Unread tail",
+  };
   const item = {
     ...inboxItem(parent),
-    replyCount: 2,
+    replyCount: 3,
     lastReplyAt: 250,
     lastViewedAt: 210,
     unreadReplies: 1,
@@ -3317,20 +3330,40 @@ test("both opening failures keep the focused retry below the saved start", async
     ...item,
     following: true,
   });
-  account.readThreadWindow.mockResolvedValue({
-    kind: "ready",
-    root: parent,
-    replies: [last],
-    up: { kind: "end" },
-    down: { kind: "remote", cursor: last },
-  });
+  let arrived = false;
+  account.readThreadWindow.mockImplementation(async () =>
+    arrived
+      ? {
+          kind: "ready",
+          root: parent,
+          replies: [incoming],
+          up: { kind: "time", fromCreateAt: 211 },
+          down: { kind: "end" },
+        }
+      : {
+          kind: "ready",
+          root: parent,
+          replies: [first, last],
+          up: { kind: "end" },
+          down: { kind: "remote", cursor: last },
+        },
+  );
   const older = deferred<void>(),
     newer = deferred<void>(),
     retry = deferred<void>();
   let attempted = false;
   account.readThreadPage.mockImplementation(async ({ direction }) => {
-    if (direction === "down") await newer.promise;
-    else if (attempted) await retry.promise;
+    if (direction === "down") {
+      await newer.promise;
+      if (detached) {
+        arrived = true;
+        return {
+          ...page,
+          root: { ...root, isFollowing: true },
+          replies: [{ ...incoming, messageSource: undefined }],
+        };
+      }
+    } else if (attempted) await retry.promise;
     else {
       attempted = true;
       await older.promise;
@@ -3346,6 +3379,39 @@ test("both opening failures keep the focused retry below the saved start", async
   const feed = await screen.findByRole("region", { name: "Replies" });
   const saved = await within(feed).findByText(last.message);
   await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  return { account, feed, saved, older, newer, retry, first, incoming };
+}
+
+test("deleting the first saved reply keeps the root above the surviving replies", async () => {
+  const { account, feed, saved, first } = await openSavedStart();
+  const pane = within(feed);
+  expect(pane.getByText(first.message)).toBeTruthy();
+  expect(pane.getByText(root.message)).toBeTruthy();
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      first.channelId,
+      new AbortController().signal,
+      [{ kind: "remove", id: first.id, channelId: first.channelId }],
+    ),
+  );
+  expect(pane.queryByText(first.message)).toBeNull();
+  expect(pane.getByText(root.message)).toBeTruthy();
+  expect(feed.contains(saved)).toBe(true);
+});
+
+test("a detached tail keeps keyboard focus on the older retry", async () => {
+  const { feed, older, newer, incoming } = await openSavedStart(true);
+  await act(async () => older.resolve());
+  const retry = () => within(feed).getByRole("button", { name: /Try again/ });
+  retry().focus();
+  await act(async () => newer.resolve());
+  await within(feed).findByText(incoming.message);
+  expect(within(feed).getByText(reply.message)).toBeTruthy();
+  expect(document.activeElement).toBe(retry());
+});
+
+test("both opening failures keep the focused retry below the saved start", async () => {
+  const { feed, saved, older, newer, retry } = await openSavedStart();
   await act(async () => older.resolve());
   const button = await within(feed).findByRole("button", { name: /Try again/ });
   const edge = button.closest('[data-thread-edge="up"]');

@@ -3692,18 +3692,20 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         pane.focus({ preventScroll: true });
       else postFocus?.(pane);
     }
+    if (!edge || state[edge].status === "loading") return;
+    // A detached page moves the same retry from the trailing boundary
+    // inside a day group. Recover focus only if the old button went away.
+    const completed = previous.state[edge].status === "loading";
     if (
-      !edge ||
-      previous.state[edge].status !== "loading" ||
-      state[edge].status === "loading"
-    )
-      return;
-    if (state[edge].status === "error") {
+      state[edge].status === "error" &&
+      (completed || document.activeElement === document.body)
+    ) {
       pane
         .querySelector<HTMLButtonElement>(`[data-thread-edge="${edge}"] button`)
         ?.focus({ preventScroll: true });
       return;
     }
+    if (!completed) return;
     // Restore keyboard focus to the reply next to the old boundary, even when
     // both page reads settle in the same render.
     const old =
