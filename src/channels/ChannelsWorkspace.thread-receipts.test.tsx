@@ -870,6 +870,7 @@ test("a manual scroll near the end respects the thread receipt cutoff at high zo
   const reader = receiptReader();
   render(
     <ThreadFeed
+      paneVisible
       reader={reader}
       state={reader.getSnapshot()}
       onEnd={onEnd}
@@ -924,6 +925,7 @@ test("a receipt preserves a four-pixel manual gap inside the thread read toleran
   );
   const view = (sent: boolean) => (
     <ThreadFeed
+      paneVisible
       reader={reader}
       state={reader.getSnapshot()}
       messages={[stable, sent ? published : pending]}
@@ -981,6 +983,7 @@ test.each([1, 1.25])(
     const reader = receiptReader();
     const view = (label: string) => (
       <ThreadFeed
+        paneVisible
         reader={reader}
         state={reader.getSnapshot()}
         messages={[]}

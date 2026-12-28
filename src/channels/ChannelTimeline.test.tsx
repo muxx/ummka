@@ -1319,6 +1319,8 @@ test.each([
   "opening",
   "loading",
   "other loading",
+  "leading loading",
+  "uncovered",
   "covered",
   "hidden",
   "pending scroll",
@@ -1331,15 +1333,21 @@ test.each([
     const seen = post("seen", 1);
     const mine = post("mine", 2, "me");
     const after = post("after", 3);
+    const leading = movement === "leading loading";
     const show = (step: "empty" | "gap" | "filled") => (
-      <PaneVisible value={movement !== "covered"}>
+      <PaneVisible
+        value={
+          movement !== "covered" &&
+          (movement !== "uncovered" || step === "filled")
+        }
+      >
         <ChannelTimeline
           {...base}
           edgeReads={
             step === "gap" && movement.endsWith("loading")
               ? {
                   [movement === "loading" ? after.id : "older"]: {
-                    postId: after.id,
+                    postId: movement === "other loading" ? seen.id : after.id,
                     status: "loading",
                   },
                 }
@@ -1348,10 +1356,12 @@ test.each([
           page={
             step === "filled"
               ? page(after, mine, seen)
-              : {
-                  ...page(after, seen),
-                  gapsBefore: step === "gap" ? [after.id] : [],
-                }
+              : leading
+                ? { ...page(after), older: { kind: "more", postId: after.id } }
+                : {
+                    ...page(after, seen),
+                    gapsBefore: step === "gap" ? [after.id] : [],
+                  }
           }
           unread={unread}
           initialUnreadId={step === "empty" ? null : after.id}
@@ -1377,6 +1387,12 @@ test.each([
         if (this.hasAttribute("data-live-unread")) return at(1000, 20);
         if (this.dataset.postId === seen.id) return at(600, 200);
         if (this.dataset.postId === mine.id) return at(800, 200);
+        if (
+          this.dataset.postId === after.id &&
+          leading &&
+          !pane.querySelector('[data-post-id="mine"]')
+        )
+          return at(118, 400);
         if (this.dataset.postId === after.id)
           return at(
             pane.querySelector(".timeline-gap")
@@ -1391,7 +1407,10 @@ test.each([
           if (article?.dataset.postId === after.id) {
             // Gap removal and marker insertion can be separate commits.
             // Only their initial and final layout reach the screen.
-            if (!pane.querySelector(".timeline-gap, [data-live-unread]"))
+            if (
+              pane.querySelector('[data-post-id="mine"]') &&
+              !pane.querySelector("[data-live-unread]")
+            )
               return at(979, 400);
             return article.getBoundingClientRect();
           }
@@ -1400,6 +1419,7 @@ test.each([
       },
     );
     view.rerender(show("gap"));
+    if (leading) pane.scrollTop = 0;
     if (movement === "hidden")
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const moved =
@@ -1422,7 +1442,7 @@ test.each([
     );
     await Promise.resolve();
     expect(divider.animate).toHaveBeenCalledTimes(
-      movement === "opening" || movement === "loading" ? 1 : 0,
+      movement === "opening" || movement === "loading" || leading ? 1 : 0,
     );
     expect(offset()).toBe(before);
   },

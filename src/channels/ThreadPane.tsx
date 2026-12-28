@@ -1469,6 +1469,7 @@ function ThreadContent({
       : undefined;
   const own = useContext(OwnPublishedPost);
   const menu = useContext(PostActionScope);
+  const paneVisible = useContext(PaneVisible);
   const reactions = useContext(PublishedReactions);
   const readerOpener = useContext(PublishedReaderWindow)?.opener;
   const formOrigin = own?.form?.kind === "edit" ? undefined : own?.form?.origin;
@@ -1995,6 +1996,7 @@ function ThreadContent({
             refreshed !== reader && !pageFailed && <ThreadRefreshing />
           ))}
         <ThreadFeed
+          paneVisible={paneVisible}
           onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}
           ref={feedRef}
@@ -2527,6 +2529,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  paneVisible: boolean;
   onJumpToLatest?: () => void;
   ownsRoute?: () => boolean;
   reader: Reader;
@@ -2586,9 +2589,6 @@ function atThreadEnd(pane: HTMLElement) {
 }
 
 export class ThreadFeed extends Component<FeedProps, JumpState> {
-  static contextType = PaneVisible;
-  declare context: boolean;
-
   state: JumpState = { jump: "idle" };
 
   static getDerivedStateFromProps(
@@ -3320,7 +3320,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           ? captureUnreadReveal(
               pane,
               this.props.firstUnread,
-              () => this.context,
+              () => previous.paneVisible && this.props.paneVisible,
             )
           : undefined,
       receipt: openingAnchor ? undefined : receipt,

@@ -130,10 +130,14 @@ const copy = {
   },
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
-const edgeLoading = (edges: TimelineEdgeReads, except?: string | null) =>
-  Object.keys(edges).some(
-    (key) => key !== except && edges[key]?.status === "loading",
-  );
+const edgeLoading = (edges: TimelineEdgeReads, exceptGap?: string | null) =>
+  Object.keys(edges).some((key) => {
+    const read = edges[key];
+    if (read?.status !== "loading") return false;
+    // Internal gaps use the post ID. The same gap at the start of the
+    // saved window is loaded by the older edge.
+    return read.postId !== exceptGap || (key !== exceptGap && key !== "older");
+  });
 export type TimelineProps = {
   initialUnreadId?: string | null;
   initialUnreadGapId?: string | null;
@@ -176,6 +180,7 @@ export type TimelineProps = {
 };
 
 type ScrollProps = {
+  paneVisible: boolean;
   ownsRoute?: () => boolean;
   channelId: string;
   timeZone?: string;
@@ -215,9 +220,6 @@ const readingFocusSelector =
   "article[data-post-id], [data-channel-edge], [data-history-gap]";
 
 class TimelineScroller extends Component<ScrollProps> {
-  static contextType = PaneVisible;
-  declare context: boolean;
-
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
@@ -736,7 +738,7 @@ class TimelineScroller extends Component<ScrollProps> {
           ? captureUnreadReveal(
               pane,
               this.props.confirmedUnread,
-              () => this.context,
+              () => previous.paneVisible && this.props.paneVisible,
             )
           : undefined,
       retainedGapRow,
@@ -1156,6 +1158,7 @@ export function ChannelTimeline({
     );
   }
   const ownsRoute = useContext(PostActionScope)?.ownsRoute;
+  const paneVisible = useContext(PaneVisible);
   const own = useContext(OwnPublishedPost);
   const feed: readonly TimelineMessage[] =
     messages ?? [...(page?.posts ?? [])].reverse();
@@ -1306,6 +1309,7 @@ export function ChannelTimeline({
         </div>
       )}
       <TimelineScroller
+        paneVisible={paneVisible}
         ownsRoute={ownsRoute}
         ref={scroller}
         channelId={channelId}
