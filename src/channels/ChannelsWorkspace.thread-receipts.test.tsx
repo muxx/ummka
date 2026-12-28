@@ -23,6 +23,7 @@ import { deliveredReply } from "./thread-history.test-utils.ts";
 import * as threadInbox from "./thread-inbox.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
+
 import {
   design,
   foreign,
@@ -1116,5 +1117,112 @@ test.each(["send", "link", "direct"] as const)(
     } else expect(pane.scrollTop).toBeGreaterThan(300);
     expect(start.style.marginBottom).toBe("");
     expect(end.style.marginTop).toBe("");
+  },
+);
+
+test.each(["end", "link"] as const)(
+  "an opening receipt inset follows the same end but yields to a link (%s)",
+  (destination) => {
+    const reader = receiptReader();
+    const posted = {
+      ...reply,
+      id: "posted",
+      messageSource: null,
+      localId: "queued",
+    };
+    const pending = outgoingMessage(
+      {
+        ...deliveredReply(posted, "queued"),
+        state: { kind: "delivered", postId: posted.id, actions: {} },
+      },
+      userId,
+    );
+    const view = (sent: boolean) => {
+      const row = sent ? posted : pending;
+      const link = sent && destination === "link";
+      return (
+        <ThreadFeed
+          paneVisible
+          reader={reader}
+          state={reader.getSnapshot()}
+          messages={[row]}
+          label="Replies"
+          online
+          locale="en"
+          outgoingTail={!sent}
+          placeOpeningAtEnd
+          newOpeningUnread={false}
+          canPageRemote
+          waitingForMark
+          openingAtUnread={false}
+          checkingSavedUnread={false}
+          focusedId={link ? posted.id : undefined}
+          arrivalRequest={link ? 2 : undefined}
+        >
+          <div className="thread-reply">
+            <article data-post-id={row.id} tabIndex={-1} />
+          </div>
+        </ThreadFeed>
+      );
+    };
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(
+      function (this: Element) {
+        return this.matches(".thread-feed") ? 1100 : 0;
+      },
+    );
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
+      function (this: Element) {
+        return this.matches(".thread-feed") ? 300 : 0;
+      },
+    );
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(
+      function (this: Element) {
+        return this.matches(".thread-feed") ? 800 : 0;
+      },
+    );
+    const ui = render(view(false));
+    const pane = screen.getByRole("region", { name: "Replies" });
+    const start = pane.firstElementChild as HTMLElement;
+    const end = pane.lastElementChild as HTMLElement;
+    const row = pane.querySelector("article");
+    if (!row) throw Error("Missing outgoing row");
+    const zoom = 1.25;
+    const limit = () => (row.dataset.postId === posted.id ? 599.5 : 800);
+    let top = 800;
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
+      clientHeight: { value: 300 },
+      scrollHeight: { get: () => Math.round(limit() + 300) },
+      scrollTop: {
+        get: () => Math.min(top, limit()),
+        set: (v: number) => {
+          top = Math.min(v, limit());
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(() =>
+      limit(),
+    );
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 320, 300 * zoom);
+    const y = () => (row.dataset.postId === posted.id ? 250.5 : 250);
+    row.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        (y() + (Number.parseFloat(start.style.marginBottom) || 0)) * zoom,
+        320,
+        48,
+      );
+    end.getBoundingClientRect = () => new DOMRect(0, y() * zoom + 48, 320, 0);
+
+    ui.rerender(view(true));
+    if (destination === "end") {
+      expect(pane.scrollTop).toBe(599.5);
+      expect(row.getBoundingClientRect().top).toBe(250 * zoom);
+      expect(start.style.marginBottom).toBe("-0.5px");
+      expect(end.style.marginTop).toBe("0.5px");
+    } else {
+      expect(row.hasAttribute("data-post-arrival")).toBe(true);
+      expect(start.style.marginBottom).toBe("");
+    }
   },
 );

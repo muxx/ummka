@@ -3053,9 +3053,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     return arrivalRequest !== undefined && this.lastArrival !== arrivalRequest;
   }
 
-  // Return true when this commit has its own destination. Only fall back
+  // Distinguish a position at the end from a specific row. Fall back
   // to the captured anchor if no destination owns the viewport.
-  private placeOpening(pane: HTMLElement, mount: boolean, keptId?: string) {
+  private placeOpening(
+    pane: HTMLElement,
+    mount: boolean,
+    keptId?: string,
+  ): "end" | "target" | undefined {
     const { retainedPlace, openingPreview, state } = this.props;
     const action = threadOpeningPosition(this.props, {
       active: this.positionOpeningReply,
@@ -3066,25 +3070,25 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     });
     switch (action) {
       case "restore":
-        return false;
+        return;
       case "link":
         this.positionOpeningReply = true;
-        return this.centerOpeningReply();
+        return this.centerOpeningReply() ? "target" : undefined;
       case "keepUnread":
       case "unread": {
         const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
-        if (!marker) return false;
+        if (!marker) return;
         this.placedUnread = true;
-        if (action === "keepUnread") return false;
+        if (action === "keepUnread") return;
         positionTimelineTarget(
           pane,
           marker,
           Math.min(64, pane.clientHeight / 5),
         );
-        return true;
+        return "target";
       }
       case "preview": {
-        if (!state.replies.length) return false;
+        if (!state.replies.length) return;
         const target =
           openingPreview?.postId &&
           pane.querySelector<HTMLElement>(
@@ -3097,13 +3101,13 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
             threadPreviewInset(pane, target),
           );
         else setTimelineScrollTop(pane, pane.scrollHeight);
-        return true;
+        return target ? "target" : "end";
       }
       case "end":
         this.positionOpeningReply =
           this.props.waitingForMark || this.props.openingAtUnread;
         setTimelineScrollTop(pane, pane.scrollHeight);
-        return true;
+        return "end";
     }
   }
 
@@ -3650,9 +3654,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     // when the link target still needs its page.
     if (this.props.focusedId && this.pendingArrival)
       this.acceptedReply = undefined;
-    const placed =
-      this.placeAcceptedReply() ||
-      this.placeOpening(pane, false, openingAnchor?.id);
+    const placed = this.placeAcceptedReply()
+      ? "end"
+      : this.placeOpening(pane, false, openingAnchor?.id);
     if (visible) {
       if (!placed)
         this.restoreAnchoredPlace(
@@ -3689,7 +3693,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       if (added) this.readingPlace = { ...place, atEnd: false };
     }
     snapshot.revealUnread?.();
-    if (snapshot.receipt?.restore(placed || !!openingAnchor))
+    if (
+      snapshot.receipt?.restore(
+        placed ?? (openingAnchor ? "target" : undefined),
+      )
+    )
       this.lastCorrection = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
