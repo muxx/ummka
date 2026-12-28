@@ -376,7 +376,11 @@
   .timeline-post[data-has-post-menu] {
     padding-inline-end: 44px;
   }
-  [data-android] .timeline-post:not([data-continuation])[data-has-post-menu] {
+  [data-android]
+    .timeline-post[data-has-post-menu]:not([data-continuation]):not(
+      [data-keep-menu-column]
+    ) {
+    --header-menu-space: calc(44px - var(--timeline-message-gutter));
     padding-inline-end: var(--timeline-message-gutter);
   }
   [data-android]
@@ -384,7 +388,7 @@
     > .timeline-post-body
     > header {
     min-block-size: 27px;
-    padding-inline-end: calc(44px - var(--timeline-message-gutter));
+    padding-inline-end: var(--header-menu-space, 0px);
   }
   .timeline-post[data-continuation] > .timeline-post-body {
     display: block;

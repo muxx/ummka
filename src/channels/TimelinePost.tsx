@@ -8,9 +8,10 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
-import { isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
@@ -672,6 +673,13 @@ const TimelinePostRow = memo(function TimelinePostRow({
   const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const postElement = useRef<HTMLElement>(null);
+  // A late divider can restore the author above a continuation. Keep the
+  // existing text wraps until the row leaves the timeline.
+  const usesMenuColumn = isAndroid && hasMenu && continuation;
+  const [reservedFor, setReservedFor] = useState(
+    usesMenuColumn ? post.id : null,
+  );
+  if (usesMenuColumn && reservedFor !== post.id) setReservedFor(post.id);
   const summary =
     !post.outgoing && !post.rootId && (collapsedThreads || system)
       ? post.threadSummary
@@ -837,6 +845,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
       data-outgoing={post.outgoing?.state.kind}
       data-toolbar-buttons={toolbarButtons || undefined}
       data-has-post-menu={hasMenu || undefined}
+      data-keep-menu-column={reservedFor === post.id || undefined}
       tabIndex={
         focusable || post.outgoing || hasAttachments || editing ? -1 : undefined
       }
