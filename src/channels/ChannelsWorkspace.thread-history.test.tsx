@@ -1291,12 +1291,15 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   const post = unreadInbox(account);
   const readPage = account.readThreadPage.getMockImplementation();
   if (!readPage) throw Error("Missing signed page fixture");
+  const retried = deferred<void>();
   let failed = false;
   account.readThreadPage.mockImplementation((query, signal) => {
     if (query.direction === "down" && !failed) {
       failed = true;
       return Promise.reject(new TypeError("Connection lost"));
     }
+    if (query.direction === "down")
+      return retried.promise.then(() => readPage(query, signal));
     return readPage(query, signal);
   });
   account.markFollowedThreadRead.mockResolvedValue({
@@ -1314,7 +1317,17 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   );
   const retry = await pane.findByRole("button", { name: /Try again/i });
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
-  fireEvent.click(retry);
+  const edge = retry.closest<HTMLElement>('[data-thread-edge="down"]');
+  if (!edge) throw Error("Missing failed edge");
+  const status = within(edge).getByRole("status");
+  retry.focus();
+  fireEvent.click(retry, { detail: 0 });
+  expect(edge.isConnected).toBe(true);
+  expect(document.activeElement === edge).toBe(true);
+  expect(within(edge).getByRole("status")).toBe(status);
+  expect(within(edge).getByText("Loading messages…")).toBeTruthy();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  await act(async () => retried.resolve());
   await pane.findByText("Unread proof");
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),

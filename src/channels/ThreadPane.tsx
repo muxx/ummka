@@ -1877,9 +1877,13 @@ function ThreadContent({
     state.replies[0].id === post.id &&
     initialReplyRead(state.up) &&
     initialReplyRead(state.down);
+  // An explicit retry owns its progress and keyboard focus even when
+  // the first page failed before any replies could be displayed.
   const waitingForReplies =
     firstRead &&
     state.replies.length === 0 &&
+    !retryingPage(state.up) &&
+    !retryingPage(state.down) &&
     (waitingForMark ||
       (!reader.hasReadPage() && state.up.status === "ready") ||
       inboxWindow?.opening ||
@@ -2356,10 +2360,12 @@ function approachThreadEdge(
   if (capacity()) void reader.more(direction, capacity);
 }
 
+function retryingPage(edge: WindowState[Direction]) {
+  return edge.status === "loading" && edge.retrying;
+}
+
 function hasPageRetry(edge: WindowState[Direction]) {
-  return (
-    edge.status === "error" || (edge.status === "loading" && edge.retrying)
-  );
+  return edge.status === "error" || retryingPage(edge);
 }
 
 function initialReplyRead(edge: WindowState[Direction]) {
