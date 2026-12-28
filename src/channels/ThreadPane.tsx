@@ -108,6 +108,7 @@ import {
   firstVisibleThreadReply,
   replyContentBounds,
   threadPreviewInset,
+  threadUnreadInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
 import {
@@ -134,6 +135,7 @@ import {
   createTimelineScrollInput,
   startsTimelineDrag,
 } from "./timeline-scroll-input.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   captureReceiptPosition,
@@ -2742,7 +2744,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (!pane) return;
     if (!isReadingVisible(pane)) {
       if (
-        !this.props.openingPreview ||
+        (!this.props.openingPreview && !this.clippedUnread) ||
         !pane.clientHeight ||
         !this.lastViewport
       )
@@ -2785,6 +2787,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
 
   private positionOpeningReply = true;
   private placedUnread = false;
+  private clippedUnread?: { id: string; range: number };
   private acceptedReply?: { postId: string; pendingId?: string };
   private userNavigated = false;
   isShortOpening() {
@@ -2845,6 +2848,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     }
     this.savedPreview = undefined;
     this.confirmedOnReturn = undefined;
+    this.clippedUnread = undefined;
     this.userNavigated = true;
     this.jumping?.abort();
     this.positionOpeningReply = false;
@@ -2981,6 +2985,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       case "restore":
         return;
       case "link":
+        this.clippedUnread = undefined;
         this.positionOpeningReply = true;
         return this.centerOpeningReply() ? "target" : undefined;
       case "keepUnread":
@@ -2989,11 +2994,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         if (!marker) return;
         this.placedUnread = true;
         if (action === "keepUnread") return;
-        positionTimelineTarget(
-          pane,
-          marker,
-          Math.min(64, pane.clientHeight / 5),
-        );
+        this.landUnread(pane, marker, threadUnreadInset(pane, marker));
         return "target";
       }
       case "preview": {
@@ -3362,7 +3363,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       id: row.dataset.postId,
       fragment:
         top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
-      offset: (top - bounds.top) / (pane.currentCSSZoom ?? 1),
+      offset: (top - bounds.top) / timelineZoom(pane),
     };
   }
   isReceiptEnd() {
@@ -3392,7 +3393,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (start < 0) return place;
     if (place.atEnd) return { ...place, visibleCount: replies.length - start };
     const bottom = pane.getBoundingClientRect().bottom;
-    const zoom = pane.currentCSSZoom ?? 1;
+    const zoom = timelineZoom(pane);
     let low = start;
     let high = replies.length;
     while (low + 1 < high) {
@@ -3428,27 +3429,68 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       parked.pendingUnread = true;
     return parked;
   }
+  private get unreadTail() {
+    const { firstUnread, focusedId, state } = this.props;
+    return this.positionOpeningReply &&
+      !focusedId &&
+      firstUnread === state.replies.at(-1)?.id
+      ? firstUnread
+      : undefined;
+  }
+
+  private landUnread(pane: HTMLElement, anchor: HTMLElement, offset: number) {
+    this.lastCorrection = undefined;
+    const id = this.unreadTail;
+    const result = restoreTimelineAnchor(pane, anchor, { offset });
+    this.clippedUnread =
+      result.clamped && id
+        ? { id, range: pane.scrollHeight - pane.clientHeight }
+        : undefined;
+  }
+
   private restoreAnchoredPlace(
     pane: HTMLElement,
     place: FeedPlace,
     openingAnchor: FeedSnapshot["openingAnchor"],
     followEnd?: boolean,
   ) {
+    // A preceding row can grow after verification, even while hidden.
+    // The clipped destination belongs to the final unread reply, not the
+    // request. Input or a different destination retires it.
+    const clipped = this.clippedUnread;
+    if (
+      clipped &&
+      !openingAnchor &&
+      clipped.id === this.unreadTail &&
+      pane.scrollHeight - pane.clientHeight > clipped.range
+    ) {
+      const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
+      if (marker) {
+        this.landUnread(pane, marker, threadUnreadInset(pane, marker));
+        return;
+      }
+    }
     const row = openingAnchor && this.postRow(pane, openingAnchor.id);
     if (openingAnchor && row) {
+      const offset = openingAnchor.preview
+        ? confirmedReplyOffset(
+            pane,
+            row,
+            openingAnchor.offset,
+            openingAnchor.contentInset,
+            !this.positionOpeningReply,
+          )
+        : openingAnchor.offset;
+      // The first confirmation is a new destination, like direct placement.
+      // Only a reader-selected offset should inherit the preview scroll limit.
+      if (openingAnchor.preview && this.positionOpeningReply) {
+        this.landUnread(pane, row, offset + threadReplyEntranceY(row));
+        return;
+      }
       this.restorePlace(pane, {
         ...place,
         id: openingAnchor.id,
-        offset:
-          openingAnchor.contentInset === undefined
-            ? openingAnchor.offset
-            : confirmedReplyOffset(
-                pane,
-                row,
-                openingAnchor.offset,
-                openingAnchor.contentInset,
-                !this.positionOpeningReply,
-              ),
+        offset,
         fragment: undefined,
       });
       // After the divider commit, remember the ordinary first visible row.
@@ -3492,7 +3534,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
           ? part.offset -
             (part.node.getBoundingClientRect().top -
               row.getBoundingClientRect().top) /
-              (pane.currentCSSZoom ?? 1)
+              timelineZoom(pane)
           : place.offset;
       this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
       // Keep the intended offset through fractional writes. A physical
@@ -3608,6 +3650,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       )
     )
       this.lastCorrection = undefined;
+    if (this.clippedUnread && this.clippedUnread.id !== this.unreadTail)
+      this.clippedUnread = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;

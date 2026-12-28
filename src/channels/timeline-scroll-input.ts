@@ -4,6 +4,7 @@ import type {
   TouchEvent,
   WheelEvent,
 } from "react";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   beginTimelineInput,
   matchesTimelineWheel,
@@ -23,8 +24,7 @@ export function startsTimelineDrag(
   if (centering) return true;
   return (
     event.clientX >=
-    pane.getBoundingClientRect().left +
-      pane.clientWidth * (pane.currentCSSZoom ?? 1)
+    pane.getBoundingClientRect().left + pane.clientWidth * timelineZoom(pane)
   );
 }
 

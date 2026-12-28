@@ -35,6 +35,25 @@ function viewport(distance: number, zoom = 1) {
   return pane;
 }
 
+test("placing the final unread marker reaches the physical end beyond the rounded range", () => {
+  const pane = viewport(20, 1.25);
+  let top = pane.scrollTop;
+  Object.defineProperty(pane, "scrollTop", {
+    get: () => top,
+    set: (value: number) => {
+      top = Math.min(value, 961);
+    },
+  });
+  const marker = document.createElement("div");
+  marker.getBoundingClientRect = () => new DOMRect(0, 180, 400, 24);
+  top = 960;
+  restoreTimelineAnchor(pane, marker, { offset: 40 });
+  expect(top).toBe(961);
+  top = 940;
+  const correction = restoreTimelineAnchor(pane, marker, { top, offset: 40 });
+  expect(correction).toEqual({ top: 961, remainder: 0, clamped: true });
+});
+
 test.each([
   { start: 200, truncate: true, expected: 221 },
   { start: 200, truncate: false, expected: 220.9875 },

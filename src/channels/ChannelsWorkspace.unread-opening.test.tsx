@@ -30,6 +30,7 @@ async function openSavedThread(
     older?: Promise<void>;
     retryTail?: Promise<void>;
     queued?: boolean;
+    checkingTail?: boolean;
   } = {},
 ) {
   const account = mount(true, true);
@@ -115,6 +116,7 @@ async function openSavedThread(
   let failedTail = false;
   let receivedOlder = false;
   let received = history === "covered";
+  let checkingTail = options.checkingTail;
   account.readThreadWindow.mockImplementation(async () => ({
     kind: "ready",
     root: parent,
@@ -128,7 +130,7 @@ async function openSavedThread(
         ? { kind: "remote", cursor: saved[0] }
         : { kind: "end" },
     down:
-      received || history === "old end"
+      (received && !checkingTail) || history === "old end"
         ? { kind: "end" }
         : { kind: "pendingTail", cursor: last },
   }));
@@ -143,7 +145,10 @@ async function openSavedThread(
         }
         await options.retryTail;
       }
-      if (direction === "down") received = true;
+      if (direction === "down") {
+        received = true;
+        checkingTail = false;
+      }
       const bound = cursor?.createAt ?? fromCreateAt;
       const rows = (options.newerLocalTail ? saved : [...saved, next]).filter(
         (row) =>
@@ -456,5 +461,222 @@ test.each([false, true])(
     await act(async () => retry.resolve());
     await pane.findByText(next.message);
     expect(pane.queryByText("Loading messages…")).toBeNull();
+  },
+);
+
+test.each([
+  { first: "up", zoom: 1.25, gap: 24, clipped: true },
+  { first: "up", zoom: 1, gap: 19 },
+  { first: "down", zoom: 1, gap: 19 },
+  { first: "up", zoom: 1.25, gap: 24, legacy: true },
+  { first: "down", zoom: 1.25, gap: 24, legacy: true },
+  { first: "up", zoom: 1.25, gap: 24 },
+  { first: "down", zoom: 1.25, gap: 24 },
+  { first: "up", zoom: 1.25, gap: 24, height: 260 },
+  { first: "down", zoom: 1.25, gap: 24, height: 260 },
+  { first: "up", zoom: 1, gap: 19, height: 115 },
+  { first: "down", zoom: 1, gap: 19, height: 115 },
+])(
+  "the first saved unread reply lands on the same line %j",
+  async ({
+    first,
+    zoom,
+    gap,
+    height = 460,
+    legacy = false,
+    clipped = false,
+  }) => {
+    const older = deferred<void>();
+    const { account, pane, pending } = await openSavedThread(
+      "inbox",
+      "earlier",
+      { older: older.promise },
+    );
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    const feed = pane.getByLabelText("Replies");
+    let top = 0;
+    Object.defineProperties(feed, {
+      clientHeight: { value: height },
+      // Confirmation removes a pending footer. The true end is one pixel
+      // beyond the new reported range, which equals the preview offset.
+      scrollHeight: {
+        get: () =>
+          clipped && feed.querySelector("[data-live-unread]")
+            ? height + 46
+            : 1400,
+      },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = clipped ? Math.min(value, 47) : value;
+        },
+      },
+      currentCSSZoom: { value: legacy ? undefined : zoom },
+      offsetWidth: { value: 400 },
+    });
+    if (legacy && feed.parentElement)
+      feed.parentElement.style.zoom = String(zoom);
+    const firstRow = () => {
+      const row = pane.getByText("Saved reply 1").closest("article");
+      if (!row) throw Error("Missing first reply");
+      return row;
+    };
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const rect = (top: number, height: number) =>
+          new DOMRect(0, top * zoom, 400 * zoom, height * zoom);
+        if (this === feed) return rect(0, height);
+        if (this.matches(".timeline-day")) return rect(0, 38);
+        if (this.matches("[data-live-unread]"))
+          return rect(170 - feed.scrollTop, gap);
+        if (
+          this.matches("article") &&
+          this.textContent?.includes("Saved reply 1")
+        ) {
+          const y = feed.querySelector("[data-live-unread]") ? 170 + gap : 110;
+          return rect(y - feed.scrollTop, 53);
+        }
+        return bounds.call(this);
+      });
+    const line = Math.min(64, height / 5);
+    try {
+      await act(async () => (first === "up" ? older : pending).resolve());
+      expect(feed.querySelector("[data-live-unread]")).toBeNull();
+      if (first === "up")
+        expect(firstRow().getBoundingClientRect().top / zoom).toBe(line);
+      await act(async () => (first === "up" ? pending : older).resolve());
+      const divider = feed.querySelector("[data-live-unread]");
+      expect(divider?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        38 * zoom,
+      );
+      expect(firstRow().getBoundingClientRect().top / zoom).toBe(
+        clipped ? 170 + gap - 47 : Math.max(line, 38 + gap),
+      );
+    } finally {
+      geometry.mockRestore();
+    }
+  },
+);
+
+test.for([
+  "automatic",
+  "manual",
+  "before scroll",
+  "hidden",
+  "hidden after input",
+  "deferred",
+  "deferred after input",
+])(
+  "a clipped unread reply remains reachable as saved history grows (%s)",
+  async (input, { onTestFinished }) => {
+    const deferredLayout = input.startsWith("deferred");
+    const sizes = new Map<Element, ResizeObserverCallback>();
+    if (deferredLayout) {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private callback: ResizeObserverCallback) {}
+          observe(row: Element) {
+            sizes.set(row, this.callback);
+          }
+          unobserve(row: Element) {
+            sizes.delete(row);
+          }
+          disconnect() {}
+        },
+      );
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+    }
+    let end = 713;
+    let top = 0;
+    const original = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollTop",
+    );
+    if (!original) throw Error("Missing scrollTop descriptor");
+    const size = (name: "scrollHeight" | "clientHeight", value: () => number) =>
+      vi.spyOn(Element.prototype, name, "get").mockImplementation(function (
+        this: Element,
+      ) {
+        return this.matches(".thread-feed") ? value() : 0;
+      });
+    const height = size("scrollHeight", () => end - 1 + 262);
+    const client = size("clientHeight", () => 262);
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get() {
+        return this.matches(".thread-feed") ? top : original.get?.call(this);
+      },
+      set(value) {
+        if (this.matches(".thread-feed"))
+          top = Math.max(0, Math.min(end, Math.trunc(value)));
+        else original.set?.call(this, value);
+      },
+    });
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 390, 262);
+        if (this.matches("[data-live-unread]"))
+          return new DOMRect(0, end + 168 - top, 390, 24);
+        if (
+          this.matches("article") &&
+          this.textContent?.includes("Saved reply 8")
+        )
+          return new DOMRect(0, 400 - top, 390, end + 168 - 400);
+        if (this.matches("article") && this.textContent?.includes("New reply"))
+          return new DOMRect(0, end + 192 - top, 390, 70);
+        return bounds.call(this);
+      });
+    onTestFinished(() => {
+      Object.defineProperty(Element.prototype, "scrollTop", original);
+      height.mockRestore();
+      client.mockRestore();
+      geometry.mockRestore();
+    });
+    const { account, pane, pending } = await openSavedThread(
+      "inbox",
+      "covered",
+      { checkingTail: true },
+    );
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    const feed = pane.getByLabelText("Replies");
+    expect(feed.scrollTop).toBe(713);
+    if (deferredLayout) await act(async () => pending.resolve());
+    const manual =
+      input === "manual" ||
+      input === "before scroll" ||
+      input.endsWith("after input");
+    if (manual) {
+      feed.scrollTop = 670;
+      if (input === "manual") fireEvent.scroll(feed);
+    }
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    onTestFinished(() => visibility.mockRestore());
+    if (input.startsWith("hidden")) {
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+    }
+    end = 782;
+    if (deferredLayout) {
+      const row = pane.getByText("Saved reply 8").closest(".thread-reply");
+      const resize = row && sizes.get(row);
+      if (!resize) throw Error("Previous reply is not observed");
+      act(() =>
+        resize([{ target: row } as ResizeObserverEntry], {} as ResizeObserver),
+      );
+    } else await act(async () => pending.resolve());
+    if (input.startsWith("hidden")) {
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+    }
+    expect(feed.scrollTop).toBe(manual ? 670 : 782);
   },
 );

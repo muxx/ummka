@@ -6,6 +6,7 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { revealReadingLink } from "./reading-disclosure.ts";
+import { timelineZoom } from "./timeline-scroll-range.ts";
 import {
   restoreTimelineAnchor,
   setTimelineScrollTop,
@@ -19,7 +20,7 @@ function scrollReadingLinkIntoView(
 ) {
   const linkBounds = link.getBoundingClientRect();
   const paneBounds = pane.getBoundingClientRect();
-  const zoom = pane.currentCSSZoom ?? 1;
+  const zoom = timelineZoom(pane);
   const shift =
     offsetInPost === undefined
       ? 0
