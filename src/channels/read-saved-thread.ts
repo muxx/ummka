@@ -483,8 +483,27 @@ export function threadHistoryAccount(
         signed.replies.length && !verifyTail
           ? pagingPosition?.cursor
           : undefined;
+      const refused = new Set<string>();
+      async function readProjection() {
+        const candidate = await readWindow(position);
+        // Only a refusal of the request cursor can restrict that edge. A page
+        // member used for centering can disappear after the signed commit.
+        if (
+          middle &&
+          !refused.has(middle.id) &&
+          middle.id !== query.cursor?.id &&
+          (candidate.kind === "missing" ||
+            (candidate.kind === "unavailable" && candidate.reason === "reply"))
+        ) {
+          refused.add(middle.id);
+          position = requestPosition();
+          signal?.throwIfAborted();
+          return readWindow(position);
+        }
+        return candidate;
+      }
       let checking = prefix?.checkingStart();
-      let snapshot = await readWindow(position);
+      let snapshot = await readProjection();
       // An unread tail can commit as a separate interval before its older
       // neighbour. Let that read finish first. If still detached, pull the
       // same upper edge the pane would immediately request on intersection.
@@ -511,7 +530,7 @@ export function threadHistoryAccount(
         while (checking && detachedStart(snapshot, prefix.last)) {
           await checking;
           signal?.throwIfAborted();
-          snapshot = await readWindow(position);
+          snapshot = await readProjection();
           const active = prefix.checkingStart();
           if (active === checking) break;
           checking = active;
@@ -533,22 +552,8 @@ export function threadHistoryAccount(
           );
           signal?.throwIfAborted();
           if (older.kind !== "page") return older;
-          snapshot = await readWindow(position);
+          snapshot = await readProjection();
         }
-      }
-      const refused = new Set<string>();
-      // Only a refusal of the request cursor can restrict that edge. A page
-      // member used for centering can disappear after the signed commit.
-      if (
-        middle &&
-        middle.id !== query.cursor?.id &&
-        (snapshot.kind === "missing" ||
-          (snapshot.kind === "unavailable" && snapshot.reason === "reply"))
-      ) {
-        refused.add(middle.id);
-        position = requestPosition();
-        signal?.throwIfAborted();
-        snapshot = await readWindow(position);
       }
       let checkedLatest = position.kind === "latest";
       const invalidated = new Set<string>();

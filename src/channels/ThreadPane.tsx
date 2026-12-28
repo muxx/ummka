@@ -2002,6 +2002,7 @@ function ThreadContent({
             refreshed !== reader && !pageFailed && <ThreadRefreshing />
           ))}
         <ThreadFeed
+          olderRetryAfter={afterStart ? state.replies.at(-1)?.id : undefined}
           paneVisible={paneVisible}
           onJumpToLatest={onJumpToLatest}
           ownsRoute={menu?.ownsRoute}
@@ -2535,6 +2536,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  olderRetryAfter?: string;
   paneVisible: boolean;
   onJumpToLatest?: () => void;
   ownsRoute?: () => boolean;
@@ -3723,10 +3725,19 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         : edge === "up"
           ? state.replies.at(-1)
           : state.replies[0];
-    const target = nearest
-      ? pane.querySelector<HTMLElement>(`[data-post-id="${nearest.id}"]`)
-      : pane;
-    target?.focus({ preventScroll: true });
+    // The opening retry can sit below the saved start even though
+    // it checks the upper edge. Keep its actual neighbour when possible.
+    const adjacent =
+      edge === "up" && previous.olderRetryAfter
+        ? pane.querySelector<HTMLElement>(
+            `[data-post-id="${previous.olderRetryAfter}"]`,
+          )
+        : undefined;
+    const target =
+      adjacent ??
+      (nearest &&
+        pane.querySelector<HTMLElement>(`[data-post-id="${nearest.id}"]`));
+    (target ?? pane).focus({ preventScroll: true });
   }
   render() {
     const { state, online, locale } = this.props;

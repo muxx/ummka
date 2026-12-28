@@ -2081,6 +2081,7 @@ test.each([
   "offline",
   "joined by older",
   "continued",
+  "deleted center",
   "older failed",
   "retry pending",
   "newer first",
@@ -2090,8 +2091,12 @@ test.each([
 ] as const)(
   "a short unread opening never substitutes a detached tail for the saved start (%s)",
   async (order) => {
-    const joinedByOlder = order === "joined by older" || order === "continued";
-    const rows = numberedReplies(order === "continued" ? 63 : 5);
+    const joinedByOlder =
+      order === "joined by older" ||
+      order === "continued" ||
+      order === "deleted center";
+    const signed = numberedReplies(order === "continued" ? 63 : 5);
+    const rows = order === "deleted center" ? signed.slice(0, 4) : signed;
     const saved = rows.slice(0, 3);
     const incoming = rows.slice(3);
     const end = { kind: "end" } as const;
@@ -2146,7 +2151,7 @@ test.each([
             kind: "page",
             root: { ...root, rootId: "", messageSource: undefined },
             replies: (direction === "down"
-              ? incoming
+              ? signed.slice(3)
               : [...saved].reverse()
             ).map((row) => ({
               ...row,
@@ -2162,6 +2167,12 @@ test.each([
       ),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
+          if (
+            order === "deleted center" &&
+            position.kind === "around" &&
+            position.postId === signed[4].id
+          )
+            return { kind: "unavailable", reason: "reply" };
           if (connected) return { ...prefix, replies: rows, down };
           if (
             position.kind === "around" &&

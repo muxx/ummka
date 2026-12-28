@@ -3436,6 +3436,21 @@ test("retrying while a detached tail prepares authors keeps focus on the loading
   ).toBe(true);
 });
 
+test("a successful older retry below the saved start returns focus to the adjacent reply", async () => {
+  const { account, feed, saved, older } = await openSavedStart();
+  await act(async () => older.resolve());
+  const action = within(feed).getByRole("button", { name: /Try again/ });
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [reply],
+  });
+  action.focus();
+  await act(async () => fireEvent.click(action, { detail: 0 }));
+  expect(within(feed).queryByRole("button", { name: /Try again/ })).toBeNull();
+  expect(document.activeElement === saved.closest("[data-post-id]")).toBe(true);
+});
+
 test("both opening failures keep the focused retry below the saved start", async () => {
   const { feed, saved, older, newer, retry } = await openSavedStart();
   await act(async () => older.resolve());
