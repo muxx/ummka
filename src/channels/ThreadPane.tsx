@@ -1847,7 +1847,9 @@ export function ThreadContent({
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount =
     replyCount !== undefined ||
-    (state.up.status === "end" && state.down.status === "end")
+    (!state.earlier &&
+      (state.up.status === "end" || savedStart) &&
+      (state.down.status === "end" || reader.showingSavedEnd()))
       ? Math.max(replyCount ?? 0, visibleReplyCount)
       : 0;
   if (

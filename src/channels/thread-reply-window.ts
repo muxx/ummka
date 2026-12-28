@@ -515,6 +515,24 @@ export function openThreadReplyWindow(
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     hasAccess(post) && !deleted.has(post.id);
 
+  // A request checking the same saved boundary does not invalidate the
+  // visible start or end. Never count a detached fragment as a full thread.
+  function showingSavedEdge(direction: Direction) {
+    if (retained?.[direction].status !== "end") return false;
+    const edge = state[direction];
+    if (
+      !(
+        (edge.status === "loading" && (edge.initial || edge.retrying)) ||
+        (edge.status === "error" && failedReads[direction]?.kind === "initial")
+      )
+    )
+      return false;
+    if (direction === "up")
+      return state.replies[0]?.id === retained.replies.find(canShow)?.id;
+    const last = retained.replies.at(-1);
+    return !!last && canShow(last) && state.replies.at(-1)?.id === last.id;
+  }
+
   function preparePageAuthors(
     root: LocalPost,
     rows: readonly LocalPost[],
@@ -2209,13 +2227,8 @@ export function openThreadReplyWindow(
         ? (localEdges.down.cursor?.id ?? "")
         : undefined,
     hasStoredWindow: Boolean(parked),
-    // Rechecking a read boundary does not invalidate the visible start.
-    showingSavedStart: () =>
-      retained?.up.status === "end" &&
-      state.replies[0]?.id === retained.replies.find(canShow)?.id &&
-      ((state.up.status === "loading" &&
-        !!(state.up.initial || state.up.retrying)) ||
-        (state.up.status === "error" && failedReads.up?.kind === "initial")),
+    showingSavedStart: () => showingSavedEdge("up"),
+    showingSavedEnd: () => showingSavedEdge("down"),
     // A standalone post lookup provides the body but no thread interval.
     // Either adjacent page can establish context, even with no neighbours.
     hasTargetContext: () => Boolean(storedTarget || readReplies),

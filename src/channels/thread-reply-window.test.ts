@@ -2754,6 +2754,39 @@ test("losing a refreshed reply cursor keeps the root live for a later signed del
   expect(view.getSnapshot().unavailable).toBe("forbidden");
 });
 
+test.each(["end", "ready"] as const)(
+  "only a saved end can supply the total during a paired check (%s)",
+  async (status) => {
+    const parent = { ...local("r", 1), rootId: null };
+    const saved = local("a", 150);
+    const held = pendingPage<ReturnType<typeof page>>();
+    const reader = openThreadReplyWindow(
+      { readThreadPage: () => held.promise },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [saved],
+        up: { status: "end" },
+        down: { status, cursor: saved },
+      },
+    );
+    const opening = reader.open(
+      { lastViewedAt: 145, userId: "v".repeat(26) },
+      { pendingUnread: true, newUnread: true },
+    );
+    await vi.waitFor(() =>
+      expect(reader.getSnapshot().down.status).toBe("loading"),
+    );
+    expect(reader.showingSavedStart()).toBe(true);
+    expect(reader.showingSavedEnd()).toBe(status === "end");
+    held.resolve(page([]));
+    await opening;
+    reader.close();
+  },
+);
+
 test("a saved latest window opens at the end before a signed refresh and reports a retryable SQLite failure", async () => {
   const row = local("x", 130);
   const seed = {
