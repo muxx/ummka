@@ -568,9 +568,31 @@ test.for([
   "before scroll",
   "hidden",
   "hidden after input",
+  "deferred",
+  "deferred after input",
 ])(
   "a clipped unread reply remains reachable as saved history grows (%s)",
   async (input, { onTestFinished }) => {
+    const deferredLayout = input.startsWith("deferred");
+    const sizes = new Map<Element, ResizeObserverCallback>();
+    if (deferredLayout) {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private callback: ResizeObserverCallback) {}
+          observe(row: Element) {
+            sizes.set(row, this.callback);
+          }
+          unobserve(row: Element) {
+            sizes.delete(row);
+          }
+          disconnect() {}
+        },
+      );
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+    }
     let end = 713;
     let top = 0;
     const original = Object.getOwnPropertyDescriptor(
@@ -627,7 +649,11 @@ test.for([
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
     const feed = pane.getByLabelText("Replies");
     expect(feed.scrollTop).toBe(713);
-    const manual = input !== "automatic" && input !== "hidden";
+    if (deferredLayout) await act(async () => pending.resolve());
+    const manual =
+      input === "manual" ||
+      input === "before scroll" ||
+      input.endsWith("after input");
     if (manual) {
       feed.scrollTop = 670;
       if (input === "manual") fireEvent.scroll(feed);
@@ -639,7 +665,14 @@ test.for([
       fireEvent(document, new Event("visibilitychange"));
     }
     end = 782;
-    await act(async () => pending.resolve());
+    if (deferredLayout) {
+      const row = pane.getByText("Saved reply 8").closest(".thread-reply");
+      const resize = row && sizes.get(row);
+      if (!resize) throw Error("Previous reply is not observed");
+      act(() =>
+        resize([{ target: row } as ResizeObserverEntry], {} as ResizeObserver),
+      );
+    } else await act(async () => pending.resolve());
     if (input.startsWith("hidden")) {
       visibility.mockReturnValue("visible");
       fireEvent(document, new Event("visibilitychange"));

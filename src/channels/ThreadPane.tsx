@@ -2711,9 +2711,6 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
-    // Hidden verification cannot spend the last correction until the
-    // first visible layout has had a chance to apply it.
-    if (!this.props.checkingSavedUnread) this.clippedUnread = undefined;
     const clamped =
       this.lastCorrection?.clamped &&
       this.lastCorrection.top === pane.scrollTop;
@@ -2942,6 +2939,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     }
     this.savedPreview = undefined;
     this.confirmedOnReturn = undefined;
+    this.clippedUnread = undefined;
     this.userNavigated = true;
     this.jumping?.abort();
     this.positionOpeningReply = false;
@@ -3536,7 +3534,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     const id = this.unreadTail;
     const result = restoreTimelineAnchor(pane, anchor, { offset });
     this.clippedUnread =
-      result.clamped && this.props.checkingSavedUnread && id
+      result.clamped && id
         ? { id, range: pane.scrollHeight - pane.clientHeight }
         : undefined;
   }
@@ -3547,8 +3545,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     openingAnchor: FeedSnapshot["openingAnchor"],
     followEnd?: boolean,
   ) {
-    // A long preceding row can grow before the saved tail is verified.
-    // Retry a clipped landing only while that same final reply owns it.
+    // A preceding row can grow after verification, even while hidden.
+    // The clipped destination belongs to the final unread reply, not the
+    // request. Input or a different destination retires it.
     const clipped = this.clippedUnread;
     if (
       clipped &&
