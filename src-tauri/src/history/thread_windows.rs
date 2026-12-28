@@ -160,6 +160,24 @@ pub(super) fn invalidate(
 pub(super) const REPLACE_INTERVAL: &str = "DELETE FROM thread_window_member WHERE window_id=?1
      AND (created,post_id)>=(?2,?3) AND (created,post_id)<=(?4,?5) AND post_id IS NOT ?6";
 
+struct Intersection {
+    id: i64,
+    lo: Cursor,
+    hi: Cursor,
+    stamp: i64,
+    shared: bool,
+    previous_end: i64,
+    // Present only for an exact match with an opposite time page.
+    opposite: Option<i64>,
+}
+
+pub(super) const INTERSECTIONS: &str = "SELECT w.id, lower_time,lower_id,upper_time,upper_id,observation,
+        EXISTS(SELECT 1 FROM json_each(?8) j JOIN thread_window_member m ON m.window_id=w.id AND m.post_id=j.value) OR EXISTS(SELECT 1 FROM thread_window_member m WHERE m.window_id=w.id AND m.post_id=?9 AND m.created=?10), w.end_observation, c.previous
+        FROM thread_window w LEFT JOIN thread_time_cut c
+        ON c.window_id=w.id AND c.cut=?11 AND c.upward<>?12
+        WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3
+        AND (lower_time,lower_id)<=(?6,?7) AND (upper_time,upper_id)>=(?4,?5)";
+
 pub(super) fn record(
     tx: &Transaction<'_>,
     channel: &str,
@@ -220,10 +238,9 @@ pub(super) fn record(
     let mut upper = page_hi.clone();
     // Intersecting open ends alone are not proof: two latest pages fetched
     // days apart may have no posts in common.
-    let mut select = tx.prepare_cached("SELECT w.id, lower_time,lower_id,upper_time,upper_id,observation,
-        EXISTS(SELECT 1 FROM json_each(?8) j JOIN thread_window_member m ON m.window_id=w.id AND m.post_id=j.value) OR EXISTS(SELECT 1 FROM thread_window_member m WHERE m.window_id=w.id AND m.post_id=?9 AND m.created=?10), w.end_observation
-        FROM thread_window w WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3
-        AND (lower_time,lower_id)<=(?6,?7) AND (upper_time,upper_id)>=(?4,?5)")?;
+    let upward = matches!(bounds.direction, Direction::Up);
+    let cut = bounds.from_create_at.map(|t| t - i64::from(upward));
+    let mut select = tx.prepare_cached(INTERSECTIONS)?;
     let old = select
         .query_map(
             params![
@@ -236,35 +253,52 @@ pub(super) fn record(
                 page_hi.id,
                 ids,
                 bounds.cursor.as_ref().map(|c| &c.id),
-                bounds.cursor.as_ref().map(|c| c.create_at)
+                bounds.cursor.as_ref().map(|c| c.create_at),
+                cut,
+                upward
             ],
             |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    Cursor {
+                Ok(Intersection {
+                    id: r.get(0)?,
+                    lo: Cursor {
                         create_at: r.get(1)?,
                         id: r.get(2)?,
                     },
-                    Cursor {
+                    hi: Cursor {
                         create_at: r.get(3)?,
                         id: r.get(4)?,
                     },
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, bool>(6)?,
-                    r.get::<_, i64>(7)?,
-                ))
+                    stamp: r.get(5)?,
+                    shared: r.get(6)?,
+                    previous_end: r.get(7)?,
+                    opposite: r.get(8)?,
+                })
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    // Opposite pages can finish in either order. The unread timestamp
-    // and the excluded fromPost cursor are not overwritten by this page.
-    // Only allow a real cursor already confirmed in the touching window.
-    // The access check below still prevents joining across a refusal.
-    if old.iter().any(|(_, lo, hi, stamp, shared, _)| {
-        let boundary =
-            |key: &Cursor| key.id == "~" || (*shared && bounds.cursor.as_ref() == Some(key));
-        *stamp > observation && !(hi == &page_lo && boundary(hi) || lo == &page_hi && boundary(lo))
-    }) {
+    // A window can extend beyond the page which last updated it. Only a
+    // complementary time page can finish that observation out of order.
+    // The same unique stamp covers fragments split off by that write.
+    // Never override a third observation inherited from before the split.
+    let previous = old.iter().map(|row| row.stamp).max().unwrap_or(0);
+    let paired = old
+        .iter()
+        .find_map(|w| w.opposite.filter(|p| *p < observation).map(|_| w.stamp));
+    if old.iter().any(
+        |Intersection {
+             lo,
+             hi,
+             stamp,
+             shared,
+             ..
+         }| {
+            let boundary =
+                |key: &Cursor| key.id == "~" || (*shared && bounds.cursor.as_ref() == Some(key));
+            *stamp > observation
+                && Some(*stamp) != paired
+                && !(hi == &page_lo && boundary(hi) || lo == &page_hi && boundary(lo))
+        },
+    ) {
         return Ok(());
     }
     let mut joined = Vec::new();
@@ -274,7 +308,16 @@ pub(super) fn record(
     } else {
         0
     };
-    for (id, lo, hi, stamp, shared, previous_end) in old {
+    for Intersection {
+        id,
+        mut lo,
+        mut hi,
+        stamp,
+        shared,
+        previous_end,
+        opposite,
+    } in old
+    {
         let touch = if hi == page_lo {
             Some(&hi)
         } else if lo == page_hi {
@@ -291,35 +334,15 @@ pub(super) fn record(
             // them across an exact refusal, even when its ID still matches.
             continue;
         }
-        if shared || hi == page_lo || lo == page_hi {
-            let mut proven_lo = lo;
-            let mut proven_hi = hi;
-            if let Some(next) = &bounds.next {
-                let (op, side) = match bounds.direction {
-                    Direction::Down => (">", &mut proven_hi),
-                    Direction::Up => ("<", &mut proven_lo),
-                };
-                let sql = format!(
-                    "SELECT 1 FROM thread_window_member WHERE window_id=?1 AND (created,post_id){op}(?2,?3) LIMIT 1"
-                );
-                if !tx
-                    .prepare_cached(&sql)?
-                    .exists(params![id, next.create_at, next.id])?
-                {
-                    *side = next.clone();
-                }
-            }
-            lower = lower.min(proven_lo);
-            if proven_hi == Cursor::last() {
-                end_observation = end_observation.max(previous_end);
-            }
-            upper = upper.max(proven_hi);
-            newest = newest.max(stamp);
-            joined.push(id);
-        } else {
+        if !shared && hi != page_lo && lo != page_hi {
             // Withdraw the obsolete end claim. Keep the confirmed members
             // outside the refreshed interval as separate local history.
             for (op, order, low_side) in [("<", "DESC", true), (">", "ASC", false)] {
+                // Keep the certified half in place. A disjoint continuation
+                // beyond the other end still has to be detached.
+                if opposite.is_some() && low_side != upward {
+                    continue;
+                }
                 let edge = if low_side { &page_lo } else { &page_hi };
                 let sql = format!(
                     "SELECT created,post_id FROM thread_window_member WHERE window_id=?1 AND (created,post_id){op}(?2,?3) ORDER BY created {order},post_id {order} LIMIT 1"
@@ -344,8 +367,40 @@ pub(super) fn record(
                 tx.prepare_cached(&sql)?
                     .execute(params![part, id, edge.create_at, edge.id])?;
             }
-            tx.execute("DELETE FROM thread_window WHERE id=?1", [id])?;
+            if opposite.is_none() {
+                tx.execute("DELETE FROM thread_window WHERE id=?1", [id])?;
+                continue;
+            }
+            if upward {
+                lo = page_hi.clone();
+            } else {
+                hi = page_lo.clone();
+            }
         }
+        let mut proven_lo = lo;
+        let mut proven_hi = hi;
+        if let Some(next) = &bounds.next {
+            let (op, side) = match bounds.direction {
+                Direction::Down => (">", &mut proven_hi),
+                Direction::Up => ("<", &mut proven_lo),
+            };
+            let sql = format!(
+                "SELECT 1 FROM thread_window_member WHERE window_id=?1 AND (created,post_id){op}(?2,?3) LIMIT 1"
+            );
+            if !tx
+                .prepare_cached(&sql)?
+                .exists(params![id, next.create_at, next.id])?
+            {
+                *side = next.clone();
+            }
+        }
+        lower = lower.min(proven_lo);
+        if proven_hi == Cursor::last() {
+            end_observation = end_observation.max(previous_end);
+        }
+        upper = upper.max(proven_hi);
+        newest = newest.max(stamp);
+        joined.push(id);
     }
     // Extending a connected interval should touch only the refreshed slice.
     // Moving existing members is necessary only when a page bridges intervals.
@@ -382,6 +437,17 @@ pub(super) fn record(
         }
         window
     };
+    // Bind evidence to this write only. An intervening cursor or latest
+    // read must not leave the previous time page available for pairing.
+    tx.execute("DELETE FROM thread_time_cut WHERE window_id=?1", [window])?;
+    if let Some(cut) = cut
+        && observation == newest
+    {
+        tx.execute(
+            "INSERT INTO thread_time_cut(window_id,cut,upward,previous) VALUES(?1,?2,?3,?4)",
+            params![window, cut, upward, previous],
+        )?;
+    }
     for id in joined {
         // Replace the observed part. The request anchor itself was excluded
         // by the server, so retain that member when a page extends its edge.
