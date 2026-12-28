@@ -465,6 +465,7 @@ test.each([false, true])(
 );
 
 test.each([
+  { first: "up", zoom: 1.25, gap: 24, clipped: true },
   { first: "up", zoom: 1, gap: 19 },
   { first: "down", zoom: 1, gap: 19 },
   { first: "up", zoom: 1.25, gap: 24, legacy: true },
@@ -477,7 +478,14 @@ test.each([
   { first: "down", zoom: 1, gap: 19, height: 115 },
 ])(
   "the first saved unread reply lands on the same line %j",
-  async ({ first, zoom, gap, height = 460, legacy = false }) => {
+  async ({
+    first,
+    zoom,
+    gap,
+    height = 460,
+    legacy = false,
+    clipped = false,
+  }) => {
     const older = deferred<void>();
     const { account, pane, pending } = await openSavedThread(
       "inbox",
@@ -488,9 +496,23 @@ test.each([
       expect(account.readThreadPage).toHaveBeenCalledTimes(2),
     );
     const feed = pane.getByLabelText("Replies");
+    let top = 0;
     Object.defineProperties(feed, {
       clientHeight: { value: height },
-      scrollHeight: { value: 1400 },
+      // Confirmation removes a pending footer. The true end is one pixel
+      // beyond the new reported range, which equals the preview offset.
+      scrollHeight: {
+        get: () =>
+          clipped && feed.querySelector("[data-live-unread]")
+            ? height + 46
+            : 1400,
+      },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = clipped ? Math.min(value, 47) : value;
+        },
+      },
       currentCSSZoom: { value: legacy ? undefined : zoom },
       offsetWidth: { value: 400 },
     });
@@ -532,7 +554,7 @@ test.each([
         38 * zoom,
       );
       expect(firstRow().getBoundingClientRect().top / zoom).toBe(
-        Math.max(line, 38 + gap),
+        clipped ? 170 + gap - 47 : Math.max(line, 38 + gap),
       );
     } finally {
       geometry.mockRestore();
@@ -540,7 +562,13 @@ test.each([
   },
 );
 
-test.for(["automatic", "manual", "before scroll"])(
+test.for([
+  "automatic",
+  "manual",
+  "before scroll",
+  "hidden",
+  "hidden after input",
+])(
   "a clipped unread reply remains reachable as saved history grows (%s)",
   async (input, { onTestFinished }) => {
     let end = 713;
@@ -599,12 +627,23 @@ test.for(["automatic", "manual", "before scroll"])(
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
     const feed = pane.getByLabelText("Replies");
     expect(feed.scrollTop).toBe(713);
-    if (input !== "automatic") {
+    const manual = input !== "automatic" && input !== "hidden";
+    if (manual) {
       feed.scrollTop = 670;
       if (input === "manual") fireEvent.scroll(feed);
     }
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    onTestFinished(() => visibility.mockRestore());
+    if (input.startsWith("hidden")) {
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+    }
     end = 782;
     await act(async () => pending.resolve());
-    expect(feed.scrollTop).toBe(input === "automatic" ? 782 : 670);
+    if (input.startsWith("hidden")) {
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+    }
+    expect(feed.scrollTop).toBe(manual ? 670 : 782);
   },
 );

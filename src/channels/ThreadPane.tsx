@@ -2711,6 +2711,9 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
+    // Hidden verification cannot spend the last correction until the
+    // first visible layout has had a chance to apply it.
+    if (!this.props.checkingSavedUnread) this.clippedUnread = undefined;
     const clamped =
       this.lastCorrection?.clamped &&
       this.lastCorrection.top === pane.scrollTop;
@@ -2835,7 +2838,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     if (!pane) return;
     if (!isReadingVisible(pane)) {
       if (
-        !this.props.openingPreview ||
+        (!this.props.openingPreview && !this.clippedUnread) ||
         !pane.clientHeight ||
         !this.lastViewport
       )
@@ -3084,7 +3087,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         if (!marker) return;
         this.placedUnread = true;
         if (action === "keepUnread") return;
-        this.landUnread(pane, marker);
+        this.landUnread(pane, marker, threadUnreadInset(pane, marker));
         return "target";
       }
       case "preview": {
@@ -3528,11 +3531,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       : undefined;
   }
 
-  private landUnread(pane: HTMLElement, marker: HTMLElement) {
+  private landUnread(pane: HTMLElement, anchor: HTMLElement, offset: number) {
+    this.lastCorrection = undefined;
     const id = this.unreadTail;
-    const result = restoreTimelineAnchor(pane, marker, {
-      offset: threadUnreadInset(pane, marker),
-    });
+    const result = restoreTimelineAnchor(pane, anchor, { offset });
     this.clippedUnread =
       result.clamped && this.props.checkingSavedUnread && id
         ? { id, range: pane.scrollHeight - pane.clientHeight }
@@ -3556,25 +3558,31 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     ) {
       const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
       if (marker) {
-        this.lastCorrection = undefined;
-        this.landUnread(pane, marker);
+        this.landUnread(pane, marker, threadUnreadInset(pane, marker));
         return;
       }
     }
     const row = openingAnchor && this.postRow(pane, openingAnchor.id);
     if (openingAnchor && row) {
+      const offset = openingAnchor.preview
+        ? confirmedReplyOffset(
+            pane,
+            row,
+            openingAnchor.offset,
+            openingAnchor.contentInset,
+            !this.positionOpeningReply,
+          )
+        : openingAnchor.offset;
+      // The first confirmation is a new destination, like direct placement.
+      // Only a reader-selected offset should inherit the preview scroll limit.
+      if (openingAnchor.preview && this.positionOpeningReply) {
+        this.landUnread(pane, row, offset + threadReplyEntranceY(row));
+        return;
+      }
       this.restorePlace(pane, {
         ...place,
         id: openingAnchor.id,
-        offset: !openingAnchor.preview
-          ? openingAnchor.offset
-          : confirmedReplyOffset(
-              pane,
-              row,
-              openingAnchor.offset,
-              openingAnchor.contentInset,
-              !this.positionOpeningReply,
-            ),
+        offset,
         fragment: undefined,
       });
       // After the divider commit, remember the ordinary first visible row.
@@ -3734,10 +3742,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       )
     )
       this.lastCorrection = undefined;
-    if (
-      !this.props.checkingSavedUnread ||
-      this.clippedUnread?.id !== this.unreadTail
-    )
+    if (this.clippedUnread && this.clippedUnread.id !== this.unreadTail)
       this.clippedUnread = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
