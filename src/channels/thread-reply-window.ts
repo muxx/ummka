@@ -74,7 +74,13 @@ export type ThreadPage =
 export type ThreadViewPageRequest = ThreadPageRequest & {
   verifyTail?: true;
   linkedCursor?: true;
+  prefix?: OpeningPrefix;
 };
+type OpeningPrefix = {
+  last: Cursor;
+  checkingStart?: Promise<void>;
+};
+
 type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
@@ -1181,7 +1187,23 @@ export function openThreadReplyWindow(
           : quietly || kind === "edge" || Boolean(savedEdge?.pendingTail);
       const visible = await retryPostObservation(async () => {
         const revision = accessRevision;
-        const page = await account.readThreadPage(request, signal, keepPlace);
+        const last = state.replies.at(-1);
+        const prefix =
+          retained?.up.status === "end" &&
+          !focus &&
+          unread &&
+          !readForwardPage &&
+          request.direction === "down" &&
+          (kind === "initial" || quietly) &&
+          last &&
+          last.createAt <= unread.lastViewedAt
+            ? { last: cursorFor(last), checkingStart: requests.up }
+            : undefined;
+        const page = await account.readThreadPage(
+          prefix ? { ...request, prefix } : request,
+          signal,
+          keepPlace,
+        );
         signal.throwIfAborted();
         const result = await prepareVisiblePage(
           page,
@@ -2168,6 +2190,12 @@ export function openThreadReplyWindow(
         ? (localEdges.down.cursor?.id ?? "")
         : undefined,
     hasStoredWindow: Boolean(parked),
+    // Rechecking a read boundary does not invalidate the visible start.
+    showingSavedStart: () =>
+      retained?.up.status === "end" &&
+      state.up.status === "loading" &&
+      !!state.up.initial &&
+      state.replies[0]?.id === retained.replies[0]?.id,
     // A standalone post lookup provides the body but no thread interval.
     // Either adjacent page can establish context, even with no neighbours.
     hasTargetContext: () => Boolean(storedTarget || readReplies),

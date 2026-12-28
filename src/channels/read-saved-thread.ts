@@ -411,7 +411,7 @@ export function threadHistoryAccount(
       };
     },
     async readThreadPage(
-      { verifyTail, linkedCursor, ...query }: ThreadViewPageRequest,
+      { verifyTail, linkedCursor, prefix, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
       keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
@@ -484,6 +484,48 @@ export function threadHistoryAccount(
           ? pagingPosition?.cursor
           : undefined;
       let snapshot = await readWindow(position);
+      // An unread tail can commit as a separate interval before its older
+      // neighbour. Let that read finish first. If still detached, pull the
+      // same upper edge the pane would immediately request on intersection.
+      // Only a new SQLite snapshot may certify adjacency, never timestamps.
+      function detachedStart(
+        window: LocalThreadWindow,
+        last: NonNullable<ThreadViewPageRequest["cursor"]>,
+      ) {
+        if (
+          window.kind !== "ready" ||
+          window.up.kind !== "remote" ||
+          window.down.kind !== "end" ||
+          !window.replies.length ||
+          compareReplies(last, window.replies[0]) >= 0
+        )
+          return;
+        return window.up.cursor;
+      }
+      if (prefix && detachedStart(snapshot, prefix.last)) {
+        if (prefix.checkingStart) {
+          await prefix.checkingStart;
+          signal?.throwIfAborted();
+          snapshot = await readWindow(position);
+        }
+        const cursor = detachedStart(snapshot, prefix.last);
+        if (cursor) {
+          signal?.throwIfAborted();
+          const older = await connection.readThreadPage(
+            {
+              channelId: query.channelId,
+              rootId: query.rootId,
+              collapsedThreads: query.collapsedThreads,
+              direction: "up",
+              cursor,
+            },
+            signal,
+          );
+          signal?.throwIfAborted();
+          if (older.kind !== "page") return older;
+          snapshot = await readWindow(position);
+        }
+      }
       const refused = new Set<string>();
       // Only a refusal of the request cursor can restrict that edge. A page
       // member used for centering can disappear after the signed commit.

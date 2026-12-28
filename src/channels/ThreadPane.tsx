@@ -1831,6 +1831,7 @@ function ThreadContent({
   // root pinned above its marker would immediately request the next page.
   const showStart =
     holdOlder ||
+    reader.showingSavedStart() ||
     !!state.earlier ||
     (!reader.hasLocalEdge("up") &&
       (!online ||
