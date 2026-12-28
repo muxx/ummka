@@ -2985,7 +2985,41 @@ fn extending_or_rechecking_a_long_thread_writes_only_the_page() -> Result<(), Hi
         &mut db,
         &signed_thread_page(&tail, "up", None, tail.last().copied()),
     )?;
-    check(&mut db, 1920, 120)
+    check(&mut db, 1920, 120)?;
+    db.read(|tx| {
+        use crate::history::thread_windows::INTERSECTIONS;
+        let plan = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {INTERSECTIONS}"))?
+            .query_map(
+                params![
+                    CHANNEL,
+                    A,
+                    true,
+                    10,
+                    "~",
+                    i64::MAX,
+                    "",
+                    "[]",
+                    None::<String>,
+                    None::<i64>,
+                    10,
+                    false
+                ],
+                |r| r.get::<_, String>(3),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            plan.contains("SEARCH w USING INDEX thread_window_"),
+            "{plan}"
+        );
+        assert!(
+            plan.contains("SEARCH c USING INTEGER PRIMARY KEY"),
+            "{plan}"
+        );
+        assert!(!plan.contains("SCAN m"), "{plan}");
+        Ok(())
+    })
 }
 
 #[test]

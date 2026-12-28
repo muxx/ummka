@@ -133,9 +133,13 @@ fn fresh_unread_pages_join_in_either_order() -> Result<(), HistoryError> {
 }
 
 #[test]
-fn saved_unread_pages_join_on_a_shared_reply() -> Result<(), HistoryError> {
-    for committed in [Up, Down] {
-        check_pair(true, Up, committed, -5)?;
+fn saved_unread_pages_join_across_the_previous_tail() -> Result<(), HistoryError> {
+    for reserved in [Up, Down] {
+        for committed in [Up, Down] {
+            for delta in [0, 5, -5] {
+                check_pair(true, reserved, committed, delta)?;
+            }
+        }
     }
     Ok(())
 }
@@ -175,5 +179,114 @@ fn different_time_edges_do_not_bridge_a_gap() -> Result<(), HistoryError> {
         ),
         "{down:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn an_intervening_observation_blocks_a_held_half() -> Result<(), HistoryError> {
+    for replace_cut in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        let rows = [(B, 110), (C, 120), (D, 130), (E, 140)];
+        let held = db.begin_channel_load(CHANNEL)?;
+        let latest =
+            signed_thread_page(&[(E, 140), (D, 130), (C, 120), (B, 110)], "up", None, None);
+        let up = half(&rows, 120, Up);
+        let (first, second) = if replace_cut {
+            (&up, &latest)
+        } else {
+            (&latest, &up)
+        };
+        apply(&mut db, first)?;
+        apply(&mut db, second)?;
+        // The held page saw only D. Replacing the newer suffix would drop E.
+        db.commit_channel_window(held, &half(&rows[..3], 120, Down))?;
+        assert_eq!(around(&mut db, B)?.0, [B, C, D, E]);
+    }
+    Ok(())
+}
+
+#[test]
+fn equal_timestamps_and_limited_pages_retain_their_continuations() -> Result<(), HistoryError> {
+    for committed in [Up, Down] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        let rows = [(B, 120), (C, 120), (D, 130), (E, 130)];
+        apply(
+            &mut db,
+            &signed_thread_page(&[(C, 120), (B, 120)], "up", None, None),
+        )?;
+        let limited = |side, id, at| {
+            let mut page = half(&rows, 120, side);
+            let mut source = json!({"kind":"thread","rootId":A,"page":{
+                "collapsed":true,"limit":2,"next":{"id":id,"createAt":at}
+            }});
+            source["page"]["fromCreateAt"] = json!(if side == Up { 121 } else { 120 });
+            source["page"]["direction"] = json!(if side == Up { "up" } else { "down" });
+            page.source = serde_json::from_value(source).unwrap();
+            page
+        };
+        pair(
+            &mut db,
+            limited(Up, B, 120),
+            limited(Down, E, 130),
+            Down,
+            committed,
+        )?;
+        let (ids, up, down) = around(&mut db, C)?;
+        assert_eq!(ids, [B, C, D, E]);
+        assert!(matches!(up,Edge::Remote{cursor} if cursor.id==B));
+        assert!(matches!(down,Edge::Remote{cursor} if cursor.id==E));
+    }
+    Ok(())
+}
+
+#[test]
+fn time_cut_upgrade_is_atomic_and_does_not_invent_evidence() -> Result<(), HistoryError> {
+    use crate::history::schema::{Migration, version};
+    for start in [105, 106] {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = account(URL, ALICE);
+        let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..start])?;
+        let owner = old.restore(&identity)?;
+        old.write(&owner,|tx|{
+            tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,100,100,0,'','old','',0)",params![A,CHANNEL,ALICE])?;
+            tx.execute("INSERT INTO thread_window(channel_id,root_id,collapsed,lower_time,lower_id,upper_time,upper_id,observation) VALUES(?1,?2,1,100,?2,120,?3,1)",params![CHANNEL,A,C])?;
+            Ok(())
+        })?;
+        drop(old);
+        let mut broken = MIGRATIONS[..107]
+            .iter()
+            .map(|m| Migration {
+                statements: m.statements,
+                objects: m.objects,
+            })
+            .collect::<Vec<_>>();
+        broken[106].statements = &[
+            include_str!("../../../migrations/0107_thread_time_cut.sql"),
+            "SELECT * FROM absent_table",
+        ];
+        assert!(matches!(
+            HistoryDatabase::open_with(dir.path(), URL, &broken),
+            Err(HistoryError::Storage)
+        ));
+        let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..start])?;
+        assert_eq!(previous.read(&owner, |tx| version(tx))?, start as i64);
+        drop(previous);
+        drop(HistoryDatabase::open(dir.path(), URL)?);
+        assert!(matches!(
+            HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..106]),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        let mut db = AccountHistory::open(dir.path(), &identity)?;
+        db.read(|tx| {
+            assert_eq!(tx.query_row("SELECT count(*) FROM thread_time_cut",[],|row|row.get::<_,i64>(0))?,0);
+            let message=tx.query_row("SELECT p.message FROM thread_window w JOIN history_post p ON p.id=w.root_id WHERE w.upper_id=?1",[C],|row|row.get::<_,String>(0))?;
+            assert_eq!(message,"old");
+            Ok(())
+        })?;
+    }
     Ok(())
 }
