@@ -211,7 +211,7 @@
 }
 .collection-open {
   display: grid;
-  grid-template-columns: 29px minmax(0, 1fr) auto;
+  grid-template-columns: 29px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
   width: 100%;
@@ -243,6 +243,17 @@
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--strong-divider);
 }
+.collection-content {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+}
+.collection-meta,
+.collection-excerpt,
+.collection-badges {
+  grid-column: 1 / -1;
+}
 .collection-author,
 .collection-meta {
   overflow: hidden;
@@ -262,6 +273,8 @@
   font-size: 0.72rem;
 }
 .collection-date {
+  grid-area: 1 / 2;
+  margin-inline-start: 10px;
   white-space: nowrap;
   font-size: 0.7rem;
 }
@@ -280,13 +293,13 @@
   align-items: center;
   gap: 4px;
   margin-block: 4px 3px;
-  margin-inline-end: 8px;
   overflow-wrap: anywhere;
   color: var(--accent);
   font-size: 0.72rem;
   font-weight: 650;
 }
 .collection-badges svg {
+  flex: none;
   width: 14px;
   height: 14px;
 }
@@ -330,10 +343,6 @@
   line-height: 1.45;
   background: var(--accent);
   color: var(--on-accent);
-}
-.collection-content {
-  display: grid;
-  min-width: 0;
 }
 
 .collection-edge--action:has(> [data-collection-page="newer"])

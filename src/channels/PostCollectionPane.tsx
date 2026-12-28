@@ -533,18 +533,18 @@ export function PostCollectionPane({
                           {mark === "pins" ? text.pinnedLabel : text.savedLabel}
                         </span>
                       )}
+                      {stamp && (
+                        <time
+                          className="collection-date"
+                          data-post-timestamp=""
+                          dateTime={stamp.toISOString()}
+                          aria-description={dates.full.format(stamp)}
+                          data-tooltip={dates.full.format(stamp)}
+                        >
+                          {dates.short.format(stamp)}
+                        </time>
+                      )}
                     </span>
-                    {stamp && (
-                      <time
-                        className="collection-date"
-                        data-post-timestamp=""
-                        dateTime={stamp.toISOString()}
-                        aria-description={dates.full.format(stamp)}
-                        data-tooltip={dates.full.format(stamp)}
-                      >
-                        {dates.short.format(stamp)}
-                      </time>
-                    )}
                   </PostExcerptAction>
                   {showRemoval && (
                     <button
