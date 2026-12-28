@@ -484,7 +484,9 @@ export function threadHistoryAccount(
           ? pagingPosition?.cursor
           : undefined;
       const refused = new Set<string>();
+      let projectedStart: readonly LocalPost[] | undefined;
       async function readProjection() {
+        projectedStart = prefix?.startReplies();
         const candidate = await readWindow(position);
         // Only a refusal of the request cursor can restrict that edge. A page
         // member used for centering can disappear after the signed commit.
@@ -619,7 +621,20 @@ export function threadHistoryAccount(
         )
           return { kind: "after", cursor: snapshot.down.cursor };
       }
+      async function recheckStart() {
+        snapshot = await readProjection();
+        checkedLatest = position.kind === "latest";
+        return project();
+      }
       function recheckPlace() {
+        // A retry can commit a joined window while the detached page
+        // prepares authors or quotes. Reproject that page locally.
+        if (
+          prefix &&
+          prefix.startReplies() !== projectedStart &&
+          detachedStart(snapshot, prefix.last)
+        )
+          return recheckStart();
         const next = lookup();
         return next ? project(next) : undefined;
       }

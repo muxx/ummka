@@ -3379,7 +3379,7 @@ async function openSavedStart(detached = false) {
   const feed = await screen.findByRole("region", { name: "Replies" });
   const saved = await within(feed).findByText(last.message);
   await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
-  return { account, feed, saved, older, newer, retry, first, incoming };
+  return { account, feed, saved, older, newer, retry, first, last, incoming };
 }
 
 test("deleting the first saved reply keeps the root above the surviving replies", async () => {
@@ -3434,6 +3434,42 @@ test("retrying while a detached tail prepares authors keeps focus on the loading
     document.activeElement ===
       within(feed).getByRole("button", { name: /Try again/ }),
   ).toBe(true);
+});
+
+test("a joined retry survives delayed author preparation on the detached tail", async () => {
+  const { account, feed, older, newer, first, last, incoming } =
+    await openSavedStart(true);
+  await act(async () => older.resolve());
+  const action = within(feed).getByRole("button", { name: /Try again/ });
+  const profiles = deferred<void>();
+  account.readSavedProfiles.mockImplementationOnce(async () => {
+    await profiles.promise;
+    return { profiles: {}, usernames: {} };
+  });
+  await act(async () => newer.resolve());
+  expect(within(feed).queryByText(incoming.message)).toBeNull();
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [reply],
+  });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "ready",
+    root: localRoot(),
+    replies: [first, last, incoming],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  });
+  action.focus();
+  await act(async () => fireEvent.click(action, { detail: 0 }));
+  function expectJoined() {
+    for (const row of [root, first, last, incoming])
+      expect(!!within(feed).queryByText(row.message)).toBe(true);
+  }
+  expectJoined();
+  await act(async () => profiles.resolve());
+  expectJoined();
+  expect(account.readThreadPage).toHaveBeenCalledTimes(3);
 });
 
 test("a successful older retry below the saved start returns focus to the adjacent reply", async () => {

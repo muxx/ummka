@@ -79,6 +79,7 @@ export type ThreadViewPageRequest = ThreadPageRequest & {
 type OpeningPrefix = {
   last: Cursor;
   checkingStart: () => Promise<void> | undefined;
+  startReplies: () => readonly LocalPost[];
 };
 
 type Account = Pick<
@@ -1209,7 +1210,11 @@ export function openThreadReplyWindow(
           (kind === "initial" || quietly) &&
           last &&
           last.createAt <= unread.lastViewedAt
-            ? { last: cursorFor(last), checkingStart: () => requests.up }
+            ? {
+                last: cursorFor(last),
+                checkingStart: () => requests.up,
+                startReplies: () => state.replies,
+              }
             : undefined;
         const page = await account.readThreadPage(
           prefix ? { ...request, prefix } : request,
