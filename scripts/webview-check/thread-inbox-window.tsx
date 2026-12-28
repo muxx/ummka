@@ -34,6 +34,7 @@ import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { checkListProgress } from "./list-progress.ts";
+import { checkPairedOpening } from "./paired-opening.tsx";
 import {
   checkThreadPermalink,
   openThreadFromMessageMenu,
@@ -814,6 +815,7 @@ export async function checkThreadInboxWindow(url: string) {
     } finally {
       await controlStep(url, "revisit-release");
     }
+    await fixtureStep("revisit-unread-pair", () => checkPairedOpening(url));
     await controlStep(url, "revisit-end");
     // The test server has restored the original inbox. Start a new workspace
     // so the six-discussion fixture cannot supply the next scenario's totals.

@@ -20,19 +20,23 @@ export function threadRevisitFixture(
     is_pinned: false,
     message,
   });
-  const discussions = Array.from("ABCDEF", (letter, index) => {
+  const all = Array.from("ABCDEFGHIJ", (letter, index) => {
     const id = ("visit" + letter.toLowerCase()).padEnd(26, "0");
     const root = post(id, "", 10 + index, "Discussion " + letter);
-    const replies = Array.from({ length: index === 0 ? 36 : 1 }, (_, n) =>
-      post(
-        id.slice(0, 6) + String(n + 1).padStart(20, "0"),
-        id,
-        100 + n,
-        "Reading " + letter + " reply " + (n + 1),
-      ),
+    const replies = Array.from(
+      { length: index === 0 ? 36 : index < 6 ? 1 : index < 8 ? 5 : 15 },
+      (_, n) =>
+        post(
+          id.slice(0, 6) + String(n + 1).padStart(20, "0"),
+          id,
+          100 + n,
+          "Reading " + letter + " reply " + (n + 1),
+        ),
     );
     return { root, replies };
   });
+  // G through J exercise the reader directly, outside the six-row inbox.
+  const discussions = all.slice(0, 6);
   let phase: "before" | "active" | "finished" = "before";
   let blocked = false,
     held = 0;
@@ -68,7 +72,7 @@ export function threadRevisitFixture(
       res.writeHead(204).end();
       return true;
     }
-    const discussion = discussions.find(
+    const discussion = all.find(
       (d) =>
         path.startsWith("posts/" + d.root.id) ||
         path.endsWith("/threads/" + d.root.id),
@@ -124,7 +128,15 @@ export function threadRevisitFixture(
       };
     else if (path.endsWith("/thread")) {
       const up = query.direction === "up";
-      const replies = discussion.replies.filter(
+      // An unbounded first call seeds the previous complete end in SQLite.
+      const seed =
+        !discussions.includes(discussion) &&
+        !query.fromCreateAt &&
+        !query.fromPost;
+      const available = seed
+        ? discussion.replies.slice(0, discussion.replies.length === 5 ? 3 : 14)
+        : discussion.replies;
+      const replies = available.filter(
         (r) =>
           !query.fromCreateAt ||
           (up
