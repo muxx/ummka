@@ -73,6 +73,9 @@
   font-size: 0.83rem;
   font-weight: var(--sidebar-conversation-weight, 400);
 }
+.panel-navigation__label {
+  flex: 1;
+}
 .channels-frame[data-android] .sidebar-conversation-row__label,
 .sidebar-drag-ghost[data-android] .sidebar-conversation-row__label,
 .channels-frame[data-android] .panel-navigation__label {
@@ -103,9 +106,6 @@
 }
 .panel-navigation__item[aria-current="page"] > svg {
   color: inherit;
-}
-.panel-navigation__label {
-  flex: 1;
 }
 .workspace-row.panel-navigation__item[aria-current="page"]:hover {
   background: color-mix(in srgb, var(--selected) 90%, var(--on-selected));
