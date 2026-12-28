@@ -108,6 +108,7 @@ import {
   firstVisibleThreadReply,
   replyContentBounds,
   threadPreviewInset,
+  threadUnreadInset,
   visibleThreadReplyOffset,
 } from "./thread-reading-place.ts";
 import {
@@ -3080,11 +3081,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         if (!marker) return;
         this.placedUnread = true;
         if (action === "keepUnread") return;
-        positionTimelineTarget(
-          pane,
-          marker,
-          Math.min(64, pane.clientHeight / 5),
-        );
+        positionTimelineTarget(pane, marker, threadUnreadInset(pane, marker));
         return "target";
       }
       case "preview": {
@@ -3530,16 +3527,15 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.restorePlace(pane, {
         ...place,
         id: openingAnchor.id,
-        offset:
-          openingAnchor.contentInset === undefined
-            ? openingAnchor.offset
-            : confirmedReplyOffset(
-                pane,
-                row,
-                openingAnchor.offset,
-                openingAnchor.contentInset,
-                !this.positionOpeningReply,
-              ),
+        offset: !openingAnchor.preview
+          ? openingAnchor.offset
+          : confirmedReplyOffset(
+              pane,
+              row,
+              openingAnchor.offset,
+              openingAnchor.contentInset,
+              !this.positionOpeningReply,
+            ),
         fragment: undefined,
       });
       // After the divider commit, remember the ordinary first visible row.

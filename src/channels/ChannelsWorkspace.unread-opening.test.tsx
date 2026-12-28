@@ -458,3 +458,72 @@ test.each([false, true])(
     expect(pane.queryByText("Loading messages…")).toBeNull();
   },
 );
+
+test.each([
+  { first: "up", zoom: 1, gap: 19 },
+  { first: "down", zoom: 1, gap: 19 },
+  { first: "up", zoom: 1.25, gap: 24 },
+  { first: "down", zoom: 1.25, gap: 24 },
+  { first: "up", zoom: 1.25, gap: 24, height: 260 },
+  { first: "down", zoom: 1.25, gap: 24, height: 260 },
+])(
+  "the first saved unread reply lands on the same line %j",
+  async ({ first, zoom, gap, height = 460 }) => {
+    const older = deferred<void>();
+    const { account, pane, pending } = await openSavedThread(
+      "inbox",
+      "earlier",
+      { older: older.promise },
+    );
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    const feed = pane.getByLabelText("Replies");
+    Object.defineProperties(feed, {
+      clientHeight: { value: height },
+      scrollHeight: { value: 1400 },
+      currentCSSZoom: { value: zoom },
+    });
+    const firstRow = () => {
+      const row = pane.getByText("Saved reply 1").closest("article");
+      if (!row) throw Error("Missing first reply");
+      return row;
+    };
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const rect = (top: number, height: number) =>
+          new DOMRect(0, top * zoom, 400 * zoom, height * zoom);
+        if (this === feed) return rect(0, height);
+        if (this.matches(".timeline-day")) return rect(0, 38);
+        if (this.matches("[data-live-unread]"))
+          return rect(170 - feed.scrollTop, gap);
+        if (
+          this.matches("article") &&
+          this.textContent?.includes("Saved reply 1")
+        ) {
+          const y = feed.querySelector("[data-live-unread]") ? 170 + gap : 110;
+          return rect(y - feed.scrollTop, 68);
+        }
+        return bounds.call(this);
+      });
+    const line = Math.min(64, height / 5);
+    try {
+      await act(async () => (first === "up" ? older : pending).resolve());
+      expect(feed.querySelector("[data-live-unread]")).toBeNull();
+      if (first === "up")
+        expect(firstRow().getBoundingClientRect().top / zoom).toBe(line);
+      await act(async () => (first === "up" ? pending : older).resolve());
+      const divider = feed.querySelector("[data-live-unread]");
+      expect(divider?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        38 * zoom,
+      );
+      expect(firstRow().getBoundingClientRect().top / zoom).toBe(
+        Math.max(line, 38 + gap),
+      );
+    } finally {
+      geometry.mockRestore();
+    }
+  },
+);
