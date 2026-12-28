@@ -230,16 +230,20 @@ export function accountThreadHistorySync(
         position: { kind: refresh ? "latest" : "oldestInLatest" },
       });
       signal.throwIfAborted();
-      // A one-row slice at the start of a complete window cannot describe its
-      // far edge. Check that edge before declaring the whole job complete.
+      if (snapshot.kind === "unavailable") return "incomplete";
+      const atStart =
+        snapshot.kind === "ready" &&
+        (snapshot.up.kind === "end" ||
+          snapshot.up.kind === "restricted" ||
+          (snapshot.down.kind === "restricted" && !snapshot.replies.length));
+      // A local continuation or a refused older reply hides the far edge
+      // of this one-row slice. Only the latest slice can confirm the tail.
       let down = snapshot.kind === "ready" ? snapshot.down : undefined;
       if (
         !refresh &&
         !job.forward &&
         !job.refresh &&
-        snapshot.kind === "ready" &&
-        (snapshot.up.kind === "end" || snapshot.up.kind === "restricted") &&
-        down?.kind === "local"
+        (down?.kind === "restricted" || (atStart && down?.kind === "local"))
       ) {
         const latest = await read({
           ...address,
@@ -254,7 +258,6 @@ export function accountThreadHistorySync(
         }
         down = latest.down;
       }
-      if (snapshot.kind === "unavailable") return "incomplete";
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
       } else if (down?.kind === "pendingTail") {
@@ -279,11 +282,7 @@ export function accountThreadHistorySync(
           : { ...address, direction: "up" };
       } else {
         const edge = snapshot.up;
-        if (
-          edge.kind === "end" ||
-          edge.kind === "restricted" ||
-          (down?.kind === "restricted" && !snapshot.replies.length)
-        ) {
+        if (atStart) {
           if (job.forward || job.refresh || job.verify) return false;
           return down?.kind === "restricted" ? "incomplete" : true;
         }

@@ -4241,9 +4241,14 @@ test("a later delta refresh alone cannot certify an interrupted archive", async 
   lifetime.abort();
 });
 
-test.each([true, false])(
-  "a restricted tail needs fresh evidence after verification (access restored: %s)",
-  async (restored) => {
+test.each([
+  { restored: true, blockedOlder: false },
+  { restored: false, blockedOlder: false },
+  { restored: true, blockedOlder: true },
+  { restored: false, blockedOlder: true },
+])(
+  "a restricted tail needs fresh evidence after verification (restored $restored, blocked older reply $blockedOlder)",
+  async ({ restored, blockedOlder }) => {
     const { accountThreadHistorySync } = await import(
       "./thread-history-sync.ts"
     );
@@ -4265,7 +4270,9 @@ test.each([true, false])(
         up: { kind: "end" },
         down:
           position.kind === "oldestInLatest"
-            ? { kind: "local", cursor }
+            ? blockedOlder
+              ? { kind: "restricted" }
+              : { kind: "local", cursor }
             : pages.includes("last")
               ? { kind: "end" }
               : restored && pages.includes("older")
