@@ -2878,6 +2878,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
 
   private positionOpeningReply = true;
   private placedUnread = false;
+  private clippedUnread?: { id: string; range: number };
   private acceptedReply?: { postId: string; pendingId?: string };
   private userNavigated = false;
   isShortOpening() {
@@ -3074,6 +3075,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       case "restore":
         return;
       case "link":
+        this.clippedUnread = undefined;
         this.positionOpeningReply = true;
         return this.centerOpeningReply() ? "target" : undefined;
       case "keepUnread":
@@ -3082,9 +3084,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
         if (!marker) return;
         this.placedUnread = true;
         if (action === "keepUnread") return;
-        restoreTimelineAnchor(pane, marker, {
-          offset: threadUnreadInset(pane, marker),
-        });
+        this.landUnread(pane, marker);
         return "target";
       }
       case "preview": {
@@ -3519,12 +3519,48 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       parked.pendingUnread = true;
     return parked;
   }
+  private get unreadTail() {
+    const { firstUnread, focusedId, state } = this.props;
+    return this.positionOpeningReply &&
+      !focusedId &&
+      firstUnread === state.replies.at(-1)?.id
+      ? firstUnread
+      : undefined;
+  }
+
+  private landUnread(pane: HTMLElement, marker: HTMLElement) {
+    const id = this.unreadTail;
+    const result = restoreTimelineAnchor(pane, marker, {
+      offset: threadUnreadInset(pane, marker),
+    });
+    this.clippedUnread =
+      result.clamped && this.props.checkingSavedUnread && id
+        ? { id, range: pane.scrollHeight - pane.clientHeight }
+        : undefined;
+  }
+
   private restoreAnchoredPlace(
     pane: HTMLElement,
     place: FeedPlace,
     openingAnchor: FeedSnapshot["openingAnchor"],
     followEnd?: boolean,
   ) {
+    // A long preceding row can grow before the saved tail is verified.
+    // Retry a clipped landing only while that same final reply owns it.
+    const clipped = this.clippedUnread;
+    if (
+      clipped &&
+      !openingAnchor &&
+      clipped.id === this.unreadTail &&
+      pane.scrollHeight - pane.clientHeight > clipped.range
+    ) {
+      const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
+      if (marker) {
+        this.lastCorrection = undefined;
+        this.landUnread(pane, marker);
+        return;
+      }
+    }
     const row = openingAnchor && this.postRow(pane, openingAnchor.id);
     if (openingAnchor && row) {
       this.restorePlace(pane, {
@@ -3698,6 +3734,11 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       )
     )
       this.lastCorrection = undefined;
+    if (
+      !this.props.checkingSavedUnread ||
+      this.clippedUnread?.id !== this.unreadTail
+    )
+      this.clippedUnread = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;

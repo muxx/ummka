@@ -30,6 +30,7 @@ async function openSavedThread(
     older?: Promise<void>;
     retryTail?: Promise<void>;
     queued?: boolean;
+    checkingTail?: boolean;
   } = {},
 ) {
   const account = mount(true, true);
@@ -115,6 +116,7 @@ async function openSavedThread(
   let failedTail = false;
   let receivedOlder = false;
   let received = history === "covered";
+  let checkingTail = options.checkingTail;
   account.readThreadWindow.mockImplementation(async () => ({
     kind: "ready",
     root: parent,
@@ -128,7 +130,7 @@ async function openSavedThread(
         ? { kind: "remote", cursor: saved[0] }
         : { kind: "end" },
     down:
-      received || history === "old end"
+      (received && !checkingTail) || history === "old end"
         ? { kind: "end" }
         : { kind: "pendingTail", cursor: last },
   }));
@@ -143,7 +145,10 @@ async function openSavedThread(
         }
         await options.retryTail;
       }
-      if (direction === "down") received = true;
+      if (direction === "down") {
+        received = true;
+        checkingTail = false;
+      }
       const bound = cursor?.createAt ?? fromCreateAt;
       const rows = (options.newerLocalTail ? saved : [...saved, next]).filter(
         (row) =>
@@ -532,5 +537,74 @@ test.each([
     } finally {
       geometry.mockRestore();
     }
+  },
+);
+
+test.for(["automatic", "manual", "before scroll"])(
+  "a clipped unread reply remains reachable as saved history grows (%s)",
+  async (input, { onTestFinished }) => {
+    let end = 713;
+    let top = 0;
+    const original = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollTop",
+    );
+    if (!original) throw Error("Missing scrollTop descriptor");
+    const size = (name: "scrollHeight" | "clientHeight", value: () => number) =>
+      vi.spyOn(Element.prototype, name, "get").mockImplementation(function (
+        this: Element,
+      ) {
+        return this.matches(".thread-feed") ? value() : 0;
+      });
+    const height = size("scrollHeight", () => end - 1 + 262);
+    const client = size("clientHeight", () => 262);
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get() {
+        return this.matches(".thread-feed") ? top : original.get?.call(this);
+      },
+      set(value) {
+        if (this.matches(".thread-feed"))
+          top = Math.max(0, Math.min(end, Math.trunc(value)));
+        else original.set?.call(this, value);
+      },
+    });
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 390, 262);
+        if (this.matches("[data-live-unread]"))
+          return new DOMRect(0, end + 168 - top, 390, 24);
+        if (
+          this.matches("article") &&
+          this.textContent?.includes("Saved reply 8")
+        )
+          return new DOMRect(0, 400 - top, 390, end + 168 - 400);
+        if (this.matches("article") && this.textContent?.includes("New reply"))
+          return new DOMRect(0, end + 192 - top, 390, 70);
+        return bounds.call(this);
+      });
+    onTestFinished(() => {
+      Object.defineProperty(Element.prototype, "scrollTop", original);
+      height.mockRestore();
+      client.mockRestore();
+      geometry.mockRestore();
+    });
+    const { account, pane, pending } = await openSavedThread(
+      "inbox",
+      "covered",
+      { checkingTail: true },
+    );
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    const feed = pane.getByLabelText("Replies");
+    expect(feed.scrollTop).toBe(713);
+    if (input !== "automatic") {
+      feed.scrollTop = 670;
+      if (input === "manual") fireEvent.scroll(feed);
+    }
+    end = 782;
+    await act(async () => pending.resolve());
+    expect(feed.scrollTop).toBe(input === "automatic" ? 782 : 670);
   },
 );
