@@ -2754,14 +2754,20 @@ test("losing a refreshed reply cursor keeps the root live for a later signed del
   expect(view.getSnapshot().unavailable).toBe("forbidden");
 });
 
-test.each(["end", "ready"] as const)(
+test.each(["end", "ready", "published"] as const)(
   "only a saved end can supply the total during a paired check (%s)",
   async (status) => {
     const parent = { ...local("r", 1), rootId: null };
     const saved = local("a", 150);
+    const added = local("d", 160);
     const held = pendingPage<ReturnType<typeof page>>();
     const reader = openThreadReplyWindow(
-      { readThreadPage: () => held.promise },
+      {
+        readThreadPage: async ({ direction }) =>
+          status === "published" && direction === "down"
+            ? page([added])
+            : held.promise,
+      },
       scope,
       undefined,
       parent,
@@ -2769,7 +2775,10 @@ test.each(["end", "ready"] as const)(
         root: parent,
         replies: [local("b", 130), local("c", 135), saved],
         up: { status: "end" },
-        down: { status, cursor: saved },
+        down: {
+          status: status === "published" ? "end" : status,
+          cursor: saved,
+        },
       },
     );
     const opening = reader.open(
@@ -2777,12 +2786,21 @@ test.each(["end", "ready"] as const)(
       { pendingUnread: true, newUnread: true },
     );
     await vi.waitFor(() =>
-      expect(reader.getSnapshot().down.status).toBe("loading"),
+      expect(reader.getSnapshot().down.status).toBe(
+        status === "published" ? "end" : "loading",
+      ),
     );
     expect(reader.showingSavedStart()).toBe(true);
-    expect(reader.canInferReplyCount()).toBe(status === "end");
-    reader.restrictHistory({ kind: "unavailable", postId: local("b", 130).id });
-    expect(reader.getSnapshot().replies).toHaveLength(2);
+    expect(reader.canInferReplyCount()).toBe(status !== "ready");
+    reader.restrictHistory({ kind: "unavailable", postId: local("x", 140).id });
+    expect(reader.canInferReplyCount()).toBe(status !== "ready");
+    reader.restrictHistory({
+      kind: "unavailable",
+      postId: status === "published" ? added.id : local("b", 130).id,
+    });
+    expect(reader.getSnapshot().replies).toHaveLength(
+      status === "published" ? 3 : 2,
+    );
     expect(reader.showingSavedStart()).toBe(true);
     expect(reader.canInferReplyCount()).toBe(false);
     held.resolve(page([]));

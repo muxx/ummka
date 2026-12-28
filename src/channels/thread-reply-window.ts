@@ -2229,12 +2229,17 @@ export function openThreadReplyWindow(
         : undefined,
     hasStoredWindow: Boolean(parked),
     showingSavedStart: () => showingSavedEdge("up"),
-    canInferReplyCount: () =>
-      !state.earlier &&
-      ((state.up.status === "end" && state.down.status === "end") ||
-        ((state.up.status === "end" || showingSavedEdge("up")) &&
-          (state.down.status === "end" || showingSavedEdge("down")) &&
-          !retained?.replies.some(restricted))),
+    canInferReplyCount() {
+      if (state.earlier) return false;
+      // Access notices cover the whole channel, including replies published
+      // since the initial snapshot and posts outside this thread.
+      for (const id of withheld) if (seen.has(id)) return false;
+      return (
+        (state.up.status === "end" || showingSavedEdge("up")) &&
+        (state.down.status === "end" || showingSavedEdge("down")) &&
+        !retained?.replies.some(restricted)
+      );
+    },
     // A standalone post lookup provides the body but no thread interval.
     // Either adjacent page can establish context, even with no neighbours.
     hasTargetContext: () => Boolean(storedTarget || readReplies),
