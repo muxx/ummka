@@ -1024,3 +1024,97 @@ test.each([1, 1.25])(
     expect(pane.scrollTop).toBe(-14.5);
   },
 );
+
+test.each(["send", "link", "direct"] as const)(
+  "pending acceptance resets the previous inset and respects %s placement",
+  (destination) => {
+    const reader = receiptReader();
+    const stable = { ...reply, messageSource: null };
+    const posted = {
+      ...stable,
+      id: "posted",
+      localId: "queued",
+      createAt: reply.createAt + 1,
+    };
+    const pending = outgoingMessage(
+      {
+        ...deliveredReply(posted, "queued"),
+        state: { kind: "delivered", postId: posted.id, actions: {} },
+      },
+      userId,
+    );
+    const ref: { current: ThreadFeed | null } = { current: null };
+    const view = (insert: boolean) => {
+      const linked = insert && destination !== "send";
+      return (
+        <ThreadFeed
+          ref={ref}
+          paneVisible
+          reader={reader}
+          state={reader.getSnapshot()}
+          messages={insert ? [stable, pending] : [stable]}
+          label="Replies"
+          online
+          locale="en"
+          outgoingTail={insert}
+          placeOpeningAtEnd={false}
+          newOpeningUnread={false}
+          canPageRemote
+          waitingForMark={false}
+          openingAtUnread={false}
+          checkingSavedUnread={false}
+          focusedId={linked ? stable.id : undefined}
+          arrivalRequest={linked ? 1 : undefined}
+        >
+          <div className="thread-reply">
+            <article tabIndex={-1} data-post-id={stable.id} />
+          </div>
+          {insert && (
+            <div className="thread-reply">
+              <article data-post-id={pending.id} />
+            </div>
+          )}
+        </ThreadFeed>
+      );
+    };
+    const ui = render(view(false));
+    const pane = screen.getByRole("region", { name: "Replies" });
+    const start = pane.firstElementChild as HTMLElement;
+    const end = pane.lastElementChild as HTMLElement;
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: 1.25 },
+      clientHeight: { value: 300 },
+      scrollHeight: {
+        get: () => (pane.querySelectorAll("article").length === 1 ? 600 : 900),
+      },
+    });
+    let top = 300;
+    const writes: number[] = [];
+    Object.defineProperty(pane, "scrollTop", {
+      get: () => top,
+      set: (value: number) => {
+        writes.push(value);
+        top = Math.min(value, 600);
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      () => pane.scrollHeight - pane.clientHeight,
+    );
+    fireEvent.scroll(pane);
+    start.style.marginBottom = "0.5px";
+    end.style.marginTop = "-0.5px";
+    const feed = ref.current;
+    if (!feed) throw Error("Missing feed");
+    feed.showAcceptedReply(posted.id, pending.id);
+    if (destination === "link") feed.beginLink();
+    ui.rerender(view(true));
+    if (destination !== "send") {
+      expect(writes.every((y) => y < 600)).toBe(true);
+      const target = pane.querySelector("article");
+      expect(target?.hasAttribute("data-post-arrival")).toBe(true);
+      expect(document.activeElement).toBe(target);
+    } else expect(pane.scrollTop).toBeGreaterThan(300);
+    expect(start.style.marginBottom).toBe("");
+    expect(end.style.marginTop).toBe("");
+  },
+);

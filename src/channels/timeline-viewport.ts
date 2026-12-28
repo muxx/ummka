@@ -503,8 +503,11 @@ export function captureReceiptPosition(
     ? end.getBoundingClientRect().top - before.top
     : undefined;
   const zoom = pane.currentCSSZoom ?? 1;
-  const restore = () => {
+  // An explicit destination owns the scroll position. The new-send
+  // reset above is layout cleanup and must still run in that case.
+  const restore = (placed = false) => {
     if (
+      placed ||
       !pane.isConnected ||
       pane.scrollTop <= 0 ||
       (pane.currentCSSZoom ?? 1) !== zoom

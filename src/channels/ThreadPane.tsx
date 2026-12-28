@@ -2635,6 +2635,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     );
   }
   beginLink() {
+    this.acceptedReply = undefined;
     if (typeof this.props.arrivalRequest === "object")
       this.cancelLinkPosition();
     if (!this.jumping) return;
@@ -3047,15 +3048,18 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
     return true;
   }
 
+  private get pendingArrival() {
+    const { arrivalRequest } = this.props;
+    return arrivalRequest !== undefined && this.lastArrival !== arrivalRequest;
+  }
+
   // Return true when this commit has its own destination. Only fall back
   // to the captured anchor if no destination owns the viewport.
   private placeOpening(pane: HTMLElement, mount: boolean, keptId?: string) {
-    const { arrivalRequest, retainedPlace, openingPreview, state } = this.props;
+    const { retainedPlace, openingPreview, state } = this.props;
     const action = threadOpeningPosition(this.props, {
       active: this.positionOpeningReply,
-      arrival: mount
-        ? !retainedPlace
-        : arrivalRequest !== undefined && this.lastArrival !== arrivalRequest,
+      arrival: mount ? !retainedPlace : this.pendingArrival,
       retained: !!retainedPlace,
       placedUnread: this.placedUnread,
       keptId,
@@ -3343,7 +3347,7 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
               () => previous.paneVisible && this.props.paneVisible,
             )
           : undefined,
-      receipt: openingAnchor ? undefined : receipt,
+      receipt,
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focusOwner &&
@@ -3642,6 +3646,10 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       this.confirmedOnReturn = openingAnchor;
     if (this.savedPreview?.id !== this.props.openingPreview?.postId)
       this.savedPreview = undefined;
+    // A direct arrival may bypass beginLink. Retire a pending send even
+    // when the link target still needs its page.
+    if (this.props.focusedId && this.pendingArrival)
+      this.acceptedReply = undefined;
     const placed =
       this.placeAcceptedReply() ||
       this.placeOpening(pane, false, openingAnchor?.id);
@@ -3681,7 +3689,8 @@ export class ThreadFeed extends Component<FeedProps, JumpState> {
       if (added) this.readingPlace = { ...place, atEnd: false };
     }
     snapshot.revealUnread?.();
-    if (!placed && snapshot.receipt?.restore()) this.lastCorrection = undefined;
+    if (snapshot.receipt?.restore(placed || !!openingAnchor))
+      this.lastCorrection = undefined;
     this.rememberPlace();
     if (followsReply && this.props.focusedId && !this.awaitingContext())
       this.positionOpeningReply = false;
