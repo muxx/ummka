@@ -2069,7 +2069,9 @@ test("Channel Files opens a complete PDF preview while the first sharp tile is b
   );
   try {
     await waitFor(() => expect(sharp).toHaveBeenCalled());
-    expect(screen.getByRole("dialog", { name: "Guide.pdf" })).toBeTruthy();
+    // Starting the sharp tile does not flush the preview's React commit.
+    // Keep that tile blocked until the dialog is actually accessible.
+    await screen.findByRole("dialog", { name: "Guide.pdf" });
   } finally {
     await act(async () => release());
   }
