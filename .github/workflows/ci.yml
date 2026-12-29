@@ -303,6 +303,9 @@ jobs:
       - run: npm ci
       - run: rustup target add aarch64-apple-ios-sim
       - run: make check-ios-package
+      - name: Check application security when the macOS job is skipped
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'no-desktop/')
+        run: PATH="$PWD/.check-tools:$PATH" sh scripts/check-security.sh
 
   macos:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
