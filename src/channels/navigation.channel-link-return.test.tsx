@@ -681,3 +681,53 @@ test("a stale mounted roster cannot discard a saved return to a rejoined team", 
   await landed();
   expect((await account.readJoinedTeams())?.selectedTeam).toBe(winter);
 });
+
+test.each(["online", "offline", "left", "unpublished"] as const)(
+  "cross-team Back recovers a missing sidebar after rejoining (%s)",
+  async (mode) => {
+    const { account, back } = await follow(true);
+    const read = account.readTeamSidebar.getMockImplementation();
+    if (!read) throw new Error("Missing sidebar fixture");
+    let published = false;
+    account.readTeamSidebar.mockImplementation(async (team) => {
+      if (team !== winter) return read(team);
+      if (!published || mode === "unpublished") return null;
+      const sidebar = await read(team);
+      if (!sidebar || mode !== "left") return sidebar;
+      return {
+        ...sidebar,
+        data: {
+          ...sidebar.data,
+          channels: sidebar.data.channels.filter((row) => row.id !== home),
+        },
+      };
+    });
+    account.refreshTeamSidebar.mockClear().mockImplementation(async (team) => {
+      if (team === winter) published = true;
+      return true;
+    });
+    if (mode === "offline") network(false);
+    fireEvent.click(back);
+    if (mode === "offline") {
+      await screen.findByText("Couldn’t go back: you’re offline");
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      expect(published).toBe(false);
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+      expect(observedReadingHistory().hasPrevious()).toBe(true);
+      network(true);
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    }
+    if (mode === "left" || mode === "unpublished") {
+      await screen.findByText(
+        mode === "left" ? "Message unavailable" : "Couldn’t go back",
+      );
+      expect(observedReadingHistory().hasPrevious()).toBe(
+        mode === "unpublished",
+      );
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+      expect(account.readChannelWindow).not.toHaveBeenCalled();
+    } else await landed();
+    expect(published).toBe(true);
+    expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+  },
+);

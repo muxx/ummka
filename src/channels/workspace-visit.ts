@@ -1,3 +1,4 @@
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { CollectionReadingPlace } from "./CollectionScroll.tsx";
 import { conversationShown } from "./conversation-close-selection.ts";
 import type { DirectoryVisit } from "./DirectoryPosition.tsx";
@@ -36,11 +37,12 @@ export async function readVisitSidebar(
   connection: WorkspaceConnection,
   visit: Pick<WorkspaceVisit, "teamId" | "channelId" | "inbox" | "userId">,
   signal: AbortSignal,
+  snapshot?: TeamSidebar,
 ) {
   const { teamId, channelId } = visit;
-  const sidebar = await connection.readTeamSidebar(teamId);
+  const sidebar = snapshot ?? (await connection.readTeamSidebar(teamId));
   signal.throwIfAborted();
-  if (!sidebar) return { kind: "failed" } as const;
+  if (!sidebar) return { kind: "failed", missingSidebar: true } as const;
   const threadChannel = visit.inbox?.channelId ?? channelId;
   for (const id of new Set([channelId, threadChannel])) {
     if (!id) continue;

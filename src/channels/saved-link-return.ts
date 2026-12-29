@@ -100,6 +100,10 @@ export async function readReturnAccess(
     { teamId, channelId, userId: scope.userId },
     signal,
   );
+  // Rejoining a team can publish membership before the first new sidebar.
+  // Only a missing snapshot is a cache miss. An absent room is a refusal.
+  if (team && "missingSidebar" in visit)
+    return { kind: "missing", team } as const;
   if (visit.kind !== "ready") return visit;
   return { kind: "ready", sidebar: visit.sidebar, team } as const;
 }

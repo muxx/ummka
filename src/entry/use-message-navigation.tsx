@@ -34,7 +34,11 @@ import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
-import { readVisit, type WorkspaceVisit } from "../channels/workspace-visit.ts";
+import {
+  readVisit,
+  readVisitSidebar,
+  type WorkspaceVisit,
+} from "../channels/workspace-visit.ts";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
@@ -1129,7 +1133,30 @@ export function useMessageNavigation(
         sidebar = await connection.readTeamSidebar(team.id);
         signal.throwIfAborted();
       }
-      if (!sidebar?.data.channels.some(({ id }) => id === origin.channelId))
+      if (!sidebar) {
+        setReadingNotice("failed");
+        return;
+      }
+      if (!cached && channel && sourceTeam) {
+        const access = await readVisitSidebar(
+          connection,
+          {
+            teamId: team.id,
+            channelId: origin.channelId,
+            userId: channel.userId,
+          },
+          signal,
+          sidebar,
+        );
+        signal.throwIfAborted();
+        if (access.kind === "unavailable") return unavailable();
+        if (access.kind !== "ready") {
+          setReadingNotice("failed");
+          return;
+        }
+      } else if (
+        !sidebar.data.channels.some(({ id }) => id === origin.channelId)
+      )
         return unavailable();
       let prepared: PreparedConversation | undefined = cached
         ? { ...cached.prepared, takeSaved: watch?.take }
