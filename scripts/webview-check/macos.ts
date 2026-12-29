@@ -249,6 +249,13 @@ export async function checkMacWebview(
   security("create-keychain", "-p", password, keychain);
   try {
     security("unlock-keychain", "-p", password, keychain);
+    // LaunchServices on Codemagic uses a different login session. Keep the
+    // disposable keychain password inside this run's private fixture directory.
+    if (process.env.CM_BUILD_ID)
+      await writeFile(join(dir, "sessions.unlock"), password, {
+        flag: "wx",
+        mode: 0o600,
+      });
     const seed = (port?: string, scope: "1" | "secondary" = "1") =>
       launch("credentials-seeded", {
         ...env,

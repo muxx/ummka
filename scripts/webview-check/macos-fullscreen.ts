@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -62,28 +63,33 @@ function xctestPointer(directory: string, pid: number) {
     ["scripts/check-macos-xctest.sh", "Pointer", directory],
     {
       timeout: 65_000,
+      env: { ...process.env, NSUnbufferedIO: "YES" },
     },
   );
-  // Surface early runner failures even while waiting for the first acknowledgement.
-  const stopped = run.then(() => {
-    throw Error("XCTest ended before pointer acknowledgement");
-  });
-  void stopped.catch(() => {});
+  // The sandboxed UI runner can read fixture files and report through the
+  // XCTest log, but cannot create a response file in the fixture directory.
+  assert(run.child.stdout);
+  const lines = createInterface({ input: run.child.stdout })[
+    Symbol.asyncIterator
+  ]();
+  void run.catch(() => {});
   let step = 0;
   async function move(action: string) {
-    const request = join(directory, `move-${step++}`);
+    const index = step++;
+    const request = join(directory, `move-${index}`);
     await writeFile(`${request}.tmp`, JSON.stringify({ pid, action }));
     await rename(`${request}.tmp`, request);
-    const deadline = Date.now() + 15_000;
-    do {
-      try {
-        return await readFile(`${request}.done`, "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    for (;;) {
+      const line = await lines.next();
+      if (line.done) {
+        await run;
+        throw Error(`No XCTest response for ${action}`);
       }
-      await Promise.race([delay(40), stopped]);
-    } while (Date.now() < deadline);
-    throw Error(`No XCTest response for ${action}`);
+      const ack = /UMMKA_POINTER (\d+) (\S+) (\S+)$/u.exec(line.value);
+      if (!ack) continue;
+      assert.equal(Number(ack[1]), index);
+      return `${ack[2]} ${ack[3]}`;
+    }
   }
   return { move, run };
 }
@@ -188,9 +194,9 @@ export async function checkMacFullscreen(
   register: (pointer: FullscreenPointer) => () => void,
 ) {
   const dir = await realpath(directory);
-  const bundle = join(dir, "Fullscreen check.app");
-  // Use the same signed identity that seeded the disposable account's Keychain.
-  await cp(macWebviewBundle, bundle, { recursive: true });
+  // XCTest and LaunchServices must resolve the same signed bundle, even
+  // when macOS has already registered the fixture that seeded the keychain.
+  const bundle = await realpath(macWebviewBundle);
   await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
   const bin = await macWebviewExecutable(bundle);
   const stdout = join(dir, "fullscreen.stdout");

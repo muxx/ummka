@@ -186,7 +186,6 @@ static CGPoint cursor(void) {
 // the toolbar, Search focus and reading position and requests the next move.
 - (void)testPointer {
     NSString *identity = @"io.github.muxx.ummka.http-check";
-    self.app = [[XCUIApplication alloc] initWithBundleIdentifier:identity];
     CGRect display = CGDisplayBounds(CGMainDisplayID());
     CGPoint center = CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display));
     CGPoint top = CGPointMake(center.x, 1);
@@ -205,6 +204,7 @@ static CGPoint cursor(void) {
         XCTAssertEqualObjects(process.bundleIdentifier, identity);
         if (step == 0) {
             XCTAssertEqualObjects(action, @"start");
+            self.app = [[XCUIApplication alloc] initWithURL:process.bundleURL];
             [process activateWithOptions:NSApplicationActivateAllWindows];
             [self waitFor:@"foreground fixture" until:^BOOL{ return process.active; }];
         }
@@ -224,8 +224,7 @@ static CGPoint cursor(void) {
         [point(window, expected.x - frame.origin.x, expected.y - frame.origin.y) hover];
         actual = cursor();
         XCTAssertLessThanOrEqual(hypot(actual.x - expected.x, actual.y - expected.y), 3);
-        NSString *reply = [NSString stringWithFormat:@"%f %f", original.x, original.y];
-        XCTAssertTrue([reply writeToURL:[request URLByAppendingPathExtension:@"done"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        NSLog(@"UMMKA_POINTER %d %f %f", step, original.x, original.y);
         if (restore) return;
     }
     XCTFail(@"Missing cursor restoration");
