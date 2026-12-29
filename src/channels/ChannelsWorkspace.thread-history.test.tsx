@@ -3348,7 +3348,7 @@ test.for([null, 100, 200])(
   },
 );
 
-async function openSavedStart(detached = false) {
+async function openSavedStart(detached = false, partial = false) {
   const account = mount(true, true);
   const parent = localRoot();
   const last = {
@@ -3402,7 +3402,7 @@ async function openSavedStart(detached = false) {
           kind: "ready",
           root: parent,
           replies: [first, last],
-          up: { kind: "end" },
+          up: partial ? { kind: "remote", cursor: first } : { kind: "end" },
           down: { kind: "remote", cursor: last },
         },
   );
@@ -3455,6 +3455,22 @@ test("deleting the first saved reply keeps the root above the surviving replies"
   expect(pane.queryByText(first.message)).toBeNull();
   expect(pane.getByText(root.message)).toBeTruthy();
   expect(feed.contains(saved)).toBe(true);
+});
+
+test("a failed older check does not insert the root above a partial saved interval", async () => {
+  const { feed, older, newer, first, last, incoming } = await openSavedStart(
+    true,
+    true,
+  );
+  const pane = within(feed);
+  expect(pane.queryByText(root.message)).toBeNull();
+  await act(async () => older.resolve());
+  await act(async () => newer.resolve());
+  await pane.findByText(incoming.message);
+  expect(pane.queryByText(root.message)).toBeNull();
+  expect(pane.getByText(first.message)).toBeTruthy();
+  expect(pane.getByText(last.message)).toBeTruthy();
+  expect(pane.getByRole("button", { name: /Try again/ })).toBeTruthy();
 });
 
 test("a detached tail keeps keyboard focus on the older retry", async () => {

@@ -133,7 +133,11 @@ interface ReplyWindow {
   };
   // A disjoint local interval is display-only. Never use it for paging,
   // projecting the signed window or confirming what has been read.
-  earlier?: StoredThreadSeed;
+  earlier?: StoredThreadSeed & {
+    // An older edge retry still owns the original cursor. Resume the
+    // newer interval at this gap if that retry does not connect them.
+    resumeGap?: RetainedEdge;
+  };
   supersededEnd?: { membershipAt: number; replyId?: string };
   isFollowing?: boolean;
   followingCheck?: "unknown" | "refresh-failed";
@@ -965,6 +969,42 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
+  function finishEarlierRetry(up: RetainedEdge, rows: readonly LocalPost[]) {
+    const earlier = state.earlier;
+    const first = state.replies[0];
+    const last = rows.at(-1);
+    if (
+      !earlier?.resumeGap ||
+      !first ||
+      (last && compareReplies(last, first) >= 0)
+    )
+      return;
+    // The retry paged above the saved rows. Its result belongs to that
+    // interval only. The next upper read must check the intervening gap.
+    const { resumeGap, ...saved } = earlier;
+    const byId = new Map(
+      saved.replies.filter(canShow).map((row) => [row.id, row]),
+    );
+    for (const row of rows)
+      byId.set(
+        row.id,
+        withCommittedEdits(
+          mergePostObservation(byId.get(row.id), row, "refresh"),
+        ),
+      );
+    setLocalEdge("up", resumeGap);
+    cursors.up = resumeGap.cursor;
+    return {
+      earlier: {
+        ...saved,
+        up,
+        replies: [...byId.values()].sort(compareReplies),
+      },
+      replies: state.replies,
+      up: { status: resumeGap.status },
+      down: state.down,
+    };
+  }
   function storedView(
     seed: StoredThreadSeed,
     source: Direction | "live" | "jump",
@@ -980,11 +1020,6 @@ export function openThreadReplyWindow(
       source !== "jump" &&
       ((opposite.status === "loading" && !pendingLocal.has(other)) ||
         (opposite.status === "error" && source !== "live"));
-    for (const side of ["up", "down"] as const) {
-      if (side === other && preserve) continue;
-      setLocalEdge(side, seed[side]);
-      cursors[side] = seed[side].cursor;
-    }
     const byId = new Map(projected.map((row) => [row.id, row]));
     const replies = seed.replies.filter(canShow).map((row) => {
       seen.add(row.id);
@@ -992,6 +1027,18 @@ export function openThreadReplyWindow(
         mergePostObservation(row, byId.get(row.id) ?? row, "refresh"),
       );
     });
+    const root = withCommittedEdits(
+      mergePostObservation(seed.root, observed, "refresh"),
+    );
+    if (source === "up") {
+      const split = finishEarlierRetry(seed.up, replies);
+      if (split) return { root, ...split };
+    }
+    for (const side of ["up", "down"] as const) {
+      if (side === other && preserve) continue;
+      setLocalEdge(side, seed[side]);
+      cursors[side] = seed[side].cursor;
+    }
     // Signed paging excludes its anchor. A confirmed permalink remains visible
     // while the first adjacent pages establish its local window.
     if (
@@ -1019,11 +1066,13 @@ export function openThreadReplyWindow(
       !state.earlier;
     return {
       ...(keepContext && {
-        earlier: { ...savedContext, replies: state.replies.filter(canShow) },
+        earlier: {
+          ...savedContext,
+          replies: state.replies.filter(canShow),
+          ...(kind === "retained" && { resumeGap: seed.up }),
+        },
       }),
-      root: withCommittedEdits(
-        mergePostObservation(seed.root, observed, "refresh"),
-      ),
+      root,
       replies,
       up: { status: seed.up.status },
       down: { status: seed.down.status },
@@ -1131,6 +1180,13 @@ export function openThreadReplyWindow(
           const next: ThreadWindowEdge =
             selected.blocked < 0 ? part[direction] : { kind: "restricted" };
           const edge = localEdge(next, savedEdge.local);
+          if (direction === "up") {
+            const split = finishEarlierRetry(edge, visibleRows);
+            if (split) {
+              finish(direction, { ...state, ...split });
+              return;
+            }
+          }
           setLocalEdge(direction, edge);
           cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
