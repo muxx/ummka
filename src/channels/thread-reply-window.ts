@@ -332,6 +332,10 @@ export function openThreadReplyWindow(
   const { channelId, rootId, collapsedThreads } = scope;
   const parked = saved && "up" in saved ? saved : undefined;
   const retained = parked;
+  // A saved window can provide context around unread even when older
+  // replies are still pageable. Only showingSavedEdge certifies the start.
+  const savedContext =
+    retained?.up.status === "restricted" ? undefined : retained;
   const restored = saved && "awaitingBody" in saved ? saved : undefined;
   const hasRestoredBodies = Boolean(restored);
   let unread = start && "lastViewedAt" in start ? { ...start } : undefined;
@@ -998,19 +1002,19 @@ export function openThreadReplyWindow(
       replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
     }
-    // If the older check failed, keep the readable start above the retry.
+    // If the older check failed, keep the readable context above the retry.
     // publish() retires this display-only interval on overlap or access loss.
-    const keepStart =
+    const keepContext =
       source === "down" &&
       !focus &&
-      retained?.up.status === "end" &&
+      savedContext &&
       ((opposite.status === "error" && failedReads.up?.kind === "initial") ||
         (opposite.status === "loading" && opposite.retrying)) &&
       seed.up.status === "ready" &&
       !state.earlier;
     return {
-      ...(keepStart && {
-        earlier: { ...retained, replies: state.replies.filter(canShow) },
+      ...(keepContext && {
+        earlier: { ...savedContext, replies: state.replies.filter(canShow) },
       }),
       root: withCommittedEdits(
         mergePostObservation(seed.root, observed, "refresh"),
@@ -1223,12 +1227,13 @@ export function openThreadReplyWindow(
         const revision = accessRevision;
         const last = state.replies.at(-1);
         const selection =
-          retained?.up.status === "end" &&
+          savedContext &&
           !focus &&
           unread &&
           !readForwardPage &&
           request.direction === "down" &&
-          (kind === "initial" || quietly) &&
+          (kind === "initial" ||
+            (quietly && savedContext.up.status === "end")) &&
           last &&
           last.createAt <= unread.lastViewedAt
             ? pairedOpening(

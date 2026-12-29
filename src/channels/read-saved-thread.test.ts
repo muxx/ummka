@@ -2075,7 +2075,7 @@ test.each(["ready", "denied", "cancelled", "failed", "superseded"])(
   },
 );
 
-test.each([
+const openingOrders = [
   "older first",
   "cancelled",
   "offline",
@@ -2088,14 +2088,28 @@ test.each([
   "withdrawn",
   "connected",
   "retained",
-] as const)(
-  "a short unread opening never substitutes a detached tail for the saved start (%s)",
-  async (order) => {
+] as const;
+
+test.each(
+  openingOrders.flatMap((order) => [
+    { order, partial: false },
+    // The single retained refresh does not open a pair around unread.
+    ...(order === "retained" ? [] : [{ order, partial: true }]),
+  ]),
+)(
+  "an unread opening keeps saved context ($order, partial=$partial)",
+  async ({ order, partial }) => {
     const joinedByOlder =
       order === "joined by older" ||
       order === "continued" ||
       order === "deleted center";
-    const signed = numberedReplies(order === "continued" ? 63 : 5);
+    const signed = numberedReplies(
+      order === "continued"
+        ? 63
+        : partial && order === "joined by older"
+          ? 4
+          : 5,
+    );
     const rows = order === "deleted center" ? signed.slice(0, 4) : signed;
     const saved = rows.slice(0, 3);
     const incoming = rows.slice(3);
@@ -2108,7 +2122,7 @@ test.each([
       kind: "ready",
       root,
       replies: saved,
-      up: end,
+      up: partial ? { kind: "remote" as const, cursor: saved[0] } : end,
       down: { kind: "remote", cursor: saved[2] },
     } as const;
     const older = pendingResult<void>();
@@ -2214,7 +2228,7 @@ test.each([
       pendingUnread: true,
       newUnread: order !== "retained",
     });
-    if (order !== "retained") expect(reader.showingSavedStart()).toBe(true);
+    if (order !== "retained") expect(reader.showingSavedStart()).toBe(!partial);
     if (order === "newer first" || joinedByOlder) {
       newer.resolve();
       await vi.waitFor(() =>
@@ -2227,7 +2241,7 @@ test.each([
       await vi.waitFor(() =>
         expect(reader.getSnapshot().up.status).toBe("error"),
       );
-      expect(reader.showingSavedStart()).toBe(true);
+      expect(reader.showingSavedStart()).toBe(!partial);
       expect(reader.getSnapshot().replies).toEqual(saved);
     }
     if (order === "older first")
@@ -2241,7 +2255,7 @@ test.each([
         expect(account.readThreadWindow).toHaveBeenCalled(),
       );
       expect(new Set(frames)).toEqual(new Set(["123"]));
-      expect(reader.showingSavedStart()).toBe(true);
+      expect(reader.showingSavedStart()).toBe(!partial);
       join.resolve();
       await retry;
     } else if (order === "older failed") {
@@ -2282,6 +2296,7 @@ test.each([
       expect(new Set(frames)).toEqual(
         new Set(["123", rows.map((row) => row.id.at(-1)).join("")]),
       );
+      if (partial) expect(reader.getSnapshot().up.status).toBe("ready");
       if (order === "continued")
         expect(reader.getSnapshot().down.status).toBe("ready");
       expect(reader.getUnreadPosition()).toEqual({
