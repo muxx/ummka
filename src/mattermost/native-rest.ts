@@ -988,17 +988,19 @@ export async function openAccountRestConnection(
       // A missed observation can be retried on the next connection.
     });
   }
+  function retireFlatChannelReads(times: Record<string, number>) {
+    inboxHistory.channelsRead(
+      Object.keys(times),
+      async () => (await savedThreadMode()) ?? false,
+    );
+  }
   const notifyLocalReads: LocalReadChanged = (
     channels,
     threads,
     viewed,
     receipt,
   ) => {
-    if (viewed)
-      inboxHistory.channelsRead(
-        Object.keys(viewed),
-        async () => (await savedThreadMode()) ?? false,
-      );
+    if (viewed) retireFlatChannelReads(viewed);
     for (const listener of readListeners) listener(channels, threads, viewed);
     if (isAndroid && (threads || viewed)) {
       void clearAndroidReads(
@@ -2518,16 +2520,16 @@ export async function openAccountRestConnection(
                   null,
                   notice.following ? undefined : notice.threadId,
                 );
-              } else if (
-                notice.kind === "ownReadChange" &&
-                notice.scope !== "channelViews"
-              ) {
-                inboxHistory.clear(
-                  null,
-                  notice.scope === "thread" && !notice.unreadReplies
-                    ? notice.threadId
-                    : undefined,
-                );
+              } else if (notice.kind === "ownReadChange") {
+                if (notice.scope === "channelViews")
+                  retireFlatChannelReads(notice.channelTimes);
+                else
+                  inboxHistory.clear(
+                    null,
+                    notice.scope === "thread" && !notice.unreadReplies
+                      ? notice.threadId
+                      : undefined,
+                  );
               }
               if (isAndroid && notice.kind === "ownReadChange") {
                 void clearRemoteAndroidReads(

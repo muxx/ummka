@@ -1286,16 +1286,17 @@ export function openThreadInbox(
     });
   }
   function observeRead(mark: Read) {
-    const changed = tabs.some((filter) =>
-      pages[filter].rows?.some(
-        (row) => row.id === mark.id && !sameRead(row, mark),
-      ),
+    const rows = tabs.flatMap(
+      (filter) => pages[filter].rows?.find((row) => row.id === mark.id) ?? [],
     );
-    if (changed) {
+    const changed = rows.some((row) => !sameRead(row, mark));
+    // A channel can recover a lost receipt before either inbox tab opens.
+    if (changed || !rows.length) {
       if (mark.unreadReplies) account.inboxHistory?.clear(null);
       else account.inboxHistory?.clear(null, mark.id);
-      void confirmRead(mark);
-    } else if (mark.unreadReplies === 0) {
+    }
+    if (changed) void confirmRead(mark);
+    else if (mark.unreadReplies === 0) {
       // The list and the badge load independently. Even a matching row
       // cannot confirm a total requested before the point observation.
       if (visibility !== "visible" && refreshNeeded.has(tab)) {
@@ -1682,6 +1683,7 @@ export function openThreadInbox(
         tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
       )
         void this.confirmUnfollow(id);
+      else if (!closed) account.inboxHistory?.clear(null, id);
     },
     confirmUnfollow(id: string) {
       if (closed) return Promise.resolve();

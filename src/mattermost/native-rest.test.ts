@@ -9853,7 +9853,7 @@ test.each(["missing", "changed", "valid"])(
   },
 );
 
-test("a confirmed remote unfollow retires saved memberships before replacement pages can publish", async () => {
+test("remote unfollows and flat channel views retire saved memberships before replacement pages publish", async () => {
   const receive = vi
     .fn<
       ReturnType<
@@ -9870,6 +9870,8 @@ test("a confirmed remote unfollow retires saved memberships before replacement p
   const operations: unknown[] = [];
   ipc.mockImplementation(async (command, args) => {
     if (command === "open_rest_connection") return 27;
+    if (command === "read_workspace_settings")
+      return { preferences: {}, server: { collapsedThreads: "disabled" } };
     if (command === "thread_inbox_history") {
       operations.push(args);
       return { kind: "applied" };
@@ -9899,8 +9901,23 @@ test("a confirmed remote unfollow retires saved memberships before replacement p
       },
       account.lifetime,
     );
+    const room = "c".repeat(26);
+    await apply(
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [room]: 100 },
+      },
+      account.lifetime,
+    );
     expect(operations).toEqual([
       { rid: 27, teamId: null, operation: { kind: "clear", threadId } },
+      { rid: 27, teamId, operation: { kind: "read", unread: true } },
+      {
+        rid: 27,
+        teamId: null,
+        operation: { kind: "channelsRead", channels: [room] },
+      },
       { rid: 27, teamId, operation: { kind: "read", unread: true } },
     ]);
   } finally {

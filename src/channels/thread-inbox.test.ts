@@ -3069,3 +3069,16 @@ test("unfollow preserves a pending local read of another discussion", async () =
   await Promise.all([opening, changed]);
   expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
 });
+
+test("checking a lost receipt from a channel retires the disk mark before either tab opens", () => {
+  const { view, inboxHistory } = restart();
+  view.beginMembershipRead()(
+    { ...visibleA, unreadReplies: 0, unreadMentions: 0 },
+    true,
+  );
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
+  view.observeMissingMembership(b.id);
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, b.id);
+  expect(inboxHistory.restore).not.toHaveBeenCalled();
+  view.close();
+});
