@@ -1,7 +1,10 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-ios-package check-scripts check-linux-apt check-js build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate linux-web-assets check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-ios check-ios-package check-scripts check-linux-apt check-js build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate linux-web-assets check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-js check-macos check-android check-contract check-mattermost
+
+check-ios: check-scripts
+	bash scripts/check-ios-package.sh --launch
 
 check-ios-package: check-scripts
 	bash scripts/check-ios-package.sh

@@ -148,14 +148,19 @@ For the local window restoration check, grant your terminal or test runner acces
 
 Run `bash scripts/check-macos-window-state.sh` from the repository root. It builds a test app with its own embedded Tauri identifier and AppKit preferences domain, which isolates the installation registry, history database and Keychain sessions. The local test app leaves the `ummka://` scheme to the installed app. Run packaged-app checks that use the production identifier or associations on a disposable macOS user or runner. The window restoration script accepts an existing bundle only on a GitHub-hosted runner.
 
-**iOS Simulator on Apple Silicon.** Use Xcode 27.2 (CI) or 27.3 with its matching iOS Simulator runtime. Install the runtime from Xcode Settings → Components or run `xcodebuild -downloadPlatform iOS`. The app targets iPhone and iPad on iOS 18 or later.
+**iOS on Apple Silicon.** Use Xcode 27.2 (CI) or 27.3 with its matching iOS Simulator runtime. Install the runtime from Xcode Settings → Components or run `xcodebuild -downloadPlatform iOS`. The app targets iPhone and iPad on iOS 18 or later.
 
 ```sh
-rustup target add aarch64-apple-ios-sim
+rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 make check-ios-package
 ```
 
-The check verifies the XcodeGen 2.49.1 download, generates the project from `src-tauri/gen/apple/project.yml`, and uses the locked Tauri CLI to build `src-tauri/gen/apple/build/arm64-sim/Ummka.app`. Edit the project specification instead of the generated Xcode files. The check needs no Apple account or signing credentials. It verifies the package without launching the app. It does not publish an IPA.
+The package check verifies the XcodeGen 2.49.1 download and generates the project from `src-tauri/gen/apple/project.yml`. Edit this specification instead of the generated Xcode files. It builds the UI test runner and checks both outputs from the locked Tauri CLI without launching the app.
+
+- `src-tauri/gen/apple/build/arm64-sim/Ummka.app` runs in the simulator.
+- `src-tauri/gen/apple/build/ummka_iOS.xcarchive` contains an unsigned ARM64 app for physical devices. The check needs no Apple account or signing credentials and does not export an IPA.
+
+Use `make check-ios-package` for local validation. Run `make check-ios` only in GitHub Actions. It adds an interactive XCTest before building the device archive. It creates temporary iPhone 17 and iPad (A16) simulators in sequence, installs the verified app and types a test address before and after a process restart. It never submits the form. On failure it tries to save the simulator screen under `artifacts/ios-launch/` before deleting the temporary device.
 
 **Android ARM64.** Install Temurin 17.0.21.1+2 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to this JDK for the build. Install the SDK packages and the Rust target before building the APK.
 
