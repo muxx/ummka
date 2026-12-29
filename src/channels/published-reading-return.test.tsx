@@ -593,7 +593,9 @@ test("Back follows links before Saved restores the original row after a same-acc
 
 test.each([
   { cross: false, status: 0 },
-  { cross: false, status: 0, storageFailure: true },
+  { cross: false, status: 0, probeResult: "storage failure" },
+  { cross: false, status: 0, probeResult: "unrelated deletion" },
+  { cross: false, status: 0, probeResult: "hidden elsewhere" },
   { cross: true, status: 0 },
   { cross: true, status: 404 },
   { cross: true, status: 0, unread: "neighbor" },
@@ -602,8 +604,8 @@ test.each([
   { cross: true, status: 0, unread: "large first page" },
   { cross: true, status: 0, unread: "large second page" },
 ])(
-  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, local failure $storageFailure)",
-  async ({ cross, status, unread, storageFailure }) => {
+  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, probe $probeResult)",
+  async ({ cross, status, unread, probeResult }) => {
     const { account, targetInfo } = boot({ cross });
     const inboxRoot = { ...root, channelId: cross ? other : design };
     const initial = {
@@ -818,7 +820,9 @@ test.each([
         .getAttribute("href"),
     ).toBe(sourceHref);
     const probe = vi.fn();
-    if (storageFailure) {
+    const started = deferred();
+    const held = deferred();
+    if (probeResult) {
       const read = account.readThreadWindow.getMockImplementation();
       account.readThreadWindow.mockImplementation(async (query, options) => {
         if (
@@ -827,15 +831,30 @@ test.each([
           query.position.postId === destination.id
         ) {
           probe();
-          throw Error("Local storage unavailable");
+          if (probeResult === "storage failure")
+            throw Error("Local storage unavailable");
+          if (probeResult === "hidden elsewhere")
+            return { kind: "unavailable", reason: "reply" };
+          started.resolve();
+          await held.promise;
+          return { kind: "missing" };
         }
         if (!read) throw Error("Missing history fixture");
         return read(query, options);
       });
     }
     fireEvent.click(exactLink());
+    if (probeResult === "unrelated deletion") {
+      await started.promise;
+      await act(async () => {
+        account.notifyChannelHistoryChanged(design, undefined, [
+          { kind: "remove", channelId: design, id: "x".repeat(26) },
+        ]);
+        held.resolve();
+      });
+    }
     await waitForPublishedReceipt(destination.id);
-    if (storageFailure) expect(probe).toHaveBeenCalledOnce();
+    if (probeResult) expect(probe).toHaveBeenCalledOnce();
     if (!cross)
       await waitFor(() =>
         expect(selectedRow.closest("[hidden]")).not.toBeNull(),

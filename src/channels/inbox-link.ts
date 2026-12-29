@@ -48,7 +48,7 @@ export function captureInboxLink(
       const root = id === current.root?.id ? current.root : undefined;
       if (root ? !feed?.current?.hasRoot() : !reader.hasPost(id)) {
         const loaded = await reader.jumpToPost(
-          root ?? post ?? { id, localOnly: true },
+          root ?? post ?? { id, lookup: "link" },
           signal,
           feed?.current?.holdLinkEnd,
         );

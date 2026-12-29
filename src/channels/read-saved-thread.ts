@@ -364,7 +364,7 @@ export function threadHistoryAccount(
       signal.throwIfAborted();
       // An ID from a link is only a local probe. A server-verified target
       // supplies the cursor needed to fetch missing neighbors.
-      if (target && !("localOnly" in target) && snapshot.kind === "missing") {
+      if (target && !("lookup" in target) && snapshot.kind === "missing") {
         // A signed post alone does not establish a continuous interval.
         const cursor = { id: target.id, createAt: target.createAt };
         const pages = start

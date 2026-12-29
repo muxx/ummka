@@ -57,7 +57,9 @@ import {
 } from "./workspace-data.ts";
 
 // A bare ID can select a saved window but cannot authorize a server read.
-export type ThreadJumpTarget = LocalPost | { id: string; localOnly: true };
+export type ThreadJumpTarget =
+  | LocalPost
+  | { id: string; lookup: "link" | "return" };
 
 type NativeAccount = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type NativeThreadPage = Awaited<ReturnType<NativeAccount["readThreadPage"]>>;
@@ -1793,7 +1795,7 @@ export function openThreadReplyWindow(
         : undefined;
     if (
       target &&
-      !("localOnly" in target) &&
+      !("lookup" in target) &&
       (target.channelId !== channelId ||
         (target.rootId ?? target.id) !== rootId)
     )
@@ -1803,7 +1805,7 @@ export function openThreadReplyWindow(
     const rejectedJump = () =>
       target &&
       (deleted.has(target.id) ||
-        ("localOnly" in target ? withheld.has(target.id) : restricted(target)))
+        ("lookup" in target ? withheld.has(target.id) : restricted(target)))
         ? ("unavailable" as const)
         : false;
     if (target) {
@@ -1826,7 +1828,7 @@ export function openThreadReplyWindow(
             // Keep the normal routing path available unless access was denied.
             if (
               !target ||
-              !("localOnly" in target) ||
+              !("lookup" in target) ||
               error instanceof PostObservationSuperseded ||
               !mayKeepCache(workspaceFailure(error, "storage"))
             )
@@ -1834,9 +1836,20 @@ export function openThreadReplyWindow(
             return { kind: "missing" as const };
           });
         signal.throwIfAborted();
+        // A missing interval publishes nothing. An unrelated deletion
+        // invalidates a prepared window, not the normal lookup of a link.
+        // SQLite can also hide an ID from another channel before testing
+        // membership in this thread. Only a return has a known source.
+        if (
+          target &&
+          "lookup" in target &&
+          (local?.kind === "missing" ||
+            (target.lookup === "link" &&
+              local?.kind === "unavailable" &&
+              local.reason === "reply"))
+        )
+          return rejectedJump() || ("missing" as const);
         if (revision !== accessRevision) return rejectedJump();
-        if (local?.kind === "missing" && target && "localOnly" in target)
-          return "missing" as const;
         if (local?.kind === "unavailable") {
           if (local.reason !== "reply")
             stop(local.reason === "deleted" ? "deleted" : "forbidden");

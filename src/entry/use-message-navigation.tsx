@@ -893,7 +893,7 @@ export function useMessageNavigation(
             root: snapshot.root,
             async restoreSaved(id: string, signal: AbortSignal) {
               const result = await local.reader.jumpToPost(
-                { id, localOnly: true },
+                { id, lookup: "return" },
                 signal,
                 feed.holdLinkEnd,
               );
@@ -1039,7 +1039,7 @@ export function useMessageNavigation(
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
           const loaded = await local.reader.jumpToPost(
-            navigator.onLine ? post : { id: post.id, localOnly: true },
+            navigator.onLine ? post : { id: post.id, lookup: "return" },
             signal,
             feed.holdLinkEnd,
           );
