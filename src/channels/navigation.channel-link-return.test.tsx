@@ -207,17 +207,20 @@ test.each(["deleted", "lost access", "disconnect"])(
     expect(account.readPostDestination).not.toHaveBeenCalled();
   },
 );
-test.each(["deleted", "edited", "typing", "moved on"])(
+test.each(["deleted", "edited", "replaced", "typing", "moved on"])(
   "channel link return reconciles a late check (%s)",
   async (mode) => {
     const { account, source, back } = await follow();
     const hold = deferred();
-    const edit = mode === "edited" || mode === "typing";
+    const edit = mode !== "deleted" && mode !== "moved on";
     const updated = {
       ...source,
       editAt: 800,
       updateAt: 800,
-      message: "New body",
+      message:
+        mode === "replaced"
+          ? `[First](${href(reply.id)}) [Different](${href("y".repeat(26))})`
+          : "New body",
     };
     let signal: AbortSignal | undefined;
     account.readPostAnchor.mockImplementationOnce(async (postId, active) => {
@@ -265,10 +268,14 @@ test.each(["deleted", "edited", "typing", "moved on"])(
       await screen.findByText("Message unavailable");
       expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
     } else if (edit) {
-      const row = (await screen.findByText(updated.message)).closest("article");
+      const row = (
+        await screen.findByText(
+          mode === "replaced" ? "Different" : updated.message,
+        )
+      ).closest("article");
       expect(document.activeElement).toBe(mode === "typing" ? draft : row);
       const notice = "The link is gone because the message was edited";
-      expect(Boolean(screen.queryByText(notice))).toBe(mode === "edited");
+      expect(Boolean(screen.queryByText(notice))).toBe(mode !== "typing");
     } else {
       expect(screen.queryByText("Message unavailable")).toBeNull();
       await screen.findByRole("textbox", { name: "Message #Design…" });
@@ -419,44 +426,70 @@ test.each([
   expect(account.readPostDestination).not.toHaveBeenCalled();
 });
 
-test("signed latest releases the visit while the link check is pending", async () => {
-  const { account, source, back } = await follow();
-  const hold = deferred();
-  const read = account.readPostDestination.getMockImplementation();
-  if (!read) throw new Error("Missing destination fixture");
-  account.readPostDestination.mockImplementationOnce(async (...args) => {
-    await hold.promise;
-    return read(...args);
-  });
-  const latest = {
-    ...source,
-    id: "x".repeat(26),
-    message: "New arrival",
-    createAt: source.createAt + 1,
-  };
-  account.readChannelWindow.mockImplementation(async (q) => ({
-    posts: q.kind === "latest" ? [latest] : [source],
-    older: { kind: "end" },
-    newer:
-      q.kind === "latest"
-        ? { kind: "end" }
-        : { kind: "more", postId: source.id },
-    firstInaccessiblePostTime: 0,
-  }));
-  try {
-    fireEvent.click(back);
-    await landed();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Jump to latest message" }),
-    );
-    await screen.findByText(latest.message);
-    await waitFor(() =>
-      expect(account.recordChannelVisit).toHaveBeenCalledWith(
-        expect.anything(),
-        home,
-      ),
-    );
-  } finally {
-    hold.resolve();
-  }
-});
+test.each([true, false])(
+  "signed latest releases the visit after a saved return (initially online %s)",
+  async (online) => {
+    const { account, source, back } = await follow();
+    const hold = deferred();
+    const read = account.readPostDestination.getMockImplementation();
+    if (!read) throw new Error("Missing destination fixture");
+    account.readPostDestination.mockImplementationOnce(async (...args) => {
+      await hold.promise;
+      return read(...args);
+    });
+    const latest = {
+      ...source,
+      id: "x".repeat(26),
+      message: "New arrival",
+      createAt: source.createAt + 1,
+    };
+    account.readChannelWindow.mockImplementation(async (q) => ({
+      posts:
+        q.kind === "latest"
+          ? [latest]
+          : q.kind === "around" && q.newer === 1
+            ? [latest, source]
+            : [source],
+      older: { kind: "end" },
+      newer:
+        q.kind === "latest"
+          ? { kind: "end" }
+          : { kind: "more", postId: source.id },
+      firstInaccessiblePostTime: 0,
+    }));
+    if (!online) network(false);
+    try {
+      fireEvent.click(back);
+      await landed();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: online
+            ? "Jump to latest message"
+            : "Jump to last saved message",
+        }),
+      );
+      await screen.findByText(latest.message);
+      if (!online) {
+        expect(
+          account.recordChannelVisit.mock.calls.some(([, id]) => id === home),
+        ).toBe(false);
+        account.refreshChannelHistory.mockClear();
+        network(true);
+        await waitFor(() =>
+          expect(account.refreshChannelHistory).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: "latest", channelId: home }),
+            expect.anything(),
+          ),
+        );
+      }
+      await waitFor(() =>
+        expect(account.recordChannelVisit).toHaveBeenCalledWith(
+          expect.anything(),
+          home,
+        ),
+      );
+    } finally {
+      hold.resolve();
+    }
+  },
+);

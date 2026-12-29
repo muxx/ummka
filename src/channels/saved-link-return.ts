@@ -9,7 +9,7 @@ import type { PublishedReadingOrigin } from "./published-reading-history.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
 import { readVisitSidebar } from "./workspace-visit.ts";
 
 export type ChannelReturnScope = {
@@ -130,8 +130,23 @@ export async function verifyChannelLink(
   post: LocalPost,
   collapsedThreads: boolean,
   signal: AbortSignal,
+  savedLatest: boolean,
 ) {
   try {
+    // An offline jump supersedes the link. Verify the latest page on reconnect
+    // without replacing the reader's current position.
+    if (savedLatest) {
+      const result = await connection.refreshChannelHistory(
+        {
+          kind: "latest",
+          channelId: post.channelId,
+          collapsedThreads,
+          perPage: channelPageSize,
+        },
+        signal,
+      );
+      return result.kind === "applied" ? "verified" : undefined;
+    }
     const result = await inspectPostTarget(
       connection,
       { kind: "post", id: post.id },
@@ -176,6 +191,6 @@ export async function verifyChannelLink(
     if (signal.aborted) return;
     const failure = workspaceFailure(error, "network");
     if (failure === "session" || failure === "unauthorized") return failure;
-    if (failure === "forbidden") return "unavailable";
+    if (failure === "forbidden") return savedLatest ? "left" : "unavailable";
   }
 }

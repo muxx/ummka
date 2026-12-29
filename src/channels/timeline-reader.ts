@@ -261,7 +261,7 @@ type Snapshot = {
   firstInaccessiblePostTime: number;
   latest: boolean;
   canRetry: boolean;
-  verifiedLatest?: boolean;
+  latestJump?: "saved" | "verified";
   savedNewer?: boolean;
   savedNewerEdge?: boolean;
 };
@@ -2024,7 +2024,7 @@ export function createTimelineReader(
       if (Object.keys(state.edges).length || state.status === "refreshing")
         publish({ ...state, edges: {}, status: online ? "ready" : "offline" });
       try {
-        let verifiedLatest = state.verifiedLatest;
+        let latestJump = state.latestJump ?? "saved";
         if (verifyOnline && !prefetchedEnd) {
           const result = await account.refreshChannelHistory(
             { ...scope, kind: "latest", perPage: channelPageSize },
@@ -2035,7 +2035,7 @@ export function createTimelineReader(
             clearPage("inaccessible", result.firstInaccessiblePostTime);
             return null;
           }
-          if (result.kind === "applied") verifiedLatest = true;
+          if (result.kind === "applied") latestJump = "verified";
           if (result.kind === "applied" && result.firstInaccessiblePostTime)
             restrictHistory({
               kind: "cutoff",
@@ -2075,7 +2075,7 @@ export function createTimelineReader(
             ?.createAt;
         publish({
           ...state,
-          verifiedLatest,
+          latestJump,
           status: online ? "ready" : "offline",
           refreshFailure: undefined,
           page,

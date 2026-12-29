@@ -23,6 +23,7 @@ export function usePublishedReadingReturn({
   online,
   chosen,
   collapsed,
+  savedLatest,
   onVerified,
   onVerificationFailure,
   host,
@@ -36,6 +37,7 @@ export function usePublishedReadingReturn({
   online: boolean;
   chosen: string | null;
   collapsed?: boolean;
+  savedLatest: boolean;
   onVerified: (requestId: number) => void;
   onVerificationFailure: (
     post: LocalPost,
@@ -63,7 +65,9 @@ export function usePublishedReadingReturn({
     },
   );
   const savedFocus =
-    linkPlacement?.fromHistory && readingReady ? focusRequest : undefined;
+    linkPlacement?.fromHistory && (readingReady || savedLatest)
+      ? focusRequest
+      : undefined;
   const savedPost = savedFocus?.post;
   const savedTeam = savedFocus?.teamId;
   const savedId = savedFocus?.requestId;
@@ -84,12 +88,22 @@ export function usePublishedReadingReturn({
       savedPost,
       collapsed,
       controller.signal,
+      savedLatest,
     ).then((issue) => {
       if (!controller.signal.aborted && issue)
         verifiedReturn(savedId, savedPost, issue);
     });
     return () => controller.abort();
-  }, [savedId, savedPost, savedTeam, online, collapsed, chosen, connection]);
+  }, [
+    savedId,
+    savedPost,
+    savedTeam,
+    online,
+    collapsed,
+    chosen,
+    connection,
+    savedLatest,
+  ]);
   const restoredControl = useRef<Element | null>(null);
   const landedReading = useRef<number | undefined>(undefined);
   const reportReadingLanding = useEffectEvent(
@@ -164,6 +178,7 @@ export function usePublishedReadingReturn({
     if (!row || row.closest("[inert], [hidden]")) return false;
     const destination = publishedOriginLink(row, origin.link);
     if ("link" in destination) {
+      if (destination.link === control) return false;
       restoredControl.current = destination.link;
       destination.link.focus({ preventScroll: true });
     } else {
