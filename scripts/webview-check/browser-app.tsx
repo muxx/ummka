@@ -52,6 +52,7 @@ import {
 import { verifySearchAttachment } from "./published-attachments.ts";
 import {
   checkRowPermalink,
+  checkRowText,
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
 import { checkSidebarCategory } from "./sidebar-category.ts";
@@ -89,6 +90,7 @@ async function workspaceFixtureStep(
     | "attachment-search-input"
     | "attachment-search-submit"
     | "attachment-search-results"
+    | "paste-published-message"
     | "copy-true"
     | "copy-false"
     | "copy-unset",
@@ -478,12 +480,13 @@ async function checkBrowserWorkspace(
   const actions = within(
     within(document.body).getByRole("dialog", { name: "Message actions" }),
   );
-  const copy = actions.getByRole("button", { name: "Copy link" });
+  const copy = actions.getByRole("button", { name: "Copy text" });
   copy.focus();
   await workspaceFixtureStep(controlPort, "copy-true");
   await waitFor(() => {
     if (
       actions.queryByRole("button", { name: "Copy link" }) ||
+      actions.queryByRole("button", { name: "Copy text" }) ||
       document.activeElement !==
         actions.getByRole("button", { name: "Reply in thread" }) ||
       !townActions.isConnected ||
@@ -493,10 +496,19 @@ async function checkBrowserWorkspace(
   });
   await workspaceFixtureStep(controlPort, "copy-false");
   await actions.findByRole("button", { name: "Copy link" });
+  await actions.findByRole("button", { name: "Copy text" });
   flushSync(() =>
     fireEvent.click(actions.getByRole("button", { name: "Close" })),
   );
   await checkRowPermalink(town, `${server}/browser/pl/${systemRoot}`);
+  await fixtureStep("copy-published-message-text", () =>
+    checkRowText(
+      town,
+      "Town fixture message\n\n| Name | Score |\n| :- | -: |\n| Aurora | 17 |",
+      (field) =>
+        workspaceFixtureStep(controlPort, "paste-published-message", field),
+    ),
+  );
   if (
     town.querySelector(".timeline-thread-count") ||
     within(town).queryByRole("button", { name: "Open thread" })

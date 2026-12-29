@@ -7,7 +7,10 @@ import {
   useState,
 } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
-import { readClipboardAllowed } from "../device/clipboard-policy.ts";
+import {
+  readClipboardAllowed,
+  writeClipboardText,
+} from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CodeSyntax } from "./CodeSyntax.tsx";
 import { CopyMark } from "./CopyMark.tsx";
@@ -203,7 +206,7 @@ export function CodeCopy({
       if (kind === "link") {
         if (!(await copyToClipboard(source, () => owner.isConnected))) return;
       } else {
-        await navigator.clipboard.writeText(source);
+        await writeClipboardText(source);
       }
       if (owner.isConnected)
         setResult({ status: "copied", attempt: currentAttempt });

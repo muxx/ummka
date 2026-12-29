@@ -19,14 +19,16 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
+import * as androidClipboardPolicy from "../device/android-clipboard-policy.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
-import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
+import { fixtureClipboard as fixtureBrowserClipboard } from "./workspace-dom.test-utils.ts";
 import {
   general,
+  localRoot,
   reply,
   root,
   secondRoot,
@@ -55,6 +57,16 @@ function holdClipboardRead() {
     }),
   );
   return resolve;
+}
+
+function fixtureClipboard() {
+  const write = fixtureBrowserClipboard();
+  if (isAndroid)
+    vi.spyOn(
+      androidClipboardPolicy,
+      "writeAndroidClipboardText",
+    ).mockImplementation(write);
+  return write;
 }
 
 test("copies each published message's own permalink in Channels and in a thread, and returns keyboard focus", async () => {
@@ -101,30 +113,228 @@ test("copies each published message's own permalink in Channels and in a thread,
   expect(draft.value).toBe("Keep this draft");
 });
 
-test.runIf(isAndroid)(
-  "reads the device again for an explicit Android copy",
-  async () => {
-    const write = fixtureClipboard();
+test("copies the selected publication's text in the channel and on both thread rows", async () => {
+  const write = fixtureClipboard();
+  mount(true);
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  const copy = async (origin: HTMLElement, message: string) => {
+    fireEvent.click(origin);
+    const menu = screen.getByRole("dialog", { name: "Message actions" });
+    const command = within(menu).getByRole("button", { name: "Copy text" });
+    command.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(menu.isConnected).toBe(false));
+    expect(write).toHaveBeenLastCalledWith(message);
+    expect(document.activeElement).toBe(origin);
+  };
+  await copy(await rowActions(root.message), root.message);
+  fireEvent.click(screen.getByRole("button", { name: /Open thread, 1 reply/ }));
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  await copy(await rowActions(root.message, thread), root.message);
+  await copy(await rowActions(reply.message, thread), reply.message);
+  expect(write.mock.calls).toEqual([
+    [root.message],
+    [root.message],
+    [reply.message],
+  ]);
+  expect(draft.value).toBe("Keep this draft");
+});
+
+test("copies the original Markdown including the blank line and the undisplayed ending", async () => {
+  const write = fixtureClipboard();
+  const source = `**First paragraph**\n\n${"Second paragraph. ".repeat(70)}`;
+  mount(true, false, {
+    additionalPosts: [
+      {
+        ...secondRoot,
+        message: "Rendered variant",
+        messageSource: source,
+        rootId: null,
+      },
+    ],
+  });
+  const origin = await rowActions("Rendered variant");
+  fireEvent.click(origin);
+  fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+  await screen.findByText("Text copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(source);
+  expect(document.activeElement).toBe(origin);
+});
+
+test.runIf(isAndroid).each([true, false])(
+  "checks Android policy before copying without Async Clipboard (allowed: %s)",
+  async (allowed) => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(navigator, "clipboard", previous);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    const write = vi
+      .spyOn(androidClipboardPolicy, "writeAndroidClipboardText")
+      .mockResolvedValue(undefined);
+    const source = "**First paragraph**\n\nSecond paragraph  \n雪";
+    mount(true, false, {
+      additionalPosts: [
+        {
+          ...secondRoot,
+          message: "Rendered variant",
+          messageSource: source,
+          rootId: null,
+        },
+      ],
+    });
     vi.mocked(clipboardPolicy.readClipboardAllowed).mockResolvedValueOnce(
-      false,
+      allowed,
     );
-    mount(true);
-    fireEvent.click(await rowActions(root.message));
-    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
-    await screen.findByText("Couldn’t copy the link.");
-    expect(write).not.toHaveBeenCalled();
+    const origin = await rowActions("Rendered variant");
+    fireEvent.click(origin);
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText(
+      allowed ? "Text copied." : "Couldn’t copy the text.",
+    );
+    if (allowed) expect(write).toHaveBeenCalledExactlyOnceWith(source);
+    else expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(origin);
   },
 );
 
 test.runIf(isAndroid)(
-  "a late policy read cannot resume a copy from an earlier visit",
+  "rejects a published text write when the Android policy changes after it was read",
   async () => {
+    const browserWrite = fixtureBrowserClipboard();
+    const allow = holdClipboardRead();
+    let deviceAllowsCopy = true;
+    const nativeWrite = vi
+      .spyOn(androidClipboardPolicy, "writeAndroidClipboardText")
+      .mockImplementation(async () => {
+        if (!deviceAllowsCopy) throw Error("Clipboard restricted");
+      });
+    mount(true);
+    const origin = await rowActions(root.message);
+    fireEvent.click(origin);
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledOnce();
+    expect(nativeWrite).not.toHaveBeenCalled();
+
+    deviceAllowsCopy = false;
+    await act(async () => allow(true));
+
+    await screen.findByText("Couldn’t copy the text.");
+    expect(nativeWrite).toHaveBeenCalledExactlyOnceWith(root.message);
+    expect(browserWrite).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(origin);
+  },
+);
+
+test("offers copying a link for a publication without text", async () => {
+  mount(true, true, { contents: { message: "" } });
+  const origin = await screen.findByRole("button", { name: "Message actions" });
+  fireEvent.click(origin);
+  const menu = within(screen.getByRole("dialog", { name: "Message actions" }));
+  expect(menu.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull();
+});
+
+test.each([
+  ["Copy text", "Reply in thread"],
+  ["Copy link", "Copy link"],
+])(
+  "keeps menu focus when a live edit clears the caption with %s focused",
+  async (focused, fallback) => {
+    const file = "f".repeat(26);
+    const attachments = {
+      fileIds: [file],
+      files: [{ id: file, name: "Report.pdf" }],
+    };
+    const account = mount(true, true, {
+      contents: { message: root.message, attachments },
+    });
+    const origin = await rowActions(root.message);
+    const timeline = origin.closest(".timeline-scroll");
+    if (!timeline) throw Error("Missing channel timeline");
+    Object.defineProperty(timeline, "clientHeight", { value: 600 });
+    fireEvent.click(origin);
+    const dialog = screen.getByRole("dialog", { name: "Message actions" });
+    const menu = within(dialog);
+    menu.getByRole("button", { name: focused }).focus();
+    const nextAction = menu.getByRole("button", { name: fallback });
+    const focusNextAction = vi.spyOn(nextAction, "focus");
+    const edited = {
+      ...localRoot(),
+      attachments,
+      message: "",
+      editAt: 300,
+      updateAt: 300,
+    };
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing saved channel window");
+    account.readChannelWindow.mockImplementation(async (query) => {
+      const page = await read(query);
+      return (
+        page && {
+          ...page,
+          posts: page.posts.map((post) =>
+            post.id === edited.id ? edited : post,
+          ),
+        }
+      );
+    });
+    act(() =>
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [{ ...edited, kind: "save" }],
+      ),
+    );
+
+    await waitFor(() =>
+      expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "Message actions" })).toBe(
+      dialog,
+    );
+    expect(document.activeElement).toBe(nextAction);
+    if (focused === "Copy text") {
+      // Allow the browser to reveal the fallback in a scrolled menu.
+      expect(focusNextAction).toHaveBeenCalledWith();
+    } else {
+      expect(focusNextAction).not.toHaveBeenCalled();
+    }
+  },
+);
+
+test.runIf(isAndroid).each([
+  ["Copy link", "Couldn’t copy the link."],
+  ["Copy text", "Couldn’t copy the text."],
+])("reads the device again before %s", async (action, failure) => {
+  const write = fixtureClipboard();
+  vi.mocked(clipboardPolicy.readClipboardAllowed).mockResolvedValueOnce(false);
+  mount(true);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  await screen.findByText(failure);
+  expect(write).not.toHaveBeenCalled();
+});
+
+test.runIf(isAndroid).each([
+  ["Copy link", "Message link copied."],
+  ["Copy text", "Text copied."],
+])(
+  "a late policy read cannot resume %s from an earlier visit",
+  async (action, success) => {
     const write = fixtureClipboard();
     const allow = holdClipboardRead();
     mount(true);
     const origin = await rowActions(root.message);
     fireEvent.click(origin);
-    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
     fireEvent.click(screen.getByRole("button", { name: "Reply in thread" }));
     const thread = await screen.findByRole("complementary", { name: "Thread" });
     fireEvent.click(
@@ -133,7 +343,7 @@ test.runIf(isAndroid)(
     expect(origin.isConnected).toBe(true);
     await act(async () => allow(true));
     expect(write).not.toHaveBeenCalled();
-    expect(screen.queryByText("Message link copied.")).toBeNull();
+    expect(screen.queryByText(success)).toBeNull();
   },
 );
 
@@ -355,6 +565,7 @@ test.each([
         screen.getByRole("dialog", { name: "Message actions" }),
       );
       expect(menu.getByRole("button", { name: "Copy link" })).toBeTruthy();
+      expect(menu.queryByRole("button", { name: "Copy text" })).toBeNull();
       expect(menu.queryByRole("button", { name: /thread/i })).toBeNull();
     }
   },
@@ -383,7 +594,7 @@ test("a device policy change hides both copy actions while the channel thread ac
     fireEvent.click(await rowActions(root.message));
     const menu = screen.getByRole("dialog", { name: "Message actions" });
     const actions = within(menu);
-    actions.getByRole("button", { name: "Copy link" }).focus();
+    actions.getByRole("button", { name: "Copy text" }).focus();
     act(() => change(false));
     expect(menu.isConnected).toBe(true);
     expect(actions.queryByRole("button", { name: "Copy link" })).toBeNull();

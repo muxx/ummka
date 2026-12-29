@@ -29,6 +29,7 @@ export type SendAndroidKey = (
     | "KEYCODE_BACK"
     | "KEYCODE_DPAD_RIGHT"
     | "KEYCODE_ENTER"
+    | "KEYCODE_PASTE"
     | "Ctrl+B",
   backOwner?: "Activity",
 ) => Promise<void>;

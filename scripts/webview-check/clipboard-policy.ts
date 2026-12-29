@@ -3,6 +3,7 @@ import { isAndroid } from "../../src/build-platform.ts";
 import {
   observeClipboardAllowed,
   readClipboardAllowed,
+  writeClipboardText,
 } from "../../src/device/clipboard-policy.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 
@@ -24,6 +25,7 @@ export async function checkClipboardPolicy(controlPort: string) {
     if (!(await readClipboardAllowed()))
       throw Error("Clipboard restricted before device policy");
     if (!isAndroid) return;
+    await checkAndroidClipboardWrite();
 
     let retiredUpdates = 0;
     const retire = observeClipboardAllowed(() => {
@@ -72,6 +74,7 @@ export async function checkClipboardPolicy(controlPort: string) {
         );
         if ((await readClipboardAllowed()) !== allowed)
           throw Error(`Wrong Android clipboard policy for ${step}`);
+        if (step === "true") await checkAndroidClipboardWrite(true);
         if (retiredUpdates !== 2)
           throw Error("A retired clipboard subscriber received an update");
       }
@@ -80,5 +83,28 @@ export async function checkClipboardPolicy(controlPort: string) {
     }
   } finally {
     stop();
+  }
+}
+
+async function checkAndroidClipboardWrite(denied = false) {
+  // Exercise the legacy WebView path on the disposable Android emulator.
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: undefined,
+  });
+  try {
+    await writeClipboardText("**Clipboard fixture**\n\nSecond paragraph.");
+    if (denied)
+      throw Error("Android allowed writing under a clipboard restriction");
+  } catch (error) {
+    if (
+      !denied ||
+      (error as { message?: string } | null)?.message !== "Clipboard restricted"
+    )
+      throw error;
+  } finally {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
   }
 }

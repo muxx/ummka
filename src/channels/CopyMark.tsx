@@ -1,14 +1,16 @@
 export function CopyMark({
+  size = 16,
   status,
 }: {
+  size?: number;
   status: "ready" | "writing" | "copied" | "failed" | "blocked";
 }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
-      width="16"
-      height="16"
+      width={size}
+      height={size}
       fill="none"
       stroke="currentColor"
       strokeWidth="2"

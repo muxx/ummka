@@ -16,14 +16,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { LinkIcon } from "../controls/LinkIcon.tsx";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
+import { writeAndroidClipboardText } from "../device/android-clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { CopyMark } from "./CopyMark.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import {
   ownPublishedPostCopy,
@@ -36,7 +38,11 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
+import {
+  copyToClipboard,
+  PostActionScope,
+  type QuoteDraft,
+} from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { usePostValue } from "./post-values.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
@@ -376,6 +382,8 @@ function ActionDialog({
   const copying = useRef(false);
   const title = useId();
   const { message, cards, attachments } = post;
+  const messageText = post.messageSource || message;
+  const hasCopyText = Boolean(messageText) && post.type !== "burn_on_read";
   const showExcerpt = Boolean(postTime);
   const preview = useMemo(
     () => (showExcerpt ? publishedPostPreview({ message, cards }) : undefined),
@@ -458,12 +466,12 @@ function ActionDialog({
   }, [anchor, deleteScrollTop, ownsRoute]);
   useLayoutEffect(() => {
     if (
-      !scope.allowed &&
+      (!scope.allowed || !hasCopyText) &&
       (document.activeElement === document.body ||
         document.activeElement === dialog.current)
     )
-      (action.current ?? saveAction.current)?.focus({ preventScroll: true });
-  }, [scope.allowed]);
+      (action.current ?? saveAction.current)?.focus();
+  }, [scope.allowed, hasCopyText]);
   useLayoutEffect(() => {
     if (
       waitingForBookmark.current &&
@@ -499,30 +507,36 @@ function ActionDialog({
         ? { x: event.clientX, y: event.clientY }
         : undefined;
   }
-  async function copy() {
-    if (copying.current) return;
+  async function copy(kind: "link" | "text") {
+    if (copying.current || dismissed.current) return;
     copying.current = true;
     const isCurrent = scope.copyGuard(anchor);
-    let message: string;
+    const mayCopy = () => !dismissed.current && isCurrent();
+    const feedback = kind === "text" ? text.copyText : text;
+    let result: string;
     // Begin the clipboard operation in the initiating gesture on desktop WebKit.
     try {
-      const copied = await scope.copyLink(
-        post.id,
-        () => !dismissed.current && isCurrent(),
-      );
+      const copied = await (kind === "text"
+        ? copyToClipboard(
+            messageText,
+            mayCopy,
+            // Recheck the managed policy in the same native command as the write.
+            isAndroid ? writeAndroidClipboardText : undefined,
+          )
+        : scope.copyLink(post.id, mayCopy));
       if (!copied) return;
-      message = text.copied;
+      result = feedback.copied;
     } catch {
-      message = text.failed;
+      result = feedback.failed;
     } finally {
       copying.current = false;
     }
-    if (dismissed.current || !isCurrent()) return;
+    if (!mayCopy()) return;
     dismiss();
     scope.notify(
       anchor,
-      message,
-      message === text.copied ? "success" : "error",
+      result,
+      result === feedback.copied ? "success" : "error",
     );
   }
   const timestamp = postTime && (
@@ -675,7 +689,7 @@ function ActionDialog({
             }}
           />
           {scope.allowed && (
-            <button type="button" onClick={() => void copy()}>
+            <button type="button" onClick={() => void copy("link")}>
               <LinkIcon size={18} />
               {text.copy}
             </button>
@@ -714,6 +728,12 @@ function ActionDialog({
                 {text.markUnread}
               </button>
             )}
+          {scope.allowed && hasCopyText && (
+            <button type="button" onClick={() => void copy("text")}>
+              <CopyMark size={18} status="ready" />
+              {text.copyText.label}
+            </button>
+          )}
           {rights && rights.edit !== "unknown" && (
             <OwnMenuAction
               kind="edit"

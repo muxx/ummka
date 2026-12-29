@@ -49,7 +49,8 @@ vi.mock("../build-platform.ts", () => ({
     return environment.android;
   },
 }));
-vi.mock("../device/clipboard-policy.ts", () => ({
+vi.mock(import("../device/clipboard-policy.ts"), async (importOriginal) => ({
+  ...(await importOriginal()),
   readClipboardAllowed: environment.read,
   observeClipboardAllowed(report: (allowed: boolean) => void) {
     environment.start();

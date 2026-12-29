@@ -11,6 +11,7 @@ import { isAndroid } from "../build-platform.ts";
 import {
   observeClipboardAllowed,
   readClipboardAllowed,
+  writeClipboardText,
 } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -43,6 +44,11 @@ const postActionText = {
     copy: "Copy link",
     copied: "Message link copied.",
     failed: "Couldn’t copy the link.",
+    copyText: {
+      label: "Copy text",
+      copied: "Text copied.",
+      failed: "Couldn’t copy the text.",
+    },
     close: "Close",
     save: "Save",
     unsave: "Remove from Saved",
@@ -73,6 +79,11 @@ const postActionText = {
     copy: "Скопировать ссылку",
     copied: "Ссылка на сообщение скопирована.",
     failed: "Не удалось скопировать ссылку.",
+    copyText: {
+      label: "Копировать текст",
+      copied: "Текст скопирован.",
+      failed: "Не удалось скопировать текст.",
+    },
     close: "Закрыть",
     save: "Сохранить",
     unsave: "Убрать из сохранённых",
@@ -112,12 +123,16 @@ export function useClipboardGrant() {
   return { allowed, clipboardGrant };
 }
 
-export async function copyToClipboard(value: string, isCurrent: () => boolean) {
+export async function copyToClipboard(
+  value: string,
+  isCurrent: () => boolean,
+  write = writeClipboardText,
+) {
   if (!isCurrent()) return false;
   const allowed = !isAndroid || (await readClipboardAllowed());
   if (!isCurrent()) return false;
   if (!allowed) throw Error("Clipboard restricted");
-  await navigator.clipboard.writeText(value);
+  await write(value);
   return true;
 }
 
