@@ -480,6 +480,7 @@ jobs:
             scripts/native-http/workspace.ts \
             src/device/android-clipboard-policy.ts \
             src/device/clipboard-policy.ts \
+            src-tauri/build.rs \
             src-tauri/capabilities/android-clipboard-policy.json \
             src-tauri/gen/android/app/src/httpCheck/java/muxx/ummka/ClipboardPolicyCheckReceiver.kt \
             src-tauri/gen/android/app/src/main/java/muxx/ummka/ClipboardPolicyPlugin.kt; then
