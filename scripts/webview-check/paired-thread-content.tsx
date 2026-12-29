@@ -63,15 +63,19 @@ type Opening =
 
 // Scroll corrections can move a row and undo the shift without any DOM
 // mutation. Keep sampling across tasks, including the slow-page case.
-function watchFrames(host: HTMLElement, capture: () => void) {
+function watchFrames(
+  host: HTMLElement,
+  capture: (source: "frame" | "scroll") => void,
+) {
   // A later animation callback can move the feed after our last sample.
   // Read that offset in capture phase, before ThreadFeed restores its anchor.
-  host.addEventListener("scroll", capture, true);
+  const scroll = () => capture("scroll");
+  host.addEventListener("scroll", scroll, true);
   let sampled = 0;
   let ready: (() => void) | undefined;
   function sample() {
     frame = requestAnimationFrame(sample);
-    capture();
+    capture("frame");
     // Resolve at the start of the next frame, after both full frames
     // and the scroll events queued by the second frame's later callbacks.
     if (++sampled === 3) ready?.();
@@ -101,7 +105,7 @@ function watchFrames(host: HTMLElement, capture: () => void) {
       }),
     stop() {
       cancelAnimationFrame(frame);
-      host.removeEventListener("scroll", capture, true);
+      host.removeEventListener("scroll", scroll, true);
     },
   };
 }
@@ -381,10 +385,16 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
     observer.observe(host, { childList: true, subtree: true });
     capture();
     if (!opening) throw Error("No opening");
-    frames = watchFrames(host, () => {
-      placed = true;
+    frames = watchFrames(host, (source) => {
+      if (source === "frame") placed = true;
       capture();
     });
+    if (scenario.kind === "lateScroll") {
+      // A real scroll event can precede the first placement frame.
+      const feed = host.querySelector<HTMLElement>(".thread-feed");
+      if (!feed) throw Error("Missing feed before placement");
+      feed.scrollTop = 1;
+    }
     const gap = () => host.querySelector('[data-thread-edge="up"]');
     await frames.nextPair();
     if (failure) throw failure;
