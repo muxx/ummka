@@ -153,7 +153,10 @@ export function personalReadReceipts(sidebar: TeamSidebar | null) {
   return receipts;
 }
 
-export type StoredTeamSidebar = TeamSidebar & { selection: SidebarSelection };
+export type StoredTeamSidebar = TeamSidebar & {
+  selection: SidebarSelection;
+  selectionSettings?: import("./workspace-preferences.ts").SavedWorkspaceSettings;
+};
 
 export function channelReadReceipt({
   channel: room,

@@ -2050,14 +2050,18 @@ fn returning_to_a_selected_team_checks_membership_and_channels_together() {
     teams(&mut view, &[TEAM, OTHER]);
     save(&mut view, TEAM, &sidebar(2));
     assert!(writer.select_team(TEAM).unwrap());
+    let snapshot = view.read_sidebar_snapshot(TEAM, true).unwrap().unwrap();
+    assert_eq!(snapshot.data.channels.len(), 2);
     assert_eq!(
-        view.read_sidebar_snapshot(TEAM, true)
+        snapshot.selection_settings,
+        Some(view.read_workspace_settings().unwrap())
+    );
+    assert!(
+        view.read_sidebar(TEAM)
             .unwrap()
             .unwrap()
-            .data
-            .channels
-            .len(),
-        2
+            .selection_settings
+            .is_none()
     );
     save(&mut writer, TEAM, &sidebar(1));
     assert_eq!(

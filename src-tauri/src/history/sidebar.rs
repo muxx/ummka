@@ -56,6 +56,8 @@ pub struct SidebarData {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_settings: Option<super::WorkspaceSettings>,
     pub data: SidebarData,
     pub selected_channel: Option<String>,
     pub selection: SidebarSelection,
@@ -465,7 +467,10 @@ impl AccountHistory {
                 }
                 channels.push(channel);
             }
+            // Direct and group visibility is part of the same access proof.
+            let selection_settings = require_selected.then(|| super::settings::workspace_settings(tx)).transpose()?;
             Ok(Some(SidebarSnapshot {
+                selection_settings,
                 data: SidebarData { channels, categories: SidebarData::read_categories(tx, team)? },
                 member_orders,
                 total_orders,

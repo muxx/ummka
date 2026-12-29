@@ -846,3 +846,42 @@ test.each([true, false])(
     await landed();
   },
 );
+
+test.each(["D", "G"] as const)(
+  "the final %s visibility decision belongs to the selected sidebar",
+  async (kind) => {
+    const { account, back } = await follow(true);
+    const select = account.selectJoinedTeam.getMockImplementation();
+    const sidebar = await account.readTeamSidebar(winter);
+    if (!select || !sidebar) throw Error("Missing team");
+    account.selectJoinedTeam.mockImplementationOnce(async (team) => {
+      const written = await select(team);
+      account.readTeamSidebar.mockResolvedValueOnce({
+        ...sidebar,
+        data: {
+          ...sidebar.data,
+          channels: sidebar.data.channels.map((room) =>
+            room.id === home ? { ...room, kind } : room,
+          ),
+        },
+        selectionSettings: {
+          server: null,
+          preferences: null,
+          conversationVisibility: {
+            directShown: {},
+            groupShown: { [home]: false },
+            viewTimes: {},
+          },
+        },
+      });
+      account.readWorkspaceSettings.mockClear();
+      return written;
+    });
+    network(false);
+    fireEvent.click(back);
+    await screen.findByText("Message unavailable");
+    expect(account.readWorkspaceSettings).not.toHaveBeenCalled();
+    expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+  },
+);

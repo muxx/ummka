@@ -339,6 +339,11 @@ export function fixture({
           )
             return null;
         }
+        if (options?.requireSelected)
+          return {
+            ...(await readSidebar(team)),
+            selectionSettings: { preferences, server: null },
+          };
         return readSidebar(team);
       },
     ),

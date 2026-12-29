@@ -38,6 +38,9 @@ export async function readVisitSidebar(
   visit: Pick<WorkspaceVisit, "teamId" | "channelId" | "inbox" | "userId">,
   signal: AbortSignal,
   snapshot?: TeamSidebar,
+  selectionSettings?:
+    | import("../mattermost/workspace-preferences.ts").SavedWorkspaceSettings
+    | null,
 ) {
   const { teamId, channelId } = visit;
   const sidebar = snapshot ?? (await connection.readTeamSidebar(teamId));
@@ -49,7 +52,9 @@ export async function readVisitSidebar(
     const room = sidebar.data.channels.find((room) => room.id === id);
     if (!room) return { kind: "unavailable" } as const;
     if (room.kind !== "D" && room.kind !== "G") continue;
-    const settings = await connection.readWorkspaceSettings();
+    if (selectionSettings === null) return { kind: "failed" } as const;
+    const settings =
+      selectionSettings ?? (await connection.readWorkspaceSettings());
     signal.throwIfAborted();
     if (!settings.preferences && !settings.conversationVisibility)
       return { kind: "failed" } as const;

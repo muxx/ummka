@@ -1224,6 +1224,7 @@ export function useMessageNavigation(
               });
               signal.throwIfAborted();
               if (!snapshot) return false;
+              const { selectionSettings, ...rooms } = snapshot;
               const access = await readVisitSidebar(
                 connection,
                 {
@@ -1232,7 +1233,8 @@ export function useMessageNavigation(
                   userId: channel.userId,
                 },
                 signal,
-                snapshot,
+                rooms,
+                selectionSettings ?? null,
               );
               if (access.kind !== "ready") {
                 refused = access.kind === "unavailable";
