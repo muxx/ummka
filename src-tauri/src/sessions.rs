@@ -340,7 +340,9 @@ impl AccountSessions {
             return Ok(false);
         };
         self.change(session.account.installation().to_owned(), move |state| {
-            if state.active(&session.account).is_some() {
+            if let Some(active) = state.active(&session.account)
+                && (Arc::ptr_eq(&active, &session) || active.history_generation != Some(generation))
+            {
                 return Ok(false);
             }
             Ok((state.open_store)()?.has_retired_cleanup(&session.account, generation)?)
@@ -354,18 +356,22 @@ impl AccountSessions {
     ) -> Result<Removal, TransportError> {
         self.change(session.account.installation().to_owned(), move |state| {
             let account = &session.account;
-            let active = state.active(account);
-            if active.is_none()
-                && let Some(generation) = session.history_generation
-            {
-                // A failed history open may already have cleared this connection's bearer token.
+            let Some(active) = state.active(account) else {
+                let Some(generation) = session.history_generation else {
+                    return Ok(Removal::Superseded);
+                };
                 return Ok((state.open_store)()?.remove_retired(account, generation)?);
-            }
-            if !active.is_some_and(|current| Arc::ptr_eq(&current, &session)) {
+            };
+            // A retry can follow a failed SQLite commit and a fresh in-memory
+            // restore of that exact login. A new sign-in rotates the generation.
+            if !Arc::ptr_eq(&active, &session)
+                && (session.history_generation.is_none()
+                    || session.history_generation != active.history_generation)
+            {
                 return Ok(Removal::Superseded);
             }
             // Drop the read guard before the store can retire and drain the session.
-            let token = session
+            let token = active
                 .token
                 .blocking_read()
                 .clone()

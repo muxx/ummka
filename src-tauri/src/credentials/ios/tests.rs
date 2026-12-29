@@ -66,6 +66,7 @@ fn store(items: &Arc<Memory>) -> Keychain {
         "io.github.muxx.ummka.dev.ios",
         items.clone(),
     )
+    .unwrap()
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
 fn profiles_and_installations_are_independent_and_require_canonical_https() {
     let items = Arc::new(Memory::default());
     let store = store(&items);
-    let other = Keychain::at(items.home.path().into(), "preview", items.clone());
+    let other = Keychain::at(items.home.path().into(), "preview", items.clone()).unwrap();
     let owner = account("a");
     let old = SessionToken::new("fixture-A==").unwrap();
     let new = SessionToken::new("fixture-B").unwrap();
@@ -456,4 +457,82 @@ async fn only_the_committed_login_can_sign_out_after_an_interrupted_renewal() {
         Err(HistoryError::StaleOwner)
     );
     assert!(sessions.account_ids(SITE).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn restored_files_without_device_keychain_do_not_block_or_seed_a_fresh_login() {
+    use crate::sessions::AccountSessions;
+    let original = Arc::new(Memory::default());
+    let first = store(&original);
+    let account = account("u");
+    first
+        .save(&account, &SessionToken::new("old").unwrap())
+        .unwrap();
+    let mut old = first
+        .open_history(&account, &first.read(&account).unwrap().unwrap())
+        .unwrap();
+    let channel = "c".repeat(26);
+    old.save_draft(&channel, None, None, "original").unwrap();
+    // The entire app container survived, but neither device-only item migrated.
+    let replacement = Arc::new(Memory::default());
+    let home = original.home.path().to_owned();
+    let fresh = AccountSessions::with_store(move || {
+        Ok(Box::new(Keychain::at(
+            home.clone(),
+            &first.profile,
+            replacement.clone(),
+        )?))
+    });
+    let id = account.user_id();
+    assert!(fresh.current_account_id(SITE).await.unwrap().is_none());
+    fresh.activate(SITE, id, "fresh").await.unwrap();
+    let mut history = fresh
+        .open_history(fresh.restore(SITE, id).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        history
+            .read_draft(&channel, None)
+            .unwrap()
+            .message
+            .is_empty()
+    );
+    assert_eq!(old.read_draft(&channel, None).unwrap().message, "original");
+}
+
+#[tokio::test]
+async fn retry_from_original_connection_after_busy_writer_and_restore() {
+    use crate::sessions::AccountSessions;
+    let items = Arc::new(Memory::default());
+    let backend = store(&items);
+    let sessions = AccountSessions::with_store(move || Ok(Box::new(store(&items))));
+    let account = account("u");
+    let id = account.user_id();
+    sessions.activate(SITE, id, "fixture").await.unwrap();
+    let original = sessions.restore(SITE, id).await.unwrap();
+    let path = backend
+        .root
+        .join("history")
+        .join(format!("{}.sqlite", digest(SITE)));
+    let writer = rusqlite::Connection::open(path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(sessions.forget_current(original.clone()).await.is_err());
+    writer.execute_batch("ROLLBACK").unwrap();
+    let restored = sessions.restore(SITE, id).await.unwrap();
+    assert!(
+        sessions
+            .has_retired_cleanup(original.clone())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        sessions.forget_current(original).await,
+        Ok(Removal::Removed)
+    );
+    assert!(restored.lifetime().is_cancelled());
+    assert!(backend.account_ids(SITE).unwrap().is_empty());
+    assert_eq!(
+        HistoryDatabase::stored_generation(&backend.root, &account).unwrap(),
+        None
+    );
 }

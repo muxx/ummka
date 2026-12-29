@@ -1,4 +1,4 @@
-//! One generic-password item per app profile and canonical installation.
+//! One device-local directory ID per profile and one login per installation.
 //! Call from a blocking worker. Only the app process has access to these items.
 use super::{Account, CredentialError, CredentialStore, LoginHistory, Removal, SessionToken};
 use crate::history::{AccountHistory, HistoryDatabase, HistoryError, originals::OriginalLocations};
@@ -106,18 +106,38 @@ impl Keychain {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .ok_or(CredentialError::StorageUnavailable)?;
-        Ok(Self::at(home, profile, Arc::new(security::Security)))
+        Self::at(home, profile, Arc::new(security::Security))
     }
 
-    fn at(home: PathBuf, profile: &str, items: Arc<dyn Items + Send>) -> Self {
-        // A case-insensitive filesystem must distinguish the same profiles as Keychain.
-        let scope = digest(profile);
-        Self {
+    fn at(
+        home: PathBuf,
+        profile: &str,
+        items: Arc<dyn Items + Send>,
+    ) -> Result<Self, CredentialError> {
+        // Backup exclusion is advisory. A restored container without this
+        // device-only item starts in a fresh directory, even if SQLite migrated.
+        let _writer = writer()?;
+        let key = Key {
+            service: format!("{profile}.mattermost.sessions"),
+            installation: "history-directory".into(),
+        };
+        let scope = match items.load(&key)? {
+            Some(bytes) => {
+                uuid::Uuid::from_slice(&bytes).map_err(|_| CredentialError::InvalidEntry)?
+            }
+            None => {
+                let fresh = uuid::Uuid::new_v4();
+                items.store(&key, fresh.as_bytes(), false)?;
+                fresh
+            }
+        }
+        .to_string();
+        Ok(Self {
             profile: profile.to_owned(),
             items,
             root: home.join("Library/Application Support").join(&scope),
             cache: home.join("Library/Caches").join(scope),
-        }
+        })
     }
 
     fn login(&self, key: &Key) -> Result<Option<Login>, CredentialError> {
