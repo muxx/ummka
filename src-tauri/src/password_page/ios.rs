@@ -216,18 +216,41 @@ pub(super) async fn run<R: Runtime>(
     })
 }
 
-// Only the isolated simulator app can use this synthetic response. Never
-// grant a session or send the UI fixture's input to a network endpoint.
+// Use the production form and account store. Only the simulator build can
+// replace the HTTP response, and only this client has the fixture installed.
 #[cfg(all(target_env = "sim", feature = "ios-session-check"))]
-pub(crate) async fn check<R: Runtime>(window: WebviewWindow<R>) -> Result<(), OpenError> {
-    let (id, _dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
-    let page = Page {
-        window,
-        owner: Reservation(id),
-    };
-    let (tx, mut rx) = mpsc::channel(1);
+pub(crate) async fn check<R: Runtime>(
+    window: WebviewWindow<R>,
+    save: bool,
+) -> Result<(), OpenError> {
+    use crate::{authentication::NativeAuthentication, sessions::AccountSessions};
+    let (id, dismissed) = PAGES.reserve().map_err(|_| OpenError::Busy)?;
+    let owner = Reservation(id);
+    let server = "https://chat.example.org/mattermost";
+    let sessions = AccountSessions::for_application("io.github.muxx.ummka.test.password".into());
+    let mut client = NativeAuthentication::new(server).unwrap();
+    client.fixture = Some(|request| {
+        assert_eq!(request.url().path(), "/mattermost/api/v4/users/login");
+        assert_eq!(request.method(), reqwest::Method::POST);
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert!(body["login_id"] == "boris");
+        let response = tauri::http::Response::builder();
+        if body["password"] == "fixture" {
+            return response.status(401)
+                .body(r#"{"id":"api.user.login.invalid_credentials_email_username","status_code":401}"#)
+                .unwrap().into();
+        }
+        assert!(body["password"] == " valid ");
+        response
+            .header("Token", "fixture-password-token")
+            .body(format!(r#"{{"id":"{}"}}"#, "b".repeat(26)))
+            .unwrap()
+            .into()
+    });
+    let form = Arc::new(PasswordForm::new(client, sessions.clone()));
     let options = Presentation {
-        server_url: "https://chat.example.org/mattermost".into(),
+        server_url: server.into(),
         site_name: "Северное сияние".into(),
         login_label: "Почта или имя пользователя".into(),
         appearance: Appearance::System,
@@ -235,22 +258,21 @@ pub(crate) async fn check<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Op
         password_identifiers: vec![LoginIdentifier::Email, LoginIdentifier::Username],
         language: Language::Ru,
     };
-    open(&page.window, id, options, tx)?;
-    if !matches!(rx.recv().await, Some(Action::Submit(login, password)) if login == "boris" && password == "fixture")
-    {
-        return Err(OpenError::Unavailable);
-    }
-    page.window
-        .run_on_main_thread(move || unsafe {
-            UmmkaPasswordError(
-                &NSString::from_str(&id.to_string()),
-                &NSString::from_str("Проверьте логин и пароль."),
-                true,
-            );
-        })
-        .map_err(|_| OpenError::Unavailable)?;
-    if !matches!(rx.recv().await, Some(Action::Back)) {
-        return Err(OpenError::Unavailable);
+    let result = run(window, owner, options, form, dismissed).await?;
+    if save {
+        assert!(
+            matches!(result.outcome, Outcome::SignedIn { user_id } if user_id == "b".repeat(26))
+        );
+        let saved = sessions.restore(server, &"b".repeat(26)).await.unwrap();
+        sessions
+            .open_history(saved)
+            .await
+            .unwrap()
+            .save_draft(&"c".repeat(26), None, None, "password draft")
+            .unwrap();
+    } else {
+        assert!(matches!(result.outcome, Outcome::Back));
+        assert!(sessions.current_account_id(server).await.unwrap().is_none());
     }
     Ok(())
 }

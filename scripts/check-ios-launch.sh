@@ -73,7 +73,8 @@ check_device() (
     local data
     data=$(xcrun simctl get_app_container "$device" io.github.muxx.ummka.dev.keychain data)
     grep -Fxq passed "$data/tmp/session-password" || return 1
-    echo "Verified native password entry, rejection and Back on $type"
+    grep -Fxq passed "$data/tmp/session-password-login" || return 1
+    echo "Verified native password entry, rejection, Back and sign-in on $type"
     xcrun xcresulttool export attachments --path "$result" --output-path "$tools/$type-images"
     mkdir -p artifacts/ios-launch
     local image

@@ -89,7 +89,7 @@ pub struct NativeAuthentication {
     base: String,
     http: NativeHttp,
     #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-    fixture: Option<fn(Request) -> Response>,
+    pub(crate) fixture: Option<fn(Request) -> Response>,
 }
 
 impl NativeAuthentication {

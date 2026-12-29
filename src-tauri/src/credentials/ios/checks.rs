@@ -28,6 +28,25 @@ pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
                 .unwrap()
                 .is_none()
         );
+        let passwords =
+            AccountSessions::for_application("io.github.muxx.ummka.test.password".into());
+        let signed = passwords
+            .restore("https://chat.example.org/mattermost", &"b".repeat(26))
+            .await
+            .unwrap();
+        assert_eq!(
+            passwords
+                .open_history(signed.clone())
+                .await
+                .unwrap()
+                .read_draft(&channel, None)?
+                .message,
+            "password draft"
+        );
+        assert_eq!(
+            passwords.forget_current(signed).await.unwrap(),
+            Removal::Removed
+        );
         crate::authentication::system_browser::check_saved_return(&sessions).await;
         sessions
             .activate(other.installation(), &id, "fixture-two")

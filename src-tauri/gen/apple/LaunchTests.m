@@ -110,5 +110,14 @@
     [app.buttons[@"Назад"] tap];
     XCTAssertTrue([secret waitForNonExistenceWithTimeout:10]);
     [app terminate];
+    app.launchEnvironment = @{@"UMMKA_IOS_SESSION_CHECK": @"password-login"};
+    [app launch];
+    XCTAssertTrue([login waitForExistenceWithTimeout:60]);
+    [login tap];
+    [login typeText:@" boris "];
+    [secret tap];
+    [secret typeText:@" valid "];
+    [submit tap];
+    XCTAssertTrue([secret waitForNonExistenceWithTimeout:20]);
 }
 @end
