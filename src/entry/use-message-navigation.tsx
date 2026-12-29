@@ -24,6 +24,7 @@ import {
 import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
 import {
   type ChannelReturnScope,
+  checkReturnTeam,
   savedLinkReturn,
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
@@ -927,12 +928,12 @@ export function useMessageNavigation(
       previous &&
       scope &&
       scope.teamId === directory.selectedTeam &&
-      previous.teamId === scope.teamId &&
       !previous.inbox &&
       !previous.collection &&
       !previous.rootId &&
       scope.channelId &&
-      scope.channelId !== previous.channelId
+      (scope.teamId !== previous.teamId ||
+        scope.channelId !== previous.channelId)
         ? scope
         : undefined;
     if (previous && !online && !mounted && !channel) {
@@ -1041,6 +1042,8 @@ export function useMessageNavigation(
         channel
           ? async (origin, signal, commit) => {
               attemptSignal = signal;
+              if (!directory.teams.some(({ id }) => id === origin.teamId))
+                return { kind: "unavailable" } as const;
               watch = watchChannelReturn(connection, origin, () => {
                 if (commit()) setReadingNotice("unavailable");
                 task.abort();
@@ -1218,8 +1221,18 @@ export function useMessageNavigation(
           },
         )) &&
         !signal.aborted
-      )
+      ) {
+        if (cached && team.id !== fromTeam) {
+          const issue = await checkReturnTeam(
+            connection,
+            fromTeam,
+            team.id,
+            signal,
+          );
+          if (issue?.kind === "unavailable") return unavailable();
+        }
         setReadingNotice("failed");
+      }
     } catch (cause) {
       if (!attemptSignal.aborted && current.current?.controller === task) {
         const issue = workspaceFailure(cause, "network");

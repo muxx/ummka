@@ -76,6 +76,22 @@ export function watchChannelReturn(
   };
 }
 
+// The mounted directory can lag behind a committed departure. The queued
+// selection checks membership again after preparing the saved window.
+export async function checkReturnTeam(
+  connection: WorkspaceConnection,
+  fromTeam: string,
+  teamId: string,
+  signal: AbortSignal,
+) {
+  const directory = await connection.readJoinedTeams();
+  signal.throwIfAborted();
+  if (!directory || directory.selectedTeam !== fromTeam)
+    return { kind: "failed" } as const;
+  if (!directory.teams.some(({ id }) => id === teamId))
+    return { kind: "unavailable" } as const;
+}
+
 export async function savedLinkReturn(
   connection: WorkspaceConnection,
   origin: PublishedReadingOrigin,
@@ -85,12 +101,23 @@ export async function savedLinkReturn(
   retryMiss: () => boolean,
 ) {
   const { channelId, teamId, postId } = origin;
+  if (teamId !== scope.teamId) {
+    const issue = await checkReturnTeam(
+      connection,
+      scope.teamId,
+      teamId,
+      signal,
+    );
+    if (issue) return issue;
+  }
   const visit = await readVisitSidebar(
     connection,
     { teamId, channelId, userId: scope.userId },
     signal,
   );
   if (visit.kind !== "ready") return visit;
+  // Channel IDs belong to the account. Keep any known restriction for this
+  // exact ID, including DMs shared across teams and channels moved between them.
   function select(window: LocalChannelWindow) {
     const current = scope.access.get(channelId);
     const hidden = new Map(current?.unavailablePosts);

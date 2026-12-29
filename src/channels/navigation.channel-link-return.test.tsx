@@ -12,7 +12,7 @@ import {
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { isAndroid, isMobile } from "../build-platform.ts";
-import { home, reply } from "./navigation-app.test-utils.tsx";
+import { home, reply, summer, winter } from "./navigation-app.test-utils.tsx";
 
 function network(online: boolean) {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
@@ -21,20 +21,23 @@ function network(online: boolean) {
 afterEach(() => {
   if (!navigator.onLine) network(true);
 });
-async function follow() {
+async function follow(cross = false) {
   const { account, source, targetInfo } = publishedConversation(
     `[First](${href(reply.id)}) [Second](${href(reply.id)})`,
+    cross,
   );
-  source.channelId = home;
-  account.readPostDestination.mockImplementation(async (id) =>
-    id === source.id
-      ? {
-          ...targetInfo,
-          postId: id,
-          channel: { ...targetInfo.channel, id: home, displayName: "Home" },
-        }
-      : { ...targetInfo, postId: id },
-  );
+  if (!cross) {
+    source.channelId = home;
+    account.readPostDestination.mockImplementation(async (id) =>
+      id === source.id
+        ? {
+            ...targetInfo,
+            postId: id,
+            channel: { ...targetInfo.channel, id: home, displayName: "Home" },
+          }
+        : { ...targetInfo, postId: id },
+    );
+  }
   fireEvent.click(await screen.findByRole("link", { name: "Second" }));
   await waitForPublishedReceipt(reply.id);
   const back = await screen.findByRole("button", { name: /^Back to link/ });
@@ -61,10 +64,17 @@ async function landed() {
       .value,
   ).toBe("Original unfinished draft");
 }
-test.each(["offline", "slow", "failure"])(
-  "channel link return shows saved history before verification (%s)",
-  async (mode) => {
-    const { account, source, back } = await follow();
+test.each([
+  ["offline", false],
+  ["slow", false],
+  ["failure", false],
+  ["offline", true],
+  ["slow", true],
+  ["failure", true],
+] as const)(
+  "channel link return shows saved history before verification (%s, cross-team %s)",
+  async (mode, cross) => {
+    const { account, source, back } = await follow(cross);
     const hold = deferred();
     const read = account.readPostDestination.getMockImplementation();
     if (!read) throw new Error("Missing destination fixture");
@@ -79,6 +89,10 @@ test.each(["offline", "slow", "failure"])(
       if (isAndroid && mode === "offline") pressBack();
       else fireEvent.click(back);
       await landed();
+      if (cross) {
+        expect((await account.readJoinedTeams())?.selectedTeam).toBe(winter);
+        expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, home);
+      }
       const windows = account.readChannelWindow.mock.calls.map(
         ([query]) => query,
       );
@@ -123,50 +137,64 @@ test("an offline miss overtaken by a committed save lands without retry", async 
   expect(account.readChannelWindow).toHaveBeenCalledTimes(2);
   expect(account.readPostDestination).not.toHaveBeenCalled();
 });
-test("channel link return keeps the step on an offline miss and retries online", async () => {
-  const { account, back } = await follow();
-  account.readChannelWindow.mockResolvedValueOnce(null);
-  network(false);
-  fireEvent.click(back);
-  await screen.findByText("Couldn’t go back: you’re offline");
-  expect(observedReadingHistory().hasPrevious()).toBe(true);
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  expect(
-    screen.getByText("Continue to the root").closest(".thread-feed"),
-  ).toBeTruthy();
-  network(true);
-  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-  await landed();
-});
-test("channel link return falls back to signed navigation on a missing window", async () => {
-  const { account, back } = await follow();
-  account.readChannelWindow.mockResolvedValueOnce(null);
-  fireEvent.click(back);
-  await landed();
-  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
-  expect(account.readPostDestination).toHaveBeenCalledTimes(1);
-});
-test("channel link return refuses a channel the reader has left", async () => {
-  const { account, back } = await follow();
-  const read = account.readTeamSidebar.getMockImplementation();
-  if (!read) throw new Error("Missing sidebar fixture");
-  account.readTeamSidebar.mockImplementationOnce(async (team) => {
-    const sidebar = await read(team);
-    if (!sidebar) throw new Error("Missing channels");
-    return {
-      ...sidebar,
-      data: {
-        ...sidebar.data,
-        channels: sidebar.data.channels.filter((c) => c.id !== home),
-      },
-    };
-  });
-  fireEvent.click(back);
-  await screen.findByText("Message unavailable");
-  expect(account.readChannelWindow).not.toHaveBeenCalled();
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  expect(observedReadingHistory().hasPrevious()).toBe(false);
-});
+test.each([false, true])(
+  "channel link return keeps the step on an offline miss and retries online (cross-team %s)",
+  async (cross) => {
+    const { account, back } = await follow(cross);
+    account.readChannelWindow.mockResolvedValueOnce(null);
+    network(false);
+    fireEvent.click(back);
+    await screen.findByText("Couldn’t go back: you’re offline");
+    expect(observedReadingHistory().hasPrevious()).toBe(true);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Continue to the root").closest(".thread-feed"),
+    ).toBeTruthy();
+    if (cross)
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+    network(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await landed();
+  },
+);
+test.each([false, true])(
+  "channel link return falls back to signed navigation on a missing window (cross-team %s)",
+  async (cross) => {
+    const { account, back } = await follow(cross);
+    account.readChannelWindow.mockResolvedValueOnce(null);
+    fireEvent.click(back);
+    await landed();
+    expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+    expect(account.readPostDestination).toHaveBeenCalledTimes(1);
+  },
+);
+test.each([false, true])(
+  "channel link return refuses a channel the reader has left (cross-team %s)",
+  async (cross) => {
+    const { account, back } = await follow(cross);
+    const read = account.readTeamSidebar.getMockImplementation();
+    if (!read) throw new Error("Missing sidebar fixture");
+    account.readTeamSidebar.mockImplementationOnce(async (team) => {
+      expect(team).toBe(winter);
+      const sidebar = await read(team);
+      if (!sidebar) throw new Error("Missing channels");
+      return {
+        ...sidebar,
+        data: {
+          ...sidebar.data,
+          channels: sidebar.data.channels.filter((c) => c.id !== home),
+        },
+      };
+    });
+    fireEvent.click(back);
+    await screen.findByText("Message unavailable");
+    if (cross)
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+    expect(account.readChannelWindow).not.toHaveBeenCalled();
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+  },
+);
 test.each(["deleted", "lost access", "disconnect"])(
   "channel link return during SQLite read (%s)",
   async (mode) => {
@@ -283,27 +311,30 @@ test.each(["deleted", "edited", "replaced", "typing", "moved on"])(
   },
 );
 
-test("channel link return drops the restored view after signed departure", async () => {
-  const { account, back } = await follow();
-  const read = account.readPostDestination.getMockImplementation();
-  if (!read) throw new Error("Missing destination fixture");
-  const hold = deferred();
-  account.readPostDestination.mockImplementationOnce(async (...args) => {
-    const destination = await read(...args);
-    if (!destination.team) throw new Error("Missing team");
-    await hold.promise;
-    return {
-      ...destination,
-      channel: { ...destination.channel, joined: false },
-    };
-  });
-  fireEvent.click(back);
-  await landed();
-  await act(async () => hold.resolve());
-  await screen.findByText("Message unavailable");
-  expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
-  expect(account.readPostAnchor).not.toHaveBeenCalled();
-});
+test.each([false, true])(
+  "channel link return drops the restored view after signed departure (cross-team %s)",
+  async (cross) => {
+    const { account, back } = await follow(cross);
+    const read = account.readPostDestination.getMockImplementation();
+    if (!read) throw new Error("Missing destination fixture");
+    const hold = deferred();
+    account.readPostDestination.mockImplementationOnce(async (...args) => {
+      const destination = await read(...args);
+      if (!destination.team) throw new Error("Missing team");
+      await hold.promise;
+      return {
+        ...destination,
+        channel: { ...destination.channel, joined: false },
+      };
+    });
+    fireEvent.click(back);
+    await landed();
+    await act(async () => hold.resolve());
+    await screen.findByText("Message unavailable");
+    expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+  },
+);
 // Membership is checked before selection. The directory is read again after acceptance.
 function afterSelection(
   { readJoinedTeams }: ReturnType<typeof publishedConversation>["account"],
@@ -493,3 +524,80 @@ test.each([true, false])(
     }
   },
 );
+
+test.each(["before read", "before selection"])(
+  "return stops when the reader leaves the team %s",
+  async (when) => {
+    const { account, back } = await follow(true);
+    const directory = await account.readJoinedTeams();
+    if (!directory) throw new Error("Missing team directory");
+    if (when === "before selection")
+      account.readJoinedTeams.mockResolvedValueOnce(directory);
+    account.readJoinedTeams.mockResolvedValue({
+      ...directory,
+      teams: directory.teams.filter((t) => t.id !== winter),
+    });
+    network(false);
+    fireEvent.click(back);
+    await screen.findByText("Message unavailable");
+    expect(account.readChannelWindow).toHaveBeenCalledTimes(
+      when === "before read" ? 0 : 1,
+    );
+    expect(account.selectJoinedTeam).not.toHaveBeenCalledWith(winter);
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+    expect(
+      screen.getByText("Continue to the root").closest(".thread-feed"),
+    ).toBeTruthy();
+  },
+);
+test("losing the source during a cross-team return rolls back the team and sidebar", async () => {
+  const { account, source, back } = await follow(true);
+  const select = account.selectJoinedTeam.getMockImplementation();
+  if (!select) throw new Error("Missing team selection");
+  const hold = deferred();
+  const written = vi.fn();
+  account.selectJoinedTeam.mockImplementationOnce(async (team) => {
+    const accepted = await select(team);
+    written(team);
+    await hold.promise;
+    return accepted;
+  });
+  network(false);
+  try {
+    fireEvent.click(back);
+    await waitFor(() => expect(written).toHaveBeenCalledWith(winter));
+    act(() =>
+      account.notifyChannelHistoryChanged(home, undefined, [
+        { kind: "remove", id: source.id, channelId: home },
+      ]),
+    );
+    await act(async () => hold.resolve());
+    await screen.findByText("Message unavailable");
+    await waitFor(() =>
+      expect(account.replaceSidebarSelection).toHaveBeenCalledWith(
+        winter,
+        expect.any(String),
+        expect.anything(),
+        "restorePrevious",
+      ),
+    );
+    expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+    expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+    expect(observedReadingHistory().hasPrevious()).toBe(false);
+  } finally {
+    hold.resolve();
+  }
+});
+
+test("an unreadable directory keeps a cross-team link retryable without switching teams", async () => {
+  const { account, back } = await follow(true);
+  network(false);
+  account.readJoinedTeams.mockResolvedValueOnce(null);
+  fireEvent.click(back);
+  await screen.findByText("Couldn’t go back");
+  expect(observedReadingHistory().hasPrevious()).toBe(true);
+  expect(account.readChannelWindow).not.toHaveBeenCalled();
+  expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await landed();
+});
