@@ -28,11 +28,12 @@ pub(crate) async fn exercise(stage: &str) -> Result<(), CredentialError> {
                 .unwrap()
                 .is_none()
         );
-        for (site, secret, draft) in [
-            (installation, "fixture-one", "local"),
-            (other.installation(), "fixture-two", "peer"),
-        ] {
-            sessions.activate(site, &id, secret).await.unwrap();
+        crate::authentication::system_browser::check_saved_return(&sessions).await;
+        sessions
+            .activate(other.installation(), &id, "fixture-two")
+            .await
+            .unwrap();
+        for (site, draft) in [(installation, "local"), (other.installation(), "peer")] {
             let session = sessions.restore(site, &id).await.unwrap();
             let mut history = sessions.open_history(session).await.unwrap();
             history.save_draft(&channel, None, None, draft)?;

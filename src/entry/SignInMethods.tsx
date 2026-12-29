@@ -501,7 +501,8 @@ export function SignInMethods({
           ((error.kind === "browser" &&
             "cause" in error &&
             error.cause === "unavailable") ||
-            (browserReturned && error.kind === "server") ||
+            (browserReturned &&
+              (error.kind === "server" || error.kind === "not_saved")) ||
             error.kind === "invalid_response" ||
             (error.kind === "transport" &&
               detail !== labels.insecureConnection))
@@ -809,8 +810,15 @@ export function SignInMethods({
                         </svg>
                       )}
                       {gitlabOnly ? (
-                        sheetBusy ? (
-                          progress
+                        systemSheet ? (
+                          <span className="entry-sheet-caption">
+                            <span aria-hidden="true">{text.gitlabSignIn}</span>
+                            <span aria-hidden="true">{text.sheetPending}</span>
+                            <span aria-hidden="true">{labels.cancelling}</span>
+                            <span>
+                              {sheetBusy ? progress : text.gitlabSignIn}
+                            </span>
+                          </span>
                         ) : (
                           text.gitlabSignIn
                         )

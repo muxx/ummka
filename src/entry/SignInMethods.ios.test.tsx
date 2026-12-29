@@ -107,6 +107,8 @@ test("iOS keeps the method focused across cancellation and ignores previous retu
 
 test.each([
   { kind: "invalid_response" },
+  { kind: "not_saved", revocation_confirmed: true },
+  { kind: "not_saved", revocation_confirmed: false },
   { kind: "server", error: { status_code: 401, message: "Invalid session" } },
   { kind: "server", error: { status_code: 503, message: "Unavailable" } },
 ])(
@@ -116,6 +118,13 @@ test.each([
     const first = attempt();
     act(() => first.returned());
     await act(async () => first.reject(failure));
+    if (failure.kind === "not_saved") {
+      expect(screen.getByRole("alert").textContent).toContain(
+        failure.revocation_confirmed
+          ? "session was closed"
+          : "hasn’t confirmed",
+      );
+    }
     const retry = screen
       .getByRole("alert")
       .parentElement?.querySelector("button");

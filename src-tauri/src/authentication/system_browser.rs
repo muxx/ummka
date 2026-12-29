@@ -224,6 +224,39 @@ pub(crate) async fn check_ios<R: Runtime>(
     }
 }
 
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+pub(crate) async fn check_saved_return(sessions: &AccountSessions) {
+    use super::{
+        NativeAuthentication,
+        browser::{BrowserProvider, CALLBACK},
+    };
+    // Stub only the HTTP response. Use the same handoff, identity parsing,
+    // activation and Keychain as a system session. No live GitLab is needed.
+    let mut client = NativeAuthentication::new("https://ios.example.test/chat").unwrap();
+    client.fixture = Some(|request| {
+        assert_eq!(request.method(), reqwest::Method::GET);
+        assert_eq!(
+            request.url().as_str(),
+            "https://ios.example.test/chat/api/v4/users/me"
+        );
+        assert!(request.headers()[reqwest::header::AUTHORIZATION] == "Bearer fixture-one");
+        tauri::http::Response::new(format!(r#"{{"id":"{}"}}"#, "u".repeat(26))).into()
+    });
+    let attempt = BrowserSignIn::new(client, BrowserProvider::GitLab);
+    let (send, receive) = oneshot::channel();
+    let (signal, returned) = oneshot::channel();
+    let handoff =
+        attempt.receive_callback(sessions.clone(), receive, move || signal.send(()).unwrap());
+    let callback = format!(
+        "{CALLBACK}?MMAUTHTOKEN=fixture-one&MMCSRF=fixture-csrf&srv=https://ios.example.test/chat"
+    );
+    assert!(send.send(Ok(callback)).is_ok());
+    let account = handoff.await.unwrap();
+    returned.await.unwrap();
+    assert_eq!(account.user_id(), "u".repeat(26));
+    assert_eq!(account.installation(), "https://ios.example.test/chat");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

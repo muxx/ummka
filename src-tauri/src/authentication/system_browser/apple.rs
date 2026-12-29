@@ -74,23 +74,51 @@ pub(super) async fn open<R: Runtime>(
     #[cfg(target_os = "ios")]
     window
         .with_webview(move |webview| {
-            let _ =
-                send.send(ios_anchor(webview).and_then(|anchor| start(&owner, id, &url, anchor)));
+            let _ = send.send((|| {
+                let _marker = MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
+                // Tauri lends this WKWebView for the duration of with_webview.
+                let view = unsafe { webview.inner().cast::<UIView>().as_ref() }
+                    .ok_or(PresentationError::Unavailable)?;
+                #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+                check_windows(view, _marker)?;
+                let anchor = ios_anchor(view)?;
+                start(
+                    &owner,
+                    id,
+                    &url,
+                    anchor,
+                    #[cfg(all(
+                        target_os = "ios",
+                        target_env = "sim",
+                        feature = "ios-session-check"
+                    ))]
+                    view.window().ok_or(PresentationError::Unavailable)?,
+                )
+            })());
         })
         .map_err(|_| PresentationError::Unavailable)?;
     started.await.map_err(|_| PresentationError::Unavailable)?
 }
 
 #[cfg(target_os = "ios")]
-fn ios_anchor(
-    webview: tauri::webview::PlatformWebview,
-) -> Result<Retained<AnchorWindow>, PresentationError> {
-    MainThreadMarker::new().ok_or(PresentationError::Unavailable)?;
-    // Tauri lends this WKWebView (a UIView) for the duration of with_webview.
-    // Present from its own scene, including when another iPad window is active.
-    let view = unsafe { webview.inner().cast::<UIView>().as_ref() }
-        .ok_or(PresentationError::Unavailable)?;
+fn ios_anchor(view: &UIView) -> Result<Retained<AnchorWindow>, PresentationError> {
     view.window().ok_or(PresentationError::Unavailable)
+}
+
+#[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+fn check_windows(view: &UIView, marker: MainThreadMarker) -> Result<(), PresentationError> {
+    // A second view in an invisible non-key window must choose that window
+    // even while the initiating WKWebView remains in the foreground scene.
+    let other = AnchorWindow::new(marker);
+    let second = UIView::new(marker);
+    other.addSubview(&second);
+    if other.isKeyWindow()
+        || Retained::as_ptr(&ios_anchor(&second)?) != Retained::as_ptr(&other)
+        || Retained::as_ptr(&ios_anchor(view)?) == Retained::as_ptr(&other)
+    {
+        return Err(PresentationError::Unavailable);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -112,6 +140,8 @@ fn start<R: Runtime>(
     id: Uuid,
     url: &reqwest::Url,
     anchor: Retained<AnchorWindow>,
+    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
+    expected: Retained<AnchorWindow>,
 ) -> Result<(), PresentationError> {
     if PRESENTATION.waiting() != Some(id) {
         return Err(PresentationError::Cancelled);
@@ -119,8 +149,6 @@ fn start<R: Runtime>(
     if DISPLAYED.with(|slot| slot.borrow().is_some()) {
         return Err(PresentationError::Busy);
     }
-    #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
-    let expected = anchor.clone();
     let prepared = prepare(window, id, url, anchor)?;
     #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-session-check"))]
     {

@@ -550,3 +550,16 @@
   content: attr(data-hint);
   font-weight: 400;
 }
+
+.entry-sheet-caption {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.entry-sheet-caption > span {
+  grid-area: 1 / 1;
+  align-self: center;
+}
+.entry-sheet-caption > [aria-hidden] {
+  visibility: hidden;
+}
