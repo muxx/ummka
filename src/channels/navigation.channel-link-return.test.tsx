@@ -624,3 +624,60 @@ test("an unreadable directory keeps a cross-team link retryable without switchin
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   await landed();
 });
+
+test.each(["removed", "present", "missing"] as const)(
+  "a rejected team switch checks the latest source sidebar (%s)",
+  async (change) => {
+    const { account, back } = await follow(true);
+    const sidebar = await account.readTeamSidebar(winter);
+    if (!sidebar) throw new Error("Missing sidebar fixture");
+    account.selectSidebarChannel.mockImplementationOnce(async () => {
+      account.readTeamSidebar.mockResolvedValueOnce(
+        change === "missing"
+          ? null
+          : change === "present"
+            ? sidebar
+            : {
+                ...sidebar,
+                data: {
+                  ...sidebar.data,
+                  channels: sidebar.data.channels.filter((c) => c.id !== home),
+                },
+              },
+      );
+      return null;
+    });
+    network(false);
+    fireEvent.click(back);
+    const lost = change === "removed";
+    await screen.findByText(lost ? "Message unavailable" : "Couldn’t go back");
+    expect(observedReadingHistory().hasPrevious()).toBe(!lost);
+    expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+    expect(screen.queryByRole("link", { name: "Second" })).toBeNull();
+    if (!lost) {
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await landed();
+    }
+  },
+);
+
+test("a stale mounted roster cannot discard a saved return to a rejoined team", async () => {
+  const { account, back } = await follow(true);
+  const read = account.readJoinedTeams.getMockImplementation();
+  if (!read) throw new Error("Missing team directory");
+  const directory = await read();
+  if (!directory) throw new Error("Missing teams");
+  network(false);
+  account.readJoinedTeams.mockResolvedValue({
+    ...directory,
+    teams: directory.teams.filter((t) => t.id !== winter),
+  });
+  account.readJoinedTeams.mockClear();
+  await act(async () => network(true));
+  await waitFor(() => expect(account.readJoinedTeams).toHaveBeenCalled());
+  network(false);
+  account.readJoinedTeams.mockImplementation(read);
+  fireEvent.click(back);
+  await landed();
+  expect((await account.readJoinedTeams())?.selectedTeam).toBe(winter);
+});

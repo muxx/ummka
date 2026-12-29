@@ -24,7 +24,7 @@ import {
 import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
 import {
   type ChannelReturnScope,
-  checkReturnTeam,
+  readReturnAccess,
   savedLinkReturn,
   watchChannelReturn,
 } from "../channels/saved-link-return.ts";
@@ -1035,6 +1035,7 @@ export function useMessageNavigation(
           return;
         }
       }
+      let sourceTeam: JoinedTeam | undefined;
       const result = await publishedReading.prepareReturn(
         task.signal,
         mounted,
@@ -1042,8 +1043,6 @@ export function useMessageNavigation(
         channel
           ? async (origin, signal, commit) => {
               attemptSignal = signal;
-              if (!directory.teams.some(({ id }) => id === origin.teamId))
-                return { kind: "unavailable" } as const;
               watch = watchChannelReturn(connection, origin, () => {
                 if (commit()) setReadingNotice("unavailable");
                 task.abort();
@@ -1056,6 +1055,7 @@ export function useMessageNavigation(
                 signal,
                 watch.retryMiss,
               );
+              if ("team" in saved) sourceTeam = saved.team;
               if (saved.kind === "missing") {
                 if (!navigator.onLine) return { kind: "offline" as const };
                 watch.close();
@@ -1108,7 +1108,8 @@ export function useMessageNavigation(
         feed.restoreLink(origin, signal, setReadingNotice);
         return;
       }
-      const team = directory.teams.find(({ id }) => id === origin.teamId);
+      const team =
+        sourceTeam ?? directory.teams.find(({ id }) => id === origin.teamId);
       if (!team) return unavailable();
       const cached = "cached" in result ? result.cached : undefined;
       let sidebar =
@@ -1222,14 +1223,14 @@ export function useMessageNavigation(
         )) &&
         !signal.aborted
       ) {
-        if (cached && team.id !== fromTeam) {
-          const issue = await checkReturnTeam(
+        if (channel && team.id !== fromTeam) {
+          const access = await readReturnAccess(
             connection,
-            fromTeam,
-            team.id,
+            origin,
+            channel,
             signal,
           );
-          if (issue?.kind === "unavailable") return unavailable();
+          if (access.kind === "unavailable") return unavailable();
         }
         setReadingNotice("failed");
       }
