@@ -31,11 +31,17 @@
         [self expectationForPredicate:ready evaluatedWithObject:field handler:nil];
         [self waitForExpectationsWithTimeout:20 handler:nil];
         [field tap];
+        // During a cold iPad launch WKWebView can replace the focused node
+        // before the keyboard arrives. Reacquire the target once if necessary.
+        if (![app.keyboards.firstMatch waitForExistenceWithTimeout:5]) {
+            [fields.firstMatch tap];
+        }
         // The second launch is allowed to restore a draft.
         if ([field.value isEqual:first]) {
-            [field typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
+            [app typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
         }
-        [field typeText:address];
+        // Send through the active responder, then check the exact target below.
+        [app typeText:address];
         // WebKit can replace the accessibility node while the iPad keyboard opens.
         // Match the exact value on a fresh snapshot of the server field.
         XCUIElement *entered = [fields matchingPredicate:[NSPredicate predicateWithFormat:@"value == %@", address]].firstMatch;
