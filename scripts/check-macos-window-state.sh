@@ -10,7 +10,12 @@ fi
 temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ummka-window-state.XXXXXXXX")
 bundle="$temp_dir/Ummka Window State Check.app"
 domain="io.github.muxx.ummka.window-state-check.$(uuidgen | tr '[:upper:]' '[:lower:]')"
+observer=
 cleanup() {
+    if [[ -n ${observer:-} ]]; then
+        kill "$observer" 2>/dev/null || true
+        wait "$observer" 2>/dev/null || true
+    fi
     defaults delete "$domain" 2>/dev/null || true
     rm -rf "$temp_dir"
 }
@@ -31,6 +36,17 @@ source=scripts/webview-check/macos-window-state.m
 xcrun clang --analyze -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text \
     -fobjc-arc -Wall -Wextra -Werror "$source"
 if [[ -n ${CM_BUILD_ID:-} ]]; then
+    # The XCTest runner has its own preferences domain. Snapshot the app's
+    # actual preferences in the login session that will launch it.
+    (
+        while true; do
+            if defaults export "$domain" - > "$temp_dir/state.tmp" 2>/dev/null; then
+                mv "$temp_dir/state.tmp" "$temp_dir/state.plist"
+            fi
+            sleep 0.2
+        done
+    ) &
+    observer=$!
     bash scripts/check-macos-xctest.sh Window "$bundle"
     exit 0
 fi

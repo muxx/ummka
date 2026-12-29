@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Only the disposable CI host may disconnect its default network interface.
+# Only disposable CI hosts may change connectivity.
 node scripts/webview-check/macos-environment.ts
 interface=$(route -n get default | awk '/interface:/ {print $2}')
 test -n "$interface"
@@ -9,14 +9,39 @@ network_available() {
     curl --head --silent --show-error --output /dev/null "$@" https://github.com/robots.txt
 }
 network_available --max-time 5
-(sleep 40; sudo /sbin/ifconfig "$interface" up) > /dev/null 2>&1 &
+if [[ -n ${CM_BUILD_ID:-} ]]; then
+    # Taking down the interface also disconnects Codemagic's control session.
+    # Refuse new external connections for the build user in a private PF anchor.
+    [[ ${CM_BUILD_DIR:-} -ef . && $interface =~ ^en[0-9]+$ ]] || exit 2
+    anchor="com.apple/ummka-$$"
+    pf() { sudo -n /sbin/pfctl "$@"; }
+    token=$(pf -E 2>&1 | awk '/Token/ {print $NF}')
+    [[ $token =~ ^[0-9]+$ ]] || exit 1
+    reconnect() {
+        pf -a "$anchor" -F rules
+        pf -X "$token"
+    }
+    disconnect() {
+        pf -a "$anchor" -f - <<EOF
+block return out quick on $interface proto tcp from any to any user $UID flags S/SA
+block return out quick on $interface proto udp from any to any user $UID
+EOF
+    }
+    timeout=90
+else
+    reconnect() { sudo /sbin/ifconfig "$interface" up; }
+    disconnect() { sudo /sbin/ifconfig "$interface" down; }
+    timeout=40
+fi
+(sleep "$timeout"; reconnect) > /dev/null 2>&1 &
 watchdog=$!
 restore() {
-    sudo /sbin/ifconfig "$interface" up
     kill "$watchdog" 2>/dev/null || true
+    wait "$watchdog" 2>/dev/null || true
+    reconnect
 }
 trap restore EXIT
-sudo /sbin/ifconfig "$interface" down
+disconnect
 if network_available --max-time 3 2>/dev/null; then
     echo 'The runner still has network access.' >&2
     exit 1

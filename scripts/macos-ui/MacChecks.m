@@ -75,11 +75,9 @@ static CGPoint cursor(void) {
 }
 
 - (BOOL)saved:(NSString *)key equals:(BOOL)value {
-    CFStringRef domain = (__bridge CFStringRef)[NSBundle bundleWithURL:self.fixture].bundleIdentifier;
-    CFPreferencesAppSynchronize(domain);
-    Boolean valid = false;
-    BOOL saved = CFPreferencesGetAppBooleanValue((__bridge CFStringRef)key, domain, &valid);
-    return valid && saved == value;
+    NSURL *file = [[self.fixture URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"state.plist"];
+    NSNumber *flag = [NSDictionary dictionaryWithContentsOfURL:file error:nil][key];
+    return flag && flag.boolValue == value;
 }
 
 - (void)checkZoom {
@@ -103,7 +101,8 @@ static CGPoint cursor(void) {
     CGRect ordinary = CGRectMake(80, 110, 640, 536);
     XCUIElement *window = [self launch];
     CGRect initial = window.frame;
-    drag(point(window, 1, 1), ordinary.origin.x - initial.origin.x, ordinary.origin.y - initial.origin.y);
+    drag(point(window, 1, initial.size.height / 2), ordinary.origin.x - initial.origin.x, 0);
+    drag(point(window, 150, 1), 0, ordinary.origin.y - initial.origin.y);
     resize(window, ordinary.size);
     [self checkFrame:ordinary];
     [self quit];

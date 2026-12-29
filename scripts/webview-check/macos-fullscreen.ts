@@ -70,11 +70,10 @@ function xctestPointer(directory: string, pid: number) {
   });
   void stopped.catch(() => {});
   let step = 0;
-  return async (action: string) => {
+  async function move(action: string) {
     const request = join(directory, `move-${step++}`);
     await writeFile(`${request}.tmp`, JSON.stringify({ pid, action }));
     await rename(`${request}.tmp`, request);
-    if (action === "restore") await run;
     const deadline = Date.now() + 15_000;
     do {
       try {
@@ -85,7 +84,8 @@ function xctestPointer(directory: string, pid: number) {
       await Promise.race([delay(40), stopped]);
     } while (Date.now() < deadline);
     throw Error(`No XCTest response for ${action}`);
-  };
+  }
+  return { move, run };
 }
 
 async function prepareFullscreenPointer(directory: string) {
@@ -109,16 +109,19 @@ async function prepareFullscreenPointer(directory: string) {
     let original: string[] | undefined;
     let expected: FullscreenPointerStep = "fullscreen-pointer-start";
     let cycles = 0;
-    const move = process.env.CM_BUILD_ID
+    const runner = process.env.CM_BUILD_ID
       ? xctestPointer(directory, pid)
-      : async (action: string, coordinates: string[] = []) => {
-          const { stdout } = await exec(
-            tool,
-            [String(pid), action, ...coordinates],
-            { timeout: 3000 },
-          );
-          return stdout.trim();
-        };
+      : undefined;
+    const move =
+      runner?.move ??
+      (async (action: string, coordinates: string[] = []) => {
+        const { stdout } = await exec(
+          tool,
+          [String(pid), action, ...coordinates],
+          { timeout: 3000 },
+        );
+        return stdout.trim();
+      });
     async function restore() {
       if (!original) return;
       await move("restore", original);
@@ -161,7 +164,9 @@ async function prepareFullscreenPointer(directory: string) {
     return {
       pointer,
       restore,
-      verify() {
+      async verify() {
+        // XCTest may spend 20s collecting crash reports after the final move.
+        await runner?.run;
         assert.equal(
           cycles,
           2,
@@ -267,7 +272,7 @@ export async function checkMacFullscreen(
         .at(-1);
       if (fullscreenReceipt(output)) {
         assert(driver, "No native fullscreen input was delivered");
-        driver.verify();
+        await driver.verify();
         await waitForCompactFrame(async () => {
           try {
             const saved = await exec(
