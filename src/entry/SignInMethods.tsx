@@ -175,7 +175,11 @@ export function SignInMethods({
   const retryButton = useRef<HTMLButtonElement>(null);
   const sheetBusy = systemSheet && waiting !== null;
   const finishing = sheetBusy && (returned || cancelling);
-  const progress = finishing ? labels.cancelling : text.sheetPending;
+  const progress = !sheetBusy
+    ? null
+    : finishing
+      ? labels.cancelling
+      : text.sheetPending;
   const [reset, setReset] = useState<ResetPrompt>();
   const [superseded, setSuperseded] = useState<{
     userId: string;
@@ -219,8 +223,9 @@ export function SignInMethods({
       }
     }
     const provider = returnTo.current;
+    // Cancel can have focus when the system returns and verification starts.
     const button =
-      sheetBusy ||
+      progress !== null ||
       (!waiting &&
         (!isMobile ||
           (provider && !linked && !initial) ||
@@ -230,7 +235,7 @@ export function SignInMethods({
           )
         : null;
     (button ?? heading.current)?.focus({ preventScroll: isMobile && !button });
-  }, [delivery, waiting, reset, superseded, sheetBusy, cancelled?.delivery]);
+  }, [delivery, waiting, reset, superseded, progress, cancelled?.delivery]);
   useEffect(() => {
     function release() {
       restoring.current?.abort();
@@ -831,9 +836,7 @@ export function SignInMethods({
                             <span aria-hidden="true">{text.gitlabSignIn}</span>
                             <span aria-hidden="true">{text.sheetPending}</span>
                             <span aria-hidden="true">{labels.cancelling}</span>
-                            <span>
-                              {sheetBusy ? progress : text.gitlabSignIn}
-                            </span>
+                            <span>{progress ?? text.gitlabSignIn}</span>
                           </span>
                         ) : (
                           text.gitlabSignIn

@@ -95,7 +95,9 @@ test("iOS keeps the method focused across cancellation and ignores previous retu
   const second = attempt();
   act(() => first.returned());
   expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeTruthy();
+  screen.getByRole("button", { name: "Cancel sign-in" }).focus();
   act(() => second.returned());
+  expect(document.activeElement).toBe(button);
   expect(screen.queryByRole("button", { name: "Cancel sign-in" })).toBeNull();
   expect(button.textContent).toContain("Finishing sign-in");
   fireEvent.click(button);
@@ -141,7 +143,7 @@ test.each([
 );
 
 test("a pending link keeps both footer rows while the system owns sign-in", async () => {
-  const { attempt, back } = open(true, true);
+  const { attempt, back, button } = open(true, true);
   const other = screen.getByRole("button", { name: "Another server" });
   const decline = screen.getByRole("button", { name: "Don’t open this link" });
   const request = attempt();
@@ -156,7 +158,9 @@ test("a pending link keeps both footer rows while the system owns sign-in", asyn
     expect(back).not.toHaveBeenCalled();
   }
   checkFooter(false);
+  decline.focus();
   act(() => request.returned());
+  expect(document.activeElement).toBe(button);
   checkFooter(true);
   fireEvent.click(decline);
   expect(cancelBrowserSignIn).not.toHaveBeenCalled();
