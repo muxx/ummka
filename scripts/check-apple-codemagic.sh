@@ -24,13 +24,9 @@ case "$1" in
         make check-ios
         ;;
     macos)
-        # Codemagic provisions its Xcode UI test runner for Accessibility.
-        if xcrun swift -e 'import ApplicationServices; exit(AXIsProcessTrusted() && CGPreflightPostEventAccess() ? 0 : 1)'; then
-            bash scripts/check-macos-ci.sh build
-            bash scripts/check-macos-ci.sh archive
-        else
-            bash scripts/check-macos-xctest.sh
-        fi
+        bash scripts/check-macos-xctest.sh build
+        bash scripts/check-macos-ci.sh build
+        bash scripts/check-macos-ci.sh archive
         ;;
     *) exit 2 ;;
 esac

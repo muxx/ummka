@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, readFile, realpath, writeFile } from "node:fs/promises";
+import { cp, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -56,34 +56,69 @@ export async function waitForCompactFrame(
   );
 }
 
+function xctestPointer(directory: string, pid: number) {
+  const run = exec(
+    "bash",
+    ["scripts/check-macos-xctest.sh", "Pointer", directory],
+    {
+      timeout: 65_000,
+    },
+  );
+  // Surface early runner failures even while waiting for the first acknowledgement.
+  const stopped = run.then(() => {
+    throw Error("XCTest ended before pointer acknowledgement");
+  });
+  void stopped.catch(() => {});
+  let step = 0;
+  return async (action: string) => {
+    const request = join(directory, `move-${step++}`);
+    await writeFile(`${request}.tmp`, JSON.stringify({ pid, action }));
+    await rename(`${request}.tmp`, request);
+    if (action === "restore") await run;
+    const deadline = Date.now() + 15_000;
+    do {
+      try {
+        return await readFile(`${request}.done`, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      await Promise.race([delay(40), stopped]);
+    } while (Date.now() < deadline);
+    throw Error(`No XCTest response for ${action}`);
+  };
+}
+
 async function prepareFullscreenPointer(directory: string) {
   const tool = join(directory, "fullscreen-pointer");
-  await exec("xcrun", [
-    "clang",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-fobjc-arc",
-    "-framework",
-    "AppKit",
-    "-framework",
-    "CoreGraphics",
-    "scripts/webview-check/macos-fullscreen-pointer.m",
-    "-o",
-    tool,
-  ]);
+  if (!process.env.CM_BUILD_ID)
+    await exec("xcrun", [
+      "clang",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fobjc-arc",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "CoreGraphics",
+      "scripts/webview-check/macos-fullscreen-pointer.m",
+      "-o",
+      tool,
+    ]);
   return (pid: number) => {
     let original: string[] | undefined;
     let expected: FullscreenPointerStep = "fullscreen-pointer-start";
     let cycles = 0;
-    async function move(action: string, coordinates: string[] = []) {
-      const { stdout } = await exec(
-        tool,
-        [String(pid), action, ...coordinates],
-        { timeout: 3000 },
-      );
-      return stdout.trim();
-    }
+    const move = process.env.CM_BUILD_ID
+      ? xctestPointer(directory, pid)
+      : async (action: string, coordinates: string[] = []) => {
+          const { stdout } = await exec(
+            tool,
+            [String(pid), action, ...coordinates],
+            { timeout: 3000 },
+          );
+          return stdout.trim();
+        };
     async function restore() {
       if (!original) return;
       await move("restore", original);

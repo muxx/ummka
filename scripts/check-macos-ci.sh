@@ -28,5 +28,9 @@ fi
 test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = muxx.ummka
 registry="$HOME/Library/Application Support/muxx.ummka/installations.sqlite"
 test ! -e "$registry"
-bash scripts/with-macos-offline.sh bash scripts/smoke-macos.sh "$app"
+if [[ -n ${CM_BUILD_ID:-} ]]; then
+    bash scripts/with-macos-offline.sh bash scripts/check-macos-xctest.sh Offline "$app"
+else
+    bash scripts/with-macos-offline.sh bash scripts/smoke-macos.sh "$app"
+fi
 test ! -e "$registry"

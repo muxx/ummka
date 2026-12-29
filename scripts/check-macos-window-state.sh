@@ -30,6 +30,10 @@ codesign --force --sign - "$bundle"
 source=scripts/webview-check/macos-window-state.m
 xcrun clang --analyze -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text \
     -fobjc-arc -Wall -Wextra -Werror "$source"
+if [[ -n ${CM_BUILD_ID:-} ]]; then
+    bash scripts/check-macos-xctest.sh Window "$bundle"
+    exit 0
+fi
 xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices \
     "$source" -o "$temp_dir/check"
 "$temp_dir/check" "$bundle"
