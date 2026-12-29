@@ -52,8 +52,14 @@ import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
   type HistoryPageFailure,
   historyPageFailure,
+  mayKeepCache,
   workspaceFailure,
 } from "./workspace-data.ts";
+
+// A bare ID can select a saved window but cannot authorize a server read.
+export type ThreadJumpTarget =
+  | LocalPost
+  | { id: string; lookup: "link" | "return" };
 
 type NativeAccount = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type NativeThreadPage = Awaited<ReturnType<NativeAccount["readThreadPage"]>>;
@@ -1779,7 +1785,7 @@ export function openThreadReplyWindow(
   async function jump(
     attempt: AbortSignal,
     destination:
-      | { target: LocalPost; beforePublish?: (lastId?: string) => void }
+      | { target: ThreadJumpTarget; beforePublish?: (lastId?: string) => void }
       | { online: boolean; readMembershipAt?: () => number | undefined },
   ) {
     const target = "target" in destination ? destination.target : undefined;
@@ -1789,6 +1795,7 @@ export function openThreadReplyWindow(
         : undefined;
     if (
       target &&
+      !("lookup" in target) &&
       (target.channelId !== channelId ||
         (target.rootId ?? target.id) !== rootId)
     )
@@ -1796,10 +1803,27 @@ export function openThreadReplyWindow(
     // A changed access revision invalidates the window. Only a confirmed
     // restriction or deletion of this target rules out retrying the link.
     const rejectedJump = () =>
-      target && (deleted.has(target.id) || restricted(target))
+      target &&
+      (deleted.has(target.id) ||
+        ("lookup" in target ? withheld.has(target.id) : restricted(target)))
         ? ("unavailable" as const)
         : false;
-    if (target && !canShow(target)) return rejectedJump();
+    // A speculative link can belong to a different discussion. A hidden
+    // body cannot be used locally, but signed routing can recheck it.
+    const probing = target && "lookup" in target && target.lookup === "link";
+    // A changed window cannot be published, but unrelated changes need
+    // not block a fresh lookup of an otherwise accessible destination.
+    const staleWindow = () =>
+      rejectedJump() ||
+      (target && "lookup" in target ? ("missing" as const) : false);
+    if (target) {
+      const denial = rejectedJump();
+      if (denial) return probing ? ("missing" as const) : denial;
+      // Restoring the root does not authorize previously visible replies.
+      // Both navigation directions can request a fresh signed body.
+      if (awaitingBody.has(target.id))
+        return "lookup" in target ? ("missing" as const) : false;
+    }
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1809,14 +1833,39 @@ export function openThreadReplyWindow(
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
       if ("target" in destination || !destination.online) {
         const revision = accessRevision;
-        const local = await account.readJumpWindow?.(scope, signal, target);
+        const local = await account
+          .readJumpWindow?.(scope, signal, target)
+          .catch((error: unknown) => {
+            // A failed probe says nothing about a link to another channel.
+            // Keep the normal routing path available unless access was denied.
+            if (
+              !target ||
+              !("lookup" in target) ||
+              error instanceof PostObservationSuperseded ||
+              !mayKeepCache(workspaceFailure(error, "storage"))
+            )
+              throw error;
+            return { kind: "missing" as const };
+          });
         signal.throwIfAborted();
-        if (revision !== accessRevision) return rejectedJump();
+        // A miss publishes nothing. A refusal can describe the source
+        // channel or root before SQLite has even checked the linked ID.
+        if (local?.kind === "missing" && target && "lookup" in target)
+          return probing
+            ? ("missing" as const)
+            : rejectedJump() || ("missing" as const);
         if (local?.kind === "unavailable") {
-          if (local.reason !== "reply")
-            stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          if (revision === accessRevision && local.reason !== "reply") {
+            // A hidden root body can be verified again in either direction.
+            // Channel and team restrictions still revoke access.
+            if (local.reason === "root") stop("archived");
+            else stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          }
+          if (probing) return "missing" as const;
+          if (revision !== accessRevision) return staleWindow();
           return target ? ("unavailable" as const) : false;
         }
+        if (revision !== accessRevision) return staleWindow();
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
         const current = state.replies.at(-1);
@@ -1848,7 +1897,7 @@ export function openThreadReplyWindow(
         }
         await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
-        if (revision !== accessRevision) return rejectedJump();
+        if (revision !== accessRevision) return staleWindow();
       } else {
         // Inbox and saved history can both lag by several pages. Only a
         // cursorless request reaches the newest page in one jump.
@@ -2329,11 +2378,22 @@ export function openThreadReplyWindow(
       trackRead(jump(attempt, { online, readMembershipAt })).then(
         (result) => result === true,
       ),
-    jumpToPost: (
-      target: LocalPost,
+    async jumpToPost(
+      target: ThreadJumpTarget,
       attempt: AbortSignal,
       beforePublish?: (lastId?: string) => void,
-    ) => trackRead(jump(attempt, { target, beforePublish })),
+    ) {
+      const result = await trackRead(jump(attempt, { target, beforePublish }));
+      // A live refusal can stop the reader while SQLite is still running.
+      // Report it just like a saved refusal. The caller owns cancellation
+      // of the link request or history step, independently of this reader.
+      const reason = state.unavailable;
+      if (reason && reason !== "unauthorized" && reason !== "session")
+        return "lookup" in target && target.lookup === "link"
+          ? ("missing" as const)
+          : ("unavailable" as const);
+      return result;
+    },
     retryRefresh,
     cancelQueuedCheck,
     verifyEnd() {

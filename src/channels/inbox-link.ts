@@ -30,8 +30,21 @@ export function captureInboxLink(
     session.reader.channelId !== channelId
   )
     return;
-  const { reader, feed } = session;
-  feed?.current?.beginLink();
+  // A signed save can replace the reader without changing the open pane.
+  // Its feed ref belongs to the visit, even if the same thread is reopened later.
+  function sameVisit(next: OpenThreadSession | null) {
+    return (
+      next === session ||
+      Boolean(
+        next &&
+          session?.feed &&
+          next.feed === session.feed &&
+          next.reader.rootId === rootId &&
+          next.reader.channelId === channelId,
+      )
+    );
+  }
+  session.feed?.current?.beginLink();
   return {
     teamName,
     rootId,
@@ -40,21 +53,38 @@ export function captureInboxLink(
       const id = request.target.postId;
       if (!id) return false;
       const { signal } = request;
+      const visit = active.current;
+      const owner = visit && sameVisit(visit) ? visit : session;
+      const { reader, feed } = owner;
       const current = reader.getSnapshot();
-      if (signal.aborted || active.current !== session || current.unavailable) {
+      // A refused reader cannot show even a newly verified reply. Allow
+      // normal routing to open it without reviving the refused window.
+      const canRoute = () =>
+        !signal.aborted &&
+        (sameVisit(active.current) ||
+          (!active.current && reader.getSnapshot().unavailable));
+      if (
+        current.unavailable &&
+        current.unavailable !== "session" &&
+        current.unavailable !== "unauthorized" &&
+        canRoute()
+      )
+        return false;
+      if (signal.aborted || active.current !== owner || current.unavailable) {
         request.dismiss();
         return true;
       }
       const root = id === current.root?.id ? current.root : undefined;
       if (root ? !feed?.current?.hasRoot() : !reader.hasPost(id)) {
-        const target = root ?? post;
-        if (!target) return false;
         const loaded = await reader.jumpToPost(
-          target,
+          root ?? post ?? { id, lookup: "link" },
           signal,
           feed?.current?.holdLinkEnd,
         );
-        if (signal.aborted || active.current !== session) {
+        // A refusal of the source may have detached this reader. The
+        // destination still needs its own signed check unless we left.
+        if (loaded === "missing" && canRoute()) return false;
+        if (signal.aborted || active.current !== owner) {
           request.dismiss();
           return true;
         }
@@ -79,7 +109,7 @@ export function captureInboxLink(
         signal,
         () => {},
         () => {
-          if (active.current !== session) request.dismiss();
+          if (active.current !== owner) request.dismiss();
           else if (!reader.hasPost(id)) {
             request.stop("unavailable");
             if (
@@ -96,7 +126,7 @@ export function captureInboxLink(
       );
       function cancel() {
         stop();
-        if (active.current === session) feed?.current?.cancelLinkPosition();
+        if (active.current === owner) feed?.current?.cancelLinkPosition();
       }
       signal.addEventListener("abort", cancel, { once: true });
       return true;
