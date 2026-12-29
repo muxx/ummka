@@ -1217,6 +1217,13 @@ export function useMessageNavigation(
       const verify =
         channel && team.id !== fromTeam
           ? async () => {
+              // Read team selection and channel membership atomically. A
+              // retained sidebar alone cannot confirm a departed team.
+              const snapshot = await connection.readTeamSidebar(team.id, {
+                requireSelected: true,
+              });
+              signal.throwIfAborted();
+              if (!snapshot) return false;
               const access = await readVisitSidebar(
                 connection,
                 {
@@ -1225,6 +1232,7 @@ export function useMessageNavigation(
                   userId: channel.userId,
                 },
                 signal,
+                snapshot,
               );
               if (access.kind !== "ready") {
                 refused = access.kind === "unavailable";

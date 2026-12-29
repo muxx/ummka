@@ -254,6 +254,10 @@ export function fixture({
     replies: [{ ...reply, messageSource: undefined, deleteAt: 0 }],
     next: null,
   });
+  const readJoinedTeams = vi.fn<Account["readJoinedTeams"]>(async () => ({
+    teams,
+    selectedTeam,
+  }));
   const account = {
     canReadImagePreviews: true,
     draftImageFormats: pictureFormats,
@@ -272,10 +276,7 @@ export function fixture({
     rid: 9,
     close: vi.fn().mockResolvedValue(undefined),
     signOutOnDevice: vi.fn().mockResolvedValue("removed"),
-    readJoinedTeams: vi.fn<Account["readJoinedTeams"]>(async () => ({
-      teams,
-      selectedTeam,
-    })),
+    readJoinedTeams,
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi
       .fn<Account["readStoredCommandCatalog"]>()
@@ -328,7 +329,19 @@ export function fixture({
       selectedTeam = next;
       return true;
     }),
-    readTeamSidebar: vi.fn<Account["readTeamSidebar"]>(readSidebar),
+    readTeamSidebar: vi.fn<Account["readTeamSidebar"]>(
+      async (team, options) => {
+        if (options?.requireSelected) {
+          const saved = await readJoinedTeams();
+          if (
+            saved?.selectedTeam !== team ||
+            !saved.teams.some((t) => t.id === team)
+          )
+            return null;
+        }
+        return readSidebar(team);
+      },
+    ),
     readChannelDirectoryPage: vi.fn<Account["readChannelDirectoryPage"]>(),
     searchChannelDirectory: vi.fn<Account["searchChannelDirectory"]>(),
     readGuestInviteChannelPolicies: vi

@@ -783,6 +783,9 @@ test.each([
   fireEvent.click(back);
   const lost = change === "removed" || change === "departed";
   await screen.findByText(lost ? "Message unavailable" : "Couldn’t go back");
+  expect(account.readTeamSidebar).toHaveBeenCalledWith(winter, {
+    requireSelected: true,
+  });
   expect(observedReadingHistory().hasPrevious()).toBe(!lost);
   expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
   expect(account.replaceSidebarSelection).toHaveBeenCalledWith(

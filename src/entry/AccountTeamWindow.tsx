@@ -689,7 +689,7 @@ function AccountWindow({
       return await enqueue(async () => {
         if (connection.current !== current || signal?.aborted) return false;
         readVersion.current++;
-        let selected = message ? await current.readJoinedTeams() : null;
+        const selected = message ? await current.readJoinedTeams() : null;
         if (connection.current !== current || signal?.aborted) return false;
         if (message) {
           if (
@@ -737,18 +737,8 @@ function AccountWindow({
                 )
               : current.selectJoinedTeam(team.id)));
           if (connection.current !== current || signal?.aborted) return false;
-          if (written && message?.verify) {
-            if (!(await message.verify())) return false;
-            if (connection.current !== current || signal?.aborted) return false;
-            // A published sidebar can outlive team membership. Commit only
-            // the directory that still owns this selection after both writes.
-            selected = await current.readJoinedTeams();
-            if (
-              selected?.selectedTeam !== team.id ||
-              !selected.teams.some(({ id }) => id === team.id)
-            )
-              return false;
-          }
+          if (written && message?.verify && !(await message.verify()))
+            return false;
           if (connection.current !== current || signal?.aborted) return false;
           accepted = written;
         } finally {

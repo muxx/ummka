@@ -44,6 +44,10 @@ const SELECTED: &str = "SELECT team_id FROM joined_team WHERE selected = 1";
 const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = ?1)";
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
+pub(super) fn selected_team(tx: &rusqlite::Transaction) -> rusqlite::Result<Option<String>> {
+    tx.query_row(SELECTED, [], |row| row.get(0)).optional()
+}
+
 fn record_team_departure(
     tx: &rusqlite::Transaction,
     team: &str,
@@ -257,7 +261,7 @@ impl AccountHistory {
                 }
                 prefs.publish(tx)?;
             }
-            let selected: Option<String> = tx.query_row(SELECTED, [], |row| row.get(0)).optional()?;
+            let selected = selected_team(tx)?;
             // Opening the sole joined team is implicit. Record it in this same transaction
             // so a renderer cannot overwrite a concurrent choice using an older snapshot.
             let selected = match teams {

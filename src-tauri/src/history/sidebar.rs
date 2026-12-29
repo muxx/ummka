@@ -421,10 +421,23 @@ impl AccountHistory {
     }
 
     pub fn read_sidebar(&mut self, team: &str) -> Result<Option<SidebarSnapshot>, HistoryError> {
+        self.read_sidebar_snapshot(team, false)
+    }
+
+    pub(crate) fn read_sidebar_snapshot(
+        &mut self,
+        team: &str,
+        require_selected: bool,
+    ) -> Result<Option<SidebarSnapshot>, HistoryError> {
         if !is_mattermost_id(team) {
             return Err(HistoryError::InvalidDirectory);
         }
         self.read(|tx| {
+            // The sidebar survives team departure. A cross-team return must
+            // see the selection and channel membership in the same snapshot.
+            if require_selected && super::directory::selected_team(tx)?.as_deref() != Some(team) {
+                return Ok(None);
+            }
             let saved = tx.query_row(
                 "SELECT selected_channel, explicit_list, selection_version FROM sidebar_team WHERE team_id = ?1 AND published = 1",
                 [team],

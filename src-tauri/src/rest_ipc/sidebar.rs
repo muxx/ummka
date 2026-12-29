@@ -31,10 +31,15 @@ pub(crate) async fn read_team_sidebar<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     team_id: String,
+    require_selected: Option<bool>,
 ) -> Result<Option<SidebarSnapshot>, ExchangeError> {
     session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |db| {
-            db.read_sidebar(&team_id)
+            if require_selected.unwrap_or(false) {
+                db.read_sidebar_snapshot(&team_id, true)
+            } else {
+                db.read_sidebar(&team_id)
+            }
         })
         .await
 }
