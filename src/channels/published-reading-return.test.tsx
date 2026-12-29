@@ -596,6 +596,10 @@ test.each([
   { cross: false, status: 0, probeResult: "storage failure" },
   { cross: false, status: 0, probeResult: "unrelated deletion" },
   { cross: false, status: 0, probeResult: "hidden elsewhere" },
+  { cross: false, status: 0, probeResult: "withheld" },
+  { cross: false, status: 0, probeResult: "channel" },
+  { cross: false, status: 0, probeResult: "root" },
+  { cross: false, status: 0, probeResult: "deleted" },
   { cross: true, status: 0 },
   { cross: true, status: 404 },
   { cross: true, status: 0, unread: "neighbor" },
@@ -615,7 +619,7 @@ test.each([
     };
     const destination = {
       ...originPost,
-      channelId: cross ? design : other,
+      channelId: cross || probeResult === "withheld" ? design : other,
       id: "w".repeat(26),
       message: "The linked post",
     };
@@ -742,6 +746,10 @@ test.each([
       },
     }));
     account.readPostAnchor.mockImplementation(async (id) => {
+      if (probeResult === "withheld" && id === destination.id)
+        account.notifyChannelHistoryChanged(design, undefined, [
+          { ...destination, kind: "save", rootId: null, messageSource: null },
+        ]);
       if (returnAttempted && status && id === continued.id)
         throw new ResponseError(new Response(null, { status }));
       const post = posts.get(id);
@@ -822,7 +830,18 @@ test.each([
     const probe = vi.fn();
     const started = deferred();
     const held = deferred();
-    if (probeResult) {
+    if (probeResult === "withheld") {
+      await act(async () =>
+        account.notifyChannelHistoryChanged(
+          design,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          [{ kind: "body", postId: destination.id }],
+        ),
+      );
+    } else if (probeResult) {
       const read = account.readThreadWindow.getMockImplementation();
       account.readThreadWindow.mockImplementation(async (query, options) => {
         if (
@@ -835,6 +854,12 @@ test.each([
             throw Error("Local storage unavailable");
           if (probeResult === "hidden elsewhere")
             return { kind: "unavailable", reason: "reply" };
+          if (
+            probeResult === "channel" ||
+            probeResult === "root" ||
+            probeResult === "deleted"
+          )
+            return { kind: "unavailable", reason: probeResult };
           started.resolve();
           await held.promise;
           return { kind: "missing" };
@@ -854,7 +879,24 @@ test.each([
       });
     }
     await waitForPublishedReceipt(destination.id);
-    if (probeResult) expect(probe).toHaveBeenCalledOnce();
+    if (probeResult) {
+      expect(
+        account.readPostDestination.mock.calls.some(
+          ([id]) => id === destination.id,
+        ),
+      ).toBe(true);
+      expect(
+        account.readPostAnchor.mock.calls.some(([id]) => id === destination.id),
+      ).toBe(true);
+      if (probeResult !== "withheld") expect(probe).toHaveBeenCalledOnce();
+      if (
+        probeResult === "channel" ||
+        probeResult === "root" ||
+        probeResult === "deleted" ||
+        probeResult === "withheld"
+      )
+        return;
+    }
     if (!cross)
       await waitFor(() =>
         expect(selectedRow.closest("[hidden]")).not.toBeNull(),
@@ -2203,6 +2245,10 @@ async function openSavedIntervals(
         mode === "reconnect on miss"
       )
         return { kind: "missing" };
+      if (mode === "interrupted")
+        return { kind: "unavailable", reason: "deleted" };
+      if (mode === "root" || mode === "deleted" || mode === "channel")
+        return { kind: "unavailable", reason: mode };
       if (mode === "denied") return { kind: "unavailable", reason: "reply" };
     }
     const current =
@@ -2281,6 +2327,10 @@ test.each([
   "reconnect on miss",
   "denied",
   "deleted during return",
+  "interrupted",
+  "root",
+  "channel",
+  "deleted",
   "edited",
 ] as const)(
   "return from another saved interval handles a source that is %s",
@@ -2321,7 +2371,23 @@ test.each([
           { kind: "remove", channelId: design, id: source.id },
         ]),
       );
+    if (mode === "interrupted") observedReadingHistory().interrupt();
     await act(async () => held.resolve());
+    if (mode === "interrupted") {
+      expect(observedReadingHistory().hasPrevious()).toBe(true);
+      expect(screen.queryByText("Message unavailable")).toBeNull();
+      expect(target.isConnected).toBe(true);
+      return;
+    }
+    if (mode === "root" || mode === "deleted" || mode === "channel") {
+      await waitFor(() =>
+        expect(observedReadingHistory().hasPrevious()).toBe(false),
+      );
+      await screen.findByText("Message unavailable");
+      expect(screen.queryByRole("link", { name: "Earlier" })).toBeNull();
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      return;
+    }
     if (mode === "denied" || mode === "deleted during return") {
       await screen.findByText("Message unavailable");
       expect(target.isConnected).toBe(true);

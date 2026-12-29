@@ -1808,9 +1808,13 @@ export function openThreadReplyWindow(
         ("lookup" in target ? withheld.has(target.id) : restricted(target)))
         ? ("unavailable" as const)
         : false;
+    // A speculative link can belong to a different discussion. A hidden
+    // body cannot be used locally, but signed routing can recheck it.
+    const probing = target && "lookup" in target && target.lookup === "link";
     if (target) {
       const denial = rejectedJump();
-      if (denial || awaitingBody.has(target.id)) return denial;
+      if (denial || awaitingBody.has(target.id))
+        return probing ? ("missing" as const) : denial;
     }
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
@@ -1836,25 +1840,20 @@ export function openThreadReplyWindow(
             return { kind: "missing" as const };
           });
         signal.throwIfAborted();
-        // A missing interval publishes nothing. An unrelated deletion
-        // invalidates a prepared window, not the normal lookup of a link.
-        // SQLite can also hide an ID from another channel before testing
-        // membership in this thread. Only a return has a known source.
-        if (
-          target &&
-          "lookup" in target &&
-          (local?.kind === "missing" ||
-            (target.lookup === "link" &&
-              local?.kind === "unavailable" &&
-              local.reason === "reply"))
-        )
-          return rejectedJump() || ("missing" as const);
-        if (revision !== accessRevision) return rejectedJump();
+        // A miss publishes nothing. A refusal can describe the source
+        // channel or root before SQLite has even checked the linked ID.
+        if (local?.kind === "missing" && target && "lookup" in target)
+          return probing
+            ? ("missing" as const)
+            : rejectedJump() || ("missing" as const);
         if (local?.kind === "unavailable") {
-          if (local.reason !== "reply")
+          if (revision === accessRevision && local.reason !== "reply")
             stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          if (probing) return "missing" as const;
+          if (revision !== accessRevision) return rejectedJump();
           return target ? ("unavailable" as const) : false;
         }
+        if (revision !== accessRevision) return rejectedJump();
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
         const current = state.replies.at(-1);

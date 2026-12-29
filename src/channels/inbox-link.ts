@@ -52,13 +52,19 @@ export function captureInboxLink(
           signal,
           feed?.current?.holdLinkEnd,
         );
+        // A refusal of the source may have detached this reader. The
+        // destination still needs its own signed check unless we left.
+        if (
+          loaded === "missing" &&
+          !signal.aborted &&
+          (active.current === session ||
+            (!active.current && reader.getSnapshot().unavailable))
+        )
+          return false;
         if (signal.aborted || active.current !== session) {
           request.dismiss();
           return true;
         }
-        // An unknown ID may belong to a different conversation. Let the
-        // normal destination and membership checks decide where to go.
-        if (loaded === "missing") return false;
         if (loaded !== true) {
           request.stop(loaded === "unavailable" ? "unavailable" : "failed");
           return true;

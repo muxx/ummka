@@ -1010,14 +1010,13 @@ export function useMessageNavigation(
         }
       }
       const result = await publishedReading.prepareReturn(
-        local
-          ? AbortSignal.any([task.signal, local.reader.signal])
-          : task.signal,
+        task.signal,
         mounted,
+        local?.reader.signal,
       );
       if (task.signal.aborted) return;
       if (result.kind === "restored") {
-        if (result.commit())
+        if (!result.signal.aborted && result.commit())
           feed?.restoreLink(result.origin, result.signal, setReadingNotice);
         return;
       }
@@ -1043,8 +1042,8 @@ export function useMessageNavigation(
             signal,
             feed.holdLinkEnd,
           );
-          if (signal.aborted) return;
           if (loaded === "unavailable") return unavailable();
+          if (signal.aborted) return;
           if (loaded !== true) {
             setReadingNotice(
               loaded === "missing" && !navigator.onLine ? "offline" : "failed",
@@ -1052,7 +1051,7 @@ export function useMessageNavigation(
             return;
           }
         }
-        if (!commit()) return;
+        if (signal.aborted || !commit()) return;
         feed.restoreLink(origin, signal, setReadingNotice);
         return;
       }

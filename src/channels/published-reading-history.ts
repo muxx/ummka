@@ -492,10 +492,17 @@ export function createPublishedReadingHistory(account: Account) {
           signal: AbortSignal,
         ) => Promise<boolean | "missing" | "unavailable" | "offline">;
       },
+      readerSignal?: AbortSignal,
     ) {
       const step = history.beginReturn(caller);
       if (!step || !("link" in step.origin)) return { kind: "empty" } as const;
-      const { origin, signal, current, commit } = step;
+      // A confirmed refusal stops the reader itself. Only a newer
+      // navigation or a cancelled caller can invalidate that history step.
+      const { origin, commit } = step;
+      const signal = readerSignal
+        ? AbortSignal.any([step.signal, readerSignal])
+        : step.signal;
+      const current = () => !signal.aborted && step.current();
       const unavailable = () =>
         commit()
           ? ({ kind: "unavailable" } as const)
@@ -503,8 +510,8 @@ export function createPublishedReadingHistory(account: Account) {
       try {
         if (mounted?.restoreSaved && !mounted.post) {
           const restored = await mounted.restoreSaved(origin.postId, signal);
-          if (!current()) return { kind: "cancelled" } as const;
           if (restored === "unavailable") return unavailable();
+          if (!current()) return { kind: "cancelled" } as const;
           if (restored === "offline") return { kind: "offline" } as const;
           if (restored === false)
             return { kind: "failed", reason: "storage" } as const;
