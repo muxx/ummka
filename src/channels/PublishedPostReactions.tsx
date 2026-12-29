@@ -23,6 +23,7 @@ import { isMobile } from "../build-platform.ts";
 import { firesTouchEvents } from "../controls/button-activation.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
+import { preventSelectionDuringTouch } from "../controls/touch-hold.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
@@ -698,8 +699,10 @@ function useBadgeTouch(
     handlers: {
       onPointerDown(event: PointerEvent<HTMLElement>) {
         if (!event.isPrimary) return cancel();
-        if (event.pointerType === "touch") begin(event, event.currentTarget);
-        else {
+        if (event.pointerType === "touch") {
+          preventSelectionDuringTouch(event.nativeEvent);
+          begin(event, event.currentTarget);
+        } else {
           clearHoldTimer();
           touch.current = undefined;
         }
@@ -709,8 +712,10 @@ function useBadgeTouch(
       onPointerCancel: cancel,
       onTouchStart(event: TouchEvent<HTMLElement>) {
         if (!legacy) return;
-        if (event.touches.length === 1) begin(event.touches[0]);
-        else cancel();
+        if (event.touches.length === 1) {
+          preventSelectionDuringTouch(event.nativeEvent);
+          begin(event.touches[0]);
+        } else cancel();
       },
       onTouchMove(event: TouchEvent<HTMLElement>) {
         if (legacy && event.touches.length === 1) move(event.touches[0]);

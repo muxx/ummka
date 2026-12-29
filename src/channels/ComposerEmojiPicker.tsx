@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { preventSelectionDuringTouch } from "../controls/touch-hold.ts";
 import { prefersActionSheet } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StandardEmojiTone } from "../mattermost/standard-emoji-picker.ts";
@@ -810,6 +811,7 @@ export function ComposerEmojiPicker({
           held.current = undefined;
           if (event.pointerType === "mouse") event.preventDefault();
           else if (event.pointerType === "touch" && event.isPrimary) {
+            preventSelectionDuringTouch(event.nativeEvent);
             const { clientX, clientY } = event;
             touch.current = {
               x: clientX,

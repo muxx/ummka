@@ -1,5 +1,6 @@
 import type { MouseEvent, PointerEvent } from "react";
 import { useSyncExternalStore } from "react";
+import { preventSelectionDuringTouch } from "../controls/touch-hold.ts";
 
 const media = "(max-width: 740px) and (pointer: coarse)";
 const action = ".timeline-post-actions";
@@ -146,8 +147,16 @@ export function createTimelinePostTouch(
         blocked: false,
         ownsRoute: captureRoute?.(),
       };
-      if (touch && hit && !hit.more && !press.selected)
+      if (
+        touch &&
+        hit &&
+        !hit.more &&
+        !press.selected &&
+        hit.row.querySelector(action)
+      ) {
+        preventSelectionDuringTouch(event.nativeEvent);
         press.timer = setTimeout(showMenu, 200);
+      }
     },
     onPointerMoveCapture(event: PointerEvent<HTMLElement>) {
       if (

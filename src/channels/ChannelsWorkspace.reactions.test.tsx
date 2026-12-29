@@ -504,6 +504,34 @@ test.each([
   },
 );
 
+test.each(["touchend", "touchcancel"])(
+  "a removed reaction releases its touch-only selection guard on %s",
+  async (type) => {
+    vi.stubGlobal("PointerEvent", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { badge, other } = await mountNeighboringPosts();
+    const face = badge.querySelector(".post-reaction-face");
+    if (!face) throw Error("Missing reaction face");
+    const point = { identifier: 7, clientX: 15, clientY: 15 };
+    const select = () =>
+      other.dispatchEvent(
+        new Event("selectstart", { bubbles: true, cancelable: true }),
+      );
+    fireEvent.touchStart(face, { touches: [point] });
+    expect(select()).toBe(false);
+    badge.remove();
+    const finish =
+      type === "touchend" ? fireEvent.touchEnd : fireEvent.touchCancel;
+    finish(face, { touches: [], changedTouches: [point] });
+    expect(select()).toBe(true);
+    fireEvent.touchStart(other, { touches: [point] });
+    expect(select()).toBe(true);
+    fireEvent.touchEnd(other, { touches: [], changedTouches: [point] });
+  },
+);
+
 test.each(["tap", "context menu", "cancel", "scroll"])(
   "touch-only reaction badge ignores %s after navigation or interruption and accepts the next tap",
   async (gesture) => {
