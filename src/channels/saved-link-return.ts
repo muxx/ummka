@@ -1,17 +1,12 @@
 import { isPostHidden, type LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readSavedChannelFocus } from "./prepare-focused-conversation.ts";
+import type { PublishedReadingOrigin } from "./published-reading-history.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import { readVisitSidebar } from "./workspace-visit.ts";
-
-type ChannelOrigin = {
-  teamId: string;
-  channelId: string;
-  postId: string;
-};
 
 export type ChannelReturnScope = {
   userId: string;
@@ -23,7 +18,7 @@ export type ChannelReturnScope = {
 // Keep the window valid through the queued sidebar selection.
 export function watchChannelReturn(
   connection: WorkspaceConnection,
-  origin: ChannelOrigin,
+  origin: PublishedReadingOrigin,
   invalidate: () => void,
 ) {
   let valid = true;
@@ -63,6 +58,11 @@ export function watchChannelReturn(
   }
   return {
     close,
+    retryMiss() {
+      if (!valid || !stale || !subscribed) return false;
+      stale = false;
+      return true;
+    },
     take(): "invalid" | "ready" | "expired" {
       const active = subscribed;
       close();
@@ -74,7 +74,7 @@ export function watchChannelReturn(
 
 export async function savedLinkReturn(
   connection: WorkspaceConnection,
-  origin: ChannelOrigin,
+  origin: PublishedReadingOrigin,
   scope: ChannelReturnScope,
   collapsedThreads: boolean,
   signal: AbortSignal,
@@ -161,6 +161,7 @@ export async function verifyChannelLink(
       );
       if (refreshed.kind === "inaccessible") return "unavailable";
     }
+    return "verified";
   } catch (error) {
     if (signal.aborted) return;
     const failure = workspaceFailure(error, "network");

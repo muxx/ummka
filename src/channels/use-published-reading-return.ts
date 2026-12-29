@@ -22,6 +22,7 @@ export function usePublishedReadingReturn({
   online,
   chosen,
   collapsed,
+  onVerified,
   onVerificationFailure,
   host,
   focusRequest,
@@ -34,6 +35,7 @@ export function usePublishedReadingReturn({
   online: boolean;
   chosen: string | null;
   collapsed?: boolean;
+  onVerified: (requestId: number) => void;
   onVerificationFailure: (
     post: LocalPost,
     issue: "unavailable" | "left" | "session" | "unauthorized",
@@ -49,10 +51,11 @@ export function usePublishedReadingReturn({
     (
       requestId: number,
       post: LocalPost,
-      issue: "unavailable" | "left" | "session" | "unauthorized",
+      issue: "verified" | "unavailable" | "left" | "session" | "unauthorized",
     ) => {
       if (focusRequest?.requestId !== requestId || chosen !== post.channelId)
         return;
+      if (issue === "verified") return onVerified(requestId);
       onVerificationFailure(post, issue);
       if (issue === "unavailable" || issue === "left")
         readingReturn?.landed(requestId, "unavailable");

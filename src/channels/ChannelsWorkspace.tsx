@@ -1453,6 +1453,11 @@ export function ChannelsWorkspace({
     () => releaseWindow(restoration),
     [releaseWindow, restoration],
   );
+  // SQLite can restore the link before the server confirms the visit.
+  const [verifiedReturn, setVerifiedReturn] = useState<number>();
+  const awaitingVerification =
+    position?.readingReturn?.fromHistory &&
+    focusRequest?.requestId !== verifiedReturn;
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -1472,7 +1477,7 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     settings?.collapsedThreads !== false,
-    conversationVisible,
+    conversationVisible && !awaitingVerification,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
   const draftRoomHidden =
@@ -4300,6 +4305,7 @@ export function ChannelsWorkspace({
     online,
     chosen,
     collapsed: settings?.collapsedThreads,
+    onVerified: setVerifiedReturn,
     onVerificationFailure(post, issue) {
       if (issue === "left") return timeline.denyAccess();
       if (issue !== "unavailable") return sessionIssue(issue);

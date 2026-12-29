@@ -1044,13 +1044,17 @@ export function useMessageNavigation(
               watch = watchChannelReturn(connection, origin, () =>
                 task.abort(),
               );
-              const saved = await savedLinkReturn(
-                connection,
-                origin,
-                channel,
-                collapsedThreads,
-                signal,
-              );
+              const read = () =>
+                savedLinkReturn(
+                  connection,
+                  origin,
+                  channel,
+                  collapsedThreads,
+                  signal,
+                );
+              let saved = await read();
+              while (saved.kind === "missing" && watch.retryMiss())
+                saved = await read();
               if (saved.kind === "missing") {
                 if (!navigator.onLine) return { kind: "offline" as const };
                 watch.close();

@@ -4776,6 +4776,17 @@ test("a stale retry cannot interrupt the current reconnect request", async () =>
   expect(view.result.current.refreshFailure).toBeUndefined();
 });
 
+function expiredFocus(): TimelineRequest {
+  return {
+    ...focus(),
+    prepared: {
+      status: "ready",
+      page: page(root),
+      anchorId: root.id,
+      takeSaved: () => "expired",
+    },
+  };
+}
 test("an expired channel link window is read again after the timeline subscribes", async () => {
   const native = account();
   const updated = {
@@ -4787,15 +4798,7 @@ test("an expired channel link window is read again after the timeline subscribes
   native.readChannelWindow.mockResolvedValue(page(updated));
   const view = open(native, {
     online: false,
-    request: {
-      ...focus(),
-      prepared: {
-        status: "ready",
-        page: page(root),
-        anchorId: root.id,
-        takeSaved: () => "expired",
-      },
-    },
+    request: expiredFocus(),
   });
   expect(view.result.current.page).toBeNull();
   await waitFor(() =>
@@ -4813,18 +4816,14 @@ test.each(["expired", "remount"])(
     native.readChannelWindow
       .mockReturnValueOnce(stale.promise)
       .mockResolvedValue(null);
-    const reader = createTimelineReader(native, teamId, channelId, true, {
-      ...focus(),
-      prepared:
-        mode === "remount"
-          ? undefined
-          : {
-              status: "ready",
-              page: page(root),
-              anchorId: root.id,
-              takeSaved: () => "expired",
-            },
-    });
+    const request = mode === "remount" ? focus() : expiredFocus();
+    const reader = createTimelineReader(
+      native,
+      teamId,
+      channelId,
+      true,
+      request,
+    );
     const frames: string[] = [];
     const stop = reader.watchChanges();
     const unsubscribe = reader.subscribe(() => {
