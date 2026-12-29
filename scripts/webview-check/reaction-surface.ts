@@ -1987,6 +1987,7 @@ try {
       () => point("dialog.collection-channel-sheet[open]"),
       "the compact Android channel title opens its modal sheet",
     );
+    const excerpt = ".post-actions-dialog[open] .post-actions-excerpt";
     const checkHold = async (source: string, text: string) => {
       const target = await waitFor(() => point(source), source);
       await touch("touchStart", [target]);
@@ -2000,6 +2001,35 @@ try {
           );
         }, text);
       assert.equal(await canSelect(), false, text);
+      if (text === excerpt) {
+        const word = await evaluate((selector) => {
+          const label = document.querySelector(selector);
+          if (!label) throw Error("Missing message excerpt");
+          const { left, top, height } = label.getBoundingClientRect();
+          return { x: left + 12, y: top + height / 2 };
+        }, text);
+        for (const clickCount of [1, 2]) {
+          for (const type of ["mousePressed", "mouseReleased"])
+            await cdp("Input.dispatchMouseEvent", {
+              type,
+              ...word,
+              button: "left",
+              clickCount,
+            });
+        }
+        assert.equal(
+          await evaluate(
+            () => document.getSelection()?.toString().trim(),
+            null,
+          ),
+          "Release",
+        );
+        assert.equal(
+          await canSelect(),
+          false,
+          "mouse release keeps the touch guard",
+        );
+      }
       await touch("touchEnd", []);
       await painted();
       assert.ok(await point(text), `Releasing the hold keeps ${text} visible`);
@@ -2008,10 +2038,7 @@ try {
     await load("light", androidAddress.port);
     await checkHold(neutral(channel), ".post-reaction-people[open] h2");
     await load("light", androidAddress.port);
-    await checkHold(
-      `${channel} .published-post`,
-      ".post-actions-dialog[open] .post-actions-excerpt",
-    );
+    await checkHold(`${channel} .published-post`, excerpt);
     await tap(".post-actions-dialog[open] .post-reaction-palette");
     const emoji =
       '.composer-emoji-picker[open] [role="gridcell"][data-name="wave"]';
