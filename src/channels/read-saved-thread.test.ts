@@ -2090,17 +2090,19 @@ const openingOrders = [
   "retained",
 ] as const;
 
-test.each(
-  openingOrders.flatMap((order) => [
+test.each([
+  ...openingOrders.flatMap((order) => [
     { order, partial: false },
     { order, partial: true },
   ]),
-)(
+  { order: "retained failure" as const, partial: true },
+])(
   "an unread opening keeps saved context ($order, partial=$partial)",
   async ({ order, partial }) => {
     // On return the saved forward check can run alongside an older edge
     // requested by the feed, without starting a new pair at the mark.
-    const pagingDuringRefresh = partial && order === "retained";
+    const retained = order === "retained" || order === "retained failure";
+    const pagingDuringRefresh = partial && retained;
     const joinedByOlder =
       pagingDuringRefresh ||
       order === "joined by older" ||
@@ -2147,6 +2149,10 @@ test.each(
           else if (pagingDuringRefresh) {
             expect(cursor?.id).toBe(saved[0].id);
             await older.promise;
+            if (order === "retained failure" && !failed) {
+              failed = true;
+              throw new Error("Offline");
+            }
             connected = true;
           } else if (cursor) {
             expect(cursor.id).toBe(incoming[0].id);
@@ -2237,10 +2243,10 @@ test.each(
     reader.subscribe(capture);
     const opening = reader.open(mark, {
       pendingUnread: true,
-      newUnread: order !== "retained",
+      newUnread: !retained,
     });
     const paging = pagingDuringRefresh ? reader.more("up") : undefined;
-    if (order !== "retained") expect(reader.showingSavedStart()).toBe(!partial);
+    if (!retained) expect(reader.showingSavedStart()).toBe(!partial);
     if (order === "newer first" || joinedByOlder) {
       newer.resolve();
       await vi.waitFor(() =>
@@ -2270,11 +2276,12 @@ test.each(
       expect(reader.showingSavedStart()).toBe(!partial);
       join.resolve();
       await retry;
-    } else if (order === "older failed") {
+    } else if (order === "older failed" || order === "retained failure") {
       await opening;
       expect(reader.getSnapshot().up.status).toBe("error");
       expect(reader.getSnapshot().earlier?.replies).toEqual(saved);
-      expect(reader.hasCheckedOpening()).toBe(false);
+      expect(reader.getSnapshot().replies).toEqual(incoming);
+      if (!retained) expect(reader.hasCheckedOpening()).toBe(false);
       connected = true;
       await reader.retry("up");
       expect(reader.getSnapshot().earlier).toBeUndefined();
@@ -2315,8 +2322,9 @@ test.each(
         kind: "found",
         postId: incoming[0].id,
       });
+      const pairOnly = order === "connected" || retained || joinedByOlder;
       expect(account.readThreadPage).toHaveBeenCalledTimes(
-        order === "connected" || order === "retained" || joinedByOlder ? 2 : 3,
+        pairOnly && order !== "retained failure" ? 2 : 3,
       );
     }
     reader.close();

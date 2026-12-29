@@ -970,6 +970,7 @@ export function openThreadReplyWindow(
     source: Direction | "live" | "jump",
     observed: LocalPost,
     projected: readonly LocalPost[],
+    kind?: ReadKind,
   ) {
     const other = source === "up" ? "down" : "up";
     const opposite = state[other];
@@ -1004,11 +1005,15 @@ export function openThreadReplyWindow(
     }
     // If the older check failed, keep the readable context above the retry.
     // publish() retires this display-only interval on overlap or access loss.
+    const olderCheckFailed =
+      opposite.status === "error" &&
+      (failedReads.up?.kind === "initial" ||
+        (kind === "retained" && unread && failedReads.up?.kind === "edge"));
     const keepContext =
       source === "down" &&
       !focus &&
       savedContext &&
-      ((opposite.status === "error" && failedReads.up?.kind === "initial") ||
+      (olderCheckFailed ||
         (opposite.status === "loading" && opposite.retrying)) &&
       seed.up.status === "ready" &&
       !state.earlier;
@@ -1342,7 +1347,13 @@ export function openThreadReplyWindow(
           status: pendingLinkedTail || visible.page.next ? "ready" : "end",
         },
         ...(visible.page.stored &&
-          storedView(visible.page.stored, direction, observedRoot, replies)),
+          storedView(
+            visible.page.stored,
+            direction,
+            observedRoot,
+            replies,
+            kind,
+          )),
       };
       // A newer reply observation can outlive an empty page that was already
       // in flight. Check again with a request dispatched after that observation.
