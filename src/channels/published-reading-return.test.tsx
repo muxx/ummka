@@ -593,6 +593,7 @@ test("Back follows links before Saved restores the original row after a same-acc
 
 test.each([
   { cross: false, status: 0 },
+  { cross: false, status: 0, storageFailure: true },
   { cross: true, status: 0 },
   { cross: true, status: 404 },
   { cross: true, status: 0, unread: "neighbor" },
@@ -601,8 +602,8 @@ test.each([
   { cross: true, status: 0, unread: "large first page" },
   { cross: true, status: 0, unread: "large second page" },
 ])(
-  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread)",
-  async ({ cross, status, unread }) => {
+  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, local failure $storageFailure)",
+  async ({ cross, status, unread, storageFailure }) => {
     const { account, targetInfo } = boot({ cross });
     const inboxRoot = { ...root, channelId: cross ? other : design };
     const initial = {
@@ -816,8 +817,25 @@ test.each([
         .getByRole("link", { name: "First occurrence" })
         .getAttribute("href"),
     ).toBe(sourceHref);
+    const probe = vi.fn();
+    if (storageFailure) {
+      const read = account.readThreadWindow.getMockImplementation();
+      account.readThreadWindow.mockImplementation(async (query, options) => {
+        if (
+          query.rootId === inboxRoot.id &&
+          query.position.kind === "around" &&
+          query.position.postId === destination.id
+        ) {
+          probe();
+          throw Error("Local storage unavailable");
+        }
+        if (!read) throw Error("Missing history fixture");
+        return read(query, options);
+      });
+    }
     fireEvent.click(exactLink());
     await waitForPublishedReceipt(destination.id);
+    if (storageFailure) expect(probe).toHaveBeenCalledOnce();
     if (!cross)
       await waitFor(() =>
         expect(selectedRow.closest("[hidden]")).not.toBeNull(),
@@ -2159,7 +2177,12 @@ async function openSavedIntervals(
     if (returning && first && pause) {
       pause.started.resolve();
       await pause.held.promise;
-      if (mode === "miss" || mode === "offline miss")
+      if (
+        mode === "miss" ||
+        mode === "offline miss" ||
+        mode === "disconnect on miss" ||
+        mode === "reconnect on miss"
+      )
         return { kind: "missing" };
       if (mode === "denied") return { kind: "unavailable", reason: "reply" };
     }
@@ -2234,6 +2257,9 @@ test.each(["online", "delayed", "offline", "disconnect on return"] as const)(
 test.each([
   "miss",
   "offline miss",
+  "disconnect on hit",
+  "disconnect on miss",
+  "reconnect on miss",
   "denied",
   "deleted during return",
   "edited",
@@ -2253,9 +2279,13 @@ test.each([
     await waitForPublishedReceipt(earlier.id);
     const back = await readingBack();
     const target = screen.getByRole("link", { name: "Root" });
-    if (mode === "offline miss") {
-      disconnect();
-    }
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const changeNetwork = (value: boolean) => {
+      online.mockReturnValue(value);
+      act(() => window.dispatchEvent(new Event(value ? "online" : "offline")));
+    };
+    if (mode === "offline miss" || mode === "reconnect on miss")
+      changeNetwork(false);
     const pages = account.readThreadPage.mock.calls.length;
     fireEvent.click(back);
     await started.promise;
@@ -2263,6 +2293,9 @@ test.each([
     expect(field.isConnected).toBe(true);
     expect(observedReadingHistory().hasPrevious()).toBe(true);
     expect(account.readPostDestination).not.toHaveBeenCalled();
+    if (mode === "disconnect on hit" || mode === "disconnect on miss")
+      changeNetwork(false);
+    if (mode === "reconnect on miss") changeNetwork(true);
     if (mode === "deleted during return")
       await act(async () =>
         account.notifyChannelHistoryChanged(design, undefined, [
@@ -2280,7 +2313,7 @@ test.each([
         "The link is gone because the message was edited",
       );
     } else {
-      if (mode === "offline miss") {
+      if (mode === "offline miss" || mode === "disconnect on miss") {
         await screen.findByText("Couldn’t go back: you’re offline");
         expect(target.isConnected).toBe(true);
         expect(observedReadingHistory().hasPrevious()).toBe(true);
@@ -2296,10 +2329,10 @@ test.each([
     }
     expect(observedReadingHistory().hasPrevious()).toBe(false);
     expect(account.readPostDestination).toHaveBeenCalledTimes(
-      mode === "miss" ? 1 : 0,
+      mode === "miss" || mode === "reconnect on miss" ? 1 : 0,
     );
     expect(account.readPostAnchor).toHaveBeenCalledTimes(
-      mode === "miss" ? 1 : 0,
+      mode === "miss" || mode === "reconnect on miss" ? 1 : 0,
     );
     expect(account.readThreadPage.mock.calls.length).toBe(pages);
     expect(field.isConnected).toBe(true);

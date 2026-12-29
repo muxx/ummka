@@ -52,6 +52,7 @@ import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
   type HistoryPageFailure,
   historyPageFailure,
+  mayKeepCache,
   workspaceFailure,
 } from "./workspace-data.ts";
 
@@ -1818,7 +1819,20 @@ export function openThreadReplyWindow(
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
       if ("target" in destination || !destination.online) {
         const revision = accessRevision;
-        const local = await account.readJumpWindow?.(scope, signal, target);
+        const local = await account
+          .readJumpWindow?.(scope, signal, target)
+          .catch((error: unknown) => {
+            // A failed probe says nothing about a link to another channel.
+            // Keep the normal routing path available unless access was denied.
+            if (
+              !target ||
+              !("localOnly" in target) ||
+              error instanceof PostObservationSuperseded ||
+              !mayKeepCache(workspaceFailure(error, "storage"))
+            )
+              throw error;
+            return { kind: "missing" as const };
+          });
         signal.throwIfAborted();
         if (revision !== accessRevision) return rejectedJump();
         if (local?.kind === "missing" && target && "localOnly" in target)

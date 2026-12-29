@@ -273,7 +273,7 @@ export function useMessageNavigation(
   const [modal, setModal] = useState<Modal | null>(null);
   const current = useRef<{
     controller: AbortController;
-    kind: "open" | "return" | "reading";
+    kind: "open" | "return" | "reading" | "saved-reply";
   } | null>(null);
   const counter = useRef(0);
   const beginRequest = () => ++counter.current;
@@ -406,6 +406,7 @@ export function useMessageNavigation(
     if (
       online ||
       !current.current ||
+      current.current.kind === "saved-reply" ||
       modal?.kind === "access" ||
       modal?.kind === "waiting"
     )
@@ -896,9 +897,13 @@ export function useMessageNavigation(
                 signal,
                 feed.holdLinkEnd,
               );
-              return result === "missing" && !online
-                ? ("offline" as const)
-                : result;
+              if (result !== "missing" || signal.aborted) return result;
+              // Connectivity can change during the SQLite read. Only a
+              // miss needs a network task that the offline effect cancels.
+              if (!navigator.onLine) return "offline" as const;
+              if (current.current?.controller === task)
+                current.current.kind = "reading";
+              return result;
             },
             post:
               snapshot.root.id === previous?.postId
@@ -913,7 +918,10 @@ export function useMessageNavigation(
     const requestId = beginRequest();
     const fromTeam = directory.selectedTeam;
     const task = new AbortController();
-    current.current = { controller: task, kind: "reading" };
+    current.current = {
+      controller: task,
+      kind: mounted && !mounted.post ? "saved-reply" : "reading",
+    };
     setReadingNotice("busy");
     let thread: ReturnType<typeof openThreadReplyWindow> | undefined;
     let presented = false;
@@ -1031,7 +1039,7 @@ export function useMessageNavigation(
       if (local && mounted && feed) {
         if (!mounted.post || (post.id === origin.rootId && !feed.hasRoot())) {
           const loaded = await local.reader.jumpToPost(
-            online ? post : { id: post.id, localOnly: true },
+            navigator.onLine ? post : { id: post.id, localOnly: true },
             signal,
             feed.holdLinkEnd,
           );
@@ -1039,7 +1047,7 @@ export function useMessageNavigation(
           if (loaded === "unavailable") return unavailable();
           if (loaded !== true) {
             setReadingNotice(
-              loaded === "missing" && !online ? "offline" : "failed",
+              loaded === "missing" && !navigator.onLine ? "offline" : "failed",
             );
             return;
           }
