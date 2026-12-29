@@ -112,6 +112,9 @@ export function savedThreadPosition(
   };
 }
 
+// SQLite treats an around query at the root as a request for the tail.
+const firstReplies = { kind: "unread", lastViewedAt: 0 } as const;
+
 export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
@@ -214,6 +217,8 @@ export async function readSavedThread(
       throw error;
     }
   }
+  if (target?.id === address.rootId)
+    return { snapshot: await read(firstReplies) };
   if (target) {
     if (!removedDuringOpen?.has(target.id)) {
       const snapshot = await read({ kind: "around", postId: target.id });
@@ -352,11 +357,9 @@ export function threadHistoryAccount(
           { ...scope, position, limit: localThreadWindowLimit },
           { signal },
         );
-      // Around the root selects the tail in SQLite. A zero boundary
-      // selects the interval starting at the first reply.
       const start = target?.id === address.rootId;
       const position: ThreadWindowQuery["position"] = start
-        ? { kind: "unread", lastViewedAt: 0 }
+        ? firstReplies
         : target
           ? { kind: "around", postId: target.id }
           : { kind: "latest", includeOpen: true };

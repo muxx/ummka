@@ -1091,7 +1091,8 @@ export function useMessageNavigation(
         }
         return;
       }
-      const { origin, post, threadRoot, signal, commit } = result;
+      const { origin, signal, commit } = result;
+      let { post, threadRoot } = result;
       attemptSignal = signal;
       consume = commit;
       function unavailable() {
@@ -1218,7 +1219,7 @@ export function useMessageNavigation(
       // sidebar can withdraw access between them without a history event.
       let refused = false;
       let acceptedSidebar = sidebar;
-      const verify =
+      const verifyTeam =
         channel && team.id !== fromTeam
           ? async () => {
               // Read team selection and channel membership atomically. A
@@ -1248,6 +1249,34 @@ export function useMessageNavigation(
               return true;
             }
           : undefined;
+      // Before consuming Back, replace both windows if a publication
+      // overtook the sidebar write. A root address alone opens the channel.
+      const verify =
+        channel && cached?.seed && watch
+          ? async () => {
+              if (watch?.retryMiss()) {
+                const fresh = await savedLinkReturn(
+                  connection,
+                  origin,
+                  { ...channel, teamId: team.id },
+                  collapsedThreads,
+                  signal,
+                  watch.retryMiss,
+                );
+                if (fresh.kind !== "ready" || !fresh.seed) {
+                  refused = fresh.kind === "unavailable";
+                  return false;
+                }
+                post = fresh.post;
+                threadRoot = fresh.seed.root;
+                acceptedSidebar = fresh.sidebar;
+                prepared = { ...fresh.prepared, takeSaved: watch.take };
+                watch.holdThread(fresh.seed);
+              }
+              if (verifyTeam && !(await verifyTeam())) return false;
+              return !watch?.retryMiss();
+            }
+          : verifyTeam;
       if (cached?.seed) watch?.holdThread(cached.seed);
       if (
         !(await selectTeam(

@@ -4890,3 +4890,22 @@ test("a saved address excludes inaccessible rows before quote preparation", asyn
   expect(result).toMatchObject({ status: "ready", page: { posts: [root] } });
   expect(native.prepareOpeningPosts).not.toHaveBeenCalled();
 });
+
+test("an expired thread root return keeps the pane and uses the fresh root", async () => {
+  const native = account();
+  const edited = { ...root, message: "Latest root" };
+  native.readChannelWindow.mockResolvedValue(page(edited));
+  const request = focus();
+  request.prepared = {
+    status: "ready",
+    page: page(root),
+    anchorId: root.id,
+    focusedReply: root,
+    takeSaved: () => "expired",
+  };
+  const view = open(native, { request, collapsed: true, online: false });
+  await waitFor(() =>
+    expect(view.result.current.focus?.focusedReply).toEqual(edited),
+  );
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});

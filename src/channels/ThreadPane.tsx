@@ -537,7 +537,9 @@ export function ThreadPane(props: Props) {
         connection,
         { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
         removedRoot ? undefined : previous?.place,
-        !removedRoot && initial.post.rootId ? initial.post : undefined,
+        !removedRoot && (initial.post.rootId || initial.takeThreadSeed)
+          ? initial.post
+          : undefined,
         removedRoot ? undefined : initial.mark,
         controller.signal,
         phase,

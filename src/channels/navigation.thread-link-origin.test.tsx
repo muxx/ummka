@@ -191,48 +191,85 @@ test("a missing thread interval falls back to signed navigation", async () => {
   );
 });
 
-test("a root link reopens the start of the thread instead of the tail", async () => {
-  const { account, source } = publishedConversation(
-    `[Open reply](${href(reply.id)})`,
-  );
-  const fromRoot = {
-    ...root,
-    message: `[Read the source](${href(source.id)})`,
-  };
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: { ...fromRoot, rootId: "", deleteAt: 0, messageSource: undefined },
-    replies: [{ ...reply, deleteAt: 0, messageSource: undefined }],
-    next: null,
-  });
-  account.readThreadWindow.mockResolvedValue({
-    kind: "ready",
-    root: fromRoot,
-    replies: [reply],
-    up: { kind: "end" },
-    down: { kind: "end" },
-  });
-  await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-  await waitForPublishedReceipt(reply.id);
-  const link = (
-    await screen.findAllByRole("link", { name: "Read the source" })
-  ).find((el) => el.closest(".thread-feed"));
-  if (!link) throw new Error("Missing root link");
-  fireEvent.click(link);
-  await waitForPublishedReceipt(source.id);
-  account.readThreadWindow.mockClear();
-  network(false);
-  fireEvent.click(await screen.findByRole("button", { name: /^Back to link/ }));
-  await waitFor(() => {
-    expect(document.activeElement?.textContent).toBe("Read the source");
-    expect(document.activeElement?.closest(".thread-feed")).toBeTruthy();
-  });
-  expect(account.readThreadWindow.mock.calls[0]?.[0].position).toEqual({
-    kind: "unread",
-    lastViewedAt: 0,
-  });
-});
+test.each(["unchanged", "edited", "missing"])(
+  "a root link reopens the start of the thread (%s during selection)",
+  async (change) => {
+    const { account, source } = publishedConversation(
+      `[Open reply](${href(reply.id)})`,
+    );
+    const fromRoot = {
+      ...root,
+      message: `[Read the source](${href(source.id)})`,
+    };
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: { ...fromRoot, rootId: "", deleteAt: 0, messageSource: undefined },
+      replies: [{ ...reply, deleteAt: 0, messageSource: undefined }],
+      next: null,
+    });
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: fromRoot,
+      replies: [reply],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    await openSyntheticDesign();
+    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+    await waitForPublishedReceipt(reply.id);
+    const link = (
+      await screen.findAllByRole("link", { name: "Read the source" })
+    ).find((el) => el.closest(".thread-feed"));
+    if (!link) throw new Error("Missing root link");
+    fireEvent.click(link);
+    await waitForPublishedReceipt(source.id);
+    account.readThreadWindow.mockClear();
+    if (change !== "unchanged") {
+      const select = account.selectSidebarChannel.getMockImplementation();
+      if (!select) throw Error("Missing sidebar");
+      account.selectSidebarChannel.mockImplementationOnce(async (...args) => {
+        const receipt = await select(...args);
+        account.notifyChannelHistoryChanged(design, undefined, [
+          { ...reply, kind: "save", message: "Edited while returning" },
+        ]);
+        if (change === "missing")
+          account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+        else
+          account.readThreadWindow.mockResolvedValue({
+            kind: "ready",
+            root: fromRoot,
+            replies: [{ ...reply, message: "Edited while returning" }],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          });
+        return receipt;
+      });
+    }
+    network(false);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Back to link/ }),
+    );
+    if (change === "missing") {
+      await waitFor(() =>
+        expect(account.readThreadWindow).toHaveBeenCalledTimes(2),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Try again" }),
+      ).toBeTruthy();
+      expect(observedReadingHistory().getSnapshot()?.rootId).toBe(root.id);
+      return;
+    }
+    if (change === "edited") await screen.findByText("Edited while returning");
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toBe("Read the source");
+      expect(document.activeElement?.closest(".thread-feed")).toBeTruthy();
+    });
+    expect(account.readThreadWindow.mock.calls[0]?.[0].position).toEqual({
+      kind: "unread",
+      lastViewedAt: 0,
+    });
+  },
+);
 
 test("two offline steps restore the reply draft and then the original team", async () => {
   const { account, back } = await leaveReply(true);

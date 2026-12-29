@@ -1406,7 +1406,17 @@ export function createTimelineReader(
         }
         if (signal.aborted) return;
         if (result.status === "ready") {
-          const { page, anchorId, focusedReply } = result;
+          const { page, anchorId } = result;
+          // An edit can land between selection and mount. Keep the requested
+          // surface, but only use the root from the newly checked page.
+          const rootLink =
+            target.prepared?.takeSaved &&
+            target.prepared.focusedReply?.id === anchorId;
+          const focusedReply =
+            result.focusedReply ??
+            (rootLink
+              ? page.posts.find((row) => row.id === anchorId && !row.rootId)
+              : undefined);
           publish({
             page,
             edges: state.edges,
