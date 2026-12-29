@@ -536,3 +536,31 @@ async fn retry_from_original_connection_after_busy_writer_and_restore() {
         None
     );
 }
+
+#[tokio::test]
+async fn locking_keychain_stops_dispatch_and_warm_restore_until_unlock() {
+    use crate::{rest::TransportError, sessions::AccountSessions};
+    let items = Arc::new(Memory::default());
+    let backend = items.clone();
+    let sessions = AccountSessions::with_store(move || Ok(Box::new(store(&backend))));
+    let account = account("u");
+    let id = account.user_id();
+    sessions.activate(SITE, id, "fixture").await.unwrap();
+    let active = sessions.restore(SITE, id).await.unwrap();
+    items.locked.store(true, Ordering::Relaxed);
+    assert_eq!(
+        active
+            .dispatch(|_| async {
+                panic!("sent while locked");
+            })
+            .await,
+        Err::<(), _>(TransportError::CredentialStorageUnavailable)
+    );
+    assert!(matches!(
+        sessions.restore(SITE, id).await,
+        Err(TransportError::CredentialStorageUnavailable)
+    ));
+    items.locked.store(false, Ordering::Relaxed);
+    assert!(sessions.restore(SITE, id).await.is_ok());
+    active.dispatch(|_| async { Ok(()) }).await.unwrap();
+}

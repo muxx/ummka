@@ -351,8 +351,15 @@ impl LoginHistory {
     }
 }
 
+pub type AccessCheck = std::sync::Arc<dyn Fn() -> Result<(), CredentialError> + Send + Sync>;
+
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
+    /// A fast blocking check for stores where access can expire while a session is open.
+    fn access_check(&self) -> Option<AccessCheck> {
+        None
+    }
+
     /// Atomically refuse a different user at the same installation, or persist this login. Return the local history generation when bound.
     fn save(
         &self,
