@@ -668,7 +668,6 @@ function useBadgeTouch(
     anchor?: HTMLElement,
   ) {
     clearHoldTimer();
-    preventSelectionDuringTouch();
     touch.current = {
       x,
       y,
@@ -700,8 +699,10 @@ function useBadgeTouch(
     handlers: {
       onPointerDown(event: PointerEvent<HTMLElement>) {
         if (!event.isPrimary) return cancel();
-        if (event.pointerType === "touch") begin(event, event.currentTarget);
-        else {
+        if (event.pointerType === "touch") {
+          preventSelectionDuringTouch(event.nativeEvent);
+          begin(event, event.currentTarget);
+        } else {
           clearHoldTimer();
           touch.current = undefined;
         }
@@ -711,8 +712,10 @@ function useBadgeTouch(
       onPointerCancel: cancel,
       onTouchStart(event: TouchEvent<HTMLElement>) {
         if (!legacy) return;
-        if (event.touches.length === 1) begin(event.touches[0]);
-        else cancel();
+        if (event.touches.length === 1) {
+          preventSelectionDuringTouch(event.nativeEvent);
+          begin(event.touches[0]);
+        } else cancel();
       },
       onTouchMove(event: TouchEvent<HTMLElement>) {
         if (legacy && event.touches.length === 1) move(event.touches[0]);

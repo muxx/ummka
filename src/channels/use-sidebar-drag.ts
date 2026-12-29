@@ -410,7 +410,7 @@ export function useSidebarDrag(
       };
       waiting = pending;
       if (motion === "touch") {
-        preventSelectionDuringTouch();
+        preventSelectionDuringTouch(event);
         pending.touch = window.setTimeout(() => {
           if (waiting !== pending) return;
           if (start(source, "pointer")) updatePointer(pending.last);

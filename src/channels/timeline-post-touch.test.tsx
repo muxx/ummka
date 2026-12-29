@@ -153,6 +153,12 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
     expect(canSelect()).toBe(false);
     vi.advanceTimersByTime(200);
     expect(menu).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(document.body, {
+      pointerType: "mouse",
+      pointerId: 8,
+      isPrimary: true,
+    });
+    expect(canSelect()).toBe(false);
     fireEvent.pointerDown(document.body, {
       pointerType: "touch",
       isPrimary: false,
