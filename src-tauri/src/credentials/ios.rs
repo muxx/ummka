@@ -6,7 +6,7 @@ use crate::rest::is_mattermost_id;
 use crate::sessions::validate_installation;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[cfg(all(target_os = "ios", target_env = "sim", feature = "ios-keychain-check"))]
 pub(crate) mod checks;
@@ -86,9 +86,9 @@ impl Login {
     }
 }
 
-pub(super) struct Keychain<'a> {
+pub(super) struct Keychain {
     profile: String,
-    items: &'a dyn Items,
+    items: Arc<dyn Items + Send>,
     root: PathBuf,
     cache: PathBuf,
 }
@@ -99,19 +99,17 @@ fn writer() -> Result<std::sync::MutexGuard<'static, ()>, CredentialError> {
         .map_err(|_| CredentialError::StorageUnavailable)
 }
 
-impl Keychain<'static> {
+impl Keychain {
     #[cfg(target_os = "ios")]
     pub(super) fn new(profile: &str) -> Result<Self, CredentialError> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .ok_or(CredentialError::StorageUnavailable)?;
-        Ok(Self::at(home, profile, &security::Security))
+        Ok(Self::at(home, profile, Arc::new(security::Security)))
     }
-}
 
-impl<'a> Keychain<'a> {
-    fn at(home: PathBuf, profile: &str, items: &'a dyn Items) -> Self {
+    fn at(home: PathBuf, profile: &str, items: Arc<dyn Items + Send>) -> Self {
         // A case-insensitive filesystem must distinguish the same profiles as Keychain.
         let scope = digest(profile);
         Self {
@@ -211,9 +209,21 @@ impl<'a> Keychain<'a> {
         }
         // Revoke SQLite ownership first. A crash leaves a discoverable cleanup
         // target, but no restorable session. A retry also finishes reclamation.
-        super::files::remove(&self.root, &self.cache, account)?;
+        if let Err(error) = super::files::remove(&self.root, &self.cache, account) {
+            // Reclamation and cache deletion can fail after the owner row is gone.
+            // Keep the bearer only if the database still confirms ownership.
+            if matches!(
+                HistoryDatabase::stored_generation(&self.root, account),
+                Ok(Some(_))
+            ) {
+                return Err(error);
+            }
+            return Err(CredentialError::CleanupIncomplete);
+        }
         if matches!(state, RemovalState::Stored) {
-            self.items.delete(&key)?;
+            self.items
+                .delete(&key)
+                .map_err(|_| CredentialError::CleanupIncomplete)?;
         }
         Ok(Removal::Removed)
     }
@@ -225,7 +235,7 @@ enum RemovalState {
     Superseded,
 }
 
-impl CredentialStore for Keychain<'_> {
+impl CredentialStore for Keychain {
     fn persist(
         &self,
         account: &Account,

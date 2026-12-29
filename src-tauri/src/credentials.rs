@@ -26,6 +26,8 @@ pub enum CredentialError {
     InvalidEntry,
     InstallationAccountConflict,
     StorageUnavailable,
+    /// The cached session must retire even though local cleanup needs a retry.
+    CleanupIncomplete,
     HistoryStorageUnavailable,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     MissingHistoryCredential {
@@ -57,6 +59,7 @@ impl fmt::Display for CredentialError {
                 "Local history cleanup or credential publication did not finish"
             }
             Self::SessionUnavailable => "The Mattermost account session is unavailable",
+            Self::CleanupIncomplete => "Local sign-out cleanup did not finish",
             Self::StorageUnavailable => "The platform credential store is unavailable",
         })
     }
@@ -113,7 +116,9 @@ impl From<CredentialError> for crate::rest::TransportError {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             CredentialError::ResetVerificationFailed => Self::SessionUnavailable,
             CredentialError::SessionUnavailable => Self::SessionUnavailable,
-            CredentialError::StorageUnavailable => Self::CredentialStorageUnavailable,
+            CredentialError::CleanupIncomplete | CredentialError::StorageUnavailable => {
+                Self::CredentialStorageUnavailable
+            }
         }
     }
 }

@@ -55,17 +55,17 @@ const SITE: &str = "https://example.test/work";
 fn account(id: &str) -> Account {
     Account::new(SITE, &id.repeat(26)).unwrap()
 }
-fn store(items: &Memory) -> Keychain<'_> {
+fn store(items: &Arc<Memory>) -> Keychain {
     Keychain::at(
         items.home.path().into(),
         "io.github.muxx.ummka.dev.ios",
-        items,
+        items.clone(),
     )
 }
 
 #[test]
 fn unavailable_and_corrupt_items_never_authorize_changes() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let store = store(&items);
     let account = account("u");
     let token = SessionToken::new("fixture-A").unwrap();
@@ -100,14 +100,23 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
     items.read_only.store(false, Ordering::Relaxed);
 
     let key = Key::new(&store.profile, SITE).unwrap();
+    let malformed = |payload: &[u8]| {
+        [
+            b"2\n".as_slice(),
+            &token.history_generation.unwrap(),
+            payload,
+        ]
+        .concat()
+    };
     for invalid in [
-        b"".as_slice(),
-        b"\xff",
-        b"2\nuuuuuuuuuuuuuuuuuuuuuuuuuu\nv",
-        b"1\nbad\nv",
-        b"1\nuuuuuuuuuuuuuuuuuuuuuuuuuu\nbad\nvalue",
+        Vec::new(),
+        b"1\nuuuuuuuuuuuuuuuuuuuuuuuuuu\nv".to_vec(),
+        b"2\nshort".to_vec(),
+        malformed(b"\xff"),
+        malformed(b"bad\nv"),
+        malformed(b"uuuuuuuuuuuuuuuuuuuuuuuuuu\nbad\nvalue"),
     ] {
-        items.store(&key, invalid, true).unwrap();
+        items.store(&key, &invalid, true).unwrap();
         assert_eq!(
             store.current_account_id(SITE),
             Err(CredentialError::InvalidEntry)
@@ -126,9 +135,9 @@ fn unavailable_and_corrupt_items_never_authorize_changes() {
 
 #[test]
 fn profiles_and_installations_are_independent_and_require_canonical_https() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let store = store(&items);
-    let other = Keychain::at(items.home.path().into(), "preview", &items);
+    let other = Keychain::at(items.home.path().into(), "preview", items.clone());
     let owner = account("a");
     let old = SessionToken::new("fixture-A==").unwrap();
     let new = SessionToken::new("fixture-B").unwrap();
@@ -174,7 +183,7 @@ fn profiles_and_installations_are_independent_and_require_canonical_https() {
 
 #[test]
 fn simultaneous_first_logins_cannot_replace_each_other() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let ready = std::sync::Barrier::new(2);
     let login = |id| {
         let account = account(id);
@@ -193,7 +202,7 @@ fn simultaneous_first_logins_cannot_replace_each_other() {
 
 #[test]
 fn same_token_renewal_keeps_drafts_and_rejects_stale_handles_and_sign_out() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let store = store(&items);
     let account = account("u");
     let token = SessionToken::new("same").unwrap();
@@ -237,7 +246,7 @@ fn same_token_renewal_keeps_drafts_and_rejects_stale_handles_and_sign_out() {
 
 #[test]
 fn missing_or_unreadable_history_never_releases_the_key_or_creates_a_database() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let store = store(&items);
     let account = account("u");
     let token = SessionToken::new("fixture").unwrap();
@@ -266,7 +275,7 @@ fn missing_or_unreadable_history_never_releases_the_key_or_creates_a_database() 
 
 #[test]
 fn interrupted_publication_or_foreign_owner_cannot_restore_history() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let store = store(&items);
     let owner = account("u");
     let peer = account("v");
@@ -298,7 +307,7 @@ fn interrupted_publication_or_foreign_owner_cannot_restore_history() {
 
 #[test]
 fn interrupted_deletion_finishes_offline_on_restore() {
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let account = account("u");
     let token = SessionToken::new("fixture").unwrap();
     let first = store(&items);
@@ -307,7 +316,7 @@ fn interrupted_deletion_finishes_offline_on_restore() {
     items.read_only.store(true, Ordering::Relaxed);
     assert_eq!(
         first.remove_matching(&account, &current),
-        Err(CredentialError::StorageUnavailable)
+        Err(CredentialError::CleanupIncomplete)
     );
     items.read_only.store(false, Ordering::Relaxed);
     let reopened = store(&items);
@@ -321,7 +330,7 @@ fn interrupted_deletion_finishes_offline_on_restore() {
 #[test]
 fn login_after_interrupted_cleanup_purges_old_originals_before_switching_owner() {
     use crate::history::originals::OriginalStart;
-    let items = Memory::default();
+    let items = Arc::new(Memory::default());
     let store = store(&items);
     let owner = account("a");
     let peer = account("b");
@@ -342,4 +351,40 @@ fn login_after_interrupted_cleanup_purges_old_originals_before_switching_owner()
     assert!(originals.read_dir().unwrap().next().is_none());
     assert_eq!(store.remove_matching(&owner, &old), Ok(Removal::Superseded));
     assert!(store.read(&peer).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn committed_removal_retires_the_cached_bearer_even_if_keychain_delete_fails() {
+    use crate::{rest::TransportError, sessions::AccountSessions};
+    for conditional in [true, false] {
+        let items = Arc::new(Memory::default());
+        let backend = items.clone();
+        let sessions = AccountSessions::with_store(move || Ok(Box::new(store(&backend))));
+        let account = account("u");
+        let id = account.user_id();
+        sessions.activate(SITE, id, "fixture").await.unwrap();
+        let active = sessions.restore(SITE, id).await.unwrap();
+        items.read_only.store(true, Ordering::Relaxed);
+        let result = if conditional {
+            sessions.forget_current(active.clone()).await.map(|_| ())
+        } else {
+            sessions.forget(SITE, id).await
+        };
+        assert_eq!(result, Err(TransportError::CredentialStorageUnavailable));
+        assert_eq!(
+            HistoryDatabase::stored_generation(&store(&items).root, &account).unwrap(),
+            None
+        );
+        assert!(active.lifetime().is_cancelled());
+        assert_eq!(
+            active.dispatch(|_| async { Ok(()) }).await,
+            Err(TransportError::SessionUnavailable)
+        );
+        items.read_only.store(false, Ordering::Relaxed);
+        assert!(matches!(
+            sessions.restore(SITE, id).await,
+            Err(TransportError::SessionUnavailable)
+        ));
+        assert!(sessions.account_ids(SITE).await.unwrap().is_empty());
+    }
 }
