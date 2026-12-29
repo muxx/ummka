@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 export LC_ALL=C
+[[ $# == 0 || ( $# == 1 && ${1:-} == --launch ) ]] || exit 2
 
 project=src-tauri/gen/apple
 target=aarch64-apple-ios-sim
@@ -9,6 +10,8 @@ for name in "${!APPLE_@}" "${!IOS_@}" "${!ANDROID_@}" "${!TAURI_SIGNING_@}" "${!
     unset "$name"
 done
 unset GH_TOKEN GITHUB_TOKEN
+
+bash scripts/test-ios-launch.sh
 
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
 if ! xcrun simctl list runtimes --json | jq -e --arg sdk "$sdk" '
@@ -35,14 +38,13 @@ xcrun --sdk iphonesimulator clang --analyze -target arm64-apple-ios18.0-simulato
 
 npm run tauri -- ios build --ci --target aarch64-sim --no-sign -- --locked
 app="$project/build/arm64-sim/Ummka.app"
-binary="$app/Ummka"
 
 check_manifest() {
-    plutil -convert json -o - "$1" | jq -e --arg version "$(node -p "require('./package.json').version")" '
+    plutil -convert json -o - "$1" | jq -e --arg platform "$2" --arg version "$(node -p "require('./package.json').version")" '
         .CFBundleIdentifier == "io.github.muxx.ummka.dev.ios" and
         .CFBundleExecutable == "Ummka" and .CFBundleShortVersionString == $version and
         .MinimumOSVersion == "18.0" and (.UIDeviceFamily | sort) == [1,2] and
-        .CFBundleSupportedPlatforms == ["iPhoneSimulator"] and
+        .CFBundleSupportedPlatforms == [$platform] and
         .CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName == "AppIcon" and
         ."CFBundleIcons~ipad".CFBundlePrimaryIcon.CFBundleIconName == "AppIcon" and
         .CFBundleURLTypes == null and .CFBundleDocumentTypes == null
@@ -53,28 +55,34 @@ check_binary() {
     local build
     build=$(xcrun vtool -show-build "$1") &&
         [[ $(xcrun lipo -archs "$1") == arm64 ]] &&
-        grep -Eq 'platform +IOSSIMULATOR$' <<<"$build" &&
+        grep -Eq "platform +${2}$" <<<"$build" &&
         grep -Eq 'minos +18\.0$' <<<"$build"
 }
 
-check_manifest "$app/Info.plist" || { echo "Invalid iOS bundle metadata" >&2; exit 1; }
-check_binary "$binary" || { echo "Expected an ARM64 simulator binary" >&2; exit 1; }
-test -s "$app/Assets.car"
-test ! -e "$app/embedded.mobileprovision"
-# Tauri embeds the web assets in the executable under their hashed paths.
-entry=$(grep -Eo 'assets/index-[a-zA-Z0-9_-]+\.js' dist/index.html)
-grep -aFq "$entry" "$binary"
+check_bundle() {
+    local bundle=$1 platform=$2 macho=$3 entry
+    check_manifest "$bundle/Info.plist" "$platform" || { echo "Invalid $platform bundle metadata" >&2; exit 1; }
+    check_binary "$bundle/Ummka" "$macho" || { echo "Expected an ARM64 $macho binary" >&2; exit 1; }
+    test -s "$bundle/Assets.car"
+    test ! -e "$bundle/embedded.mobileprovision"
+    # Tauri embeds the web assets in the executable under their hashed paths.
+    entry=$(grep -Eo 'assets/index-[a-zA-Z0-9_-]+\.js' dist/index.html)
+    grep -aFq "$entry" "$bundle/Ummka"
+    echo "Verified $bundle"
+}
+
+check_bundle "$app" iPhoneSimulator IOSSIMULATOR
 
 # Exercise the checks on altered copies, leaving the app installable.
 cp "$app/Info.plist" "$tools/phone.plist"
 plutil -replace UIDeviceFamily -json '[1]' "$tools/phone.plist"
-if check_manifest "$tools/phone.plist"; then
+if check_manifest "$tools/phone.plist" iPhoneSimulator; then
     echo "Accepted a phone-only package" >&2
     exit 1
 fi
-xcrun vtool -set-build-version ios 18.0 "$sdk" -replace -output "$tools/device" "$binary"
-if check_binary "$tools/device"; then
-    echo "Accepted a device binary in a simulator package" >&2
+xcrun vtool -set-build-version ios 18.0 "$sdk" -replace -output "$tools/device" "$app/Ummka"
+if check_binary "$tools/device" IOSSIMULATOR || check_binary "$app/Ummka" IOS; then
+    echo "Accepted the wrong Mach-O platform" >&2
     exit 1
 fi
 
@@ -92,4 +100,25 @@ jq -r 'select(.reason == "compiler-message" and .message.level == "warning") |
     .message | [.spans[0].file_name, .code.code, .message] | join(" ")' "$tools/clippy.jsonl" |
     sed '/^src\/history\/schema.rs dead_code constant /d' | sort > "$tools/warnings"
 diff -u scripts/ios-warnings.txt "$tools/warnings"
-echo "Verified $app"
+
+xcrun --sdk iphonesimulator clang --analyze -target arm64-apple-ios18.0-simulator \
+    -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -fobjc-arc -fmodules -Wall -Wextra -Werror \
+    -F"$(xcrun --sdk iphonesimulator --show-sdk-platform-path)/Developer/Library/Frameworks" "$project/LaunchTests.m"
+xcodebuild -quiet build-for-testing -project "$project/ummka.xcodeproj" -scheme LaunchTests \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$tools/tests"
+if [[ ${1:-} == --launch ]]; then
+    bash scripts/check-ios-launch.sh "$app" "$tools" "$sdk"
+fi
+
+npm run tauri -- ios build --ci --target aarch64 --no-sign --archive-only -- --locked
+archive="$project/build/ummka_iOS.xcarchive"
+plutil -extract ApplicationProperties json -o - "$archive/Info.plist" | jq -e '
+    .ApplicationPath == "Applications/Ummka.app" and
+    .Architectures == ["arm64"] and (.SigningIdentity // "") == "" and (.Team // "") == ""
+' >/dev/null
+device_app="$archive/Products/Applications/Ummka.app"
+check_bundle "$device_app" iPhoneOS IOS
+if codesign -d "$device_app" 2>/dev/null; then
+    echo "Expected an unsigned device archive" >&2
+    exit 1
+fi
