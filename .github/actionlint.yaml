@@ -1,3 +1,7 @@
+# Hosted Apple Silicon image added after actionlint 1.7.12.
+self-hosted-runner:
+  labels: [xcode-27]
+
 # actionlint 1.7.12 predates concurrency.queue (rhysd/actionlint#654).
 # check-linux-apt-queue.js checks this workflow's concurrency separately.
 paths:
