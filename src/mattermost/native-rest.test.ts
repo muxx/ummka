@@ -4567,11 +4567,15 @@ test("stores the exact signed unread counters and skips the POST after losing th
     });
   const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce({
-      memberOrder: "12",
-      channel: { id: channelId, ...counts },
+    let accepted = true;
+    ipc.mockImplementation(async (cmd) => {
+      if (cmd === "begin_channel_member_load") return 39;
+      if (cmd === "thread_inbox_history") return { kind: "applied" };
+      if (cmd === "store_channel_member_counts")
+        return accepted
+          ? { memberOrder: "12", channel: { id: channelId, ...counts } }
+          : null;
     });
-    ipc.mockResolvedValueOnce({ kind: "applied" });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toEqual({ channelId, order: "12", counts });
@@ -4599,7 +4603,14 @@ test("stores the exact signed unread counters and skips the POST after losing th
     expect(
       ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
     ).toHaveLength(1);
-    expect(write).toHaveBeenCalledTimes(1);
+    accepted = false;
+    expect(
+      await account.recordChannelUnread(teamId, channelId, postId, false),
+    ).toBeNull();
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
+    ).toHaveLength(2);
+    expect(write).toHaveBeenCalledTimes(2);
   } finally {
     write.mockRestore();
     await account.close();
@@ -9823,14 +9834,12 @@ test("a confirmed remote unfollow retires saved memberships before replacement p
       >["observeChannelEvents"]
     >()
     .mockResolvedValue();
-  const bridge = vi
-    .spyOn(eventBridge, "accountChannelEvents")
-    .mockReturnValue({
-      observeChannelEvents: receive,
-      sendTyping: vi.fn(),
-      revokePersonal: vi.fn(),
-      hasPersonal: vi.fn(),
-    });
+  const bridge = vi.spyOn(eventBridge, "accountChannelEvents").mockReturnValue({
+    observeChannelEvents: receive,
+    sendTyping: vi.fn(),
+    revokePersonal: vi.fn(),
+    hasPersonal: vi.fn(),
+  });
   const operations: unknown[] = [];
   ipc.mockImplementation(async (command, args) => {
     if (command === "open_rest_connection") return 27;

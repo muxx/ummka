@@ -2915,7 +2915,11 @@ export async function openAccountRestConnection(
       );
     },
     readFollowedThreads: readCheckedThreadPage,
-    inboxHistory: { clear: inboxHistory.clear, restore: inboxHistory.restore },
+    inboxHistory: {
+      clear: inboxHistory.clear,
+      restore: inboxHistory.restore,
+      emptyUnread: inboxHistory.emptyUnread,
+    },
     async publishFollowedThreads(
       ...args: Parameters<typeof readCheckedThreadPage>
     ) {
@@ -3389,6 +3393,8 @@ export async function openAccountRestConnection(
     ) {
       return withAccountLifetime(async (signal) => {
         const result = await loadChannelMember(teamId, channelId, signal, {
+          // A validated POST survives a rejected sidebar publication.
+          onPrimaryRead: () => inboxHistory.clear(null),
           request: () =>
             channelReads.markPostUnread(
               channelId,
@@ -3397,7 +3403,6 @@ export async function openAccountRestConnection(
               collapsedThreads,
             ),
         });
-        if (result) inboxHistory.clear(null);
         notifyLocalReads([channelId], true);
         return result;
       });

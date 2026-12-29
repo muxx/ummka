@@ -19,7 +19,8 @@ export type InboxSnapshot = {
     signal: AbortSignal,
     show: (items: Items) => void,
   ): Promise<void>;
-  clear(teamId: string): void;
+  clear(teamId: string | null, threadId?: string): void;
+  emptyUnread(teamId: string): void;
 };
 
 // Share the account publication queue with edits and access restrictions.
@@ -41,7 +42,11 @@ export function threadInboxHistory(
     return history.publishAfterCommit(async () => {
       // A confirmed change must reach disk even if the UI closes while
       // the operation is waiting behind a previous publication.
-      if (operation.kind !== "clear" && (lifetime.aborted || signal?.aborted))
+      if (
+        operation.kind !== "clear" &&
+        operation.kind !== "emptyUnread" &&
+        (lifetime.aborted || signal?.aborted)
+      )
         return;
       let result: ResultPage;
       try {
@@ -72,6 +77,9 @@ export function threadInboxHistory(
       await run(teamId, { kind: "read", unread }, signal, show);
     },
     clear,
+    emptyUnread(teamId: string) {
+      if (!lifetime.aborted) lastClear = run(teamId, { kind: "emptyUnread" });
+    },
     drain: () => lastClear,
     begin(
       { teamId, unread, before, perPage = 25 }: Query,

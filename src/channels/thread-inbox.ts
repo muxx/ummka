@@ -871,6 +871,7 @@ export function openThreadInbox(
         totalsOrder = ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
+        if (noUnreads()) account.inboxHistory?.emptyUnread(teamId);
         if (unread.restored && noUnreads()) {
           // A real zero is newer than the disk snapshot. It does not cancel
           // an outstanding signed page, which may contain a newer reply.
@@ -1297,7 +1298,7 @@ export function openThreadInbox(
     accountSignal?: AbortSignal,
   ) {
     if (closed || delivery?.aborted) return Promise.resolve();
-    cancelReads();
+    cancelTransport();
     for (const filter of tabs)
       if (pages[filter].rows || tab === filter) refreshNeeded.add(filter);
     return reconcilePages(visibility !== "visible", delivery, accountSignal);
@@ -1669,11 +1670,14 @@ export function openThreadInbox(
         void this.confirmUnfollow(id);
     },
     confirmUnfollow(id: string) {
+      if (closed) return Promise.resolve();
+      account.inboxHistory?.clear(null, id);
       if (retainedRead?.id === id) retainedRead = null;
       return afterConfirmation((row) => (row.id === id ? null : row));
     },
     confirmFollow() {
       if (closed) return Promise.resolve();
+      account.inboxHistory?.clear(null);
       cancelReads();
       // Keep the loaded depth until the replacement commits. A follow
       // does not restore access to previously revoked roots.

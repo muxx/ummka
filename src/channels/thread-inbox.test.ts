@@ -2804,6 +2804,7 @@ function restart() {
       async (_query, _signal, show) => show(await disk.promise),
     ),
     clear: vi.fn(),
+    emptyUnread: vi.fn(),
   };
   const history = createChannelHistoryChanges();
   const view = openThreadInbox(
@@ -2955,7 +2956,7 @@ test("access restrictions reach a restored page before the refresh finishes", as
 });
 
 test("a fresh zero total retires saved unread rows while the signed page is unavailable", async () => {
-  const { account, view, disk } = restart();
+  const { account, view, disk, inboxHistory } = restart();
   const counts = deferred<typeof totals>();
   account.readFollowedThreadTotals.mockReturnValueOnce(counts.promise);
   account.readFollowedThreads.mockRejectedValueOnce(Error("offline"));
@@ -2972,4 +2973,17 @@ test("a fresh zero total retires saved unread rows while the signed page is unav
   });
   await opening;
   expect(view.getSnapshot().page.rows ?? []).toEqual([]);
+  expect(inboxHistory.emptyUnread).toHaveBeenCalledWith(teamId);
+});
+
+test("an unfollow confirmed by a check retires the saved row before replacement", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockRejectedValueOnce(Error("offline"));
+  disk.resolve([]);
+  await view.show("followed");
+  await view.confirmUnfollow(a.id);
+  expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
+  expect(view.getSnapshot().page.rows).toEqual([]);
 });

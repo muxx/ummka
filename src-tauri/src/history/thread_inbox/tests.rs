@@ -304,6 +304,7 @@ fn plans_seek_the_page_and_channel_even_with_many_teams() -> Result<(), HistoryE
             (PAGE,vec![TEAM,"0"]),
             (VISIBLE_CHANNEL,vec![TEAM,CHANNEL]),
             (CLEAR,vec![TEAM]),
+            (EMPTY_UNREAD,vec![TEAM]),
             (BEGIN,vec![TEAM,"0"]),
             (PUBLISH,vec![TEAM,"0","token","[]"]),
         ] {
@@ -344,5 +345,52 @@ fn shared_thread_invalidation_retires_pages_and_pending_writes_across_teams()
     assert!(publish(&mut db, &next, vec![row(SECOND)])?);
     db.invalidate_thread_inboxes(None)?;
     assert!(ids(&mut open(dir.path())?)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn zero_count_retires_only_unread_rows_and_keeps_the_next_signed_page() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = fixture(dir.path())?;
+    let list = start(&mut db)?;
+    assert!(publish(&mut db, &list, vec![row(FIRST)])?);
+    let next = |db: &mut AccountHistory| -> Result<String, HistoryError> {
+        let ResultPage::Pending { token } =
+            db.thread_inbox_history(TEAM, Operation::Begin { unread: true })?
+        else {
+            panic!()
+        };
+        Ok(token)
+    };
+    let save = |db: &mut AccountHistory, token| -> Result<(), HistoryError> {
+        assert!(matches!(
+            db.thread_inbox_history(
+                TEAM,
+                Operation::Publish {
+                    token,
+                    unread: true,
+                    rows: vec![row(SECOND)]
+                }
+            )?,
+            ResultPage::Applied
+        ));
+        Ok(())
+    };
+    let first = next(&mut db)?;
+    save(&mut db, first)?;
+    let pending = next(&mut db)?;
+    db.thread_inbox_history(TEAM, Operation::EmptyUnread)?;
+    let mut other = open(dir.path())?;
+    assert!(matches!(
+        other.thread_inbox_history(TEAM, Operation::Read { unread: true })?,
+        ResultPage::Missing
+    ));
+    assert_eq!(ids(&mut other)?, [FIRST]);
+    save(&mut db, pending)?;
+    assert!(matches!(
+        other.thread_inbox_history(TEAM, Operation::Read { unread: true })?,
+        ResultPage::Saved { .. }
+    ));
     Ok(())
 }
