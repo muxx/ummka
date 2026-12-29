@@ -290,6 +290,13 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
               box.height,
             ],
         );
+      // Ancestor clipping leaves the row and feed rectangles unchanged.
+      const center = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      if (!row.contains(center))
+        throw Error("Notification covered by " + center?.tagName);
       // A moving feed can keep the row's relative offset unchanged.
       return [rect.left, rect.top];
     }
