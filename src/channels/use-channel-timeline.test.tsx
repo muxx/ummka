@@ -4910,25 +4910,30 @@ test("an expired thread root return keeps the pane and uses the fresh root", asy
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test("an expired flat-channel reply return keeps the root anchor and reply pane", async () => {
-  const native = account();
-  native.readChannelWindow.mockResolvedValue(page(root, reply));
-  const request = focus(reply);
-  request.prepared = {
-    status: "ready",
-    page: page(root, reply),
-    anchorId: root.id,
-    focusedReply: reply,
-    takeSaved: () => "expired",
-  };
-  const view = open(native, { request, collapsed: false, online: false });
-  await waitFor(() =>
-    expect(view.result.current.focus).toMatchObject({
+test.each([true, false])(
+  "an expired flat-channel reply return keeps the root anchor and reply pane (online %s)",
+  async (online) => {
+    const native = account();
+    if (online) native.readChannelWindow.mockResolvedValueOnce(null);
+    native.readChannelWindow.mockResolvedValue(page(root, reply));
+    const request = focus(reply);
+    request.prepared = {
+      status: "ready",
+      page: page(root, reply),
       anchorId: root.id,
       focusedReply: reply,
-    }),
-  );
-  expect(native.readChannelWindow.mock.calls[0][0]).toMatchObject({
-    postId: root.id,
-  });
-});
+      takeSaved: () => "expired",
+    };
+    const view = open(native, { request, collapsed: false, online });
+    await waitFor(() =>
+      expect(view.result.current.focus).toMatchObject({
+        anchorId: root.id,
+        focusedReply: reply,
+      }),
+    );
+    expect(native.readChannelWindow.mock.calls[0][0]).toMatchObject({
+      postId: root.id,
+    });
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(online ? 1 : 0);
+  },
+);

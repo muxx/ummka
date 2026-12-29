@@ -1261,6 +1261,7 @@ export function useMessageNavigation(
       const verify =
         channel && cached?.seed && watch
           ? async () => {
+              if (verifyTeam && !(await verifyTeam())) return false;
               if (watch?.retryMiss()) {
                 const fresh = await savedLinkReturn(
                   connection,
@@ -1280,9 +1281,11 @@ export function useMessageNavigation(
                 acceptedSidebar = fresh.sidebar;
                 prepared = { ...fresh.prepared, takeSaved: watch.take };
                 watch.holdThread(fresh.seed);
+                // Membership can change during the replacement read. Leave
+                // any further edits visible to the timeline handoff.
+                if (verifyTeam) return verifyTeam();
               }
-              if (verifyTeam && !(await verifyTeam())) return false;
-              return !watch?.retryMiss();
+              return true;
             }
           : verifyTeam;
       if (cached?.seed) watch?.holdThread(cached.seed);

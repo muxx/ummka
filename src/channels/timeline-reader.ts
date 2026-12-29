@@ -1380,9 +1380,20 @@ export function createTimelineReader(
         const post = target.post;
         const thread =
           target.prepared?.takeSaved && target.prepared.focusedReply;
+        // Keep the full root address for a signed refill. Only the
+        // replacement page can supply content to the channel.
         const address = thread
-          ? { id: thread.rootId ?? thread.id, channelId }
+          ? target.prepared?.page.posts.find(
+              (row) =>
+                row.id === (thread.rootId ?? thread.id) &&
+                row.channelId === channelId &&
+                !row.rootId,
+            )
           : post;
+        if (!address) {
+          clearPage("unavailable");
+          return;
+        }
         function overtaken() {
           if (snapshotRevision === historyRevision) return false;
           snapshotRevision = historyRevision;

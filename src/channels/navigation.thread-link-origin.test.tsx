@@ -407,3 +407,79 @@ test("a delayed pane takes the prepared replies after the selection completes", 
     gate.mockRestore();
   }
 });
+
+test("an edit during cross-team verification reopens both windows offline", async () => {
+  const { account, source } = publishedConversation(
+    `[Open reply](${href(reply.id)})`,
+    true,
+  );
+  const fromReply = {
+    ...reply,
+    message: `[Read the source](${href(source.id)})`,
+  };
+  const anchor = account.readPostAnchor.getMockImplementation();
+  const sidebar = account.readTeamSidebar.getMockImplementation();
+  if (!anchor || !sidebar) throw Error("Missing fixtures");
+  account.readPostAnchor.mockImplementation(async (...args) =>
+    args[0] === reply.id
+      ? {
+          postId: reply.id,
+          rootId: root.id,
+          channelId: design,
+          post: fromReply,
+        }
+      : anchor(...args),
+  );
+  account.readThreadPage.mockResolvedValue({
+    kind: "page",
+    root: { ...root, rootId: "", deleteAt: 0, messageSource: undefined },
+    replies: [{ ...fromReply, deleteAt: 0, messageSource: undefined }],
+    next: null,
+  });
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitForPublishedReceipt(reply.id);
+  fireEvent.click(await screen.findByRole("link", { name: "Read the source" }));
+  await waitForPublishedReceipt(source.id);
+  const saved = {
+    kind: "ready",
+    root,
+    replies: [fromReply],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  } as const;
+  account.readThreadWindow
+    .mockClear()
+    .mockResolvedValue({ ...saved, replies: [fromReply] });
+  let changed = false;
+  account.readTeamSidebar.mockImplementation(async (...args) => {
+    const snapshot = await sidebar(...args);
+    if (!changed && args[1]?.requireSelected) {
+      changed = true;
+      const edited = {
+        ...fromReply,
+        message: `Edited ${fromReply.message}`,
+        updateAt: 1001,
+      };
+      account.readThreadWindow.mockResolvedValue({
+        ...saved,
+        replies: [edited],
+      });
+      account.notifyChannelHistoryChanged(design, undefined, [
+        { ...edited, kind: "save" },
+      ]);
+    }
+    return snapshot;
+  });
+  network(false);
+  fireEvent.click(await screen.findByRole("button", { name: /^Back to link/ }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Read the source" }),
+    ),
+  );
+  expect(changed).toBe(true);
+  expect(document.activeElement?.closest("article")?.textContent).toContain(
+    "Edited",
+  );
+  expect(account.readThreadWindow).toHaveBeenCalledTimes(2);
+});
