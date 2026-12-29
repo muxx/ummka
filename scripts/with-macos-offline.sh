@@ -18,8 +18,9 @@ if [[ -n ${CM_BUILD_ID:-} ]]; then
     token=$(pf -E 2>&1 | awk '/Token/ {print $NF}')
     [[ $token =~ ^[0-9]+$ ]] || exit 1
     reconnect() {
-        pf -a "$anchor" -F rules
-        pf -X "$token"
+        # Flush only this anchor. Release our enable reference last so a
+        # retry after a transient flush or release error is safe.
+        pf -a "$anchor" -F rules && pf -X "$token"
     }
     disconnect() {
         pf -a "$anchor" -f - <<EOF
@@ -33,12 +34,16 @@ else
     disconnect() { sudo /sbin/ifconfig "$interface" down; }
     timeout=40
 fi
-(sleep "$timeout"; reconnect) > /dev/null 2>&1 &
+recover() {
+    reconnect || { sleep 1; reconnect; }
+}
+(sleep "$timeout"; recover) > /dev/null 2>&1 &
 watchdog=$!
 restore() {
+    # A failed EXIT trap cannot run again. Keep the watchdog until recovery.
+    recover || return 1
     kill "$watchdog" 2>/dev/null || true
     wait "$watchdog" 2>/dev/null || true
-    reconnect
 }
 trap restore EXIT
 disconnect
