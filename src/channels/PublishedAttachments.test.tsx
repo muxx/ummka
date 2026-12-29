@@ -2027,6 +2027,54 @@ function ChannelFileListing({
   );
 }
 
+test("Channel Files opens a complete PDF preview while the first sharp tile is blocked", async () => {
+  const file = { id: a, name: "Guide.pdf", extension: "pdf" };
+  const account = {
+    readFileSearchPage: vi.fn().mockResolvedValue({
+      items: [{ ...file, channelId: room, postId: b }],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    }),
+    readChannelIdentity: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({ file, postId: b }),
+  };
+  const r = readerFixture(async () => true);
+  const doc = pdfViewportFixture();
+  vi.stubGlobal("devicePixelRatio", 5);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const sharp = vi.fn();
+  Object.assign(r.doc, doc, {
+    renderPageRegion: async (
+      ...args: Parameters<PdfDocument["renderPageRegion"]>
+    ) => {
+      if (args[1].pageWidth > 512) {
+        sharp();
+        await gate;
+      }
+      return doc.renderPageRegion(...args);
+    },
+  });
+  render(
+    <ChannelFileListing
+      connection={{ ...r.connection, readPostFiles: vi.fn() }}
+      account={account}
+      online
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open attachment Guide.pdf/ }),
+  );
+  try {
+    await waitFor(() => expect(sharp).toHaveBeenCalled());
+    expect(screen.getByRole("dialog", { name: "Guide.pdf" })).toBeTruthy();
+  } finally {
+    await act(async () => release());
+  }
+});
+
 test("Channel Files rechecks signed PDF access on reconnect and closes the cached native document on denial", async () => {
   const file = { id: a, name: "Guide.pdf", extension: "pdf" };
   const page = {
