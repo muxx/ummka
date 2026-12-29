@@ -851,10 +851,11 @@ export function openThreadInbox(
     publish();
     return request;
   }
-  let unreadGeneration = 0;
+  let unreadRequested = 0;
+  let unreadAccepted = 0;
   function refreshTotals() {
-    const generation = unreadGeneration;
     return run("totals", async (signal) => {
+      const started = pageReadOrder;
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
@@ -873,8 +874,10 @@ export function openThreadInbox(
         totalsOrder = ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
-        if (generation === unreadGeneration && noUnreads())
-          account.inboxHistory?.emptyUnread(teamId);
+        // Retire only snapshots requested before this count, independently
+        // of which response arrived first.
+        if (unreadAccepted <= started && noUnreads())
+          account.inboxHistory?.emptyUnread(teamId, unreadRequested > started);
         if (unread.restored && noUnreads()) {
           // A real zero is newer than the disk snapshot. It does not cancel
           // an outstanding signed page, which may contain a newer reply.
@@ -1004,13 +1007,14 @@ export function openThreadInbox(
           index++
         ) {
           const order = ++pageReadOrder;
+          const firstUnread = !before && index === 0 && filter === "unread";
+          if (firstUnread) unreadRequested = order;
           const page = await account.publishFollowedThreads(
             { teamId, unread: filter === "unread", before: nextBefore },
             signal,
             (rows) => {
               if (signal.aborted) return;
-              if (!before && index === 0 && filter === "unread")
-                unreadGeneration++;
+              if (firstUnread) unreadAccepted = order;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
                 observed.set(row.id, row);
@@ -1286,7 +1290,8 @@ export function openThreadInbox(
       ),
     );
     if (changed) {
-      account.inboxHistory?.clear(null, mark.id);
+      if (mark.unreadReplies) account.inboxHistory?.clear(null);
+      else account.inboxHistory?.clear(null, mark.id);
       void confirmRead(mark);
     } else if (mark.unreadReplies === 0) {
       // The list and the badge load independently. Even a matching row

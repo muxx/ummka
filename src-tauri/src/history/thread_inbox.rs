@@ -16,8 +16,9 @@ const INVALIDATE: &str = "UPDATE history_thread_inbox SET pending=NULL,
     rows_json=CASE WHEN ?1 IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM json_each(rows_json) WHERE json_extract(value,'$.id')=?1
     ) THEN rows_json END WHERE owner=1";
-const EMPTY_UNREAD: &str = "UPDATE history_thread_inbox SET rows_json=NULL
-    WHERE owner=1 AND team_id=?1 AND unread=1 AND rows_json IS NOT NULL";
+const EMPTY_UNREAD: &str =
+    "UPDATE history_thread_inbox SET rows_json=NULL, pending=CASE WHEN ?2 THEN pending END
+    WHERE owner=1 AND team_id=?1 AND unread=1";
 const BEGIN: &str = "INSERT INTO history_thread_inbox(team_id,unread,pending)
     SELECT team_id,?2,lower(hex(randomblob(16))) FROM joined_team WHERE team_id=?1
     ON CONFLICT(owner,team_id,unread) DO UPDATE SET pending=excluded.pending RETURNING pending";
@@ -45,7 +46,9 @@ pub(crate) enum Operation {
         token: String,
         rows: Vec<Membership>,
     },
-    EmptyUnread,
+    EmptyUnread {
+        keep: bool,
+    },
     Clear {
         #[serde(rename = "threadId")]
         thread_id: Option<String>,
@@ -210,9 +213,8 @@ impl AccountHistory {
                         },
                     )
                 }
-                Operation::EmptyUnread => {
-                    // A count cannot disqualify an in-flight signed page.
-                    tx.execute(EMPTY_UNREAD, [team])?;
+                Operation::EmptyUnread { keep } => {
+                    tx.execute(EMPTY_UNREAD, params![team, keep])?;
                     Ok(ResultPage::Applied)
                 }
                 Operation::Clear { thread_id: Some(_) } => Err(HistoryError::InvalidDirectory),

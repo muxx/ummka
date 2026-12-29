@@ -591,7 +591,15 @@ test("only a checked first page saves inbox order and revisions, without preview
   ]);
 });
 
-test.each(["saved", "missing", "failed", "interrupted", "closed"])(
+test.each([
+  "saved",
+  "missing",
+  "failed",
+  "interrupted",
+  "closed",
+  "removed",
+  "unrelated",
+])(
   "a %s native snapshot is optional and scoped to the open account",
   async (kind) => {
     const items = [{ id: first }];
@@ -626,10 +634,13 @@ test.each(["saved", "missing", "failed", "interrupted", "closed"])(
       }),
     );
     if (kind === "interrupted") controller.abort();
+    if (kind === "removed" || kind === "unrelated")
+      account.inboxHistory.clear(null, kind === "removed" ? first : second);
     const closing = kind === "closed" ? account.close() : undefined;
     finish();
     await reading;
-    if (kind === "saved") expect(show).toHaveBeenCalledWith(items);
+    if (kind === "saved" || kind === "unrelated")
+      expect(show).toHaveBeenCalledWith(items);
     else expect(show).not.toHaveBeenCalled();
     await (closing ?? account.close());
   },

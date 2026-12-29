@@ -304,7 +304,7 @@ fn plans_seek_the_page_and_channel_even_with_many_teams() -> Result<(), HistoryE
             (PAGE,vec![TEAM,"0"]),
             (VISIBLE_CHANNEL,vec![TEAM,CHANNEL]),
             (CLEAR,vec![TEAM]),
-            (EMPTY_UNREAD,vec![TEAM]),
+            (EMPTY_UNREAD,vec![TEAM,"1"]),
             (BEGIN,vec![TEAM,"0"]),
             (PUBLISH,vec![TEAM,"0","token","[]"]),
         ] {
@@ -380,7 +380,7 @@ fn zero_count_retires_only_unread_rows_and_keeps_the_next_signed_page() -> Resul
     let first = next(&mut db)?;
     save(&mut db, first)?;
     let pending = next(&mut db)?;
-    db.thread_inbox_history(TEAM, Operation::EmptyUnread)?;
+    db.thread_inbox_history(TEAM, Operation::EmptyUnread { keep: true })?;
     let mut other = open(dir.path())?;
     assert!(matches!(
         other.thread_inbox_history(TEAM, Operation::Read { unread: true })?,
@@ -391,6 +391,19 @@ fn zero_count_retires_only_unread_rows_and_keeps_the_next_signed_page() -> Resul
     assert!(matches!(
         other.thread_inbox_history(TEAM, Operation::Read { unread: true })?,
         ResultPage::Saved { .. }
+    ));
+    let token = next(&mut db)?;
+    db.thread_inbox_history(TEAM, Operation::EmptyUnread { keep: false })?;
+    assert!(matches!(
+        db.thread_inbox_history(
+            TEAM,
+            Operation::Publish {
+                token,
+                unread: true,
+                rows: vec![row(SECOND)]
+            }
+        )?,
+        ResultPage::Superseded
     ));
     Ok(())
 }
