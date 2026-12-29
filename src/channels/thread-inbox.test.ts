@@ -3054,3 +3054,18 @@ test.each([true, false])(
     else expect(inboxHistory.clear).toHaveBeenCalledWith(null, a.id);
   },
 );
+
+test("unfollow preserves a pending local read of another discussion", async () => {
+  const { account, view, disk, inboxHistory } = restart();
+  const other = { ...visibleA, id: b.id, post: { ...observedRoot, id: b.id } };
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockRejectedValue(Error("offline"));
+  inboxHistory.restore.mockResolvedValueOnce();
+  await view.show("followed");
+  const opening = view.show("unread");
+  const changed = view.confirmUnfollow(a.id);
+  disk.resolve([other]);
+  await Promise.all([opening, changed]);
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+});

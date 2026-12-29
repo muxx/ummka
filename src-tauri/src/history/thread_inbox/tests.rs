@@ -343,6 +343,14 @@ fn shared_thread_invalidation_retires_pages_and_pending_writes_across_teams()
  })?;
     let next = start(&mut db)?;
     assert!(publish(&mut db, &next, vec![row(SECOND)])?);
+    db.inbox_channels_read(&[OTHER.into()])?;
+    assert_eq!(ids(&mut db)?, [SECOND]);
+    let pending = start(&mut db)?;
+    db.inbox_channels_read(&[CHANNEL.into()])?;
+    assert!(ids(&mut open(dir.path())?)?.is_empty());
+    assert!(!publish(&mut db, &pending, vec![row(FIRST)])?);
+    let next = start(&mut db)?;
+    assert!(publish(&mut db, &next, vec![row(SECOND)])?);
     db.invalidate_thread_inboxes(None)?;
     assert!(ids(&mut open(dir.path())?)?.is_empty());
     Ok(())

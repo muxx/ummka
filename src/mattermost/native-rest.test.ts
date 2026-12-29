@@ -4520,7 +4520,11 @@ test("orders bulk channel writes before concurrent member observations", async (
   try {
     let order = 40;
     ipc.mockImplementation(async (command) =>
-      command === "reserve_channel_read_order" ? String(++order) : undefined,
+      command === "reserve_channel_read_order"
+        ? String(++order)
+        : command === "read_workspace_settings"
+          ? { preferences: {}, server: { collapsedThreads: "disabled" } }
+          : undefined,
     );
     const written = account.recordChannelsRead([channel]);
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
@@ -4530,6 +4534,13 @@ test("orders bulk channel writes before concurrent member observations", async (
     const receipt = await written;
     expect(receipt.times).toEqual({ [channel]: 125 });
     expect(Number(receipt.order)).toBeLessThan(memberReadOrder);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("thread_inbox_history", {
+        rid: 7,
+        teamId: null,
+        operation: { kind: "channelsRead", channels: [channel] },
+      }),
+    );
     expect(ipc).toHaveBeenCalledWith("reserve_channel_read_order", { rid: 7 });
   } finally {
     release();
@@ -5462,6 +5473,12 @@ test("a visit stores only its signed membership while departure and an absent ca
   try {
     let reservation: number | null = 23;
     ipc.mockImplementation(async (command) => {
+      if (command === "read_workspace_settings")
+        return {
+          preferences: { collapsedThreads: reservation !== null },
+          server: { collapsedThreads: "default_on" },
+        };
+      if (command === "thread_inbox_history") return { kind: "applied" };
       if (command === "begin_channel_member_load") return reservation;
       if (command === "store_channel_member_counts")
         return { memberOrder: "13", channel: { id: channelId, ...counts } };
@@ -5484,6 +5501,16 @@ test("a visit stores only its signed membership while departure and an absent ca
     expect(cardChecks()).toHaveLength(isAndroid ? 1 : 0);
     reservation = null;
     expect(await account.recordChannelVisit(teamId, channelId)).toBeNull();
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("thread_inbox_history", {
+        rid: 7,
+        teamId: null,
+        operation: { kind: "channelsRead", channels: [channelId] },
+      }),
+    );
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "thread_inbox_history"),
+    ).toHaveLength(1);
     expect(cardChecks()).toHaveLength(isAndroid ? 2 : 0);
     expect(await account.recordChannelVisit(teamId, null)).toBeNull();
     expect(cardChecks()).toHaveLength(isAndroid ? 2 : 0);

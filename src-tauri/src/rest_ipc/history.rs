@@ -701,6 +701,9 @@ pub(crate) async fn thread_inbox_history<R: Runtime>(
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             match (team_id, operation) {
                 (Some(team), op) => view.thread_inbox_history(&team, op),
+                (None, crate::history::thread_inbox::Operation::ChannelsRead { channels }) => {
+                    view.inbox_channels_read(&channels)
+                }
                 (None, crate::history::thread_inbox::Operation::Clear { thread_id }) => {
                     view.invalidate_thread_inboxes(thread_id.as_deref())
                 }

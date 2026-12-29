@@ -195,7 +195,9 @@ export function accountFollowedThreads(
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
     void request.then(() => {
       release();
-      onChanged?.(receipt?.());
+      const confirmed = receipt?.();
+      // An automatic read can finish at its signed preflight without a PUT.
+      if (!receipt || confirmed) onChanged?.(confirmed);
     }, release);
     return Promise.race([request, interrupted]).finally(() => {
       signal.removeEventListener("abort", abort);

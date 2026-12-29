@@ -16,6 +16,11 @@ const INVALIDATE: &str = "UPDATE history_thread_inbox SET pending=NULL,
     rows_json=CASE WHEN ?1 IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM json_each(rows_json) WHERE json_extract(value,'$.id')=?1
     ) THEN rows_json END WHERE owner=1";
+const CHANNELS_READ: &str = "UPDATE history_thread_inbox SET pending=NULL,
+    rows_json=CASE WHEN NOT EXISTS (
+        SELECT 1 FROM json_each(rows_json)
+        WHERE json_extract(value,'$.channelId') IN (SELECT value FROM json_each(?1))
+    ) THEN rows_json END WHERE owner=1";
 const EMPTY_UNREAD: &str =
     "UPDATE history_thread_inbox SET rows_json=NULL, pending=CASE WHEN ?2 THEN pending END
     WHERE owner=1 AND team_id=?1 AND unread=1";
@@ -45,6 +50,9 @@ pub(crate) enum Operation {
         unread: bool,
         token: String,
         rows: Vec<Membership>,
+    },
+    ChannelsRead {
+        channels: Vec<String>,
     },
     EmptyUnread {
         keep: bool,
@@ -161,6 +169,20 @@ fn read_page(tx: &Transaction<'_>, team: &str, unread: bool) -> Result<ResultPag
 }
 
 impl AccountHistory {
+    pub(crate) fn inbox_channels_read(
+        &mut self,
+        channels: &[String],
+    ) -> Result<ResultPage, HistoryError> {
+        if channels.is_empty() || channels.iter().any(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        let ids = serde_json::to_string(channels).map_err(|_| HistoryError::Storage)?;
+        self.write(|tx| {
+            tx.execute(CHANNELS_READ, [ids])?;
+            Ok(ResultPage::Applied)
+        })
+    }
+
     pub(crate) fn invalidate_thread_inboxes(
         &mut self,
         thread_id: Option<&str>,
@@ -217,7 +239,9 @@ impl AccountHistory {
                     tx.execute(EMPTY_UNREAD, params![team, keep])?;
                     Ok(ResultPage::Applied)
                 }
-                Operation::Clear { thread_id: Some(_) } => Err(HistoryError::InvalidDirectory),
+                Operation::ChannelsRead { .. } | Operation::Clear { thread_id: Some(_) } => {
+                    Err(HistoryError::InvalidDirectory)
+                }
                 Operation::Clear { thread_id: None } => {
                     tx.execute(CLEAR, [team])?;
                     Ok(ResultPage::Applied)

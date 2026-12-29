@@ -947,6 +947,12 @@ export async function openAccountRestConnection(
     receipt?: ThreadReadReceipt,
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
+  async function savedThreadMode() {
+    const { preferences, server } = await readWorkspaceSettings();
+    if (preferences && server)
+      return effectiveWorkspacePreferences(preferences, server)
+        .collapsedThreads;
+  }
   const androidReads: Parameters<typeof clearAndroidReads>[4] = {
     async channel(channelId) {
       const row = await channels.getChannelMember(
@@ -960,11 +966,10 @@ export async function openAccountRestConnection(
     post: (postId) =>
       posts.getPost({ postId }, { signal: accountLifetime.signal }),
     async threadMode() {
-      const { preferences, server } = await readWorkspaceSettings();
-      if (preferences && server)
-        return effectiveWorkspacePreferences(preferences, server)
-          .collapsedThreads;
-      return desktopUnread.threadMode(accountLifetime.signal);
+      return (
+        (await savedThreadMode()) ??
+        desktopUnread.threadMode(accountLifetime.signal)
+      );
     },
     context: (id) => desktopUnread.context(id, accountLifetime.signal),
     thread: (target) =>
@@ -989,6 +994,11 @@ export async function openAccountRestConnection(
     viewed,
     receipt,
   ) => {
+    if (viewed)
+      inboxHistory.channelsRead(
+        Object.keys(viewed),
+        async () => (await savedThreadMode()) ?? false,
+      );
     for (const listener of readListeners) listener(channels, threads, viewed);
     if (isAndroid && (threads || viewed)) {
       void clearAndroidReads(

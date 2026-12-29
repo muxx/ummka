@@ -1169,7 +1169,9 @@ export function openThreadInbox(
       (tab === "unread" || pages[tab].rows?.length !== 0 || pending.has(tab))
     )
       refreshNeeded.add(tab);
-    cancelReads();
+    // Scoped invalidation already filters the affected local snapshot.
+    // Keep an unrelated tab's first disk read alive.
+    cancelTransport();
     for (const filter of tabs) {
       const page = pages[filter];
       if (!page.rows) continue;
