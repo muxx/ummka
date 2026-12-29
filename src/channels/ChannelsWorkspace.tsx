@@ -776,6 +776,14 @@ export function ChannelsWorkspace({
     opening?: ThreadOpeningResult;
     retained?: WorkspaceVisit["thread"];
   } | null>(null);
+  // ThreadPane captures the prepared read on mount. Keep only the selection
+  // across panel switches so the next mount reads the current SQLite window.
+  useEffect(() => {
+    if (!channelThread?.opening) return;
+    setThread((current) =>
+      current === channelThread ? { ...current, opening: undefined } : current,
+    );
+  }, [channelThread]);
   const thread = channelThread?.post ?? null;
   const requestedPosition =
     workspace.messages.position?.request.teamId === team.id &&
