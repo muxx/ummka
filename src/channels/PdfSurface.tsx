@@ -17,6 +17,7 @@ type Props = {
 };
 type Frame = Props & {
   plan: PdfFrame;
+  moving: boolean;
   strips: ReturnType<typeof previewStrips>;
 };
 type Strip = Frame["strips"][number];
@@ -154,6 +155,16 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
     cache.set(key, image);
   }
 
+  async function prefetch(strip: Strip) {
+    try {
+      await prepare(strip);
+    } catch (error) {
+      // Retry an off-screen failure only if the strip becomes visible.
+      if (error instanceof CachedPdfError && error.reason === "closed")
+        throw error;
+    }
+  }
+
   async function paint() {
     try {
       while (next) {
@@ -166,6 +177,15 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
           if (next !== frame) continue;
           if (shown !== frame && !present(frame))
             throw Error("Missing PDF preview");
+          // A slow sharp tile can miss every scroll frame. Give the closest
+          // uncached neighbour a turn first, without delaying a cold open.
+          const nearby = frame.strips.filter(
+            (s) => s.distance && !cache.has(s.key),
+          );
+          if (frame.moving && nearby.length) {
+            await prefetch(nearby[0]);
+            if (next !== frame) continue;
+          }
           if (frame.strips[0]?.region.width !== frame.plan.pageWidth) {
             for (const tile of frame.plan.tiles) {
               const rgba = await doc.renderPageRegion(tile.number, tile.region);
@@ -178,20 +198,9 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
             }
           }
           if (next === frame) frame.onPresent?.();
-          for (const strip of frame.strips) {
+          for (const strip of nearby.slice(frame.moving ? 1 : 0)) {
             if (next !== frame) break;
-            if (strip.distance && !cache.has(strip.key)) {
-              // An off-screen failure is retried when the strip becomes visible.
-              try {
-                await prepare(strip);
-              } catch (error) {
-                if (
-                  error instanceof CachedPdfError &&
-                  error.reason === "closed"
-                )
-                  throw error;
-              }
-            }
+            await prefetch(strip);
           }
         } catch (error) {
           if (next === frame) frame.fail(error);
@@ -231,7 +240,11 @@ function reader(element: HTMLCanvasElement, doc: PdfDocument) {
         release(image);
         cache.delete(key);
       }
-      const frame = { ...props, plan, strips };
+      const moving =
+        shown !== null &&
+        (shown.plan.originX !== plan.originX ||
+          shown.plan.originY !== plan.originY);
+      const frame = { ...props, plan, strips, moving };
       try {
         present(frame);
       } catch (error) {

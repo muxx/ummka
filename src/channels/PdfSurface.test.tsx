@@ -329,3 +329,32 @@ test("one pixel in either direction reuses previews across the mobile budget bou
   await act(async () => held.resolve(new Uint8ClampedArray(4)));
   expect(fail).not.toHaveBeenCalled();
 });
+
+test("continuous scrolling prepares the next sheet before another slow sharp request", async () => {
+  const { at, renderPageRegion, output, fail } = fixture();
+  const ui = render(at(1));
+  await act(async () => {});
+  const first = heldTile(),
+    second = heldTile();
+  renderPageRegion
+    .mockClear()
+    .mockImplementationOnce(() => first.promise)
+    .mockImplementation(async (_, region) =>
+      region.pageWidth === 1980 ? second.promise : new Uint8ClampedArray(4),
+    );
+  ui.rerender(at(1, 8));
+  await act(async () => {});
+  for (let y = 16; y <= 256; y += 8) ui.rerender(at(1, y));
+  await act(async () => first.resolve(new Uint8ClampedArray(4)));
+  expect(renderPageRegion.mock.calls[1]).toEqual([
+    4,
+    expect.objectContaining({ pageWidth: 512 }),
+  ]);
+  for (let y = 264; y <= 976; y += 8) ui.rerender(at(1, y));
+  output.drawImage.mockClear();
+  ui.rerender(at(1, 984));
+  expect(output.drawImage.mock.calls.length).toBeGreaterThan(1);
+  ui.unmount();
+  await act(async () => second.resolve(new Uint8ClampedArray(4)));
+  expect(fail).not.toHaveBeenCalled();
+});
