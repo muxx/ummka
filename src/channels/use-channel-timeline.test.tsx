@@ -4805,45 +4805,51 @@ test("an expired channel link window is read again after the timeline subscribes
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test("a replacement link window overtaken by a deletion is never published", async () => {
-  const native = account();
-  const stale = deferred<LocalChannelWindow>();
-  native.readChannelWindow
-    .mockReturnValueOnce(stale.promise)
-    .mockResolvedValue(null);
-  const reader = createTimelineReader(native, teamId, channelId, true, {
-    ...focus(),
-    prepared: {
-      status: "ready",
-      page: page(root),
-      anchorId: root.id,
-      takeSaved: () => "expired",
-    },
-  });
-  const frames: string[] = [];
-  const stop = reader.watchChanges();
-  const unsubscribe = reader.subscribe(() => {
-    for (const post of reader.getSnapshot().page?.posts ?? [])
-      frames.push(post.id);
-  });
-  try {
-    reader.setOnline(false);
-    await waitFor(() =>
-      expect(native.readChannelWindow).toHaveBeenCalledOnce(),
-    );
-    native.notify(channelId, undefined, [
-      { kind: "remove", channelId, id: root.id },
-    ]);
-    stale.resolve(page(root));
-    await waitFor(() =>
-      expect(reader.getSnapshot().status).not.toBe("loading"),
-    );
-    expect(frames).not.toContain(root.id);
-    expect(native.readChannelWindow).toHaveBeenCalledTimes(2);
-    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
-  } finally {
-    unsubscribe();
-    stop?.();
-    reader.stop();
-  }
-});
+test.each(["expired", "remount"])(
+  "a replacement link window overtaken by a deletion is never published (%s)",
+  async (mode) => {
+    const native = account();
+    const stale = deferred<LocalChannelWindow>();
+    native.readChannelWindow
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue(null);
+    const reader = createTimelineReader(native, teamId, channelId, true, {
+      ...focus(),
+      prepared:
+        mode === "remount"
+          ? undefined
+          : {
+              status: "ready",
+              page: page(root),
+              anchorId: root.id,
+              takeSaved: () => "expired",
+            },
+    });
+    const frames: string[] = [];
+    const stop = reader.watchChanges();
+    const unsubscribe = reader.subscribe(() => {
+      for (const post of reader.getSnapshot().page?.posts ?? [])
+        frames.push(post.id);
+    });
+    try {
+      reader.setOnline(false);
+      await waitFor(() =>
+        expect(native.readChannelWindow).toHaveBeenCalledOnce(),
+      );
+      native.notify(channelId, undefined, [
+        { kind: "remove", channelId, id: root.id },
+      ]);
+      stale.resolve(page(root));
+      await waitFor(() =>
+        expect(reader.getSnapshot().status).not.toBe("loading"),
+      );
+      expect(frames).not.toContain(root.id);
+      expect(native.readChannelWindow).toHaveBeenCalledTimes(2);
+      expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      stop?.();
+      reader.stop();
+    }
+  },
+);

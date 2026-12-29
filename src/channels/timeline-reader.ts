@@ -1395,7 +1395,6 @@ export function createTimelineReader(
         // A commit during the replacement read has no mounted page to patch.
         // Repeat only the local projection, never the network request.
         while (
-          handoff === "expired" &&
           !signal.aborted &&
           result.status === "ready" &&
           snapshotRevision !== historyRevision

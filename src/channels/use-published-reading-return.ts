@@ -91,20 +91,21 @@ export function usePublishedReadingReturn({
     (id: number, notice?: PublishedLinkLanding) =>
       readingReturn?.landed(id, notice),
   );
+  // Releasing the prepared window changes the request object, not the landing.
+  const landingId = focusRequest?.requestId;
   useLayoutEffect(() => {
     if (
       !linkPlacement ||
-      !focusRequest ||
+      landingId === undefined ||
       !readingReady ||
-      landedReading.current === focusRequest.requestId
+      landedReading.current === landingId
     )
       return;
-    const id = focusRequest.requestId;
     return restoreReadingLink(host, linkPlacement.origin, (notice) => {
-      landedReading.current = id;
-      reportReadingLanding(id, notice);
+      landedReading.current = landingId;
+      reportReadingLanding(landingId, notice);
     });
-  }, [host, focusRequest, linkPlacement, readingReady]);
+  }, [host, landingId, linkPlacement, readingReady]);
   const restoredReadingCollection = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (

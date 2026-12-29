@@ -47,6 +47,11 @@ async function landed() {
       screen.getByRole("link", { name: "Second" }),
     ),
   );
+  expect(
+    document.activeElement
+      ?.closest("article")
+      ?.hasAttribute("data-post-arrival"),
+  ).toBe(true);
   expect(observedReadingHistory().hasPrevious()).toBe(false);
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message #Home…" })
@@ -328,18 +333,26 @@ test("channel link return rejects a deletion after selection before the timeline
   }
 });
 
-test.each(["neighbor removed", "source edited", "older history restricted"])(
+test.each([
+  "neighbor removed",
+  "source edited",
+  "older history restricted",
+  "reaction",
+])(
   "channel return re-reads saved changes after selection (%s)",
   async (mode) => {
     const { account, source, back } = await follow();
     const read = account.readJoinedTeams.getMockImplementation();
     if (!read) throw new Error("Missing team directory");
     const neighbor = { ...source, id: "n".repeat(26), message: "Neighbor" };
-    account.readChannelWindow.mockResolvedValueOnce({
-      posts: [{ ...source }, neighbor],
+    const page = {
       older: { kind: "end" },
       newer: { kind: "end" },
       firstInaccessiblePostTime: 0,
+    } as const;
+    account.readChannelWindow.mockResolvedValueOnce({
+      ...page,
+      posts: [{ ...source }, neighbor],
     });
     account.readJoinedTeams
       .mockImplementationOnce(read)
@@ -348,12 +361,34 @@ test.each(["neighbor removed", "source edited", "older history restricted"])(
           account.notifyChannelHistoryChanged(home, undefined, [
             { kind: "remove", channelId: home, id: neighbor.id },
           ]);
-        else if (mode === "older history restricted") {
+        else if (mode === "reaction") {
+          const reactions = [
+            {
+              postId: source.id,
+              channelId: home,
+              userId: source.userId,
+              emojiName: "eyes",
+              createAt: 1,
+              updateAt: 1,
+              deleteAt: 0,
+              remoteId: null,
+            },
+          ];
+          account.readChannelWindow.mockResolvedValue({
+            posts: [{ ...source, reactions, reactionObservation: "12" }],
+            ...page,
+          });
+          account.notifyReaction(new AbortController().signal, {
+            postId: source.id,
+            channelId: home,
+            reactions,
+            observation: "12",
+          });
+        } else if (mode === "older history restricted") {
           const time = source.createAt - 1;
           account.readChannelWindow.mockResolvedValue({
             posts: [source],
-            older: { kind: "end" },
-            newer: { kind: "end" },
+            ...page,
             firstInaccessiblePostTime: time,
           });
           account.notifyChannelHistoryChanged(
@@ -384,6 +419,8 @@ test.each(["neighbor removed", "source edited", "older history restricted"])(
           screen.getByText(source.message).closest("article"),
         );
       }
+      if (mode === "reaction")
+        expect(screen.getByLabelText(/^Reaction eyes, 1/)).toBeTruthy();
       expect(screen.queryByText(neighbor.message)).toBeNull();
       expect(account.readPostDestination).not.toHaveBeenCalled();
     } finally {

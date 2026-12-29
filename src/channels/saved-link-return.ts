@@ -35,7 +35,7 @@ export function watchChannelReturn(
   let subscribed = true;
   const unsubscribe = connection.subscribeToChannelHistory(
     origin.channelId,
-    (_source, posts, _order, _time, reaction, access) => {
+    (_source, posts, _order, _time, _reaction, access) => {
       if (
         access?.some(
           (a) => a.kind !== "cutoff" && a.postId === origin.postId,
@@ -43,7 +43,7 @@ export function watchChannelReturn(
         posts?.some((p) => p.kind === "remove" && p.id === origin.postId)
       )
         changed();
-      else if (!reaction) stale = true;
+      else stale = true;
     },
     undefined,
     (change) => {
