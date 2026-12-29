@@ -72,7 +72,9 @@ function watchFrames(host: HTMLElement, capture: () => void) {
   function sample() {
     frame = requestAnimationFrame(sample);
     capture();
-    if (++sampled === 2) ready?.();
+    // Resolve at the start of the next frame, after both full frames
+    // and the scroll events queued by the second frame's later callbacks.
+    if (++sampled === 3) ready?.();
   }
   let frame = requestAnimationFrame(sample);
   return {
@@ -104,7 +106,7 @@ function watchFrames(host: HTMLElement, capture: () => void) {
   };
 }
 
-async function checkLateScroll(host: HTMLElement) {
+async function checkLateScroll(host: HTMLElement, stage: "gap" | "final") {
   const feed = host.querySelector<HTMLElement>(".thread-feed");
   const row = document.activeElement;
   if (!feed || !row || !feed.contains(row))
@@ -116,15 +118,26 @@ async function checkLateScroll(host: HTMLElement) {
   const frames = watchFrames(host, () => {
     if (Math.abs(top() - initial - 16) <= 1) shifted = true;
   });
-  // Register after the sampler. Only the production handler restores the row.
-  const change = requestAnimationFrame(() => {
-    feed.scrollTop -= 16;
+  // While the gap is open the production scroll handler restores the row.
+  // Once both pages arrive, move after sample two and undo it a frame later.
+  let change = requestAnimationFrame(() => {
+    if (stage === "gap") feed.scrollTop -= 16;
+    else
+      change = requestAnimationFrame(() => {
+        const offset = feed.scrollTop;
+        feed.scrollTop -= 16;
+        change = requestAnimationFrame(() => {
+          feed.scrollTop = offset;
+        });
+      });
   });
   try {
     await frames.nextPair();
-    if (!shifted || Math.abs(top() - initial) > 1)
+    if (!shifted) throw Error("Missed late scroll at " + stage);
+    if (stage === "final") await frames.nextPair();
+    if (Math.abs(top() - initial) > 1)
       throw Error(
-        "Missed late scroll or failed to restore " + [shifted, initial, top()],
+        "Failed to restore after late scroll " + [stage, initial, top()],
       );
     return initial;
   } finally {
@@ -393,10 +406,14 @@ async function renderPair(scenario: Opening, first: "up" | "down") {
     )
       throw Error("Missing first publication " + [first, count, confirmed]);
     if (scenario.kind === "lateScroll") {
-      // Run the negative control on a separate mount with the gap still open.
+      // Run both negative controls on a separate mount.
       frames.stop();
       observer.disconnect();
-      return await checkLateScroll(host);
+      await checkLateScroll(host, "gap");
+      gateUp.release();
+      await opening;
+      if (gap()) throw Error("Missing final notification publication");
+      return await checkLateScroll(host, "final");
     }
     if (count === 14 && !overnight) {
       // Hold the opposite edge past the one-second history caption delay.
