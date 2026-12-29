@@ -5,12 +5,6 @@
 
 @implementation LaunchTests
 
-- (XCTWaiterResult)waitForValue:(NSString *)value inField:(XCUIElement *)field timeout:(NSTimeInterval)timeout {
-    NSPredicate *matches = [NSPredicate predicateWithFormat:@"value == %@", value];
-    XCTNSPredicateExpectation *expected = [[XCTNSPredicateExpectation alloc] initWithPredicate:matches object:field];
-    return [XCTWaiter waitForExpectations:@[expected] timeout:timeout];
-}
-
 - (void)testServerAddressAfterRelaunch {
     self.continueAfterFailure = NO;
     // The test runner has no host target. Exercise the package installed by simctl.
@@ -25,7 +19,8 @@
         // A cold iPad can draw the form before WebKit publishes its accessibility subtree.
         // Query by the server field itself, independent of the accessibility container.
         NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
-        XCUIElement *field = [app.textFields matchingPredicate:server].firstMatch;
+        XCUIElementQuery *fields = [app.textFields matchingPredicate:server];
+        XCUIElement *field = fields.firstMatch;
         if (![field waitForExistenceWithTimeout:90]) {
             XCTFail(@"Server address did not appear. Application hierarchy: %@", app.debugDescription);
             return;
@@ -40,9 +35,13 @@
             [field typeKey:@"a" modifierFlags:XCUIKeyModifierCommand];
         }
         [field typeText:address];
-        XCTAssertEqual([self waitForValue:address inField:field timeout:10], XCTWaiterResultCompleted);
+        // WebKit can replace the accessibility node while the iPad keyboard opens.
+        // Match the exact value on a fresh snapshot of the server field.
+        XCUIElement *entered = [fields matchingPredicate:[NSPredicate predicateWithFormat:@"value == %@", address]].firstMatch;
+        XCTAssertTrue([entered waitForExistenceWithTimeout:30], @"Expected %@, found %@", address, fields.firstMatch.debugDescription);
         // Negative control: finding a field alone cannot satisfy the value check.
-        XCTAssertEqual([self waitForValue:@"absent.example.test" inField:field timeout:0.3], XCTWaiterResultTimedOut);
+        XCUIElement *absent = [fields matchingPredicate:[NSPredicate predicateWithFormat:@"value == %@", @"absent.example.test"]].firstMatch;
+        XCTAssertFalse([absent waitForExistenceWithTimeout:0.3]);
         [app terminate];
         XCTAssertTrue([app waitForState:XCUIApplicationStateNotRunning timeout:10]);
     }
