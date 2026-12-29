@@ -451,6 +451,7 @@ export function openThreadReplyWindow(
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
   let pageReads = new AbortController();
+  let olderRetry: AbortController | undefined;
   let opened: Promise<void> | undefined;
   let readReplies = false;
   let readForwardPage = false;
@@ -616,6 +617,25 @@ export function openThreadReplyWindow(
     if (next.earlier) {
       const first = next.replies[0];
       const last = next.earlier.replies.at(-1);
+      const gap = next.earlier.resumeGap;
+      if (
+        gap &&
+        first &&
+        !last &&
+        !next.unavailable &&
+        (next.up.status === "error" || next.up.status === "loading")
+      ) {
+        // The last saved row disappeared. Its retry cannot own the
+        // surviving unread interval or replace it when the response arrives.
+        olderRetry?.abort();
+        olderRetry = undefined;
+        delete requests.up;
+        setLocalEdge("up", gap);
+        pendingLocal.delete("up");
+        cursors.up = gap.cursor;
+        if (next.up.status === "error") failedReads.up = { kind: "edge" };
+        else next = { ...next, up: { status: gap.status } };
+      }
       if (
         !first ||
         !last ||
@@ -642,6 +662,7 @@ export function openThreadReplyWindow(
     return value;
   }
   function finish(direction: Direction, next = state) {
+    if (direction === "up") olderRetry = undefined;
     delete requests[direction];
     pendingLocal.delete(direction);
     // A superseded response leaves the check retryable.
@@ -1517,7 +1538,11 @@ export function openThreadReplyWindow(
         ? failedReads[direction]
         : undefined;
     if (failed) delete failedReads[direction];
-    const { signal } = pageReads;
+    let { signal } = pageReads;
+    if (direction === "up" && failed?.kind === "edge") {
+      olderRetry = new AbortController();
+      signal = AbortSignal.any([signal, olderRetry.signal]);
+    }
     const pending = trackRead(
       Promise.resolve().then(() =>
         read(
@@ -1871,6 +1896,7 @@ export function openThreadReplyWindow(
     servedEdges.clear();
     ahead.cancel();
     pageReads.abort();
+    olderRetry = undefined;
     pageReads = new AbortController();
     for (const side of ["up", "down"] as const) {
       delete requests[side];

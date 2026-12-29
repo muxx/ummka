@@ -2337,9 +2337,16 @@ test.each([
   },
 );
 
-test.each(["remote", "local"] as const)(
-  "a %s retry above saved replies preserves a separate unread interval",
-  async (kind) => {
+test.each(
+  (["remote", "local"] as const).flatMap((kind) =>
+    (["never", "before", "during"] as const).map((remove) => ({
+      kind,
+      remove,
+    })),
+  ),
+)(
+  "a $kind retry preserves a separate unread interval (deletion: $remove)",
+  async ({ kind, remove }) => {
     const rows = numberedReplies(kind === "local" ? 64 : 6);
     const saved = rows.slice(1, 4);
     const incoming = rows.slice(4);
@@ -2365,8 +2372,14 @@ test.each(["remote", "local"] as const)(
       })),
       next: null,
     });
+    const started = pendingResult<void>();
+    const finish = pendingResult<void>();
     async function checkOlder() {
-      if (failed) return;
+      if (failed) {
+        started.resolve();
+        if (remove === "during") await finish.promise;
+        return;
+      }
       await older.promise;
       failed = true;
       throw new Error("Offline");
@@ -2396,7 +2409,11 @@ test.each(["remote", "local"] as const)(
             await checkOlder();
             return { ...prefix, up: end, replies: [rows[0]] };
           }
-          if (position.kind === "around" && position.postId === rows[0].id)
+          if (
+            (position.kind === "around" && position.postId === rows[0].id) ||
+            (position.kind === "aroundCursor" &&
+              position.cursor.id === saved[0].id)
+          )
             return { ...prefix, up: end, replies: rows.slice(0, 4) };
           projected.resolve();
           return {
@@ -2442,6 +2459,31 @@ test.each(["remote", "local"] as const)(
       top: 30,
       atEnd: false,
     }));
+    if (remove !== "never") {
+      const retry = remove === "during" ? reader.retry("up") : undefined;
+      if (retry) await started.promise;
+      reader.confirmBodies(
+        saved.map(({ id, channelId }) => ({
+          kind: "remove" as const,
+          id,
+          channelId,
+        })),
+      );
+      expect(reader.getSnapshot().earlier).toBeUndefined();
+      expect(reader.getSnapshot().replies).toEqual(incoming);
+      if (retry) {
+        finish.resolve();
+        await retry;
+        expect(reader.getSnapshot().replies).toEqual(incoming);
+        await reader.more("up");
+      } else {
+        await reader.retry("up");
+      }
+      expect(joined).toBe(true);
+      expect(reader.getSnapshot().replies).toEqual([rows[0], ...incoming]);
+      reader.close();
+      return;
+    }
     // A normal swap would evict visible rows from the full newer window.
     const capacity = vi.fn(() => 0);
     await reader.retry("up", capacity);
