@@ -5,7 +5,10 @@ import {
   type LocalPost,
 } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
-import { prepareFocusedConversation } from "./prepare-focused-conversation.ts";
+import {
+  type PreparedConversation,
+  prepareFocusedConversation,
+} from "./prepare-focused-conversation.ts";
 import type { PublishedReadingOrigin } from "./published-reading-history.ts";
 import { threadHistoryAccount } from "./read-saved-thread.ts";
 import {
@@ -159,26 +162,33 @@ export async function savedLinkReturn(
       );
     };
     if (blocked()) return unavailable;
-    const prepared = await prepareFocusedConversation(
-      connection,
-      { id: rootId ?? postId, channelId },
-      collapsedThreads,
-      signal,
-      false,
-      undefined,
-      select,
-      retryMiss,
-    );
-    if (blocked()) return unavailable;
-    if (prepared.status === "offline") return missing;
-    if (prepared.status !== "ready") return unavailable;
-    const anchor = prepared.page.posts.find(
-      (row) => row.id === prepared.anchorId && row.channelId === channelId,
-    );
-    if (!anchor || ((collapsedThreads || rootId) && anchor.rootId))
-      return missing;
-    if (!rootId)
-      return { ...visit, post: anchor, prepared, seed: undefined } as const;
+    // Threads restores its own list. The underlying channel can be unrelated
+    // and a saved timeline at the root is not required for this surface.
+    let prepared: PreparedConversation | undefined;
+    if (!origin.inbox) {
+      const result = await prepareFocusedConversation(
+        connection,
+        { id: rootId ?? postId, channelId },
+        collapsedThreads,
+        signal,
+        false,
+        undefined,
+        select,
+        retryMiss,
+      );
+      if (blocked()) return unavailable;
+      if (result.status === "offline") return missing;
+      if (result.status !== "ready") return unavailable;
+      const anchor = result.page.posts.find(
+        (row) => row.id === result.anchorId && row.channelId === channelId,
+      );
+      if (!anchor || ((collapsedThreads || rootId) && anchor.rootId))
+        return missing;
+      prepared = result;
+      if (!rootId)
+        return { ...visit, post: anchor, prepared, seed: undefined } as const;
+    }
+    if (!rootId) return missing;
 
     const history = threadHistoryAccount(connection, teamId);
     const local = await history
@@ -191,7 +201,8 @@ export async function savedLinkReturn(
     if (
       blocked() ||
       local.kind === "unavailable" ||
-      !select(prepared.page).posts.some((row) => row.id === rootId)
+      (prepared &&
+        !select(prepared.page).posts.some((row) => row.id === rootId))
     )
       return unavailable;
     if (local.kind !== "ready") return missing;
@@ -207,7 +218,7 @@ export async function savedLinkReturn(
     return {
       ...visit,
       post,
-      prepared: { ...prepared, focusedReply: post },
+      prepared: prepared && { ...prepared, focusedReply: post },
       seed,
     } as const;
   };

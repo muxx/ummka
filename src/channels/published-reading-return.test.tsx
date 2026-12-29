@@ -604,6 +604,12 @@ function refuseRoot(account: ReturnType<typeof boot>["account"]) {
 
 test.each([
   { cross: false, status: 0 },
+  { cross: false, status: 0, saved: "offline" },
+  { cross: true, status: 0, saved: "offline" },
+  { cross: false, status: 0, saved: "slow" },
+  { cross: false, status: 404, saved: "withdrawn" },
+  { cross: true, status: 0, saved: "offline miss" },
+  { cross: true, status: 0, saved: "revoked", unread: "denied" },
   { cross: false, status: 0, probeResult: "storage failure" },
   { cross: false, status: 0, probeResult: "unrelated deletion" },
   { cross: false, status: 0, probeResult: "hidden elsewhere" },
@@ -620,8 +626,8 @@ test.each([
   { cross: true, status: 0, unread: "large first page" },
   { cross: true, status: 0, unread: "large second page" },
 ])(
-  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, probe $probeResult)",
-  async ({ cross, status, unread, probeResult }) => {
+  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread, probe $probeResult, history $saved)",
+  async ({ cross, status, unread, probeResult, saved }) => {
     const { account, targetInfo } = boot({ cross });
     const inboxRoot = { ...root, channelId: cross ? other : design };
     const initial = {
@@ -927,9 +933,35 @@ test.each([
       account.readFollowedThreads.mock.calls
         .slice(beforeReturn)
         .map(([query]) => query.before);
+    // Keep the original signed fallback scenarios, including both cursors,
+    // a missing target and the list denying access after returning.
+    const offline = saved === "offline" || saved === "offline miss";
+    if (!saved || saved === "offline miss")
+      account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+    if (saved === "slow" || saved === "withdrawn") {
+      const readDestination =
+        account.readPostDestination.getMockImplementation();
+      if (!readDestination) throw Error("Missing destination fixture");
+      account.readPostDestination.mockImplementation(async (...args) => {
+        await held.promise;
+        return readDestination(...args);
+      });
+    }
+    const checks = account.readPostDestination.mock.calls.length;
+    const marks = account.markFollowedThreadRead.mock.calls.length;
+    if (offline) changeNetwork(false);
     returnAttempted = true;
-    fireEvent.click(await readingBack());
-    if (status) {
+    const back = await readingBack();
+    if (isMobile && offline) pressBack();
+    else fireEvent.click(back);
+    if (saved === "offline miss") {
+      await screen.findByText("Couldn’t go back: you’re offline");
+      expect(screen.getByText(destination.message)).toBeTruthy();
+      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
+      expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    }
+    if (status && !saved) {
       const note = await screen.findByText("Message unavailable", {
         exact: true,
       });
@@ -947,10 +979,50 @@ test.each([
       expect(document.activeElement).toBe(link);
       expect(link.closest(".thread-feed")).toBeTruthy();
       const list = screen.queryByRole("button", { name: /Published root/ });
+      if (offline && cross) return;
       if (unread) expect(list).toBeNull();
       else expect(list?.closest("[hidden]")).toBeNull();
     });
     expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(home);
+    if (saved === "withdrawn") {
+      await act(async () => held.resolve());
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("link", { name: "Second occurrence" }),
+        ).toBeNull(),
+      );
+      expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+        home,
+      );
+      return;
+    }
+    if (offline || saved === "slow") {
+      if (offline)
+        expect(account.readPostDestination).toHaveBeenCalledTimes(checks);
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(marks);
+      expect(account.readThreadWindow).toHaveBeenCalledWith(
+        expect.objectContaining({
+          teamId: winter,
+          channelId: inboxRoot.channelId,
+          rootId: root.id,
+          position: { kind: "around", postId: continued.id },
+        }),
+        expect.anything(),
+      );
+      expect(account.readThreadPage.mock.calls.length).toBe(returnPageStart);
+      expect(
+        (await screen.findByRole<HTMLTextAreaElement>("textbox", replyField))
+          .value,
+      ).toBe(replyDraft);
+      if (offline) changeNetwork(true);
+      else await act(async () => held.resolve());
+      await waitFor(() =>
+        expect(account.readThreadPage.mock.calls.length).toBeGreaterThan(
+          returnPageStart,
+        ),
+      );
+      return;
+    }
     if (!cross) {
       await waitFor(() =>
         expect(
@@ -991,7 +1063,11 @@ test.each([
     if (unread === "denied") {
       await act(async () => releasePage());
       expect(
-        await screen.findByText("This discussion is no longer available."),
+        await screen.findByText(
+          saved
+            ? "You don’t have access to this discussion"
+            : "This discussion is no longer available.",
+        ),
       ).toBeTruthy();
       expect(
         screen.queryByRole("link", { name: "Second occurrence" }),

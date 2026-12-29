@@ -40,6 +40,7 @@ type Selection = {
   post?: LocalPost | null;
   opening?: boolean;
   localReady?: boolean;
+  resumedLink?: boolean;
   localOpening?: ThreadOpeningResult;
   confirmedRoot?: LocalPost;
   parked?: ThreadVisitPlace;
@@ -350,6 +351,7 @@ export function useWorkspaceThreadInbox(
     post: LocalPost | null,
     place: ThreadInboxPlace,
     retained?: ThreadVisitPlace,
+    fromHistory = false,
   ) {
     if (!inbox || (post && inbox.isRootUnavailable(post.id))) return false;
     if (selection?.id !== post?.id) {
@@ -374,13 +376,15 @@ export function useWorkspaceThreadInbox(
       setPaused(false);
       return true;
     }
-    // The point read verified the thread. The list may exclude it after it was read.
+    // A saved window can be displayed but cannot confirm access for read receipts.
     const prior = visible && selection?.id === post.id ? selection : null;
     setSelection({
       id: post.id,
       ...(prior && { row: prior.row }),
       post,
-      confirmedRoot: post,
+      ...(fromHistory
+        ? { localReady: true, opening: true, resumedLink: true }
+        : { confirmedRoot: post }),
       parked:
         retained ??
         inbox.readingPlace(post.channelId, post.id) ??
@@ -388,6 +392,18 @@ export function useWorkspaceThreadInbox(
       restoreFocus: true,
       issue: null,
     });
+    // A resumed selection can be absent from the returned list. The
+    // pending list read still owns its rows and can withdraw this root.
+    if (fromHistory) {
+      cancelOpening();
+      const request = {
+        id: post.id,
+        channelId: post.channelId,
+        controller: new AbortController(),
+      };
+      opening.current = request;
+      void readRoot(request, false);
+    }
     setPaused(false);
     return true;
   }
@@ -433,14 +449,14 @@ export function useWorkspaceThreadInbox(
     return Boolean(row?.post);
   }
   const readRoot = useCallback(
-    async (request: Opening) => {
+    async (request: Opening, updatePreview = true) => {
       if (!inbox) return;
       const {
         id,
         channelId,
         controller: { signal },
       } = request;
-      const observeRoot = inbox.beginRootRead();
+      const observeRoot = updatePreview ? inbox.beginRootRead() : undefined;
       try {
         if (!connected.current) throw Error("Offline");
         const found = await inspectPostTarget(
@@ -460,7 +476,7 @@ export function useWorkspaceThreadInbox(
           hideRoot(id, found.kind === "archived" ? "limited" : "forbidden");
           return;
         }
-        observeRoot(found.post);
+        observeRoot?.(found.post);
         setSelection((prior) =>
           prior?.id === id && prior.opening
             ? { ...prior, opening: false, confirmedRoot: found.post }
@@ -760,9 +776,10 @@ export function useWorkspaceThreadInbox(
     setSelection((prior) =>
       prior?.id === id ? { ...prior, opening: true, issue: null } : prior,
     );
-    void readRoot(request);
-  }, [failedRoot, readRoot]);
+    void readRoot(request, !active?.resumedLink);
+  }, [failedRoot, readRoot, active?.resumedLink]);
   const resumeAccessRead = useEffectEvent(() => {
+    if (failedRoot && active?.resumedLink) return retryRoot();
     if (active?.localReady && active.issue === "network" && active.row)
       void choose(active.row);
   });

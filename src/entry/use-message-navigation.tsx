@@ -963,9 +963,9 @@ export function useMessageNavigation(
       previous &&
       scope &&
       scope.teamId === directory.selectedTeam &&
-      !previous.inbox &&
+      !mounted &&
       !previous.collection &&
-      scope.channelId &&
+      (scope.channelId || previous.inbox) &&
       (previous.rootId ||
         scope.teamId !== previous.teamId ||
         scope.channelId !== previous.channelId)
@@ -1193,9 +1193,13 @@ export function useMessageNavigation(
         !sidebar.data.channels.some(({ id }) => id === origin.channelId)
       )
         return unavailable();
-      let prepared: PreparedConversation | undefined = cached
-        ? { ...cached.prepared, takeSaved: watch?.take }
-        : undefined;
+      // Inbox returns only carry the thread window. The channel behind
+      // the list keeps its own reading position.
+      const channelWindow = (window?: PreparedConversation) =>
+        window && { ...window, takeSaved: watch?.take };
+      let prepared: PreparedConversation | undefined = channelWindow(
+        cached?.prepared,
+      );
       if (!prepared && !origin.inbox) {
         const result = await prepareFocusedConversation(
           connection,
@@ -1302,7 +1306,7 @@ export function useMessageNavigation(
                 post = fresh.post;
                 threadRoot = fresh.seed.root;
                 acceptedSidebar = fresh.sidebar;
-                prepared = { ...fresh.prepared, takeSaved: watch.take };
+                prepared = channelWindow(fresh.prepared);
                 watch.holdThread(fresh.seed);
                 // Membership can change during the replacement read. Leave
                 // any further edits visible to the timeline handoff.
